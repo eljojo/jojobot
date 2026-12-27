@@ -6,9 +6,15 @@
 //! a loop is found by the keys that make it one. A record without it is an
 //! ordinary claim about the document and is not part of its text.
 
+use super::declined::TokenSlot;
+use super::put_document::{document_named, words_resolve};
+use super::writing::{Halt, Writing};
+use super::written::{Refused, bad, scan};
 use super::*;
+use crate::changed::Changed;
 use jiff::civil::Date;
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::actor::Actor;
+use jojobot_domain::log::claims::{self, Reads, State, turn::Turn};
 use jojobot_domain::memory::FactId;
 use jojobot_domain::memory::document;
 use jojobot_domain::memory::order;
@@ -85,25 +91,6 @@ fn continues_none(new: &NewFact) -> bool {
     !new.fields.contains_key(document::CONTINUES)
 }
 
-/// **A write's outcome as the fact it landed**, or the answer the caller gives
-/// for it.
-fn landed_fact(
-    outcome: Result<Guarded<Fact>, MemoryError>,
-) -> Result<Fact, Result<Answer, McpError>> {
-    match outcome {
-        Ok(Guarded::Written(fact)) => Ok(fact),
-        Ok(Guarded::Blocked {
-            attempted,
-            candidates,
-        }) => Err(Ok(blocked_result(
-            &attempted,
-            &candidates,
-            Blocked::MustExist("put_document"),
-        ))),
-        Err(e) => Err(memory_declined("put_document", e)),
-    }
-}
-
 fn is_testimony(held: &Held<'_>) -> bool {
     held.fact.provenance == Provenance::Testimony
 }
@@ -127,11 +114,8 @@ fn same_section(then: &Fact, now: &Fact) -> bool {
 }
 
 /// The edit that puts a standing section back to its wording of that day.
-fn patch_back(then: &Fact, now: &Fact, session: &str) -> FactPatch {
-    let mut patch = FactPatch {
-        session: Some(session.to_string()),
-        ..Default::default()
-    };
+fn patch_back(then: &Fact, now: &Fact) -> FactPatch {
+    let mut patch = FactPatch::default();
     if then.content != now.content {
         patch.content = Some(then.content.clone());
     }
@@ -270,7 +254,7 @@ fn plan_restore(
                 Some(held) => {
                     plan.steps.push(Step::Rewrite {
                         address: now[held].fact.address(),
-                        patch: Box::new(patch_back(was.fact, now[held].fact, session)),
+                        patch: Box::new(patch_back(was.fact, now[held].fact)),
                     });
                     plan.touched.push(was.fact.id.clone());
                 }
@@ -326,6 +310,158 @@ fn plan_restore(
     plan
 }
 
+/// What a restore asks, in the types the decision reads.
+struct Restore {
+    document: String,
+    /// The moment as sent, and the instant it names.
+    asked: String,
+    moment: jiff::Timestamp,
+    confirmed: bool,
+    day: Date,
+    session: String,
+}
+
+/// What a restore wrote.
+struct Restored {
+    subject: EntityId,
+    rewritten: Vec<String>,
+    recreated: Vec<serde_json::Value>,
+    archived: Vec<String>,
+    changed: Changed,
+}
+
+/// The decision of a restore: see [`Jojobot::restore_document`].
+fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored, String), Refused> {
+    let Restore {
+        document,
+        asked,
+        moment,
+        confirmed,
+        day,
+        session,
+    } = restore;
+    let subject = document_named(&turn.now, &document)?;
+    let then = facts_as_of_in(&turn.now, &subject, moment)?;
+    let now_facts = Reads::recall_from(&turn.now, &subject)?;
+    let then_live = live_sections(&then.facts);
+    if then_live.is_empty() {
+        return Err(bad(format!(
+            "restore_to '{asked}' names a moment at which {subject} held no sections: it \
+             did not exist yet, or held none. A restore to it would archive every section, \
+             which is not a restoration. Name a later moment, and read it first with \
+             read_document and as_of"
+        )));
+    }
+    let now_live = live_sections(&now_facts);
+    // **A mark names a version by the address it had when the copy was made.**
+    // A rename or a merge since then moved that version, so each mark is read
+    // to where its version is served now before a copy is looked for.
+    let mut marks = std::collections::HashMap::new();
+    for held in &now_live {
+        let Some(mark) = held.fact.fields.get(document::RESTORED_FROM) else {
+            continue;
+        };
+        let Ok(address) = FactAddress::parse(mark) else {
+            continue;
+        };
+        let served = Reads::served_address_in(&turn.now, &address)?;
+        marks.insert(mark.clone(), served.to_string());
+    }
+    let plan = plan_restore(&subject, &then_live, &now_live, &marks, &session, day);
+
+    let unplaced: Vec<String> = plan
+        .touched
+        .iter()
+        .filter(|id| then.unplaced.contains(id))
+        .map(|id| format!("{subject}#{}", id.0))
+        .collect();
+    if !unplaced.is_empty() {
+        return Err(bad(format!(
+            "restore_to '{asked}' would place {}, whose state at that moment rests on a \
+             write recorded before writes carried a moment, so no moment places it. \
+             Nothing was written. Restore the others by editing those sections with \
+             update_fact",
+            unplaced.join(", ")
+        )));
+    }
+    let mut testimony: Vec<String> = plan.testimony.iter().map(ToString::to_string).collect();
+    testimony.sort();
+    testimony.dedup();
+    if !testimony.is_empty() && !confirmed {
+        return Err(bad(format!(
+            "restore_to '{asked}' would change {} whose wording is testimony, the \
+             operator's own words: {}. A restore may not put the operator's old words back \
+             over the current ones on its own say-so, because what replaced them may be \
+             their own correction. Nothing was written. Send confirmed_by_user: true once \
+             the operator has confirmed it",
+            crate::answer::counted(testimony.len(), "section", "sections"),
+            testimony.join(", ")
+        )));
+    }
+    words_resolve(
+        &turn.now,
+        plan.steps.iter().filter_map(|step| match step {
+            Step::Recreate { new, .. } => Some(new.as_ref()),
+            _ => None,
+        }),
+        &[],
+    )?;
+
+    let before = scan(&turn.now, &subject)?;
+    let (mut rewritten, mut recreated, mut archived) = (Vec::new(), Vec::new(), Vec::new());
+    let mut heading_record: Option<String> = None;
+    for step in plan.steps {
+        match step {
+            Step::Rewrite { address, patch } => {
+                turn.edit(&address, *patch)?;
+                rewritten.push(address.to_string());
+            }
+            Step::Archive { address } => {
+                let patch = FactPatch {
+                    status: Some(FactStatus::Archived),
+                    ..Default::default()
+                };
+                turn.edit(&address, patch)?;
+                archived.push(address.to_string());
+            }
+            Step::Recreate {
+                old,
+                mut new,
+                continues,
+            } => {
+                if let Some(link) = continues {
+                    let heading = link.or_else(|| heading_record.clone()).expect(
+                        "a chunk that carries a section on comes after the heading it follows",
+                    );
+                    new.fields.insert(document::CONTINUES.to_string(), heading);
+                }
+                let is_heading = continues_none(&new);
+                let record = turn.capture(*new)?;
+                let fact = turn.fact(&record)?;
+                if is_heading {
+                    heading_record = Some(fact.id.0.clone());
+                }
+                recreated.push(serde_json::json!({
+                    "from": old.to_string(),
+                    "to": fact.address().to_string(),
+                }));
+            }
+        }
+    }
+    let changed = Changed::of_thing(before.as_ref(), scan(&turn.now, &subject)?.as_ref());
+    let landed = serde_json::json!({ "document": subject.as_str() }).to_string();
+    Ok((
+        Restored {
+            subject,
+            rewritten,
+            recreated,
+            archived,
+            changed,
+        },
+        landed,
+    ))
+}
+
 /// **A document's records as they stood at one moment**, rebuilt so the same
 /// reading code that serves today's page serves that one.
 pub(crate) struct AsOf {
@@ -348,6 +484,78 @@ const SECTION_KEYS: [&str; 4] = [
     document::EDGES,
     document::CONTINUES,
 ];
+
+/// **Rebuild a document's records as they stood at `moment`.** Each record
+/// takes its newest write at or before the moment, and each section key its
+/// newest write at or before it. A record with no write by then did not exist
+/// and is left out; a record whose write by then was an archive is present
+/// and archived. A write with no moment is older than every write with one.
+///
+/// **`subject` is the handle the document wears now**: the merge events name a
+/// survivor by it, so both callers resolve what a caller sent first.
+fn facts_as_of_in(
+    state: &State,
+    subject: &EntityId,
+    moment: jiff::Timestamp,
+) -> Result<AsOf, MemoryError> {
+    let facts = Reads::recall_from(state, subject)?;
+    let chains = Reads::claim_histories_from(state, subject)?;
+    let trails = Reads::key_trails_from(state, subject)?;
+    let by_then = |written_at: Option<jiff::Timestamp>| written_at.is_none_or(|at| at <= moment);
+    // **A claim that came in through a merge made after `moment` was not on
+    // this document then.** A merge moves claims and keeps their dates, so
+    // their writes alone would place them here from the day they were made.
+    // The merge event names the ids they wear under this document.
+    let arrived_later: std::collections::HashSet<FactId> = state
+        .merge_events(Some(subject))
+        .into_iter()
+        .filter(|event| &event.survivor == subject && event.merged_at > moment)
+        .flat_map(|event| event.claims.into_iter().map(|(_, now)| now))
+        .collect();
+    let mut kept = Vec::with_capacity(facts.len());
+    let mut unplaced = Vec::new();
+    for mut fact in facts {
+        if arrived_later.contains(&fact.id) {
+            continue;
+        }
+        let Some(write) = chains
+            .get(&fact.id)
+            .and_then(|chain| chain.iter().rev().find(|write| by_then(write.written_at)))
+        else {
+            continue;
+        };
+        if write.written_at.is_none() {
+            unplaced.push(fact.id.clone());
+        }
+        fact.content = write.content.clone();
+        fact.details = write.details.clone();
+        fact.status = write.status;
+        fact.provenance = write.provenance;
+        fact.standing = write.standing;
+        for key in SECTION_KEYS {
+            let held = trails
+                .record_writes
+                .iter()
+                .filter(|w| w.fact == fact.id && w.key == key && by_then(w.written_at))
+                .max_by_key(|w| w.ordinal)
+                .and_then(|w| w.value.clone());
+            match held {
+                Some(value) => {
+                    fact.fields.insert(key.to_string(), value);
+                }
+                None => {
+                    fact.fields.remove(key);
+                }
+            }
+        }
+        kept.push(fact);
+    }
+    Ok(AsOf {
+        facts: kept,
+        moment,
+        unplaced,
+    })
+}
 
 impl Jojobot {
     /// **The instant a caller's `as_of` names.** A day means the end of that
@@ -382,308 +590,82 @@ impl Jojobot {
         })
     }
 
-    /// **Put a document back as it stood at a moment.** Every section that
-    /// differs gets a new write carrying its old wording, through the writes the
-    /// verbs make; a section archived since comes back as a new record that names
-    /// the archived one; a section made since is archived. Nothing is rewritten
-    /// in the history.
+    /// **Put a document back as it stood at a moment**, decided and saved in one
+    /// turn. Every section that differs gets a new write carrying its old wording;
+    /// a section archived since comes back as a new record that names the
+    /// archived one; a section made since is archived. Nothing is rewritten in
+    /// the history.
     ///
-    /// **All is checked before any is written.** A restore that would change a
-    /// section whose wording is testimony is refused whole unless the call is
+    /// **All the writes commit together or none do.** A restore that would change
+    /// a section whose wording is testimony is refused whole unless the call is
     /// confirmed, one to a moment the document held nothing is refused, and one
-    /// that rests on a write with no moment is refused naming it. A store that
-    /// stops partway leaves what landed, and a second call finishes: it works out
-    /// what is left from what is stored.
-    pub(crate) async fn restore_document(
+    /// that rests on a write with no moment is refused naming it.
+    pub(super) async fn restore_document(
         &self,
-        subject: &EntityId,
+        call: &Writing<'_>,
+        document: &str,
         asked: &str,
         confirmed: bool,
         day: Date,
-        caller: &crate::caller::Caller,
-    ) -> Result<Answer, McpError> {
-        // **The document is read and written under the handle it wears now**, so a
-        // caller holding a name it wore once restores the same records.
-        let subject = &match self.current_handle(subject).await {
-            Ok(subject) => subject,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        let refuse = |why: String| memory_declined("put_document", MemoryError::InvalidFact(why));
-        let moment = match self.moment_of(asked, Some(caller)).await {
+    ) -> Result<Answer, Halt> {
+        let moment = match self.moment_of(asked, Some(&call.caller)).await {
             Ok(moment) => moment,
-            Err(e) => return memory_declined("put_document", e),
+            Err(e) => return Err(call.declined(e)),
         };
-        // Held from the read to the last write, for the reason a put holds it.
-        let _placing = match self.hold_placing(subject).await {
-            Ok(guard) => guard,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        let then = match self.facts_as_of(subject, moment).await {
-            Ok(then) => then,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        let now_facts = match self.reads.recall(subject) {
-            Ok(facts) => facts,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        let then_live = live_sections(&then.facts);
-        if then_live.is_empty() {
-            return refuse(format!(
-                "restore_to '{asked}' names a moment at which {subject} held no sections: it \
-                 did not exist yet, or held none. A restore to it would archive every section, \
-                 which is not a restoration. Name a later moment, and read it first with \
-                 read_document and as_of"
-            ));
-        }
-        let now_live = live_sections(&now_facts);
-        // **A mark names a version by the address it had when the copy was made.**
-        // A rename or a merge since then moved that version, so each mark is read
-        // to where its version is served now before a copy is looked for.
-        let mut marks = std::collections::HashMap::new();
-        for held in &now_live {
-            let Some(mark) = held.fact.fields.get(document::RESTORED_FROM) else {
-                continue;
-            };
-            let Ok(address) = FactAddress::parse(mark) else {
-                continue;
-            };
-            match self.served_address(&address).await {
-                Ok(served) => marks.insert(mark.clone(), served.to_string()),
-                Err(e) => return memory_declined("put_document", e),
-            };
-        }
-        let plan = plan_restore(
-            subject,
-            &then_live,
-            &now_live,
-            &marks,
-            caller.sid.as_str(),
+        let restore = Restore {
+            document: document.to_string(),
+            asked: asked.to_string(),
+            moment,
+            confirmed,
             day,
-        );
-
-        let unplaced: Vec<String> = plan
-            .touched
-            .iter()
-            .filter(|id| then.unplaced.contains(id))
-            .map(|id| format!("{subject}#{}", id.0))
-            .collect();
-        if !unplaced.is_empty() {
-            return refuse(format!(
-                "restore_to '{asked}' would place {}, whose state at that moment rests on a \
-                 write recorded before writes carried a moment, so no moment places it. \
-                 Nothing was written. Restore the others by editing those sections with \
-                 update_fact",
-                unplaced.join(", ")
-            ));
-        }
-        let mut testimony: Vec<String> = plan.testimony.iter().map(ToString::to_string).collect();
-        testimony.sort();
-        testimony.dedup();
-        if !testimony.is_empty() && !confirmed {
-            return refuse(format!(
-                "restore_to '{asked}' would change {} whose wording is testimony, the \
-                 operator's own words: {}. A restore may not put the operator's old words back \
-                 over the current ones on its own say-so, because what replaced them may be \
-                 their own correction. Nothing was written. Send confirmed_by_user: true once \
-                 the operator has confirmed it",
-                crate::answer::counted(testimony.len(), "section", "sections"),
-                testimony.join(", ")
-            ));
-        }
-        match self.reads.at(|state| {
-            plan.steps.iter().find_map(|step| match step {
-                Step::Recreate { new, .. } => jojobot_domain::memory::mention::refusal_for_words(
-                    &state.kind_set(),
-                    &new.content,
-                    new.details.as_deref(),
-                    &[],
-                    &jojobot_domain::log::claims::Written(state),
-                ),
-                _ => None,
-            })
-        }) {
-            Ok(Some(refused)) | Err(refused) => return memory_declined("put_document", refused),
-            Ok(None) => {}
-        }
-
-        let before = self.as_it_stands(subject).await;
-        let total = plan.steps.len();
-        let mut rewritten: Vec<String> = Vec::new();
-        let mut recreated: Vec<serde_json::Value> = Vec::new();
-        let mut archived: Vec<String> = Vec::new();
-        let mut heading_record: Option<String> = None;
-        for step in plan.steps {
-            let written = match step {
-                Step::Rewrite { address, patch } => {
-                    let outcome = self.writes.update_fact(&address, *patch, &caller.bot).await;
-                    landed_fact(outcome).map(|_| rewritten.push(address.to_string()))
-                }
-                Step::Archive { address } => {
-                    let patch = FactPatch {
-                        status: Some(FactStatus::Archived),
-                        session: Some(caller.sid.as_str().to_string()),
-                        ..Default::default()
-                    };
-                    let outcome = self.writes.update_fact(&address, patch, &caller.bot).await;
-                    landed_fact(outcome).map(|_| archived.push(address.to_string()))
-                }
-                Step::Recreate {
-                    old,
-                    mut new,
-                    continues,
-                } => {
-                    if let Some(link) = continues {
-                        let heading = link.or_else(|| heading_record.clone()).expect(
-                            "a chunk that carries a section on comes after the heading it follows",
-                        );
-                        new.fields.insert(document::CONTINUES.to_string(), heading);
-                    }
-                    let is_heading = continues_none(&new);
-                    let outcome = self.writes.capture(*new).await;
-                    landed_fact(outcome).map(|fact| {
-                        if is_heading {
-                            heading_record = Some(fact.id.0.clone());
-                        }
-                        recreated.push(serde_json::json!({
-                            "from": old.to_string(),
-                            "to": fact.address().to_string(),
-                        }));
-                    })
-                }
-            };
-            if let Err(refused) = written {
-                let done = rewritten.len() + recreated.len() + archived.len();
-                let to_finish = format!(
-                    "{done} of {total} writes landed and stay. Send the same restore_to again: \
-                     it works out what is left from what is stored and writes only that"
-                );
-                return super::documents::stopped_with(
-                    refused,
-                    serde_json::json!({
-                        "rewritten": rewritten,
-                        "recreated": recreated,
-                        "archived": archived,
-                        "not_written": total - done,
-                        "to_finish": to_finish,
-                    }),
-                    format!("the store stopped partway: {to_finish}"),
-                );
-            }
-        }
-
-        self.beat("put_document", subject.as_str(), Some(caller.sid.as_str()))
-            .await;
-        let changed_count = rewritten.len() + recreated.len() + archived.len();
-        let mut layers = Vec::new();
+            session: call.caller.sid.as_str().to_string(),
+        };
+        let by = Actor::Bot(call.caller.bot.clone());
+        let run = Some(restore.session.clone());
+        let job = self.capture_job(&by, call.reads.clone());
+        // **Not armed**, so a restore takes no request id: sent twice it writes
+        // nothing the second time.
+        let restored = claims::job::within(
+            job,
+            Box::pin(
+                self.writes
+                    .decide(by, run, move |turn| sections_restored(turn, restore)),
+            ),
+        )
+        .await
+        .map_err(|refused: Refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        call.beat(restored.subject.as_str()).await;
+        let changed_count =
+            restored.rewritten.len() + restored.recreated.len() + restored.archived.len();
         let body = serde_json::json!({
-            "document": subject.as_str(),
+            "document": restored.subject.as_str(),
             "restored": {
                 "asked": asked,
                 "moment": moment.to_string(),
                 "changed": changed_count,
-                "rewritten": rewritten,
-                "recreated": recreated,
-                "archived": archived,
+                "rewritten": restored.rewritten,
+                "recreated": restored.recreated,
+                "archived": restored.archived,
             },
         });
-        let changed = self.changed_on(&before, subject).await;
-        layers.extend(changed.layers());
+        let mut layers = restored.changed.layers();
         layers.extend(crate::answer::postcondition_layers(format!(
-            "{subject} was put back as it stood at {moment}: {}. read_document returns it, \
+            "{} was put back as it stood at {moment}: {}. read_document returns it, \
              and the history of every section still holds every version.",
+            restored.subject,
             crate::answer::counted(changed_count, "write", "writes")
         )));
-        Ok(super::receipt::composed_receipt(body, layers))
+        Ok(call.receipt(body, layers))
     }
 
-    /// **Rebuild a document's records as they stood at `moment`.** Each record
-    /// takes its newest write at or before the moment, and each section key its
-    /// newest write at or before it. A record with no write by then did not exist
-    /// and is left out; a record whose write by then was an archive is present
-    /// and archived. A write with no moment is older than every write with one.
-    ///
-    /// **`subject` is the handle the document wears now**: the merge events name a
-    /// survivor by it, so both callers resolve what a caller sent first.
+    /// [`facts_as_of_in`], over the State as it stands.
     pub(crate) async fn facts_as_of(
         &self,
         subject: &EntityId,
         moment: jiff::Timestamp,
     ) -> Result<AsOf, MemoryError> {
-        let facts = self.reads.recall(subject)?;
-        let chains = self.reads.claim_histories(subject)?;
-        let trails = self.reads.key_trails(subject)?;
-        let by_then =
-            |written_at: Option<jiff::Timestamp>| written_at.is_none_or(|at| at <= moment);
-        // **A claim that came in through a merge made after `moment` was not on
-        // this document then.** A merge moves claims and keeps their dates, so
-        // their writes alone would place them here from the day they were made.
-        // The merge event names the ids they wear under this document.
-        let arrived_later: std::collections::HashSet<FactId> = self
-            .reads
-            .merge_events(Some(subject))
-            .into_iter()
-            .filter(|event| &event.survivor == subject && event.merged_at > moment)
-            .flat_map(|event| event.claims.into_iter().map(|(_, now)| now))
-            .collect();
-        let mut kept = Vec::with_capacity(facts.len());
-        let mut unplaced = Vec::new();
-        for mut fact in facts {
-            if arrived_later.contains(&fact.id) {
-                continue;
-            }
-            let Some(write) = chains
-                .get(&fact.id)
-                .and_then(|chain| chain.iter().rev().find(|write| by_then(write.written_at)))
-            else {
-                continue;
-            };
-            if write.written_at.is_none() {
-                unplaced.push(fact.id.clone());
-            }
-            fact.content = write.content.clone();
-            fact.details = write.details.clone();
-            fact.status = write.status;
-            fact.provenance = write.provenance;
-            fact.standing = write.standing;
-            for key in SECTION_KEYS {
-                let held = trails
-                    .record_writes
-                    .iter()
-                    .filter(|w| w.fact == fact.id && w.key == key && by_then(w.written_at))
-                    .max_by_key(|w| w.ordinal)
-                    .and_then(|w| w.value.clone());
-                match held {
-                    Some(value) => {
-                        fact.fields.insert(key.to_string(), value);
-                    }
-                    None => {
-                        fact.fields.remove(key);
-                    }
-                }
-            }
-            kept.push(fact);
-        }
-        Ok(AsOf {
-            facts: kept,
-            moment,
-            unplaced,
-        })
-    }
-
-    /// **Where an address a caller holds reads now**: moved by the merge walk when
-    /// a merge moved its claim, and homed under the handle its thing answers to.
-    pub(crate) async fn served_address(
-        &self,
-        address: &FactAddress,
-    ) -> Result<FactAddress, MemoryError> {
-        let address = self
-            .reads
-            .moved_address(address)?
-            .unwrap_or_else(|| address.clone());
-        Ok(FactAddress::new(
-            self.current_handle(&address.home).await?,
-            address.local,
-        ))
+        self.reads
+            .at(|state| facts_as_of_in(state, subject, moment))?
     }
 }
 
@@ -857,39 +839,6 @@ fn seams_after_a_move(
         }
     }
     (head_edges, others)
-}
-
-/// **A refusal that came after some writes had landed**, carrying what landed.
-/// A refusal that is an answer gains the keys; one that is an error gains them
-/// in its data, and its stock words, which say nothing was written, are replaced
-/// by `words` because here they would be false.
-pub(crate) fn stopped_with(
-    refused: Result<Answer, McpError>,
-    carried: serde_json::Value,
-    words: String,
-) -> Result<Answer, McpError> {
-    match refused {
-        Ok(refused) => {
-            let mut body = refused.core();
-            body.as_object_mut()
-                .expect("a refusal body is an object")
-                .extend(carried.as_object().cloned().unwrap_or_default());
-            Ok(refused.with_core(body))
-        }
-        Err(error) => {
-            let mut data = error.data.unwrap_or_else(|| serde_json::json!({}));
-            if let (Some(data), Some(carried)) = (data.as_object_mut(), carried.as_object()) {
-                data.extend(carried.clone());
-            }
-            Err(crate::answer::protocol_error(
-                error.code,
-                words,
-                Some(data),
-                "ProtocolError",
-                None,
-            ))
-        }
-    }
 }
 
 #[cfg(test)]

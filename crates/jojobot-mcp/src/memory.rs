@@ -209,6 +209,7 @@ impl Jojobot {
     ///
     /// This is the one place that decides the key; every caller that places
     /// sections passes the name it has and takes what this returns.
+    #[cfg(test)]
     pub(crate) async fn hold_placing(
         &self,
         thing: &EntityId,

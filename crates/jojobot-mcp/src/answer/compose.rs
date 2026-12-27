@@ -450,11 +450,6 @@ impl Answer {
             .collect()
     }
 
-    /// Change fitted data without losing call-end layers or the held finisher.
-    pub(crate) fn with_core(&self, core: Value) -> Self {
-        self.reframe(core, self.layers.clone())
-    }
-
     pub(crate) fn reframe(&self, core: Value, layers: Vec<Layer>) -> Self {
         let mut answer = Self::new(core, layers).with_notes(self.notes.clone());
         if answer.excluded.is_none() {

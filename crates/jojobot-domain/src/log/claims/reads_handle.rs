@@ -723,7 +723,11 @@ impl Reads {
 
     /// **The trails of every key a thing holds**, each note served rendered.
     pub fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
-        self.served(entity, |state, object, _| {
+        self.at(|state| Self::key_trails_from(state, entity))?
+    }
+
+    pub fn key_trails_from(state: &State, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
+        Self::served_from(state, entity, |state, object, _| {
             let mut trails = state.key_trails_served(object);
             // **The notes and the values a reader is served**: a value holding a stored mark
             // reads as the handle its badge answers to, as the fields of the thing do.
