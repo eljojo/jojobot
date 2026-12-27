@@ -139,6 +139,22 @@ impl Asked {
     fn of(args: &mut CaptureArgs, today: jiff::civil::Date) -> Result<Self, Halt> {
         let address = |raw: &String| FactAddress::parse(raw).map_err(crate::answer::lane_error);
         let (items, form) = Item::all(args)?;
+        // A word that names no outcome is a call the schema does not allow.
+        if let Some(word) = args.check_in.as_deref()
+            && attention::Outcome::of_token(word).is_none()
+        {
+            let words = attention::Outcome::ALL
+                .map(attention::Outcome::as_token)
+                .join(", ");
+            return Err(crate::answer::protocol_error(
+                rmcp::model::ErrorCode::INVALID_PARAMS,
+                format!("check_in takes one of: {words}"),
+                None,
+                "ProtocolError",
+                None,
+            )
+            .into());
+        }
         let new = NewFact {
             provenance: parse_provenance(args.provenance.as_deref())?,
             standing: args.standing.as_deref().map(parse_standing).transpose()?,
