@@ -453,6 +453,77 @@ async fn an_inbound_walk_answers_a_link_written_while_it_reads() {
     );
 }
 
+/// A write that lands while a walk reads, and links nothing to it, does not make
+/// the walk read what it left out.
+// The hook joins the write, so the write needs a worker the hook does not hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_inbound_walk_reads_no_more_after_a_write_that_links_nothing_in() {
+    let mut jojobot = crate::harness::handler_shipped();
+    let acting = run_on(&jojobot, "2026-03-15").await;
+    make_bot(&jojobot, "delta").await;
+    work_with(&jojobot, "work:alpha", &[("owner", "bot:otto")]).await;
+    work_with(&jojobot, "work:gamma", &[("owner", "bot:delta")]).await;
+    work_with(&jojobot, "work:tau", &[("owner", "bot:delta")]).await;
+    let writer = jojobot.clone();
+    let sid = acting.clone();
+    let written = std::sync::atomic::AtomicBool::new(false);
+    let reads = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    jojobot.reads = jojobot.reads.clone().with_subject_fault({
+        let reads = reads.clone();
+        move |name, subject| {
+            if name != "recall" {
+                return Ok(());
+            }
+            reads.lock().unwrap().push(subject.to_string());
+            if subject == "work:alpha" && !written.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let (writer, sid) = (writer.clone(), sid.clone());
+                tokio::task::block_in_place(|| {
+                    std::thread::spawn(move || {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("a runtime for the write")
+                            .block_on(capture_ok(
+                                &writer,
+                                with_args(
+                                    capture_args("work:tau", "it has a dent"),
+                                    json!({"sid": sid}),
+                                ),
+                            ));
+                    })
+                    .join()
+                    .expect("the write lands");
+                });
+            }
+            Ok(())
+        }
+    });
+
+    let answer = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("bot:otto"),
+            json!({"follow": with_args(no_follow(), json!({"direction": "in"})),"sid": acting}),
+        ),
+    )
+    .await;
+
+    let connected = answer["objects"][0]["connected"]
+        .as_array()
+        .expect("a walk nests what it reaches");
+    assert!(
+        connected.iter().any(|object| object["id"] == "work:alpha"),
+        "{answer}"
+    );
+    let reads = reads.lock().unwrap();
+    assert!(
+        !reads
+            .iter()
+            .any(|read| read == "work:gamma" || read == "work:tau"),
+        "{reads:?}"
+    );
+}
+
 /// A thing that links in and cannot be read is named under `unreadable`.
 #[tokio::test]
 async fn an_inbound_walk_names_a_thing_that_links_in_and_cannot_be_read() {
