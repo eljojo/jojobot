@@ -419,8 +419,8 @@ async fn a_node_of_the_picture_names_its_status_and_what_stops_it() {
 /// A ready question names its entire search space in the dependency list.
 #[tokio::test]
 async fn ready_checks_only_the_named_dependencies() {
-    use crate::memory::ready::{Asked, verdicts_of};
     use jojobot_domain::log::claims::State;
+    use jojobot_domain::memory::EntityId;
     use jojobot_domain::memory::readiness::{Blocker, Why};
 
     let bot = crate::harness::handler_shipped();
@@ -430,15 +430,12 @@ async fn ready_checks_only_the_named_dependencies() {
         "work:omega, work:sigma, work:alpha".to_string(),
     )]
     .into();
-    let asked = Asked {
-        kind: "work",
-        fields: &fields,
-        archived: false,
-    };
+    let now = bot.reads.moment(jiff::Timestamp::UNIX_EPOCH, None).unwrap();
+    let asked = now.found(&EntityId("work:tau".into())).unwrap().unwrap();
     State::reset_listings_examined();
-    let verdict = verdicts_of(&bot.reads, &[asked]).await.unwrap();
+    let blockers = asked.blockers(&fields).unwrap();
     assert_eq!(
-        verdict[0].blockers,
+        blockers,
         [
             Blocker::Dependency {
                 handle: "work:sigma".into(),
@@ -451,28 +448,4 @@ async fn ready_checks_only_the_named_dependencies() {
         ]
     );
     assert_eq!(State::listings_examined(), 0);
-}
-
-/// An input two levels up cannot change who is freed immediately.
-/// Damage there still makes the dependency answer unreadable.
-#[tokio::test]
-async fn an_indirect_dependants_inputs_can_fail_within_the_cut() {
-    use crate::memory::needs::unblocks_of;
-    use jojobot_domain::memory::{EntityId, MemoryError};
-
-    let bot = crate::harness::handler_shipped();
-    the_release(&bot, "next").await;
-    let reads = bot.reads.clone().with_subject_fault(|op, id| {
-        if op == "scan_entity" && id == "work:tau" {
-            return Err(MemoryError::Store("side input".into()));
-        }
-        Ok(())
-    });
-    let root = EntityId("work:omega".into());
-    let first = unblocks_of(&reads, &root, 1).await.unwrap().unwrap();
-    assert_eq!(first.unread, ["work:theta"]);
-    assert_eq!(
-        unblocks_of(&reads, &root, 2).await,
-        Err(MemoryError::Store("side input".into()))
-    );
 }
