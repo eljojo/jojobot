@@ -11,6 +11,16 @@ const COMPACTION_TEACHING: &str = "Your context was reported compacted, so what 
 const AGAIN: &str = "Call start_here with your bot name and no resume to see what there is.";
 
 impl Jojobot {
+    /// The role a start claims: the one it names, or else the one its bot carries.
+    fn role_a_start_asked(&self, asked: &Start) -> Option<String> {
+        let carried = || {
+            let mut held = self.reads.fields(&asked.bot).ok()?;
+            let role = held.remove(jojobot_domain::memory::CLAIMS_ROLE)?;
+            Some(role.trim().to_string()).filter(|role| !role.is_empty())
+        };
+        asked.claim.clone().or_else(carried)
+    }
+
     /// **What the last sitting that closed properly left for this one.**
     ///
     /// 🚨 **Wrapping used to be how a run disappeared.** Only live and
@@ -311,17 +321,8 @@ pub(super) fn claim_block(
 
 /// The session block of a start the store could not decide, and the role that start claims: the
 /// run and its role are one save, so the same call asks for both again.
-fn unreachable(role: Option<String>) -> serde_json::Value {
-    let mut block = serde_json::json!({ "available": false, "note": BOARD_UNREACHABLE });
-    if let Some(role) = role {
-        block["claim"] = serde_json::json!({
-            "role": role,
-            "status": "unavailable",
-            "note": "the role is claimed in the same save as the run, so neither was written. The \
-                     same boot sent again claims it.",
-        });
-    }
-    block
+fn unreachable() -> serde_json::Value {
+    serde_json::json!({ "available": false, "note": BOARD_UNREACHABLE })
 }
 
 impl Jojobot {
@@ -382,9 +383,12 @@ impl Jojobot {
                 // run it had is asked again.
                 match (asked.compacted, &asked.ask) {
                     (false, Ask::Look | Ask::New { .. }) => {
-                        let mut held = self.reads.fields(bot).unwrap_or_default();
-                        let carried = held.remove(jojobot_domain::memory::CLAIMS_ROLE);
-                        Ok(unreachable(asked.claim.clone().or(carried)))
+                        let mut block = unreachable();
+                        // The caller is told that it holds no role it asked for.
+                        if let Some(role) = self.role_a_start_asked(asked) {
+                            block["claim"] = claim_block(&role, &Claim::Failed(refused), None);
+                        }
+                        Ok(block)
                     }
                     _ => Err(unanswered()),
                 }
