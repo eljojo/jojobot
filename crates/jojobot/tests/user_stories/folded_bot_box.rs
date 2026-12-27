@@ -211,3 +211,58 @@ async fn a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors() {
     let answer = own.call("list_sent", json!({})).await.json();
     assert_eq!(listed(answer), [(sent[1].clone(), json!("bot:marge"))]);
 }
+
+/// **Mail that waits in a bot's box when the bot is folded is read by nobody.**
+/// The folded bot's run acts as the survivor, and the survivor owns another box.
+/// The post stays `new` for its sender.
+#[tokio::test]
+async fn mail_that_waits_in_a_folded_bots_box_is_read_by_nobody() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:lisa", "Lisa").await;
+    let waiting = s
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa", "body": "the damper is stuck"}),
+        )
+        .await
+        .json();
+    assert_eq!(box_as::counts_as(&story, "bot:lisa").await, (1, 0, 0));
+    let old_run = story.as_bot("bot:lisa").await;
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+
+    // A later post proves that both readers do take what reaches them.
+    let later = s
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa", "body": "the flue is clear"}),
+        )
+        .await
+        .json();
+    let taken = |answer: Value| -> Vec<Value> {
+        let messages = answer["messages"].as_array().expect("a list of messages");
+        messages.iter().map(|m| m["id"].clone()).collect()
+    };
+    let by_old_run = old_run.call("read_mailbox", json!({})).await.json();
+    assert_eq!(taken(by_old_run), [later["id"].clone()]);
+    let by_survivor = story
+        .as_bot("bot:marge")
+        .await
+        .call("read_mailbox", json!({"new_only": false}))
+        .await
+        .json();
+    assert_eq!(taken(by_survivor), [later["id"].clone()]);
+
+    let sent = s
+        .call("list_sent", json!({"sender": "bot:otto"}))
+        .await
+        .json();
+    let held = sent["messages"]
+        .as_array()
+        .expect("a list of messages")
+        .iter()
+        .find(|m| m["id"] == waiting["id"])
+        .unwrap_or_else(|| panic!("the first post is still listed: {sent}"));
+    assert_eq!(held["state"], "new", "{sent}");
+}
