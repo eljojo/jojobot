@@ -384,3 +384,29 @@ async fn a_journal_whose_save_is_unknown_says_to_read_before_writing_again() {
         "{answer}"
     );
 }
+
+/// **A put is refused over a store that is out and over a damaged document**, as every write is,
+/// and it does not pass for want of a size to measure.
+#[tokio::test]
+async fn a_put_is_refused_over_an_outage_and_over_stored_damage() {
+    let put = || json!({"document": "document:gamma", "markdown": "# Kiln\n\nCold.\n"});
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    one.add("document:gamma", "Gamma manual").await;
+    story.stops_the_log(Stopped::Store);
+    let answer = refuses(&story, &one, ("put_document", put()), "Store", "retry").await;
+    carries(&answer, None, &[]);
+
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    one.add("document:gamma", "Gamma manual").await;
+    one.add("document:theta", "Theta manual").await;
+    story.merge_loop("document:gamma", "document:theta").await;
+    let answer = refuses(
+        &story,
+        &one,
+        ("put_document", put()),
+        "StoredDamage",
+        "person",
+    )
+    .await;
+    carries(&answer, None, &[]);
+}
