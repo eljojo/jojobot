@@ -3,10 +3,12 @@
 //! spawns the real binary over a store it prepared, times process start to the
 //! first answer of `/healthz`, reads the peak resident memory of the server and its store, and
 //! prints one line. The release promises a boot under [`BOOT_BOUND`] and a process
-//! under [`memory_bound_kib`] (the `memoryMax` of the NixOS module). **Only the memory
-//! bound fails a case**, with the measured number, on both boots. The wall time and the
-//! cpu time of each boot are reported against [`BOOT_BOUND`] on every run and never fail
-//! it, because wall time moves with the runner.
+//! under [`memory_bound_kib`] (the `memoryMax` of the NixOS module). The memory bound
+//! fails a case, with the measured number, on both boots. **A start from a snapshot
+//! also fails a case when both of its boots take [`BOOT_BOUND`] or longer.** A boot
+//! that replays the log never fails on time: it is the one boot after the shape of the
+//! State changes. The wall time and the cpu time of each boot are reported against
+//! [`BOOT_BOUND`] on every run.
 //!
 //! The store is the one the last deployed build recorded (`UPGRADE_FIXTURE_DIR`,
 //! as for the upgrade gate), booted once by the binary under test, with [`EVENTS`]
@@ -32,7 +34,8 @@ use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
 use jojobot_domain::teaching::events::{RunId, TeachingEvent};
 
-/// The release's boot promise.
+/// The release's boot promise, and the limit of a start from a snapshot. Such a start
+/// is far under it on a CI runner, so the load of the runner does not reach it.
 const BOOT_BOUND: Duration = Duration::from_secs(20);
 
 /// **The memory the unit may use**, read from the NixOS module's `memoryMax`
@@ -1706,8 +1709,8 @@ fn copy_of(state: &Scratch, name: &str) -> Scratch {
 /// resident (the caller stops it), on a copy made before the first, so the files
 /// the second reads are the bytes the first read, and the page cache holds them. **Both
 /// boots are reported against the 20 s** (wall and cpu), and **the memory bound is
-/// asserted on both**. Neither boot fails on time: the second is not faster than the
-/// first on the shared runner, so no boot stands for a restart on the same host.
+/// asserted on both**. Returns the wall time of the faster boot: the other jobs of
+/// the runner can hold up one boot, and seldom both.
 fn measured_twice(case: &str, size: &Size, run: &mut Running, copy: Scratch) -> Duration {
     let first = measure(case, size, run);
     let mut again = spawn(copy);
@@ -1742,7 +1745,18 @@ fn measured_twice(case: &str, size: &Size, run: &mut Running, copy: Scratch) -> 
     }
     assert_memory(case, &first);
     assert_memory(&format!("{case} second boot"), &second);
-    second.took
+    first.took.min(second.took)
+}
+
+/// **A start from a snapshot stays within [`BOOT_BOUND`].** It is the start of every
+/// restart, so a change that makes it much slower fails here.
+fn assert_start_from_snapshot(case: &str, faster: Duration) {
+    assert!(
+        faster < BOOT_BOUND,
+        "{case}: the faster of two starts from a snapshot took {} ms, over {} ms",
+        faster.as_millis(),
+        BOOT_BOUND.as_millis()
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -1754,8 +1768,7 @@ struct Boot {
     store: u64,
 }
 
-/// Only memory fails a case. Wall time and cpu time are reported against
-/// `BOOT_BOUND` on every run and never fail it: wall time moves with the runner.
+/// The memory of one boot stays under the module's bound.
 fn assert_memory(case: &str, boot: &Boot) {
     let Boot {
         took: _,
@@ -1823,12 +1836,15 @@ async fn case(name: &str, plan: Plan, from_snapshot: bool) {
     let size = prepare(&state, plan, EVENTS).await;
     let copy = copy_of(&state, &format!("jojobot-measure-{name}-again"));
     let mut run = spawn(state);
-    measured_twice(name, &size, &mut run, copy);
+    let faster = measured_twice(name, &size, &mut run, copy);
     let line = run.log_boot();
     assert!(
         line.contains(&format!("from_snapshot={from_snapshot}")),
         "{name}: the boot took the other path: {line}"
     );
+    if from_snapshot {
+        assert_start_from_snapshot(name, faster);
+    }
     let _ = run.stopped();
 }
 
@@ -1888,12 +1904,13 @@ async fn a_boot_after_a_crash_loads_the_snapshot_the_stop_left() {
     let state = second.killed();
     let copy = copy_of(&state, "jojobot-measure-crash-again");
     let mut third = spawn(state);
-    measured_twice("crash", &size, &mut third, copy);
+    let faster = measured_twice("crash", &size, &mut third, copy);
     assert!(
         third.log_boot().contains("from_snapshot=true"),
         "{}",
         third.log_boot()
     );
+    assert_start_from_snapshot("crash", faster);
     let _ = third.stopped();
 }
 
@@ -1948,7 +1965,7 @@ async fn an_orderly_stop_publishes_a_snapshot_the_next_boot_loads() {
     );
     let copy = copy_of(&state, "jojobot-measure-stop-again");
     let mut second = spawn(state);
-    measured_twice("stop", &size, &mut second, copy);
+    let faster = measured_twice("stop", &size, &mut second, copy);
     // The stop's snapshot covers the head: loaded, with nothing left to replay.
     assert!(
         second.log_boot().contains("from_snapshot=true"),
@@ -1968,5 +1985,6 @@ async fn an_orderly_stop_publishes_a_snapshot_the_next_boot_loads() {
         second.log_boot()
     );
     assert_eq!(second.boot_field("head"), covered, "{}", second.log_boot());
+    assert_start_from_snapshot("stop", faster);
     let _ = second.stopped();
 }
