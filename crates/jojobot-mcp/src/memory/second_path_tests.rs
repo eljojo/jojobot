@@ -88,23 +88,61 @@ impl World {
         )
     }
 
-    /// The call as the dispatch runs it when it names a `request_id`.
+    /// The call as the dispatch runs it when it names a `request_id`, the refusal at the door
+    /// included.
     async fn under_id(&self, verb: &str, arguments: Value) -> Value {
-        let scope = self.begin(verb, &arguments).await;
-        request::within(scope, self.say(verb, arguments)).await
+        match self.request_begins(verb, &arguments).await {
+            crate::request::Begun::Fresh(scope, _flight) => {
+                request::within(scope, self.say(verb, arguments)).await
+            }
+            crate::request::Begun::Refused(answer) => json_of(&answer),
+            _ => panic!("the id can run"),
+        }
     }
 
-    async fn begin(&self, verb: &str, arguments: &Value) -> Arc<request::Scope> {
+    async fn request_begins(&self, verb: &str, arguments: &Value) -> crate::request::Begun {
         let params = rmcp::model::CallToolRequestParams::new(verb.to_string())
             .with_arguments(arguments.as_object().expect("arguments").clone());
         let sid = arguments["sid"].as_str().expect("a sid");
-        match self
-            .jojobot
+        self.jojobot
             .begin_request(&params, &self.jojobot.call_context(Some(sid), verb, false))
             .await
-        {
+    }
+
+    async fn begin(&self, verb: &str, arguments: &Value) -> Arc<request::Scope> {
+        match self.request_begins(verb, arguments).await {
             crate::request::Begun::Fresh(scope, _flight) => scope,
             _ => panic!("the id can run"),
+        }
+    }
+
+    /// Make the thing. The real store holds no run for the fixture key, so it takes the thing
+    /// from the write handle.
+    async fn ensure(&self, thing: &str) {
+        match self._store {
+            None => ensure(&self.jojobot, thing).await,
+            Some(_) => {
+                let id = EntityId(thing.into());
+                let name = id.slug().to_string();
+                self.jojobot
+                    .writes
+                    .add_entity(NewEntity::new(id, name, "fixture"))
+                    .await
+                    .expect("the store takes it")
+                    .written()
+                    .expect("the thing is made");
+            }
+        }
+    }
+
+    /// A key of a run of `bot`. The store in memory notes it, and the real one boots for it.
+    async fn key_of(&self, bot: &str) -> String {
+        match self._store {
+            None => writing_as_bot(&self.jojobot, bot),
+            Some(_) => {
+                let name = bot.strip_prefix("bot:").expect("a bot's handle");
+                crate::harness::booted(&self.jojobot, name).await
+            }
         }
     }
 
@@ -131,11 +169,11 @@ impl World {
 
 /// `thing:alpha` folded into `thing:beta`.
 async fn folded(world: &World) -> String {
-    ensure(&world.jojobot, "bot:otto").await;
-    ensure(&world.jojobot, "bot:defrag").await;
-    ensure(&world.jojobot, "thing:alpha").await;
-    ensure(&world.jojobot, "thing:beta").await;
-    let sid = writing_as(&world.jojobot);
+    world.ensure("bot:otto").await;
+    world.ensure("bot:defrag").await;
+    world.ensure("thing:alpha").await;
+    world.ensure("thing:beta").await;
+    let sid = world.key_of("bot:otto").await;
     let merged = world
         .say(
             "merge_entities",
@@ -252,8 +290,8 @@ async fn c2_an_apps_creation_with_only_a_label_is_refused_over_the_real_store() 
 }
 
 async fn an_old_bot_creation_sent_again_is_refused(world: World) {
-    ensure(&world.jojobot, "bot:otto").await;
-    let sid = writing_as(&world.jojobot);
+    world.ensure("bot:otto").await;
+    let sid = world.key_of("bot:otto").await;
     let arguments = json!({"kind": "bot", "handle": "sigma", "name": "Sigma",
         "source": "fixture", "request_id": "make-sigma", "sid": sid});
     // The former writer landed the entity part and stopped before the box.
@@ -289,9 +327,9 @@ async fn c3_an_old_bot_creation_sent_again_is_refused_over_the_real_store() {
 
 async fn an_old_cut_list_sent_again_is_refused(world: World) {
     for thing in ["bot:otto", "bot:defrag", "thing:alpha", "thing:beta"] {
-        ensure(&world.jojobot, thing).await;
+        world.ensure(thing).await;
     }
-    let sid = writing_as_bot(&world.jojobot, "bot:defrag");
+    let sid = world.key_of("bot:defrag").await;
     let arguments = json!({"handle": "thing:alpha,thing:beta", "reviewed": true,
         "request_id": "review-two", "sid": sid});
     // The former writer marked the first thing as the part `mark-0` and stopped.
