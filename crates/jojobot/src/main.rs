@@ -364,7 +364,15 @@ async fn main() -> anyhow::Result<()> {
         }
         tokio::time::sleep(jojobot::SHUTDOWN_DRAIN).await;
     };
+    // **A store that ends alone ends this process, with a failure.** Nothing
+    // starts the store again from here, and every call over a dead store fails.
+    // The service manager restarts on a failure and starts both. No drain and no
+    // last snapshot: both need the store.
     tokio::select! {
+        ended = store.ended() => {
+            let status = ended.context("waiting on the store's server")?;
+            anyhow::bail!("the store's server ended while this served ({status})");
+        }
         served = &mut serving => served.context("server error")?,
         () = window_ends => {
             tracing::warn!(

@@ -986,6 +986,13 @@ impl Dolt {
         self.port
     }
 
+    /// **Wait for the server's process to end**, however it ends. Nothing starts
+    /// it again, so a caller that serves over it has to stop when this returns.
+    /// Safe to drop before it returns.
+    pub async fn ended(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait().await
+    }
+
     /// Stop the server after the drain: asked, then killed after a grace
     /// ([`lifetime::stop`]). `Drop` and the kernel cover the endings that never get here.
     pub async fn stop(&mut self) {
