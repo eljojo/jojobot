@@ -1400,10 +1400,10 @@ mod tests {
         );
     }
 
-    /// **A refused `resume` leaves the box it opened**, and the next start
-    /// reports no repair.
+    /// **A refused `resume` opens no box**, and the next start opens it and
+    /// reports the repair.
     #[tokio::test]
-    async fn a_refused_resume_leaves_the_box_opened_and_the_next_boot_is_quiet() {
+    async fn a_refused_resume_opens_no_box_and_the_next_boot_opens_it() {
         let jojobot = handler();
         broken_bot(&jojobot, "gamma").await;
 
@@ -1415,12 +1415,14 @@ mod tests {
         );
         assert_eq!(refused["status"], "blocked", "{refused}");
         let boxes = jojobot.mailboxes.list_mailboxes().await.expect("list ok");
-        assert_eq!(boxes.len(), 1, "{boxes:?}");
-        assert_eq!(boxes[0].owner, EntityId("bot:gamma".into()));
+        assert!(boxes.is_empty(), "{boxes:?}");
 
         let owned = boot(&jojobot, "gamma").await["identity"]["owned_mailbox"].clone();
         assert_eq!(owned["name"], "gamma", "{owned}");
-        assert!(owned["healed"].is_null(), "{owned}");
+        assert!(!owned["healed"].is_null(), "{owned}");
+        let boxes = jojobot.mailboxes.list_mailboxes().await.expect("list ok");
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert_eq!(boxes[0].owner, EntityId("bot:gamma".into()));
     }
 
     /// **A bot folded into another is healed no box at boot**, and a bot that

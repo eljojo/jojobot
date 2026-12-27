@@ -133,7 +133,7 @@ fn one_work(jojobot: &Jojobot) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
+async fn a_dependency_that_cannot_be_read_names_the_work_that_waits_on_it() {
     let (jojobot, served) = staged_shipped();
     waiting_work(&jojobot).await;
     let whole = answered(&jojobot, one_work(&jojobot)).await;
@@ -143,11 +143,19 @@ async fn a_dependency_that_cannot_be_read_declines_the_whole_ready_question() {
     );
 
     served.damage_the_merge_chain_of("work:omega");
-    assert_declined(&answered(&jojobot, one_work(&jojobot)).await);
+    let answer = answered(&jojobot, one_work(&jojobot))
+        .await
+        .expect("the question is answered");
+    assert_eq!(answer["count"], 0, "{answer}");
+    assert_eq!(answer["unreadable"][0]["handle"], "work:sigma", "{answer}");
+    assert!(
+        answer["unreadable"].to_string().contains("work:omega"),
+        "the damaged thing is named: {answer}"
+    );
 }
 
 #[tokio::test]
-async fn an_instance_record_that_cannot_be_read_declines_the_ready_question() {
+async fn an_instance_record_that_cannot_be_read_empties_the_ready_answer_and_is_named() {
     let (jojobot, served) = staged_shipped();
     ensure(&jojobot, "topic:instance").await;
     waiting_work(&jojobot).await;
@@ -158,7 +166,19 @@ async fn an_instance_record_that_cannot_be_read_declines_the_ready_question() {
     );
 
     served.damage_the_merge_chain_of("topic:instance");
-    assert_declined(&answered(&jojobot, ready_ask(&jojobot)).await);
+    let answer = answered(&jojobot, ready_ask(&jojobot))
+        .await
+        .expect("the question is answered");
+    assert_eq!(answer["objects"], json!([]), "{answer}");
+    assert_eq!(
+        answer["unreadable"].as_array().map(Vec::len),
+        Some(1),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["unreadable"][0]["handle"], "topic:instance",
+        "{answer}"
+    );
 }
 
 #[tokio::test]
@@ -211,7 +231,7 @@ async fn the_review_pass_drops_a_reviewed_thing_and_counts_nothing() {
 }
 
 #[tokio::test]
-async fn a_history_of_no_changes_is_refused_only_when_a_run_is_in_the_answer() {
+async fn a_history_of_no_changes_is_refused_for_a_thing_too() {
     let jojobot = handler();
     capture_ok(&jojobot, capture_args("person:alpha", "is painted green")).await;
 
@@ -223,8 +243,8 @@ async fn a_history_of_no_changes_is_refused_only_when_a_run_is_in_the_answer() {
         ),
     )
     .await;
-    assert_ne!(thing["status"], "blocked", "{thing}");
-    assert_eq!(thing["count"], 1, "{thing}");
+    assert_eq!(thing["status"], "blocked", "{thing}");
+    assert_eq!(thing["refusal_code"], "InvalidQuery", "{thing}");
 }
 
 #[tokio::test]

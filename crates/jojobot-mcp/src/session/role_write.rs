@@ -416,10 +416,10 @@ mod tests {
         jojobot.writes.add_entity(new).await.map(drop)
     }
 
-    /// **The owner is judged before the archived object and before the
-    /// spelling**, and a name in `claims_role` is claimed as it is written.
+    /// **The spelling is judged first, then the owner, then the archived
+    /// object**, and a name in `claims_role` is claimed as it is written.
     #[tokio::test]
-    async fn the_owner_is_judged_first_and_a_carried_role_keeps_its_prefix() {
+    async fn a_misspelt_role_is_refused_before_its_owner_and_a_carried_role_keeps_its_prefix() {
         let jojobot = handler();
         for bot in ["gamma", "epsilon", "delta", "omega", "sigma", "alpha"] {
             make_bot(&jojobot, bot).await;
@@ -448,10 +448,10 @@ mod tests {
 
         carries(&jojobot, "bot:omega", "Bad Role").await;
         let misspelt = booted(&jojobot, "alpha", Some("Bad Role")).await;
-        assert_eq!(
-            misspelt["session"]["claim"]["owner"], "bot:omega",
-            "{misspelt}"
-        );
+        let claim = &misspelt["session"]["claim"];
+        assert_eq!(claim["status"], "refused", "{misspelt}");
+        assert_eq!(claim["refusal_code"], "HandleDeclined", "{misspelt}");
+        assert!(claim["owner"].is_null(), "{misspelt}");
 
         carries(&jojobot, "bot:sigma", "role:dev-review").await;
         let carried = booted(&jojobot, "sigma", None).await;

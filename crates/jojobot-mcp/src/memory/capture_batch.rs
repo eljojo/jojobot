@@ -325,6 +325,7 @@ mod tests {
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );
+        crate::harness::writing_as(&jojobot);
         ensure(&jojobot, "document:alpha").await;
         ensure(&jojobot, "document:beta").await;
         capture_ok(

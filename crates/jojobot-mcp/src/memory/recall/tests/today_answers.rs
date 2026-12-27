@@ -65,17 +65,9 @@ fn assert_shown(answer: &serde_json::Value, handle: &str) {
     assert!(answer["dependencies"].is_object(), "{answer}");
 }
 
-/// The answer today for a handle that is not the present one: the blocked work is counted
-/// and not shown, and no picture is served.
-fn assert_left_out(answer: &serde_json::Value) {
-    assert_eq!(answer["objects"], json!([]), "{answer}");
-    assert_eq!(answer["ready_left_out"]["count"], 1, "{answer}");
-    assert!(!answer.to_string().contains("\"dependencies\""), "{answer}");
-}
-
-/// **A wanted difference for card 10**: this answer becomes the one the present name gets.
+/// **An old name is answered with the work under the name it has today.**
 #[tokio::test]
-async fn the_ready_view_asked_by_an_old_name_counts_the_blocked_work_and_does_not_show_it() {
+async fn the_ready_view_asked_by_an_old_name_shows_the_blocked_work() {
     let jojobot = crate::harness::handler_shipped();
     blocked_work(&jojobot).await;
     wrote(
@@ -86,24 +78,22 @@ async fn the_ready_view_asked_by_an_old_name_counts_the_blocked_work_and_does_no
     .await;
 
     assert_shown(&asked(&jojobot, "work:upsilon").await, "work:upsilon");
-    assert_left_out(&asked(&jojobot, "work:sigma").await);
+    assert_shown(&asked(&jojobot, "work:sigma").await, "work:upsilon");
 }
 
-/// **A wanted difference for card 10**, as for an old name.
+/// **A number is answered with the work it stands for.**
 #[tokio::test]
-async fn the_ready_view_asked_by_a_number_counts_the_blocked_work_and_does_not_show_it() {
+async fn the_ready_view_asked_by_a_number_shows_the_blocked_work() {
     let jojobot = crate::harness::handler_shipped();
     blocked_work(&jojobot).await;
 
     assert_shown(&asked(&jojobot, "work:sigma").await, "work:sigma");
-    assert_left_out(&asked(&jojobot, "topic:lambda/32").await);
+    assert_shown(&asked(&jojobot, "topic:lambda/32").await, "work:sigma");
 }
 
-/// A folded work reads as ready under its old handle while the work it was folded into is
-/// blocked. Release 1 keeps this
-/// answer.
+/// **A folded work says it was merged, and no longer whether it is ready.**
 #[tokio::test]
-async fn a_folded_work_says_ready_while_the_one_it_was_folded_into_is_blocked() {
+async fn a_folded_work_says_merged_and_not_whether_it_is_ready() {
     let jojobot = crate::harness::handler_shipped();
     blocked_work(&jojobot).await;
     work_with(&jojobot, "work:tau", &[("status", "next")]).await;
@@ -116,5 +106,6 @@ async fn a_folded_work_says_ready_while_the_one_it_was_folded_into_is_blocked() 
 
     assert_shown(&asked(&jojobot, "work:sigma").await, "work:sigma");
     let folded = asked(&jojobot, "work:tau").await;
-    assert_eq!(folded["objects"][0]["ready"], true, "{folded}");
+    assert_eq!(folded["objects"][0]["status"], "merged", "{folded}");
+    assert!(folded["objects"][0]["ready"].is_null(), "{folded}");
 }

@@ -1069,7 +1069,7 @@ async fn a_status_filtered_parent_listing_names_its_unreadable_child() {
 /// **A list of decisions serves the ones it can read when one is on a merge loop**
 /// (rule 130). What replaced a decision is looked up over every decision, and that
 /// lookup cannot answer beside a damaged one, whether it stands or is archived. The
-/// list is served, and it names a damaged one that it would have listed.
+/// list is served, and it names the damaged one, also when that one is archived.
 #[tokio::test]
 async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
     for archived in [false, true] {
@@ -1095,10 +1095,8 @@ async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
             listed(&answer).iter().any(|id| id == "decision:alpha"),
             "archived {archived}: {answer}"
         );
-        // An archived decision is not listed, so the list has no name to give.
-        assert_eq!(
+        assert!(
             answer["unreadable"].to_string().contains("decision:gamma"),
-            !archived,
             "archived {archived}: {answer}"
         );
     }

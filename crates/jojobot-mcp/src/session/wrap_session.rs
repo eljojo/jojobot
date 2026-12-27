@@ -450,12 +450,12 @@ mod tests {
         )
     }
 
-    /// **Only a write that reaches its eligibility check ends a window the clock
-    /// has run out.** A server two days later answers a repeat of a landed write
-    /// and refuses a bad type, and neither closes the window: the run still
-    /// writes on a server inside it. A fresh write on the later server closes it.
+    /// **A wrap window ends by the clock and nothing writes that it ended.** A
+    /// server two days later answers a repeat of a landed write, refuses a bad
+    /// type and refuses a fresh write. The run still writes on a server inside
+    /// the window.
     #[tokio::test]
-    async fn a_repeat_or_a_bad_type_does_not_close_an_expired_window() {
+    async fn a_wrap_window_is_judged_by_the_clock_of_the_server_that_is_asked() {
         let world = crate::harness::Served::bare();
         let requests = world.requests();
         let jojobot = connection(world).with_requests(requests);
@@ -513,10 +513,10 @@ mod tests {
         let still = journal(&jojobot, beat("still inside", "j2")).await;
         assert_ne!(still["status"], "blocked", "{still}");
 
-        for (server, id) in [(&later, "j3"), (&jojobot, "j4")] {
-            let refused = journal(server, beat("too late", id)).await;
-            assert_eq!(refused["status"], "blocked", "{id}: {refused}");
-        }
+        let refused = journal(&later, beat("too late", "j3")).await;
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        let inside = journal(&jojobot, beat("on the earlier clock", "j4")).await;
+        assert_ne!(inside["status"], "blocked", "{inside}");
     }
 
     /// **After a wrap_code reopen, amend_journal rewrites the closing story.** The

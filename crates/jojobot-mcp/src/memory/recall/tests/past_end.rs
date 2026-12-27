@@ -112,10 +112,10 @@ async fn an_offset_past_a_selection_of_several_things_says_how_many_it_selected(
     assert_eq!(past["objects"], json!([]), "{past}");
 }
 
-/// A thread read with a standing decision in front of it counts its own claims, so an offset
-/// past them answers about the thread and leaves the decision out.
+/// A thread's decisions and its claims are one sequence. An offset past the last of them
+/// serves the thread with no items.
 #[tokio::test]
-async fn an_offset_past_a_threads_claims_answers_about_the_thread_alone() {
+async fn an_offset_past_a_threads_items_serves_the_thread_with_none() {
     let jojobot = handler();
     ensure(&jojobot, "thread:simpson-kitchen").await;
     let filed = jojobot
@@ -139,9 +139,9 @@ async fn an_offset_past_a_threads_claims_answers_about_the_thread_alone() {
     assert_eq!(first["count"], 2, "the decision and the thread: {first}");
 
     let past = read(&jojobot, "thread:simpson-kitchen", json!({"offset": 3})).await;
-    assert!(note(&past).contains("1 facts"), "{past}");
     assert_eq!(past["count"], 1, "{past}");
     assert_eq!(past["objects"][0]["id"], "thread:simpson-kitchen", "{past}");
+    assert_eq!(past["objects"][0]["facts"], json!([]), "{past}");
 }
 
 /// A picture that entered its bound names how many pieces of work it did not enter, which ones,

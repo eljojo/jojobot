@@ -566,7 +566,12 @@ async fn only_the_page_delivered_is_held_and_its_backing_is_for_the_whole_thing(
     assert_eq!(one["held"]["count"], 0);
     assert_eq!(one["facts"].as_array().unwrap().len(), 2);
     let second = ask(2, false).await;
-    assert!(second.get("not_shown").is_none(), "{second}");
+    assert_eq!(
+        second["not_shown"]["offset"], 4,
+        "the claims end here and the writes of the key follow: {second}"
+    );
+    let last = ask(6, false).await;
+    assert!(last.get("not_shown").is_none(), "{last}");
     let two = &second["objects"][0];
     assert_eq!(one["fields_backing"], two["fields_backing"]);
     assert!(two["fields_backing"]["donuts_eaten"]["claim"].is_string());

@@ -3698,11 +3698,10 @@ mod tests {
             .count()
     }
 
-    /// **A report from a reopened run marks that run and then starts another**: the reopened
-    /// run reads `wrapped`, so it is not answered as itself, its claim goes to the new run and
-    /// the new run ends the window. The same after a restart.
+    /// **A report from a reopened run is answered as that run**: its own key, the role it
+    /// asked for, one mark, and the window stays open. The same after a restart.
     #[tokio::test]
-    async fn a_report_from_a_reopened_run_marks_it_and_starts_another() {
+    async fn a_report_from_a_reopened_run_is_answered_as_that_run() {
         for restart in [false, true] {
             let (jojobot, served) = with_sessions_port_and_memory();
             make_bot(&jojobot, "gamma").await;
@@ -3716,34 +3715,24 @@ mod tests {
             };
 
             let answer = report_from(&jojobot, &key).await;
-            assert_eq!(answer["carried_session"], "wrapped", "{answer}");
-            let new_key = sid_of(&answer).unwrap_or_else(|| panic!("a new key: {answer}"));
-            assert_ne!(new_key, key, "{answer}");
-            assert_ne!(answer["session"]["run"], name.as_str(), "{answer}");
-            assert_ne!(answer["session"]["resumed"], true, "{answer}");
+            assert_eq!(sid_of(&answer).as_deref(), Some(key.as_str()), "{answer}");
+            assert_eq!(answer["session"]["run"], name.as_str(), "{answer}");
             assert_eq!(answer["session"]["claim"]["status"], "taken", "{answer}");
             assert_eq!(compaction_marks(&jojobot, &name), 1);
-            assert_eq!(run_named(&jojobot, &name).state, SessionState::Wrapped);
-
-            let again = restarted_over(&jojobot, &served);
-            for server in [&jojobot, &again] {
-                let refused = json_of(
-                    &server
-                        .call("journal", json!({"entry": "one more","sid": key.clone()}))
-                        .await
-                        .expect("journal answers"),
-                );
-                assert_eq!(refused["status"], "blocked", "restart {restart}: {refused}");
-            }
-            journal_entry(&again, &new_key, "the new run writes").await;
+            journal_entry(&jojobot, &key, "the window is still open").await;
+            journal_entry(
+                &restarted_over(&jojobot, &served),
+                &key,
+                "and after a restart",
+            )
+            .await;
         }
     }
 
-    /// **With an older run still live the same report is offered it**: the reopened run is
-    /// marked, no key and no claim are handed out, and its window stays open. The same after a
-    /// restart.
+    /// **With an older run still live the same report is still answered as the reopened
+    /// run**, and the older run takes no mark. The same after a restart.
     #[tokio::test]
-    async fn a_report_from_a_reopened_run_is_offered_an_older_live_run() {
+    async fn a_report_from_a_reopened_run_leaves_an_older_live_run_alone() {
         for restart in [false, true] {
             let (jojobot, served) = with_sessions_port_and_memory();
             make_bot(&jojobot, "gamma").await;
@@ -3760,15 +3749,8 @@ mod tests {
             };
 
             let answer = report_from(&jojobot, &key).await;
-            assert_eq!(answer["carried_session"], "wrapped", "{answer}");
-            assert!(sid_of(&answer).is_none(), "{answer}");
-            assert!(answer["session"]["claim"].is_null(), "{answer}");
-            assert!(
-                answer["session"]["choices"]
-                    .as_array()
-                    .is_some_and(|choices| choices.iter().any(|c| c["run"] == older_name.as_str())),
-                "{answer}"
-            );
+            assert_eq!(sid_of(&answer).as_deref(), Some(key.as_str()), "{answer}");
+            assert_eq!(answer["session"]["run"], name.as_str(), "{answer}");
             assert_eq!(compaction_marks(&jojobot, &name), 1);
             assert_eq!(compaction_marks(&jojobot, &older_name), 0);
             journal_entry(&jojobot, &key, "the window is still open").await;
@@ -3860,9 +3842,9 @@ mod tests {
     }
 
     /// **A `resume` beside a report changes no run, by name or by key**, and a wrap code there
-    /// still blocks the role.
+    /// does not keep the run from its role.
     #[tokio::test]
-    async fn a_resume_beside_a_report_changes_no_run_and_a_wrap_code_blocks_the_role() {
+    async fn a_resume_beside_a_report_changes_no_run_and_keeps_no_role_from_it() {
         let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
@@ -3889,7 +3871,7 @@ mod tests {
                 .expect("start_here ok"),
         );
         assert_eq!(coded["session"]["sid"], sid.as_str(), "{coded}");
-        assert!(coded["session"]["claim"].is_null(), "{coded}");
+        assert_eq!(coded["session"]["claim"]["status"], "taken", "{coded}");
 
         let plain = report_from(&jojobot, &sid).await;
         assert_eq!(plain["session"]["claim"]["status"], "taken", "{plain}");
