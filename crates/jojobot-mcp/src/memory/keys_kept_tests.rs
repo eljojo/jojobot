@@ -23,11 +23,4 @@ async fn a_receipt_lists_only_the_settings_that_reached_the_thing() {
         serde_json::json!(["favourite"]),
         "the setting reached the thing, and the receipt lists it: {told}"
     );
-    assert!(
-        told["postcondition"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("favourite"),
-        "the setting reached the thing: {told}"
-    );
 }

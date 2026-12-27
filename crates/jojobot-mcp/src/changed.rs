@@ -937,8 +937,8 @@ mod tests {
         json!({"handle": handle,"name": name,"sid": TEST_SID})
     }
 
-    /// **A new display name is named, with what it was and what it is**, and
-    /// the same call again changes nothing and says so.
+    /// **A new display name is named**, and the same call again changes nothing
+    /// and says so.
     #[tokio::test]
     async fn a_new_display_name_is_named_and_the_same_name_again_is_nothing() {
         let jojobot = handler();
@@ -959,9 +959,8 @@ mod tests {
             .unwrap_or_else(|| panic!("a list of changes: {renamed}"));
         assert_eq!(changed.len(), 1, "{renamed}");
         assert_eq!(changed[0]["on"], "person:milhouse", "{renamed}");
-        assert_eq!(changed[0]["what"], "name", "{renamed}");
-        assert_eq!(changed[0]["from"], "milhouse", "{renamed}");
-        assert_eq!(changed[0]["to"], "Milhouse Van Houten", "{renamed}");
+        assert_eq!(changed[0]["what"], serde_json::json!(["name"]), "{renamed}");
+        assert_eq!(renamed["name"], "Milhouse Van Houten", "{renamed}");
 
         let again = json_of(
             &jojobot
@@ -1097,11 +1096,11 @@ mod tests {
         );
     }
 
-    /// **A rename over a store that reads answers the list**: the name before and the
-    /// name after. The `not_read` answer is held by
+    /// **A rename over a store that reads answers the list**, and the thing under its
+    /// new name. The `not_read` answer is held by
     /// `a_thing_missing_after_the_write_is_not_read_and_two_scans_that_differ_are_a_list`.
     #[tokio::test]
-    async fn a_rename_over_a_readable_thing_answers_the_name_before_and_after() {
+    async fn a_rename_over_a_readable_thing_answers_the_list_and_the_new_name() {
         let jojobot = handler();
         writing_as(&jojobot);
         ensure(&jojobot, "person:lisa").await;
@@ -1118,8 +1117,12 @@ mod tests {
                 .await
                 .expect("update_entity answers"),
         );
-        assert_eq!(reading["changed"][0]["what"], "name", "{reading}");
-        assert_eq!(reading["changed"][0]["from"], "Lisa Simpson", "{reading}");
+        assert_eq!(
+            reading["changed"][0]["what"],
+            serde_json::json!(["name"]),
+            "{reading}"
+        );
+        assert_eq!(reading["name"], "Lisa Marie Simpson", "{reading}");
     }
 
     /// **A charter written twice in the same words changes nothing the second

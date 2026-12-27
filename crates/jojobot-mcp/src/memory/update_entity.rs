@@ -238,14 +238,8 @@ mod tests {
     /// substitution has to price every write at its worst case.
     ///
     /// **Paired with a handle that needed no reading.** A caller sending the
-    /// qualified form gets no `delta` at all: a line on every call is one a
-    /// reader learns to skip, and it would be gone from view on the call that
-    /// needed it.
-    ///
-    /// **No reason, and that is the honest answer.** `capture`'s provenance
-    /// substitution has a real one behind it; reading a bare handle as a person
-    /// is what the argument means, so `because` is absent rather than filled
-    /// with a sentence restating the comparison.
+    /// qualified form gets nothing back about it: a line on every call is one a
+    /// reader learns to skip.
     #[tokio::test]
     async fn a_bare_handle_is_reported_as_read_and_a_qualified_one_is_not() {
         let jojobot = handler();
@@ -261,14 +255,7 @@ mod tests {
                 .expect("update_entity ok"),
         );
         assert_eq!(bare["id"], "person:alpha", "{bare}");
-        assert_eq!(bare["delta"][0]["field"], "handle", "{bare}");
-        assert_eq!(bare["delta"][0]["sent"], "alpha", "{bare}");
-        assert_eq!(bare["delta"][0]["stored"], "person:alpha", "{bare}");
-        assert_eq!(
-            bare["delta"][0]["because"],
-            serde_json::Value::Null,
-            "a difference with nothing to explain carries no explanation: {bare}",
-        );
+        assert_eq!(bare["derived"]["handle"], "person:alpha", "{bare}");
 
         let qualified = json_of(
             &jojobot
@@ -278,8 +265,8 @@ mod tests {
         );
         assert_eq!(qualified["id"], "person:alpha", "{qualified}");
         assert!(
-            qualified.get("delta").is_none(),
-            "a handle that needed no reading carries no delta: {qualified}",
+            qualified["derived"]["handle"].is_null(),
+            "a handle that needed no reading is not said back: {qualified}",
         );
     }
 

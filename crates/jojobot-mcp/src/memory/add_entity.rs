@@ -302,8 +302,7 @@ mod tests {
     /// to skip. The parent is different: it is read as a person when it names
     /// no kind, exactly as `capture`'s subject is, and `capture` announces it.
     ///
-    /// **Paired with a parent that needed no reading**, and with no reason
-    /// given, for the reasons the sibling case on `update_entity` gives.
+    /// **Paired with a parent that needed no reading.**
     #[tokio::test]
     async fn a_bare_parent_is_reported_as_read_and_a_qualified_one_is_not() {
         let jojobot = handler();
@@ -323,14 +322,7 @@ mod tests {
                 .expect("add_entity ok"),
         );
         assert_eq!(bare["parent"], "person:alpha", "{bare}");
-        assert_eq!(bare["delta"][0]["field"], "parent", "{bare}");
-        assert_eq!(bare["delta"][0]["sent"], "alpha", "{bare}");
-        assert_eq!(bare["delta"][0]["stored"], "person:alpha", "{bare}");
-        assert_eq!(
-            bare["delta"][0]["because"],
-            serde_json::Value::Null,
-            "a difference with nothing to explain carries no explanation: {bare}",
-        );
+        assert_eq!(bare["derived"]["parent"], "person:alpha", "{bare}");
 
         let qualified = json_of(
             &jojobot
@@ -346,13 +338,13 @@ mod tests {
         );
         assert_eq!(qualified["parent"], "person:alpha", "{qualified}");
         assert!(
-            qualified.get("delta").is_none(),
-            "a parent that needed no reading carries no delta: {qualified}",
+            qualified["derived"]["parent"].is_null(),
+            "a parent that needed no reading is not said back: {qualified}",
         );
 
         // The positive that stops both halves passing on a verb that stopped
-        // reporting parents at all: a call naming none says so and carries no
-        // delta either.
+        // reporting parents at all: a call naming none says so and derives no
+        // parent either.
         let rootless = json_of(
             &jojobot
                 .call(
@@ -366,7 +358,7 @@ mod tests {
                 .expect("add_entity ok"),
         );
         assert_eq!(rootless["parent"], serde_json::Value::Null, "{rootless}");
-        assert!(rootless.get("delta").is_none(), "{rootless}");
+        assert!(rootless["derived"]["parent"].is_null(), "{rootless}");
     }
 
     /// `add_entity` creates any kind, and `list_entities` reads it back — the
@@ -1659,7 +1651,7 @@ mod tests {
     }
 
     /// **A creation names the thing it made, and with `sets` the first claim
-    /// and each key**; a key has no `from`, because nothing was there before.
+    /// and each key.**
     #[tokio::test]
     async fn a_creation_lists_the_thing_and_with_sets_its_first_claim_and_keys() {
         let jojobot = handler();
@@ -1676,7 +1668,7 @@ mod tests {
             .unwrap_or_else(|| panic!("a list of changes: {bare}"));
         assert_eq!(changed.len(), 1, "{bare}");
         assert_eq!(changed[0]["on"], "person:bart", "{bare}");
-        assert_eq!(changed[0]["what"], "created", "{bare}");
+        assert_eq!(changed[0]["what"], serde_json::json!(["created"]), "{bare}");
 
         let with_sets = json_of(
             &jojobot
@@ -1696,26 +1688,20 @@ mod tests {
         let address = with_sets["first_claim"]["address"]
             .as_str()
             .unwrap_or_else(|| panic!("a first claim: {with_sets}"));
-        assert!(
+        let entry = |on: &str| {
             changed
                 .iter()
-                .any(|c| c["on"] == "person:lisa" && c["what"] == "created"),
-            "the thing is named: {with_sets}"
-        );
-        assert!(
-            changed
-                .iter()
-                .any(|c| c["on"] == address && c["what"] == "created"),
+                .find(|c| c["on"] == on)
+                .unwrap_or_else(|| panic!("{on} is named: {with_sets}"))
+        };
+        let thing = entry("person:lisa");
+        assert_eq!(thing["what"], serde_json::json!(["created"]), "{with_sets}");
+        assert_eq!(thing["keys"], serde_json::json!(["mood"]), "{with_sets}");
+        assert_eq!(
+            entry(address)["what"],
+            serde_json::json!(["created"]),
             "the first claim is named by its address: {with_sets}"
         );
-        let key = changed
-            .iter()
-            .find(|c| c["what"] == "key")
-            .unwrap_or_else(|| panic!("the key is named: {with_sets}"));
-        assert_eq!(key["on"], "person:lisa", "{with_sets}");
-        assert_eq!(key["key"], "mood", "{with_sets}");
-        assert_eq!(key["to"], "cheerful", "{with_sets}");
-        assert!(key.get("from").is_none(), "nothing was there: {with_sets}");
     }
 
     /// **Creating a bot names the box it opens** (card 2347). The box is made
@@ -1739,11 +1725,11 @@ mod tests {
             .unwrap_or_else(|| panic!("a list of changes: {bot}"));
         assert_eq!(changed.len(), 2, "{bot}");
         assert_eq!(changed[0]["on"], "bot:sigma", "{bot}");
-        assert_eq!(changed[0]["what"], "created", "{bot}");
+        assert_eq!(changed[0]["what"], serde_json::json!(["created"]), "{bot}");
         assert_eq!(changed[1]["on"], bot["mailbox"], "{bot}");
         assert_eq!(changed[1]["on"], "sigma", "{bot}");
-        assert_eq!(changed[1]["what"], "created", "{bot}");
-        assert_eq!(changed[1]["key"], "mailbox", "{bot}");
+        assert_eq!(changed[1]["what"], serde_json::json!(["created"]), "{bot}");
+        assert_eq!(changed[1]["keys"], serde_json::json!(["mailbox"]), "{bot}");
 
         let person = json_of(
             &jojobot

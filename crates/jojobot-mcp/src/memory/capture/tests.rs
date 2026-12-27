@@ -456,27 +456,9 @@ async fn a_plain_capture_that_moves_the_cadence_keeps_the_due_moment_current() {
     )
     .await;
     assert_eq!(
-        edited["provenance"], "inference",
+        edited["derived"]["provenance"], "inference",
         "a moved due moment overrides the caller's own provenance, same as a check-in's: \
              {edited}",
-    );
-    // 🚨 **The demotion fires on this path too, and the receipt's own
-    // explanation used to be gated on the check-in case alone.** A caller
-    // that never asked for a check-in got the substitution with no reason
-    // on the wire — the exact silence a difference-with-no-reason is
-    // built to avoid.
-    let because = edited["delta"]
-        .as_array()
-        .unwrap_or_else(|| panic!("a demoted provenance is a difference: {edited}"))
-        .iter()
-        .find(|d| d["field"] == "provenance")
-        .unwrap_or_else(|| panic!("the provenance difference is missing: {edited}"))["because"]
-        .clone();
-    assert_ne!(
-        because,
-        serde_json::Value::Null,
-        "the demotion happened with no reason on the wire, on the one path whose own \
-             explanation was gated on a different trigger: {edited}",
     );
     let held = fields_of(&jojobot, "rhythm:descale").await;
     assert_eq!(
@@ -492,8 +474,8 @@ async fn a_plain_capture_that_moves_the_cadence_keeps_the_due_moment_current() {
 /// A cadence change without a check-in still mixes the caller's sentence
 /// and the computed due moment in one record, so its substitution is named.
 ///
-/// **Paired with a capture where nothing differs**, which carries no delta
-/// at all: a line that prints on every write is noise a reader learns to
+/// **Paired with a capture where nothing differs**, which says nothing back
+/// about it: a line that prints on every write is noise a reader learns to
 /// skip, and the pair is what keeps this one meaningful.
 #[tokio::test]
 async fn a_stored_value_that_differs_from_the_sent_one_is_named() {
@@ -502,19 +484,10 @@ async fn a_stored_value_that_differs_from_the_sent_one_is_named() {
 
     let substituted = capture_ok(&jojobot, a_cadence_change()).await;
 
-    let delta = &substituted["delta"];
-    assert!(
-        delta.is_array(),
+    assert_eq!(
+        substituted["derived"]["provenance"], "inference",
         "the receipt of a write that replaced a caller's value says so: {substituted}",
     );
-    let replaced = delta
-        .as_array()
-        .expect("checked above")
-        .iter()
-        .find(|d| d["field"] == "provenance")
-        .unwrap_or_else(|| panic!("the replaced field is named: {substituted}"));
-    assert_eq!(replaced["sent"], "testimony", "{substituted}");
-    assert_eq!(replaced["stored"], "inference", "{substituted}");
 
     let kept = capture_ok(
         &jojobot,
@@ -524,10 +497,9 @@ async fn a_stored_value_that_differs_from_the_sent_one_is_named() {
         ),
     )
     .await;
-    assert_eq!(
-        kept["delta"],
-        serde_json::Value::Null,
-        "a write that kept every value it was sent carries no delta: {kept}",
+    assert!(
+        kept["derived"]["provenance"].is_null(),
+        "a write that kept the value it was sent does not say it back: {kept}",
     );
 }
 
@@ -540,52 +512,37 @@ fn a_cadence_change() -> serde_json::Value {
     )
 }
 
-/// **A write says what now stands and what it left alone.**
+/// **A write says what it changed and no more.**
 ///
-/// The measured failure this answers: an agent declined to record a second
-/// account of an event because it believed the write would overwrite the
-/// first. It would not have. Nothing on the surface said so, and the
-/// information was lost permanently and silently.
-///
-/// ⚠️ **The line is computed, never a constant.** A capture carrying fields
-/// moves what those keys answer for the thing, so the line names them; a
-/// capture carrying none moves nothing and names none. **That difference is
-/// the case**: a line that reads *nothing was changed* unconditionally is a
-/// false promise in the one place a caller has been taught to trust, which
-/// is worse than no line at all.
+/// A second account of an event that contradicts the first does not overwrite
+/// it: the receipt names the new claim as created and names no other claim. A
+/// capture that carries no keys names none, and one that moves a key names it.
 #[tokio::test]
-async fn a_capture_says_what_now_stands_and_what_it_left_alone() {
+async fn a_capture_names_its_own_claim_and_the_keys_it_moved() {
     let jojobot = handler();
+    let changed = |receipt: &serde_json::Value| {
+        receipt["changed"]
+            .as_array()
+            .unwrap_or_else(|| panic!("a list of changes: {receipt}"))
+            .clone()
+    };
 
-    let first = capture_ok(
+    capture_ok(
         &jojobot,
         capture_args("person:alpha", "said the kiln was lit"),
     )
     .await;
-    let opening = postcondition_of(&first);
-    assert!(
-        opening.contains('1'),
-        "the line has to say how much now stands on this thing: {first}",
-    );
-
-    // The second account of the same thing, contradicting the first. This
-    // is the write an agent talked itself out of.
     let second = capture_ok(
         &jojobot,
         capture_args("person:alpha", "said the kiln had never been lit"),
     )
     .await;
-    let both = postcondition_of(&second);
-    assert!(
-        both.contains('2'),
-        "two accounts now stand and the line has to say so: {second}",
-    );
-    assert!(
-        !both.contains("mood") && !both.contains("kiln"),
-        "a write that carried no keys names none: {second}",
+    assert_eq!(
+        changed(&second),
+        vec![json!({"on": second["address"], "what": ["created"]})],
+        "a write that carried no keys names none, and no other claim: {second}",
     );
 
-    // The same verb, this time displacing what a key answers.
     let with_keys = capture_ok(
         &jojobot,
         with_args(
@@ -594,67 +551,9 @@ async fn a_capture_says_what_now_stands_and_what_it_left_alone() {
         ),
     )
     .await;
-    let moved = postcondition_of(&with_keys);
     assert!(
-        moved.contains("mood"),
-        "this write moved what 'mood' answers for the thing, and the line that says nothing \
-             changed is a false promise unless it names it: {with_keys}",
-    );
-}
-
-/// The postcondition line of a receipt, which every write carries.
-fn postcondition_of(body: &serde_json::Value) -> String {
-    body["postcondition"]
-        .as_str()
-        .unwrap_or_else(|| panic!("a write states what now stands: {body}"))
-        .to_string()
-}
-
-/// **A delta says why, where the verb that substituted has a reason.**
-///
-/// ⚠️ **The line must not read as an apology.** This substitution is
-/// correct: the record mixes a caller's sentence with a schedule jojobot
-/// computed, and only one of those has anybody's word behind it. A bare
-/// *stored differs from sent* reads as a fault report, and a caller that
-/// reads it as one learns to distrust a verb that did the right thing.
-///
-/// **The reason is a fact about the record, not about how the server went
-/// about the write** — it says what the stored value IS and why that is
-/// what the record can carry, which is where rule 158 draws the line.
-///
-/// The paired qualified handle changes without borrowing the schedule's
-/// reason, while the check-in cases above assert no substitution at all.
-#[tokio::test]
-async fn a_substitution_with_a_reason_carries_it() {
-    let jojobot = handler();
-    a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
-    let receipt = capture_ok(&jojobot, a_cadence_change()).await;
-
-    let because = receipt["delta"][0]["because"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the substitution this verb makes has a reason: {receipt}"))
-        .to_string();
-    assert!(
-        because.contains("check_in") || because.contains("schedule"),
-        "the reason has to say what about this call replaced the value: {receipt}",
-    );
-
-    // The rendered line names the field and points at `delta`, where the
-    // reason sits whole beside the values, so the reason is stated once.
-    let note = receipt["delta_note"].as_str().expect("a rendered line");
-    assert!(!note.contains(&because), "{receipt}");
-
-    // ⭐ **Paired with a difference that has no reason to give.** A caller
-    // that names a bare handle gets it qualified, and nothing about that
-    // needs explaining — so `because` is absent rather than filled with a
-    // sentence restating the comparison. This is the half that fails on a
-    // build attaching the reason to every difference.
-    let qualified = capture_ok(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
-    assert_eq!(qualified["delta"][0]["field"], "subject", "{qualified}");
-    assert_eq!(
-        qualified["delta"][0]["because"],
-        serde_json::Value::Null,
-        "a difference with nothing to explain carries no explanation: {qualified}",
+        changed(&with_keys).contains(&json!({"on": "person:alpha", "keys": ["mood"]})),
+        "this write moved what 'mood' answers for the thing: {with_keys}",
     );
 }
 
@@ -1061,21 +960,15 @@ async fn a_check_in_on_something_that_is_not_a_rhythm_is_refused() {
     assert_eq!(held["last_check_in"], serde_json::Value::Null);
 }
 
-/// **The path the teaching in `add_entity` cannot reach: a session that
-/// never saw it, or saw it and hand-typed the schedule anyway.** The
-/// receipt says so — the basis this cycle counts from is hand-typed, not
-/// derived — and names the call that would derive it instead.
-///
-/// Three calls, because either negative alone passes on a build that
-/// always attaches the note or never does. A check-in derives
-/// `counts_from` itself on a separate derived record, and a capture naming
-/// no schedule key is not this case at all.
+/// **The receipt names the basis of a schedule only when jojobot derived
+/// it.** A `counts_from` the caller typed is not said back. A check-in derives
+/// it, and the receipt carries it under `derived`. A capture that names no
+/// schedule key carries none.
 #[tokio::test]
-async fn a_hand_typed_schedule_basis_says_so_in_the_receipt_and_only_then() {
+async fn a_receipt_names_the_schedule_basis_only_when_jojobot_derived_it() {
     let jojobot = handler();
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "check_in_date").await;
 
-    // The failing path: `counts_from` sent by hand, no `check_in`.
     let hand_typed = capture_ok(
         &jojobot,
         with_args(
@@ -1084,47 +977,30 @@ async fn a_hand_typed_schedule_basis_says_so_in_the_receipt_and_only_then() {
         ),
     )
     .await;
-    let note = hand_typed["postcondition"]
-        .as_str()
-        .expect("a postcondition string");
     assert!(
-        note.contains("hand-typed") && note.contains("check_in"),
-        "the receipt says the basis is hand-typed and names the call that would derive it: \
-             {note}"
+        hand_typed["derived"]["counts_from"].is_null(),
+        "{hand_typed}"
     );
 
-    // The paired negative: an ordinary check-in derives `counts_from`
-    // itself, so it is not this case.
     let checked_in = capture_ok(
         &jojobot,
         with_args(
             capture_args("rhythm:descale", "descaled it"),
-            json!({"check_in": "ran","recorded_at": "2026-08-10"}),
+            json!({"check_in": "ran","recorded_at": "2026-09-10"}),
         ),
     )
     .await;
-    assert!(
-        !checked_in["postcondition"]
-            .as_str()
-            .expect("a postcondition string")
-            .contains("hand-typed"),
-        "a check-in derives counts_from itself, so it is not hand-typed: {checked_in}"
+    assert_eq!(
+        checked_in["derived"]["counts_from"], "2026-09-10",
+        "{checked_in}"
     );
 
-    // The second negative: a capture naming no schedule key at all is
-    // not this case either.
     let untouched = capture_ok(
         &jojobot,
         capture_args("rhythm:descale", "just a note about it"),
     )
     .await;
-    assert!(
-        !untouched["postcondition"]
-            .as_str()
-            .expect("a postcondition string")
-            .contains("hand-typed"),
-        "a capture naming no schedule key is not this case: {untouched}"
-    );
+    assert!(untouched["derived"]["counts_from"].is_null(), "{untouched}");
 }
 
 /// A loop that holds a cadence and a policy and has never been checked in
@@ -1228,66 +1104,6 @@ async fn a_back_dated_check_in_alone_opens_a_loop_that_holds_a_cadence() {
             .await
             .contains(&"rhythm:descale".to_string()),
         "and a cadence after the check-in's date, it is",
-    );
-}
-
-/// **The receipt says the basis was derived, and says it only when it
-/// was.** The mirror of the hand-typed sentence beside it: one caller
-/// learns jojobot did the arithmetic, the other learns it did not.
-///
-/// Three calls, because either negative alone passes on a build that
-/// always attaches the note or never does.
-#[tokio::test]
-async fn the_receipt_says_when_a_check_in_opened_the_loop_and_only_then() {
-    let jojobot = handler();
-    a_cadenced_rhythm_with_no_basis(&jojobot, "descale", "check_in_date").await;
-
-    let opening = capture_ok(
-        &jojobot,
-        with_args(
-            capture_args("rhythm:descale", "did it back then"),
-            json!({"check_in": "ran","recorded_at": "2026-06-14"}),
-        ),
-    )
-    .await;
-    let note = opening["postcondition"]
-        .as_str()
-        .expect("a postcondition string");
-    assert!(
-        note.contains("derived") && note.contains("2026-06-14"),
-        "the receipt says the basis was derived and from which day: {note}"
-    );
-
-    // The paired negative: the NEXT check-in on the same loop advances a
-    // basis that was already there, so it opened nothing.
-    let later = capture_ok(
-        &jojobot,
-        with_args(
-            capture_args("rhythm:descale", "did it again"),
-            json!({"check_in": "ran","recorded_at": "2026-06-28"}),
-        ),
-    )
-    .await;
-    assert!(
-        !later["postcondition"]
-            .as_str()
-            .expect("a postcondition string")
-            .contains("derived"),
-        "a check-in on a loop that already had a basis opened nothing: {later}"
-    );
-
-    // The second negative: an ordinary capture is not this case at all.
-    let plain = capture_ok(
-        &jojobot,
-        capture_args("rhythm:descale", "just a note about it"),
-    )
-    .await;
-    assert!(
-        !plain["postcondition"]
-            .as_str()
-            .expect("a postcondition string")
-            .contains("derived"),
-        "a capture that asked for no check-in opened nothing: {plain}"
     );
 }
 
@@ -2072,8 +1888,7 @@ async fn a_derived_from_must_name_a_claim_that_exists() {
 /// Archive is a visibility switch, not a validity gate: refusing the
 /// citation would make archiving decide what may be worked from, which
 /// is the thing this slice removed. The write must still go through, and
-/// the postcondition — the one place a caller reads what a write did —
-/// has to name the archived source, or the caller cannot tell without a
+/// a warning on the receipt has to name the archived source, or the caller cannot tell without a
 /// second call.
 #[tokio::test]
 async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
@@ -2098,10 +1913,9 @@ async fn citing_an_archived_source_is_allowed_and_named_on_the_receipt() {
         linked["derived_from"], address,
         "a claim citing an archived source must still be written: {linked}"
     );
+    let warned = linked["warnings"].to_string();
     assert!(
-        linked["postcondition"]
-            .as_str()
-            .is_some_and(|note| note.contains(&address) && note.contains("archived")),
+        warned.contains(&address) && warned.contains("archived"),
         "the receipt did not name the archived source the claim rests on: {linked}"
     );
 }
@@ -3076,12 +2890,10 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
         with_args(capture_args(bot, "the battery needs replacing"), json!({"sid": crate::harness::writing_as_bot(&jojobot, bot),"shape": "connection","object": "thing:battery","borrow": true})),
     )
     .await;
-    let receipt = borrowed["postcondition"]
-        .as_str()
-        .expect("a capture answers with a postcondition");
+    let warned = borrowed["warnings"].to_string();
     assert!(
-        receipt.contains("2 of 1"),
-        "the receipt must say the room is now over its own capacity, in numbers: {receipt}"
+        warned.contains("2 of 1"),
+        "the receipt must say the room is now over its own capacity, in numbers: {borrowed}"
     );
 
     let after = fields_of(&jojobot, bot).await;
@@ -3572,9 +3384,9 @@ async fn a_promise_the_deployed_code_left_without_its_due_moment_is_healed_by_it
 }
 
 /// **A capture names the claim it created, and the keys it moved.** A key
-/// written for the first time has no `from`, a key written again with a new
-/// value has both sides, and a key written again with the same value is not
-/// listed. A capture is never `nothing`: the claim is always new.
+/// written for the first time and a key written again with a new value are
+/// named. A key written again with the same value is not. A capture is never
+/// `nothing`: the claim is always new.
 #[tokio::test]
 async fn a_capture_lists_its_claim_and_only_the_keys_that_moved() {
     let jojobot = handler();
@@ -3584,47 +3396,31 @@ async fn a_capture_lists_its_claim_and_only_the_keys_that_moved() {
             json!({"sets": {"mood": value.to_string()}}),
         )
     };
-
-    let first = capture_ok(&jojobot, setting("cheerful")).await;
-    let address = first["address"].as_str().expect("an address").to_string();
-    let changed = first["changed"]
-        .as_array()
-        .unwrap_or_else(|| panic!("a list of changes: {first}"));
-    assert!(
-        changed
+    let named = |receipt: &serde_json::Value, on: &str| {
+        receipt["changed"]
+            .as_array()
+            .unwrap_or_else(|| panic!("a list of changes: {receipt}"))
             .iter()
-            .any(|c| c["on"] == address.as_str() && c["what"] == "created"),
-        "the claim is named by its address: {first}"
-    );
-    let key = changed
-        .iter()
-        .find(|c| c["what"] == "key")
-        .unwrap_or_else(|| panic!("the key is named: {first}"));
-    assert_eq!(key["on"], "person:bart", "{first}");
-    assert_eq!(key["key"], "mood", "{first}");
-    assert_eq!(key["to"], "cheerful", "{first}");
-    assert!(key.get("from").is_none(), "nothing was there: {first}");
+            .find(|c| c["on"] == on)
+            .cloned()
+            .unwrap_or_default()
+    };
 
-    let moved = capture_ok(&jojobot, setting("grumpy")).await;
-    let key = moved["changed"]
-        .as_array()
-        .and_then(|list| list.iter().find(|c| c["what"] == "key"))
-        .unwrap_or_else(|| panic!("the key is named: {moved}"));
-    assert_eq!(key["from"], "cheerful", "{moved}");
-    assert_eq!(key["to"], "grumpy", "{moved}");
-
-    let same = capture_ok(&jojobot, setting("grumpy")).await;
-    let changed = same["changed"]
-        .as_array()
-        .unwrap_or_else(|| panic!("a capture is never nothing: {same}"));
-    assert!(
-        changed.iter().all(|c| c["what"] != "key"),
-        "a key that did not move is not listed: {same}"
-    );
-    assert!(
-        changed.iter().any(|c| c["what"] == "created"),
-        "the claim is still new: {same}"
-    );
+    for (value, moves) in [("cheerful", true), ("grumpy", true), ("grumpy", false)] {
+        let receipt = capture_ok(&jojobot, setting(value)).await;
+        let address = receipt["address"].as_str().expect("an address");
+        assert_eq!(
+            named(&receipt, address)["what"],
+            json!(["created"]),
+            "the claim is named by its address: {receipt}"
+        );
+        let keys = named(&receipt, "person:bart")["keys"].clone();
+        assert_eq!(
+            keys == json!(["mood"]),
+            moves,
+            "the key is named when it moved and not otherwise: {receipt}"
+        );
+    }
 }
 
 /// A list under a thing, ready to take entries.

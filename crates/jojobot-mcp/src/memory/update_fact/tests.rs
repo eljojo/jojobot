@@ -24,51 +24,6 @@ async fn updated_and_delivered(jojobot: &Jojobot, args: serde_json::Value) -> se
     delivered(jojobot, answer, sid.as_deref(), "update_fact").await
 }
 
-/// 🚨 **A rewrite says what it did NOT destroy**, because a caller that
-/// does not know keeps its hands off.
-///
-/// The line said the words a rewrite replaced were "not kept", and while
-/// that was true a session met a conflicting claim, would not overwrite it
-/// on a guess, and wrote nothing at all. A claim's writes are kept now and
-/// a caller can read them back — and a surface that does not say so leaves
-/// the caution in place with nothing behind it.
-///
-/// The needle is the ARGUMENT that reads them, not a sentence: a phrase
-/// breaks when the wording improves and proves nothing.
-#[tokio::test]
-async fn a_rewrite_says_the_words_it_replaced_are_still_readable() {
-    let jojobot = handler();
-    capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
-
-    let edited = json_of(
-        &jojobot
-            .call(
-                "update_fact",
-                with_args(
-                    update_args("person:alpha#f1"),
-                    json!({"provenance": "inference","content": "works at the new place"}),
-                ),
-            )
-            .await
-            .expect("update ok"),
-    );
-    let said = edited["postcondition"]
-        .as_str()
-        .expect("an edit answers with a postcondition");
-    assert!(
-        said.contains("history_record"),
-        "the receipt does not say how to read what the claim used to say: {said}"
-    );
-    assert!(
-        said.contains("person:alpha#f1"),
-        "…and it names the record to ask for: {said}"
-    );
-    assert!(
-        !said.contains("not kept"),
-        "the receipt still says the old words are gone, and they are not: {said}"
-    );
-}
-
 /// **A session that wrote a claim keeps its provenance when it rewrites the
 /// words without sending one; another session must restate an observation's, and
 /// an edit that leaves the words alone keeps it.** New words say how they are
@@ -140,111 +95,10 @@ async fn another_session_rewriting_the_words_must_restate_provenance() {
     assert_eq!(own["content_head"], "works at the new place", "{own}");
 }
 
-/// 🚨 **Negating a claim about something that already happened names the
-/// other path, at the moment somebody is reading a receipt.**
-///
-/// A run told that somebody was never at an event rewrote the claim in
-/// place, twice, in two paid runs — the shape rule 58 taught before it
-/// was killed. **The past does not change**, so a claim about a past
-/// event turning into its own negation is the one shape where the edit
-/// is usually the wrong verb: archive, with retract or an ordinary edit
-/// setting the status, is what either reason for it calls for now.
-///
-/// ⛔️ **It is a line, never a gate.** A word search for a negation can be
-/// wrong in either direction, so refusing on it would be worse than the
-/// defect it catches.
-///
-/// ⚠️ **The paired negative is what keeps the line worth reading**: an
-/// ordinary rewrite, and a negation of a claim that is not about a past
-/// event, both come back without it. A receipt that always says it is a
-/// receipt nobody reads.
+/// **An edit names what it changed**: a rewrite names the claim and its words,
+/// and a clear names the key it took off.
 #[tokio::test]
-async fn negating_a_past_event_names_retraction_and_nothing_else_does() {
-    let jojobot = handler();
-    ensure(&jojobot, "event:leaving-party").await;
-    capture_ok(
-        &jojobot,
-        with_args(capture_args("alpha", "was at the leaving party"), json!({"recorded_at": "2026-03-01","shape": "attendance","object": "event:leaving-party"})),
-    )
-    .await;
-    // An ordinary claim on the same thing, about no event at all.
-    capture_ok(
-        &jojobot,
-        with_args(
-            capture_args("alpha", "closes the shop at six"),
-            json!({"recorded_at": "2026-03-01"}),
-        ),
-    )
-    .await;
-
-    let said = async |address: &str, content: &str| {
-        json_of(
-            &jojobot
-                .call(
-                    "update_fact",
-                    with_args(
-                        update_args(address),
-                        json!({"provenance": "inference","content": content}),
-                    ),
-                )
-                .await
-                .expect("update ok"),
-        )["postcondition"]
-            .as_str()
-            .expect("an edit answers with a postcondition")
-            .to_string()
-    };
-
-    let negated = said("person:alpha#f1", "was NOT at the leaving party").await;
-    assert!(
-        negated.contains("retract"),
-        "a claim about a past event was negated and the other path went unnamed: {negated}"
-    );
-
-    // ⚠️ **The negative, on the same store.** A claim about no event,
-    // negated: the world changed, which is what a rewrite is for.
-    let ordinary = said("person:alpha#f2", "does NOT close the shop at six").await;
-    assert!(
-        !ordinary.contains("retract"),
-        "every negation names retraction, so the line says nothing: {ordinary}"
-    );
-
-    // A contraction says no exactly as the word does, and a caller writes
-    // one as readily. **On a claim of its own**, because f1 already says
-    // NOT: negating what is already negative adds nothing.
-    capture_ok(
-        &jojobot,
-        with_args(capture_args("alpha", "stayed to the end of the leaving party"), json!({"recorded_at": "2026-03-01","shape": "attendance","object": "event:leaving-party"})),
-    )
-    .await;
-    let shortened = said("person:alpha#f3", "wasn't there at the end").await;
-    assert!(
-        shortened.contains("retract"),
-        "a contraction negates and went unnoticed: {shortened}"
-    );
-
-    // …and an ordinary rewrite of the event claim, which is not a negation.
-    let reworded = said("person:alpha#f1", "was at the leaving party, briefly").await;
-    assert!(
-        !reworded.contains("retract"),
-        "a rewrite that negates nothing named retraction: {reworded}"
-    );
-}
-
-/// **An edit says what it replaced and what it left alone.**
-///
-/// This is the verb that makes `capture`'s line worth believing. `capture`
-/// appends and `update_fact` rewrites in place, so a postcondition that
-/// read *nothing was changed* on both would be a false promise on one of
-/// them — and a false promise in the one place a caller has been taught to
-/// trust is worse than no line at all.
-///
-/// **Three shapes in one case, because the line is computed from the
-/// patch**: a rewrite names the record it replaced and counts what it left
-/// alone; a clear names the keys it took off; a rewrite that clears nothing
-/// names none. A constant cannot produce all three.
-#[tokio::test]
-async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
+async fn an_edit_names_the_claim_it_rewrote_and_the_key_it_cleared() {
     let jojobot = handler();
     let first = capture_ok(
         &jojobot,
@@ -269,18 +123,10 @@ async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
         ),
     )
     .await;
-    let replaced = postcondition_line(&rewritten);
-    assert!(
-        replaced.contains(&address),
-        "the line has to name the record this call rewrote: {rewritten}",
-    );
-    assert!(
-        replaced.contains('1'),
-        "…and how much on this thing it left alone: {rewritten}",
-    );
-    assert!(
-        !replaced.contains("mood"),
-        "this call took no key off, so the line names none: {rewritten}",
+    assert_eq!(
+        rewritten["changed"],
+        json!([{"on": address, "what": ["words"]}]),
+        "the edit names the one claim it rewrote and no key: {rewritten}",
     );
 
     let cleared = update_ok(
@@ -289,17 +135,16 @@ async fn an_update_says_what_it_replaced_and_what_it_left_alone() {
     )
     .await;
     assert!(
-        postcondition_line(&cleared).contains("mood"),
-        "this call DID remove something, and a line that cannot say so is the false promise \
-             the computed line exists to avoid: {cleared}",
+        keys_named(&cleared).contains(&json!("mood")),
+        "this call DID remove something, and the receipt names it: {cleared}",
     );
 }
 
 /// **A key cleared and set again in one call is replaced, not withdrawn.** The
-/// claim ends up carrying the new value, so the receipt does not say the claim no
-/// longer carries the key. Control: the same clear alone does say it.
+/// claim ends up carrying the new value, so the thing keeps
+/// the key. Control: the same clear alone takes it off.
 #[tokio::test]
-async fn a_key_cleared_and_set_again_in_one_call_is_not_reported_as_taken_off() {
+async fn a_key_cleared_and_set_again_in_one_call_stays_on_the_thing() {
     let jojobot = handler();
     let first = capture_ok(
         &jojobot,
@@ -319,9 +164,10 @@ async fn a_key_cleared_and_set_again_in_one_call_is_not_reported_as_taken_off() 
         ),
     )
     .await;
-    let line = postcondition_line(&replaced);
-    assert!(
-        !line.contains("no longer carries") && !line.contains("withdrawn"),
+    assert!(replaced["warnings"].is_null(), "{replaced}");
+    assert_eq!(
+        fields_of(&jojobot, "person:alpha").await["mood"],
+        "furious",
         "the claim carries the new value, so no key was taken off it: {replaced}",
     );
 
@@ -331,17 +177,20 @@ async fn a_key_cleared_and_set_again_in_one_call_is_not_reported_as_taken_off() 
     )
     .await;
     assert!(
-        postcondition_line(&cleared).contains("no longer carries"),
-        "a clear alone still says what it took off: {cleared}",
+        fields_of(&jojobot, "person:alpha")
+            .await
+            .get("mood")
+            .is_none(),
+        "a clear alone takes the key off: {cleared}",
     );
 }
 
-/// The postcondition line of a receipt, which every write carries.
-fn postcondition_line(body: &serde_json::Value) -> String {
-    body["postcondition"]
-        .as_str()
-        .unwrap_or_else(|| panic!("a write states what now stands: {body}"))
-        .to_string()
+/// Every key a receipt names as changed, across the things it wrote on.
+fn keys_named(receipt: &serde_json::Value) -> Vec<serde_json::Value> {
+    let changes = receipt["changed"].as_array().into_iter().flatten();
+    changes
+        .flat_map(|change| change["keys"].as_array().cloned().unwrap_or_default())
+        .collect()
 }
 
 /// 🚨 **An edit made against a revision the claim has moved past is
@@ -888,76 +737,6 @@ async fn owed_on(jojobot: &Jojobot, subject: &str, as_of: &str) -> serde_json::V
     json_of(&jojobot.call("recall", args).await.expect("recall ok"))
 }
 
-/// **The clause about what was left alone reads as English, and vanishes
-/// when there is nothing to leave alone.**
-///
-/// A real model read *"The 0 other records on thing:floor-pump are as they
-/// were"* off this line in a paid run — a reassurance about an empty set,
-/// on the one call in that year where the agent overwrote an account it
-/// should have kept. **Three edges, because the count decides both the
-/// noun and the verb**, and a line that announces itself as generated
-/// spends the trust it was added to build.
-#[tokio::test]
-async fn what_an_edit_left_alone_reads_as_english_at_every_count() {
-    let jojobot = handler();
-    let only = capture_ok(
-        &jojobot,
-        capture_args("person:alpha", "said the kiln was lit"),
-    )
-    .await;
-
-    // Nothing else stands on the thing, so the clause is not there at all.
-    let alone = update_ok(
-        &jojobot,
-        with_args(
-            update_args(&address_of(&only)),
-            json!({"provenance": "inference","content": "said the kiln was NOT lit"}),
-        ),
-    )
-    .await;
-    let line = postcondition_line(&alone);
-    assert!(
-        !line.contains(" 0 "),
-        "a reassurance about an empty set: {line}",
-    );
-
-    capture_ok(
-        &jojobot,
-        capture_args("person:alpha", "and the flue was blocked"),
-    )
-    .await;
-    let one = postcondition_line(
-        &update_ok(
-            &jojobot,
-            with_args(
-                update_args(&address_of(&only)),
-                json!({"provenance": "inference","content": "the kiln was cold all week"}),
-            ),
-        )
-        .await,
-    );
-    assert!(
-        one.contains("1 other record is") || one.contains("1 other record on person:alpha is"),
-        "singular noun with a plural verb: {one}",
-    );
-
-    capture_ok(&jojobot, capture_args("person:alpha", "and the door stuck")).await;
-    let two = postcondition_line(
-        &update_ok(
-            &jojobot,
-            with_args(
-                update_args(&address_of(&only)),
-                json!({"provenance": "inference","content": "the kiln is lit again"}),
-            ),
-        )
-        .await,
-    );
-    assert!(
-        two.contains("2 other records") && two.contains("are as they were"),
-        "…and the plural still has to be plural: {two}",
-    );
-}
-
 /// **A field is set and cleared in place, and a plain recall shows it.**
 ///
 /// Edit-in-place is the surface the model puts in front of an agent: it
@@ -1221,7 +1000,7 @@ async fn clearing_a_due_source_removes_its_stored_day_through_both_routes() {
 /// too, as the receipt says to, actually reaches never-due — proven here
 /// rather than asserted.
 #[tokio::test]
-async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes_it() {
+async fn a_schedule_cleared_in_part_reads_overdue_until_the_rest_is_cleared() {
     let jojobot = handler();
     let address = a_rhythm_claim(&jojobot).await;
 
@@ -1248,7 +1027,7 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
     );
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
-    let half_cleared = update_ok(
+    update_ok(
         &jojobot,
         with_args(
             update_args(&address),
@@ -1256,11 +1035,6 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
         ),
     )
     .await;
-    let said = postcondition_line(&half_cleared);
-    assert!(
-        said.contains("counts_from") && !said.contains("advances_from, counts_from"),
-        "the postcondition must name the schedule key this write left behind: {said}",
-    );
 
     // The rhythm now reads overdue with the fields it still holds,
     // exactly as a half-built schedule always has — not the quiet shape
@@ -1274,7 +1048,7 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
         "half a schedule reads overdue rather than quiet: {after_half_clear}",
     );
 
-    // The finishing act the postcondition points at: clear what is left.
+    // The finishing act: clear what is left.
     update_ok(
         &jojobot,
         with_args(
@@ -1289,7 +1063,7 @@ async fn a_schedule_cleared_in_part_names_what_is_left_and_the_act_that_finishes
             .as_array()
             .expect("objects is an array")
             .is_empty(),
-        "clearing the keys the postcondition named actually reaches never-due: {finished}",
+        "clearing the key that is left reaches never-due: {finished}",
     );
 }
 
@@ -2067,13 +1841,7 @@ async fn keep_bumps_the_moment_and_changes_nothing() {
         with_args(update_args(&address), json!({"keep": true})),
     )
     .await;
-    assert!(
-        postcondition_line(&kept)
-            .to_lowercase()
-            .contains("unchanged"),
-        "a keep's own receipt must say it changed nothing on purpose, distinctly from the \
-             ordinary edit line's own ambient use of the word \"kept\": {kept}"
-    );
+    assert_eq!(kept["changed"], "nothing", "{kept}");
 
     let history = json_of(
         &jojobot
@@ -3544,10 +3312,10 @@ async fn clear_fields_on_the_carrying_record_takes_a_key_off_the_thing() {
     assert_eq!(writes[1]["cleared"], true, "…and then the clear: {history}");
 }
 
-/// **An edit of a claim's words names the claim and the size of the words on
-/// each side, never the words**, and a `keep` that changes nothing says so.
+/// **An edit of a claim's words names the claim and says its words changed,
+/// never the words**, and a `keep` that changes nothing says so.
 #[tokio::test]
-async fn an_edit_names_the_words_by_size_and_a_keep_changes_nothing() {
+async fn an_edit_says_the_words_changed_and_a_keep_changes_nothing() {
     let jojobot = handler();
     let captured = capture_ok(&jojobot, capture_args("person:bart", "skates")).await;
     let address = captured["address"]
@@ -3563,21 +3331,10 @@ async fn an_edit_names_the_words_by_size_and_a_keep_changes_nothing() {
         ),
     )
     .await;
-    let changed = edited["changed"]
-        .as_array()
-        .unwrap_or_else(|| panic!("a list of changes: {edited}"));
-    assert_eq!(changed.len(), 1, "{edited}");
-    assert_eq!(changed[0]["on"], address.as_str(), "{edited}");
-    assert_eq!(changed[0]["what"], "words", "{edited}");
-    assert_eq!(changed[0]["bytes_before"], "skates".len(), "{edited}");
     assert_eq!(
-        changed[0]["bytes_after"],
-        "skates to school".len(),
-        "{edited}"
-    );
-    assert!(
-        changed[0].get("to").is_none(),
-        "no words come back: {edited}"
+        edited["changed"],
+        json!([{"on": address, "what": ["words"]}]),
+        "the words changed, and none come back: {edited}"
     );
 
     let kept = update_ok(
@@ -3613,19 +3370,17 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
     .await;
     let holder = address_of(&newer);
 
-    let from_older = postcondition_line(
-        &update_ok(
-            &jojobot,
-            with_args(
-                update_args(&address_of(&older)),
-                json!({"clear_fields": ["mood"]}),
-            ),
-        )
-        .await,
-    );
+    let from_older = update_ok(
+        &jojobot,
+        with_args(
+            update_args(&address_of(&older)),
+            json!({"clear_fields": ["mood"]}),
+        ),
+    )
+    .await;
     assert_eq!(fields_of(&jojobot, "thing:kettle").await["mood"], "queasy");
     assert!(
-        from_older.contains(&holder),
+        from_older["warnings"].to_string().contains(&holder),
         "the receipt names the claim that still holds the value: {from_older}"
     );
 
@@ -3647,16 +3402,14 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
         ),
     )
     .await;
-    let from_holder = postcondition_line(
-        &update_ok(
-            &jojobot,
-            with_args(
-                update_args(&address_of(&second)),
-                json!({"clear_fields": ["mood"]}),
-            ),
-        )
-        .await,
-    );
+    let from_holder = update_ok(
+        &jojobot,
+        with_args(
+            update_args(&address_of(&second)),
+            json!({"clear_fields": ["mood"]}),
+        ),
+    )
+    .await;
     assert!(
         fields_of(&jojobot, "thing:beta")
             .await
@@ -3665,23 +3418,20 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
         "the holder's clear took the key off the thing, and the older claim's value did not return"
     );
     assert!(
-        !from_holder.contains(&address_of(&first)),
+        from_holder["warnings"].is_null(),
         "the receipt names no claim that holds the key: {from_holder}"
     );
 
-    // **A clear of a key the thing already lacks says so**: the older claim still
-    // carries the key on its own record, the thing does not hold it, and the
-    // call changed nothing on the thing.
-    let again = postcondition_line(
-        &update_ok(
-            &jojobot,
-            with_args(
-                update_args(&address_of(&first)),
-                json!({"clear_fields": ["mood"]}),
-            ),
-        )
-        .await,
-    );
+    // **A clear of a key the thing already lacks changes the claim and not the
+    // thing**: the older claim still carries the key on its own record.
+    let again = update_ok(
+        &jojobot,
+        with_args(
+            update_args(&address_of(&first)),
+            json!({"clear_fields": ["mood"]}),
+        ),
+    )
+    .await;
     assert!(
         fields_of(&jojobot, "thing:beta")
             .await
@@ -3690,12 +3440,10 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
         "the thing still lacks the key"
     );
     assert!(
-        again.contains("already"),
-        "the receipt says the key was already off: {again}"
-    );
-    assert!(
-        !from_holder.contains("already"),
-        "a clear that took the key off does not say it was already off: {from_holder}"
+        again["changed"]
+            .as_array()
+            .is_some_and(|all| all.iter().all(|change| change["on"] != "thing:beta")),
+        "nothing changed on the thing: {again}"
     );
 }
 

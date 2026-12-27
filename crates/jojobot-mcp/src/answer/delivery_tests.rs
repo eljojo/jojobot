@@ -1857,12 +1857,9 @@ fn entity_edit_receipt(body: &Value, id: &str, address: &Value) {
             "changed",
             "derived",
             "id",
-            "reached_the_thing",
             "revision",
             "revision_note",
-            "stayed_on_the_record",
             "success",
-            "teaching",
         ],
     );
     assert_eq!(body["success"], true, "{body}");
@@ -2013,7 +2010,8 @@ async fn s7_entity_receipt_bulk_review_over_an_archived_entity_serves_no_archive
     assert!(body.get("archived").is_none(), "{body}");
 }
 
-/// Repeated bulk marks expose no single claim's revision or read route.
+/// Repeated bulk marks expose no single claim's revision or read route, and
+/// they teach nothing.
 #[tokio::test]
 async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
     let handler = crate::harness::handler();
@@ -2035,20 +2033,15 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
         json!({"handle":"person:homer,person:bart", "reviewed":true, "sid":sid}),
     )
     .await;
-    bulk_review_receipt(&body, &["changed", "postcondition", "reviewed", "teaching"]);
-    assert!(
-        body["teaching"]
-            .as_array()
-            .is_some_and(|lines| !lines.is_empty()),
-        "the first claim edit still teaches: {body}"
-    );
+    bulk_review_receipt(&body, &["changed", "postcondition", "reviewed"]);
     let caller = handler.caller(Some(&sid)).unwrap().unwrap();
     assert!(
-        handler
+        !handler
             .teachings
             .has_contact(&caller.sid, "claims")
             .await
-            .unwrap()
+            .unwrap(),
+        "a bulk mark teaches nothing: {body}"
     );
     assert!(
         !handler
