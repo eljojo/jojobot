@@ -85,6 +85,15 @@ impl Equalizer {
         self.harvest("", &parsed(exchange));
     }
 
+    /// What an item of a list is wherever it stands: its ids number from its own start.
+    fn blind(&self, item: &Value) -> String {
+        let mut alone = Equalizer {
+            drawn: self.drawn.clone(),
+            ..Equalizer::default()
+        };
+        alone.value(item).to_string()
+    }
+
     fn exchange(&mut self, exchange: &Value) -> Value {
         let mut parsed = parsed(exchange);
         self.at = parsed
@@ -361,6 +370,67 @@ fn in_one_order(value: &mut Value, tied: &[String]) {
     }
 }
 
+/// **A list's order counts only where the release agrees with itself.** `sides` holds one
+/// value from each of the release's `parents` recordings, then the build's. Where two of the
+/// release's hold the same items in different orders, the list is put in one order on every
+/// side. This runs before the ids are numbered, so they number alike.
+fn order_that_counts(mut sides: Vec<(&Equalizer, &mut Value)>, parents: usize) {
+    let lists: Vec<Vec<String>> = sides[..parents]
+        .iter()
+        .filter_map(|(side, value)| {
+            let items = value.as_array()?;
+            Some(items.iter().map(|item| side.blind(item)).collect())
+        })
+        .collect();
+    let same_items = |a: &Vec<String>, b: &Vec<String>| {
+        let [mut a, mut b] = [a.clone(), b.clone()];
+        a.sort();
+        b.sort();
+        a == b
+    };
+    let free = lists.iter().enumerate().any(|(at, list)| {
+        lists[at + 1..]
+            .iter()
+            .any(|other| list != other && same_items(list, other))
+    });
+    if free {
+        for (side, value) in &mut sides {
+            if let Some(items) = value.as_array_mut() {
+                items.sort_by_cached_key(|item| side.blind(item));
+            }
+        }
+    }
+    // Then the values inside, each beside what stands at its place on the other sides.
+    let mut inside: BTreeMap<String, Vec<(usize, &Equalizer, &mut Value)>> = BTreeMap::new();
+    for (at, (side, value)) in sides.into_iter().enumerate() {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map.iter_mut() {
+                    inside
+                        .entry(key.clone())
+                        .or_default()
+                        .push((at, side, value));
+                }
+            }
+            Value::Array(items) => {
+                for (place, value) in items.iter_mut().enumerate() {
+                    let place = place.to_string();
+                    inside.entry(place).or_default().push((at, side, value));
+                }
+            }
+            _ => {}
+        }
+    }
+    for held in inside.into_values() {
+        let parents = held.iter().filter(|(at, ..)| *at < parents).count();
+        let sides = held
+            .into_iter()
+            .map(|(_, side, value)| (side, value))
+            .collect();
+        order_that_counts(sides, parents);
+    }
+}
+
 /// The wanted changes that hold for one story.
 struct Allowed {
     /// Text the release served, and what it now serves.
@@ -619,13 +689,32 @@ fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &C
     }
     let [mut first, mut now] = [(); 2].map(|()| Equalizer::default());
     let mut others: Vec<Equalizer> = again.iter().map(|_| Equalizer::default()).collect();
+    let read = |calls: &Calls| -> Calls {
+        calls
+            .iter()
+            .map(|(number, call)| (*number, parsed(call)))
+            .collect()
+    };
+    let (mut release, mut build) = (read(release), read(build));
+    let mut again: Vec<Calls> = again.iter().map(|calls| read(calls)).collect();
     release.values().for_each(|call| first.learn(call));
     build.values().for_each(|call| now.learn(call));
-    for (side, calls) in others.iter_mut().zip(again) {
+    for (side, calls) in others.iter_mut().zip(&again) {
         calls.values().for_each(|call| side.learn(call));
     }
-    let numbers: BTreeSet<&usize> = release.keys().chain(build.keys()).collect();
-    for number in numbers {
+    let numbers: BTreeSet<usize> = release.keys().chain(build.keys()).copied().collect();
+    for number in &numbers {
+        let mut sides: Vec<(&Equalizer, &mut Value)> = Vec::new();
+        sides.extend(release.get_mut(number).map(|call| (&first, call)));
+        sides.extend(
+            again
+                .iter_mut()
+                .zip(&others)
+                .filter_map(|(calls, side)| Some((side, calls.get_mut(number)?))),
+        );
+        let parents = sides.len();
+        sides.extend(build.get_mut(number).map(|call| (&now, call)));
+        order_that_counts(sides, parents);
         let was = release
             .get(number)
             .map(|call| (call, allowed.reworded(&first.exchange(call))));
@@ -1152,6 +1241,49 @@ mod tests {
         // A third value is one no release recording served.
         let verdict = compare_story(&allowed, &one, &[&other], &run("gamma", "read"));
         assert_eq!(verdict.differs.len(), 1, "{:?}", verdict.differs);
+    }
+
+    /// **A list's order counts only where the release's own recordings agree on it.**
+    /// Where they hold the same items in two orders, the build may serve a third. The
+    /// items, their number and every other list still count.
+    #[test]
+    fn a_list_the_release_orders_two_ways_is_compared_as_a_set() {
+        // Each item carries a drawn id, so the order also decides how ids number.
+        let run = |held: [&str; 3], kept: [&str; 2], count: u32| {
+            let item = |name: &str| json!({"holder": name, "run": format!("{name}{name}1111")});
+            Calls::from([(
+                1,
+                served(json!({
+                    "held": {"items": held.map(item), "count": count},
+                    "kept": kept,
+                })),
+            )])
+        };
+        let allowed = Allowed::read("[]", "alpha::beta");
+        let release = run(["aa", "bb", "cc"], ["dd", "ee"], 3);
+        let other = run(["bb", "aa", "cc"], ["dd", "ee"], 3);
+        let differs = |again: &Calls, build: Calls| {
+            compare_story(&allowed, &release, &[again], &build).differs
+        };
+        // A recording that holds another item says nothing of the order of these.
+        let elsewhere = run(["bb", "aa", "ff"], ["dd", "ee"], 3);
+        let build = run(["cc", "aa", "bb"], ["dd", "ee"], 3);
+        assert!(!differs(&elsewhere, build).is_empty(), "other items");
+        // An order neither recording served: no position of it matches one of them.
+        let third = run(["cc", "aa", "bb"], ["dd", "ee"], 3);
+        assert_eq!(differs(&other, third.clone()), Vec::<String>::new());
+        assert!(
+            !differs(&release, third).is_empty(),
+            "the release agreed on this order"
+        );
+        for (build, why) in [
+            (run(["cc", "aa", "ff"], ["dd", "ee"], 3), "another item"),
+            (run(["cc", "aa", "aa"], ["dd", "ee"], 3), "an item twice"),
+            (run(["cc", "aa", "bb"], ["dd", "ee"], 4), "another total"),
+            (run(["cc", "aa", "bb"], ["ee", "dd"], 3), "another list"),
+        ] {
+            assert!(!differs(&other, build).is_empty(), "{why}");
+        }
     }
 
     #[test]
