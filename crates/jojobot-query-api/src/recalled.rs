@@ -32,7 +32,7 @@ impl RecalledView {
         backed: bool,
         limit: usize,
     ) -> Result<RecalledView, MemoryError> {
-        question.query.validate()?;
+        question.sound(now)?;
         let select = &question.query.select;
         let named = select
             .subject

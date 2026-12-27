@@ -112,7 +112,7 @@ fn steps(
     met: &mut BTreeSet<ObjectId>,
 ) -> Result<(Vec<Object>, bool), MemoryError> {
     let (mut connected, mut unwalked) = (Vec::new(), false);
-    for (via, thing) in from.neighbours(kept, follow, &mut BTreeMap::new())? {
+    for (via, thing) in from.neighbours(kept, follow, &mut BTreeMap::new()) {
         let follows = hops < follow.depth && matches!(thing.kept_by(follow)?, Reached::Kept);
         if follows && met.insert(thing.object.clone()) {
             connected.push(object(now, query, thing, Some(via), hops + 1, met)?);

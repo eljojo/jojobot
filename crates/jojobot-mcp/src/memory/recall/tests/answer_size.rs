@@ -187,10 +187,13 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
     }
 }
 
-/// **The first read of claims in a session teaches, once.** On a full page the lesson takes the
-/// room of a few claims, and those are the first of the next page.
+/// **A teaching gives way before a fact does.** The first read of a session
+/// carries a teaching the later reads do not, and the teaching fills only what
+/// the facts leave. A read that fills the ceiling serves the same facts as a
+/// later one and names the teaching it left out; a read with room, later in the
+/// same session, serves it, so the row was not spent.
 #[tokio::test]
-async fn a_lesson_takes_the_room_of_claims_and_the_claims_come_next() {
+async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
     let read = |held: usize| async move {
         let memory = shared_memory();
         let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
@@ -210,13 +213,14 @@ async fn a_lesson_takes_the_room_of_claims_and_the_claims_come_next() {
             );
             memory.writes.capture(fact).await.expect("a fact lands");
         }
-        // The lesson counts as told when the answer that carries it is delivered.
-        let ask = async |thing: &EntityId| {
-            let args = with_args(recall_args(thing.as_str()), json!({"sid": sid.clone()}));
-            let answer = jojobot.call("recall", args).await.expect("recall ok");
-            delivered(&jojobot, answer, Some(sid.as_str()), "recall").await
+        let ask = || async {
+            recall_json(
+                &jojobot,
+                with_args(recall_args(subject.as_str()), json!({"sid": sid.clone()})),
+            )
+            .await
         };
-        let (first, later) = (ask(&subject).await, ask(&subject).await);
+        let (first, later) = (ask().await, ask().await);
         let small = EntityId::new(EntityKind::THING, spread_slug(1));
         memory
             .writes
@@ -229,30 +233,28 @@ async fn a_lesson_takes_the_room_of_claims_and_the_claims_come_next() {
             "2026-10-01".parse().expect("a day"),
         );
         memory.writes.capture(fact).await.expect("a fact lands");
-        let roomy = ask(&small).await;
+        let roomy = recall_json(
+            &jojobot,
+            with_args(recall_args(small.as_str()), json!({"sid": sid.clone()})),
+        )
+        .await;
         (first, later, roomy)
     };
     let (first, later, roomy) = read(300).await;
     let facts = |answer: &serde_json::Value| answer["objects"][0]["facts"].as_array().map(Vec::len);
     assert!(first["not_shown"].is_object(), "the case needs a full page");
+    assert_eq!(facts(&first), facts(&later), "the teaching cost a fact");
+    assert!(first.get("teaching").is_none(), "{first}");
     assert!(
-        first["teaching"].is_array(),
-        "the first read of claims is taught"
-    );
-    assert_eq!(
-        first["not_shown"]["offset"].as_u64().map(|n| n as usize),
-        facts(&first)
-    );
-    assert!(
-        later.get("teaching").is_none(),
-        "and taught once: {}",
-        later["teaching"]
+        first["left_out"]
+            .as_array()
+            .is_some_and(|omitted| omitted.iter().any(|note| note["layer"] == "claims_note")),
+        "the teaching left out is named: {first}"
     );
     assert!(
-        facts(&first) < facts(&later),
-        "the lesson takes the room of claims, which come next"
+        roomy["teaching"].is_array(),
+        "the same session is taught once a read has room: {roomy}"
     );
-    assert!(roomy.get("teaching").is_none(), "{}", roomy["teaching"]);
 }
 
 /// **A recall of a kind carries every object that fits under the ceiling as the

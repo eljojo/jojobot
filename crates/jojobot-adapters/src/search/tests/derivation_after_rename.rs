@@ -1,7 +1,6 @@
 //! The index re-reads the claims that cite a renamed or folded thing's claim.
 
 use jojobot_domain::memory::FactAddress;
-use jojobot_domain::testing::*;
 
 use super::*;
 

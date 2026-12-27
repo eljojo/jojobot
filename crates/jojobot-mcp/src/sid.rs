@@ -180,12 +180,6 @@ impl SessionRegistry {
             .unwrap_or(0)
     }
 
-    /// Remember the things a read answer returned.
-    #[cfg(test)]
-    pub(crate) fn note_shown(&self, name: &str, body: &serde_json::Value) {
-        self.note_names(name, crate::seen::entities_in(body));
-    }
-
     pub(crate) fn note_names(&self, name: &str, returned: Vec<crate::seen::Shown>) {
         if returned.is_empty() {
             return;

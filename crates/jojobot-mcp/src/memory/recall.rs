@@ -430,13 +430,11 @@ pub struct RecallArgs {
     /// answer ceiling; `not_shown` names the `offset` that reads on.
     #[serde(default)]
     pub(crate) records: Option<Vec<String>>,
-    /// **How many of those writes come back**, newest kept. Twenty when
-    /// you do not say.
+    /// **How many writes of a history come back at a time**, newest first. Twenty when you do
+    /// not say.
     ///
-    /// A key written a thousand times would otherwise be a thousand entries in
-    /// an answer somebody asked one narrow question of. The answer always says
-    /// how many writes exist and how many it left out, so raising this is how
-    /// you reach the far end — deliberately, rather than by surprise.
+    /// The answer always says how many writes exist and how many it left out, with the `offset`
+    /// that reads them.
     #[serde(default)]
     pub(crate) history_most: Option<u32>,
     /// **Read a list's ticks**, newest first: each says the entry ticked, the act,
@@ -450,10 +448,10 @@ pub struct RecallArgs {
     /// reads on. `offset` pages the answer's objects and is not this.
     #[serde(default)]
     pub(crate) ticks_offset: Option<u32>,
-    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " A call selecting ONE object counts its claims (`facts: true` on a subject with more than fit), or a list's entries; a call that selects several, a kind or a walk, counts the objects. One subject with more claims than fit is read the same way, `offset` counting them, and a list with more entries than fit pages its entries the same way, and a list read with `facts: true` counts its entries and then its claims; an object that cannot fit even first in its part carries `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to recall alone, which reads them in parts, and a single claim larger than the ceiling still comes back whole. **On a session named as the subject with `history`, `offset` counts the changes or wordings of its history already read, newest first.** A run has no claims, so that call has one thing to read on through."))]
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " A call about ONE thing counts what its answer lists, in order: the decisions in front of it, its entries, its claims (`facts: true`), then the writes of its history, newest first. A call about several, a kind or a walk, counts the things; one that does not fit beside others carries `facts_not_shown`, `entries_not_shown` or, in its history, `not_shown`, each naming the call that reads the rest. A single claim larger than the ceiling still comes back whole."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " `not_shown` names the `offset` that reads on. At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " `not_shown` names the `offset` that reads on. At least 1; omit it to serve whatever fits. It counts what `offset` counts. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
@@ -1282,7 +1280,7 @@ impl Jojobot {
             query,
             passes,
             late_from,
-        } = question;
+        } = &question;
         let day_zone = match caller.as_ref().and_then(Caller::zone) {
             Some(zone) => zone,
             None => self.unzoned_frame().await,
@@ -1327,7 +1325,7 @@ impl Jojobot {
             follow: query.follow.as_ref(),
             trace: query.history.as_ref(),
             source: built_on_address.as_ref(),
-            passes: &passes,
+            passes,
             late_from: late_from.or(passes.owed_on),
             finished: args
                 .view
@@ -1341,18 +1339,17 @@ impl Jojobot {
                 zone: &day_zone,
             },
         };
-        let known = query
-            .validate()
-            .and_then(|()| graph::check_declared(&now.kind_set(), &query, now.declared()))
-            .and_then(|()| {
-                query
-                    .follow
-                    .iter()
-                    .try_for_each(|follow| now.know_the_walk(follow))
-            });
+        let known = question.sound(&now).and_then(|()| {
+            query
+                .follow
+                .iter()
+                .try_for_each(|follow| now.know_the_walk(follow))
+        });
         let of_runs = select
-            .kind
-            .or(select.subject.as_ref().and_then(EntityId::kind));
+            .subject
+            .as_ref()
+            .and_then(EntityId::kind)
+            .or(select.kind);
         if known.is_ok() && of_runs.is_some_and(EntityKind::is_projected) {
             return self.recall_runs(&show, displaced, caller.as_ref());
         }
@@ -1361,8 +1358,8 @@ impl Jojobot {
             .map(|caller| self.registry.held_by(caller.sid.as_str()))
             .unwrap_or_default();
         let holds = held.into_iter().filter_map(|(what, _)| match what {
-            crate::seen::Held::Entity(name) => Some(name),
-            _ => None,
+            crate::seen::Held::Entity(name) | crate::seen::Held::Claim(name) => Some(name),
+            crate::seen::Held::Message(_) => None,
         });
         let picked = known.and_then(|()| match &select.subject {
             Some(name) => Ok(now.just(&now.thing(name)?)),

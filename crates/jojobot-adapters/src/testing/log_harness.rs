@@ -40,9 +40,16 @@ use crate::writer::Writer;
 pub struct MapLeaseHome {
     rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
     renewals: std::sync::atomic::AtomicUsize,
+    /// The role whose renewal the home cannot keep, when a case names one.
+    refused: std::sync::Mutex<Option<String>>,
 }
 
 impl MapLeaseHome {
+    /// **Keep no renewal of this role from now on**, named by the key its row is filed under.
+    pub fn refuse(&self, key: &jojobot_domain::memory::EntityId) {
+        *self.refused.lock().expect("the refusal") = Some(key.to_string());
+    }
+
     /// **The moment the home holds for a role**, or none when no renewal kept one.
     pub fn moment_of(&self, role: &jojobot_domain::memory::EntityId) -> Option<String> {
         self.rows
@@ -110,6 +117,11 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
         moment: &str,
         _session: Option<&str>,
     ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
+        if self.refused.lock().expect("the refusal").as_deref() == Some(role.as_str()) {
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "a lease was not kept".into(),
+            ));
+        }
         self.renewals
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.keep(role, moment).await

@@ -361,49 +361,6 @@ mod tests {
         );
     }
 
-    /// **The closing entries a wrap's retry leaves when the first attempt told the story
-    /// and the run is still active (the close failed).** A closed run takes no entry.
-    /// The story names a handle that names nothing, so the chronology reads it back as
-    /// other words; the retry recognises its own entry by those words, which it can
-    /// work out only when the State answers. `failing` is the number of the read the
-    /// retry makes that fails, counting from the retry's first; `None` for a State that
-    /// answers every read. `None` is answered when the retry is refused for a read that
-    /// is not the story's.
-    async fn closing_entries_after_a_retry(failing: Option<usize>) -> Option<usize> {
-        let jojobot = with_sessions();
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        let card = SessionId(
-            journal_entry(&jojobot, &sid, "started").await["session"]
-                .as_str()
-                .expect("the run it landed in")
-                .to_string(),
-        );
-        let story = "see @topic:flea";
-        let as_read = jojobot_domain::session::mention::as_read(&jojobot.reads, story)
-            .expect("a healthy State reads the story back");
-        assert_ne!(as_read, story, "the story reads back as other words");
-        tell_the_story(&jojobot, &card, story).await;
-        let retrying = match failing {
-            None => jojobot.clone(),
-            Some(read) => {
-                let failing = crate::memory::testing::reads_failing_read(&jojobot, read);
-                jojobot.clone().with_reads(failing)
-            }
-        };
-        let retried = json_of(
-            &retrying
-                .call("wrap_session", json!({"story": story,"sid": sid}))
-                .await
-                .expect("wrap answers"),
-        );
-        if retried["status"] == "blocked" {
-            return None;
-        }
-        let entries = jojobot.run_of_card(&card).expect("read").entries;
-        Some(entries.iter().filter(|e| e.closing && !e.is_auto()).count())
-    }
-
     /// **A wrapped run whose wrap window is open takes `journal`,
     /// `amend_journal` and a second `wrap_session`**; once the second wrap ends
     /// the window, all three are blocked. The served sentences about a closed
@@ -464,21 +421,6 @@ mod tests {
         // The second wrap ended the key itself, so a write on it no longer
         // opens a caller at all.
         assert!(jojobot.caller(Some(&key)).is_err(), "the key is spent");
-    }
-
-    /// The texts of the entries a run wrote itself, oldest first, and how many of
-    /// them close the run.
-    /// The first attempt of a wrap, put on the log the way it leaves it: the story told as a
-    /// closing entry.
-    async fn tell_the_story(jojobot: &Jojobot, card: &SessionId, text: &str) {
-        let run = jojobot_domain::log::RunId(card.as_str().to_string());
-        let at = jiff::Timestamp::now();
-        let told = NewEntry::manual(text, at, None).closing(None);
-        jojobot
-            .session_log
-            .append(&run, EntryId::drawn(), told, at)
-            .await
-            .expect("the first attempt told the story");
     }
 
     /// A wrapped run's window offered under `code`, as a wrap leaves it.

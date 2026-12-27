@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::{Moment, Reads, Thing};
 use jojobot_domain::log::sessions::summary_named;
-use jojobot_domain::memory::graph::Selection;
 use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, MemoryError, kinds, mention};
 
 /// One time a bot said what it was working on.
@@ -27,15 +26,9 @@ pub fn declarations(
     now: &Moment,
     things: &BTreeSet<ObjectId>,
 ) -> Result<(Vec<Declaration>, Vec<EntityId>), MemoryError> {
-    let bots = now.pick(&Selection {
-        kind: Some(EntityKind::BOT),
-        ..Selection::default()
-    })?;
-    let mut unread: Vec<_> = bots.unreadable.into_iter().map(|(bot, _)| bot).collect();
-    let mut found = Vec::new();
-    for object in &bots.things {
-        let bot = now.one_of(object)?;
-        match said_by(&bot, things) {
+    let (mut unread, mut found) = (Vec::new(), Vec::new());
+    for bot in now.all_of(EntityKind::BOT) {
+        match bot.sound().and_then(|()| said_by(&bot, things)) {
             Ok(said) => found.extend(said),
             Err(_) => unread.push(bot.row.id),
         }
@@ -66,6 +59,8 @@ fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declarati
             None => run_of_its_claim(now, &writes, at)?,
         };
         let run = run.and_then(|run| summary_named(now.view().sessions, &run).ok().flatten());
+        // A page links a run under its bot, so a run of another bot is no run of this one.
+        let run = run.filter(|run| now.survivor(&run.bot) == &bot.object);
         found.push(Declaration {
             bot: bot.row.id.clone(),
             live: at + 1 == writes.len() && live_on.as_deref() == Some(handle.as_str()),

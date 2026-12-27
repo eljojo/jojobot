@@ -120,6 +120,11 @@ impl Moment {
         if passes.owed_on.is_none() && passes.ready.is_none() && !passes.unreviewed {
             return Ok(dropped);
         }
+        // Without the operator's words nobody can say what is finished, and that is said once
+        // and not of every thing asked about.
+        if passes.owed_on.is_some() || passes.ready.is_some() {
+            self.instance()?;
+        }
         let mut kept = Vec::with_capacity(picked.things.len());
         for object in picked.things.drain(..) {
             let Some(thing) = self.standing(&object) else {
@@ -151,7 +156,14 @@ impl Moment {
                 }
             }
             if let Some(ask) = passes.ready {
-                let blockers = thing.blockers(&holds)?;
+                // What waits on a thing nobody can read is not known to be ready.
+                let blockers = match thing.blockers(&holds) {
+                    Ok(blockers) => blockers,
+                    Err(damage) => {
+                        picked.unreadable.insert(thing.row.id, damage);
+                        continue;
+                    }
+                };
                 if !ask.keeps(blockers.is_empty(), &blockers) && named != Some(&object) {
                     dropped.not_ready += 1;
                     continue;

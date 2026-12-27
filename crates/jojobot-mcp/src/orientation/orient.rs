@@ -879,7 +879,6 @@ impl Jojobot {
                 )
             });
 
-        let mut identity = identity;
         rank_rule_details(&mut identity, remaining_for_prose);
         let essay = essay_for_boot(brief, &identity, remaining_for_prose);
         let mut core = serde_json::json!({

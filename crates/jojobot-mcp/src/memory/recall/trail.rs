@@ -38,7 +38,8 @@ impl Show<'_> {
             )
         };
         match self.trace {
-            Some(graph::Trace::Key(key)) => {
+            // One folded into another holds no key, and its survivor's are not its own.
+            Some(graph::Trace::Key(key)) if thing.row.merged_into.is_none() => {
                 let writes = thing.key_writes(key)?;
                 let writes = writes.iter().map(key_write).collect();
                 row.put("history", block("key", key.as_str(), "writes", writes));
@@ -147,21 +148,41 @@ impl Show<'_> {
 }
 
 impl Show<'_> {
-    /// Keeps the newest writes of a thing that comes beside others, and names the call that
-    /// reads the rest.
-    pub(super) fn newest_writes(&self, id: &EntityId, row: &mut Row) {
+    /// Keeps the newest writes of a thing that comes beside others, names the call that reads
+    /// the rest, and answers with the ones kept, newest first.
+    pub(super) fn newest_writes(&self, id: &EntityId, row: &mut Row) -> Vec<Value> {
         let Some((_, mut writes)) = take_writes(&mut row.out) else {
-            return;
+            return Vec::new();
         };
-        let (most, all) = (self.part(), writes.len());
-        writes.truncate(most);
-        let again = format!("recall subject: {id} with the same history and");
-        put_writes(
-            &mut row.out,
-            writes,
-            (all > most).then(|| older(all - most, most, &again)),
-        );
+        writes.truncate(self.part());
+        let before = self.before_the_writes(id, &row.out);
+        put_newest(&mut row.out, writes.clone(), before);
+        writes
     }
+
+    /// What a read of a thing alone counts before it comes to the writes: the decisions in front
+    /// of it, and the records its row carries.
+    pub(super) fn before_the_writes(&self, id: &EntityId, row: &Map<String, Value>) -> usize {
+        let thing = self.now.found(id).ok().flatten();
+        let decisions = thing.iter().flat_map(|thing| thing.decisions());
+        let leads = decisions.filter(|lead| lead.row.archived.is_none() && lead.sound().is_ok());
+        let records = super::one::RECORDS
+            .iter()
+            .filter_map(|key| row.get(*key)?.as_array());
+        leads.count() + records.map(Vec::len).sum::<usize>()
+    }
+}
+
+/// Puts these writes in the row of a thing that comes beside others, and says how a read of it
+/// alone goes on after them.
+pub(super) fn put_newest(row: &mut Map<String, Value>, writes: Vec<Value>, before: usize) {
+    let all = HISTORIES
+        .iter()
+        .find_map(|(block, _)| row.get(*block)?["count"].as_u64());
+    let left = (all.unwrap_or_default() as usize).saturating_sub(writes.len());
+    let again = format!("subject: {} and ", row["id"].as_str().unwrap_or_default());
+    let offset = before + writes.len();
+    put_writes(row, writes, (left > 0).then(|| older(left, offset, &again)));
 }
 
 /// The block that names the writes a history left out, and the call that reads them.
@@ -170,7 +191,7 @@ pub(super) fn older(count: usize, offset: usize, again: &str) -> Value {
         "count": count,
         "offset": offset,
         "how_to_proceed": format!(
-            "these are older than the ones above: {again} offset: {offset} reads them"
+            "these are older than the ones above: repeat this call with {again}offset: {offset} to read them"
         ),
     })
 }

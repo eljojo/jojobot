@@ -2075,7 +2075,7 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
     };
     match floor(budget, budget + 1)
         .and_then(|floor| floor.refusal("bot:alpha"))
-        .map_or(Ok(()), |error| Err(error))
+        .map_or(Ok(()), Err)
     {
         Err(MemoryError::BootTooHeavy {
             floor,
@@ -2428,10 +2428,7 @@ fn a_thread_filler_known_only_by_its_run_cannot_raise_its_ceiling() {
             .collect();
         prepare(state, &[], &request)
     };
-    assert!(matches!(
-        known(&filled(false), &[("sa01", "bot:lisa")]),
-        Err(_)
-    ));
+    assert!(known(&filled(false), &[("sa01", "bot:lisa")]).is_err());
     assert!(known(&filled(false), &[]).is_ok(), "a run nobody owns");
     assert!(
         known(&filled(true), &[("sa01", "bot:lisa")]).is_ok(),

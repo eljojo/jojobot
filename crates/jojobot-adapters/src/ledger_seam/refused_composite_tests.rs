@@ -298,18 +298,13 @@ async fn a_creation_refused_at_the_spend_of_its_request_leaves_the_log_as_it_was
         let world = &world;
         let bot = bot.clone();
         let id = EntityId(format!("person:{slug}"));
-        async move {
-            under(
-                &bot,
-                "creation-1",
-                "add_entity",
-                world.writes.add_entity_with_first_claim(
-                    NewEntity::new(id.clone(), slug, "fixture"),
-                    first_claim_about(&id, "was here"),
-                ),
-            )
-            .await
-        }
+        Box::pin(async move {
+            let made = world.writes.add_entity_with_first_claim(
+                NewEntity::new(id.clone(), slug, "fixture"),
+                first_claim_about(&id, "was here"),
+            );
+            under(&bot, "creation-1", "add_entity", Box::pin(made)).await
+        })
     };
     creation("milhouse").await.unwrap().written().unwrap();
     let after_the_first = shown(&world).await;

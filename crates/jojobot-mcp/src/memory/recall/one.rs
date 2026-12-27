@@ -34,7 +34,7 @@ impl Jojobot {
         let versions = parts.shown.into_iter().map(|id| (id.0, revision)).collect();
         let mut answer = Answer::new(parts.core.into(), parts.layers).with_notes(parts.notes);
         answer.marks.versions = versions;
-        answer.charter_read_at = read_its_charter.then(|| self.clock().now());
+        answer.charter_read_at = read_its_charter.then(|| show.now.at());
         answer
     }
 }
@@ -76,24 +76,26 @@ impl Show<'_> {
             .decisions()
             .into_iter()
             .partition(|decision| decision.row.archived.is_none());
-        // A decision comes whole: what the call asks of the thread says nothing about it.
+        // A decision comes whole: what the call asks of the thread says nothing about it, but a
+        // history is of a key, and a decision may have written that key too.
         let (select, passes) = (graph::Selection::default(), Passes::default());
         let include = graph::Include {
             facts: true,
-            ..graph::Include::default()
+            counted: self.include.counted,
+            ..Default::default()
         };
         let whole = Show {
             select: &select,
             passes: &passes,
             include,
             follow: None,
-            trace: None,
             ..*self
         };
         for decision in standing {
             let id = decision.row.id.clone();
             match decision.sound().and_then(|()| whole.show(decision)) {
                 Ok(mut row) => {
+                    self.newest_writes(&id, &mut row);
                     row.put(STANDING_DECISION_OF, thing.row.id.as_str());
                     left = left.and(&row.left);
                     leads.push(Value::Object(row.out));
@@ -112,9 +114,16 @@ impl Show<'_> {
             .collect();
         let built_on = self.built_on(&mut left)?;
         let row = self.show(thing)?;
-        let picture = match self.passes.ready {
-            Some(_) => needs::block_of(self.now, name, row.room_beside())?,
-            None => None,
+        let picture = match self
+            .passes
+            .ready
+            .map(|_| needs::block_of(self.now, name, row.room_beside()))
+        {
+            Some(Err(damage)) => {
+                unreadable.extend(damage.named_from(name.clone()));
+                None
+            }
+            picture => picture.and_then(Result::ok).flatten(),
         };
         unreadable.extend(
             left.damaged
@@ -165,6 +174,7 @@ impl Show<'_> {
                 .filter_map(|lead| Some(EntityId(lead["id"].as_str()?.into()))),
         );
         let mut items: Vec<_> = leads.into_iter().map(|lead| ("objects", lead)).collect();
+        let trailed = super::trail::take_writes(&mut row.out);
         let what = match (
             items.is_empty(),
             row.out.contains_key("entries"),
@@ -174,23 +184,21 @@ impl Show<'_> {
             (false, _, false) => "decisions",
             (_, true, true) => "entries and facts",
             (_, true, false) => "entries",
-            (_, _, true) => "facts",
+            (_, _, false) if trailed.is_some() => "writes",
             _ => "facts",
         };
         items.extend(take_records(&mut row.out));
         let offset = self.args.offset.map_or(0, |offset| offset as usize);
         let mut limit = self.args.limit.map_or(usize::MAX, |limit| limit as usize);
-        let trailed = super::trail::take_writes(&mut row.out);
         if let Some((block, writes)) = trailed {
             limit = limit.min(items.len().saturating_sub(offset) + self.part());
             items.extend(writes.into_iter().map(|write| (block, write)));
         }
-        let mut core = Map::from_iter([
+        let core = Map::from_iter([
             ("archived_excluded".into(), 0.into()),
             ("merged_excluded".into(), 0.into()),
             ("withheld".into(), 0.into()),
         ]);
-        left.account.write(&mut core);
         let things = [Value::Object(row.out.clone())];
         let mut layers = self.said_once(&left, &things);
         let held = held_notes(self.args.follow.is_some()).into_iter();
@@ -216,8 +224,16 @@ impl Show<'_> {
             .skip(offset)
             .map(|(place, _)| place)
             .collect();
-        let thing = row.out;
+        let (thing, account) = (row.out, left.account);
         let frame = move |frame: &mut Map<String, Value>, kept: &[&Value]| {
+            account.write(frame);
+            // A page says that what it counts as left out is of the whole thing.
+            if (offset > 0 || frame.contains_key("not_shown"))
+                && let Some(details) = frame.get_mut("details_left_out")
+            {
+                details["of"] =
+                    "everything this call asks of the thing, not this page alone".into();
+            }
             let (mut objects, mut writes, mut thing) = (Vec::new(), Vec::new(), thing.clone());
             for (item, place) in kept.iter().zip(&places) {
                 match thing.get_mut(*place) {
@@ -232,7 +248,7 @@ impl Show<'_> {
                 .flatten()
                 .map(|rest| {
                     let number = |key: &str| rest[key].as_u64().unwrap_or_default() as usize;
-                    super::trail::older(number("count"), number("offset"), "repeat this call with")
+                    super::trail::older(number("count"), number("offset"), "")
                 });
             super::trail::put_writes(&mut thing, writes, older);
             objects.push(thing.into());
@@ -245,7 +261,7 @@ impl Show<'_> {
         Parts {
             core,
             layers,
-            notes: Vec::new(),
+            notes: self.claims_note().into_iter().collect(),
             shown,
         }
     }
@@ -328,14 +344,27 @@ impl Show<'_> {
                     .outside_the_budget(),
             );
         }
-        if left.shows_a_claim && self.args.sid.is_some() {
-            let words = crate::teaching::CLAIMS_TEACHING;
-            layers.push(
-                crate::answer::teaching_layer("claims_note", Tier::Medium, "recall", words)
-                    .taught_once(crate::teaching::CLAIMS_DOMAIN),
-            );
-        }
         layers.extend(keys_note(self.args.keys.as_deref().unwrap_or_default()));
         layers
+    }
+
+    /// What a reader of claims should know, said to a page that keeps one that stands.
+    pub(super) fn claims_note(&self) -> Option<ConditionalNote> {
+        fn stands(claim: &Value) -> bool {
+            claim["status"] == FactStatus::Active.as_token() && claim["provenance"].is_string()
+        }
+        let words = crate::teaching::CLAIMS_TEACHING;
+        let note = crate::answer::teaching_layer("claims_note", Tier::Medium, "recall", words)
+            .taught_once(crate::teaching::CLAIMS_DOMAIN);
+        self.args.sid.is_some().then(|| {
+            note.when_page(|items| {
+                items.iter().any(|item| {
+                    stands(item)
+                        || item["facts"]
+                            .as_array()
+                            .is_some_and(|facts| facts.iter().any(stands))
+                })
+            })
+        })
     }
 }

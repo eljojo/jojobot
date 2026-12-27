@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::sessions::{self as runs, Summary};
-use jojobot_domain::log::{ObjectId, SessionCardId, claims::Picked};
+use jojobot_domain::log::{
+    ObjectId, SessionCardId,
+    claims::{Among, Dropped, LeftOut, Picked},
+};
 use jojobot_domain::memory::{ChainWalk, REPORTS_TO, is_the_assistant, search::DocScan};
 use jojobot_domain::session::{self, SessionError, SessionId, mention};
 use jojobot_domain::usage::{self as weeks, RunUsage, ServedDay};
@@ -66,7 +69,7 @@ impl Jojobot {
 impl Show<'_> {
     fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, Unread> {
         let (select, name) = (self.select, self.select.subject.as_ref());
-        let of_runs = select.kind.or(name.and_then(EntityId::kind)) == Some(EntityKind::SESSION);
+        let of_runs = name.and_then(EntityId::kind).or(select.kind) == Some(EntityKind::SESSION);
         let noun = if of_runs { "run" } else { "week" };
         let under = select
             .parent
@@ -75,13 +78,15 @@ impl Show<'_> {
             .transpose()?;
         let under = under.map(|parent| parent.row.id);
         let asked_of = |bot: &EntityId| under.as_ref().is_none_or(|under| under == bot);
-        let (mut docs, others) = match of_runs {
+        let (mut docs, mut others) = match of_runs {
             true => self.runs_of(asker)?,
             false => self.weeks_for(asker)?,
         };
+        // How many of its own the asker would read without the filters.
+        let mut own = if of_runs { docs.len() } else { 0 };
         if let Some(name) = name {
             let of_name = |doc: &DocScan| doc.entity.as_ref().is_some_and(|row| &row.id == name);
-            let Some(doc) = docs.iter().find(|doc| of_name(doc)) else {
+            if !docs.iter().any(of_name) {
                 let view = self.now.view();
                 let there = match of_runs {
                     true => {
@@ -99,21 +104,14 @@ impl Show<'_> {
                         attempted,
                     },
                 }));
-            };
-            let row = self.run_row(doc)?;
-            let mut parts = self.alone(Vec::new(), Left::default(), row);
-            parts
-                .core
-                .extend(self.values_in_use(&|key| Vec::from_iter(doc.fields.get(key).cloned())));
-            parts.layers.extend(self.said_to_nobody(asker, noun));
-            return Ok(parts);
+            }
+            docs.retain(of_name);
+            (own, others) = (0, Vec::new());
         }
-
-        docs.retain(|doc| doc.owner.as_ref().is_some_and(asked_of));
-        let (own, withheld) = (
-            docs.len(),
-            others.iter().filter(|(bot, _)| asked_of(bot)).count(),
-        );
+        // The one a call names is asked for by its name, and no filter leaves it out.
+        let named = name.is_some();
+        docs.retain(|doc| named || doc.owner.as_ref().is_some_and(asked_of));
+        let withheld = others.iter().filter(|(bot, _)| asked_of(bot)).count();
         let mut tests: Vec<_> = select
             .fields
             .iter()
@@ -129,6 +127,20 @@ impl Show<'_> {
             ));
         }
         let tree = filter::Filter::All(tests);
+        if !named {
+            self.now.know_the_question(select, &|| Among {
+                count: docs.len(),
+                holds: Box::new(|key, scope| {
+                    scope == graph::Scope::Thing
+                        && docs.iter().any(|doc| doc.fields.contains_key(key))
+                }),
+                keys: Box::new(|| {
+                    docs.iter()
+                        .flat_map(|doc| doc.fields.keys().cloned())
+                        .collect()
+                }),
+            })?;
+        }
         // A run holds no claim for a clock to read, so it is placed on the day it began.
         let near = |doc: &DocScan| {
             select.near.is_none_or(|near| {
@@ -143,11 +155,28 @@ impl Show<'_> {
             .fields
             .iter()
             .any(|field| field.scope == graph::Scope::Record);
+        docs.retain(|doc| {
+            named || !of_records && !select.roots && near(doc) && tree.holds(&doc.fields)
+        });
         // A run owes nothing, is no work to start and waits for no review.
-        let passes = self.passes;
-        let none =
-            of_records || passes.owed_on.is_some() || passes.ready.is_some() || passes.unreviewed;
-        docs.retain(|doc| !none && near(doc) && tree.holds(&doc.fields));
+        let (passes, mut dropped) = (self.passes, Dropped::default());
+        if passes.owed_on.is_some() && !docs.is_empty() {
+            let kind = if of_runs {
+                EntityKind::SESSION
+            } else {
+                EntityKind::USAGE
+            };
+            let count = BTreeMap::from([(kind.as_token().to_string(), docs.len())]);
+            dropped.owes_nothing.insert(LeftOut::NoSchedule, count);
+            docs.clear();
+        }
+        if passes.ready.is_some() {
+            dropped.not_ready = docs.len();
+            docs.clear();
+        }
+        if passes.unreviewed {
+            docs.clear();
+        }
         let mut picked = Picked::default();
         if let Some(order) = &select.order {
             let (kinds, kind) = (self.now.kind_set(), select.kind.map(|kind| kind.as_token()));
@@ -168,7 +197,7 @@ impl Show<'_> {
         }
         if own > 0 {
             also_left_out.push(format!(
-                "{own} of your own {noun}s, which the filters do not match"
+                "{own} of your own runs, which the filters do not match"
             ));
         }
         let mut parts = self.many(
@@ -194,6 +223,7 @@ impl Show<'_> {
                 .push(Layer::core("own_runs_excluded", own.into()));
         }
         parts.core.insert("withheld".into(), withheld.into());
+        parts.core.extend(self.said_of(&dropped));
         parts.core.extend(self.values_in_use(&|key| {
             docs.iter()
                 .filter_map(|doc| doc.fields.get(key).cloned())
@@ -346,6 +376,7 @@ impl Show<'_> {
             left: Left::default(),
         };
         self.holds(&doc.fields, &mut row);
+        self.answers(&doc.fields, &mut row);
         let wrote = doc.fields.get("beats").is_some_and(|beats| beats != "0");
         if thing.kind == EntityKind::SESSION {
             match self.args.prose {

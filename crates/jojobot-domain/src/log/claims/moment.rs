@@ -7,7 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
-use super::reads_handle::{key_writes_in, record_in, rendered_facts, served_object, versions_in};
+use super::reads_handle::{
+    key_writes_in, readable_facts, record_in, rendered_facts, served_object, versions_in,
+};
 use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
 use crate::log::projection::{FamilyImage, FamilyView};
@@ -24,7 +26,7 @@ use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, SessionState};
 mod picked;
 mod walk;
 mod work;
-pub use picked::{Picked, Unlicensed};
+pub use picked::{Among, Picked, Unlicensed};
 pub use walk::Reached;
 pub use work::{Dropped, LeftOut, Passes};
 
@@ -97,6 +99,13 @@ impl Moment {
         &self.declared
     }
 
+    /// Every thing of a kind that was not folded into another, archived ones too.
+    pub fn all_of(&self, kind: EntityKind) -> Vec<Thing<'_>> {
+        let mut all = self.things(self.objects.keys().cloned());
+        all.retain(|thing| thing.is(kind) && thing.row.merged_into.is_none());
+        all
+    }
+
     /// **The thing a name answers to**: the handle it wears or wore, or its number under a
     /// collection. A thing folded into another comes back as its own row, naming the survivor.
     pub fn thing(&self, name: &EntityId) -> Result<Thing<'_>, MemoryError> {
@@ -141,10 +150,22 @@ impl Moment {
     }
 
     /// The operator's own status words and settings, empty when nobody wrote any. Read when a
-    /// question needs them, so damage to that record refuses those questions and no other.
+    /// question needs them, so damage to that record refuses those questions and no other, and
+    /// says what it refuses.
     pub fn instance(&self) -> Result<&BTreeMap<String, String>, MemoryError> {
         if self.words.get().is_none() {
-            let record = self.found(&EntityId(memory::INSTANCE_RECORD.into()))?;
+            let record = self.found(&EntityId(memory::INSTANCE_RECORD.into()));
+            let record = record.map_err(|damage| match damage {
+                MemoryError::StoredDamage { what, things } => MemoryError::StoredDamage {
+                    what: format!(
+                        "{what}. The operator's own words for a status are on {}, so what is ready, \
+                         due or finished is not told until it is repaired",
+                        memory::INSTANCE_RECORD
+                    ),
+                    things,
+                },
+                damage => damage,
+            })?;
             let words = record.map(|record| record.fields()).transpose()?;
             let _ = self.words.set(words.unwrap_or_default());
         }
@@ -202,10 +223,10 @@ impl<'m> Thing<'m> {
     /// holder no live run stands behind is left out: a role's, or a bot's `working_on`.
     pub fn fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
         let (now, declared) = (self.now, self.now.declared());
-        if self.row.merged_into.is_some() {
-            return Ok(BTreeMap::new());
-        }
-        let mut fields = now.fields_served(&self.object, declared);
+        let mut fields = match self.row.merged_into {
+            Some(_) => BTreeMap::new(),
+            None => now.fields_served(&self.object, declared),
+        };
         mention::serve_read(now, [&mut fields]);
         let needing = now.needing(&self.object);
         if !needing.is_empty() {
@@ -258,14 +279,18 @@ impl<'m> Thing<'m> {
         versions_in(self.now, &self.object)
     }
 
-    /// The claim behind each value the thing holds.
+    /// The claim behind each value the thing holds. A value nobody is served has none.
     pub fn backing(&self) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
-        Reads::backing_from(self.now, &self.row.id)
+        let holds = self.fields()?;
+        let mut backing = Reads::backing_from(self.now, &self.row.id)?;
+        backing.retain(|key, _| holds.contains_key(key));
+        Ok(backing)
     }
 
-    /// Every claim anywhere that points at the thing.
-    pub fn pointing(&self) -> Result<Vec<Fact>, MemoryError> {
-        rendered_facts(self.now, self.now.referring(&self.row.id))
+    /// Every claim anywhere that points at the thing. The thing of one that cannot be read goes
+    /// to `damaged`.
+    pub fn pointing(&self, damaged: &mut Damaged) -> Vec<Fact> {
+        readable_facts(self.now, self.now.referring(&self.row.id), damaged)
     }
 
     /// The page of the thing, with the build's own half in front. A thing folded into another

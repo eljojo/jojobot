@@ -164,14 +164,13 @@ async fn picture_of(
         .reads
         .moment(jiff::Timestamp::now(), None)
         .expect("a moment");
-    let picture = crate::memory::needs::picture_of(
+    crate::memory::needs::picture_of(
         &now,
         &jojobot_domain::memory::EntityId(chain[0].into()),
         bound,
     )
     .expect("the picture reads")
-    .expect("the root exists");
-    picture
+    .expect("the root exists")
 }
 
 /// **A cut picture reads only what it enters, and finished work is read once and not walked

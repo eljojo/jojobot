@@ -2059,3 +2059,79 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
         "an unsent single-claim note stays unspent: {body}"
     );
 }
+
+/// A search that writes the reader's charter while the answer waits on it.
+struct WritesACharter {
+    writes: jojobot_domain::log::claims::Writes,
+    wrote_at: std::sync::Mutex<Option<jiff::Timestamp>>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::memory::search::Search for WritesACharter {
+    async fn related(
+        &self,
+        _: &jojobot_domain::memory::EntityId,
+    ) -> Result<Vec<jojobot_domain::memory::search::EntityRef>, jojobot_domain::memory::MemoryError>
+    {
+        *self.wrote_at.lock().unwrap() = Some(jiff::Timestamp::now());
+        self.writes
+            .set_prose(
+                &jojobot_domain::memory::EntityId("bot:otto".into()),
+                "Newer words.",
+                None,
+            )
+            .await?;
+        Ok(Vec::new())
+    }
+
+    async fn search_page(
+        &self,
+        _: &jojobot_domain::memory::search::SearchQuery,
+    ) -> Result<jojobot_domain::memory::search::RankedPage, jojobot_domain::memory::MemoryError>
+    {
+        unreachable!("a recall asks for what is related and for no page")
+    }
+
+    fn mail_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        unreachable!()
+    }
+
+    fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        unreachable!()
+    }
+
+    fn session_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        unreachable!()
+    }
+}
+
+/// **A charter is read when its words were read.** One written while the answer still waited is
+/// newer than the read, so the reader is told of it.
+#[tokio::test]
+async fn a_charter_written_during_its_read_is_newer_than_the_read() {
+    let world = crate::harness::Served::bare();
+    let search = Arc::new(WritesACharter {
+        writes: world.writes.clone(),
+        wrote_at: None.into(),
+    });
+    let handler = crate::Jojobot::new(
+        world.ports(),
+        search.clone(),
+        world.mail.clone(),
+        world.teachings(),
+        crate::harness::seeded_registry(),
+    );
+    let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
+    let args = json!({"sid": reader, "subject": "bot:otto", "charter": true, "reship": true});
+    let answer = handler.call("recall", args).await.expect("recall answers");
+    let read_at = answer.charter_read_at.expect("the charter was read");
+    let wrote_at = search
+        .wrote_at
+        .lock()
+        .unwrap()
+        .expect("the search was asked");
+    assert!(
+        read_at <= wrote_at,
+        "read at {read_at}, written at {wrote_at}"
+    );
+}

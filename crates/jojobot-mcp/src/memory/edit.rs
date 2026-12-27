@@ -162,6 +162,7 @@ impl Jojobot {
         let sets_sent: Vec<String> = sets.keys().cloned().collect();
         patch.sets = sets.keys().cloned().collect();
         patch.fields.extend(sets);
+        let echoed = was.echoed_defaults(home.as_str(), &patch.fields);
         patch.fields.extend(place);
         self.refuses_a_key_of_ours(home, &was, &patch.fields, &patch.clear_fields)?;
         let stamp = turn.bot().and_then(|bot| self.review_stamp(bot));
@@ -256,6 +257,7 @@ impl Jojobot {
             dropped,
             own_sent,
             sets_sent,
+            echoed,
             unstarred: before.as_ref().is_some_and(|scan| {
                 let old = scan.facts.iter().find(|held| held.id == fact.id);
                 old.is_some_and(|old| seats::is_starred(&old.fields))

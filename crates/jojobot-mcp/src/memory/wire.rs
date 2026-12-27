@@ -646,6 +646,11 @@ pub(crate) fn settling_receipt_json(
     }
 }
 
+/// What a reading past its day tells its reader.
+pub(crate) const STALE: &str = "this reading is past the day its writer said it stays good. It is \
+    not false — it is unverified, and NOTHING IS COMING TO CHECK IT: no sweep and no reminder. \
+    Confirm it before acting on it";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -895,8 +900,3 @@ mod tests {
         assert!(served["fields"].get("recorded_by").is_none());
     }
 }
-
-/// What a reading past its day tells its reader.
-pub(crate) const STALE: &str = "this reading is past the day its writer said it stays good. It is \
-    not false — it is unverified, and NOTHING IS COMING TO CHECK IT: no sweep and no reminder. \
-    Confirm it before acting on it";

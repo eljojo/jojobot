@@ -32,6 +32,7 @@ use sha2::Sha256;
 use crate::Jojobot;
 use crate::answer::WayForward;
 use crate::caller::handle_declined;
+use crate::orientation::instance_zone::{self, OperatorIs};
 
 /// Lower-case hex of the bytes.
 fn hex(bytes: &[u8]) -> String {
@@ -61,16 +62,22 @@ impl Jojobot {
         today: Date,
     ) -> Result<Answer, McpError> {
         let declined = |text: String| Ok(handle_declined(bot.as_str(), text));
-        let operator = match self.instance_operator().await {
-            Ok(operator) => operator,
+        let operator = match instance_zone::operator_of(&self.reads).await {
+            Ok(OperatorIs::Person(operator)) => operator,
+            Ok(OperatorIs::NotAPerson(held)) => {
+                return declined(format!(
+                    "Nothing was made: {}.",
+                    instance_zone::operator_is_not_a_person(&held)
+                ));
+            }
+            Ok(OperatorIs::Nobody) => {
+                return declined(format!(
+                    "Nothing was made. No person is the operator yet, so there is nobody to send \
+                     a code to. The operator is named on the instance's record, topic:instance: {}.",
+                    instance_zone::no_operator_yet(),
+                ));
+            }
             Err(e) => return Ok(self.ask_failed(bot, &e)),
-        };
-        let Some(operator) = operator else {
-            return declined(format!(
-                "Nothing was made. No person is the operator yet, so there is nobody to send a \
-                 code to. The operator is named on the instance's record, topic:instance: {}.",
-                crate::orientation::instance_zone::no_operator_yet(),
-            ));
         };
         match self.reads.fields(bot) {
             Ok(_) if bot.kind() == Some(EntityKind::BOT) => {}
@@ -378,6 +385,44 @@ mod tests {
                 .caller(resumed["session"]["sid"].as_str())
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    /// **A code goes to a person.** The record of the instance names a bot as its operator, as a
+    /// store of an older build can, and a code asked for is refused with no mail sent.
+    #[tokio::test]
+    async fn a_code_is_not_sent_to_an_operator_that_is_a_bot() {
+        let world = Served::bare();
+        let jojobot = instance_over(world.clone()).await;
+        make_bot(&jojobot, "otto").await;
+        let (instance, otto) = (
+            EntityId("topic:instance".into()),
+            EntityId("bot:otto".into()),
+        );
+        world
+            .beneath()
+            .plant_a_claim_past_the_kind(
+                &instance,
+                "who the operator is",
+                "operator",
+                otto.as_str(),
+                Some(&otto),
+            )
+            .await;
+        let answer = jojobot
+            .ask_for_code(&EntityId("bot:gamma".into()), day())
+            .await;
+        let refused = json_of(&answer.expect("an answer"));
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert!(refused.to_string().contains("not a person"), "{refused}");
+        let mail = jojobot
+            .mailboxes
+            .scan_messages()
+            .await
+            .expect("the mail reads");
+        assert!(
+            mail.iter().all(|message| !message.body.contains("Code:")),
+            "{mail:?}"
         );
     }
 

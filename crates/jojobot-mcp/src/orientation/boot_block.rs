@@ -309,9 +309,19 @@ pub(super) fn claim_block(
     }
 }
 
-/// The session block of a start the store could not decide.
-fn unreachable() -> serde_json::Value {
-    serde_json::json!({ "available": false, "note": BOARD_UNREACHABLE })
+/// The session block of a start the store could not decide, and the role that start claims: the
+/// run and its role are one save, so the same call asks for both again.
+fn unreachable(role: Option<String>) -> serde_json::Value {
+    let mut block = serde_json::json!({ "available": false, "note": BOARD_UNREACHABLE });
+    if let Some(role) = role {
+        block["claim"] = serde_json::json!({
+            "role": role,
+            "status": "unavailable",
+            "note": "the role is claimed in the same save as the run, so neither was written. The \
+                     same boot sent again claims it.",
+        });
+    }
+    block
 }
 
 impl Jojobot {
@@ -371,7 +381,11 @@ impl Jojobot {
                 // A fresh run waits, and the rest of the boot serves; what a caller asked about a
                 // run it had is asked again.
                 match (asked.compacted, &asked.ask) {
-                    (false, Ask::Look | Ask::New { .. }) => Ok(unreachable()),
+                    (false, Ask::Look | Ask::New { .. }) => {
+                        let mut held = self.reads.fields(bot).unwrap_or_default();
+                        let carried = held.remove(jojobot_domain::memory::CLAIMS_ROLE);
+                        Ok(unreachable(asked.claim.clone().or(carried)))
+                    }
                     _ => Err(unanswered()),
                 }
             }

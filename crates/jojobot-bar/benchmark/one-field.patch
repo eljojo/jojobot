@@ -45,10 +45,10 @@ index 0000000..3cc4dd6
 +        .never_says("first-glaze");
 +}
 diff --git a/crates/jojobot-adapters/src/claims_log/codec_tests.rs b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
-index 6230150..56f31de 100644
+index 82c034b..2199af5 100644
 --- a/crates/jojobot-adapters/src/claims_log/codec_tests.rs
 +++ b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
-@@ -66,6 +66,7 @@ fn claim() -> ClaimBody {
+@@ -64,6 +64,7 @@ fn claim() -> ClaimBody {
          .with_attributes(ClaimAttributes {
              happened_at: Some(date(2026, 11, 1)),
              happened_through: Some(date(2026, 11, 2)),
@@ -56,7 +56,7 @@ index 6230150..56f31de 100644
              stale_after: Some(date(2026, 12, 1)),
          })
          .with_edge(Some(("about".into(), object("k2"))))
-@@ -419,6 +420,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
+@@ -638,6 +639,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
          "content": "likes donuts", "derived_from": "r0", "details": "since the wedding",
          "edge": ["about", "k2"], "happened_at": "2026-11-01", "happened_through": "2026-11-02",
          "home": "k1", "inserted_at": "2026-11-05T01:00:00Z", "label": "f1",
@@ -64,7 +64,7 @@ index 6230150..56f31de 100644
          "provenance": "testimony",
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
-@@ -673,8 +673,8 @@ const STORED_BYTES: [&str; 18] = [
+@@ -850,8 +852,8 @@ const STORED_BYTES: [&str; 18] = [
      r##"{"event_kind":"ClaimsObjectRedirected","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectRedirected","folded":"k2","survivor":"k1"}}"##,
      r##"{"event_kind":"ClaimsMergeNumbersLeftEmpty","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"MergeNumbersLeftEmpty","count":2}}"##,
      r##"{"event_kind":"ClaimsImportCompleted","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ImportCompleted","events":7}}"##,
@@ -76,7 +76,7 @@ index 6230150..56f31de 100644
      r##"{"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}"##,
      r##"{"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}"##,
 diff --git a/crates/jojobot-domain/src/memory/claim.rs b/crates/jojobot-domain/src/memory/claim.rs
-index 31d3e32..da4cba0 100644
+index 2c9172b..5168fd5 100644
 --- a/crates/jojobot-domain/src/memory/claim.rs
 +++ b/crates/jojobot-domain/src/memory/claim.rs
 @@ -161,6 +161,9 @@ pub struct FactPatch {
@@ -89,7 +89,7 @@ index 31d3e32..da4cba0 100644
      /// New provenance. Promoting a claim to testimony additionally requires
      /// [`FactPatch::confirmed_by_user`].
      pub provenance: Option<Provenance>,
-@@ -1077,6 +1080,9 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
+@@ -1094,6 +1097,9 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
      } else if let Some(day) = patch.happened_through {
          fact.attributes.happened_through = Some(day);
      }
@@ -99,7 +99,7 @@ index 31d3e32..da4cba0 100644
      if let Some(provenance) = patch.provenance {
          fact.provenance = provenance;
      }
-@@ -1415,6 +1421,9 @@ pub struct ClaimAttributes {
+@@ -1424,6 +1430,9 @@ pub struct ClaimAttributes {
      /// It is the caller's, exactly as `happened_at` is: never derived, never
      /// defaulted.
      pub happened_through: Option<Date>,
@@ -110,10 +110,10 @@ index 31d3e32..da4cba0 100644
      ///
      /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
-index 228efa1..925b3ce 100644
+index 21ee080..12c3dda 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs
 +++ b/crates/jojobot-mcp/src/memory/capture.rs
-@@ -179,6 +179,9 @@ pub struct CaptureArgs {
+@@ -170,6 +170,9 @@ pub struct CaptureArgs {
      /// nobody can read.
      #[serde(default)]
      pub(crate) happened_through: Option<String>,
@@ -123,19 +123,35 @@ index 228efa1..925b3ce 100644
      #[doc = descriptions::thought_shape!()]
      #[serde(default)]
      pub(crate) shape: Option<String>,
-@@ -1608,6 +1611,7 @@ impl Jojobot {
-             attributes: ClaimAttributes {
+diff --git a/crates/jojobot-mcp/src/memory/edit.rs b/crates/jojobot-mcp/src/memory/edit.rs
+index a2db49a..c9af688 100644
+--- a/crates/jojobot-mcp/src/memory/edit.rs
++++ b/crates/jojobot-mcp/src/memory/edit.rs
+@@ -57,6 +57,7 @@ impl Asked {
+                 .map(|key| key.trim().to_string())
+                 .collect(),
+             stale_after: parse_date(args.stale_after.as_deref())?,
++            kiln_label: args.kiln_label.take(),
+             clear_stale_after: args.clear_stale_after == Some(true),
+             derived_from: args.derived_from.as_ref().map(address).transpose()?,
+             clear_derived_from: args.clear_derived_from == Some(true),
+diff --git a/crates/jojobot-mcp/src/memory/say.rs b/crates/jojobot-mcp/src/memory/say.rs
+index edbddca..d96705f 100644
+--- a/crates/jojobot-mcp/src/memory/say.rs
++++ b/crates/jojobot-mcp/src/memory/say.rs
+@@ -146,6 +146,7 @@ impl Asked {
                  happened_at: parse_date(args.happened_at.as_deref())?,
                  happened_through: parse_date(args.happened_through.as_deref())?,
-+                kiln_label: args.kiln_label.clone(),
                  stale_after: parse_date(args.stale_after.as_deref())?,
++                kiln_label: args.kiln_label.take(),
              },
-             edge,
+             fields: trimmed_keys(args.fields.take().unwrap_or_default()),
+             refs: (args.refs.iter().flatten())
 diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/src/memory/update_fact.rs
-index a7c16c3..9b601d7 100644
+index 276aa97..daa85ed 100644
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
-@@ -105,6 +105,10 @@ pub struct UpdateFactArgs {
+@@ -87,6 +87,10 @@ pub struct UpdateFactArgs {
      /// one, alongside `clear_happened_at`) rather than a span.
      #[serde(default)]
      pub clear_happened_through: Option<bool>,
@@ -146,16 +162,8 @@ index a7c16c3..9b601d7 100644
      #[doc = descriptions::status!()]
      #[serde(default)]
      pub(crate) status: Option<String>,
-@@ -703,6 +707,7 @@ impl Jojobot {
-             clear_happened_at: args.clear_happened_at.unwrap_or(false),
-             happened_through: parse_date(args.happened_through.as_deref())?,
-             clear_happened_through: args.clear_happened_through.unwrap_or(false),
-+            kiln_label: args.kiln_label,
-             status: args.status.as_deref().map(parse_status).transpose()?,
-             // **jojobot's own arithmetic is jojobot's, exactly as a
-             // check-in's is on `capture`.** A moved due moment overrides
 diff --git a/crates/jojobot-mcp/src/memory/wire.rs b/crates/jojobot-mcp/src/memory/wire.rs
-index 7bff9be..a5b8d78 100644
+index 0bca4d0..8ea0929 100644
 --- a/crates/jojobot-mcp/src/memory/wire.rs
 +++ b/crates/jojobot-mcp/src/memory/wire.rs
 @@ -45,12 +45,14 @@ pub(crate) fn attribute_values(

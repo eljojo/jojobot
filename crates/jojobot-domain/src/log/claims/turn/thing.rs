@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::log::claims::entity_write::{
-    entity_named, prepare_add_entity, prepare_overlay_edit, prepare_update_entity,
+    prepare_add_entity, prepare_overlay_edit, prepare_update_entity, written_about,
 };
 use crate::log::mail::{BoxId, Party, prepare_create};
 use crate::mailbox::{self, MailboxName, OwnerLookup};
@@ -71,9 +71,9 @@ impl Turn<'_> {
         Ok(entity)
     }
 
-    /// The thing that wears `handle`.
+    /// The thing that wears `handle`, for a write about it.
     pub fn thing(&self, handle: &EntityId) -> Result<Entity, MemoryError> {
-        entity_named(&self.now, handle.as_str())
+        written_about(&self.now, handle, &self.by)
     }
 
     /// **The box a bot has**, named for it: the bot and its box are one save.

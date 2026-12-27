@@ -22,8 +22,8 @@ pub use held::{ClaimHeld, EntityHeld};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::memory::{
-    self as memory, ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId,
-    FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, mention, search::DocScan,
+    self as memory, ClaimWrite, Damaged, Entity, EntityId, EntityVersion, Fact, FactAddress,
+    FactId, FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, mention, search::DocScan,
     types::DeclaredType,
 };
 
@@ -993,31 +993,52 @@ fn numbered_scope_under_in(
     Ok(scope)
 }
 
-pub(super) fn rendered_facts(
+pub(super) fn rendered_facts(state: &State, facts: Vec<Fact>) -> Result<Vec<Fact>, MemoryError> {
+    facts
+        .iter()
+        .try_for_each(|fact| points_at_sound_things(state, fact))?;
+    Ok(rendered_sound(state, facts))
+}
+
+fn rendered_sound(state: &State, mut facts: Vec<Fact>) -> Vec<Fact> {
+    if !facts.is_empty() {
+        mention::serve_read(state, &mut facts);
+    }
+    facts
+}
+
+/// **The claims among these that can be read**, and in `damaged` the thing of each that cannot.
+pub(super) fn readable_facts(
     state: &State,
     mut facts: Vec<Fact>,
-) -> Result<Vec<Fact>, MemoryError> {
-    if facts.is_empty() {
-        return Ok(facts);
-    }
-    // A sound subject cannot make a pointer into damaged identity history sound.
-    for fact in &facts {
-        for target in fact
-            .edge
-            .iter()
-            .map(|edge| &edge.object)
-            .chain(&fact.refs)
-            .chain(fact.derived_from.iter().map(|address| &address.home))
-            .chain(fact.stands_for.iter().map(|address| &address.home))
-            .chain(fact.field_links.values().flatten())
-        {
-            if let Some(object) = state.resolve(target.as_str()) {
-                served_object(state, object, target)?;
-            }
+    damaged: &mut Damaged,
+) -> Vec<Fact> {
+    facts.retain(|fact| match points_at_sound_things(state, fact) {
+        Ok(()) => true,
+        Err(damage) => {
+            damaged.insert(fact.subject.clone(), damage);
+            false
         }
-    }
-    mention::serve_read(state, &mut facts);
-    Ok(facts)
+    });
+    rendered_sound(state, facts)
+}
+
+/// A sound subject cannot make a pointer into damaged identity history sound.
+pub(super) fn points_at_sound_things(state: &State, fact: &Fact) -> Result<(), MemoryError> {
+    let edge = fact.edge.iter().map(|edge| &edge.object);
+    let homes = fact
+        .derived_from
+        .iter()
+        .chain(&fact.stands_for)
+        .map(|address| &address.home);
+    let mut targets = edge
+        .chain(&fact.refs)
+        .chain(homes)
+        .chain(fact.field_links.values().flatten());
+    targets.try_for_each(|target| match state.resolve(target.as_str()) {
+        Some(object) => served_object(state, object, target),
+        None => Ok(()),
+    })
 }
 
 /// **A thing's fields as `fields` serves them**: an expression unbound.

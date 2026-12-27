@@ -363,6 +363,21 @@ fn screened(state: &State) -> Vec<memory::Entity> {
         .collect()
 }
 
+/// **The thing a write about its fields names**: a stored thing or one the build supplies. One
+/// folded into another names its survivor, and one bound to an app is that app's to change.
+pub fn written_about(
+    state: &State,
+    handle: &EntityId,
+    by: &Actor,
+) -> Result<memory::Entity, MemoryError> {
+    match locate(state, handle.as_str(), false) {
+        Ok(found) => held_by_another_app(&found, by)?,
+        Err(MemoryError::SuppliedHandle { .. }) => {}
+        Err(refused) => return Err(refused),
+    }
+    entity_named(state, handle.as_str())
+}
+
 /// **The thing an edit that changes nothing names**: the stored thing wearing
 /// exactly this handle, or the name nothing holds and the names it resembles.
 pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, MemoryError> {

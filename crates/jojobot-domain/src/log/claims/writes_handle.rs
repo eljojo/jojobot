@@ -505,8 +505,10 @@ impl Writes {
         );
         self.decide(Actor::Bot(caller.clone()), run.clone(), move |turn| {
             let reason = mention::prepared_reason(&turn.now, reason.as_deref(), true)?;
+            let mut runs = turn.runs(&folded)?;
+            runs.extend(turn.runs(&survivor)?);
             let request = MergeRequest {
-                runs: turn.runs(&folded)?,
+                runs,
                 folded,
                 survivor,
                 reason,
@@ -668,16 +670,41 @@ impl Writes {
                     _ => None,
                 }
             };
-            roles?
-                .into_iter()
-                .filter_map(due)
-                .collect::<Result<Vec<_>, MemoryError>>()
+            Ok::<Vec<_>, MemoryError>(roles?.into_iter().filter_map(due).collect())
         })??;
-        for address in due {
-            let patch = RoleWrite::Renew { claimant: run, at }.patch(address.home.slug());
-            self.update_fact(&address, patch, &address.home).await?;
+        // A role that cannot be renewed leaves the others to be, and is answered at the end.
+        let mut failed = Ok(());
+        for role in due {
+            let renewed = match role {
+                Ok(address) => self.renew(&address, run, at).await,
+                Err(unread) => Err(unread),
+            };
+            if renewed.is_err() {
+                failed = renewed;
+            }
         }
-        Ok(())
+        failed
+    }
+
+    /// One lease renewed: asked again when another write came between, and left alone when the
+    /// role is another run's by now.
+    async fn renew(
+        &self,
+        address: &FactAddress,
+        run: &str,
+        at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        let mut again = true;
+        loop {
+            let patch = RoleWrite::Renew { claimant: run, at }.patch(address.home.slug());
+            match self.update_fact(address, patch, &address.home).await {
+                Err(MemoryError::Conflict) if std::mem::take(&mut again) => {}
+                Err(MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }) => {
+                    return Ok(());
+                }
+                renewed => return renewed.map(drop),
+            }
+        }
     }
 
     /// **A retraction**: the claim archived and a dated account written beside it, as one append.

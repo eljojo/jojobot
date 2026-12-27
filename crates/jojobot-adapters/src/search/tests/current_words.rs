@@ -1,8 +1,6 @@
 //! What search finds after an edit: the current words and no old ones, and with
 //! history asked for, a query may take one word from each wording.
 
-use jojobot_domain::testing::*;
-
 use super::*;
 
 async fn facts_found(retrieval: &Retrieval, query: SearchQuery) -> usize {

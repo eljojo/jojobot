@@ -2032,3 +2032,73 @@ async fn unstable_a_revoked_app_is_refused_and_writes_nothing() {
         "a revoked app made nothing"
     );
 }
+
+/// **A key copied from a read is no key of the app's own**, so a creation that sends nothing else
+/// is refused like one that sets nothing: the app's mark would be written nowhere.
+#[tokio::test]
+async fn unstable_a_creation_that_only_copies_a_key_of_a_read_is_refused() {
+    let (app, token) = enrolled(
+        "springfield-maker",
+        vec![op("add_entity", &["list"], &["order"])],
+    );
+    let served = serve(vec![app], Registry::shipped()).await;
+    let made = json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "the maker",
+                      "sets": {"order": "a0"}});
+    let (status, refused) = call(&served, &token, "add_entity", made).await;
+    assert_ne!(status, 200, "{refused}");
+    let things = served
+        .memory
+        .list_entities(None)
+        .expect("the listing reads");
+    assert!(
+        things
+            .iter()
+            .all(|thing| thing.id.as_str() != "list:packing"),
+        "{refused}"
+    );
+}
+
+/// **A comparison no declaration allows is refused for an app as it is for a session**, never
+/// answered with nothing.
+#[tokio::test]
+async fn unstable_a_recall_that_compares_an_undeclared_key_is_refused_naming_it() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "next").await;
+    set_key(&served, "work:omega", "rank_hint", "7").await;
+    let asked = json!({"kind": "work", "where": "rank_hint >= 5"});
+    let (status, refused) = call(&served, &token, "recall", asked).await;
+    assert_ne!(status, 200, "{refused}");
+    assert!(refused.to_string().contains("rank_hint"), "{refused}");
+}
+
+/// **Where a value came from is said of the values that are served.** What a bot was working on
+/// is not served once its run is over, and the claim behind it is not named either.
+#[tokio::test]
+async fn unstable_backing_names_no_claim_of_a_value_that_is_not_served() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+    work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
+    let patty = NewEntity::new(EntityId("bot:patty".into()), "Patty", "fixture");
+    served
+        .writes
+        .add_entity(patty)
+        .await
+        .expect("add")
+        .written()
+        .expect("not blocked");
+    let day = jiff::civil::Date::constant(2026, 3, 6);
+    let mut fact = build_new_fact(EntityId("bot:patty".into()), "works on", day);
+    fact.fields
+        .insert("working_on".to_string(), "work:omega".to_string());
+    fact.sets.insert("working_on".to_string());
+    fact.session = Some("t001".into());
+    served.writes.capture(fact).await.expect("the claim lands");
+
+    let asked = json!({"subject": "bot:patty", "backing": true});
+    let (status, read) = call(&served, &token, "recall", asked).await;
+    assert_eq!(status, 200, "{read}");
+    let bot = &read["objects"][0];
+    assert!(bot["fields"].get("working_on").is_none(), "{read}");
+    assert!(bot["fields_backing"].get("working_on").is_none(), "{read}");
+}

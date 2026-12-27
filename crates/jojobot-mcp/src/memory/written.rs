@@ -32,6 +32,8 @@ pub(super) struct Written {
     pub(super) dropped: DroppedKeys,
     pub(super) own_sent: Vec<String>,
     pub(super) sets_sent: Vec<String>,
+    /// The keys sent with the value the build supplies, which the thing served before the write.
+    pub(super) echoed: Vec<String>,
     /// What this verb adds to the answer, and to what jojobot worked out.
     pub(super) body: Map<String, Value>,
     pub(super) derived: Map<String, Value>,
@@ -52,6 +54,7 @@ impl Written {
             dropped: Default::default(),
             own_sent: Vec::new(),
             sets_sent: Vec::new(),
+            echoed: Vec::new(),
             body: Map::new(),
             derived: Map::new(),
             warnings: Vec::new(),
@@ -457,6 +460,34 @@ impl Jojobot {
         (!names.is_empty()).then(|| ("mentions".to_string(), json!(names)))
     }
 
+    /// **What jojobot stored of a claim that the caller did not send**: who backs it, how sure, and
+    /// the things its words name. The first three are said of every new claim.
+    pub(super) fn stored_beside(
+        &self,
+        done: &Written,
+        sent: &Map<String, Value>,
+    ) -> Map<String, Value> {
+        let fact = &done.fact;
+        let backing = [
+            ("provenance", fact.provenance.as_token().to_string()),
+            ("standing", fact.standing.as_token().to_string()),
+            ("recorded_at", fact.recorded_at.to_string()),
+            ("status", fact.status.as_token().to_string()),
+            ("subject", fact.subject.to_string()),
+        ];
+        let other = backing
+            .into_iter()
+            .enumerate()
+            .filter(|(at, (key, stored))| {
+                sent.get(*key)
+                    .map_or(done.new && *at < 3, |sent| sent != stored.as_str())
+            });
+        let mut all = done.derived.clone();
+        all.extend(self.names_in(fact));
+        all.extend(other.map(|(_, (key, stored))| (key.to_string(), stored.into())));
+        all
+    }
+
     /// **The receipt**: what moved, what jojobot worked out, and what a reader should know next.
     pub(super) async fn receipt(
         &self,
@@ -467,24 +498,7 @@ impl Jojobot {
     ) -> Answer {
         let (fact, address) = (&done.fact, done.fact.address().to_string());
         let changed = changed.receipt();
-        let mut derived = std::mem::take(&mut done.derived);
-        derived.extend(self.names_in(fact));
-        let backing = [
-            ("provenance", fact.provenance.as_token().to_string()),
-            ("standing", fact.standing.as_token().to_string()),
-            ("recorded_at", fact.recorded_at.to_string()),
-            ("status", fact.status.as_token().to_string()),
-            ("subject", fact.subject.to_string()),
-        ];
-        for (at, (key, stored)) in backing.iter().enumerate() {
-            let same = |sent: &Value| sent == stored.as_str();
-            if sent
-                .get(*key)
-                .map_or(done.new && at < 3, |sent| !same(sent))
-            {
-                derived.insert((*key).into(), stored.as_str().into());
-            }
-        }
+        let derived = self.stored_beside(&done, sent);
         let more = std::mem::take(&mut done.body);
         let named = Some(address.clone());
         let mut body = opens(
@@ -498,9 +512,8 @@ impl Jojobot {
         );
         let restated = sent.contains_key("provenance") || sent.contains_key("standing");
         if !done.new && !restated && changed.rewords(&address) {
-            for (key, stored) in &backing[..2] {
-                body[*key] = stored.as_str().into();
-            }
+            body["provenance"] = fact.provenance.as_token().into();
+            body["standing"] = fact.standing.as_token().into();
         }
         if let Some(link) = &done.links {
             self.tell_the_linked_work(link, &mut body["ticked"]).await;
@@ -561,10 +574,7 @@ impl Jojobot {
         held: &[Layer],
     ) -> Vec<Layer> {
         let (fact, reads, caller) = (&done.fact, &call.reads, &call.caller);
-        let mut named = fact.fields.clone();
-        named.retain(|key, _| done.own_sent.contains(key) || done.sets_sent.contains(key));
-        let echoed = self.reads.echoed_defaults(&fact.subject, &named);
-        let mut layers = crate::answer::echoes_defaults_layers(&echoed);
+        let mut layers = crate::answer::echoes_defaults_layers(&done.echoed);
         if sent.contains_key("recorded_at")
             && let Some(stated) = caller.day.filter(|day| *day != fact.recorded_at)
         {

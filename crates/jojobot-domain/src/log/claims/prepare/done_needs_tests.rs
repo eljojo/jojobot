@@ -104,7 +104,7 @@ fn done_is_refused_while_a_need_is_unfinished() {
     let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
     let refused = prepare(&state, &[], &setting("work:phi", "status", "done"));
     assert!(
-        matches!(refused, Err(_)),
+        refused.is_err(),
         "done over an unfinished need: {refused:?}"
     );
     assert!(

@@ -238,6 +238,11 @@ impl Served {
     }
 
     /// The writer this world's verbs commit through.
+    /// The log and the homes under this world, for what no verb can write.
+    pub(crate) fn beneath(&self) -> &jojobot_adapters::testing::log_harness::LogHarness {
+        &self.harness
+    }
+
     pub(crate) fn writer(&self) -> jojobot_adapters::writer::Writer {
         self.harness.writer()
     }
@@ -954,7 +959,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
 /// **A plain handler over a world a case holds**, so a second connection to the same store
 /// can differ from the first only by the port it commits through ([`Served::over`]).
 pub(crate) fn handler_on(served: &Served) -> Jojobot {
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_over(served, Arc::new(SpySearch::default()), seeded_registry())
 }
 
 /// [`handler_on`] over the registry the case gives it, so two connections that share one
@@ -963,7 +968,7 @@ pub(crate) fn handler_on_registry(
     served: &Served,
     registry: Arc<crate::sid::SessionRegistry>,
 ) -> Jojobot {
-    handler_over(&served, Arc::new(SpySearch::default()), registry)
+    handler_over(served, Arc::new(SpySearch::default()), registry)
 }
 
 /// A handler over a world: its log, its mail and what it taught.
@@ -1202,13 +1207,6 @@ pub(crate) fn handler_indexed_staged() -> (Jojobot, Served) {
 /// [`handler_indexed_staged`] without the world.
 pub(crate) fn handler_indexed() -> Jojobot {
     handler_indexed_staged().0
-}
-
-/// [`handler_indexed`] told which carriers answer for a due moment.
-pub(crate) fn handler_indexed_with_carriers(
-    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
-) -> Jojobot {
-    indexed_over(&Served::plain(), carriers)
 }
 
 /// **A handler whose search port is the real index over the State of `served`**: a write of

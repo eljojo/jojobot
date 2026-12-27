@@ -1019,24 +1019,17 @@ fn around_section(
             ..graph::Follow::hop()
         };
         let claims: Vec<&Fact> = facts.iter().collect();
-        let reached = thing
-            .neighbours(&claims, &follow, &mut damaged)
-            .and_then(|hops| {
-                let mut met = BTreeSet::from([thing.object.clone()]);
-                let mut reached = Vec::new();
-                for (via, other) in hops {
-                    if matches!(other.kept_by(&follow)?, Reached::Kept)
-                        && met.insert(other.object.clone())
-                    {
-                        reached.push((via.retracted, other.row));
-                    }
+        let mut met = BTreeSet::from([thing.object.clone()]);
+        let mut reached = Vec::new();
+        for (via, other) in thing.neighbours(&claims, &follow, &mut damaged) {
+            match other.kept_by(&follow) {
+                Ok(Reached::Kept) if met.insert(other.object.clone()) => {
+                    reached.push((via.retracted, other.row));
                 }
-                Ok(reached)
-            });
-        let reached = match reached {
-            Ok(reached) => reached,
-            Err(error) => return blind("Around", "what is around this", &error.to_string()),
-        };
+                Ok(_) => {}
+                Err(damage) => damaged.extend(damage.named_from(other.row.id)),
+            }
+        }
         let shown: Vec<String> = reached
             .iter()
             .take(AROUND_SHOWN)
@@ -1135,16 +1128,23 @@ pub(crate) fn answer_named_view<'m>(
         ViewOutcome::Unreadable(error) => return Err(unread(error)),
         ViewOutcome::Answered(picked, dropped) => (picked, dropped),
     };
-    let mut omitted = left_out_lines(&dropped, answer.ready);
-    if !picked.unreadable.is_empty() {
-        let damaged = picked.unreadable.iter().map(|(thing, _)| thing.as_str());
-        omitted.push_str(&left_out_line(
+    let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
+    let damaged = picked
+        .unreadable
+        .keys()
+        .map(|thing| thing.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let not_read = match picked.unreadable.len() {
+        0 => String::new(),
+        count => left_out_line(
             "unreadable-things",
-            picked.unreadable.len(),
+            count,
             "things that could not be read are",
-            &escape(&damaged.collect::<Vec<_>>().join(", ")),
-        ));
-    }
+            &escape(&damaged),
+        ),
+    };
+    let omitted = left_out_lines(&dropped, answer.ready) + &not_read;
     let shown = |object| {
         let thing = now.one_of(object)?;
         let mut holds = thing.fields()?;
@@ -1161,6 +1161,7 @@ pub(crate) fn answer_named_view<'m>(
         form,
         found,
         omitted,
+        unread: not_read,
         shown: answer.shown,
     })
 }
@@ -1170,7 +1171,10 @@ pub(crate) fn answer_named_view<'m>(
 pub(crate) struct Answered<'m> {
     form: String,
     pub(crate) found: Vec<Found<'m>>,
-    omitted: String,
+    /// What the view left out and what it could not read, as the lines a page ends with.
+    pub(crate) omitted: String,
+    /// What of that could not be read, for a box that counts what was found.
+    pub(crate) unread: String,
     /// The keys the view shows.
     shown: Vec<String>,
 }
@@ -1187,6 +1191,7 @@ fn answer_table(answer: &Answered<'_>, by_id: &HashMap<&EntityId, &Entity>) -> S
         found,
         omitted,
         shown,
+        ..
     } = answer;
     if found.is_empty() {
         return format!(

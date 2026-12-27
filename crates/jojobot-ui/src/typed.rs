@@ -114,8 +114,9 @@ pub fn board(
         &pages::escape(&project.name),
         &format!("{} work · {done} done", answer.found.len()),
         &format!(
-            "<div class=\"board\" style=\"grid-template-columns: repeat({}, minmax(0, 1fr))\">{columns}</div>",
-            words.len()
+            "<div class=\"board\" style=\"grid-template-columns: repeat({}, minmax(0, 1fr))\">{columns}</div>{}",
+            words.len(),
+            answer.unread
         ),
     )
 }
@@ -241,8 +242,11 @@ pub fn decisions(decisions: &[Thing<'_>], by_id: &HashMap<&EntityId, &Entity>) -
     }
     let mut list = String::from("<ul>");
     for thing in decisions {
-        // One that cannot be read keeps its line, with no words.
-        let said = latest_claim(&thing.claims().unwrap_or_default()).unwrap_or_default();
+        // One that cannot be read keeps its line, and says so.
+        let said = match thing.claims() {
+            Ok(claims) => latest_claim(&claims).unwrap_or_default(),
+            Err(_) => "(its words cannot be read)".into(),
+        };
         let decision = &thing.row;
         list.push_str(&format!(
             "<li><span class=\"t\"><a href=\"{}\">{}</a> {}</span></li>",

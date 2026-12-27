@@ -99,8 +99,7 @@ fn picked_by(
     };
     let answers_type = asked.answers_type.as_ref().map(named).transpose()?;
     let question = Question::of_view(view, &asked, kind, answers_type, parent, today)?;
-    question.query.validate()?;
-    graph::check_declared(&kinds, &question.query, now.declared())?;
+    question.sound(now)?;
     let mut picked = now.pick(&question.query.select)?;
     let dropped = now.pass(&mut picked, &question.passes, None)?;
     Ok((picked, dropped))

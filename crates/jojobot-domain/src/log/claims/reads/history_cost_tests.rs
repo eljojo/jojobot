@@ -344,9 +344,7 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     let alpha = now
         .thing(&crate::memory::EntityId("work:alpha".into()))
         .unwrap();
-    let found = alpha
-        .neighbours(&[], &inward, &mut Default::default())
-        .unwrap();
+    let found = alpha.neighbours(&[], &inward, &mut Default::default());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1.row.id.as_str(), "work:beta", "the mention links");
     assert_eq!(

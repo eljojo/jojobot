@@ -799,11 +799,16 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     // **Faults of one variant are told apart by the refusal each makes alone**:
     // two faults must come back as the earlier clause's refusal, and that
     // refusal must differ from the later clause's, or the pair proves nothing.
-    for (both, earlier, later) in [(two_span_fields, span_alone, fields_alone)] {
-        let (first, second) = (validate_new_fact(&earlier), validate_new_fact(&later));
-        assert!(first.is_err() && second.is_err() && first != second);
-        assert_eq!(validate_new_fact(&both), first, "{both:?}");
-    }
+    let (first, second) = (
+        validate_new_fact(&span_alone),
+        validate_new_fact(&fields_alone),
+    );
+    assert!(first.is_err() && second.is_err() && first != second);
+    assert_eq!(
+        validate_new_fact(&two_span_fields),
+        first,
+        "{two_span_fields:?}"
+    );
     let week = build_new_fact(who("usage:alpha"), "keeps the ledger", day(0));
     assert!(matches!(
         validate_new_fact(&week),

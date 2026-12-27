@@ -539,38 +539,3 @@ async fn the_home_table_sorts_by_write_inside_the_top_box() {
         "by handle the roots table lists {OLD} first: {top}"
     );
 }
-
-/// **A page as the production router renders it over `queries`.**
-pub(crate) async fn page_through(
-    board: &LogBoard,
-    queries: jojobot_query_api::QueryHandle,
-    uri: &str,
-) -> String {
-    use tower::ServiceExt;
-    let router: axum::Router = jojobot_ui::pages_router(jojobot_ui::PageState {
-        queries,
-        mail: jojobot_mcp::mailboxes::operator_rail::rail(board.reads(), board.mailboxes.clone()),
-        commands: jojobot_mcp::mailboxes::operator_rail::commands(
-            board.reads(),
-            board.mailboxes.clone(),
-            Clock::Real,
-        ),
-        clock: Clock::Real,
-        admits_exactly_one_person: true,
-        origin: "http://localhost".into(),
-    });
-    let response = router
-        .oneshot(
-            axum::http::Request::builder()
-                .uri(uri)
-                .body(axum::body::Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    String::from_utf8(bytes.to_vec()).unwrap()
-}

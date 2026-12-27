@@ -28,7 +28,7 @@ struct Asked {
     sets: Fields,
     /// Why the thing is another one than the thing it resembles, when the call insists.
     reason: Option<String>,
-    /// The review alone was sent.
+    /// The review was sent, and no label with it.
     reviewed: bool,
     slot: TokenSlot,
     today: jiff::civil::Date,
@@ -129,7 +129,7 @@ impl Asked {
         );
         let reason = guard::kept_override_reason(lifts.0, lifts.1).map(str::to_string);
         let sets = args.sets.take().unwrap_or_default();
-        let reviewed = args.reviewed == Some(true) && !patch.edits_a_label() && sets.is_empty();
+        let reviewed = args.reviewed == Some(true) && !patch.edits_a_label();
         let act = Act::Edit(EntityId::person(&args.handle), patch);
         Asked {
             act,
@@ -238,13 +238,7 @@ impl Jojobot {
         if matches!(by.actor, Actor::Operator | Actor::System(_)) {
             return Err(refuse("this actor does not create things yet"));
         }
-        let sets_nothing = args.sets.as_ref().is_none_or(Fields::is_empty);
         let mut asked = Asked::made(&self.reads.kind_set(), &mut args, today)?;
-        if by.actor.app().is_some() && sets_nothing {
-            let why = "A creation by an app sets at least one key, because the app's mark is written \
-                       with the first claim. Send `sets` with a key the grant allows.";
-            return Err(crate::caller::handle_declined("add_entity", why).into());
-        }
         if let Act::Make { near, app, .. } = &mut asked.act {
             *near = declared_near.map(|near| EntityId(near.to_string()));
             *app = by.app_stamp.cloned();
@@ -278,6 +272,14 @@ impl Jojobot {
         let bot = turn.bot().cloned();
         let dropped = Self::drop_read_keys(&was, &thing, None, [&mut sets], &mut Vec::new())?;
         self.refuses_a_key_of_ours(&thing, &was, &sets, &[])?;
+        // A key the caller copied from a read is no setting, so each is judged without it.
+        let reviewed = reviewed && sets.is_empty();
+        if sets.is_empty() && matches!(act, Act::Make { app: Some(_), .. }) {
+            return Err(Refused::Said(crate::caller::handle_declined(
+                "add_entity",
+                AN_APP_SETS_A_KEY,
+            )));
+        }
         let before = scan(&was, &thing)?;
         let (mut placed, mut app) = (false, None);
         let making = matches!(act, Act::Make { .. });
@@ -412,6 +414,7 @@ impl Jojobot {
         let keys: Vec<&str> = sets.keys().map(String::as_str).collect();
         let words = match making {
             true => entity.name.trim().to_string(),
+            false if keys.is_empty() => format!("Reviewed @{}.", entity.id.as_str()),
             false => format!("Set {} on @{}.", keys.join(", "), entity.id.as_str()),
         };
         let mut fields = review::settings_fields(sets.clone());
@@ -494,7 +497,8 @@ impl Jojobot {
             ));
         };
         let insists = args.override_token.is_some() || args.override_reason.is_some();
-        if insists || !Asked::edited(&mut args, today).reviewed {
+        let asked = Asked::edited(&mut args, today);
+        if insists || !asked.reviewed || !asked.sets.is_empty() {
             return Err(refuse(
                 "A list of handles takes `reviewed` and nothing else, because every other edit \
                  is made to one thing. Send the other edit with one handle."
@@ -710,6 +714,9 @@ impl Jojobot {
 const PUSHES_OVER: &str = "this bot is created and stays. Each bot named carries more than a boot \
     may now, so its next write that grows its charter, a starred rule or its seats is refused \
     until its text is cut. Nothing was trimmed.";
+
+const AN_APP_SETS_A_KEY: &str = "A creation by an app sets at least one key, because the app's mark is \
+    written with the first claim. Send `sets` with a key the grant allows.";
 
 /// **The thing an edit is about**: a number names the member that holds it, and every other name
 /// is kept as sent, so a former handle is refused.

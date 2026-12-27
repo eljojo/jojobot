@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use super::*;
+use crate::log::claims::reads_handle::readable_facts;
 use crate::log::claims::{ClaimBody, RecordId};
 use crate::memory::graph::{Along, Direction, Follow, Link, Via, relation_field};
 use crate::memory::{FactStatus, mention::served_names};
@@ -77,15 +78,15 @@ impl<'m> Thing<'m> {
         claims: &[&Fact],
         follow: &Follow,
         damaged: &mut Damaged,
-    ) -> Result<Vec<(Via, Thing<'m>)>, MemoryError> {
+    ) -> Vec<(Via, Thing<'m>)> {
         let (id, inward) = (&self.row.id, follow.direction() == Direction::In);
         let pointing = match (&follow.along, inward) {
             (_, false) => Vec::new(),
-            (Along::Relation(_), _) => self.pointing()?,
+            (Along::Relation(_), _) => self.pointing(damaged),
             _ => {
                 let mut named = self.now.records_naming(&self.object);
                 named.extend(self.now.naming(&self.object));
-                rendered_facts(self.now, self.now.served(named))?
+                readable_facts(self.now, self.now.served(named), damaged)
             }
         };
         let asked: Vec<&Fact> = if inward {
@@ -124,7 +125,7 @@ impl<'m> Thing<'m> {
                 Err(damage) => damaged.extend(damage.named_from(target)),
             }
         }
-        Ok(reached)
+        reached
     }
 
     /// The links a claim draws: its edge, and in a walk that names no shape the things its

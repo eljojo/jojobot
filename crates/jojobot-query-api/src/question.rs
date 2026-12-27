@@ -1,7 +1,7 @@
 //! **What a question asks**: which things, how much of each, and what is asked of them that
 //! needs more than their values.
 
-use jojobot_domain::log::claims::Passes;
+use jojobot_domain::log::claims::{Moment, Passes};
 use jojobot_domain::memory::types::DeclaredType;
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError, graph};
 
@@ -15,6 +15,13 @@ pub struct Question {
 }
 
 impl Question {
+    /// **Whether the question can be asked of this moment.** Every reader asks this first: a
+    /// comparison no declaration licenses is refused, and never answered with none.
+    pub fn sound(&self, now: &Moment) -> Result<(), MemoryError> {
+        self.query.validate()?;
+        graph::check_declared(&now.kind_set(), &self.query, now.declared())
+    }
+
     /// **The question a stored view asks**, on the day of the run. A view that names no kind and
     /// asks what is ready asks it of work. A view that narrows nothing is refused.
     pub fn of_view(

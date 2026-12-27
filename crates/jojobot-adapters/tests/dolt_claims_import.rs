@@ -600,7 +600,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         (*folded).clone(),
     )));
     writer
-        .run_as_a_job(async move {
+        .run_as_a_job(Box::pin(async move {
             job::within(
                 job::test_job(&Actor::Operator),
                 unrelated.add_entity(NewEntity::new(
@@ -610,7 +610,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
                 )),
             )
             .await
-        })
+        }))
         .await
         .expect("the unrelated entity is added")
         .written()

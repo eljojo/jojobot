@@ -270,6 +270,7 @@ impl Jojobot {
         new.sets = sets.keys().cloned().collect();
         new.fields.extend(sets);
         self.refuses_a_key_of_ours(&subject, &was, &new.fields, &[])?;
+        let echoed = was.echoed_defaults(subject.as_str(), &new.fields);
         let turned = asked
             .check_in
             .map(|outcome| turned(&was, &new, &outcome))
@@ -311,6 +312,7 @@ impl Jojobot {
             written.push(Written {
                 own_sent: own_sent.clone(),
                 sets_sent: sets_sent.clone(),
+                echoed: echoed.clone(),
                 dropped: dropped.clone(),
                 ..one
             });
@@ -451,19 +453,44 @@ impl Jojobot {
         sent: &Map<String, Value>,
     ) -> Answer {
         let (list, count) = (said.items[0].fact.subject.clone(), said.items.len());
-        let listed = said.items.iter().enumerate().map(|(at, one)| {
-            let mut item = one.body.get("ticked").cloned().unwrap_or_else(|| json!({}));
-            let address = if item.get("act").is_some() {
-                "record"
-            } else {
-                "address"
-            };
-            item[address] = one.fact.address().to_string().into();
-            item["position"] = (at + 1).into();
-            item
-        });
+        // What jojobot stored for every item alike is said once, and the rest beside its item.
+        let mut stored: Vec<_> = said
+            .items
+            .iter()
+            .map(|one| self.stored_beside(one, sent))
+            .collect();
+        let mut shared = stored[0].clone();
+        shared.retain(|key, value| stored.iter().all(|one| one.get(key) == Some(value)));
+        stored
+            .iter_mut()
+            .for_each(|one| one.retain(|key, _| !shared.contains_key(key)));
+        let listed = said
+            .items
+            .iter()
+            .zip(stored)
+            .enumerate()
+            .map(|(at, (one, stored))| {
+                let mut item = one.body.get("ticked").cloned().unwrap_or_else(|| json!({}));
+                let address = if item.get("act").is_some() {
+                    "record"
+                } else {
+                    "address"
+                };
+                item[address] = one.fact.address().to_string().into();
+                item["position"] = (at + 1).into();
+                if !stored.is_empty() {
+                    item["derived"] = stored.into();
+                }
+                if !one.warnings.is_empty() {
+                    item["warnings"] = one.warnings.clone().into();
+                }
+                item
+            });
         let mut body = json!({"list": list.as_str(), "count": count});
         body[form] = listed.collect::<Vec<_>>().into();
+        if !shared.is_empty() {
+            body["derived"] = shared.into();
+        }
         body["postcondition"] =
             format!("{count} {form} landed on {list}, each its own record, in the order sent.")
                 .into();

@@ -77,9 +77,9 @@ async fn a_damaged_things_own_page_is_a_bad_gateway_and_its_parent_still_lists_i
     ct.cancel();
 }
 
-/// One damaged thing closes "Around" on a thing that has no link to it.
+/// One damaged thing leaves "Around" as it was on a thing that has no link to it.
 #[tokio::test]
-async fn one_damaged_thing_closes_around_on_a_thing_it_does_not_touch() {
+async fn one_damaged_thing_leaves_around_on_a_thing_it_does_not_touch() {
     let board = seeded_log_board().await;
     add(&board, "thing:handcart", "Handcart").await;
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
@@ -96,11 +96,7 @@ async fn one_damaged_thing_closes_around_on_a_thing_it_does_not_touch() {
     let after = read(&client, addr, WIDGETS, &cookie).await;
     assert_eq!(after.status(), reqwest::StatusCode::OK);
     let after = after.text().await.unwrap();
-    assert!(!after.contains("id=\"around\""), "{after}");
-    assert!(
-        after.contains("id=\"unreadable-what-is-around-this\""),
-        "{after}"
-    );
+    assert_eq!(section(&after, "around"), section(&before, "around"));
     ct.cancel();
 }
 

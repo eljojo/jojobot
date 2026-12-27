@@ -78,7 +78,10 @@ pub fn render(picture: &Picture) -> serde_json::Value {
                 "needs": &node.needs[..node.needs.len().min(BOUND)],
             });
             if node.needs.len() > BOUND {
-                rendered["needs_left_out"] = (node.needs.len() - BOUND).into();
+                rendered["needs_left_out"] = serde_json::json!({
+                    "count": node.needs.len() - BOUND,
+                    "how_to_read": "recall this handle: its depends_on names them all",
+                });
             }
             if let Some(status) = &node.status {
                 rendered["status"] = status.clone().into();
@@ -174,7 +177,7 @@ const ROOM: usize = 12_000;
 
 /// **The `dependencies` block for a question about one named piece of work**, or `None` when the
 /// handle names nothing: the picture of what is under it, and `unblocks`, what finishing it lets
-/// start.
+/// start. One that does not fit even with a single piece of work says so and how large it is.
 pub fn block_of(
     now: &Moment,
     root: &EntityId,
@@ -189,9 +192,21 @@ pub fn block_of(
         if let Some(found) = unblocks_of(now, root, bound)? {
             block["unblocks"] = render_unblocks(&found);
         }
-        let fits = crate::answer::served_len(&block) <= room.min(ROOM);
-        if fits || bound == 1 {
-            return Ok(fits.then_some(block));
+        if crate::answer::served_len(&block) <= room.min(ROOM) {
+            return Ok(Some(block));
+        }
+        if bound == 1 {
+            let whole = picture_of(now, root, BOUND)?.map_or(0, |whole| whole.nodes.len());
+            let freed = unblocks_of(now, root, BOUND)?.map_or(0, |found| found.nodes.len());
+            return Ok(Some(serde_json::json!({
+                "root": picture.root,
+                "left_out": {
+                    "nodes": whole,
+                    "unblocks": freed,
+                    "how_to_read": "this answer has no room for the picture: ask again with keys \
+                                    naming only depends_on, which leaves room for it",
+                },
+            })));
         }
         bound /= 2;
     }

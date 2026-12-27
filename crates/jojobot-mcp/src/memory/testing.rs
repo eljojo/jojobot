@@ -294,9 +294,6 @@ pub(crate) enum Cause {
 /// port that failed wholesale could not say which read the surface under test
 /// actually depends on.
 pub(crate) enum Down {
-    /// Every write of a claim: a capture and an edit both fail with a store
-    /// error, while every read answers.
-    Writes,
     /// **Claim writes stop landing after a number of them**: the first `allowed`
     /// captures answer and every later one fails with a store error, while every
     /// read answers. A batch cut partway through is this. The third part is
@@ -350,7 +347,6 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
     };
     match down {
         Down::Nothing => over_a_world(None),
-        Down::Writes => over_a_world(Some(Box::new(FailsFromCommit::wrapping(1)))),
         Down::WritesAfter(allowed, cause) => over_a_world(Some(Box::new(
             FailsFromCommit::wrapping_for(allowed + 1, cause),
         ))),

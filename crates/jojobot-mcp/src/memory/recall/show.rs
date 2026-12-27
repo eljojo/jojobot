@@ -64,8 +64,6 @@ pub(super) struct Left {
     pub unlicensed: Unlicensed,
     /// Things a walk met that cannot be read, each named with its damage.
     pub damaged: jojobot_domain::memory::Damaged,
-    /// Not left out, but said the same way: some claim listed here still stands.
-    pub shows_a_claim: bool,
 }
 
 impl Left {
@@ -76,7 +74,6 @@ impl Left {
         self.values |= more.values;
         self.account.add(&more.account);
         self.hidden.extend(more.hidden.iter().cloned());
-        self.shows_a_claim |= more.shows_a_claim;
         self.damaged.extend(
             more.damaged
                 .iter()
@@ -359,7 +356,7 @@ impl<'s> Show<'s> {
             if let Some(keys) = &self.args.record_keys {
                 wire::narrow_record(&mut fact, keys, &mut row.left.account.keys);
             } else {
-                row.left.account.records([&*claim].into_iter(), whole);
+                row.left.account.records([claim].into_iter(), whole);
             }
             if room
                 .iter()
@@ -375,7 +372,6 @@ impl<'s> Show<'s> {
             {
                 fact["working_on_stale"] = true.into();
             }
-            row.left.shows_a_claim |= claim.status == FactStatus::Active;
             facts.push(fact);
         }
         row.put("facts", facts);
@@ -483,11 +479,15 @@ impl<'s> Show<'s> {
 
     /// How the thing answers the type the call named.
     fn kind_of_answer(&self, known: &Known<'_>, row: &mut Row) -> Read {
+        self.answers(&known.holds, row);
+        Ok(())
+    }
+
+    pub fn answers(&self, holds: &BTreeMap<String, String>, row: &mut Row) {
         let asked = self.select.answers_type.as_ref();
-        if let Some(found) = asked.and_then(|declared| declared.matched_by(&known.holds)) {
+        if let Some(found) = asked.and_then(|declared| declared.matched_by(holds)) {
             row.put("answers", wire::answers_json(&found));
         }
-        Ok(())
     }
 
     /// How late the thing is, how far off, or which keys keep it from saying.
@@ -693,7 +693,7 @@ impl<'s> Show<'s> {
                 Some(_) => entitlement::Widen::Never,
                 None => entitlement::Widen::WhenEmpty,
             };
-            let pointing = known.thing.pointing()?;
+            let pointing = known.thing.pointing(&mut row.left.damaged);
             let id = &known.thing.row.id;
             let held = entitlement::ranked(&pointing, id, self.day, self.links, widen);
             row.put("held", held_json(&held, self.day));
@@ -725,9 +725,7 @@ impl<'s> Show<'s> {
             if let Some(note) = from.note {
                 notes.insert(from.fact.as_str().into(), note.into());
             }
-            if known.holds.contains_key(&key) {
-                backing.insert(key, entry);
-            }
+            backing.insert(key, entry);
         }
         row.put("fields_backing", backing);
         if !notes.is_empty() {
@@ -751,7 +749,7 @@ impl<'s> Show<'s> {
             .collect();
         let hops = known
             .thing
-            .neighbours(&claims, follow, &mut row.left.damaged)?;
+            .neighbours(&claims, follow, &mut row.left.damaged);
         let (mut unwalked, mut omitted) = (known.hops == follow.depth && !hops.is_empty(), 0);
         let (mut reached, mut room) = (Vec::new(), text::CONNECTED_CONTEXT.room());
         for (via, thing) in hops.into_iter().filter(|_| known.hops < follow.depth) {

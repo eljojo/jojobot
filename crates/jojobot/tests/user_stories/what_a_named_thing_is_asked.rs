@@ -192,3 +192,186 @@ async fn a_named_thing_that_is_owed_answers_as_itself() {
     .await;
     assert_eq!(never["count"], 0, "{never}");
 }
+
+/// **Where a value came from is said of the values that are shown.** What a bot was working on
+/// goes with its session, and so does who said it.
+#[tokio::test]
+async fn the_source_of_a_value_that_is_hidden_is_hidden_with_it() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("work:sigma", "Hang the door").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.call(
+        "journal",
+        json!({"entry": "picked it up", "working_on": "work:sigma"}),
+    )
+    .await;
+    let reader = story.as_bot("bot:gamma").await;
+    let live = asked(&reader, json!({"subject": "bot:otto", "backing": true})).await;
+    assert!(
+        live["objects"][0].to_string().contains("work:sigma"),
+        "{live}"
+    );
+
+    s.wrap("the door hangs").await;
+    let ended = asked(&reader, json!({"subject": "bot:otto", "backing": true})).await;
+    let bot = &ended["objects"][0];
+    assert!(bot["fields"].get("working_on").is_none(), "{ended}");
+    assert!(bot["fields_backing"].get("working_on").is_none(), "{ended}");
+}
+
+/// **A thing folded into another has no later changes of its own.**
+#[tokio::test]
+async fn a_folded_thing_does_not_show_its_survivors_changes() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    made(&s, "thing:red-kite", None, json!({"color": "red"})).await;
+    made(&s, "thing:blue-kite", None, json!({"color": "blue"})).await;
+    s.merge_entities("thing:red-kite", "thing:blue-kite", "one kite", None)
+        .await;
+    s.call(
+        "update_entity",
+        json!({"handle": "thing:blue-kite", "sets": {"color": "green"}}),
+    )
+    .await;
+
+    let found = asked(&s, json!({"subject": "thing:red-kite", "history": "color"})).await;
+    assert!(!found.to_string().contains("green"), "{found}");
+}
+
+/// **What a work waits on is shown, or said to be left out**, however full its answer is.
+#[tokio::test]
+async fn what_a_work_waits_on_never_leaves_without_a_word() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let mut names = Vec::new();
+    for n in 0..30 {
+        let handle = format!("{}-{n:02}", "work:zeta");
+        let name = format!(
+            "Plank {n:02}, {}",
+            "cut to the length of the long wall ".repeat(5)
+        );
+        made(&s, &handle, Some("bot:otto"), json!({"status": "next"})).await;
+        s.call(
+            "update_entity",
+            json!({"handle": handle, "name": name.trim()}),
+        )
+        .await;
+        names.push(handle);
+    }
+    let waits = json!({"status": "next", "depends_on": names.join(",")});
+    made(&s, "work:sigma", None, waits).await;
+    let mut filled = 0;
+    for n in 0..60 {
+        let part = json!({format!("plan_{n:02}"): "w".repeat(500)});
+        let set = s
+            .attempt(
+                "update_entity",
+                json!({"handle": "work:sigma", "sets": part}),
+            )
+            .await;
+        if set["status"] == "blocked" {
+            break;
+        }
+        filled += 500;
+        let found = asked(&s, json!({"view": "ready", "subject": "work:sigma"})).await;
+        assert!(
+            found.get("dependencies").is_some(),
+            "{filled} characters: {found}"
+        );
+    }
+    assert!(filled > 15_000, "the work was filled: {filled}");
+}
+
+/// A decision that wrote the key too says so in front of the thread it belongs to.
+#[tokio::test]
+async fn the_history_of_a_key_is_asked_of_the_decisions_in_front_too() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    made(&s, "topic:flea", None, json!({"timber": "pine"})).await;
+    made(
+        &s,
+        "decision:cabinets-oak",
+        Some("topic:flea"),
+        json!({"timber": "oak"}),
+    )
+    .await;
+
+    let found = asked(&s, json!({"subject": "topic:flea", "history": "timber"})).await;
+    assert_eq!(
+        ids(&found),
+        ["decision:cabinets-oak", "topic:flea"],
+        "{found}"
+    );
+    for (at, value) in ["oak", "pine"].into_iter().enumerate() {
+        let history = &found["objects"][at]["history"];
+        assert_eq!(history["key"], "timber", "{found}");
+        assert_eq!(history["writes"][0]["value"], value, "{found}");
+    }
+}
+
+/// **A named run answers a question beside its name as a named thing does.** A run owes nothing,
+/// is no work to start and waits for no review, the words of a day are said, and no kind or view beside the name
+/// hides it.
+#[tokio::test]
+async fn a_named_run_answers_the_question_beside_its_name() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.journal("mended the tarps").await;
+    made(&s, "view:kites", None, json!({"kind": "thing"})).await;
+    let runs = asked(&s, json!({"kind": "session"})).await;
+    let run = runs["objects"][0]["id"]
+        .as_str()
+        .expect("the run")
+        .to_string();
+
+    let owed = asked(&s, json!({"subject": run, "overdue": {}})).await;
+    assert_eq!(owed["count"], 0, "{owed}");
+    assert_eq!(owed["overdue_excluded"], 1, "{owed}");
+    assert_eq!(
+        owed["overdue_excluded_because"]["reasons"]["no_schedule"]["count"], 1,
+        "{owed}"
+    );
+    let ready = asked(&s, json!({"subject": run, "view": "ready"})).await;
+    assert_eq!(
+        (&ready["count"], &ready["ready_left_out"]["count"]),
+        (&json!(0), &json!(1)),
+        "{ready}"
+    );
+    let waits = asked(&s, json!({"subject": run, "unreviewed": true})).await;
+    assert_eq!(waits["count"], 0, "{waits}");
+
+    let near = json!({"day": "2020-01-01", "within_days": 5, "clock": "happened_at"});
+    let near = asked(&s, json!({"subject": run, "near": near})).await;
+    assert_eq!(ids(&near), [run.as_str()], "{near}");
+    assert_eq!(near["near_day"], "2020-01-01", "{near}");
+    assert_eq!(near["near_within_days"], 5, "{near}");
+    assert_eq!(near["near_clock"], "happened_at", "{near}");
+    assert_eq!(near["near_unplaced"], 0, "{near}");
+
+    for more in [
+        json!({"kind": "thing"}),
+        json!({"view": "kites"}),
+        json!({"roots": true}),
+    ] {
+        let mut args = more.clone();
+        args["subject"] = json!(run);
+        assert_eq!(ids(&asked(&s, args).await), [run.as_str()], "{more}");
+    }
+}
+
+/// The page of a thing folded into another still says who needs it.
+#[tokio::test]
+async fn the_page_of_a_folded_thing_says_who_needs_it() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    for work in ["work:sigma", "work:kappa"] {
+        made(&s, work, None, json!({})).await;
+    }
+    made(&s, "work:theta", None, json!({"depends_on": "work:sigma"})).await;
+    s.call(
+        "merge_entities",
+        json!({"duplicate": "work:sigma", "survivor": "work:kappa"}),
+    )
+    .await;
+
+    story
+        .follow("/bot:otto/work:sigma/")
+        .await
+        .says("needed_by")
+        .says("work:theta");
+}

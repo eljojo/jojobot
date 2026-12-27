@@ -40,12 +40,16 @@ impl Turn<'_> {
     pub fn journal(&mut self, said: Said) -> Result<Told, SessionError> {
         let (run, at) = (self.own()?, self.at);
         let before = self.record_of(&run)?;
+        let focus = said
+            .focus
+            .as_deref()
+            .map(|focus| stored_in(&self.now, focus))
+            .transpose()?;
         self.first_write(&run, said.focus.as_deref().unwrap_or(&said.headline))?;
         let new = NewEntry::manual(stored_in(&self.now, &said.entry)?, at, said.day);
         let entry =
             self.to_runs(|runs| sessions::prepare_append(runs, &run, EntryId::drawn(), new))?;
-        if let Some(focus) = said.focus.filter(|_| before.is_some()) {
-            let focus = stored_in(&self.now, &focus)?;
+        if let Some(focus) = focus.filter(|_| before.is_some()) {
             self.to_runs(|runs| sessions::prepare_focus(runs, &run, &focus, at))?;
         }
         self.told(before, &entry)

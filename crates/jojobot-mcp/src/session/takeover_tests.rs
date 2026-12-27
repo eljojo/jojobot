@@ -26,23 +26,6 @@ async fn boot_new(jojobot: &Jojobot, bot: &str, role: Option<&str>) -> serde_jso
     )
 }
 
-/// **A new run of `bot` that claims `role` at the operator's word**: the code is
-/// asked for, read from the operator's box and presented on the boot, as the
-/// operator types it into a session. The only way a claim takes a live role.
-async fn claiming_at_the_operators_word(
-    jojobot: &Jojobot,
-    bot: &str,
-    role: &str,
-) -> serde_json::Value {
-    let args = claim_args_at_the_operators_word(jojobot, bot, role).await;
-    json_of(
-        &jojobot
-            .call("start_here", args)
-            .await
-            .expect("start_here ok"),
-    )
-}
-
 async fn claim_args_at_the_operators_word(
     jojobot: &Jojobot,
     bot: &str,
@@ -74,18 +57,6 @@ async fn claim_args_at_the_operators_word(
         .trim_end_matches('.')
         .to_string();
     json!({"claim": role,"bot": bot,"resume": "new","challenge": handle,"code": code})
-}
-
-async fn wrapped(jojobot: &Jojobot, sid: String) -> serde_json::Value {
-    json_of(
-        &jojobot
-            .call(
-                "wrap_session",
-                json!({"story": "done with the dispatch for now","sid": sid}),
-            )
-            .await
-            .expect("wrap ok"),
-    )
 }
 
 /// One journal beat by the run behind `sid`.
@@ -142,16 +113,6 @@ async fn a_swept_run_is_refused_naming_no_displacing_run() {
     );
 }
 
-/// The run behind `sid` claims one more role, by its live handle.
-async fn claiming_more(jojobot: &Jojobot, bot: &str, sid: &str, role: &str) -> serde_json::Value {
-    json_of(
-        &jojobot
-            .call("start_here", json!({"claim": role,"bot": bot,"sid": sid}))
-            .await
-            .expect("start_here ok"),
-    )
-}
-
 /// **A takeover the store refuses changes nothing.** The release of the holder's role fails, so no
 /// run starts, the holder keeps its role and goes on writing, and the operator's code still stands:
 /// the same call takes the role once the store answers.
@@ -174,6 +135,14 @@ async fn a_takeover_the_store_refuses_leaves_the_holder_as_it_was() {
     );
     assert_eq!(refused["session"]["available"], false, "{refused}");
     assert!(refused["session"]["sid"].is_null(), "{refused}");
+    assert_eq!(
+        refused["session"]["claim"]["role"], "dev-dispatch",
+        "{refused}"
+    );
+    assert_eq!(
+        refused["session"]["claim"]["status"], "unavailable",
+        "{refused}"
+    );
     let still = journalled(&healthy, &first_sid).await;
     assert_ne!(still["status"], "blocked", "the holder was closed: {still}");
     let role = healthy
@@ -403,4 +372,53 @@ async fn a_holder_that_cannot_be_read_keeps_the_role() {
             .expect("start_here ok"),
     );
     assert_eq!(sighted["session"]["claim"]["status"], "taken", "{sighted}");
+}
+
+/// **A lease that cannot be kept leaves the run's other leases renewed**, whichever of them is
+/// asked first.
+#[tokio::test]
+async fn a_lease_that_is_not_kept_leaves_the_others_renewed() {
+    use jojobot_domain::session::role_write::RoleWrite;
+    for refused in 0..2 {
+        let world = crate::harness::Served::bare();
+        let jojobot = crate::harness::handler_on(&world);
+        make_bot(&jojobot, "gamma").await;
+        let (bot, start) = (EntityId("bot:gamma".into()), jojobot.clock().now());
+        let run = run_of(&claiming(&jojobot, "gamma", "dev-dispatch").await).expect("a run");
+        let (second, day) = (
+            run.clone(),
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        );
+        on_a_turn(&jojobot, move |turn| {
+            let (bot, role) = (
+                EntityId("bot:gamma".into()),
+                EntityId("role:carpool".into()),
+            );
+            let claim = RoleWrite::Claim {
+                claimant: &second,
+                now: start,
+                agent: None,
+                runs_agent: None,
+            };
+            turn.lease(&bot, &role, claim, day)
+        })
+        .await
+        .expect("the run holds a second role");
+        let later = |minutes| start + jiff::SignedDuration::from_mins(minutes);
+        jojobot.renew_role_claims(&bot, &run, later(6)).await;
+        let kept = world.beneath().lease_home().rows();
+        assert_eq!(kept.len(), 2, "both leases were kept: {kept:?}");
+
+        world.beneath().lease_home().refuse(&kept[refused].key);
+        jojobot.renew_role_claims(&bot, &run, later(12)).await;
+        let other = world
+            .beneath()
+            .lease_home()
+            .moment_of(&kept[1 - refused].key);
+        assert_eq!(
+            other,
+            Some(later(12).to_string()),
+            "lease {refused} was not kept"
+        );
+    }
 }

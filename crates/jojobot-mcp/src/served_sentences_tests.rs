@@ -8,19 +8,6 @@ use crate::harness::*;
 use crate::memory::testing::{capture_args, capture_ok};
 use serde_json::json;
 
-/// What a verb says about itself, as the served surface describes it.
-fn tool_description(verb: &str) -> String {
-    crate::Jojobot::tool_router()
-        .list_all()
-        .iter()
-        .find(|t| t.name.as_ref() == verb)
-        .unwrap_or_else(|| panic!("the surface offers {verb}"))
-        .description
-        .as_deref()
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// The names of the arguments of a verb's published schema.
 fn argument_names(schema: serde_json::Value) -> Vec<String> {
     schema["properties"]

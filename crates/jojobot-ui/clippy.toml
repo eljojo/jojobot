@@ -18,7 +18,6 @@ disallowed-types = [
     { path = "jojobot_domain::log::projection::FamilyPort", reason = "it reads and writes the event families; a page reads through jojobot_query_api::QueryHandle" },
     { path = "jojobot_domain::log::mail::Handles", reason = "it reads object names from the claims State; a page reads through jojobot_query_api::MailHandle" },
     { path = "jojobot_domain::log::claims::lease_home::LeaseHome", reason = "it keeps the rows of the heartbeat home, which is a store; a page reads through jojobot_query_api::QueryHandle" },
-    { path = "jojobot_domain::log::claims::capture_write::StateView", reason = "it reads the claims State, which is the memory itself; a page reads through jojobot_query_api::QueryHandle" },
     { path = "jojobot_domain::memory::mention::Named", reason = "the claims State answers it; a page reads through jojobot_query_api::QueryHandle" },
     { path = "jojobot_domain::memory::mention::Binds", reason = "the claims State answers it; a page reads through jojobot_query_api::QueryHandle" },
 ]

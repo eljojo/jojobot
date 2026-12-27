@@ -2,8 +2,6 @@
 //! a fold of that thing. The claim sits on another thing and names the target in
 //! no word and no field.
 
-use jojobot_domain::testing::*;
-
 use super::*;
 
 fn pet(slug: &str) -> EntityId {

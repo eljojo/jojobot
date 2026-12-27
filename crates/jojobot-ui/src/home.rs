@@ -249,10 +249,10 @@ fn due_box(state: &PageState, now: &Moment, by_id: &HashMap<&EntityId, &Entity>)
                 true,
                 "due",
                 &answer.found.len().to_string(),
-                &if answer.found.is_empty() {
-                    "<p>Nothing is due.</p>".to_string()
-                } else {
-                    list
+                &match (answer.found.is_empty(), answer.unread.is_empty()) {
+                    (true, true) => "<p>Nothing is due.</p>".to_string(),
+                    (true, false) => answer.unread,
+                    (false, _) => list + &answer.unread,
                 },
             )
         }

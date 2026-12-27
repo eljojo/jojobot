@@ -70,7 +70,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
     let indexed = Arc::new(harness.indexed().await);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut state = support::app_state::app_state(
+    let state = support::app_state::app_state(
         addr,
         harness.reads.clone(),
         harness.writes.clone(),
