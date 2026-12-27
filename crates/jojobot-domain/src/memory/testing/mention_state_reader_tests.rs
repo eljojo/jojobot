@@ -229,6 +229,7 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
                 &state.kind_set(),
                 "see @topic:gamma/99",
                 None,
+                &[],
                 &Written(state),
             )
         })

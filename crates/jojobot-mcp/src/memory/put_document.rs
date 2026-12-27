@@ -355,12 +355,19 @@ impl Jojobot {
         // **Every section's words are screened before the first is written**, the
         // way a capture screens them: a handle that names nothing, or the stored
         // mark, refuses the whole put with nothing landed.
+        // The sections of one put are one write.
+        let words: Vec<&str> = facts
+            .iter()
+            .flat_map(|new| std::iter::once(&new.content).chain(new.details.as_ref()))
+            .map(String::as_str)
+            .collect();
         match self.reads.at(|state| {
             facts.iter().find_map(|new| {
                 jojobot_domain::memory::mention::refusal_for_words(
                     &state.kind_set(),
                     &new.content,
                     new.details.as_deref(),
+                    &words,
                     &jojobot_domain::log::claims::Written(state),
                 )
             })

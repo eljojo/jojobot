@@ -495,6 +495,7 @@ impl Jojobot {
                     &state.kind_set(),
                     &new.content,
                     new.details.as_deref(),
+                    &[],
                     &jojobot_domain::log::claims::Written(state),
                 ),
                 _ => None,

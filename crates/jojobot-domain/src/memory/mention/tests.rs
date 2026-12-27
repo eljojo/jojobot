@@ -343,6 +343,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "saw @person:milhouse",
             None,
+            &[],
             known.as_slice()
         )
         .is_none()
@@ -352,6 +353,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "`@person:ralph` in code",
             None,
+            &[],
             known.as_slice()
         )
         .is_none()
@@ -361,6 +363,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "plain",
             Some("saw @person:ralph"),
+            &[],
             known.as_slice()
         )
         .map(|e| match e {
@@ -374,6 +377,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "copied @#k7h2mn",
             None,
+            &[],
             known.as_slice()
         )
         .is_none()
@@ -383,6 +387,7 @@ fn text_is_screened_for_the_mark_and_for_handles_that_name_nothing() {
             &kinds::KindSet::shipped(),
             "forged @#dead1",
             None,
+            &[],
             known.as_slice()
         ),
         Some(super::super::MemoryError::InvalidFact(_))

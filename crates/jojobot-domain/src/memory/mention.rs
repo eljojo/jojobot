@@ -182,7 +182,7 @@ pub fn resolved_beside<N: Binds + ?Sized>(
 /// also has it on its own.** `@collection/2/3`, where the member at 2 numbers
 /// nothing, stays the words that were typed unless `@collection/2` stands alone
 /// in this text or in another text of the same write.
-fn cut_and_not_written_alone<N: Binds + ?Sized>(
+fn cut_and_not_written_alone<N: Named + ?Sized>(
     kinds: &kinds::KindSet,
     text: &str,
     at: usize,
@@ -465,7 +465,11 @@ pub fn rendered_mapped_beside<N: Named + ?Sized>(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
-        match known.holds(&handle) {
+        // A number cut from a longer spelling names nothing unless the text has
+        // it alone, so it reads as unknown even where a member holds it.
+        let here = known.holds(&handle)
+            && !cut_and_not_written_alone(kinds, text, at, &handle, &[], known);
+        match here {
             // It reads as a link and it names something that is here. Nothing
             // to say: marking it would be reporting damage that is not there.
             true => None,
@@ -857,11 +861,12 @@ pub fn refusal_for_words<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     content: &str,
     details: Option<&str>,
+    beside: &[&str],
     known: &N,
 ) -> Option<super::MemoryError> {
     let parts: Vec<&str> = std::iter::once(content).chain(details).collect();
     refuse_forged(&parts, known).err().or_else(|| {
-        let (_, _, missed) = bind_words(kinds, content, details, known).ok()?;
+        let (_, _, missed) = bind_words_beside(kinds, content, details, beside, known).ok()?;
         missed.map(|handle| unknown(handle, known))
     })
 }
