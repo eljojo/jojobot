@@ -129,6 +129,12 @@ impl Jojobot {
             today,
             ..
         } = asked;
+        // An edge to a name a thing was renamed from reaches the thing, as a new claim's does.
+        if let Some(edge) = &mut patch.edge
+            && let Some(held) = was.resolved_entity(&edge.object)
+        {
+            edge.object = held.id;
+        }
         let address = Reads::served_address_in(&was, &asked.address)?;
         let home = &address.home;
         let (mut place, mut rest) = (Fields::new(), Vec::new());

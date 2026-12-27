@@ -266,5 +266,10 @@
     "story": "edits_the_release_refuses::a_bot_does_not_set_the_record_ceiling_of_a_bot_that_wrote_on_itself",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::an_edge_to_a_retired_name_reaches_the_thing",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
