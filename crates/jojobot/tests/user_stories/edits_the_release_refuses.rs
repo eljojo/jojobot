@@ -129,3 +129,76 @@ async fn a_bulk_review_under_a_request_id_marks_every_thing() {
     assert_eq!(first["reviewed"]["count"], 2, "{first}");
     assert!(!first.to_string().contains("blocked"), "{first}");
 }
+
+async fn numbered(s: &Session) {
+    s.add("topic:rules-springfield", "Springfield rules").await;
+    written(
+        s,
+        "topic:rules-springfield",
+        "numbers its rules",
+        json!({"sets": {"numbers_by": "number"}}),
+    )
+    .await;
+}
+
+/// A thing named by its number is taken off a list key.
+#[tokio::test]
+async fn a_numbered_name_is_taken_off_a_list_key() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    numbered(&s).await;
+    s.call(
+        "add_entity",
+        json!({"kind": "decision", "handle": "springfield-12", "name": "Leads",
+               "source": "user-named", "parent": "topic:rules-springfield",
+               "sets": {"number": "12"}}),
+    )
+    .await;
+    s.add("work:alpha", "Alpha").await;
+    let need = written(
+        &s,
+        "work:alpha",
+        "waits",
+        json!({"sets": {"depends_on": "decision:springfield-12"}}),
+    )
+    .await;
+
+    s.call(
+        "update_fact",
+        json!({"address": need,
+               "sets_remove": {"depends_on": "topic:rules-springfield/12"}}),
+    )
+    .await;
+    let fields = held(&s, "work:alpha").await;
+    assert!(
+        !fields.to_string().contains("springfield-12"),
+        "the need is off: {fields}"
+    );
+}
+
+/// An entry goes after one named by the number of its list.
+#[tokio::test]
+async fn an_entry_goes_after_one_named_by_a_list_number() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    numbered(&s).await;
+    s.call(
+        "add_entity",
+        json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "user-named",
+               "parent": "topic:rules-springfield",
+               "sets": {"number": "20", "tick": "sink", "numbers_by": "number"}}),
+    )
+    .await;
+    let tent = written(&s, "list:packing", "tent", json!({})).await;
+    written(&s, "list:packing", "stove", json!({})).await;
+    let local = tent.split_once('#').expect("an address").1;
+
+    s.call(
+        "capture",
+        json!({"subject": "list:packing", "content": "map",
+               "after": format!("topic:rules-springfield/20#{local}")}),
+    )
+    .await;
+    assert_eq!(
+        super::lists::read_back(&s, "list:packing").await,
+        ["tent", "map", "stove"]
+    );
+}

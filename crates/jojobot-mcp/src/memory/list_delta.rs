@@ -77,7 +77,9 @@ pub(crate) fn resolve_list_deltas(
         // comes off.
         if jojobot_domain::memory::filter::declares_a_reference_list(&kinds, &declared, kind, key) {
             for item in removing.iter_mut() {
-                if let Some(now) = state.canonical_handle(item) {
+                let numbered = || state.resolved_entity(&EntityId(item.clone()));
+                let found = state.canonical_handle(item);
+                if let Some(now) = found.or_else(|| numbered().map(|found| found.id)) {
                     *item = now.0;
                 }
             }

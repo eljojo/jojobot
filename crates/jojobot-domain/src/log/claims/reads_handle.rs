@@ -487,7 +487,9 @@ impl Reads {
         address: &FactAddress,
     ) -> Result<FactAddress, MemoryError> {
         let moved = moved_address_in(state, address)?.unwrap_or_else(|| address.clone());
-        let home = state.canonical_handle(moved.home.as_str());
+        let home = state
+            .canonical_handle(moved.home.as_str())
+            .or_else(|| state.resolved_entity(&moved.home).map(|found| found.id));
         Ok(FactAddress::new(home.unwrap_or(moved.home), moved.local))
     }
 
