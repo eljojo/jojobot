@@ -83,6 +83,7 @@ mod tests {
 
     use jojobot_domain::log::RunId;
     use jojobot_domain::memory::{EntityId, kinds};
+    use serde_json::json;
 
     use crate::harness::*;
     use crate::memory::testing::ensure;
@@ -96,7 +97,10 @@ mod tests {
             let (jojobot, served) = handler_staged();
             make_bot(&jojobot, "otto").await;
             ensure(&jojobot, "work:sigma").await;
-            let key = key_of_a_run(&jojobot, "bot:otto");
+            // A run has a card from its first write.
+            let key = booted(&jojobot, "otto").await;
+            let entry = json!({"entry": "working", "sid": key.clone()});
+            jojobot.call("journal", entry).await.expect("journalled");
             let name = match carded {
                 true => run_name(&jojobot, &key),
                 false => "run-without-a-card".to_string(),
