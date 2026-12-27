@@ -427,7 +427,7 @@ impl Selection {
     /// field answers none of them.
     pub fn keeps(&self, fact: &Fact) -> bool {
         all_of_scope(self.fields.iter(), Scope::Record).holds(&fact.fields)
-            && self.near.is_none_or(|near| near.holds(fact))
+            && self.near.is_none_or(|near| near.holds(Days::of(fact)))
     }
 }
 
@@ -491,44 +491,76 @@ pub struct Nearness {
     pub clock: Clock,
 }
 
-impl Nearness {
-    /// **Where a fact sits on the chosen clock**, or nothing when this clock
-    /// cannot place it.
-    fn placed(&self, fact: &Fact) -> Option<jiff::civil::Date> {
-        match self.clock {
-            Clock::RecordedOn => Some(fact.recorded_at),
-            Clock::TakenIn => fact
-                .inserted_at
-                .map(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date()),
-            Clock::HappenedAt => fact.attributes.happened_at,
+/// **The days a claim's clocks read.** A served fact and a stored claim both hand them over,
+/// so a day is tested with no claim built.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Days {
+    pub(crate) recorded_at: jiff::civil::Date,
+    pub(crate) inserted_at: Option<jiff::Timestamp>,
+    pub(crate) happened_at: Option<jiff::civil::Date>,
+    pub(crate) happened_through: Option<jiff::civil::Date>,
+}
+
+impl Days {
+    pub(crate) fn stored(claim: &crate::log::claims::ClaimBody) -> Self {
+        Self {
+            recorded_at: claim.recorded_at,
+            inserted_at: claim.inserted_at,
+            happened_at: claim.attributes.happened_at,
+            happened_through: claim.attributes.happened_through,
         }
     }
 
-    /// Is this fact inside the window.
+    fn of(fact: &Fact) -> Self {
+        Self {
+            recorded_at: fact.recorded_at,
+            inserted_at: fact.inserted_at,
+            happened_at: fact.attributes.happened_at,
+            happened_through: fact.attributes.happened_through,
+        }
+    }
+}
+
+impl Nearness {
+    /// **Where a claim sits on the chosen clock**, or nothing when this clock
+    /// cannot place it.
+    fn placed(&self, days: Days) -> Option<jiff::civil::Date> {
+        match self.clock {
+            Clock::RecordedOn => Some(days.recorded_at),
+            Clock::TakenIn => days
+                .inserted_at
+                .map(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date()),
+            Clock::HappenedAt => days.happened_at,
+        }
+    }
+
+    /// Is this claim inside the window.
     ///
-    /// **On [`Clock::HappenedAt`], a fact carrying [`ClaimAttributes::happened_through`]
+    /// **On [`Clock::HappenedAt`], a claim carrying [`ClaimAttributes::happened_through`]
     /// occupies the whole closed range from `happened_at` to it** — the day
     /// asked about is near when it falls inside that range, or within the
-    /// window of whichever end it is closer to. A fact with no
+    /// window of whichever end it is closer to. A claim with no
     /// `happened_through` has a range of one day, which is
     /// [`ClaimAttributes::happened_at`] alone: the single-day case is unchanged.
-    fn holds(&self, fact: &Fact) -> bool {
+    pub(crate) fn holds(&self, days: Days) -> bool {
         if self.clock == Clock::HappenedAt {
-            if fact.happened_covers(self.day) {
-                return true;
-            }
-            let Some(start) = fact.attributes.happened_at else {
+            let Some(start) = days.happened_at else {
                 return false;
             };
-            let end = fact.attributes.happened_through.unwrap_or(start);
+            let end = days.happened_through.unwrap_or(start);
+            if start <= self.day && self.day <= end {
+                return true;
+            }
             let nearest = if self.day < start { start } else { end };
             let span = self.day.since(nearest).map(|s| s.get_days().abs());
             return span.is_ok_and(|days| days <= i64::from(self.within_days) as i32);
         }
-        let Some(at) = self.placed(fact) else {
-            return false;
-        };
-        self.holds_day(at)
+        self.placed(days).is_some_and(|at| self.holds_day(at))
+    }
+
+    /// Whether this clock can place these days at all.
+    pub(crate) fn places(&self, days: Days) -> bool {
+        self.placed(days).is_some()
     }
 
     /// Is a day inside the window, either side of the day asked about.
@@ -540,7 +572,7 @@ impl Nearness {
     /// **A fact this clock cannot place at all.** Counted, never silently
     /// dropped.
     pub fn unplaceable(&self, fact: &Fact) -> bool {
-        self.placed(fact).is_none()
+        !self.places(Days::of(fact))
     }
 }
 

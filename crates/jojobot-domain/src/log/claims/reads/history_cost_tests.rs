@@ -353,3 +353,44 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
         "two thousand claims are looked through and one is read"
     );
 }
+
+/// **A read around a day tests the day each claim was recorded, and builds no claim.** The
+/// thing is kept when a claim of it falls in the window, and left when none does.
+#[test]
+fn a_read_around_a_day_builds_no_claim() {
+    use crate::memory::graph::{Clock, Nearness, Selection};
+
+    let now = crate::log::claims::Moment::of_state(a_thing_of_two_thousand_claims());
+    let around = |day: jiff::civil::Date| Selection {
+        near: Some(Nearness {
+            day,
+            within_days: 2,
+            clock: Clock::RecordedOn,
+        }),
+        ..Selection::default()
+    };
+    let recorded = claim("probe", "work:alpha", "probe", 3).recorded_at;
+    State::reset_folds_counted();
+
+    let near = now.pick(&around(recorded)).expect("the question is valid");
+    let far = now
+        .pick(&around(recorded.saturating_add(jiff::Span::new().days(30))))
+        .expect("the question is valid");
+
+    assert_eq!(near.things, vec![object("work:alpha")]);
+    assert!(far.things.is_empty(), "{:?}", far.things);
+    assert_eq!(near.unplaced, 0);
+    // The other two clocks: these claims hold neither day, so each is counted unplaced.
+    for clock in [Clock::TakenIn, Clock::HappenedAt] {
+        let mut asked = around(recorded);
+        asked.near = asked.near.map(|near| Nearness { clock, ..near });
+        let picked = now.pick(&asked).expect("the question is valid");
+        assert!(picked.things.is_empty(), "{clock:?}: {:?}", picked.things);
+        assert_eq!(picked.unplaced, CLAIMS + 1, "{clock:?}");
+    }
+    assert_eq!(
+        State::facts_counted(),
+        0,
+        "no claim was built to test a day"
+    );
+}

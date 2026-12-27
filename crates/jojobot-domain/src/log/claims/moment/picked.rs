@@ -9,7 +9,7 @@ use crate::log::claims::ObjectBody;
 use crate::log::claims::reads_handle::points_at_sound_things;
 use crate::memory::FactStatus;
 use crate::memory::filter::{Filter, Ordered};
-use crate::memory::graph::{Follow, Scope, Selection};
+use crate::memory::graph::{Days, Follow, Scope, Selection};
 
 /// Things left out because their kind does not declare a key as a test needs it, and what to
 /// declare.
@@ -79,8 +79,8 @@ impl Moment {
         asked.sort_by_key(|(handle, ..)| *handle);
 
         let kinds = self.kind_set();
-        let by_record =
-            select.near.is_some() || select.fields.iter().any(|f| f.scope == Scope::Record);
+        let by_field = select.fields.iter().any(|f| f.scope == Scope::Record);
+        let by_record = select.near.is_some() || by_field;
         let (mut picked, mut refusals) = (Picked::default(), BTreeMap::new());
         for (handle, kind, object, body) in asked {
             if let Err(damage) = self.sound(object, handle) {
@@ -98,16 +98,28 @@ impl Moment {
             }
             let merged = self.redirects.contains_key(object);
             if by_record {
-                let claims = self.facts_homed_on(object);
+                // The days are on the stored claim. A claim is built only when a filter
+                // also asks what it holds, and only for a day the window lets in.
+                let claims = || {
+                    self.records_homed_on(object).into_iter().filter_map(|id| {
+                        let held = self.records.get(id)?;
+                        (held.claim.home == *object).then_some((id, &held.claim))
+                    })
+                };
                 let near = select.near.filter(|_| !merged && !body.archived);
-                picked.unplaced += claims
-                    .iter()
-                    .filter(|claim| {
+                picked.unplaced += claims()
+                    .filter(|(_, claim)| {
                         claim.status == FactStatus::Active
-                            && near.is_some_and(|near| near.unplaceable(claim))
+                            && near.is_some_and(|near| !near.places(Days::stored(claim)))
                     })
                     .count();
-                if !claims.iter().any(|claim| select.keeps(claim)) {
+                let kept = claims().any(|(id, claim)| {
+                    select
+                        .near
+                        .is_none_or(|near| near.holds(Days::stored(claim)))
+                        && (!by_field || self.fact(id).is_some_and(|fact| select.keeps(&fact)))
+                });
+                if !kept {
                     continue;
                 }
             }
