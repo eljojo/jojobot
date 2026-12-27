@@ -364,7 +364,7 @@ mod tests {
             .unwrap()
         };
         let before_log = count().await;
-        let text = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n\n# Gamma\n\nthird\n";
+        let text = "# Alpha\n\nkumquat\n\n# Beta\n\npersimmon\n\n# Gamma\n\nloquat\n";
         let refused = served(
             &jojobot,
             "put_document",
@@ -391,9 +391,27 @@ mod tests {
         )
         .await;
         assert_eq!(written["sections"], 3, "{written}");
+        // The call also saves the run's own account, so the batches that hold a
+        // section are counted and not every batch.
+        let holding = |filter: &'static str| async move {
+            sqlx::query_scalar::<_, i64>(filter)
+                .fetch_one(store.pool())
+                .await
+                .unwrap()
+        };
+        let any = holding(
+            "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL AND \
+             (payload LIKE '%kumquat%' OR payload LIKE '%persimmon%' OR payload LIKE '%loquat%')",
+        )
+        .await;
+        let all = holding(
+            "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL AND \
+             payload LIKE '%kumquat%' AND payload LIKE '%persimmon%' AND payload LIKE '%loquat%'",
+        )
+        .await;
         assert_eq!(
-            count().await,
-            before_log + 1,
+            (any, all),
+            (1, 1),
             "all three sections share one sealed batch"
         );
         let facts = jojobot
