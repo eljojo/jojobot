@@ -387,7 +387,10 @@ mod tests {
         memory.reads.clone()
     }
 
-    fn ports() -> (crate::harness::Served, Mail) {
+    fn ports() -> (
+        crate::harness::Served,
+        jojobot_domain::log::mail::testing::Mail,
+    ) {
         let memory = crate::harness::Served::bare();
         let mail = memory.mail.clone();
         (memory, mail)
@@ -578,9 +581,9 @@ mod tests {
     /// **A fresh instance has an identity**, and it can be written to.
     #[tokio::test]
     async fn a_fresh_instance_arrives_with_the_default_identity() {
-        let (memory, mailboxes) = ports();
+        let (memory, _) = ports();
         assert_eq!(
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &mailboxes).await,
+            ensure_default_identity(&writes_for(&memory), &reads_for(&memory),).await,
             Seeded::Created
         );
 
@@ -593,65 +596,6 @@ mod tests {
             vec!["bot:assistant".to_string()],
             "exactly the one identity, and nothing else invented alongside it"
         );
-
-        // An identity that cannot be written to is not one.
-        let boxes = mailboxes.list_mailboxes().await.expect("list ok");
-        assert!(
-            boxes.iter().any(|b| b.name.0 == default_bot().slug()),
-            "the default identity has its box: {boxes:?}"
-        );
-    }
-
-    /// **A near miss on the board does not deny the default identity its box.**
-    ///
-    /// The seed sends no override token, and needs none: the box name IS the
-    /// owner's handle, which the entity screen adjudicated in the same act.
-    /// Re-running a similarity screen here would refuse `assistant` a box on any
-    /// instance that happens to hold a box one letter away from that name — and
-    /// an identity that cannot be written to is not one, so the loop this module
-    /// exists to close would stay open on exactly the instances that already
-    /// have mail.
-    #[tokio::test]
-    async fn a_near_miss_on_the_board_does_not_deny_the_default_identity_its_box() {
-        let (memory, mailboxes) = ports();
-        let other = EntityId("bot:gamma".into());
-        memory
-            .writes
-            .add_entity(NewEntity::new(other.clone(), "Gamma", "test-fixture"))
-            .await
-            .expect("the fixture owner writes")
-            .written()
-            .expect("the fixture owner is admitted");
-        // One letter off `assistant` — a near miss by the mailbox guard's own
-        // budget.
-        assert!(
-            matches!(opened, jojobot_domain::mailbox::Guarded::Written(_)),
-            "an empty board blocks nothing: {opened:?}"
-        );
-
-        // The positive the verdict rests on: that board really is hostile to
-        // this name. Without it, the assertion below passes on a build where
-        // `assistan` was never a near miss and the screen never fired at all.
-        assert!(
-            matches!(
-                mailboxes
-                    .create_mailbox(&MailboxName(default_bot().slug().into()), &other, None)
-                    .await
-                    .expect("a blocked create is a result, not a failure"),
-                jojobot_domain::mailbox::Guarded::Blocked { .. }
-            ),
-            "that name is refused to any other owner, so the screen is live"
-        );
-
-        assert_eq!(
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &mailboxes).await,
-            Seeded::Created
-        );
-        let boxes = mailboxes.list_mailboxes().await.expect("list ok");
-        assert!(
-            boxes.iter().any(|b| b.name.0 == default_bot().slug()),
-            "the default identity has a box of its own, not the near miss: {boxes:?}"
-        );
     }
 
     /// **A thing whose name resembles a shipped bot does not keep the bot from
@@ -659,7 +603,7 @@ mod tests {
     /// records why on the bot.
     #[tokio::test]
     async fn a_resembling_thing_does_not_keep_a_shipped_bot_from_existing() {
-        let (memory, mailboxes) = ports();
+        let (memory, _) = ports();
         let neighbour = EntityId("topic:rules-springfield".into());
         memory
             .writes
@@ -685,13 +629,9 @@ mod tests {
             "a plain create of the shipped handle is refused by the name screen"
         );
 
-        let seeded = ensure_shipped_identities(
-            &writes_for(&memory),
-            &reads_for(&memory),
-            &mailboxes,
-            &Clock::default(),
-        )
-        .await;
+        let seeded =
+            ensure_shipped_identities(&writes_for(&memory), &reads_for(&memory), &Clock::default())
+                .await;
         assert_eq!(
             seeded
                 .iter()
@@ -705,11 +645,6 @@ mod tests {
             .list_entities(Some(EntityKind::BOT))
             .expect("list ok");
         assert!(bots.iter().any(|b| b.id == shipped), "the bot exists");
-        let boxes = mailboxes.list_mailboxes().await.expect("list ok");
-        assert!(
-            boxes.iter().any(|b| b.name.0 == shipped.slug()),
-            "the bot has its box: {boxes:?}"
-        );
         let facts = memory.reads.recall(&shipped).expect("recall ok");
         assert!(
             facts.iter().any(|f| f
@@ -718,52 +653,6 @@ mod tests {
                 .is_some_and(|why| !why.trim().is_empty())),
             "the reason the seed insisted is kept on the bot: {facts:?}"
         );
-    }
-
-    /// **Only a name near a shipped one is a reason to make the bot anyway.** A creation
-    /// refused for anything else is reported, and no bot is written.
-    #[tokio::test]
-    async fn c12_a_creation_refused_for_another_reason_is_not_tried_again() {
-        let (memory, mail) = ports();
-        memory
-            .writes
-            .add_entity(NewEntity::new(
-                EntityId("topic:rules-springfield".into()),
-                "Rules",
-                "test",
-            ))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("an empty store blocks nothing");
-        let taken = memory
-            .reads
-            .at(|state| {
-                state
-                    .resolve("topic:rules-springfield")
-                    .map(|key| key.0.clone())
-            })
-            .expect("the State")
-            .expect("the thing has a key");
-        let drawn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let writes = writes_for(&memory).drawing(Arc::new(move || {
-            match drawn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                ..64 => taken.clone(),
-                _ => "freshk".to_string(),
-            }
-        }));
-
-        let seeded = ensure_identity(
-            &writes,
-            &reads_for(&memory),
-            &mail,
-            &Clock::default(),
-            DEFRAG_BOT,
-            "Defrag",
-        )
-        .await;
-
-        assert!(matches!(seeded, Seeded::Unreachable(_)), "{seeded:?}");
     }
 
     /// **The first claim of a turn and its note are only for a thing the turn made.** A thing
@@ -799,176 +688,14 @@ mod tests {
         }
     }
 
-    /// **A bot that exists, over a box listing that fails, is reported as
-    /// unreachable and gets no box; the same bot over a healthy listing gets
-    /// it.** A failed listing is not "no box": reading it so would open a second
-    /// box for a bot that has one.
-    #[tokio::test]
-    async fn a_failed_box_listing_leaves_a_bot_without_a_box_and_a_healthy_one_opens_it() {
-        let memory = crate::harness::Served::bare();
-        memory
-            .writes
-            .add_entity(NewEntity::new(
-                EntityId(DEFAULT_BOT.into()),
-                "Assistant",
-                "jojobot",
-            ))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        let faults = crate::mailboxes::testing::MailFaults::over(&memory);
-        let port = crate::mailboxes::testing::mail_with_faults(&memory, faults.clone());
-        faults.read_down(true);
-
-        let Seeded::Unreachable(why) =
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &port).await
-        else {
-            panic!("a listing that fails is not an answer about the box");
-        };
-        assert!(!why.is_empty(), "the failure is named");
-        faults.read_down(false);
-        assert!(
-            port.list_mailboxes().await.expect("list ok").is_empty(),
-            "no box was opened over the failed listing"
-        );
-
-        assert_eq!(
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &port).await,
-            Seeded::BoxOpened,
-            "over a healthy listing the missing box opens"
-        );
-    }
-
-    /// **A shipped bot that exists without its box gets the box at the next
-    /// boot**, and a bot that has both is left alone.
-    #[tokio::test]
-    async fn a_shipped_bot_with_no_box_gets_its_box() {
-        let (memory, mailboxes) = ports();
-        let shipped = EntityId(DEFRAG_BOT.into());
-        memory
-            .writes
-            .add_entity(NewEntity::new(shipped.clone(), "Defrag", "jojobot"))
-            .await
-            .expect("add ok")
-            .written()
-            .expect("an empty store blocks nothing");
-        assert!(
-            mailboxes
-                .list_mailboxes()
-                .await
-                .expect("list ok")
-                .is_empty(),
-            "the bot starts without a box"
-        );
-
-        let first = ensure_shipped_identities(
-            &writes_for(&memory),
-            &reads_for(&memory),
-            &mailboxes,
-            &Clock::default(),
-        )
-        .await;
-        assert_eq!(
-            first
-                .iter()
-                .find(|(handle, _)| *handle == DEFRAG_BOT)
-                .map(|(_, seeded)| seeded),
-            Some(&Seeded::BoxOpened),
-            "{first:?}"
-        );
-        let boxes = mailboxes.list_mailboxes().await.expect("list ok");
-        assert!(
-            boxes.iter().any(|b| b.name.0 == shipped.slug()),
-            "the box is there: {boxes:?}"
-        );
-
-        let again = ensure_shipped_identities(
-            &writes_for(&memory),
-            &reads_for(&memory),
-            &mailboxes,
-            &Clock::default(),
-        )
-        .await;
-        assert!(
-            again
-                .iter()
-                .all(|(_, seeded)| *seeded == Seeded::AlreadyThere),
-            "a bot with its box is left alone: {again:?}"
-        );
-    }
-
-    /// **A shipped bot folded into another is no identity, so the seed opens no
-    /// box for it** — and an unfolded shipped bot with no box still gets one in
-    /// the same pass, so an answer that opens nothing cannot pass.
-    #[tokio::test]
-    async fn a_folded_shipped_bot_gets_no_box_and_an_unfolded_one_does() {
-        let (memory, mailboxes) = ports();
-        let survivor = EntityId("bot:gamma".into());
-        for (id, name) in [
-            (EntityId(DEFAULT_BOT.into()), "Assistant"),
-            (EntityId(DEFRAG_BOT.into()), "Defrag"),
-            (survivor.clone(), "Gamma"),
-        ] {
-            memory
-                .writes
-                .add_entity(NewEntity::new(id, name, "test"))
-                .await
-                .expect("add ok")
-                .written()
-                .expect("an empty store blocks nothing");
-        }
-        memory
-            .writes
-            .merge(
-                &EntityId(DEFAULT_BOT.into()),
-                &survivor,
-                None,
-                jiff::civil::date(2026, 7, 1),
-                &survivor,
-                None,
-            )
-            .await
-            .expect("merge ok");
-
-        let seeded = ensure_shipped_identities(
-            &writes_for(&memory),
-            &reads_for(&memory),
-            &mailboxes,
-            &Clock::default(),
-        )
-        .await;
-        let answer = |handle: &str| {
-            seeded
-                .iter()
-                .find(|(h, _)| *h == handle)
-                .map(|(_, seeded)| seeded)
-        };
-        assert_eq!(answer(DEFRAG_BOT), Some(&Seeded::BoxOpened), "{seeded:?}");
-        assert_eq!(
-            answer(DEFAULT_BOT),
-            Some(&Seeded::AlreadyThere),
-            "{seeded:?}"
-        );
-        let boxes = mailboxes.list_mailboxes().await.expect("list ok");
-        assert!(
-            boxes.iter().any(|b| b.name.0 == "defrag"),
-            "the unfolded bot has its box: {boxes:?}"
-        );
-        assert!(
-            boxes.iter().all(|b| b.name.0 != "assistant"),
-            "the folded bot has none: {boxes:?}"
-        );
-    }
-
     /// **Running it twice writes nothing the second time**, and running it
     /// against an instance that already has an `assistant` leaves that one
     /// exactly as it was — facts and all. A seed that overwrote would be data
     /// loss, not setup.
     #[tokio::test]
     async fn seeding_never_touches_an_assistant_that_already_exists() {
-        let (memory, mailboxes) = ports();
-        ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &mailboxes).await;
+        let (memory, _) = ports();
+        ensure_default_identity(&writes_for(&memory), &reads_for(&memory)).await;
 
         // Somebody's real instance: the identity has been renamed and carries
         // a rule. Both must survive.
@@ -984,7 +711,7 @@ mod tests {
             .expect("capture ok");
 
         assert_eq!(
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &mailboxes).await,
+            ensure_default_identity(&writes_for(&memory), &reads_for(&memory),).await,
             Seeded::AlreadyThere,
             "a second seed recognises the identity rather than remaking it"
         );
@@ -1137,47 +864,5 @@ mod tests {
             types_holding_a_switched_off_rule(&reads_for(&memory)),
             ["pledge"]
         );
-    }
-
-    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
-    /// The State is the reader here: when its rail cannot answer, a bot or the instance
-    /// record that exists is not "missing", so seeding on it would write over what the
-    /// State could not show. Each is told as unreachable, and the store holds nothing
-    /// the seed made.
-    #[tokio::test]
-    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
-        let (memory, mailboxes) = ports();
-        let closed = Reads::new(
-            memory
-                .reads
-                .claims_lender()
-                .expect("the world lends a State"),
-            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-        );
-
-        assert!(
-            matches!(
-                ensure_default_identity(&writes_for(&memory), &closed, &mailboxes).await,
-                Seeded::Unreachable(_)
-            ),
-            "a bot the State could not show is not a bot that is missing"
-        );
-        assert!(
-            matches!(
-                ensure_instance_record(&writes_for(&memory), &closed).await,
-                Seeded::Unreachable(_)
-            ),
-            "an instance record the State could not show is not a record that is missing"
-        );
-        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
-            assert!(
-                memory
-                    .reads
-                    .list_entities(Some(kind))
-                    .expect("list ok")
-                    .is_empty(),
-                "the seed wrote a {kind:?} over reads that could not answer"
-            );
-        }
     }
 }

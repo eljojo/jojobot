@@ -162,7 +162,6 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     let mut jojobot = crate::Jojobot::new(
         served.ports(),
         std::sync::Arc::new(crate::memory::testing::SpySearch::default()),
-        served.mail.clone(),
         served.teachings(),
         seeded_registry(),
     );

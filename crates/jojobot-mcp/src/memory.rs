@@ -37,8 +37,6 @@ pub mod due;
 mod due_unread;
 mod edit;
 #[cfg(test)]
-mod former_parts_tests;
-#[cfg(test)]
 mod generation_witnesses;
 #[cfg(test)]
 mod keys_kept_tests;

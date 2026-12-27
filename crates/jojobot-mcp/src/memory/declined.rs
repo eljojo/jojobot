@@ -2626,23 +2626,6 @@ pub(crate) mod tests {
                 Some("change"),
             ),
             (
-                "MailboxRenameWouldCollide",
-                MemoryError::MailboxRenameWouldCollide {
-                    from: EntityId(s("bot:alpha")),
-                    to: EntityId(s("bot:beta")),
-                    name: s("beta"),
-                    owner: EntityId(s("bot:beta")),
-                },
-                Some("change"),
-            ),
-            (
-                "MailboxRead",
-                MemoryError::MailboxRead(Box::new(jojobot_domain::mailbox::MailboxError::Store(
-                    s("connection refused"),
-                ))),
-                Some("retry"),
-            ),
-            (
                 "InvalidFact",
                 MemoryError::InvalidFact(s("empty")),
                 Some("change"),

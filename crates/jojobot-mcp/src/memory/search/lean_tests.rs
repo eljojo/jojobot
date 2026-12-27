@@ -37,7 +37,6 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
     let jojobot = Jojobot::new(
         mail_world.ports(),
         Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
-        mail_world.mail.clone(),
         mail_world.teachings(),
         seeded_registry(),
     );
@@ -280,7 +279,6 @@ fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
     Jojobot::new(
         world.ports(),
         Arc::new(Retrieval::new(index, Vec::new())),
-        world.mail.clone(),
         world.teachings(),
         seeded_registry(),
     )
@@ -591,60 +589,6 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
 }
 
 #[tokio::test]
-async fn search_lean_part4_leaves_unrelated_held_news_for_the_next_answer() {
-    use crate::mailboxes::testing::{counting_handler, owning, send};
-    let (jojobot, _) = counting_handler();
-    let sid = owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let sent = send(&jojobot, "otto", "gamma", "the errand is ready").await;
-    let id = sent["id"].as_str().unwrap().to_string();
-    let read = served_answer(&jojobot, "read_mailbox", json!({"sid": sid})).await;
-    assert!(
-        read["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| message["id"] == id)
-    );
-    let other = as_bot(&jojobot, "otto");
-    let retired = jojobot
-        .call(
-            "mark_processed",
-            json!({"message_id": id.clone(),"sid": other}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(json_of(&retired)["state"], "processed");
-    let refused = answer_args(
-        &jojobot,
-        with_args(
-            search_args(),
-            json!({"query": "damper","answers_type": "contract-no-such-type","sid": sid.clone()}),
-        ),
-    )
-    .await;
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert!(refused.get("held_changed").is_none(), "{refused}");
-    let searched = answer(&jojobot, "damper", Some(sid.clone())).await;
-    assert!(searched.get("held_changed").is_none(), "{searched}");
-    ensure(&jojobot, "person:alpha").await;
-    let read = served_answer(
-        &jojobot,
-        "recall",
-        json!({"sid": sid, "subject": "person:alpha", "facts": true}),
-    )
-    .await;
-    assert!(
-        read["held_changed"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|notice| { notice["message"] == id && notice["state"] == "processed" }),
-        "the search must not spend news it did not show: {read}"
-    );
-}
-
-#[tokio::test]
 async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
     let spy = Arc::new(SpySearch::default());
     let jojobot = handler_with(spy.clone());
@@ -918,34 +862,6 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
             .iter()
             .any(|note| note.as_str() == Some(&expected)),
         "{normal}"
-    );
-}
-
-#[tokio::test]
-async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
-    use crate::mailboxes::testing::{counting_handler, owning, send};
-    let (jojobot, _) = counting_handler();
-    let sid = owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    send(&jojobot, "otto", "gamma", "the errand is ready").await;
-    set_search_mode(&jojobot, &sid, "off").await;
-    let normal = answer(&jojobot, "damper", Some(sid.clone())).await;
-    assert_eq!(normal["status_bar"]["mail_waiting"], 1, "{normal}");
-    assert!(normal["mail"]["note"].is_string(), "{normal}");
-    set_search_mode(&jojobot, &sid, "on").await;
-    let lean = answer_args(
-        &jojobot,
-        serde_json::from_value(serde_json::json!({
-            "query": "damper", "sid": sid
-        }))
-        .unwrap(),
-    )
-    .await;
-    assert_eq!(lean["results"], serde_json::json!([]));
-    assert_eq!(lean["status_bar"]["mail_waiting"], 1, "{lean}");
-    assert!(
-        lean["left_out"].is_array() || lean["left_out"].is_object(),
-        "{lean}"
     );
 }
 

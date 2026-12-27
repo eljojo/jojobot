@@ -1009,7 +1009,6 @@ mod tests {
         let jojobot = Jojobot::new(
             served.ports(),
             Arc::new(SpySearch::default()),
-            served.mail.clone(),
             served.teachings(),
             Arc::new(crate::sid::SessionRegistry::new()),
         );
@@ -1763,7 +1762,6 @@ mod tests {
         let unloaded = Jojobot::new(
             mail_world.ports(),
             Arc::new(SpySearch::default()),
-            mail_world.mail.clone(),
             mail_world.teachings(),
             crate::harness::seeded_registry(),
         )
@@ -1817,11 +1815,9 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_entity_index_no_longer_hides_who_drains_what() {
         let served = crate::harness::Served::bare();
-        let boxes = served.mail.clone();
         let seeded = Jojobot::new(
             served.ports(),
             Arc::new(SpySearch::default()),
-            boxes.clone(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
         )
@@ -1917,81 +1913,6 @@ mod tests {
             .find(|b| b["handle"] == format!("bot:{name}"))
             .unwrap_or_else(|| panic!("{name} is on the board: {booted}"))
             .clone()
-    }
-
-    /// **Another bot's mail is not this boot's to weigh, quarantine included.**
-    /// An agent reading the snapshot cannot act differently for knowing a
-    /// stranger box's fault exists — that is what a sender's own
-    /// `list_sent` is for — so neither the counts nor the quarantine report
-    /// on somebody else's box rides in a boot that is not theirs. The
-    /// per-bot elision marker (`counts_elided`) is gone too: the snapshot
-    /// says once, in `mail.note`, that another bot's counts are never
-    /// shown here, rather than repeating a flag on every bot in the list.
-    #[tokio::test]
-    async fn a_boot_shows_nothing_at_all_about_a_box_that_is_not_its_own() {
-        let (jojobot, boxes) = mailbox_world();
-        make_bot(&jojobot, "gamma").await;
-        make_bot(&jojobot, "delta").await;
-        boxes
-            .unreadable_mail(
-                &EntityId("bot:delta".into()),
-                &MessageId("4212".into()),
-                "its row cannot be read — a state or a sender has been edited past parsing",
-            )
-            .await;
-
-        let booted = boot(&jojobot, "gamma").await;
-        // **The positive the absences rest on**: the booting bot is on the board.
-        let mine = bot_entry(&booted, "gamma");
-        assert_eq!(mine["handle"], "bot:gamma", "{booted}");
-        // A named boot lists the bot that booted and counts the rest, so the
-        // colleague is not on the board at all, and nothing about its box is
-        // anywhere in the snapshot.
-        let board = booted["snapshot"]["entities"]["bots"]
-            .as_array()
-            .expect("the bots");
-        assert!(
-            !board.iter().any(|bot| bot["handle"] == "bot:delta"),
-            "a colleague is counted, not listed: {booted}"
-        );
-        assert!(
-            !booted["snapshot"].to_string().contains("4212"),
-            "a stranger box's fault is not this boot's to report: {booted}"
-        );
-        assert!(
-            booted["snapshot"]["mail"]["note"]
-                .as_str()
-                .is_some_and(|note| !note.trim().is_empty()),
-            "the snapshot must say once that another bot's mail counts are not shown here: \
-             {booted}"
-        );
-    }
-
-    /// **The identity reports unreadable mail in the caller's own box.**
-    /// A clean box has a zero count; damage names the unreadable message.
-    #[tokio::test]
-    async fn a_boots_own_quarantine_counts_unreadable_mail() {
-        let (jojobot, boxes) = mailbox_world();
-        make_bot(&jojobot, "gamma").await;
-
-        let clean = boot(&jojobot, "gamma").await;
-        let mine = &clean["identity"]["owned_mailbox"];
-        assert!(
-            mine["quarantined"]["count"] == 0,
-            "a clean box has no quarantined messages: {mine}"
-        );
-
-        boxes
-            .unreadable_mail(
-                &EntityId("bot:gamma".into()),
-                &MessageId("4212".into()),
-                "its row cannot be read — a state or a sender has been edited past parsing",
-            )
-            .await;
-        let dirty = boot(&jojobot, "gamma").await;
-        let mine = &dirty["identity"]["owned_mailbox"];
-        assert_eq!(mine["quarantined"]["count"], 1, "{mine}");
-        assert_eq!(mine["quarantined"]["ids"][0], "4212");
     }
 
     /// **A kind's or a type's origin is not something a boot's own agent acts
@@ -2095,109 +2016,6 @@ mod tests {
         // The bot's own box still comes back in full under `identity`, which is
         // the whole point of booting as somebody.
         assert_eq!(booted["identity"]["owned_mailbox"]["counts"]["new"], 1);
-    }
-
-    /// **A bot holding two boxes is damage on the board too, not a bot with a
-    /// tidy inbox.** Rendering the first match's counts would tell a session
-    /// its mail is weighed and whole while a second box sits beside it,
-    /// unnamed and uncounted — the same half-answer a read of one of them
-    /// would be.
-    #[tokio::test]
-    async fn a_boot_reports_a_bot_holding_two_boxes_as_damage() {
-        let jojobot = mailbox_handler();
-        make_bot(&jojobot, "gamma").await;
-        send(&jojobot, "gamma", "delta", "your hand-off").await;
-        a_second_box(&jojobot, "gamma", "sigma").await;
-
-        let booted = boot(&jojobot, "gamma").await;
-        let mine = &booted["identity"]["owned_mailbox"];
-        assert_eq!(
-            mine["available"], true,
-            "this is the caller's own entry, or the rest proves nothing: {booted}"
-        );
-        assert!(
-            mine["counts"].is_null(),
-            "a count over one of two boxes is a number nobody can use: {mine}"
-        );
-        let damage = mine["damage"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the entry says what is wrong with it: {mine}"));
-        assert!(
-            damage.contains("gamma") && damage.contains("sigma"),
-            "…and names both boxes, or nobody can go and look: {damage}"
-        );
-    }
-
-    /// **Named and anonymous boots agree about a bot holding two boxes.**
-    /// The named identity and anonymous snapshot must both report damage,
-    /// because a count over either box alone would hide part of the mail.
-    #[tokio::test]
-    async fn named_and_anonymous_boots_refuse_to_weigh_a_bot_holding_two_boxes() {
-        let jojobot = mailbox_handler();
-        make_bot(&jojobot, "gamma").await;
-        // Mail first: a bot already holding two boxes cannot be posted to, so
-        // the fixture's mail has to land while it holds one.
-        send(&jojobot, "gamma", "delta", "your hand-off").await;
-        a_second_box(&jojobot, "gamma", "sigma").await;
-
-        let booted = boot(&jojobot, "gamma").await;
-        let identity = booted["identity"]["owned_mailbox"].clone();
-        let snapshot = bot_entry(&anonymous_boot(&jojobot).await, "gamma")["mail"].clone();
-
-        // **The positives both refusals rest on.** Both boots read the same
-        // world — an answer missing
-        // either half would satisfy every "is null" below without refusing
-        // anything.
-        assert_eq!(
-            identity["available"], true,
-            "the mailbox world answered, so this is a ruling and not an outage: {booted}"
-        );
-        let refused = snapshot["damage"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the snapshot half calls it damage: {booted}"));
-        let owned = identity["damage"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the identity half calls it damage too: {booted}"));
-        assert_eq!(
-            owned, refused,
-            "both boots report the same damage: {booted}"
-        );
-        assert!(
-            owned.contains("gamma") && owned.contains("sigma"),
-            "…naming both boxes, or nobody can go and look: {owned}"
-        );
-        assert!(
-            owned.contains("person"),
-            "…and saying it takes a person, because no verb of the caller's repairs it: {owned}"
-        );
-
-        // Neither half weighs a box, and neither picks one as the answer.
-        assert!(
-            identity["counts"].is_null() && snapshot["counts"].is_null(),
-            "a count over one of two boxes is a number nobody can use: {booted}"
-        );
-        assert!(
-            identity["name"].is_null(),
-            "naming one of the two is the same choice as counting it: {identity}"
-        );
-
-        // …and there is mail in one of those boxes, still waiting — so this
-        // refused an answer it could have given, rather than passing because
-        // the board is empty.
-        let held: Vec<_> = jojobot
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .expect("list ok")
-            .into_iter()
-            .filter(|b| b.owner == EntityId("bot:gamma".into()))
-            .collect();
-        assert_eq!(held.len(), 2, "the fixture holds two boxes for one bot");
-        assert_eq!(
-            held.iter().map(|b| b.counts.new).sum::<usize>(),
-            1,
-            "and the message is there to be counted: {held:?}"
-        );
     }
 
     /// **The door's own next step was unreachable from the door.**
@@ -2728,88 +2546,6 @@ mod tests {
             "{identified}"
         );
         assert_eq!(counts_for(&identified)["handle"], "bot:gamma");
-    }
-
-    /// **Both halves of the door make the same promise, so both keep it.**
-    /// Orientation lands even when a world is down. An identified half that
-    /// hard-errors the moment a bot owns a box makes every box-owning identity
-    /// unbootable over an outage in the *other* world, while the charter and
-    /// the rules sit in Memory and are right there.
-    ///
-    /// So the mailbox half degrades on its own, the same way the snapshot's
-    /// does: the boot lands, the identity is whole, and the one thing jojobot
-    /// cannot answer says so instead of guessing.
-    #[tokio::test]
-    async fn a_boot_survives_a_world_that_is_down_exactly_as_an_anonymous_one_does() {
-        // Stood up while both worlds are up — a claim that cannot be screened
-        // is refused, so this bot could not have been created below.
-        let world = crate::harness::Served::bare();
-        let healthy = Jojobot::new(
-            world.ports(),
-            Arc::new(SpySearch::default()),
-            world.mail.clone(),
-            world.teachings(),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(world.reads.clone())
-        .with_writes(world.writes.clone());
-        make_bot(&healthy, "gamma").await;
-        healthy
-            .call(
-                "set_charter",
-                json!({"bot": "gamma","prose": "Holds the plan.","sid": crate::harness::TEST_SID}),
-            )
-            .await
-            .expect("set_charter ok");
-
-        let jojobot = handler_with_mailboxes_down(world);
-        let body = boot(&jojobot, "gamma").await;
-        assert_ne!(body["status"], "blocked", "a boot must still land: {body}");
-
-        let me = &body["identity"];
-        assert_eq!(me["bot"]["id"], "bot:gamma");
-        assert_eq!(
-            me["charter"], "Holds the plan.",
-            "the half that is up arrives whole"
-        );
-
-        // Ownership is stated on the box, not the bot's own record, so an
-        // unreachable mailbox world means jojobot cannot say which box is
-        // yours, or whether you have one — and it must say exactly that
-        // instead of naming a box it cannot see.
-        // **That a note is THERE, never what it says.** See the roster case
-        // above for why the wording stays unpinned.
-        assert!(
-            body["snapshot"]["mail"]["note"]
-                .as_str()
-                .is_some_and(|note| !note.trim().is_empty()),
-            "an unreachable mail world came back as a bare marker with nothing a caller can act \
-             on: {body}"
-        );
-        let owned = &me["owned_mailbox"];
-        assert_eq!(owned["available"], false, "got {owned}");
-        assert!(
-            owned["name"].is_null(),
-            "a box it cannot read is not a box it can name: {owned}"
-        );
-        // **The FIELD stays null and the NOTE stops pretending.** Existence is
-        // what an outage hides; the name is derived from the handle the caller
-        // is already holding, and reporting it as equally unknown made a
-        // mystery of the half jojobot can work out from first principles. The
-        // note says which is which — expect this name, do not conclude it is
-        // there.
-        let note = owned["note"].as_str().expect("a note");
-        assert!(
-            note.contains("'gamma'"),
-            "the derivable half is named: {note}"
-        );
-        assert!(
-            note.contains("not as confirmation"),
-            "…and is fenced off from the half that is not: {note}"
-        );
-
-        // …and the snapshot degrades beside it, exactly as it does anonymously.
-        assert_eq!(body["snapshot"]["mail"]["available"], false);
     }
 }
 

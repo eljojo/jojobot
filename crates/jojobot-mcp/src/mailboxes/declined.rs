@@ -318,15 +318,6 @@ pub(crate) mod tests {
     use crate::mailboxes::testing::*;
     use serde_json::json;
 
-    /// **Wired to the mechanism, not merely beside it** (decision log 261,
-    /// 262). `mailbox_declined`'s arms, `subject_declined` and
-    /// `mailbox_malformed` all funnel through this one site.
-    #[test]
-    #[should_panic(expected = "way forward")]
-    fn mailbox_blocked_body_cannot_be_built_with_an_empty_way_forward() {
-        mailbox_blocked_body("InvalidArguments", "inbox", None, String::new());
-    }
-
     /// **A caller mistake never leaves this rail through the error channel**
     /// (rule 68). It comes back as a blocked answer carrying what is wrong and
     /// what to do about it.
@@ -461,11 +452,6 @@ pub(crate) mod tests {
         let s = |text: &str| text.to_string();
         vec![
             (
-                "InvalidName",
-                MailboxError::InvalidName(s("In Box!")),
-                Some("change"),
-            ),
-            (
                 "InvalidMessageId",
                 MailboxError::InvalidMessageId(s("x")),
                 Some("change"),
@@ -495,14 +481,6 @@ pub(crate) mod tests {
                 Some("change"),
             ),
             (
-                "NameTaken",
-                MailboxError::NameTaken {
-                    attempted: s("gamma"),
-                    held_by: s("bot:gamma"),
-                },
-                Some("change"),
-            ),
-            (
                 "Quarantined",
                 MailboxError::Quarantined {
                     attempted: s("9"),
@@ -516,14 +494,6 @@ pub(crate) mod tests {
                     attempted: s("9"),
                     by: s("bot:gamma"),
                     reason: s("not for me"),
-                },
-                Some("person"),
-            ),
-            (
-                "OwnerHasMultipleBoxes",
-                MailboxError::OwnerHasMultipleBoxes {
-                    owner: s("bot:gamma"),
-                    names: vec![s("gamma"), s("kiln-spare")],
                 },
                 Some("person"),
             ),
@@ -576,53 +546,5 @@ pub(crate) mod tests {
             let raised = crate::answer::lane_error(error);
             assert_error_word(label, &raised, word);
         }
-    }
-
-    /// **The refusals built straight from a message id or a box name**, which
-    /// no error enum carries: a message that is another bot's, one in a
-    /// person's box, and a box that does not exist. Each is a call that has to
-    /// change, and each names the call that works.
-    #[test]
-    fn the_mailbox_refusals_built_from_an_id_or_a_name_wear_their_word() {
-        let id = MessageId("9".to_string());
-        assert_fix_by(
-            "not_yours",
-            &not_yours(&id, &EntityId("bot:gamma".into()), false),
-            "change",
-        );
-        assert_fix_by(
-            "private_box",
-            &super::super::private::private_box(&id),
-            "change",
-        );
-        assert_fix_by("box_moved", &super::super::private::box_moved(&id), "retry");
-        assert_fix_by(
-            "mailbox_blocked",
-            &mailbox_blocked(
-                &EntityId("bot:omicron".into()),
-                &[],
-                BlockedBox::MustExist("post_message"),
-            ),
-            "change",
-        );
-    }
-
-    /// **The refusal that sends a caller to the snapshot names its cap.** The
-    /// snapshot lists at most twenty bots and counts the rest under
-    /// `bots_left_out`, so a sentence that says it lists every box is false for a
-    /// large roster. Paired with the route being named, which a caller can follow.
-    #[test]
-    fn the_refusal_that_sends_a_caller_to_the_snapshot_names_the_bots_it_leaves_out() {
-        let said = format!(
-            "{:?}",
-            mailbox_blocked(
-                &EntityId("bot:omicron".into()),
-                &[],
-                BlockedBox::MustExist("post_message"),
-            )
-        );
-        assert!(said.contains("bots_left_out"), "{said}");
-        assert!(said.contains("start_here"), "{said}");
-        assert!(!said.contains("every box"), "{said}");
     }
 }

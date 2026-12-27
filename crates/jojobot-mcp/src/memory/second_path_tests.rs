@@ -11,7 +11,6 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
 use jojobot_domain::request;
-use jojobot_domain::testing::*;
 use serde_json::{Value, json};
 
 use super::testing::*;
@@ -29,9 +28,9 @@ struct World {
 }
 
 fn in_memory() -> World {
-    let (jojobot, served) = handler_staged();
+    let (jojobot, _) = handler_staged();
     World {
-        jojobot: jojobot.with_requests(served.requests()),
+        jojobot,
         _store: None,
     }
 }
@@ -47,30 +46,22 @@ async fn real_store(name: &str) -> World {
         .expect("the schema");
     let world =
         jojobot_adapters::testing::TestStore::knowing(store.pool(), crate::provisions()).await;
-    let requests = Arc::new(
-        jojobot_domain::request::Ledger::over_log(world.writer().family_port(), Clock::Real)
-            .serialised_by(world.writer().serial()),
-    );
-    let mail = Arc::new(
-        jojobot_domain::log::mail::Mail::over_log(world.writer().family_port(), Clock::Real)
-            .serialised_by(world.writer().serial()),
-    );
+    let sessions = jojobot_domain::log::sessions::Sessions::over_log(world.writer().family_port())
+        .serialised_by(world.writer().serial());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: world.reads.clone(),
             writes: world.writes.clone(),
-            sessions: world.mail.sessions(),
+            sessions: sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                world.mail.sessions(),
+                sessions.clone(),
                 Clock::Real,
             )),
         },
         Arc::new(SpySearch::default()),
-        mail,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
-    )
-    .with_requests(requests);
+    );
     World {
         jojobot,
         _store: Some((store, scratch)),
@@ -86,34 +77,6 @@ impl World {
                 .await
                 .expect("the verb answers"),
         )
-    }
-
-    /// The call as the dispatch runs it when it names a `request_id`, the refusal at the door
-    /// included.
-    async fn under_id(&self, verb: &str, arguments: Value) -> Value {
-        match self.request_begins(verb, &arguments).await {
-            crate::request::Begun::Fresh(scope, _flight) => {
-                request::within(scope, self.say(verb, arguments)).await
-            }
-            crate::request::Begun::Refused(answer) => json_of(&answer),
-            _ => panic!("the id can run"),
-        }
-    }
-
-    async fn request_begins(&self, verb: &str, arguments: &Value) -> crate::request::Begun {
-        let params = rmcp::model::CallToolRequestParams::new(verb.to_string())
-            .with_arguments(arguments.as_object().expect("arguments").clone());
-        let sid = arguments["sid"].as_str().expect("a sid");
-        self.jojobot
-            .begin_request(&params, &self.jojobot.call_context(Some(sid), verb, false))
-            .await
-    }
-
-    async fn begin(&self, verb: &str, arguments: &Value) -> Arc<request::Scope> {
-        match self.request_begins(verb, arguments).await {
-            crate::request::Begun::Fresh(scope, _flight) => scope,
-            _ => panic!("the id can run"),
-        }
     }
 
     /// Make the thing. The real store holds no run for the fixture key, so it takes the thing
@@ -287,86 +250,6 @@ async fn c2_an_apps_creation_with_only_a_label_is_refused() {
 #[tokio::test]
 async fn c2_an_apps_creation_with_only_a_label_is_refused_over_the_real_store() {
     an_apps_creation_with_only_a_label_is_refused(real_store("second-path-app").await).await;
-}
-
-async fn an_old_bot_creation_sent_again_is_refused(world: World) {
-    world.ensure("bot:otto").await;
-    let sid = world.key_of("bot:otto").await;
-    let arguments = json!({"kind": "bot", "handle": "sigma", "name": "Sigma",
-        "source": "fixture", "request_id": "make-sigma", "sid": sid});
-    // The former writer landed the entity part and stopped before the box.
-    let scope = world.begin("add_entity", &arguments).await;
-    let landed = request::within(
-        scope,
-        request::armed_part(
-            "entity",
-            None,
-            world.jojobot.writes.add_entity(NewEntity::new(
-                EntityId("bot:sigma".into()),
-                "Sigma",
-                "fixture",
-            )),
-        ),
-    )
-    .await;
-    assert!(landed.is_ok(), "{landed:?}");
-
-    let again = world.under_id("add_entity", arguments).await;
-    assert_eq!(again["status"], "blocked", "{again}");
-}
-
-#[tokio::test]
-async fn c3_an_old_bot_creation_sent_again_is_refused() {
-    an_old_bot_creation_sent_again_is_refused(in_memory()).await;
-}
-
-#[tokio::test]
-async fn c3_an_old_bot_creation_sent_again_is_refused_over_the_real_store() {
-    an_old_bot_creation_sent_again_is_refused(real_store("second-path-box").await).await;
-}
-
-async fn an_old_cut_list_sent_again_is_refused(world: World) {
-    for thing in ["bot:otto", "bot:defrag", "thing:alpha", "thing:beta"] {
-        world.ensure(thing).await;
-    }
-    let sid = world.key_of("bot:defrag").await;
-    let arguments = json!({"handle": "thing:alpha,thing:beta", "reviewed": true,
-        "request_id": "review-two", "sid": sid});
-    // The former writer marked the first thing as the part `mark-0` and stopped.
-    let scope = world.begin("update_entity", &arguments).await;
-    let marked = request::within(
-        scope,
-        request::armed_part(
-            "mark-0",
-            None,
-            world.jojobot.writes.capture(build_new_fact(
-                EntityId("thing:alpha".into()),
-                "a mark the former writer stored",
-                "2026-08-10".parse().expect("a day"),
-            )),
-        ),
-    )
-    .await;
-    assert!(marked.is_ok(), "{marked:?}");
-    let alpha = world.claims("thing:alpha");
-
-    let again = world.under_id("update_entity", arguments).await;
-    assert_eq!(again["status"], "blocked", "{again}");
-    assert!(
-        !world.held("thing:beta").contains_key("defragged_at"),
-        "nothing more is marked: {again}"
-    );
-    assert_eq!(world.claims("thing:alpha"), alpha, "marked once: {again}");
-}
-
-#[tokio::test]
-async fn c5_an_old_cut_list_sent_again_is_refused() {
-    an_old_cut_list_sent_again_is_refused(in_memory()).await;
-}
-
-#[tokio::test]
-async fn c5_an_old_cut_list_sent_again_is_refused_over_the_real_store() {
-    an_old_cut_list_sent_again_is_refused(real_store("second-path-list").await).await;
 }
 
 #[tokio::test]

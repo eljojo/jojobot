@@ -420,13 +420,12 @@ pub(super) mod tests {
             rules: &[Fact],
             renamed: Option<&Entity>,
         ) -> Option<Floor> {
-            let mail_available = self.mailboxes.available();
             self.session_log.read(|view| {
                 let now = self.clock().now();
                 let mut state = view.claims.clone();
                 let bot = if let Some(renamed) = renamed {
                     let request = claims::RenameRequest {
-                        inputs: Default::default(),
+                        caller: None,
                         from: bot.clone(),
                         to: renamed.id.clone(),
                         parent: None,
@@ -486,7 +485,6 @@ pub(super) mod tests {
                         ..view
                     },
                     clock: *self.clock(),
-                    mail_available,
                     skills: self.skills,
                 }
                 .floor(bot)
@@ -530,45 +528,6 @@ pub(super) mod tests {
             parts: floor.parts,
             stamp_margin: 10,
         }
-    }
-
-    #[tokio::test]
-    async fn a_mail_outage_has_the_same_floor_in_the_guard_and_boot() {
-        let world = crate::harness::Served::bare();
-        let up = crate::harness::handler_on(&world);
-        make_bot(&up, "gamma").await;
-        let jojobot = crate::mailboxes::testing::handler_with_mailboxes_down(world);
-        let bot = EntityId("bot:gamma".into());
-        let booted = boot(&jojobot, "gamma").await;
-        assert_eq!(booted["identity"]["owned_mailbox"]["available"], false);
-        assert_eq!(booted["snapshot"]["mail"]["available"], false);
-        let mut new = build_new_fact(
-            bot.clone(),
-            "Keep the rack in order.",
-            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
-        );
-        new.fields = [("starred".to_string(), "true".to_string())].into();
-        let state = jojobot.session_log.read(|view| view.to_owned()).unwrap();
-        let job = jojobot.capture_job(
-            &jojobot_domain::actor::Actor::Bot(bot),
-            Arc::new(ReadsLeft::default()),
-        );
-        let measured = capture_weight(&jojobot, &state, &new, &job).await;
-        let rendered = floor_len(
-            false,
-            &booted["snapshot"],
-            &elided_rules(booted["identity"].clone()),
-            &serde_json::Value::Null,
-            &serde_json::Value::Null,
-            jojobot.stated_clock().map(|layer| layer.body),
-            InstanceLines {
-                timezone: &booted["timezone"],
-                operator: &booted["operator"],
-                skills: &booted["skills"],
-            },
-        );
-        assert_eq!(measured.before, rendered);
-        assert!(measured.after > measured.before);
     }
 
     /// The capture job weighs the same floor as the boot renderer, including

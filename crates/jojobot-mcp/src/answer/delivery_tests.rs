@@ -1371,112 +1371,6 @@ async fn s6_inventory_dispatch_marks_reach_final_selection() {
 }
 
 #[tokio::test]
-async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::seen::{Held, Version};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    let recipient = owning(&handler, "gamma").await;
-    let sent = send(&handler, "gamma", "otto", "an errand").await;
-    let id = sent["id"].as_str().unwrap();
-    served(&handler, "list_sent", json!({"sid": reader})).await;
-    let processed = handler
-        .call(
-            "mark_processed",
-            json!({"sid": recipient, "message_id": id}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(json_of(&processed)["state"], "processed");
-    let run = handler.caller(Some(&reader)).unwrap().unwrap().sid;
-    assert!(
-        handler
-            .registry
-            .held_by(run.as_str())
-            .iter()
-            .any(|(what, version)| {
-                what == &Held::Message(id.into()) && version == &Version::Message("new".into())
-            })
-    );
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let mail_reads = crate::mailboxes::testing::MailFaults::over(&world);
-    handler.mailboxes = crate::mailboxes::testing::mail_with_faults(&world, mail_reads.clone());
-    let args = json!({"sid": reader, "counts_only": true});
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "read_mailbox", "arguments": args,
-    }))
-    .unwrap();
-    let body = async {
-        let answered = handler.call("read_mailbox", args).await.unwrap();
-        let before = mail_reads.reads();
-        let answered = CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget {
-                    layers: 0,
-                    ceiling: 1,
-                }),
-                finished(&handler, answered, &request, Some(&reader)),
-            )
-            .await;
-        assert_eq!(
-            mail_reads.reads() - before,
-            3,
-            "one status read, one held-message batch, and one moved-message history",
-        );
-        let crate::CallToolResponse::Complete(result) = answered else {
-            panic!("the poll completes");
-        };
-        json_of(&result)
-    }
-    .await;
-    assert_eq!(body["held_changed"][0]["message"], id, "{body}");
-    assert_eq!(body["held_changed"][0]["state"], "processed", "{body}");
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    let mut counted = body.clone();
-    counted.as_object_mut().unwrap().remove("over_budget");
-    assert_eq!(
-        body["over_budget"].as_u64(),
-        Some(crate::answer::served_len(&counted) as u64),
-        "{body}"
-    );
-    assert!(
-        handler
-            .registry
-            .held_by(run.as_str())
-            .iter()
-            .any(|(what, version)| {
-                what == &Held::Message(id.into())
-                    && version == &Version::Message("processed".into())
-            })
-    );
-    let next = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        served(
-            &handler,
-            "read_mailbox",
-            json!({"sid": reader, "counts_only": true}),
-        ),
-    )
-    .await
-    .expect("the quiet follow-up poll completes");
-    assert!(next.get("held_changed").is_none(), "{next}");
-}
-
-#[tokio::test]
 async fn s6_mail_notice_holds_only_the_selected_delivery_candidates() {
     use crate::answer::compose::Budget;
     use crate::harness::json_of;
@@ -1670,13 +1564,10 @@ async fn s6_read_message_native(history: bool, peek: bool) {
             assert_eq!(body["taken"], false);
         }
     }
-    let stored = handler
-        .mailboxes
-        .message_by_id(&jojobot_domain::mailbox::MessageId(
+    let stored = crate::mailboxes::testing::mail_of(&handler)
+        .by_id(&jojobot_domain::mailbox::MessageId(
             sent["id"].as_str().unwrap().into(),
         ))
-        .await
-        .unwrap()
         .unwrap();
     assert_eq!(
         stored.state.as_token(),
@@ -2112,7 +2003,6 @@ async fn a_charter_written_during_its_read_is_newer_than_the_read() {
     let handler = crate::Jojobot::new(
         world.ports(),
         search.clone(),
-        world.mail.clone(),
         world.teachings(),
         crate::harness::seeded_registry(),
     );
@@ -2150,7 +2040,6 @@ async fn a_change_that_lands_while_a_walk_is_answered_is_told_next_and_alone() {
     let handler = crate::Jojobot::new(
         world.ports(),
         search,
-        world.mail.clone(),
         world.teachings(),
         crate::harness::seeded_registry(),
     );

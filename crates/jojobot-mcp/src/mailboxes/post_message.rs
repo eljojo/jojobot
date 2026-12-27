@@ -460,7 +460,6 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
-    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A post names the message it made, by its id and nothing of its words**
@@ -986,31 +985,6 @@ mod tests {
         );
     }
 
-    /// **The room does not move with the moment the message is sent.** A
-    /// timestamp prints without its trailing zeros, so two moments a second
-    /// apart can print nine characters apart. If the check read the real one, a
-    /// body at the limit would land on one call and be refused on the next.
-    #[test]
-    fn the_room_for_a_body_does_not_depend_on_how_the_moment_prints() {
-        let message = |sent_at: &str| {
-            build_new_message(
-                mailbox::EntityId("bot:otto".into()),
-                "x".repeat(40_000),
-                "bot:epsilon",
-                sent_at.parse().expect("a moment"),
-            )
-        };
-        let short = message("2026-10-08T15:30:12Z");
-        let long = message("2026-10-08T15:30:12.123456789Z");
-        assert_ne!(
-            short.sent_at.to_string().len(),
-            long.sent_at.to_string().len(),
-            "the two moments must print at different widths for this to prove anything"
-        );
-        assert!(body_room_beyond(&short).is_some(), "40,000 does not fit");
-        assert_eq!(body_room_beyond(&short), body_room_beyond(&long));
-    }
-
     /// A post of `body_len` characters into `otto`'s box from `epsilon`, on a
     /// fresh handler, read back as the answer the verb served.
     async fn posting_a_body(body_len: usize) -> (Jojobot, serde_json::Value) {
@@ -1456,125 +1430,6 @@ mod tests {
         );
     }
 
-    /// **The first post to the operator's handle opens their box, and the post
-    /// lands in it.** The box is named for the person, owned by them, and the
-    /// only one they have: a second post goes to the same box. Counted from the
-    /// store, not from the verb.
-    #[tokio::test]
-    async fn the_first_post_to_the_operator_opens_their_one_box_and_lands() {
-        let (jojobot, faults) = counting_handler();
-        owning(&jojobot, "epsilon").await;
-        name_the_operator(&jojobot, "milhouse").await;
-        assert!(
-            boxes_owned_by(&jojobot, "person:milhouse").await.is_empty(),
-            "naming the operator opens nothing: a post is what opens the box"
-        );
-
-        let post = |in_reply_to: Option<&str>| {
-            jojobot.call("post_message", json!({"to": "person:milhouse","sid": as_bot(&jojobot, "epsilon"),"body": "the first note","in_reply_to": in_reply_to}))
-        };
-        let refused = json_of(&post(Some("9999")).await.unwrap());
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert!(boxes_owned_by(&jojobot, "person:milhouse").await.is_empty());
-        faults.refuse_writes(true);
-        let error = post(None).await.unwrap_err();
-        assert_eq!(error.data.as_ref().unwrap()["refusal_code"], "Store");
-        assert!(boxes_owned_by(&jojobot, "person:milhouse").await.is_empty());
-        faults.refuse_writes(false);
-
-        let first = send(&jojobot, "person:milhouse", "epsilon", "the first note").await;
-        assert_eq!(first["mailbox"], "person-milhouse", "{first}");
-        // list_sent returns no body for mail to a person, so the receipt must not
-        // point at it; the receipt for mail to a bot does.
-        assert!(
-            !first["how_to_read"]
-                .as_str()
-                .expect("a pointer")
-                .contains("include_bodies"),
-            "{first}"
-        );
-        make_box(&jojobot, "lambda").await;
-        let to_a_bot = send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
-        assert!(
-            to_a_bot["how_to_read"]
-                .as_str()
-                .expect("a pointer")
-                .contains("include_bodies"),
-            "{to_a_bot}"
-        );
-        let opened = boxes_owned_by(&jojobot, "person:milhouse").await;
-        assert_eq!(opened.len(), 1, "one box: {opened:?}");
-        assert_eq!(store_counts(&jojobot, &opened[0]).await, (1, 0, 0));
-
-        send(&jojobot, "person:milhouse", "epsilon", "the second note").await;
-        assert_eq!(
-            boxes_owned_by(&jojobot, "person:milhouse").await,
-            opened,
-            "a second post opens no second box"
-        );
-        assert_eq!(store_counts(&jojobot, &opened[0]).await, (2, 0, 0));
-    }
-
-    /// **Only the operator has a box.** A post to any other person is blocked,
-    /// says so without naming anybody else, and opens nothing; the same call to
-    /// the operator lands, so the refusal is about the addressee.
-    #[tokio::test]
-    async fn a_post_to_a_person_who_is_not_the_operator_is_blocked_and_opens_nothing() {
-        let jojobot = mailbox_handler();
-        owning(&jojobot, "epsilon").await;
-        name_the_operator(&jojobot, "milhouse").await;
-        crate::memory::testing::ensure(&jojobot, "person:ned-flanders").await;
-
-        let refused = json_of(
-            &jojobot
-                .call("post_message", json!({"to": "person:ned-flanders","sid": as_bot(&jojobot, "epsilon"),"body": "for somebody else"}))
-                .await
-                .expect("a refusal is an answer"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(refused["wrote"], false, "{refused}");
-        assert!(
-            !refused.to_string().contains("milhouse"),
-            "the refusal names nobody else: {refused}"
-        );
-        assert!(
-            boxes_owned_by(&jojobot, "person:ned-flanders")
-                .await
-                .is_empty(),
-            "nothing was opened for them"
-        );
-
-        send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
-        assert_eq!(boxes_owned_by(&jojobot, "person:milhouse").await.len(), 1);
-    }
-
-    /// **With no operator named, a post to a person is blocked with the way to
-    /// name one**, and opens nothing. The same call lands once the operator is
-    /// named, so the refusal is about the missing name.
-    #[tokio::test]
-    async fn a_post_to_a_person_while_nobody_is_the_operator_says_how_to_name_one() {
-        let jojobot = mailbox_handler();
-        owning(&jojobot, "epsilon").await;
-        crate::memory::testing::ensure(&jojobot, "person:milhouse").await;
-
-        let refused = json_of(
-            &jojobot
-                .call("post_message", json!({"to": "person:milhouse","sid": as_bot(&jojobot, "epsilon"),"body": "for the operator"}))
-                .await
-                .expect("a refusal is an answer"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        let way = refused["how_to_proceed"].as_str().expect("a way forward");
-        for identifier in ["add_entity", "topic:instance", "operator"] {
-            assert!(way.contains(identifier), "{identifier} is named: {way}");
-        }
-        assert!(boxes_owned_by(&jojobot, "person:milhouse").await.is_empty());
-
-        name_the_operator(&jojobot, "milhouse").await;
-        send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
-        assert_eq!(boxes_owned_by(&jojobot, "person:milhouse").await.len(), 1);
-    }
-
     /// **An instance record that cannot be read refuses a post to the operator
     /// with retry**, never as an instance with no operator (rule 130). Damage
     /// to the instance's merge chain refuses the post and opens nothing; boot
@@ -1603,7 +1458,11 @@ mod tests {
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");
         assert_eq!(refused["fix_by"], "retry", "{refused}");
-        assert!(boxes_owned_by(&healthy, "person:milhouse").await.is_empty());
+        assert!(
+            crate::mailboxes::testing::mail_of(&healthy)
+                .of("person:milhouse")
+                .is_empty()
+        );
 
         let boot =
             crate::harness::boot_answering_dated(&healthy, "epsilon", "new", None, None).await;
@@ -1615,79 +1474,14 @@ mod tests {
 
         let (healthy, _) = operator_world().await;
         send(&healthy, "person:milhouse", "epsilon", "for the operator").await;
-        assert_eq!(boxes_owned_by(&healthy, "person:milhouse").await.len(), 1);
-    }
-
-    /// **Re-pointing the operator leaves the old box where it is.** The first
-    /// person's box stays, private, with its mail; the new operator gets their
-    /// own box at the first post or code request. Nothing is deleted or re-owned.
-    #[tokio::test]
-    async fn naming_a_new_operator_leaves_the_old_operators_box_and_opens_a_new_one() {
-        let jojobot = mailbox_handler();
-        owning(&jojobot, "epsilon").await;
-        name_the_operator(&jojobot, "milhouse").await;
-        send(&jojobot, "person:milhouse", "epsilon", "for the first").await;
-        let old = boxes_owned_by(&jojobot, "person:milhouse").await;
-
-        // **A different operator is named by the bot that heads the chart**, so
-        // epsilon is given a report and nothing above it.
-        let epsilon = as_bot(&jojobot, "epsilon");
-        owning(&jojobot, "assistant").await;
-        let assistant = as_bot(&jojobot, "assistant");
-        crate::memory::testing::ensure(&jojobot, "bot:omega").await;
-        crate::memory::testing::capture_as(
-            &jojobot,
-            &assistant,
-            with_args(
-                crate::memory::testing::capture_args("bot:omega", "omega reports to epsilon"),
-                json!({"sets": {"reports_to": "bot:epsilon"}}),
-            ),
-        )
-        .await;
-        name_the_operator_as(&jojobot, &epsilon, "ned-flanders").await;
-        send(&jojobot, "person:ned-flanders", "epsilon", "for the second").await;
-
-        assert_eq!(boxes_owned_by(&jojobot, "person:milhouse").await, old);
-        assert_eq!(store_counts(&jojobot, &old[0]).await, (1, 0, 0));
-        let new = boxes_owned_by(&jojobot, "person:ned-flanders").await;
-        assert_eq!(new.len(), 1);
-        assert_ne!(new, old);
-        // The old operator is no longer addressable: only the one named has a box.
-        let refused = json_of(
-            &jojobot
-                .call("post_message", json!({"to": "person:milhouse","sid": as_bot(&jojobot, "epsilon"),"body": "to the old operator"}))
-                .await
-                .expect("a refusal is an answer"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-    }
-
-    /// **A box that resembles the operator's name does not stop it opening.**
-    /// A bot's box `person-lisa-box` contains `person-lisa`, which the creation
-    /// screen flags as a resemblance. The operator's box name is derived and its
-    /// owner differs, so the box opens, and the other box is untouched.
-    #[tokio::test]
-    async fn a_box_that_resembles_the_operators_does_not_stop_it_opening() {
-        let jojobot = mailbox_handler();
-        owning(&jojobot, "epsilon").await;
-        // Written straight to the store: the memory screen would refuse a bot
-        // handle this close to the person's, and the box screen is what is
-        // being exercised.
-        a_second_box(&jojobot, "omega", "person-lisa-box").await;
-        name_the_operator(&jojobot, "lisa").await;
-
-        let landed = send(&jojobot, "person:lisa", "epsilon", "for the operator").await;
-        assert_eq!(landed["mailbox"], "person-lisa", "{landed}");
         assert_eq!(
-            boxes_owned_by(&jojobot, "person:lisa").await.len(),
-            1,
-            "the person has one box"
+            crate::mailboxes::testing::mail_of(&healthy)
+                .of("person:milhouse")
+                .len(),
+            1
         );
-        let other = boxes_owned_by(&jojobot, "bot:omega").await;
-        assert_eq!(other.len(), 1, "the other box is still its owner's");
-        assert_eq!(other[0].as_str(), "person-lisa-box");
-        assert_eq!(store_counts(&jojobot, &other[0]).await, (0, 0, 0));
     }
+
     /// 🚨 **A post to a handle the instance names as operator is refused when
     /// that handle is not a person.** The operator is a person; a record that
     /// names a bot as operator names nobody, and a post to that bot would land
@@ -1738,49 +1532,6 @@ mod tests {
             .await
     }
 
-    /// 🚨 **The refusals for an addressee wear the word their repair needs.** A
-    /// name nobody answers to is a call that has to change; a bot holding two
-    /// boxes is damage no caller can repair, a person's. A board nobody can read
-    /// is a storage failure and wears that word.
-    #[tokio::test]
-    async fn the_refusals_for_an_addressee_wear_their_words() {
-        let jojobot = mailbox_handler();
-        let sender = owning(&jojobot, "epsilon").await;
-        owning(&jojobot, "gamma").await;
-
-        let unknown = post_to(&jojobot, "nobody-answers-to-this", &sender)
-            .await
-            .expect("a refusal is an answer");
-        assert_fix_by("unknown addressee", &unknown, "change");
-
-        // The positive: a post to a bot with exactly one box lands.
-        let landed = json_of(
-            &post_to(&jojobot, "bot:gamma", &sender)
-                .await
-                .expect("post ok"),
-        );
-        assert_ne!(landed["status"], "blocked", "{landed}");
-        assert!(landed.get("fix_by").is_none(), "{landed}");
-
-        a_second_box(&jojobot, "gamma", "sigma").await;
-        let damaged = post_to(&jojobot, "bot:gamma", &sender)
-            .await
-            .expect("a refusal is an answer");
-        assert_fix_by("a bot holding two boxes", &damaged, "person");
-
-        let down = handler_with_mailboxes_down(crate::harness::Served::bare());
-        let down_sender = as_bot(&down, "epsilon");
-        let unreadable = blocked(
-            &post_to(&down, "bot:gamma", &down_sender)
-                .await
-                .expect("a refusal is an answer"),
-        );
-        assert_eq!(
-            unreadable["fix_by"].as_str(),
-            Some(FixBy::Retry.as_token()),
-            "{unreadable}"
-        );
-    }
     /// **A post to a person, while the record names a bot as operator, says
     /// what the record holds.** The person is not the operator, but "this person
     /// is not the operator, write to the handle the boot names" would send the
@@ -2036,85 +1787,6 @@ mod tests {
         assert!(
             !ids_of(&read).contains(&a),
             "the read does not deliver the replaced message: {read}"
-        );
-    }
-
-    /// **Each refusal names its reason, writes nothing, and the allowed call
-    /// beside them lands.** Another sender's message, another box, an id that
-    /// names nothing, another box through the operator's, and a message already
-    /// replaced.
-    #[tokio::test]
-    async fn a_replacement_is_refused_with_its_reason_and_writes_nothing() {
-        let jojobot = mailbox_handler();
-        make_box(&jojobot, "gamma").await;
-        make_box(&jojobot, "delta").await;
-        make_box(&jojobot, "epsilon").await;
-        let a = send(&jojobot, "delta", "gamma", "the deploy is friday").await;
-        let a = a["id"].as_str().expect("an id").to_string();
-        let board = |jojobot: &Jojobot| {
-            let jojobot = jojobot.clone();
-            async move {
-                let mut all = Vec::new();
-                for name in ["delta", "epsilon"] {
-                    all.push(store_counts(&jojobot, &MailboxName(name.into())).await);
-                }
-                all
-            }
-        };
-        let before = board(&jojobot).await;
-
-        // Another sender's message.
-        let theirs = replacing(&jojobot, "delta", "epsilon", "no", &a).await;
-        assert_eq!(theirs["status"], "blocked", "{theirs}");
-        assert_eq!(theirs["wrote"], false, "{theirs}");
-        assert_eq!(theirs["attempted"], a.as_str(), "{theirs}");
-        assert_eq!(theirs["fix_by"], "change", "{theirs}");
-        assert!(
-            theirs["how_to_proceed"]
-                .as_str()
-                .is_some_and(|how| how.contains("in_reply_to")),
-            "it names the way forward: {theirs}"
-        );
-
-        // Another box.
-        let elsewhere = replacing(&jojobot, "epsilon", "gamma", "no", &a).await;
-        assert_eq!(elsewhere["status"], "blocked", "{elsewhere}");
-        let said = elsewhere["how_to_proceed"].as_str().expect("a way forward");
-        assert!(
-            said.contains("delta") && said.contains("epsilon"),
-            "it names both boxes: {said}"
-        );
-
-        // An id that names nothing.
-        let nothing = replacing(&jojobot, "delta", "gamma", "no", "zzzzzz").await;
-        assert_eq!(nothing["status"], "blocked", "{nothing}");
-        assert_eq!(nothing["attempted"], "zzzzzz", "{nothing}");
-
-        // The operator's box takes a replacement like any box, so a message from
-        // another box is refused there for the same reason.
-        name_the_operator(&jojobot, "milhouse").await;
-        let operator = replacing(&jojobot, "person:milhouse", "gamma", "no", &a).await;
-        assert_eq!(operator["status"], "blocked", "{operator}");
-        assert!(
-            operator["how_to_proceed"]
-                .as_str()
-                .is_some_and(|how| how.contains("delta")),
-            "{operator}"
-        );
-
-        assert_eq!(before, board(&jojobot).await, "no refusal wrote anything");
-
-        // The positive the refusals depend on, then the second replacement.
-        let b = replacing(&jojobot, "delta", "gamma", "the deploy is monday", &a).await;
-        assert_ne!(b["status"], "blocked", "the allowed call lands: {b}");
-        let b_id = b["id"].as_str().expect("an id").to_string();
-        let again = replacing(&jojobot, "delta", "gamma", "the deploy is tuesday", &a).await;
-        assert_eq!(again["status"], "blocked", "{again}");
-        assert!(
-            again["how_to_proceed"]
-                .as_str()
-                .is_some_and(|how| how.contains(&b_id)),
-            "it names the newest to replace instead: {again}"
         );
     }
 

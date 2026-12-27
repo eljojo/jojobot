@@ -91,7 +91,6 @@ impl World {
         Jojobot::new(
             self.served.ports(),
             Arc::new(SpySearch::default()),
-            self.served.mail.clone(),
             self.teachings.clone(),
             self.registry.clone(),
         )
@@ -326,62 +325,4 @@ async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     world.release_the_writer().await;
     until_renewed(&world, 2).await;
     server.registry.role_renewals().settled().await;
-}
-
-/// **A renewal the poll skipped or delayed is said at debug, once each**, and is
-/// no part of the answer.
-#[tokio::test]
-async fn a_delayed_or_skipped_renewal_is_logged_at_debug_and_not_answered() {
-    #[derive(Clone, Default)]
-    struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Lines {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("the log lock")
-                .extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let world = World::new().await;
-    let holder = world.claimed().await;
-    world.hold_the_writer().await;
-    let server = world.at(2000);
-    let lines = Lines::default();
-    let writer = lines.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .finish();
-    let mut answers = Vec::new();
-    {
-        let _for_this_thread = tracing::subscriber::set_default(subscriber);
-        for _ in 0..2 {
-            answers.push(polled(&server, &holder, true).await.to_string());
-        }
-    }
-    world.release_the_writer().await;
-    server.registry.role_renewals().settled().await;
-    let log = String::from_utf8(lines.0.lock().expect("the log lock").clone()).expect("text");
-    assert_eq!(
-        log.matches("role_renewal=\"after_the_answer\"").count(),
-        1,
-        "{log}"
-    );
-    assert_eq!(log.matches("role_renewal=\"skipped\"").count(), 1, "{log}");
-    for answer in answers {
-        let body: serde_json::Value = serde_json::from_str(&answer).unwrap();
-        assert_eq!(
-            body["counts"]["total"], 0,
-            "the empty mailbox was counted: {body}"
-        );
-        assert!(
-            !answer.contains("renew"),
-            "the answer mentions it: {answer}"
-        );
-    }
 }

@@ -218,25 +218,6 @@ pub(crate) struct Served {
 }
 
 impl Served {
-    pub(crate) async fn unreadable_mail(
-        &self,
-        name: &jojobot_domain::mailbox::MailboxName,
-        id: &jojobot_domain::mailbox::MessageId,
-        why: &str,
-    ) {
-        self.harness.unreadable_mail(name, id, why).await;
-    }
-
-    /// **Append mail events past the verbs**: how a case seeds imported mail.
-    pub(crate) async fn submit_mail(&self, events: Vec<jojobot_domain::log::mail::MailEvent>) {
-        self.harness.submit_mail(events).await;
-    }
-
-    /// The log this world writes to, so a case can read it or boot a second world over it.
-    pub(crate) fn log(&self) -> &jojobot_domain::log::testing::InMemoryLog {
-        self.harness.log()
-    }
-
     /// The writer this world's verbs commit through.
     /// The log and the homes under this world, for what no verb can write.
     pub(crate) fn beneath(&self) -> &jojobot_adapters::testing::log_harness::LogHarness {
@@ -861,11 +842,6 @@ impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
     ) -> Result<(), jojobot_domain::log::LogError> {
         let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if nth >= self.fails_from {
-            // A port that fails a commit tells the reservation, as the seam's port does: the
-            // id stays unspent and a resend finds the part open.
-            if let Some((reservation, _)) = receipt {
-                reservation.failed();
-            }
             return Err(match self.cause {
                 crate::memory::testing::Cause::Outage => {
                     jojobot_domain::log::LogError::Store("the store stopped taking writes".into())
@@ -934,9 +910,6 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
         if members.iter().any(releases_a_role) {
-            if let Some((reservation, _)) = receipt {
-                reservation.failed();
-            }
             return Err(jojobot_domain::log::LogError::Store(
                 "a role cannot be released".into(),
             ));
@@ -966,13 +939,7 @@ fn handler_over(
     search: Arc<dyn jojobot_domain::memory::search::Search>,
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
-    Jojobot::new(
-        served.ports(),
-        search,
-        served.mail.clone(),
-        served.teachings(),
-        registry,
-    )
+    Jojobot::new(served.ports(), search, served.teachings(), registry)
 }
 
 /// [`handler_on`] with the search port a case gives it, so a type-only question is answered
@@ -1115,28 +1082,6 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
     )
 }
 
-/// **A stack booted on the log the way the binary boots one**: the shipped kinds and
-/// declarations, the records the build supplies, and then the startup seeding passes
-/// (the shipped identities with their boxes, the instance record, the shipped types),
-/// so a case that expects `bot:assistant` or `topic:instance` finds them. The
-/// mailboxes are the ones the identities' boxes open in.
-pub(crate) async fn log_booted(
-    clock: jojobot_domain::clock::Clock,
-) -> jojobot_adapters::testing::log_harness::LogHarness {
-    let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
-        .into_iter()
-        .chain(crate::seed::shipped_types())
-        .collect();
-    let harness = jojobot_adapters::testing::log_harness::LogHarness::boot_at(
-        clock,
-        &crate::provisions(),
-        &shipped,
-    )
-    .await;
-    crate::seed::startup_seeds(&harness.writes, &harness.reads, &harness.mail, &clock).await;
-    harness
-}
-
 /// **[`handler_shipped`] with the real index in front of it**, in the order
 /// `main.rs` wires them: the index over the store that already answers for
 /// what the build supplies.
@@ -1233,7 +1178,6 @@ fn indexed_over_reads(
             counting: served.counting.clone(),
         },
         search,
-        served.mail.clone(),
         served.teachings(),
         seeded_registry(),
         carriers,
@@ -1771,52 +1715,6 @@ pub(crate) async fn booted_in(
 #[cfg(test)]
 mod log_boot_tests {
     use super::*;
-
-    /// **A stack booted on the log holds what the startup passes seed.** The default
-    /// identity, the defrag bot and the instance record are in the State, the shipped
-    /// types are declared, and a second boot over the same seeds adds nothing.
-    #[tokio::test]
-    async fn a_stack_booted_on_the_log_holds_what_the_startup_passes_seed() {
-        let harness = log_booted(jojobot_domain::clock::Clock::Real).await;
-        let mailboxes = harness.mail.clone();
-        let held: Vec<String> = harness
-            .reads
-            .list_entities(None)
-            .expect("the list answers")
-            .into_iter()
-            .map(|entity| entity.id.to_string())
-            .collect();
-        for wanted in ["bot:assistant", "bot:defrag", "topic:instance"] {
-            assert!(
-                held.iter().any(|handle| handle == wanted),
-                "{wanted} is seeded: {held:?}"
-            );
-        }
-        let declared = harness.reads.declared_types();
-        for shipped in crate::seed::shipped_types() {
-            assert!(
-                declared.iter().any(|held| held.name == shipped.name),
-                "{} is declared",
-                shipped.name
-            );
-        }
-
-        let again = crate::seed::startup_seeds(
-            &harness.writes,
-            &harness.reads,
-            &mailboxes,
-            &jojobot_domain::clock::Clock::Real,
-        )
-        .await;
-        assert!(
-            again
-                .identities
-                .iter()
-                .all(|(_, seeded)| *seeded == crate::seed::Seeded::AlreadyThere),
-            "a second pass leaves the identities as they are: {again:?}"
-        );
-        assert_eq!(again.instance, crate::seed::Seeded::AlreadyThere);
-    }
 }
 
 #[cfg(test)]

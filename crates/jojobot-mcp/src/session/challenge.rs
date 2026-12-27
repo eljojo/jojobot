@@ -295,7 +295,6 @@ mod tests {
         let jojobot = Jojobot::new(
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            served.mail.clone(),
             served.teachings(),
             seeded_registry(),
         )
@@ -386,44 +385,6 @@ mod tests {
         );
     }
 
-    /// **A code goes to a person.** The record of the instance names a bot as its operator, as a
-    /// store of an older build can, and a code asked for is refused with no mail sent.
-    #[tokio::test]
-    async fn a_code_is_not_sent_to_an_operator_that_is_a_bot() {
-        let world = Served::bare();
-        let jojobot = instance_over(world.clone()).await;
-        make_bot(&jojobot, "otto").await;
-        let (instance, otto) = (
-            EntityId("topic:instance".into()),
-            EntityId("bot:otto".into()),
-        );
-        world
-            .beneath()
-            .plant_a_claim_past_the_kind(
-                &instance,
-                "who the operator is",
-                "operator",
-                otto.as_str(),
-                Some(&otto),
-            )
-            .await;
-        let answer = jojobot
-            .ask_for_code(&EntityId("bot:gamma".into()), day())
-            .await;
-        let refused = json_of(&answer.expect("an answer"));
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert!(refused.to_string().contains("not a person"), "{refused}");
-        let mail = jojobot
-            .mailboxes
-            .scan_messages()
-            .await
-            .expect("the mail reads");
-        assert!(
-            mail.iter().all(|message| !message.body.contains("Code:")),
-            "{mail:?}"
-        );
-    }
-
     /// Ask for a code for `gamma` as the engine does, and read it out of the
     /// operator's box. Returns the challenge's handle and the code.
     async fn asked(jojobot: &Jojobot) -> (EntityId, String) {
@@ -438,7 +399,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("a challenge was made: {body}"))
                 .to_string(),
         );
-        let mut mail = jojobot.mailboxes.all();
+        let mut mail = crate::mailboxes::testing::mail_of(jojobot).all();
         mail.sort_by_key(|message| message.sent_at);
         let code = mail
             .iter()
@@ -900,7 +861,6 @@ mod tests {
         let jojobot = Jojobot::new(
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            served.mail.clone(),
             served.teachings(),
             seeded_registry(),
         )

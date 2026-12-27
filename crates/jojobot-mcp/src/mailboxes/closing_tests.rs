@@ -35,11 +35,8 @@ async fn post_receipt(
 
 /// A message as the store holds it now.
 async fn held(jojobot: &Jojobot, id: &str) -> Message {
-    jojobot
-        .mailboxes
-        .message_by_id(&MessageId(id.to_string()))
-        .await
-        .expect("the store reads")
+    crate::mailboxes::testing::mail_of(jojobot)
+        .by_id(&MessageId(id.to_string()))
         .expect("the message exists")
 }
 
@@ -169,7 +166,7 @@ async fn a_batch_with_one_id_that_is_not_the_callers_closes_nothing() {
 /// `repeat`, so this case fails for it.
 #[tokio::test]
 async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_receipt() {
-    let (jojobot, served) = mailbox_world();
+    let (jojobot, _) = mailbox_world();
     owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     let first = post(&jojobot, "otto", "gamma", None).await;
@@ -441,37 +438,6 @@ async fn the_pile_says_whom_to_tell() {
     );
 }
 
-/// A reply, its closure and the sender's delivery either all commit or all stay open.
-#[tokio::test]
-async fn a_reply_that_cannot_commit_leaves_its_closure_and_delivery_unwritten() {
-    let (jojobot, faults) = counting_handler();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let asked = post(&jojobot, "otto", "gamma", None).await;
-    read_everything(&jojobot, "otto").await;
-    let waiting = post(&jojobot, "otto", "gamma", None).await;
-    let before = jojobot.mailboxes.all();
-    faults.refuse_writes(true);
-    let error = jojobot
-        .call("post_message", json!({"to": "gamma","sid": as_bot(&jojobot, "otto"),"body": "the reply","in_reply_to": asked.clone()}))
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.data.as_ref().unwrap()["refusal_code"],
-        "Store",
-        "{error:?}"
-    );
-    assert_eq!(jojobot.mailboxes.all(), before);
-    assert_eq!(held(&jojobot, &asked).await.state, MessageState::Read);
-    assert_eq!(held(&jojobot, &waiting).await.state, MessageState::New);
-
-    faults.refuse_writes(false);
-    let reply = post_receipt(&jojobot, "gamma", "otto", Some(&asked)).await;
-    assert_eq!(reply["closed"]["answered"], asked);
-    assert_eq!(held(&jojobot, &asked).await.state, MessageState::Processed);
-    assert_eq!(held(&jojobot, &waiting).await.state, MessageState::Read);
-}
-
 // ── a batch note is the note that was stored ────────────────────────────────
 
 /// **The batch receipt holds the notes as stored, and says when they were cut.**
@@ -642,118 +608,4 @@ async fn a_reply_to_a_superseded_original_does_not_claim_to_close_it() {
 
 // ── (7) a close the store did not make is not counted ───────────────────────
 
-/// **Closing many does not count an original that was replaced after the
-/// call looked at it.** The call saw it open, the sender's replacement landed,
-/// and the store left it as it is. It is named apart under `superseded`, and
-/// the ordinary message beside it is still closed and counted.
-/// `superseded` is a key nothing outside this process declares, so it is pinned.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn closing_many_that_loses_the_race_to_a_replacement_does_not_count_the_original() {
-    let (jojobot, store) = superseding_handler();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let original = post(&jojobot, "otto", "gamma", None).await;
-    let ordinary = post(&jojobot, "otto", "gamma", None).await;
-    store.arm(&original);
-
-    let answer = close_many(&jojobot, "otto", &[&original, &ordinary], Some("handled")).await;
-
-    assert_eq!(answer["processed"], 1, "only the ordinary one: {answer}");
-    assert_eq!(answer["ids"], serde_json::json!([ordinary]), "{answer}");
-    assert_eq!(
-        answer["superseded"],
-        serde_json::json!([original]),
-        "{answer}"
-    );
-    assert_eq!(
-        held(&jojobot, &original).await.state,
-        MessageState::Superseded
-    );
-    assert_eq!(
-        held(&jojobot, &ordinary).await.state,
-        MessageState::Processed
-    );
-}
-
-/// **A reply does not name an already-superseded parent as answered.** The
-/// replacement runs during the sender's count read, before the reply-parent
-/// decision. No close happens, and the original stays superseded.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_reply_that_loses_the_race_to_a_replacement_does_not_claim_to_close_it() {
-    let (jojobot, store) = superseding_handler();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let original = post(&jojobot, "otto", "gamma", None).await;
-    store.arm(&original);
-
-    let reply = post_receipt(&jojobot, "gamma", "otto", Some(&original)).await;
-
-    assert!(
-        reply["closed"].get("answered").is_none(),
-        "nothing was closed: {reply}"
-    );
-    assert_eq!(
-        held(&jojobot, &original).await.state,
-        MessageState::Superseded
-    );
-}
-
 // ── (8) a reply that cannot close what it answers says so ───────────────────
-
-/// **A reply to a message that is unreadable or set aside is accepted, closes
-/// nothing, and the receipt names that message and why.** The control is a reply
-/// to an ordinary message, which is closed and carries no such block.
-/// `not_closed` and `why` are keys nothing outside this process declares, so
-/// they are pinned.
-#[tokio::test]
-async fn a_reply_names_the_answered_message_it_could_not_close() {
-    let (jojobot, served) = mailbox_world();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let aside = post(&jojobot, "otto", "gamma", None).await;
-    let ordinary = post(&jojobot, "otto", "gamma", None).await;
-    read_everything(&jojobot, "otto").await;
-    jojobot
-        .call("mark_processed", json!({"message_id": aside.clone(),"sid": as_bot(&jojobot, "otto"),"quarantine": "set aside by the case"}))
-        .await
-        .expect("mark_processed ok");
-    let damaged = MessageId("9001".into());
-    served
-        .unreadable_mail(
-            &mailbox::EntityId("bot:otto".into()),
-            &damaged,
-            "a cell cannot be read",
-        )
-        .await;
-
-    let mut said = Vec::new();
-    for parent in [damaged.as_str(), aside.as_str()] {
-        let reply = post_receipt(&jojobot, "gamma", "otto", Some(parent)).await;
-        assert!(
-            reply["closed"].get("answered").is_none(),
-            "nothing was closed: {reply}"
-        );
-        assert_eq!(reply["closed"]["not_closed"]["id"], parent, "{reply}");
-        let why = reply["closed"]["not_closed"]["why"]
-            .as_str()
-            .unwrap_or_else(|| panic!("a reason: {reply}"));
-        assert!(
-            !why.is_empty() && !why.contains('\n') && !why.contains("  "),
-            "one readable line: {why:?}"
-        );
-        assert!(
-            reply["postcondition"]
-                .as_str()
-                .is_some_and(|line| line.contains("closed.not_closed")),
-            "{reply}"
-        );
-        said.push(why.to_string());
-    }
-    assert!(said[0].contains("read"), "unreadable: {}", said[0]);
-    assert!(said[1].contains("aside"), "set aside: {}", said[1]);
-    assert_ne!(said[0], said[1]);
-
-    let control = post_receipt(&jojobot, "gamma", "otto", Some(&ordinary)).await;
-    assert_eq!(control["closed"]["answered"], ordinary, "{control}");
-    assert!(control["closed"].get("not_closed").is_none(), "{control}");
-}

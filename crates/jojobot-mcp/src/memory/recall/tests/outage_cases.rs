@@ -32,7 +32,6 @@ async fn a_cycle_is_blocked_on_both_sides() {
             counting: world.counting.clone(),
         },
         Arc::new(SpySearch::default()),
-        world.mail.clone(),
         world.teachings(),
         seeded_registry(),
     );

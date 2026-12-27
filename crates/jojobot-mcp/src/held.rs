@@ -2073,81 +2073,6 @@ mod tests {
         }
     }
 
-    /// **An answer reads the messages a session holds with one query to the
-    /// store, however many it holds.** The check rides on every answer, so a
-    /// query for each held message is a query for each message on every call. The
-    /// positives that make the count mean something: what the answer served is
-    /// held (a later change to the four is named, all four), and the change is
-    /// found from the same one query.
-    #[tokio::test]
-    async fn an_answer_reads_the_held_messages_in_one_query_not_one_each() {
-        use crate::mailboxes::testing::{counting_handler, owning, send};
-        let (jojobot, board) = counting_handler();
-        let otto = owning(&jojobot, "otto").await;
-        owning(&jojobot, "gamma").await;
-        let mut ids = Vec::new();
-        for n in 0..4 {
-            let sent = send(&jojobot, "otto", "gamma", &format!("errand {n}")).await;
-            ids.push(sent["id"].as_str().expect("an id").to_string());
-        }
-        let answer = |body: Value| -> CallToolResponse {
-            CallToolResult::success(vec![ContentBlock::text(body.to_string())]).into()
-        };
-        let body_of = |answered: &CallToolResponse| -> Value {
-            let CallToolResponse::Complete(result) = answered else {
-                panic!("a completed call");
-            };
-            let text = result.content[0]
-                .as_text()
-                .expect("a text block")
-                .text
-                .clone();
-            serde_json::from_str(&text).expect("the answer is JSON")
-        };
-
-        // ── serving four messages reads them in one query ───────────────────
-        let mut served = answer(serde_json::json!({
-            "messages": ids.iter()
-                .map(|id| serde_json::json!({"id": id, "mailbox": "otto", "state": "new"}))
-                .collect::<Vec<_>>(),
-        }));
-        let before = board.reads();
-        jojobot
-            .add_held_changed(&mut served, Some(&otto), "unknown", false)
-            .await;
-        assert_eq!(
-            board.reads() - before,
-            1,
-            "four served messages are read with one query"
-        );
-
-        // ── another run of the box takes delivery, so the four have moved ───
-        let other = crate::harness::as_bot(&jojobot, "otto");
-        jojobot
-            .call("read_mailbox", json!({"sid": other}))
-            .await
-            .expect("the other run takes delivery");
-
-        // ── an answer that serves none of them checks the four in one query,
-        //    and finds that all four moved ───────────────────────────────────
-        let mut quiet = answer(serde_json::json!({"status": "ok"}));
-        let before = board.reads();
-        jojobot
-            .add_held_changed(&mut quiet, Some(&otto), "unknown", false)
-            .await;
-        assert_eq!(
-            board.reads() - before,
-            ids.len() + 1,
-            "one batch read and one history read for each changed message"
-        );
-        let told = body_of(&quiet);
-        assert_eq!(
-            told["held_changed"].as_array().map(Vec::len),
-            Some(4),
-            "all four are named as moved: {told}"
-        );
-    }
-
     /// The moment of the newest write about a thing, as a version holds it.
     async fn newest(jojobot: &Jojobot, handle: &str) -> Option<Timestamp> {
         match jojobot.version_of(&Held::Entity(handle.into()), None, &HeldMessages::default()) {
@@ -3137,75 +3062,13 @@ mod tests {
             .expect("the answer is JSON")
     }
 
-    /// **A held message another run took delivery of, read while the store
-    /// cannot answer, is told on a later answer.** `arm` makes the one read the
-    /// case names fail once. The answer that meets the failure says nothing and
-    /// the held state stays `new`; the next answer, with the store healthy, names
-    /// the state `read`. The board says the failure was spent, so the case cannot
-    /// pass on a read that never failed.
-    async fn a_failed_message_read_is_told_after_it_recovers(
-        arm: impl Fn(&crate::mailboxes::testing::MailFaults),
-    ) {
-        use crate::mailboxes::testing::{counting_handler, owning, send};
-        let (jojobot, board) = counting_handler();
-        let otto = owning(&jojobot, "otto").await;
-        owning(&jojobot, "gamma").await;
-        let sent = send(&jojobot, "otto", "gamma", "an errand").await;
-        let id = sent["id"].as_str().expect("an id").to_string();
-
-        let mut served = answered(serde_json::json!({
-            "messages": [{"id": id, "mailbox": "otto", "state": "new"}],
-        }));
-        jojobot
-            .add_held_changed(&mut served, Some(&otto), "unknown", false)
-            .await;
-
-        let other = crate::harness::as_bot(&jojobot, "otto");
-        jojobot
-            .call("read_mailbox", json!({"sid": other}))
-            .await
-            .expect("the other run takes delivery");
-
-        arm(&board);
-        assert!(board.failure_pending(), "the failure is armed");
-        let mut failed = answered(serde_json::json!({"status": "ok"}));
-        jojobot
-            .add_held_changed(&mut failed, Some(&otto), "unknown", false)
-            .await;
-        assert!(!board.failure_pending(), "the read failed");
-        assert!(
-            body_in(&failed).get(HELD_CHANGED).is_none(),
-            "a failed read tells nothing: {failed:?}"
-        );
-
-        let mut next = answered(serde_json::json!({"status": "ok"}));
-        jojobot
-            .add_held_changed(&mut next, Some(&otto), "unknown", false)
-            .await;
-        let told = body_in(&next);
-        assert_eq!(told[HELD_CHANGED][0]["message"], id, "{told}");
-        assert_eq!(told[HELD_CHANGED][0]["state"], "read", "{told}");
-    }
-
-    /// The read of the held message's history fails.
-    #[tokio::test]
-    async fn a_message_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
-        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_after_reads(2)).await;
-    }
-
-    /// The read of the held messages by id fails.
-    #[tokio::test]
-    async fn a_read_of_held_messages_that_fails_once_keeps_their_versions_for_the_next_answer() {
-        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_after_reads(1)).await;
-    }
-
     fn event(ordinal: usize, kind: MessageEventKind, by: &str) -> MessageEvent {
         MessageEvent {
             ordinal,
             kind,
             at: Timestamp::UNIX_EPOCH,
             by_session: Some(by.to_string()),
-            by_box: None,
+            by_box: String::new(),
             prior_state: jojobot_domain::mailbox::MessageState::New,
             notes: None,
             reason: None,

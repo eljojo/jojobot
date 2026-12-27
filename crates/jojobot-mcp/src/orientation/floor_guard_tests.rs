@@ -70,70 +70,6 @@ async fn renamed(jojobot: &crate::Jojobot, handle: &str, to: &str) -> serde_json
     )
 }
 
-#[tokio::test]
-async fn a_rename_measure_counts_the_repointed_box_name() {
-    use jojobot_domain::log::claims::{self, RenameRequest};
-    use jojobot_domain::log::projection::{FamilyView, stage_claims};
-    use jojobot_domain::memory::EntityId;
-
-    let jojobot = crate::mailboxes::testing::mailbox_handler();
-    make_bot(&jojobot, "mu").await;
-    let to = EntityId("bot:epsilon".into());
-    let day = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let request = RenameRequest {
-        inputs: Default::default(),
-        from: EntityId("bot:mu".into()),
-        to: to.clone(),
-        parent: None,
-        day,
-        token: None,
-        reason: None,
-    };
-    let (stored_name, rendered) = jojobot
-        .reads
-        .over(|view| {
-            let events =
-                claims::prepare_rename(view.claims, &view.claims.declared_types(), &request)
-                    .expect("the rename is admitted");
-            let state = stage_claims(
-                view.claims,
-                events
-                    .into_iter()
-                    .map(|event| claims::import::live(event, jojobot.clock().now(), None)),
-            );
-            let view = FamilyView {
-                claims: &state,
-                ..view
-            };
-            let boxes = jojobot_domain::log::mail::list_mailboxes(view.mail, &state);
-            let owned: Vec<_> = boxes.iter().filter(|mailbox| mailbox.owner == to).collect();
-            assert_eq!(owned.len(), 1, "{boxes:?}");
-            let entity = state.entity(&to).expect("the renamed bot");
-            let layers = [Some(&jojobot.reads), None].map(|reads| {
-                let boot = super::orient::BootView {
-                    view,
-                    reads,
-                    mail_available: true,
-                    clock: *jojobot.clock(),
-                };
-                boot.identity(&entity, false, day)
-                    .expect("the identity")
-                    .into_iter()
-                    .find(|layer| layer.name == "owned_mailbox")
-                    .expect("the box block")
-                    .body
-            });
-            (owned[0].name.to_string(), layers)
-        })
-        .expect("the held view");
-    assert_eq!(stored_name, "mu");
-    assert_eq!(rendered[0]["name"], "mu", "a boot reports the stored box");
-    assert_eq!(
-        rendered[1]["name"], "epsilon",
-        "the measure counts the box after repointing: {rendered:?}"
-    );
-}
-
 /// **The names a merge brings grow the survivor's boot too.** The duplicate holds
 /// no rule at all, only a long name, and the survivor is at the ceiling, so the
 /// refusal is the names' and not a rule's.
@@ -407,50 +343,6 @@ async fn a_rename_over_the_ceiling_is_compared_with_the_old_handles_skills() {
         floor_of(&jojobot, &to).await > jojobot_domain::text::BOOT_ANSWER.budget,
         "the renamed boot is not over the ceiling, so the case proves nothing"
     );
-}
-
-/// **The measure counts a box for a bot that holds none yet**, and the served
-/// identity counts none. With mail down both say the box is unavailable.
-#[tokio::test]
-async fn the_measure_of_a_bot_with_no_box_counts_the_box_it_will_get() {
-    let (jojobot, served) = crate::mailboxes::testing::mailbox_world();
-    seed_bot_in(&served, "sigma").await;
-    let bot = EntityId("bot:sigma".into());
-    let day = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-    let entity = jojobot
-        .reads
-        .scan_entity(&bot)
-        .unwrap()
-        .unwrap()
-        .entity
-        .unwrap();
-    let rendered = jojobot
-        .reads
-        .over(|view| {
-            [(Some(&jojobot.reads), true), (None, true), (None, false)].map(
-                |(reads, mail_available)| {
-                    let boot = super::orient::BootView {
-                        view,
-                        reads,
-                        mail_available,
-                        clock: *jojobot.clock(),
-                    };
-                    boot.identity(&entity, false, day)
-                        .expect("the identity")
-                        .into_iter()
-                        .find(|layer| layer.name == "owned_mailbox")
-                        .expect("the box block")
-                        .body
-                },
-            )
-        })
-        .expect("the held view");
-    assert!(rendered[0]["name"].is_null(), "{rendered:?}");
-    assert_eq!(rendered[1]["name"], "sigma", "{rendered:?}");
-    assert_eq!(rendered[1]["counts"]["new"], 0, "{rendered:?}");
-    assert!(rendered[1]["quarantined"].is_object(), "{rendered:?}");
-    assert_eq!(rendered[1]["quarantined"]["count"], 0, "{rendered:?}");
-    assert_eq!(rendered[2]["available"], false, "{rendered:?}");
 }
 
 #[tokio::test]

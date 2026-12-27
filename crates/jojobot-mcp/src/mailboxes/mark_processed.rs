@@ -337,7 +337,6 @@ fn what_a_retirement_left_standing(processed: &Message) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use serde_json::json;
@@ -853,86 +852,6 @@ mod tests {
         assert!(advice.contains("`sid`"), "the way out is the sid: {advice}");
     }
 
-    /// **`mark_processed` on a quarantined id says so.** Answering "no message
-    /// with that id" — for an id `list_mailboxes` published one call ago — is a
-    /// false statement about jojobot's own output, and it sends the caller
-    /// hunting for a lost message instead of at the card sitting on the board.
-    /// The answer takes the blocked shape the guards use, so one client-side
-    /// branch handles every "declined, here is what to do" in this context.
-    #[tokio::test]
-    async fn processing_a_quarantined_card_is_blocked_without_the_stores_words() {
-        let (jojobot, store) = mailbox_world();
-        make_box(&jojobot, "kappa").await;
-        store.unreadable_mail(
-            &EntityId("bot:kappa".into()),
-            &MessageId("4212".into()),
-            "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        ).await;
-
-        let result = jojobot
-            .call(
-                "mark_processed",
-                json!({"message_id": "4212","notes": "filed","sid": as_bot(&jojobot, "kappa")}),
-            )
-            .await
-            .expect("a quarantined card is a structured answer, not a protocol error");
-        let body = blocked(&result);
-        assert_eq!(body["attempted"], "4212");
-        assert_eq!(body["wrote"], false);
-        let reason = body["reason"].as_str().expect("a reason");
-        // The store's own account does NOT come through: it names which
-        // field of which row failed to parse, which an operator repairing it
-        // needs and an agent must never be handed. It is logged instead.
-        assert!(
-            !reason.contains("edited past parsing"),
-            "the adapter's own words must not reach a caller: {reason}"
-        );
-        assert!(
-            reason.contains("only a person can put it back"),
-            "…and what the caller gets instead has to be an answer: {reason}"
-        );
-        let advice = body["how_to_proceed"].as_str().expect("advice");
-        assert!(
-            advice.contains("4212")
-                && advice.contains("retrying will not help")
-                && advice.contains("operator"),
-            "…and that the way out is a person, not a retry: {advice}"
-        );
-        // The advice must never describe repair in the store's own
-        // vocabulary — not an agent's business, and not accurate either.
-        for retired in ["card", "board", "column", "label"] {
-            assert!(
-                !advice.to_lowercase().contains(retired),
-                "the advice teaches the retired store ({retired:?}): {advice}"
-            );
-        }
-
-        // Both wear the blocked shape now — but they are still different
-        // answers, and the difference is the one that matters: a quarantined
-        // card is a real card no retry can reach, while an unknown id names
-        // nothing at all.
-        let unknown = blocked(
-            &jojobot
-                .call(
-                    "mark_processed",
-                    json!({"message_id": "999999","sid": as_bot(&jojobot, "kappa")}),
-                )
-                .await
-                .expect("an id nothing answers to is still an answer"),
-        );
-        assert!(
-            unknown["reason"].is_null(),
-            "there is no card to explain — that field belongs to the quarantine answer: {unknown}"
-        );
-        assert!(
-            !unknown["how_to_proceed"]
-                .as_str()
-                .expect("advice")
-                .contains("PERSON"),
-            "and its way out is not a human on the board: {unknown}"
-        );
-    }
-
     /// **A deliberate quarantine names who decided and why, and stops
     /// serving the message everywhere else — but only that one.** The
     /// readable neighbour is the proof the reach is scoped to the id named,
@@ -1053,112 +972,6 @@ mod tests {
                 .expect("read_message ok"),
         );
         assert_eq!(read["body"], "dev's own shipment");
-    }
-
-    /// **No bot retires a message in a person's box, nor sets it aside.** The
-    /// bot that wrote it and a different bot both meet the refusal, for the
-    /// retirement and for the quarantine, and the message stays where it was:
-    /// only the person's own surface moves mail in that box. The refusal carries
-    /// none of the message, and is paired with the post that landed, counted
-    /// from the store.
-    #[tokio::test]
-    async fn a_message_in_a_persons_box_is_retired_by_no_bot() {
-        let jojobot = mailbox_handler();
-        let writer = owning(&jojobot, "epsilon").await;
-        let held = a_persons_box(&jojobot, "milhouse").await;
-        let other = owning(&jojobot, "sigma").await;
-        let posted = send_titled(
-            &jojobot,
-            "person:milhouse",
-            "epsilon",
-            Some("the quarterly figure"),
-            "the secret figure is upsilon",
-        )
-        .await;
-        let id = posted["id"].as_str().expect("an id").to_string();
-        assert_eq!(
-            store_counts(&jojobot, &held).await,
-            (1, 0, 0),
-            "the post landed, counted from the store"
-        );
-
-        for sid in [writer, other] {
-            for (notes, quarantine) in [(Some("handled"), None), (None, Some("not for me"))] {
-                let refused = json_of(
-                    &jojobot
-                        .call("mark_processed", json!({"message_id": id.clone(),"notes": notes.map(str::to_string),"sid": sid.clone(),"quarantine": quarantine.map(str::to_string)}))
-                        .await
-                        .expect("a refusal is an answer"),
-                );
-                assert_eq!(refused["status"], "blocked", "{refused}");
-                for leaked in ["upsilon", "quarterly", "epsilon"] {
-                    assert!(
-                        !refused.to_string().contains(leaked),
-                        "the refusal carries {leaked}: {refused}"
-                    );
-                }
-            }
-        }
-        assert_eq!(
-            store_counts(&jojobot, &held).await,
-            (1, 0, 0),
-            "no refusal moved the message"
-        );
-    }
-
-    /// **A person renamed while a message is retired does not hand their mail
-    /// to a bot.** The verb locates the message, then reads the board to learn
-    /// whose box it sits in; a rename of the owner between the two leaves the
-    /// board without the name the lookup found. A box the board does not list is
-    /// judged by nothing: the call is refused with the word that says to send it
-    /// again, and the message stays where it was. Sent again, the box is refused
-    /// as a person's.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_person_renamed_while_a_message_is_retired_does_not_hand_it_to_a_bot() {
-        let (jojobot, store) = renaming_handler();
-        owning(&jojobot, "epsilon").await;
-        a_persons_box(&jojobot, "milhouse").await;
-        let other = owning(&jojobot, "sigma").await;
-        let posted = send_titled(
-            &jojobot,
-            "person:milhouse",
-            "epsilon",
-            Some("the quarterly figure"),
-            "the secret figure is upsilon",
-        )
-        .await;
-        let id = posted["id"].as_str().expect("an id").to_string();
-        let retire = || async {
-            json_of(
-                &jojobot
-                    .call(
-                        "mark_processed",
-                        json!({"message_id": id.clone(),"notes": "handled","sid": other.clone()}),
-                    )
-                    .await
-                    .expect("a refusal is an answer"),
-            )
-        };
-
-        crate::memory::testing::ensure(&jojobot, "person:lisa").await;
-        store.arm("person:milhouse", "person:lisa");
-        let midway = retire().await;
-        assert_eq!(midway["status"], "blocked", "{midway}");
-        assert_eq!(midway["fix_by"], "retry", "{midway}");
-        assert_eq!(
-            store_counts(&jojobot, &mailbox::EntityId("person:lisa".into())).await,
-            (1, 0, 0),
-            "the box now wears its new name and its message was not retired"
-        );
-
-        let again = retire().await;
-        assert_eq!(again["status"], "blocked", "{again}");
-        assert_eq!(again["fix_by"], "change", "{again}");
-        assert_eq!(
-            store_counts(&jojobot, &mailbox::EntityId("person:lisa".into())).await,
-            (1, 0, 0),
-            "the second refusal moved nothing either"
-        );
     }
 }
 

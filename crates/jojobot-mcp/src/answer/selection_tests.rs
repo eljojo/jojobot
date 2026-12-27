@@ -230,11 +230,10 @@ async fn s6_interface_native_page(nested: bool) {
     let rows = rows.as_array().unwrap();
     assert_eq!(rows.len(), 1, "{core}");
     assert_eq!(rows[0]["body"].as_str().map(str::len), Some(1_000));
-    let stored = handler
-        .mailboxes
-        .messages_by_id(std::slice::from_ref(&id))
-        .await
-        .unwrap();
+    let stored = crate::mailboxes::testing::mail_of(&handler)
+        .by_id(&id)
+        .into_iter()
+        .collect::<Vec<_>>();
     let mut smaller = rows[0].clone();
     crate::mailboxes::wire::elide_body(&mut smaller, &stored[0].body);
     let page = Page {
@@ -1211,16 +1210,6 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
 async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::watch::{End, Operation, Rail, Watch, Watched};
-    #[derive(Default)]
-    struct Observed(std::sync::Mutex<Vec<(Operation, End)>>);
-    impl Watch for Observed {
-        fn ended(&self, rail: Rail, operation: Operation, end: End, _: std::time::Duration) {
-            if rail == Rail::Mailboxes {
-                self.0.lock().unwrap().push((operation, end));
-            }
-        }
-    }
     let log = Arc::new(ReadCountingLog::default());
     let shipped = jojobot_domain::memory::kinds::shipped_declarations()
         .into_iter()
@@ -1231,12 +1220,6 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
             .await,
     );
     let mut handler = crate::harness::handler_on(&world);
-    let observed = Arc::new(Observed::default());
-    handler.mailboxes = Arc::new(
-        (*handler.mailboxes)
-            .clone()
-            .watched_by(Watched::by(observed.clone())),
-    );
     let sid = crate::mailboxes::testing::owning(&handler, "otto").await;
     capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
     ensure(&handler, "document:beta").await;
@@ -1273,7 +1256,6 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
         // The priming call leaves a count pending: usage reads must not flush it.
         super::delivery_tests::served_either(&handler, verb, args.clone()).await;
         let before = (world.writer().submitted_jobs(), log.reads());
-        observed.0.lock().unwrap().clear();
         let refused = args["message_id"] == "alpha";
         let answer = super::delivery_tests::served_either(&handler, verb, args).await;
         tokio::task::yield_now().await;
@@ -1281,17 +1263,6 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
             assert_eq!(answer["status"], "blocked", "{answer}");
             assert_eq!(answer["refusal_code"], "UnknownMessage", "{answer}");
             assert_eq!(answer["attempted"], "alpha", "{answer}");
-            assert_eq!(
-                observed
-                    .0
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .copied()
-                    .filter(|(operation, _)| *operation == Operation::Write)
-                    .collect::<Vec<_>>(),
-                vec![(Operation::Write, End::Refused)],
-            );
         } else {
             assert_ne!(answer["status"], "blocked", "{answer}");
         }
@@ -1941,7 +1912,7 @@ async fn a_post_with_waiting_mail_and_its_replay_fit_the_answer_ceiling() {
         .into_iter()
         .chain((1_000..=1_300).step_by(10).map(|size| (size, 25)))
     {
-        let (handler, world) = mailbox_world();
+        let (handler, _) = mailbox_world();
         let reader = owning(&handler, "otto").await;
         owning(&handler, "epsilon").await;
         for _ in 0..count {

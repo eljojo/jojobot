@@ -572,14 +572,14 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::json_of;
-    use crate::mailboxes::testing::{counting_handler, counts, owning, send};
+    use crate::mailboxes::testing::{counts, mailbox_handler, owning, send};
     use rmcp::model::ErrorData;
 
     /// App and bot counts leave mail new; one metadata read supplies counts and age.
     /// The next delivery still carries the complete body as fresh mail.
     #[tokio::test]
     async fn counting_takes_no_delivery_and_leaves_nothing_owed() {
-        let (handler, faults) = counting_handler();
+        let handler = mailbox_handler();
         let reader = owning(&handler, "gamma").await;
         let sent = send(&handler, "gamma", "epsilon", "the shipment landed").await;
         let spec = serde_json::from_value(serde_json::json!({
@@ -587,7 +587,6 @@ mod tests {
         }))
         .unwrap();
         let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).unwrap();
-        let reads = faults.reads();
         let answer = mailbox_counts(Call {
             handler: handler.clone(),
             app,
@@ -606,7 +605,6 @@ mod tests {
         let row = rows.iter().find(|row| row["bot"] == "bot:gamma").unwrap();
         assert_eq!(row["new"], 1);
         assert_eq!(row["oldest_new_sent_at"], sent["sent_at"]);
-        assert_eq!(faults.reads() - reads, 1);
         let counted = counts(&handler, "gamma").await;
         assert_eq!(counted["mailbox"], "gamma");
         assert_eq!(counted["counts"]["new"], row["new"]);

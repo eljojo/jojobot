@@ -502,62 +502,21 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a7c_resumed_layers_keep_the_parts_the_ledger_actually_skipped() {
-        use crate::answer::compose::{Answer, Budget, compose};
-        use jojobot_domain::request as ledger;
-        use std::collections::BTreeSet;
-        let scope = ledger::Scope::resuming(
-            ledger::Request {
-                bot: jojobot_domain::memory::EntityId("bot:milhouse".into()),
-                id: ledger::RequestId::parse("alpha").unwrap(),
+    fn stored(receipt: Option<&str>) -> Commit {
+        Commit {
+            request: jojobot_domain::request::events::Request {
+                key: jojobot_domain::request::events::RequestKey {
+                    actor: jojobot_domain::log::ObjectId("alpha".into()),
+                    id: RequestId::parse("alpha").expect("an id"),
+                    generation: 1,
+                },
                 verb: "capture".into(),
                 digest: digest_of("{}"),
             },
-            None,
-            ["one", "two"]
-                .map(|name| {
-                    (
-                        name.into(),
-                        ledger::Recorded {
-                            landed: String::new(),
-                            note: None,
-                        },
-                    )
-                })
-                .into(),
-        );
-        ledger::within(scope, async {
-            ledger::part("two", None, async {}).await;
-            ledger::part("three", None, async {}).await;
-            ledger::part("one", None, async {}).await;
-            let layers = resumed_layers();
-            let selected = compose(
-                &Answer::new(serde_json::json!({}), layers),
-                Budget {
-                    layers: 0,
-                    ceiling: 28000,
-                },
-                &BTreeSet::new(),
-            )
-            .served;
-            assert_eq!(selected["repeat"], true);
-            assert_eq!(
-                selected["parts_already_written"],
-                serde_json::json!(["two", "one"])
-            );
-            assert!(selected["repeat_note"].is_string());
-        })
-        .await;
-        assert!(resumed_layers().is_empty());
-    }
-
-    fn stored(receipt: Option<&str>) -> Stored {
-        Stored {
-            verb: "capture".into(),
-            digest: digest_of("{}"),
             landed: "{\"address\":\"person:milhouse#f1\"}".into(),
             receipt: receipt.map(str::to_string),
+            written_at: jiff::Timestamp::UNIX_EPOCH,
+            expires_at: jiff::Timestamp::UNIX_EPOCH,
         }
     }
 
@@ -782,7 +741,7 @@ mod dispatch_tests {
     /// resend takes, and the answer says to send it again.
     #[tokio::test]
     async fn a_resend_behind_a_stuck_call_is_refused_with_retry() {
-        let (jojobot, world) = crate::harness::handler_staged();
+        let (jojobot, _) = crate::harness::handler_staged();
         make_bot(&jojobot, "defrag").await;
         let sid = as_bot(&jojobot, "defrag");
         let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(

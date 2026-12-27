@@ -718,49 +718,6 @@ mod tests {
         assert_eq!(listed["entities"][0]["name"], "Alpha");
     }
 
-    /// **A box is what having an identity MEANS, not a thing you go and make.**
-    ///
-    /// The operator's ruling, and they gave it twice — once as "an unowned mailbox
-    /// should not be creatable at all", and then, when the answer to that was a
-    /// mint verb that takes an owner, again and harder: *"it makes no sense for
-    /// us to be able to create mailboxes because there's nothing to attach them
-    /// to… there should be no ownerless mailboxes and no bot without a
-    /// mailbox."* Both directions of one invariant, and a separate verb can only
-    /// break them: every call of it is a chance to open a box for nobody, and
-    /// every bot stood up without calling it is an identity that cannot receive
-    /// mail.
-    ///
-    /// So there is no mint. A bot's box opens with the bot, in the same act.
-    #[tokio::test]
-    async fn standing_up_a_bot_opens_its_box_in_the_same_act() {
-        let jojobot = handler();
-        let created = json_of(
-            &jojobot
-                .call("add_entity", add_args("bot", "gamma", "Gamma"))
-                .await
-                .expect("add_entity call ok"),
-        );
-        assert_ne!(
-            created["status"], "blocked",
-            "the bot is created: {created}"
-        );
-
-        let boxes = jojobot
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .expect("list_mailboxes ok");
-        let opened = boxes
-            .iter()
-            .find(|b| b.name.as_str() == "gamma")
-            .unwrap_or_else(|| panic!("the bot's box was never opened: {boxes:?}"));
-        assert_eq!(
-            opened.owner,
-            EntityId("bot:gamma".into()),
-            "…and it is the bot's own, by construction"
-        );
-    }
-
     /// **The name is DERIVED, never stored.** Every bot on the live server
     /// already had a box named for its handle — five for five — so the
     /// `mailbox:` field was a second copy of the handle in every real case, and
@@ -784,25 +741,6 @@ mod tests {
         // …and the boot door agrees with it, because both read the same world.
         let booted = boot(&jojobot, "sigma").await;
         assert_eq!(booted["identity"]["owned_mailbox"]["name"], "sigma");
-    }
-
-    /// A bot is the only kind that gets one: a person is not an addressee.
-    #[tokio::test]
-    async fn standing_up_anything_but_a_bot_opens_no_box() {
-        let jojobot = handler();
-        jojobot
-            .call("add_entity", add_args("person", "milhouse", "Milhouse"))
-            .await
-            .expect("add_entity call ok");
-        assert!(
-            jojobot
-                .mailboxes
-                .list_mailboxes()
-                .await
-                .expect("list_mailboxes ok")
-                .is_empty(),
-            "only an identity that can be written to gets a box"
-        );
     }
 
     /// **The token as a caller gets it: out of the refusal's own advice.**

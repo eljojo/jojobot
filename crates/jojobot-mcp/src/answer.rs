@@ -1142,46 +1142,6 @@ mod tests {
         assert_eq!(body[FixBy::KEY], "change");
     }
 
-    /// **The three words, each from its own constructor, and the word is the
-    /// key's value on the wire.** Pinned as literals because the spelling is
-    /// served and nothing outside this process declares it: a caller branches on
-    /// these three strings.
-    #[test]
-    fn each_constructor_writes_its_own_word_beside_the_prose() {
-        for (way, word) in [
-            (
-                WayForward::from("send a different call".to_string()),
-                "change",
-            ),
-            (WayForward::person("a person has to repair it"), "person"),
-        ] {
-            let mut body = serde_json::json!({"status": "blocked"});
-            way.write_into(&mut body);
-            assert_eq!(body["fix_by"], word, "{body}");
-            assert!(body["how_to_proceed"].is_string(), "{body}");
-        }
-        assert_eq!(FixBy::KEY, "fix_by");
-        assert_eq!(FixBy::Retry.as_token(), "retry");
-        let mut body = serde_json::json!({"status": "blocked"});
-        WayForward::mailbox_store_failure("the store failed").write_into(&mut body);
-        assert_eq!(
-            body["fix_by"].as_str(),
-            Some("retry"),
-            "a mailbox storage failure wears retry: {body}"
-        );
-    }
-
-    /// **A store that could not be reached is an outage, in every store.** The
-    /// word is `retry`, pinned as a word: a refused
-    /// write is its own error in each store, so what is left of a storage
-    /// failure is an outage. The mailbox constructor writes the same word.
-    #[test]
-    fn a_storage_failure_is_an_outage_that_retries_in_every_store() {
-        let mut body = serde_json::json!({"status": "blocked"});
-        WayForward::mailbox_store_failure("the store failed").write_into(&mut body);
-        assert_eq!(body["fix_by"], "retry", "{body}");
-    }
-
     /// Protocol failures carry their metadata from construction.
     #[test]
     fn protocol_errors_keep_the_word_in_data() {

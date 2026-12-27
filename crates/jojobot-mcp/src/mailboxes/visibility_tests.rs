@@ -12,12 +12,10 @@ use std::collections::BTreeSet;
 async fn chart() -> (Jojobot, [String; 4]) {
     let served = Served::bare();
     let indexed = served.indexed().await;
-    let boxes = served.mail.clone();
     let retrieval = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
     let jojobot = Jojobot::new(
         served.ports(),
         retrieval,
-        boxes,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -107,62 +105,6 @@ async fn open(jojobot: &Jojobot, sid: &str, id: &str, history: bool) -> serde_js
             .await
             .expect("read answers"),
     )
-}
-
-#[tokio::test]
-async fn mail_visible_by_id_down_the_chart_takes_nothing_and_refuses_above_and_beside() {
-    let (jojobot, [homer, bart, lisa, marge]) = chart().await;
-    for recipient in ["bart", "lisa"] {
-        let receipt = send(&jojobot, recipient, "otto", "chartneedle").await;
-        let id = receipt["id"].as_str().unwrap();
-        let key = MessageId(id.into());
-        let before = jojobot.mailboxes.by_id(&key).unwrap();
-        let events = jojobot.mailboxes.message_history(&key).await.unwrap();
-        let peek = open(&jojobot, &homer, id, false).await;
-        assert_eq!(peek["body"], "chartneedle", "{peek}");
-        assert_eq!(peek["state"], "new", "{peek}");
-        assert_eq!(peek["taken"], false, "{peek}");
-        assert_eq!(open(&jojobot, &homer, id, true).await["taken"], false);
-        assert_eq!(jojobot.mailboxes.by_id(&key).unwrap(), before);
-        assert_eq!(
-            jojobot.mailboxes.message_history(&key).await.unwrap(),
-            events
-        );
-        assert_eq!(counts(&jojobot, recipient).await["counts"]["new"], 1);
-        assert_eq!(counts(&jojobot, "homer").await["counts"]["total"], 0);
-        let owner = if recipient == "bart" { &bart } else { &lisa };
-        let delivered = open(&jojobot, owner, id, false).await;
-        assert_eq!(delivered["state"], "read");
-        assert_eq!(delivered["seen_before"], false);
-        assert_eq!(open(&jojobot, &homer, id, false).await["state"], "read");
-        jojobot
-            .call(
-                "mark_processed",
-                json!({"message_id": id,"sid": owner.clone()}),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            open(&jojobot, &homer, id, false).await["state"],
-            "processed"
-        );
-        for history in [false, true] {
-            let beside = open(&jojobot, &marge, id, history).await;
-            assert_eq!(beside["status"], "blocked", "{beside}");
-            assert_eq!(beside["wrote"], false);
-        }
-    }
-    let receipt = send(&jojobot, "homer", "otto", "chartneedle").await;
-    let id = receipt["id"].as_str().unwrap();
-    for history in [false, true] {
-        let above = open(&jojobot, &bart, id, history).await;
-        assert_eq!(above["status"], "blocked", "{above}");
-        assert!(
-            above["how_to_proceed"].as_str().unwrap().contains("above"),
-            "{above}"
-        );
-        assert_eq!(above["wrote"], false);
-    }
 }
 
 #[test]

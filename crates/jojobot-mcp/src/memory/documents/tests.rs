@@ -1440,7 +1440,6 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
         Jojobot::new(
             crate::harness::Served::plain().ports(),
             Arc::new(SpySearch::default()),
-            served.mail.clone(),
             served.teachings(),
             registry.clone(),
         )

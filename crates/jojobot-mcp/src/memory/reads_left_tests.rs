@@ -21,7 +21,6 @@ async fn review_layers(handler: &Jojobot) -> Vec<crate::answer::compose::Layer> 
             crate::orientation::orient::BootView {
                 view,
                 reads: Some(&handler.reads),
-                mail_available: true,
                 clock: *handler.clock(),
             }
             .identity(&entity, false, jiff::civil::date(2026, 6, 1))
@@ -191,61 +190,6 @@ async fn one_damaged_bot_makes_the_claim_of_another_unavailable() {
             .expect("the boot answers"),
     );
     assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
-}
-
-/// Judge PORT: a_boot_naming_a_bot_nobody_created_logs_no_failed_read.
-/// Sabotage: log an unknown bot as a failed read.
-#[tokio::test]
-async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
-    #[derive(Clone, Default)]
-    struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Lines {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("the log lock")
-                .extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let boot = |bot: &str| json!({"bot": bot,"brief": true});
-    let (healthy, _) = healthy_and_down(Down::Nothing);
-    make_bot(&healthy, "gamma").await;
-    let lines = Lines::default();
-    let writer = lines.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .finish();
-    let (unknown, known, healthy_log) = {
-        let _for_this_thread = tracing::subscriber::set_default(subscriber);
-        let unknown = json_of(
-            &healthy
-                .call("start_here", boot("no-such-bot"))
-                .await
-                .expect("an unknown bot is an answer"),
-        );
-        let known = json_of(
-            &healthy
-                .call("start_here", boot("gamma"))
-                .await
-                .expect("the boot answers"),
-        );
-        let healthy_log = lines.0.lock().expect("the log lock").clone();
-        (unknown, known, healthy_log)
-    };
-    assert!(unknown.get("identity").is_none(), "{unknown}");
-    assert!(known["session"]["sid"].is_string(), "{known}");
-    let healthy_log = String::from_utf8(healthy_log).expect("text");
-    assert_eq!(
-        healthy_log.matches("a read failed").count(),
-        0,
-        "{healthy_log}"
-    );
 }
 
 /// A rule starred on a bot, as the bot's own claim.

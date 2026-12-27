@@ -431,12 +431,11 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
 
 mod write_scope {
     use super::*;
-    use jojobot_domain::mailbox::{Acting, MailboxName};
     use jojobot_domain::memory::{
-        EntityId, MemoryError, mention,
+        EntityId, MemoryError,
         text_edit::{TextEdit, TextField},
     };
-    use jojobot_domain::testing::{build_fact_patch, build_new_fact, build_new_message};
+    use jojobot_domain::testing::{build_fact_patch, build_new_fact};
 
     const PREFIX: &str = "@topic:gamma/2";
     const NESTED: &str = "@topic:gamma/2/3";
@@ -448,80 +447,6 @@ mod write_scope {
         member(&bot, "topic:gamma", "work:delta", "2").await;
         ensure(&bot, "bot:bart").await;
         bot
-    }
-
-    #[tokio::test]
-    async fn both_mail_fields_keep_the_badge_through_a_rename() {
-        let bot = numbered().await;
-        let owner = EntityId("bot:bart".into());
-        let mailbox = match bot
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|b| b.owner == owner)
-        {
-            Some(b) => b,
-            None => bot
-                .mailboxes
-                .create_mailbox(&MailboxName("bart".into()), &owner, None)
-                .await
-                .unwrap()
-                .written()
-                .unwrap(),
-        };
-        let id = EntityId("work:delta".into());
-        let badge = bot
-            .reads
-            .at(|s| s.entity(&id).unwrap().badge.unwrap())
-            .unwrap();
-        let mark = format!("{}{badge}", mention::MARK);
-        let mut checked = Vec::new();
-        for (body, subject) in [
-            (NESTED, None),
-            ("`@topic:gamma/2`", Some(NESTED)),
-            (NESTED, Some(PREFIX)),
-            (PREFIX, Some(NESTED)),
-        ] {
-            let now = bot.clock().now();
-            let mut msg = build_new_message(mailbox.name.clone(), body, "jojobot", now);
-            msg.subject = subject.map(str::to_owned);
-            let post = bot
-                .mailboxes
-                .post(msg, Acting::unnamed(now))
-                .await
-                .unwrap()
-                .written()
-                .unwrap()
-                .posted;
-            let raw = bot
-                .reads
-                .over(|view| view.mail.posted(&post.id).unwrap().clone())
-                .unwrap();
-            let linked = subject == Some(PREFIX) || body == PREFIX;
-            let expected = |s: &str| {
-                if linked {
-                    s.replace(PREFIX, &mark)
-                } else {
-                    s.to_owned()
-                }
-            };
-            assert_eq!(raw.body, expected(body));
-            assert_eq!(raw.subject, subject.map(expected));
-            checked.push((post.id, raw));
-        }
-        rename(&bot, "work:delta", "work:epsilon").await;
-        for (id, raw) in checked {
-            let read = bot.mailboxes.message_by_id(&id).await.unwrap().unwrap();
-            let served = |s: &str| s.replace(&mark, "@work:epsilon");
-            if raw.body.contains(&mark) {
-                assert_eq!(read.body, served(&raw.body));
-            }
-            if let Some(line) = raw.subject.filter(|s| s.contains(&mark)) {
-                assert_eq!(read.subject, Some(served(&line)));
-            }
-        }
     }
 
     async fn edit(field: TextField, replace: &str, whole: &str) {

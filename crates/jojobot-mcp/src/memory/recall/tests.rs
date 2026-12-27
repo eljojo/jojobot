@@ -2304,26 +2304,20 @@ async fn a_field_filtered_recall_answers_the_carriers(
 ) {
     use jojobot_domain::memory::NewEntity;
 
-    let mailboxes = Arc::new(
-        jojobot_domain::log::mail::Mail::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial()),
-    );
+    let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
+        .serialised_by(writer.serial());
     let port = Arc::new(SpySearch::default());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: reads.clone(),
             writes: writes.clone(),
-            sessions: mailboxes.sessions(),
+            sessions: sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                mailboxes.sessions(),
+                sessions.clone(),
                 jojobot_domain::clock::Clock::Real,
             )),
         },
         port.clone(),
-        mailboxes,
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );

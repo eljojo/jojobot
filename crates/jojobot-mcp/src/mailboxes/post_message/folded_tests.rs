@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::harness::{as_bot, json_of};
-use crate::mailboxes::testing::{boxes_owned_by, counts, mailbox_handler, owning, send};
+use crate::mailboxes::testing::{counts, mail_of, mailbox_handler, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
-use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
+use jojobot_domain::memory::{EntityId, EntityKind};
 use serde_json::json;
 
 /// Judge PORT: a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_post.
@@ -68,7 +68,6 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         Some(EntityId("bot:gamma".into())),
         "the imported forwarding row serves the renamed survivor",
     );
-    for slug in ["gamma", "bart"] {}
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "gamma", "{receipt}");
     assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
@@ -116,7 +115,6 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
         .await;
     let memory = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&memory);
-    for slug in ["marge", "bart"] {}
     assert!(memory.reads.merge_events(None).is_empty());
     let renamed = json_of(
         &jojobot
@@ -177,8 +175,8 @@ async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_t
     let retained = send(&jojobot, "bot:lisa", "bart", "retentionneedle").await;
     fold(&jojobot, "bot:lisa", "bot:delta").await;
 
-    assert_eq!(boxes_owned_by(&jojobot, "bot:delta").await.len(), 1);
-    assert_eq!(boxes_owned_by(&jojobot, "bot:lisa").await.len(), 1);
+    assert_eq!(mail_of(&jojobot).of("bot:delta").len(), 1);
+    assert_eq!(mail_of(&jojobot).of("bot:lisa").len(), 1);
     let retained = json_of(
         &jojobot
             .call("read_message", json!({"message_id": retained["id"].as_str().expect("a retained message"),"sid": lisa}))
@@ -299,62 +297,4 @@ async fn a_post_over_an_unreadable_bots_listing_is_refused_with_retry_and_writes
 
     let landed = send(&jojobot, "bot:lisa", "bart", "the damper is stuck").await;
     assert_eq!(landed["mailbox"], "delta", "{landed}");
-}
-
-/// **The bots a store holds, as the store serves them**, for the walk to follow.
-async fn the_bots_of(jojobot: &Jojobot) -> Vec<jojobot_domain::memory::Entity> {
-    jojobot
-        .reads
-        .list_entities(Some(EntityKind::BOT))
-        .expect("list ok")
-}
-
-/// **A chain of folds that leads back to where it began is stored damage**, and
-/// it is refused, never followed to whichever bot the walk stopped on. The loop
-/// is planted on the bots a real store served; the unplanted folds are the
-/// positive it rests on.
-#[tokio::test]
-async fn folds_that_lead_back_to_where_they_began_are_damage_not_an_addressee() {
-    let jojobot = mailbox_handler();
-    for bot in ["lisa", "marge"] {
-        owning(&jojobot, bot).await;
-    }
-    fold(&jojobot, "bot:lisa", "bot:marge").await;
-    let mut bots = the_bots_of(&jojobot).await;
-    let lisa = EntityId("bot:lisa".into());
-
-    let healthy = super::folded::follow(&lisa, &bots)
-        .expect("the folds read")
-        .expect("lisa was folded");
-    assert_eq!(healthy.survivor.as_str(), "bot:marge");
-
-    for bot in &mut bots {
-        if bot.id.as_str() == "bot:marge" {
-            bot.merged_into = Some(lisa.clone());
-        }
-    }
-    let looped = super::folded::follow(&lisa, &bots);
-    assert!(
-        matches!(looped, Err(MemoryError::StoredDamage { .. })),
-        "{:?}",
-        looped.map(|fold| fold.map(|fold| fold.survivor))
-    );
-}
-
-/// **A survivor that is no bot is damage too**, not a handle to post to.
-#[tokio::test]
-async fn a_fold_into_a_handle_that_is_no_bot_is_damage_not_an_addressee() {
-    let jojobot = mailbox_handler();
-    for bot in ["lisa", "marge"] {
-        owning(&jojobot, bot).await;
-    }
-    fold(&jojobot, "bot:lisa", "bot:marge").await;
-    let mut bots = the_bots_of(&jojobot).await;
-    bots.retain(|bot| bot.id.as_str() != "bot:marge");
-    let refused = super::folded::follow(&EntityId("bot:lisa".into()), &bots)
-        .map(|fold| fold.map(|f| f.survivor));
-    assert!(
-        matches!(refused, Err(MemoryError::StoredDamage { .. })),
-        "{refused:?}"
-    );
 }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::harness::held_runs;
 use jojobot_adapters::search::Retrieval;
-use jojobot_domain::testing::*;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use serde_json::json;
@@ -10,15 +9,13 @@ async fn room() -> Jojobot {
     let served = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
     let memory = served.indexed().await;
     let index = memory.index();
-    let boxes = served.mail.clone();
     let handler = Jojobot::new(
         served.ports(),
         Arc::new(Retrieval::new(index, vec![memory])),
-        boxes,
         Arc::new(InMemoryTeachings::new()),
         Arc::new(sid::SessionRegistry::new()),
     );
-    crate::seed::ensure_default_identity(&handler.writes, &handler.reads, &handler.mailboxes).await;
+    crate::seed::ensure_default_identity(&handler.writes, &handler.reads).await;
     assert!(
         handler
             .reads
@@ -28,83 +25,6 @@ async fn room() -> Jojobot {
             .any(|bot| bot.id.as_str() == "bot:assistant")
     );
     handler
-}
-
-#[tokio::test]
-async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
-    let handler = room().await;
-    let bot = EntityId("bot:assistant".into());
-    handler
-        .mailboxes
-        .leave(
-            build_new_message(
-                EntityId("bot:assistant".into()),
-                "a room brief",
-                "bot:assistant",
-                handler.clock.now(),
-            )
-            .with_subject(Some("the room's goal".into())),
-        )
-        .await;
-    let before = handler.mailboxes.all();
-    let grader = Harness::new(handler.clone());
-    let read = grader
-        .read(
-            "search",
-            json!({"query":"*", "include_mail":true,"limit":200}),
-        )
-        .await
-        .expect("read");
-    assert!(
-        read["results"]
-            .as_array()
-            .expect("results")
-            .iter()
-            .any(|hit| hit["hit"] == "message"),
-        "{read}"
-    );
-    assert_eq!(handler.mailboxes.all(), before);
-    assert!(crate::session::probes::all_runs(&handler).is_empty());
-}
-
-/// **The observer opens no box** for a bot that has none, and the bot's own boot
-/// then does.
-#[tokio::test]
-async fn room_harness_reads_open_no_box_for_a_bot_with_none() {
-    let handler = room().await;
-    handler
-        .writes
-        .add_entity(jojobot_domain::memory::NewEntity::new(
-            EntityId("bot:gamma".into()),
-            "gamma",
-            "the fixture roster",
-        ))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
-    let owned = async || {
-        handler
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .expect("boxes")
-            .iter()
-            .filter(|held| held.owner.as_str() == "bot:gamma")
-            .count()
-    };
-
-    Harness::new(handler.clone())
-        .read("start_here", json!({"bot":"gamma"}))
-        .await
-        .expect("snapshot");
-    assert_eq!(owned().await, 0);
-
-    handler
-        .call("start_here", json!({"bot":"gamma"}))
-        .await
-        .expect("boot");
-    assert_eq!(owned().await, 1);
 }
 
 #[tokio::test]
@@ -160,63 +80,6 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
         }
     }
     assert_eq!(after, expected);
-}
-
-#[tokio::test]
-async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() {
-    let handler = room().await;
-    let grader = Harness::new(handler.clone());
-    grader.seed("bot:assistant", vec![
-        SeedWrite::AsTheOccupant("add_entity".into(), json!({
-            "kind":"person", "handle":"milhouse", "name":"Milhouse", "source":"the room"
-        })),
-        SeedWrite::AsTheOccupant("capture".into(), json!({
-            "subject":"person:milhouse", "content":"Milhouse prefers blue", "provenance":"testimony", "sets":{"colour":"blue"}
-        })),
-        SeedWrite::AsTheOccupant("post_message".into(), json!({
-            "to":"assistant", "subject":"the room's goal", "body":"Find the colour Milhouse prefers"
-        })),
-    ]).await.expect("furnished");
-    let facts = handler
-        .reads
-        .recall(&EntityId("person:milhouse".into()))
-        .expect("facts");
-    assert_eq!(facts.len(), 1);
-    assert_eq!(
-        handler
-            .reads
-            .fields(&EntityId("person:milhouse".into()))
-            .expect("fields")["colour"],
-        "blue"
-    );
-    let history = handler
-        .reads
-        .claim_history(&facts[0].address())
-        .expect("history");
-    assert_eq!(
-        history
-            .last()
-            .expect("the seed write")
-            .bot
-            .as_ref()
-            .map(EntityId::as_str),
-        Some("bot:assistant")
-    );
-    assert!(history.iter().all(|write| write.session.is_none()));
-    let mail = handler.mailboxes.all();
-    assert_eq!(mail.len(), 1);
-    assert_eq!(mail[0].sender, "bot:assistant");
-    let events = handler
-        .mailboxes
-        .message_history(&mail[0].id)
-        .await
-        .expect("mail history");
-    // A message nobody has handled has no events yet, so the check below is empty
-    // by nature; what holds the seeded message to no run is its own record.
-    assert!(mail[0].posted_by_session.is_none(), "{:?}", mail[0]);
-    assert!(events.iter().all(|event| event.by_session.is_none()));
-    assert!(held_runs(&handler, &EntityId("bot:assistant".into())).is_empty());
-    assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
 #[tokio::test]

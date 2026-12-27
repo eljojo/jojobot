@@ -67,7 +67,6 @@ pub(crate) fn with_sessions_port_and_memory() -> (Jojobot, crate::harness::Serve
     let jojobot = Jojobot::new(
         served.ports(),
         Arc::new(SpySearch::default()),
-        served.mail.clone(),
         served.teachings(),
         crate::harness::seeded_registry(),
     )
@@ -98,7 +97,6 @@ pub(crate) fn connection_sharing(
     Jojobot::new(
         served.ports(),
         Arc::new(SpySearch::default()),
-        served.mail.clone(),
         served.teachings(),
         registry,
     )
@@ -120,7 +118,6 @@ pub(crate) fn connection_sharing(
 /// the gap this whole class of bug shipped through.
 pub(crate) struct NoAffinity {
     pub(crate) served: crate::harness::Served,
-    pub(crate) mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     pub(crate) teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     /// Process-wide, exactly as it is in production: the connections come
     /// and go, the handles this process issued do not.
@@ -185,7 +182,6 @@ impl NoAffinity {
     pub(crate) fn new() -> Self {
         let served = crate::harness::Served::bare();
         NoAffinity {
-            mailboxes: served.mail.clone(),
             served,
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: crate::harness::seeded_registry(),
@@ -197,7 +193,6 @@ impl NoAffinity {
         Jojobot::new(
             self.served.ports(),
             Arc::new(SpySearch::default()),
-            self.mailboxes.clone(),
             self.teachings.clone(),
             // **The one thing a reconnect must NOT rebuild.** A handle is
             // an address across connections or it is nothing.
@@ -384,7 +379,6 @@ pub(crate) async fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogSt
     Jojobot::new(
         served.ports(),
         Arc::new(SpySearch::default()),
-        served.mail.clone(),
         served.teachings(),
         seeded_registry(),
     )

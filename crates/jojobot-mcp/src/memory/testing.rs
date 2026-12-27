@@ -426,14 +426,12 @@ fn pair_over(
     first: &crate::harness::Served,
     second: &crate::harness::Served,
 ) -> (Jojobot, Jojobot) {
-    let boxes = first.mail.clone();
     let teachings = first.teachings();
     let registry = seeded_registry();
     let on = |world: &crate::harness::Served| {
         Jojobot::new(
             world.ports(),
             Arc::new(SpySearch::default()),
-            boxes.clone(),
             teachings.clone(),
             registry.clone(),
         )

@@ -19,12 +19,7 @@ async fn asked(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
 }
 
 async fn letters(jojobot: &Jojobot) -> usize {
-    jojobot
-        .mailboxes
-        .scan_messages()
-        .await
-        .expect("the mail reads")
-        .len()
+    crate::mailboxes::testing::mail_of(jojobot).all().len()
 }
 
 async fn names_as_operator(jojobot: &Jojobot, served: &Served, handle: &str) {

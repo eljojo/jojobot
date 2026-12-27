@@ -201,9 +201,6 @@ impl FamilyPort for SessionFaults {
     }
     async fn submit(&self, members: Vec<Member>, at: jiff::Timestamp) -> Result<(), LogError> {
         if holds(&self.refusing, &members) {
-            if let Some((held, _)) = receipt {
-                held.failed();
-            }
             return Err(LogError::Store(
                 "the sessions log refuses this write".into(),
             ));

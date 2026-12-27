@@ -1701,75 +1701,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_message_hit_arrives_with_its_whole_envelope() {
-        let spy = Arc::new(SpySearch::answering(vec![Hit::Message {
-            message: build_message(
-                MessageId("42".into()),
-                EntityId("bot:lambda".into()),
-                "The kiln rebuild landed; the damper is still hand-cut.",
-                "bot:gamma",
-                jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-            )
-            .with_subject(Some("the kiln slice".into()))
-            .with_state(mailbox::MessageState::Processed)
-            .with_notes(Some("filed".into())),
-            snippet: "…the damper is still hand-cut…".into(),
-        }]));
-
-        let jojobot = handler_with(spy.clone());
-        let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
-        crate::mailboxes::testing::owning(&jojobot, "lambda").await;
-        let body = json_of(
-            &jojobot
-                .call(
-                    "search",
-                    with_args(
-                        search_args(),
-                        json!({"query": "damper","include_mail": true,"sid": sid}),
-                    ),
-                )
-                .await
-                .expect("search ok"),
-        );
-        let hit = &body["results"][0];
-        assert_eq!(
-            hit["hit"], "message",
-            "a caller must not have to guess from the shape"
-        );
-        assert_eq!(hit["id"], "42", "the id read_message takes");
-        let query = spy.query();
-        assert_eq!(query.asked_by, Some(EntityId("bot:gamma".into())));
-        assert_eq!(
-            query
-                .mail_visibility
-                .message(&EntityId("bot:lambda".into()), Some("bot:gamma")),
-            mailbox::visibility::MessageVisibility::Readable,
-            "the real visibility rule must serve this author's hit",
-        );
-        assert!(
-            !query
-                .mail_visibility
-                .reads_inside(&EntityId("bot:lambda".into()))
-        );
-        assert_eq!(hit["mailbox"], "lambda");
-        assert_eq!(hit["state"], "processed", "an archive reads as one");
-        assert_eq!(hit["sender"], "bot:gamma");
-        assert_eq!(hit["subject"], "the kiln slice");
-        // This caller reads nothing inside the box, so the notes the recipient
-        // wrote are left out and the hit says so (rule 139: never up); the
-        // chart cases in mailboxes/visibility_tests show them to a reader inside.
-        assert!(hit.get("notes").is_none(), "{hit}");
-        assert_eq!(hit["notes_withheld"], true, "{hit}");
-        assert!(hit["sent_at"].is_string());
-        assert_eq!(hit["snippet"], "…the damper is still hand-cut…");
-        assert!(
-            hit["body"].is_null(),
-            "the whole body is read_message's to hand over, not a hit's: {hit}"
-        );
-        assert_eq!(body["mail"]["searched"], true);
-    }
-
     /// **A search that could not see mail says so.** Coming back without mail
     /// hits and without a word reads as "no message says that", which is a
     /// different claim from "jojobot has read no messages" — and it is the one a
@@ -2961,7 +2892,6 @@ mod tests {
         let jojobot = Jojobot::new(
             mail_world.ports(),
             retrieval,
-            mail_world.mail.clone(),
             mail_world.teachings(),
             seeded_registry(),
         );

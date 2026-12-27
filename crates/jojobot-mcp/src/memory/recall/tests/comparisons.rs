@@ -33,7 +33,6 @@ fn staged_shipped() -> (Jojobot, Served) {
             counting: served.counting.clone(),
         },
         Arc::new(SpySearch::default()),
-        served.mail.clone(),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );

@@ -20,7 +20,6 @@ pub(crate) fn mailbox_world() -> (Jojobot, Served) {
     let handler = Jojobot::new(
         served.ports(),
         Arc::new(SpySearch::default()),
-        served.mail.clone(),
         served.teachings(),
         crate::harness::seeded_registry(),
     )
@@ -46,26 +45,10 @@ pub(crate) async fn counts(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
     )
 }
 
-/// The bot whose box this is — because a box has no separate existence to
-/// create. A fixture that wants a box named `n` is a fixture that wants the
-/// bot `n`, and it gets both.
-///
-/// **`make_box_for` and `fixture_owner` are gone with it.** Both existed to
-/// answer "whose is this one?" about a box minted on its own, and nothing
-/// mints one on its own now: the owner is not chosen, it is the bot whose
-/// name the box carries.
-pub(crate) async fn make_box(jojobot: &Jojobot, name: &str) -> serde_json::Value {
+/// A bot that can be written to. A bot's mail is the mail that names it, so there is
+/// nothing to open beside the bot.
+pub(crate) async fn make_box(jojobot: &Jojobot, name: &str) {
     make_bot(jojobot, name).await;
-    let listed = jojobot
-        .mailboxes
-        .list_mailboxes()
-        .await
-        .expect("list_mailboxes ok");
-    let found = listed
-        .into_iter()
-        .find(|b| b.name.as_str() == name)
-        .unwrap_or_else(|| panic!("the fixture box {name:?} was never opened"));
-    mailbox_json(&found)
 }
 
 /// Post as a bot. `sender` is its bare slug now, not free text: the sender
@@ -135,26 +118,11 @@ pub(crate) async fn owning(jojobot: &Jojobot, bot: &str) -> String {
     as_bot(jojobot, bot)
 }
 
-/// A second box for a bot that already has one — **written straight to the
-/// store**, because no verb on this surface can produce it: a box opens with
-/// its bot, and nothing else opens one. One box per bot is what every read
-/// path is entitled to assume, so this is the damage those paths must report.
-pub(crate) async fn a_second_box(jojobot: &Jojobot, bot: &str, name: &str) {
-    ensure_bot(jojobot, bot).await;
-    assert!(
-        matches!(written, mailbox::Guarded::Written(_)),
-        "the fixture second box {name:?} was never opened, so nothing below is damage"
-    );
-}
-
-/// **The operator's box**: the person is named as the operator and the box is opened under the
-/// name a post would give it. Returns that name.
-pub(crate) async fn a_persons_box(jojobot: &Jojobot, person: &str) -> MailboxName {
+/// **The operator's mail**: the person is named as the operator. Returns the
+/// handle a post names. Returns that handle.
+pub(crate) async fn a_persons_box(jojobot: &Jojobot, person: &str) -> String {
     name_the_operator(jojobot, person).await;
-    let owner = EntityId::new(EntityKind::PERSON, person);
-    opened
-        .expect("the operator's box is opened, or nothing below is private")
-        .name
+    EntityId::new(EntityKind::PERSON, person).0
 }
 
 /// **Name the operator and permit the fixture's bots to post.** A policy case
@@ -212,297 +180,10 @@ pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &
     .await;
 }
 
-/// Every box a handle owns, from the store's own board read.
-pub(crate) async fn boxes_owned_by(jojobot: &Jojobot, owner: &str) -> Vec<MailboxName> {
-    jojobot
-        .mailboxes
-        .list_mailboxes()
-        .await
-        .expect("list_mailboxes ok")
-        .into_iter()
-        .filter(|held| held.owner.as_str() == owner)
-        .map(|held| held.name)
-        .collect()
-}
-
-/// What the store holds in a box, counted from the store's own board read and
-/// not from any verb: the numbers a guard's refusal must leave exactly as they
-/// were.
-pub(crate) async fn store_counts(jojobot: &Jojobot, name: &MailboxName) -> (usize, usize, usize) {
-    let board = jojobot
-        .mailboxes
-        .list_mailboxes()
-        .await
-        .expect("list_mailboxes ok");
-    let held = board
-        .iter()
-        .find(|b| &b.name == name)
-        .unwrap_or_else(|| panic!("no box {name:?} on the board"));
-    (held.counts.new, held.counts.read, held.counts.processed)
-}
-
-/// Faults and read counts on the shared family port, over the real writer State.
-/// No mailbox implementation or second projection stands behind this probe.
-pub(crate) struct MailFaults {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    reads: std::sync::atomic::AtomicUsize,
-    fail_at: std::sync::atomic::AtomicUsize,
-    down: std::sync::atomic::AtomicBool,
-    refuse_writes: std::sync::atomic::AtomicBool,
-    after_at: std::sync::atomic::AtomicUsize,
-    after: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
-}
-
-impl MailFaults {
-    pub(crate) fn over(served: &Served) -> Arc<Self> {
-        Arc::new(Self {
-            inner: served.writer().family_port(),
-            reads: Default::default(),
-            fail_at: Default::default(),
-            down: Default::default(),
-            refuse_writes: Default::default(),
-            after_at: Default::default(),
-            after: Default::default(),
-        })
+/// The mail a handler holds, read past every verb.
+pub(crate) fn mail_of(jojobot: &Jojobot) -> jojobot_domain::log::mail::testing::Mail {
+    jojobot_domain::log::mail::testing::Mail {
+        reads: jojobot.reads.clone(),
+        writes: jojobot.writes.clone(),
     }
-    pub(crate) fn reads(&self) -> usize {
-        self.reads.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    pub(crate) fn fail_after_reads(&self, n: usize) {
-        self.fail_at
-            .store(self.reads() + n, std::sync::atomic::Ordering::SeqCst);
-    }
-    pub(crate) fn read_down(&self, on: bool) {
-        self.down.store(on, std::sync::atomic::Ordering::SeqCst);
-    }
-    pub(crate) fn refuse_writes(&self, on: bool) {
-        self.refuse_writes
-            .store(on, std::sync::atomic::Ordering::SeqCst);
-    }
-    pub(crate) fn failure_pending(&self) -> bool {
-        self.fail_at.load(std::sync::atomic::Ordering::SeqCst) != 0
-    }
-    fn after_reads(&self, n: usize, after: impl FnOnce() + Send + 'static) {
-        *self.after.lock().expect("the read hook") = Some(Box::new(after));
-        self.after_at
-            .store(self.reads() + n, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-impl jojobot_domain::log::projection::FamilyLender for MailFaults {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        use std::sync::atomic::Ordering::SeqCst;
-        let n = self.reads.fetch_add(1, SeqCst) + 1;
-        if self.down.load(SeqCst) || self.fail_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
-            return false;
-        }
-        let lent = self.inner.lend(read);
-        if lent && self.after_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
-            let after = self.after.lock().expect("the read hook").take();
-            if let Some(after) = after {
-                after();
-            }
-        }
-        lent
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for MailFaults {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
-    }
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
-    }
-    async fn submit(
-        &self,
-        members: Vec<jojobot_domain::log::projection::Member>,
-        at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        if self.refuse_writes.load(std::sync::atomic::Ordering::SeqCst) {
-            if let Some((held, _)) = receipt {
-                held.failed();
-            }
-            return Err(jojobot_domain::log::LogError::Store(
-                "the board refuses writes".into(),
-            ));
-        }
-        self.inner.submit(members, at).await
-    }
-}
-
-pub(crate) fn mail_with_faults(
-    served: &Served,
-    faults: Arc<MailFaults>,
-) -> Arc<jojobot_domain::log::mail::Mail> {
-    Arc::new(
-        jojobot_domain::log::mail::Mail::over_log(faults, jojobot_domain::clock::Clock::Real)
-            .serialised_by(served.writer().serial()),
-    )
-}
-
-fn handler_over_mail(served: &Served, mail: Arc<jojobot_domain::log::mail::Mail>) -> Jojobot {
-    Jojobot::new(
-        served.ports(),
-        Arc::new(SpySearch::default()),
-        mail,
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone())
-}
-
-pub(crate) fn handler_with_mailboxes_down(served: Served) -> Jojobot {
-    let faults = MailFaults::over(&served);
-    faults.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    handler_over_mail(&served, mail_with_faults(&served, faults))
-}
-
-pub(crate) fn handler_with_mail_writes_refused(served: Served) -> Jojobot {
-    let faults = MailFaults::over(&served);
-    faults
-        .refuse_writes
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    handler_over_mail(&served, mail_with_faults(&served, faults))
-}
-
-pub(crate) fn counting_handler() -> (Jojobot, Arc<MailFaults>) {
-    let served = Served::bare();
-    let faults = MailFaults::over(&served);
-    (
-        handler_over_mail(&served, mail_with_faults(&served, faults.clone())),
-        faults,
-    )
-}
-
-pub(crate) struct Repointing {
-    faults: Arc<MailFaults>,
-    mail: Arc<jojobot_domain::log::mail::Mail>,
-}
-impl Repointing {
-    pub(crate) fn arm(&self, from: &str, to: &str) {
-        let (from, to, mail) = (
-            EntityId(from.into()),
-            EntityId(to.into()),
-            self.mail.clone(),
-        );
-        self.faults.after_reads(1, move || {
-            crate::harness::on_a_runtime(async move {
-                mail.repoint_owner(&from, &to)
-                    .await
-                    .expect("the repoint commits")
-                    .expect("the owner has a box");
-            });
-        });
-    }
-}
-
-pub(crate) fn renaming_handler() -> (Jojobot, Arc<Repointing>) {
-    let served = Served::bare();
-    let faults = MailFaults::over(&served);
-    let hook = Arc::new(Repointing {
-        faults: faults.clone(),
-        mail: served.mail.clone(),
-    });
-    (
-        handler_over_mail(&served, mail_with_faults(&served, faults)),
-        hook,
-    )
-}
-
-pub(crate) struct Replacing {
-    faults: Arc<MailFaults>,
-    mail: Arc<jojobot_domain::log::mail::Mail>,
-}
-impl Replacing {
-    pub(crate) fn arm(&self, id: &str) {
-        let (id, mail) = (MessageId(id.into()), self.mail.clone());
-        self.faults.after_reads(2, move || {
-            crate::harness::on_a_runtime(async move {
-                let original = mail.by_id(&id).expect("the original is held");
-                mail.leave(
-                    build_new_message(
-                        original.mailbox,
-                        "the sender replaced it",
-                        original.sender,
-                        original.sent_at,
-                    )
-                    .with_supersedes(Some(id)),
-                )
-                .await;
-            });
-        });
-    }
-}
-
-pub(crate) fn superseding_handler() -> (Jojobot, Arc<Replacing>) {
-    let served = Served::bare();
-    let faults = MailFaults::over(&served);
-    let hook = Arc::new(Replacing {
-        faults: faults.clone(),
-        mail: served.mail.clone(),
-    });
-    (
-        handler_over_mail(&served, mail_with_faults(&served, faults)),
-        hook,
-    )
-}
-
-pub(crate) struct Quarantining {
-    faults: Arc<MailFaults>,
-    mail: Arc<jojobot_domain::log::mail::Mail>,
-}
-impl Quarantining {
-    /// Set `id` aside, as the owner of `mailbox`, after the `reads`th mail read from now.
-    pub(crate) fn arm(&self, reads: usize, id: &str, mailbox: &str) {
-        let (id, mailbox, mail) = (
-            MessageId(id.into()),
-            jojobot_domain::mailbox::MailboxName(mailbox.into()),
-            self.mail.clone(),
-        );
-        self.faults.after_reads(reads, move || {
-            crate::harness::on_a_runtime(async move {
-                let acting = jojobot_domain::mailbox::Acting::unnamed(jiff::Timestamp::now());
-                mail.quarantine(&id, &mailbox, "set aside", acting)
-                    .await
-                    .expect("the quarantine commits");
-            });
-        });
-    }
-}
-
-pub(crate) fn quarantining_handler() -> (Jojobot, Arc<Quarantining>) {
-    let served = Served::bare();
-    let faults = MailFaults::over(&served);
-    let hook = Arc::new(Quarantining {
-        faults: faults.clone(),
-        mail: served.mail.clone(),
-    });
-    (
-        handler_over_mail(&served, mail_with_faults(&served, faults)),
-        hook,
-    )
-}
-
-/// Write a bot straight to Memory, with no box — the damage the heal exists
-/// to repair. The surface cannot produce this state, which is the point.
-pub(crate) async fn broken_bot(jojobot: &Jojobot, slug: &str) {
-    jojobot
-        .writes
-        .add_entity(NewEntity {
-            session: None,
-            id: EntityId::new(EntityKind::BOT, slug),
-            name: slug.into(),
-            aliases: Vec::new(),
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            override_token: None,
-            override_reason: None,
-        })
-        .await
-        .expect("the store writes it");
 }

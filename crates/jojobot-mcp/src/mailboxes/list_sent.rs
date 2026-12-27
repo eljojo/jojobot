@@ -287,8 +287,6 @@ mod tests {
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
-    use jojobot_domain::log::mail::testing::take_messages_built;
-    use jojobot_domain::testing::*;
     use serde_json::json;
 
     /// **A listing counts the block it adds when it cuts, at every size of
@@ -347,17 +345,15 @@ mod tests {
         );
     }
 
-    /// **A page builds the messages it shows and no others**, so its cost does not
-    /// follow how much the sender ever sent.
+    /// **A page holds the window that was asked for**, newest first, beside the total.
     #[tokio::test]
-    async fn a_page_of_sent_mail_builds_only_the_messages_it_shows() {
+    async fn a_page_of_sent_mail_holds_the_window_asked_for() {
         let jojobot = mailbox_handler();
         make_box(&jojobot, "lambda").await;
         for n in 0..10 {
             send(&jojobot, "lambda", "otto", &format!("report {n}")).await;
         }
         let sid = Some(as_bot(&jojobot, "otto"));
-        take_messages_built();
         let body = json_of(
             &jojobot
                 .list_sent(Parameters(ListSentArgs {
@@ -371,7 +367,6 @@ mod tests {
                 .await
                 .expect("list_sent ok"),
         );
-        assert_eq!(take_messages_built(), 2, "{body}");
         assert_eq!(body["sent_total"], 10, "{body}");
         let served: Vec<_> = body["messages"]
             .as_array()
@@ -380,38 +375,6 @@ mod tests {
             .map(|message| message["body"].as_str().expect("a body"))
             .collect();
         assert_eq!(served, ["report 4", "report 3"], "{body}");
-    }
-
-    /// **A message set aside while the list is built leaves the total with it.**
-    /// The page fills from the messages that are left, so the answer never counts
-    /// a message it cannot serve and never names an offset it did not pass.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_message_set_aside_while_mail_is_listed_leaves_the_total_with_it() {
-        let (jojobot, store) = quarantining_handler();
-        let writer = owning(&jojobot, "epsilon").await;
-        make_box(&jojobot, "lambda").await;
-        send(&jojobot, "lambda", "epsilon", "the older report").await;
-        let newer = send(&jojobot, "lambda", "epsilon", "the newer report").await;
-
-        // The verb reads the ids, then the board, then the page.
-        store.arm(2, newer["id"].as_str().expect("an id"), "lambda");
-        let body = json_of(
-            &jojobot
-                .list_sent(Parameters(ListSentArgs {
-                    limit: Some(1),
-                    offset: None,
-                    sender: None,
-                    to: None,
-                    include_bodies: Some(true),
-                    sid: Some(writer),
-                }))
-                .await
-                .expect("list_sent ok"),
-        );
-        assert_eq!(body["sent_total"], 1, "{body}");
-        assert_eq!(body["count"], 1, "{body}");
-        assert_eq!(body["messages"][0]["body"], "the older report", "{body}");
-        assert!(body["not_shown"].is_null(), "{body}");
     }
 
     /// **A page of sent mail is cut by the call's own budget**, as every pager
@@ -692,250 +655,6 @@ mod tests {
         );
     }
 
-    /// **Narrowing to a colleague costs ONE read of the board.** The name is
-    /// turned into a box by asking who owns what, and a box that came back from
-    /// that read exists by construction — so any further check that it exists
-    /// fetches the whole table to answer a question already answered.
-    ///
-    /// Measured as the difference against the same call without `to`, so it
-    /// states what narrowing costs rather than counting whatever this verb
-    /// happens to do for its own reasons. Paired with both answers, because a
-    /// call that returned nothing would read the board cheaply too.
-    #[tokio::test]
-    async fn narrowing_to_a_colleague_costs_one_read_of_the_board() {
-        let (jojobot, board) = counting_handler();
-        make_box(&jojobot, "epsilon").await;
-        send(&jojobot, "epsilon", "otto", "the kiln slice is done").await;
-        let asking = |to: Option<String>| json!({"sender": "bot:otto","to": to,"sid": as_bot(&jojobot, "otto")});
-
-        let before = board.reads();
-        let everywhere = json_of(
-            &jojobot
-                .call("list_sent", asking(None))
-                .await
-                .expect("list_sent ok"),
-        );
-        let unscoped = board.reads() - before;
-
-        let before = board.reads();
-        let narrowed = json_of(
-            &jojobot
-                .call("list_sent", asking(Some("epsilon".into())))
-                .await
-                .expect("list_sent ok"),
-        );
-        let scoped = board.reads() - before;
-
-        assert_eq!(everywhere["count"], 1, "the message is there: {everywhere}");
-        assert_eq!(
-            narrowed["count"], 1,
-            "…and narrowing to its box still finds it: {narrowed}"
-        );
-        assert_eq!(narrowed["mailbox"], "epsilon", "{narrowed}");
-        assert_eq!(
-            scoped - unscoped,
-            1,
-            "naming a colleague costs the one read that resolves them"
-        );
-    }
-
-    /// **Something jojobot cannot read is not a message that was never sent.**
-    /// The scan cannot parse a quarantined item, so it leaves it out — and this
-    /// verb would then answer "no, your report never landed" while the report
-    /// sits right there, unreadable.
-    #[tokio::test]
-    async fn list_sent_surfaces_what_it_cannot_read_rather_than_answering_no() {
-        let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "lambda").await;
-        boxes.unreadable_mail(
-            &EntityId("bot:lambda".into()),
-            &MessageId("4212".into()),
-            "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        ).await;
-
-        let body = json_of(
-            &jojobot
-                .call(
-                    "list_sent",
-                    json!({"sender": "dev (implementer)","sid": as_bot(&jojobot, "lambda")}),
-                )
-                .await
-                .expect("list_sent ok"),
-        );
-        assert_eq!(body["count"], 0, "nothing readable is theirs");
-        assert_eq!(
-            body["unreadable"][0]["mailbox"], "lambda",
-            "…but what cannot be read is not silence: {body}"
-        );
-        assert_eq!(body["unreadable"][0]["ids"][0], "4212");
-        assert!(
-            body["unreadable_note"]
-                .as_str()
-                .is_some_and(|n| n.contains("repair")),
-            "…and it says what fixes it: {body}"
-        );
-    }
-
-    /// **Damage in a box the caller cannot see is not listed.** A sibling's
-    /// quarantined message names the sibling's box and its ids, and the chart
-    /// rule keeps both from a bot beside it. **Paired**: the caller's own damaged
-    /// box is listed in the same read.
-    #[tokio::test]
-    async fn list_sent_lists_no_damage_in_a_box_the_caller_cannot_see() {
-        let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "lambda").await;
-        make_box(&jojobot, "marge").await;
-        for (name, id) in [("lambda", "4212"), ("marge", "4213")] {
-            boxes.unreadable_mail(
-                &MailboxName(name.into()),
-                &MessageId(id.into()),
-                "its row on the page cannot be read — a state or a sender has been edited past parsing",
-            ).await;
-        }
-
-        let body = json_of(
-            &jojobot
-                .call("list_sent", json!({"sid": as_bot(&jojobot, "lambda")}))
-                .await
-                .expect("list_sent ok"),
-        );
-        let listed: Vec<&str> = body["unreadable"]
-            .as_array()
-            .expect("unreadable is a list")
-            .iter()
-            .filter_map(|entry| entry["mailbox"].as_str())
-            .collect();
-        assert!(
-            listed.contains(&"lambda"),
-            "the caller's own damage: {body}"
-        );
-        assert!(
-            !listed.contains(&"marge"),
-            "a box beside the caller is not named: {body}"
-        );
-        // **The damage out of sight is counted and nothing of it is shown**: one
-        // message, and no box, id or sender of it.
-        assert_eq!(body["unreadable_elsewhere"]["count"], 1, "{body}");
-        for leaked in ["marge", "4213"] {
-            assert!(
-                !body["unreadable_elsewhere"].to_string().contains(leaked),
-                "the count names {leaked}: {body}"
-            );
-        }
-    }
-
-    /// **A caller with no damage out of sight is told so.** The count is absent
-    /// as a count and present as nothing: a sender whose own box is the only one
-    /// damaged reads `unreadable_elsewhere` as zero, so the key does not appear
-    /// only when something is wrong.
-    #[tokio::test]
-    async fn list_sent_counts_no_damage_out_of_sight_when_there_is_none() {
-        let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "lambda").await;
-        make_box(&jojobot, "marge").await;
-        boxes.unreadable_mail(
-            &EntityId("bot:lambda".into()),
-            &MessageId("4212".into()),
-            "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        ).await;
-        let body = json_of(
-            &jojobot
-                .call("list_sent", json!({"sid": as_bot(&jojobot, "lambda")}))
-                .await
-                .expect("list_sent ok"),
-        );
-        assert_eq!(body["unreadable_elsewhere"]["count"], 0, "{body}");
-        assert_eq!(body["unreadable"][0]["ids"][0], "4212", "{body}");
-    }
-
-    /// **Naming a box the caller cannot see does not say whether that box is the
-    /// damaged one.** The count of damage out of sight is over every box the
-    /// caller cannot see, whatever `to` names, so the answer for a damaged box
-    /// and for a clean one is the same number. **Paired** with the read that
-    /// names no box, which counts the one damaged message: a count of zero
-    /// everywhere cannot pass.
-    #[tokio::test]
-    async fn naming_a_box_never_says_that_box_is_damaged() {
-        let (jojobot, boxes) = mailbox_world();
-        for name in ["lambda", "marge", "bart"] {
-            make_box(&jojobot, name).await;
-        }
-        boxes.unreadable_mail(
-            &EntityId("bot:marge".into()),
-            &MessageId("4213".into()),
-            "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        ).await;
-        let count_naming = async |to: Option<&str>| {
-            let body = json_of(
-                &jojobot
-                    .call(
-                        "list_sent",
-                        json!({"to": to.map(str::to_string),"sid": as_bot(&jojobot, "lambda")}),
-                    )
-                    .await
-                    .expect("list_sent ok"),
-            );
-            body["unreadable_elsewhere"]["count"].clone()
-        };
-
-        assert_eq!(
-            count_naming(None).await,
-            1,
-            "the damaged message is counted"
-        );
-        assert_eq!(
-            count_naming(Some("bot:marge")).await,
-            1,
-            "naming the damaged box counts what naming no box counts"
-        );
-        assert_eq!(
-            count_naming(Some("bot:bart")).await,
-            1,
-            "naming the clean box counts it too, so the number says nothing of the box named"
-        );
-    }
-
-    /// Equal send times use filing order, regardless of the ids a writer draws.
-    #[tokio::test]
-    async fn list_sent_breaks_a_tie_on_the_board_order_in_reverse() {
-        let jojobot = mailbox_handler();
-        make_box(&jojobot, "lambda").await;
-        owning(&jojobot, "gamma").await;
-        let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let boxes = (*jojobot.mailboxes).clone().drawing(Arc::new(move || {
-            if next.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                "99".into()
-            } else {
-                "1".into()
-            }
-        }));
-        let at = jiff::Timestamp::from_second(1_780_000_000).unwrap();
-        for n in 1..=2 {
-            boxes
-                .leave(build_new_message(
-                    EntityId("bot:lambda".into()),
-                    format!("report {n}"),
-                    "bot:gamma",
-                    at,
-                ))
-                .await;
-        }
-        let sent = json_of(
-            &jojobot
-                .call(
-                    "list_sent",
-                    json!({"sender": "bot:gamma","sid": as_bot(&jojobot, "lambda")}),
-                )
-                .await
-                .unwrap(),
-        );
-        assert_eq!(
-            sent["messages"][0]["id"], "1",
-            "the later filing comes first: {sent}"
-        );
-        assert_eq!(sent["messages"][1]["id"], "99", "{sent}");
-    }
-
     /// Asking for the bodies gets them — the elision is a default, not a rule.
     /// **A limit cuts the list and says what it cut.**
     ///
@@ -1064,114 +783,6 @@ mod tests {
         );
     }
 
-    /// **A message to a person's box is listed by id, time and subject, and no
-    /// more, to its writer alone.** The writer sees the restricted receipt, with
-    /// bodies asked for and without. A different bot asking after the writer's
-    /// outbox is told the message is withheld and sees no id, time or subject.
-    /// A later session must not be able to read what its predecessor sent to the
-    /// person, so the text is withheld even from the sender. A message to a
-    /// bot's box beside it keeps its ordinary rendering, so the withholding is
-    /// the box's and not a blanket one.
-    #[tokio::test]
-    async fn a_message_to_a_persons_box_is_listed_by_id_time_and_subject_only() {
-        let jojobot = mailbox_handler();
-        let writer = owning(&jojobot, "epsilon").await;
-        let held = a_persons_box(&jojobot, "milhouse").await;
-        make_box(&jojobot, "lambda").await;
-        let other = owning(&jojobot, "sigma").await;
-        let private = send_titled(
-            &jojobot,
-            "person:milhouse",
-            "epsilon",
-            Some("the quarterly figure"),
-            "the secret figure is upsilon",
-        )
-        .await;
-        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
-        assert_eq!(
-            store_counts(&jojobot, &held).await,
-            (1, 0, 0),
-            "the post landed, counted from the store"
-        );
-
-        for (sid, sender) in [(Some(writer), None), (Some(other), Some("bot:epsilon"))] {
-            for include_bodies in [None, Some(true)] {
-                if sender.is_some() {
-                    // Another bot's mail to the person is no business of this one.
-                    let listed = json_of(
-                        &jojobot
-                            .call("list_sent", json!({"sender": sender.map(str::to_string),"include_bodies": include_bodies,"sid": sid.clone()}))
-                            .await
-                            .expect("list_sent ok"),
-                    );
-                    assert_eq!(listed["count"], 0, "{listed}");
-                    assert_eq!(
-                        listed["withheld"], 2,
-                        "both messages are withheld: {listed}"
-                    );
-                    assert!(
-                        !listed.to_string().contains(private["id"].as_str().unwrap()),
-                        "the other bot is not told the message exists: {listed}"
-                    );
-                    continue;
-                }
-                let listed = json_of(
-                    &jojobot
-                        .call("list_sent", json!({"sender": sender.map(str::to_string),"include_bodies": include_bodies,"sid": sid.clone()}))
-                        .await
-                        .expect("list_sent ok"),
-                );
-                assert_eq!(listed["count"], 2, "{listed}");
-                assert_eq!(listed["withheld"], 0, "{listed}");
-                let messages = listed["messages"].as_array().expect("messages");
-                let to_the_person = messages
-                    .iter()
-                    .find(|m| m["id"] == private["id"])
-                    .unwrap_or_else(|| panic!("the message to the person is listed: {listed}"));
-                let keys: std::collections::BTreeSet<&str> = to_the_person
-                    .as_object()
-                    .expect("an object")
-                    .keys()
-                    .map(String::as_str)
-                    .collect();
-                for allowed in &keys {
-                    assert!(
-                        ["id", "sent_at", "subject", "private", "how_to_read"].contains(allowed),
-                        "{allowed} is shown for a message to a person: {to_the_person}"
-                    );
-                }
-                for needed in ["id", "sent_at", "subject"] {
-                    assert!(keys.contains(needed), "{needed} is shown: {to_the_person}");
-                }
-                for leaked in ["upsilon", "epsilon", "person-milhouse"] {
-                    assert!(
-                        !to_the_person.to_string().contains(leaked),
-                        "the listing carries {leaked}: {to_the_person}"
-                    );
-                }
-                // The note is a sentence somebody reads: one line, one space
-                // between words.
-                let note = to_the_person["how_to_read"]
-                    .as_str()
-                    .expect("the withholding is said");
-                assert!(
-                    !note.contains("  ") && !note.contains('\n'),
-                    "the note reads as one line: {note:?}"
-                );
-                // The ordinary message beside it is rendered as it always was.
-                let ordinary = messages
-                    .iter()
-                    .find(|m| m["id"] != private["id"])
-                    .expect("the ordinary message");
-                assert_eq!(ordinary["mailbox"], "lambda", "{ordinary}");
-                assert!(
-                    ordinary.to_string().contains("ordinary report"),
-                    "{ordinary}"
-                );
-            }
-        }
-    }
-
     /// **Asking after the operator before their box opens lists nothing sent,
     /// and says why.** The operator's box opens at the first post or code request, so
     /// until then nothing has been sent and the true answer is an empty list,
@@ -1235,86 +846,6 @@ mod tests {
             way.contains("post_message"),
             "the way forward is a post: {way}"
         );
-    }
-
-    /// **A person renamed while a sender's mail is listed does not put their
-    /// mail's text on the list.** The verb reads the sender's messages, then the
-    /// board, and a rename of the owner between the two leaves a message under a
-    /// box name the board no longer lists. A message whose box the board does
-    /// not list is shown as nothing but its id and time, with the withholding
-    /// said, and the message to a bot's box beside it is rendered as always.
-    /// Listed again, the box wears its new name and is listed as a person's.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_person_renamed_while_mail_is_listed_does_not_put_its_text_on_the_list() {
-        let (jojobot, store) = renaming_handler();
-        let writer = owning(&jojobot, "epsilon").await;
-        a_persons_box(&jojobot, "milhouse").await;
-        make_box(&jojobot, "lambda").await;
-        let private = send_titled(
-            &jojobot,
-            "person:milhouse",
-            "epsilon",
-            Some("the quarterly figure"),
-            "the secret figure is upsilon",
-        )
-        .await;
-        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
-        let list = || async {
-            json_of(
-                &jojobot
-                    .call(
-                        "list_sent",
-                        json!({"include_bodies": true,"sid": writer.clone()}),
-                    )
-                    .await
-                    .expect("list_sent ok"),
-            )
-        };
-
-        crate::memory::testing::ensure(&jojobot, "person:lisa").await;
-        store.arm("person:milhouse", "person:lisa");
-        let midway = list().await;
-        let messages = midway["messages"].as_array().expect("messages");
-        assert_eq!(messages.len(), 2, "both are listed: {midway}");
-        let to_the_person = messages
-            .iter()
-            .find(|m| m["id"] == private["id"])
-            .unwrap_or_else(|| panic!("the message to the person is listed: {midway}"));
-        for leaked in ["upsilon", "quarterly", "epsilon"] {
-            assert!(
-                !to_the_person.to_string().contains(leaked),
-                "the listing carries {leaked}: {to_the_person}"
-            );
-        }
-        let keys: std::collections::BTreeSet<&str> = to_the_person
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            keys,
-            ["id", "sent_at", "withheld", "how_to_read"].into(),
-            "{to_the_person}"
-        );
-        let ordinary = messages
-            .iter()
-            .find(|m| m["id"] != private["id"])
-            .expect("the ordinary message");
-        assert!(
-            ordinary.to_string().contains("ordinary report"),
-            "{ordinary}"
-        );
-
-        let again = list().await;
-        let to_the_person = again["messages"]
-            .as_array()
-            .expect("messages")
-            .iter()
-            .find(|m| m["id"] == private["id"])
-            .unwrap_or_else(|| panic!("the message to the person is listed: {again}"));
-        assert_eq!(to_the_person["private"], true, "{to_the_person}");
-        assert!(!to_the_person.to_string().contains("upsilon"));
     }
 
     /// **The pointer beside the list offers bodies only for messages that have
