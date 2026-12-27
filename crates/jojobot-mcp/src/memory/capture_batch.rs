@@ -325,24 +325,26 @@ mod tests {
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );
-        // This world has its own log, so the key the cases send is noted in it.
-        jojobot
-            .session_log
-            .stage_key(
-                jojobot_domain::log::RunId(crate::harness::TEST_RUN.into()),
-                EntityId("bot:gamma".into()),
-                crate::harness::TEST_SID,
-                jiff::Timestamp::now(),
-            )
-            .await
-            .unwrap();
-        ensure(&jojobot, "document:alpha").await;
-        ensure(&jojobot, "document:beta").await;
+        for document in ["document:alpha", "document:beta"] {
+            world
+                .writes
+                .add_entity(jojobot_domain::memory::NewEntity::new(
+                    EntityId(document.into()),
+                    document,
+                    "fixture",
+                ))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        // This world has its own log, so the cases send the key of a session it booted.
+        let sid = crate::harness::booted(&jojobot, "gamma").await;
         capture_ok(
             &jojobot,
             with_args(
                 capture_args("document:alpha", "the document holds three records"),
-                json!({"sets": {"record_capacity": "3"}}),
+                json!({"sets": {"record_capacity": "3"}, "sid": sid.clone()}),
             ),
         )
         .await;
@@ -365,7 +367,7 @@ mod tests {
             &jojobot,
             "put_document",
             serde_json::json!({
-                "document": "document:alpha", "markdown": text,
+                "document": "document:alpha", "markdown": text, "sid": sid.clone(),
             }),
         )
         .await;
@@ -382,7 +384,7 @@ mod tests {
             &jojobot,
             "put_document",
             serde_json::json!({
-                "document": "document:beta", "markdown": text,
+                "document": "document:beta", "markdown": text, "sid": sid.clone(),
             }),
         )
         .await;
