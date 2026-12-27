@@ -507,6 +507,32 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// **A start line that was in the output before the command began is not its
+    /// own.** A log that several phases append to holds the lines of earlier
+    /// runs, and one of them must not start this command's clock.
+    #[test]
+    fn a_line_written_before_the_command_began_starts_no_clock() {
+        let (path, mut out) = output("earlier");
+        writeln!(out, "     Running unittests a (/no/such/binary)").unwrap();
+        let mut command = Command::new("sleep");
+        command
+            .arg("8")
+            .stdout(out.try_clone().unwrap())
+            .stderr(out.try_clone().unwrap());
+        let ran = run_job_for(
+            Duration::from_secs(1),
+            &mut command,
+            None,
+            &path,
+            &out,
+            "sleep",
+            Clock::PerExecutable,
+        )
+        .unwrap();
+        assert_eq!(ran, Some(true));
+        let _ = std::fs::remove_file(path);
+    }
+
     /// **A stop wins over a deadline.** A command that both a stop and its deadline
     /// reach is killed as not run and leaves no marker, so it is not charged.
     #[test]

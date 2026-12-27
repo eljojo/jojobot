@@ -309,3 +309,139 @@ fn a_timeout_in_a_bundled_group_is_not_written_over_by_the_next_binary() {
         ran.log
     );
 }
+
+/// **A fake `cargo` for `bar narrow`.** The listings name two cases. The test run
+/// prints its `Running` line, two of libtest's long-running warnings and the result
+/// of the first case only, and then waits for twenty seconds on a child. The stub
+/// records that child and the bar that started it.
+fn write_narrow_cargo(dir: &Path) -> PathBuf {
+    let path = dir.join("cargo");
+    let script = r#"#!/bin/sh
+case " $* " in
+  *" --list "*)
+    case " $* " in
+      *" --ignored "*) ;;
+      *) printf '%s\n' 'cases::finishes_late: test' 'cases::never_finishes: test' ;;
+    esac
+    exit 0 ;;
+esac
+case "$1" in
+  test)
+    tool="$(command -v sleep)"
+    echo "     Running tests/cases.rs ($tool)"
+    echo 'test cases::finishes_late has been running for over 60 seconds'
+    echo 'test cases::never_finishes has been running for over 60 seconds'
+    echo 'test cases::finishes_late ... ok'
+    "$tool" 20 &
+    echo $! > "$(dirname "$0")/sleep.pid"
+    echo $PPID > "$(dirname "$0")/bar.pid"
+    wait
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+"#;
+    support::write_loop_cargo(&path, script);
+    path
+}
+
+fn narrow_over_a_hang(dir: &Path, deadline: &str) -> Command {
+    support::loop_repository(dir);
+    let mut command = support::bar_in(dir);
+    command
+        .args(["narrow", "--crate", "jojobot-bar"])
+        .env("CARGO", write_narrow_cargo(dir))
+        .env("BAR_BINARY_DEADLINE_SECS", deadline)
+        .env_remove("BAR_BUNDLE")
+        .env_remove("UPGRADE_FIXTURE_DIR");
+    command
+}
+
+fn gone(pid: &str) -> bool {
+    (0..30).any(|_| {
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .expect("run kill")
+            .status
+            .success();
+        if alive {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        !alive
+    })
+}
+
+/// **A targeted run whose test makes no progress ends itself.** The verdict names
+/// the binary and the case that had not finished, and the processes the binary
+/// started are gone.
+#[test]
+fn a_narrow_run_past_its_deadline_names_the_case_and_leaves_no_process() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-bar-narrow-hang"));
+    fs::create_dir_all(&dir).expect("scratch dir");
+    let began = Instant::now();
+    let out = support::output_fenced(&mut narrow_over_a_hang(&dir, "2")).expect("run bar");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "narrow waited {:?} for a hung binary\n{stdout}",
+        began.elapsed()
+    );
+    let named: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("TIMED OUT"))
+        .collect();
+    assert!(
+        named.iter().any(|line| line.contains("tests/cases.rs")),
+        "the verdict does not name the binary\n{stdout}"
+    );
+    assert!(
+        named
+            .iter()
+            .any(|line| line.contains("cases::never_finishes")),
+        "the verdict does not name the case that hung\n{stdout}"
+    );
+    assert!(
+        !named
+            .iter()
+            .any(|line| line.contains("cases::finishes_late")),
+        "a case that finished is named as hung\n{stdout}"
+    );
+    let pid = fs::read_to_string(dir.join("sleep.pid")).expect("the stub recorded its child");
+    assert!(gone(&pid), "process {} outlived the run", pid.trim());
+}
+
+/// **A stopped narrow run takes its test processes with it.** The signal reaches
+/// the bar alone, as a cancelled job or an interrupt does.
+#[test]
+fn a_narrow_run_that_is_told_to_stop_leaves_no_process() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-bar-narrow-stop"));
+    fs::create_dir_all(&dir).expect("scratch dir");
+    let mut command = narrow_over_a_hang(&dir, "60");
+    let run = std::thread::spawn(move || support::output_fenced(&mut command).expect("run bar"));
+    let bar = (0..300)
+        .find_map(|_| {
+            let pid = fs::read_to_string(dir.join("bar.pid")).unwrap_or_default();
+            if !pid.ends_with('\n') {
+                std::thread::sleep(Duration::from_millis(100));
+                return None;
+            }
+            Some(pid)
+        })
+        .expect("the stub reached its wait");
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", bar.trim()])
+            .status()
+            .expect("run kill")
+            .success()
+    );
+    let out = run.join().expect("the run ends");
+    assert!(!out.status.success());
+    let pid = fs::read_to_string(dir.join("sleep.pid")).expect("the stub recorded its child");
+    assert!(
+        gone(&pid),
+        "process {} outlived the stopped run",
+        pid.trim()
+    );
+}
