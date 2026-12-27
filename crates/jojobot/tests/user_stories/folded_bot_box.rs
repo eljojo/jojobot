@@ -13,7 +13,7 @@ use super::box_as;
 use super::dsl::Story;
 
 /// A bot written to the store with no box, as a creation cut short leaves it.
-async fn without_a_box(story: &Story, handle: &str, name: &str) {
+pub(super) async fn without_a_box(story: &Story, handle: &str, name: &str) {
     story
         .writes()
         .add_entity(NewEntity::new(EntityId(handle.into()), name, "user-named"))
