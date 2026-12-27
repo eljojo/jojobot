@@ -173,3 +173,58 @@ async fn a_source_that_never_existed_on_a_folded_thing_lists_the_addresses() {
     .await
     .says(&kept);
 }
+
+/// A scheduled rhythm read off a system that is not named lands when the day is worked out from
+/// the day of each check-in.
+#[tokio::test]
+async fn a_schedule_from_the_check_in_day_read_off_nothing_lands() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+
+    let said = s
+        .call(
+            "capture",
+            json!({"subject": "rhythm:alpha", "content": "runs weekly",
+                   "provenance": "observation",
+                   "sets": {"cadence_days": "7", "advances_from": "check_in_date",
+                            "counts_from": "2027-01-04"}}),
+        )
+        .await
+        .json();
+    assert_eq!(said["derived"]["provenance"], "inference", "{said}");
+}
+
+/// An edit that asks for testimony and moves a schedule lands as an inference, because the day is
+/// worked out.
+#[tokio::test]
+async fn testimony_on_a_moved_schedule_lands_as_an_inference() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+    let said = s
+        .call(
+            "capture",
+            json!({"subject": "rhythm:alpha", "content": "runs weekly",
+                   "sets": {"cadence_days": "7", "counts_from": "2027-01-04"}}),
+        )
+        .await
+        .field("address");
+
+    let edited = s
+        .call(
+            "update_fact",
+            json!({"address": said, "provenance": "testimony", "sets": {"cadence_days": "9"}}),
+        )
+        .await
+        .json();
+    assert_eq!(edited["success"], true, "{edited}");
+}

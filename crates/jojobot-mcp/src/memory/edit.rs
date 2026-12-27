@@ -227,9 +227,9 @@ impl Jojobot {
                 turn.edit(&address, patch.clone())
             })
         };
-        // **An observation that names no source stands only when the day this edit moves is
+        // **A provenance the write rule refuses stands only when the day this edit moves is
         // worked out**, which makes it an inference. Which it is shows after the write.
-        let (mut unsourced, mut derives) = (false, false);
+        let (mut held_back, mut derives) = (None, false);
         let record = self.with_its_day(turn, home, &named, &had, today, |turn, moved| {
             if let Some((day, worked_out)) = moved {
                 derives = worked_out;
@@ -242,17 +242,21 @@ impl Jojobot {
                     .or(patch.provenance.take());
             }
             match lay(turn, &mut patch) {
-                Err(MemoryError::UnsourcedObservation) => {
-                    unsourced = true;
+                Err(
+                    refused @ (MemoryError::UnsourcedObservation
+                    | MemoryError::UnconfirmedPromotion),
+                ) => {
                     turn.back_to(&start);
                     patch.provenance = Some(Provenance::Inference);
-                    lay(turn, &mut patch).map_err(|_| MemoryError::UnsourcedObservation)
+                    let laid = lay(turn, &mut patch);
+                    held_back = Some(refused);
+                    laid
                 }
                 laid => laid,
             }
         })?;
-        if unsourced && !derives {
-            return Err(MemoryError::UnsourcedObservation.into());
+        if let Some(refused) = held_back.filter(|_| !derives) {
+            return Err(refused.into());
         }
         for (chunk, key, value) in rest {
             let fields = [(key.to_string(), value)].into();

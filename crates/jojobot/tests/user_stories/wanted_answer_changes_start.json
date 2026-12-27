@@ -296,5 +296,15 @@
     "story": "edits_that_must_still_be_refused::a_source_that_never_existed_on_a_folded_thing_lists_the_addresses",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::a_schedule_from_the_check_in_day_read_off_nothing_lands",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::testimony_on_a_moved_schedule_lands_as_an_inference",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
