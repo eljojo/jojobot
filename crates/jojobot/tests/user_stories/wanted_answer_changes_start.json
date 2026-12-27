@@ -306,5 +306,10 @@
     "story": "edits_that_must_still_be_refused::testimony_on_a_moved_schedule_lands_as_an_inference",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::half_an_edge_beside_ticks_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

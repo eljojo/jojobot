@@ -113,6 +113,8 @@ impl Item {
             })
         };
         let tick = |tick: TickArg| {
+            // A tick draws no edge, and half an edge is still refused rather than dropped.
+            edge_of(args.shape.as_deref(), args.object.as_deref())?;
             let (content, tick) = (args.content.clone(), Some(tick));
             Ok::<_, Halt>(Item {
                 content,

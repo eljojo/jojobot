@@ -228,3 +228,29 @@ async fn testimony_on_a_moved_schedule_lands_as_an_inference() {
         .json();
     assert_eq!(edited["success"], true, "{edited}");
 }
+
+/// Half an edge beside ticks is refused, and the entry stays open.
+#[tokio::test]
+async fn half_an_edge_beside_ticks_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "Alpha").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "user-named",
+               "parent": "project:alpha", "sets": {"tick": "sink"}}),
+    )
+    .await;
+    let tent = written(&s, "list:packing", "tent", json!({})).await;
+
+    for half in [
+        json!({"shape": "about"}),
+        json!({"object": "project:alpha"}),
+    ] {
+        let mut args = json!({"subject": "list:packing", "content": "packed",
+                              "ticks": [{"entry": tent, "act": "done"}]});
+        for (key, value) in half.as_object().into_iter().flatten() {
+            args[key] = value.clone();
+        }
+        s.refused("capture", args).await.says("\"wrote\":false");
+    }
+}
