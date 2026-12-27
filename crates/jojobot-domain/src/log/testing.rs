@@ -64,29 +64,9 @@ impl projection::FamilyPort for Unlent {
     async fn settle(&self) -> Result<(), LogError> {
         self.unsettled.clone().map_or(Ok(()), Err)
     }
-    async fn submit(
-        &self,
-        _: Option<(crate::request::Reservation, String)>,
-        _: Vec<projection::Member>,
-        _: jiff::Timestamp,
-    ) -> Result<(), LogError> {
+    async fn submit(&self, _: Vec<projection::Member>, _: jiff::Timestamp) -> Result<(), LogError> {
         Err(LogError::Store("the writer is gone".into()))
     }
-}
-
-/// The request ledger over a log that cannot be settled: every call is a store error.
-pub fn unlent_requests() -> crate::request::Ledger {
-    unsettled_requests(LogError::Store("the writer is gone".into()))
-}
-
-/// The request ledger over a log whose settling answers `error`.
-pub fn unsettled_requests(error: LogError) -> crate::request::Ledger {
-    crate::request::Ledger::over_log(
-        std::sync::Arc::new(Unlent {
-            unsettled: Some(error),
-        }),
-        crate::clock::Clock::default(),
-    )
 }
 
 /// The memory writes over a log whose settling answers `error`.
@@ -95,24 +75,6 @@ pub fn unsettled_writes(error: LogError) -> claims::Writes {
         std::sync::Arc::new(Unlent {
             unsettled: Some(error),
         }),
-        crate::clock::Clock::default(),
-    )
-}
-
-/// The mail handle over a log whose settling answers `error`.
-pub fn unsettled_mail(error: LogError) -> mail::Mail {
-    mail::Mail::over_log(
-        std::sync::Arc::new(Unlent {
-            unsettled: Some(error),
-        }),
-        crate::clock::Clock::default(),
-    )
-}
-
-/// The mail handle over a State that cannot be lent.
-pub fn unlent_mail() -> mail::Mail {
-    mail::Mail::over_log(
-        std::sync::Arc::new(Unlent::default()),
         crate::clock::Clock::default(),
     )
 }

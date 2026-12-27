@@ -266,13 +266,13 @@ impl Story {
     /// **A message in a box the store cannot read**, planted past the served
     /// surface and then seen by the server, as a restart would see it: the card
     /// is quarantined, so no verb lists it and a count reports it.
-    pub async fn mail_is_unreadable_in(&self, mailbox: &str, id: &str) {
+    pub async fn mail_is_unreadable_in(&self, owner: &str, id: &str) {
         self.stack
             .as_ref()
             .expect("the shared log stack")
             .harness
             .unreadable_mail(
-                &jojobot_domain::mailbox::MailboxName(mailbox.to_string()),
+                owner,
                 &jojobot_domain::mailbox::MessageId(id.to_string()),
                 "its row on the page cannot be read",
             )

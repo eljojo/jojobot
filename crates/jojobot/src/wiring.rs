@@ -16,7 +16,7 @@
 //! Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::sessions::Sessions;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -118,8 +118,6 @@ pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>
 /// The three ports left, wrapped in the decorators every jojobot serves
 /// through, once memory is already open.
 pub struct Wired {
-    /// Mention-resolving — what `AppState.mailboxes` is.
-    pub mailboxes: Arc<Mail>,
     /// The lane a call's count and served characters are queued on, written to the
     /// sessions log as one batch.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
@@ -128,24 +126,12 @@ pub struct Wired {
     pub search: Arc<dyn Search>,
 }
 
-/// **Stage two: index mail and the runs, and open `search` over all three.**
-pub fn assemble_ports(indexed: Arc<IndexedMemory>, bare_mail: Arc<Mail>, clock: Clock) -> Wired {
-    let mail_mentioned = bare_mail;
-
-    // **The retrieval port over memory, mail and the runs.** The index hears every write the
-    // writer publishes and reads what changed before search answers.
-    let session_log = mail_mentioned.sessions();
-    let search: Arc<dyn Search> = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
-
-    let counting = Arc::new(jojobot_adapters::counting::Counting::new(
-        session_log,
-        clock,
-    ));
-
+/// **Stage two: the port over memory, mail and the runs.** The index hears every write the writer
+/// publishes, and reads what changed before search answers.
+pub fn assemble_ports(indexed: Arc<IndexedMemory>, sessions: Sessions, clock: Clock) -> Wired {
     Wired {
-        mailboxes: mail_mentioned,
-        counting,
-        search,
+        counting: Arc::new(jojobot_adapters::counting::Counting::new(sessions, clock)),
+        search: Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
     }
 }
 
@@ -190,17 +176,14 @@ pub struct Booted {
     pub reads: jojobot_domain::log::claims::Reads,
     /// What `AppState.search` is.
     pub search: Arc<dyn Search>,
-    /// What `AppState.mailboxes` is.
-    pub mailboxes: Arc<Mail>,
+    /// What `AppState.session_log` is.
+    pub sessions: Sessions,
     /// The counting lane over the sessions log, settled before the store stops.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// What `AppState.teachings` is.
     pub teachings: Arc<dyn Teachings>,
     /// What `AppState.registry` is.
     pub registry: Arc<jojobot_mcp::sid::SessionRegistry>,
-    /// What `AppState.requests` is: the ledger of request ids, in the same store
-    /// the writes are stored in.
-    pub requests: Arc<jojobot_domain::request::Ledger>,
     /// **The clock this server stamps with**, which is what `AppState.clock` is.
     /// The clock the boot was given, continued after the newest stamp the store
     /// already holds when that clock states a day.
@@ -489,10 +472,9 @@ pub async fn boot_store_observed(
     declare_the_kinds(&served, &clock).await?;
     tracing::info!("fold: the claims State answers every memory read");
     open_provisioned(&served.reads(), supplied.clone())?;
-    let mail = Mail::over_log(served.writer().family_port(), clock)
+    let sessions = Sessions::over_log(served.writer().family_port())
         .serialised_by(served.writer().serial())
         .watched_by(observation.clone());
-    let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =
@@ -504,11 +486,8 @@ pub async fn boot_store_observed(
 
     // **Wrapped in the same decorators the story harness shares** — see this
     // module's own doc.
-    let wired = assemble_ports(indexed.clone(), bare_mail_store, clock);
+    let wired = assemble_ports(indexed.clone(), sessions.clone(), clock);
 
-    // Mail goes into the SAME index — one front door, one ranked list. The board is
-    // read once at boot, after the supply reconcile (see `fill_words_search`).
-    let mailboxes: Arc<Mail> = wired.mailboxes;
     // **The retrieval port brings the index level before it answers**, so a search finds the
     // writes that landed before it or refuses.
     let search = wired.search;
@@ -531,10 +510,11 @@ pub async fn boot_store_observed(
     let writes = served
         .writes(clock, &heartbeat)
         .watched_by(observation.clone());
+    let writes = if pushing { writes.pushing() } else { writes };
 
     timed(
         "startup-passes",
-        run_startup_passes(&writes, &served.reads(), &mailboxes, &clock),
+        run_startup_passes(&writes, &served.reads(), &clock),
     )
     .await;
     // **A later boot binds the records a new build supplies**, after the startup
@@ -572,16 +552,10 @@ pub async fn boot_store_observed(
         writes,
         reads: served.reads(),
         search,
-        mailboxes,
+        sessions,
         counting: wired.counting.clone(),
         teachings,
         registry: Arc::default(),
-        requests: Arc::new(
-            served
-                .writer()
-                .requests(clock)
-                .watched_by(observation.clone()),
-        ),
         clock,
         writer: served.writer(),
         snapshots,
@@ -598,28 +572,24 @@ pub async fn boot_store_observed(
 pub async fn run_startup_passes(
     writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
-    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) {
     // **There is never a jojobot with no bot.** The default identity arrives
     // with the software, before anything serves — which is what makes the
     // write gate shippable at all: an identity IS a bot, so a server with none
     // could never create the first one through its own surface.
-    let seeds = jojobot_mcp::seed::startup_seeds(writes, reads, mailboxes, clock).await;
+    let seeds = jojobot_mcp::seed::startup_seeds(writes, reads, clock).await;
     for (bot, seeded) in seeds.identities {
         match seeded {
             jojobot_mcp::seed::Seeded::Created => {
                 tracing::info!(bot, "seeded a shipped identity")
-            }
-            jojobot_mcp::seed::Seeded::BoxOpened => {
-                tracing::info!(bot, "opened the missing box of a shipped identity")
             }
             jojobot_mcp::seed::Seeded::AlreadyThere => {}
             jojobot_mcp::seed::Seeded::Unreachable(why) => tracing::warn!(
                 bot,
                 error = %why,
                 "SHIPPED IDENTITY NOT SEEDED — the error says why, so this instance may have no such \
-                 bot or no box for it. Nothing was lost. A restart puts it right only when the \
+                 bot. Nothing was lost. A restart puts it right only when the \
                  store was unreachable; an exact handle collision needs a person to rename or \
                  merge the thing that holds the handle."
             ),
@@ -637,7 +607,7 @@ pub async fn run_startup_passes(
                 "seeded the instance record"
             )
         }
-        jojobot_mcp::seed::Seeded::AlreadyThere | jojobot_mcp::seed::Seeded::BoxOpened => {}
+        jojobot_mcp::seed::Seeded::AlreadyThere => {}
         jojobot_mcp::seed::Seeded::Unreachable(why) => tracing::warn!(
             error = %why,
             "INSTANCE RECORD NOT SEEDED — nothing was written and nothing was lost; the operator \
@@ -875,8 +845,8 @@ mod tests {
             .expect("not blocked");
         let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
-        let wired = assemble_ports(indexed, world.mail.clone(), Clock::Real);
-        let log = wired.mailboxes.sessions();
+        let wired = assemble_ports(indexed, world.sessions.clone(), Clock::Real);
+        let log = world.sessions.clone();
         let run = RunId("ab12".into());
         let at = jiff::Timestamp::UNIX_EPOCH;
         let write = |text: &'static str, amend: bool| {
@@ -1171,76 +1141,5 @@ mod tests {
             "the boot retires the old spelling on {zone}'s day, not on UTC's {utc_day}"
         );
         store.stop().await;
-    }
-
-    /// Mail reads share the writer State through every handle.
-    #[tokio::test]
-    async fn mail_uses_the_shared_state_inside_the_assembled_stack() {
-        use jojobot_domain::mailbox::MailboxName;
-
-        let world = LogHarness::boot(&Default::default(), &[]).await;
-        let indexed = Arc::new(world.indexed().await);
-        let mail = world.mail.clone();
-        let wired = assemble_ports(indexed, mail.clone(), Clock::Real);
-
-        for (handle, name) in [("bot:gamma", "Gamma"), ("bot:delta", "Delta")] {
-            world
-                .writes
-                .add_entity(jojobot_domain::memory::NewEntity::new(
-                    EntityId(handle.into()),
-                    name,
-                    "fixture",
-                ))
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
-        }
-
-        let post = |body: &str| {
-            build_new_message(
-                MailboxName("gamma".into()),
-                body,
-                "bot:delta",
-                "2026-01-01T00:00:00Z".parse().expect("a fixed instant"),
-            )
-        };
-
-        // Through the stack: both are visible from the outermost port.
-        wired
-            .mailboxes
-            .create_mailbox(
-                &MailboxName("gamma".into()),
-                &EntityId("bot:gamma".into()),
-                None,
-            )
-            .await
-            .expect("create ok")
-            .written()
-            .expect("not blocked");
-        wired
-            .mailboxes
-            .post_message(post("through the stack"))
-            .await
-            .expect("post ok")
-            .written()
-            .expect("not blocked");
-        assert_eq!(
-            wired.mailboxes.scan_messages().await.expect("scan").len(),
-            1,
-            "a post through the outermost port is visible from it"
-        );
-
-        // A second Mail handle still uses this State.
-        mail.post_message(post("around the stack"))
-            .await
-            .expect("post ok")
-            .written()
-            .expect("not blocked");
-        assert_eq!(
-            wired.mailboxes.scan_messages().await.expect("scan").len(),
-            2,
-            "both Mail handles read the State their shared writer applied"
-        );
     }
 }

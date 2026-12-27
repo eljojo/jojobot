@@ -3,9 +3,13 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
-use jojobot_domain::mailbox::visibility::MessageVisibility;
+use crate::memory::Halt;
+use jojobot_domain::log::mail::Post;
+use jojobot_domain::mailbox::visibility::{MailReader, MessageVisibility};
 
 /// How many messages come back when the caller does not say — the same twenty
 /// `search` answers with, and for the same reason: an answer nobody sized is an
@@ -90,266 +94,105 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<ListSentArgs>,
     ) -> Result<Answer, McpError> {
-        // **Your own mail by default.** The sender is derived from the handle
-        // now, so the caller does not have to remember what they called
-        // themselves. Another sender's mail is scoped by the same per-message
-        // predicate as search and read_message, before paging or rendering.
         let caller = match self.caller(args.sid.as_deref()) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        // **A page of no messages is refused**, as `search` refuses it. It cut
-        // every message and named the offset it was given as the one that reads
-        // the rest, so following that pointer repeated the same call.
+        // **A page of no messages is refused**, as `search` refuses it: its pointer would repeat
+        // the same call.
         if args.limit == Some(0) {
             return Ok(mailbox_blocked_body(
                 "ListSent",
                 "list_sent",
-                None,
                 "limit must be at least 1: it is the size of a page. Leave it off for the \
                  twenty newest, or send a larger limit.",
             ));
         }
-        let declared = args
-            .sender
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let own = caller.as_ref().map(|c| c.bot.as_str().to_string());
-        let Some(sender) = declared.map(str::to_string).or(own) else {
-            return Ok(session_unbound());
+        Halt::settle(self.sent(args, caller).await)
+    }
+
+    async fn sent(&self, args: ListSentArgs, caller: Option<Caller>) -> Result<Answer, Halt> {
+        let given = |name: Option<String>| {
+            name.map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
         };
-        let sender = sender.as_str();
-        // **Named as a bot, resolved to their box.** You wrote to a colleague,
-        // so you ask after a colleague — what their box is called is not
-        // something a sender should have to know to check on their own mail.
-        //
-        // This is the whole existence screen: a box that came back from a read
-        // of who owns what is a box that is on the board, so nothing below has
-        // a name left to check.
-        let addressed_to = args.to.as_deref().map(str::trim).filter(|m| !m.is_empty());
-        let mut only: Option<String> = None;
-        let mut operator_unopened = false;
-        if let Some(named) = addressed_to {
-            let addressee = crate::mailboxes::post_message::bot_handle(named);
-            match self.own_box(&addressee).await {
-                OwnBox::The(name) => only = Some(name.as_str().to_string()),
-                // **The operator's box opens at the first post or code request**, so
-                // until then nothing has been sent to it and the true answer is
-                // an empty list. A person who is not the operator has no box
-                // and never will, which is the refusal below.
-                OwnBox::None => match self.instance_operator().await {
-                    Ok(Some(operator)) if operator == addressee => operator_unopened = true,
-                    Ok(_) => return Ok(self.no_such_addressee(&addressee, OwnBox::None).await),
-                    // A record that cannot be read cannot say whether this is
-                    // the operator, so the answer is a failed read, not "no such
-                    // addressee".
-                    Err(e) => {
-                        tracing::warn!(error = %e, "the instance's record could not be read for list_sent");
-                        return Ok(blocked_body(
-                            "ListSent",
-                            &addressee,
-                            &[],
-                            crate::answer::WayForward::memory_store_failure(format!(
-                                "Nothing was read. Whether {addressee} is the operator is {}.",
-                                crate::orientation::instance_zone::operator_unreadable(),
-                            )),
-                        ));
-                    }
-                },
-                // **The same refusal posting gives, and for the same reason.**
-                // This verb answers "did my report land", so a typo answered
-                // with a confident zero says "no, it did not" — and the sender
-                // writes it again, leaving duplicate mail behind the original.
-                elsewhere => return Ok(self.no_such_addressee(&addressee, elsewhere).await),
-            }
-        }
-        let only = only.as_deref();
+        // **Your own mail by default.** Another sender's is shown as far as the caller may read it.
+        let own = caller.as_ref().map(|caller| caller.bot.to_string());
+        let sender = given(args.sender).or(own).ok_or_else(session_unbound)?;
+        // **The same refusal posting gives.** This verb answers "did my report land", so a typo
+        // answered with a confident zero makes the sender write it again.
+        let to = match given(args.to) {
+            Some(to) => Some(self.addressee(&to).await?.addressee),
+            None => None,
+        };
         let bodies = args.include_bodies.unwrap_or(false);
-
-        // Read as ids and boxes, so only the page is ever built: narrowing and
-        // counting cost little however much this sender wrote. **Newest first
-        // is board order backwards**, which holds the tie inside one instant
-        // too; an id is drawn, so it sorts as nothing at all.
-        let (author, listed) = self
-            .mailboxes
-            .sent_listing(sender)
-            .await
-            .map_err(crate::answer::lane_error)?;
-        let mut sent: Vec<_> = listed
-            .into_iter()
-            .rev()
-            .filter(|(_, mailbox)| only.is_none_or(|name| mailbox.as_str() == name))
-            .collect();
-        if operator_unopened {
-            sent.clear();
-        }
-
-        // **Something jojobot cannot read is not a message that was never
-        // sent.** The scan leaves quarantined items out — it cannot parse them,
-        // so it has nothing to return — and this verb answers "did my report
-        // land". Staying silent about them means the honest answer ("something
-        // here is broken") arrives as a confident "no". Their senders are
-        // unreadable too, so they cannot be filtered to this caller; the count
-        // is reported per box and the ids are named — `ids`, in the same
-        // spelling `quarantined_json` uses, and for the same reason.
-        let board = self
-            .mailboxes
-            .list_mailboxes()
-            .await
-            .map_err(crate::answer::lane_error)?;
-        let visible = self
-            .mail_visibility_on(caller.as_ref().map(|caller| &caller.bot), &board)
-            .await?;
-        let before = sent.len();
-        sent.retain(|(_, mailbox)| {
-            visible.message(mailbox, Some(&author)) != MessageVisibility::Withheld
-        });
-        let withheld = before - sent.len();
-        // **The boxes whose mail this listing shows no text of.** Read from the
-        // same board as the unreadable report, so one read answers both.
-        let private: std::collections::BTreeSet<&mailbox::MailboxName> = board
-            .iter()
-            .filter(|b| b.is_private())
-            .map(|b| &b.name)
-            .collect();
-        // The domain decision also withholds text when an owner's rename
-        // leaves a message under a box name the board no longer lists.
-        let unreadable: Vec<serde_json::Value> = board
-            .iter()
-            .filter(|_| !operator_unopened)
-            .filter(|b| only.is_none_or(|name| b.name.as_str() == name))
-            // A person's box is not reported: naming it names whose it is, and
-            // what is wrong with a card in it is that person's to be told.
-            .filter(|b| !b.is_private())
-            .filter(|b| !b.quarantined.is_empty())
-            .filter(|b| visible.message(&b.name, None) == MessageVisibility::Readable)
-            .map(|b| {
-                serde_json::json!({
-                    "mailbox": b.name.as_str(),
-                    "ids": b.quarantined.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-
-        // **Damage in a box this caller cannot see is counted and never shown.**
-        // A message that cannot be read has no readable sender, so one of these
-        // may be the caller's own; the count is all that can be said without
-        // naming a box, an id or a sender. **It is over every box the caller cannot
-        // see, whatever `to` names**: filtered to the named box, the number would
-        // say whether that box is the damaged one.
-        let unreadable_elsewhere: usize = board
-            .iter()
-            .filter(|_| !operator_unopened)
-            .filter(|b| {
-                b.is_private() || visible.message(&b.name, None) != MessageVisibility::Readable
-            })
-            .map(|b| b.quarantined.len())
-            .sum();
-
-        // **The cut is the last thing that happens**, after the ordering, so
-        // what comes back is the newest rather than whatever the store handed
-        // over first. `limit` is the size of a page and `offset` is how many
-        // messages the caller has already read, so a page is a window of the
-        // ordered list and the ceiling can make it shorter.
-        let limit = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
-        let offset = args.offset.map_or(0, |o| o as usize);
-        let mut page = loop {
-            let listed_as: std::collections::BTreeMap<_, _> =
-                sent.iter().skip(offset).take(limit).cloned().collect();
-            let ids: Vec<_> = listed_as.keys().cloned().collect();
-            let mut page = self
-                .mailboxes
-                .messages_by_id(&ids)
-                .await
-                .map_err(crate::answer::lane_error)?;
-            if page.len() == listed_as.len() {
-                // **Each keeps the box name read before the board.** A box
-                // renamed since is then one the board does not list, and its
-                // text stays out.
-                for message in &mut page {
-                    if let Some(mailbox) = listed_as.get(&message.id) {
-                        message.mailbox = mailbox.clone();
-                    }
-                }
-                break page;
+        let limit = args.limit.map_or(DEFAULT_LIMIT, |limit| limit as usize);
+        let offset = args.offset.map_or(0, |offset| offset as usize);
+        let reader = self.mail_reader(caller.as_ref().map(|caller| &caller.bot))?;
+        let sent = self
+            .reads
+            .mail(|post| Sent::of(&post, &sender, to.as_ref(), &reader, offset, limit));
+        let sent = sent.map_err(crate::answer::lane_error)?;
+        let rendered = sent.page.iter().map(|message| {
+            if message.to.kind() == Some(EntityKind::PERSON) {
+                return PageItem::new(private_listing_json(message));
             }
-            // **Set aside since it was listed**: it leaves the list and the
-            // total with it, and the page is cut again.
-            let found: std::collections::BTreeSet<_> = page.iter().map(|m| &m.id).collect();
-            sent.retain(|(id, _)| !listed_as.contains_key(id) || found.contains(id));
-        };
-        page.reverse();
-        let held = sent.len();
-
-        // **Rendered first, so the page can be filled against the ceiling.** A
-        // message with its body that cannot fit under the ceiling even alone is
-        // shown with the body left out and flagged, as a write's receipt is.
-        let rendered: Vec<PageItem> = page
-            .iter()
-            .map(|m| {
-                let mut json = if visible.message(&m.mailbox, Some(&m.sender))
-                    == MessageVisibility::Readable
-                {
-                    if bodies {
-                        message_json(m)
-                    } else {
-                        message_receipt_json(m, None)
-                    }
-                } else if private.contains(&m.mailbox) {
-                    private_listing_json(m)
-                } else {
-                    unlisted_listing_json(m)
-                };
-                if !visible.reads_inside(&m.mailbox) {
-                    withhold_notes(&mut json);
-                }
-                if json["body"].is_string() {
-                    let mut smaller = json.clone();
-                    elide_body(&mut smaller, &m.body);
-                    PageItem::new(json).degrade(smaller)
-                } else {
-                    PageItem::new(json)
-                }
-            })
+            let mut json = if bodies {
+                message_json(message)
+            } else {
+                message_receipt_json(message, None)
+            };
+            if !reader.reads_all_of(&message.to) {
+                withhold_notes(&mut json);
+            }
+            if !bodies {
+                return PageItem::new(json);
+            }
+            // A body that does not fit alone is left out and flagged, as a receipt's is.
+            let mut smaller = json.clone();
+            elide_body(&mut smaller, &message.body);
+            PageItem::new(json).degrade(smaller)
+        });
+        // **A message that cannot be read is not one that was never sent**, and nothing says who
+        // sent it, so it is told by whose mail it is. Damage where the caller may not read is
+        // counted over everybody's mail: counted for the one asked after, the number would say
+        // whether theirs is the damaged one.
+        let (seen, unseen): (Vec<_>, Vec<_>) = sent
+            .damaged
+            .into_iter()
+            .partition(|(owner, _)| reader.reads_all_of(owner));
+        let unreadable: Vec<_> = seen
+            .into_iter()
+            .filter(|(owner, _)| to.as_ref().is_none_or(|to| to == owner))
+            .map(|(owner, ids)| serde_json::json!({ "mailbox": box_name(&owner), "ids": ids }))
             .collect();
-
         let core = serde_json::json!({
             "sender": sender,
-            "mailbox": only,
-            "sent_total": held,
-            "withheld": withheld,
-            "note": operator_unopened.then_some(
-                "the operator's box opens at first post or code request, and nothing was \
-                 sent yet",
-            ),
+            "mailbox": to.as_ref().map(box_name),
+            "sent_total": sent.total,
+            "withheld": sent.withheld,
             "unreadable": unreadable,
             "unreadable_note": "Unreadable messages in boxes you can see are not in the list above — \
                                 it cannot tell who sent them. If one of yours is missing, it \
                                 may be here, and a person has to repair it before any verb \
                                 can act on it.",
             "unreadable_elsewhere": {
-                "count": unreadable_elsewhere,
+                "count": unseen.iter().map(|(_, ids)| ids.len()).sum::<usize>(),
                 "note": "Unreadable messages in boxes you cannot see: only their number is \
                          told. One of them may be yours; a person has to repair it before \
                          any verb can act on it.",
             },
         });
-        // **The shared pager fills the page.** It serves whole messages and
-        // never none, names what it left out under not_shown with the offset
-        // that reads on, and says past_the_end for an offset past the last
-        // message. The count and the pointer to the bodies are measured on the
-        // messages it kept, so the pointer never offers a body the page does
-        // not carry.
         let page = Page {
-            items: rendered,
+            items: rendered.collect(),
             what: "messages",
             offset,
             limit,
-            total: held,
+            total: sent.total,
             not_shown: "not_shown",
             by_id: None,
         };
+        let withheld = sent.withheld;
         let messages = Layer::items("messages", Kind::Core, Tier::High, "list_sent", page)
             .with_count("count")
             .with_frame(move |frame, selected| {
@@ -361,18 +204,55 @@ impl Jojobot {
     }
 }
 
+/// What one sender sent, as far as one reader may read it.
+struct Sent {
+    /// Newest first.
+    page: Vec<Message>,
+    total: usize,
+    withheld: usize,
+    damaged: BTreeMap<EntityId, Vec<MessageId>>,
+}
+
+impl Sent {
+    fn of(
+        post: &Post<'_>,
+        sender: &str,
+        to: Option<&EntityId>,
+        reader: &MailReader,
+        offset: usize,
+        limit: usize,
+    ) -> Self {
+        let mut sent = post.sent_by(sender);
+        sent.retain(|(owner, _)| to.is_none_or(|to| to == owner));
+        let before = sent.len();
+        let author = post
+            .sender(sender)
+            .map_or_else(String::new, |sender| post.sender_name(&sender));
+        sent.retain(|(owner, _)| reader.sees(owner, &author) != MessageVisibility::Withheld);
+        let page = sent
+            .iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .filter_map(|(_, letter)| post.message(letter));
+        Sent {
+            page: page.collect(),
+            total: sent.len(),
+            withheld: before - sent.len(),
+            damaged: post.damaged(),
+        }
+    }
+}
+
 /// **What the top of an answer says about reading bodies**, for the messages it
 /// carries. Said once, beside the list: it is the same sentence for every
 /// message, so carrying it on each one is most of the answer.
 fn how_to_read_bodies(shown: &[&serde_json::Value]) -> String {
-    let withheld = shown
-        .iter()
-        .filter(|m| m["private"] == true || m["withheld"] == true)
-        .count();
+    let withheld = shown.iter().filter(|m| m["private"] == true).count();
     match (withheld, shown.len()) {
         (0, _) => BODIES_POINTER.to_string(),
         (all, total) if all == total => WITHHELD_POINTER.to_string(),
-        _ => format!("{BODIES_POINTER}; the messages marked private or withheld stay out of it"),
+        _ => format!("{BODIES_POINTER}; the messages marked private stay out of it"),
     }
 }
 
@@ -381,11 +261,9 @@ fn how_to_read_bodies(shown: &[&serde_json::Value]) -> String {
 const BODIES_POINTER: &str = "call list_sent again with include_bodies: true — reading permitted \
                               bodies takes no delivery from anybody";
 
-/// What it says instead for a list in which no message can show one: every
-/// message is to a person's box, or its box was renamed while the list was
-/// built.
+/// What it says instead for a list in which every message is to a person.
 const WITHHELD_POINTER: &str = "no text of these messages is shown, however it is asked for: \
-                                each is marked private or withheld";
+                                each is marked private";
 
 /// **A message to a person's box, as a sender is allowed to see it**: its id,
 /// when it was sent and its subject. No body, no opening line, no size, no
@@ -400,20 +278,6 @@ fn private_listing_json(message: &Message) -> serde_json::Value {
         "private": true,
         "how_to_read": "this message is in a person's box, so no bot reads it back, its \
                         writer included",
-    })
-}
-
-/// **A message whose box the board did not list**, as a sender is allowed to see
-/// it: its id and when it was sent. The box was renamed while the answer was
-/// built, so nothing says whether a person owns it, and nothing of it is shown
-/// until a second listing reads the box under its new name.
-fn unlisted_listing_json(message: &Message) -> serde_json::Value {
-    serde_json::json!({
-        "id": message.id.as_str(),
-        "sent_at": message.sent_at.to_string(),
-        "withheld": true,
-        "how_to_read": "the box this message sits in changed name while this list was built, \
-                        so nothing of it is shown; call list_sent again",
     })
 }
 
@@ -884,7 +748,7 @@ mod tests {
         let (jojobot, boxes) = mailbox_world();
         make_box(&jojobot, "pm").await;
         boxes.unreadable_mail(
-            &MailboxName("pm".into()),
+            &EntityId("bot:pm".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -967,7 +831,7 @@ mod tests {
         make_box(&jojobot, "pm").await;
         make_box(&jojobot, "marge").await;
         boxes.unreadable_mail(
-            &MailboxName("pm".into()),
+            &EntityId("bot:pm".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -994,7 +858,7 @@ mod tests {
             make_box(&jojobot, name).await;
         }
         boxes.unreadable_mail(
-            &MailboxName("marge".into()),
+            &EntityId("bot:marge".into()),
             &MessageId("4213".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -1045,16 +909,13 @@ mod tests {
         let at = jiff::Timestamp::from_second(1_780_000_000).unwrap();
         for n in 1..=2 {
             boxes
-                .post_message(build_new_message(
-                    MailboxName("pm".into()),
+                .leave(build_new_message(
+                    EntityId("bot:pm".into()),
                     format!("report {n}"),
                     "bot:gamma",
                     at,
                 ))
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
+                .await;
         }
         let sent = json_of(
             &jojobot

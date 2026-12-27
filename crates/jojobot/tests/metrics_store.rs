@@ -7,24 +7,17 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use jojobot::metrics::{Metrics, Ports, router};
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::Sid;
 use tower::ServiceExt;
 
-async fn mail_fixture() -> Arc<jojobot_domain::log::mail::Mail> {
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    world.mail.clone()
-}
-
 /// The ports of a scrape over a fresh world.
 async fn ports() -> Ports {
-    let mailboxes = mail_fixture().await;
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     Ports {
         clock: jojobot_domain::clock::Clock::default(),
-        sessions: mailboxes.sessions(),
-        mailboxes,
+        sessions: world.sessions.clone(),
     }
 }
 
@@ -67,14 +60,14 @@ async fn process_memory_is_on_each_metrics_scrape() {
 }
 
 #[tokio::test]
-async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name() {
+async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
     let world =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let mailboxes = world.mail.clone();
-    for (name, owner) in [
-        ("quartzite", "bot:assistant"),
-        ("defrag", "bot:defrag"),
-        ("person-milhouse", "person:milhouse"),
+    for owner in [
+        "bot:assistant",
+        "bot:defrag",
+        "bot:quartzite",
+        "person:milhouse",
     ] {
         world
             .writes
@@ -87,26 +80,50 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
             .unwrap()
             .written()
             .unwrap();
-        mailboxes
-            .create_mailbox(&MailboxName(name.into()), &EntityId(owner.into()), None)
-            .await
-            .unwrap()
-            .written()
-            .expect("the stored name and owner are accepted independently");
     }
+    let instance = EntityId("topic:instance".into());
+    let made = world
+        .writes
+        .add_entity(NewEntity::new(instance.clone(), "This instance", "fixture"))
+        .await;
+    made.unwrap().written().unwrap();
+    let mut naming = build_new_fact(
+        instance,
+        "who the operator is",
+        jiff::civil::date(2026, 3, 4),
+    )
+    .with_fields([("operator".to_string(), "person:milhouse".to_string())].into())
+    .with_sets(["operator".to_string()].into());
+    naming.provenance = jojobot_domain::memory::Provenance::Testimony;
+    world
+        .writes
+        .capture(naming)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let person = EntityId("person:milhouse".into());
+    let word = build_new_message(
+        person,
+        "the marble is back",
+        "jojobot",
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    world.mail.leave(word).await;
+    let metrics = Arc::new(Metrics::new());
+    metrics.watch_reads(world.reads.clone());
     let text = scrape(
-        Arc::new(Metrics::new()),
+        metrics,
         Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: mailboxes.sessions(),
-            mailboxes,
+            sessions: world.sessions.clone(),
         },
     )
     .await;
 
     assert!(
         !text.contains("quartzite"),
-        "stored names must not become labels"
+        "the name of a bot a caller made must not become a label"
     );
     for mailbox in ["assistant", "defrag", "operator"] {
         for state in ["new", "read", "processed"] {
@@ -116,7 +133,11 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
                     "jojobot_mail_messages",
                     &[("mailbox", mailbox), ("state", state)]
                 ),
-                Some(0.0),
+                Some(if (mailbox, state) == ("operator", "new") {
+                    1.0
+                } else {
+                    0.0
+                }),
                 "missing bounded mailbox label {mailbox}/{state}"
             );
         }
@@ -128,15 +149,22 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
 const STORE_CALLS: &[(&str, &str)] = &[
     ("teachings", "has_contact"),
     ("memory", "write"),
-    ("mailboxes", "read"),
     ("mailboxes", "write"),
     ("sessions", "read"),
     ("sessions", "write"),
     ("requests", "lookup"),
-    ("requests", "parts"),
     ("requests", "fill"),
-    ("requests", "finish"),
 ];
+
+/// The key of a use of `id`.
+fn a_spent(id: &jojobot_domain::request::RequestId) -> jojobot_domain::request::events::RequestKey {
+    let actor = jojobot_domain::log::ObjectId("k1".into());
+    jojobot_domain::request::events::RequestKey {
+        actor,
+        id: id.clone(),
+        generation: 1,
+    }
+}
 
 /// A session write that decides nothing or is refused, through `door`.
 async fn session_write(
@@ -158,7 +186,7 @@ async fn session_write(
                         attempted: "hmr1".into(),
                     })
                 } else {
-                    Ok(Prepared::nothing(((), String::new())))
+                    Ok(Prepared::nothing(()))
                 }
             },
         )
@@ -170,14 +198,13 @@ async fn session_write(
 /// adapter errors without a server.
 async fn observed_calls() -> String {
     use jojobot_domain::log::watch::Watched;
-    use jojobot_domain::request::{Receipt, Request as Asked, RequestId};
+    use jojobot_domain::request::RequestId;
     use jojobot_domain::teaching::Teachings;
 
     let metrics = Arc::new(Metrics::new());
     let observation = Watched::by(metrics.clone());
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let mailboxes = memory.mail.clone();
     let teachings = jojobot_adapters::teaching_log::LoggedTeachings::on_writer(memory.writer())
         .watched_by(observation.clone());
     let sid = Sid("hmr1".into());
@@ -219,50 +246,44 @@ async fn observed_calls() -> String {
             .await;
         assert_eq!(made.is_ok_and(|made| made.written().is_some()), answers);
     }
-    for (mail, answers) in [
-        ((*memory.mail).clone(), true),
-        (jojobot_domain::log::testing::unlent_mail(), false),
-    ] {
-        let mail = mail.watched_by(observation.clone());
-        assert_eq!(mail.list_mailboxes().await.is_ok(), answers);
-        assert_eq!(
-            mail.create_mailbox(&MailboxName("quartzite".into()), &marge, None)
-                .await
-                .is_ok(),
-            answers
+    let gone = jojobot_domain::log::testing::unsettled_writes(
+        jojobot_domain::log::LogError::Store("the writer is gone".into()),
+    );
+    for (writes, answers) in [(memory.writes.clone(), true), (gone.clone(), false)] {
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: memory.reads.clone(),
+            writes: writes.watched_by(observation.clone()),
+        };
+        let word = build_new_message(
+            marge.clone(),
+            "a word",
+            "jojobot",
+            jiff::Timestamp::UNIX_EPOCH,
         );
-        let sessions = mail.sessions();
+        assert_eq!(mail.try_leave(word).await.is_ok(), answers);
+    }
+    for (sessions, answers) in [
+        (memory.sessions.clone(), true),
+        (jojobot_domain::log::testing::unlent_sessions(), false),
+    ] {
+        let sessions = sessions.watched_by(observation.clone());
         assert_eq!(sessions.read(|_| ()).is_some(), answers);
         assert_eq!(session_write(&sessions, false).await.is_ok(), answers);
     }
 
-    let asked = Receipt {
-        request: Asked {
-            bot: marge.clone(),
-            id: RequestId::parse("hmr1").unwrap(),
-            verb: "capture".into(),
-            digest: "marble".into(),
-        },
-        key: None,
-    };
-    for (ledger, answers) in [
-        ((*memory.requests()).clone(), true),
-        (jojobot_domain::log::testing::unlent_requests(), false),
-    ] {
-        let ledger = ledger.watched_by(observation.clone());
-        let id = &asked.request.id;
-        assert_eq!(ledger.lookup(&marge, id).await.is_ok(), answers);
-        assert_eq!(ledger.parts(&marge, id).await.is_ok(), answers);
-        assert_eq!(ledger.fill(&asked, "marble").await.is_ok(), answers);
-        assert_eq!(ledger.finish(&asked, "marble").await.is_ok(), answers);
+    let id = RequestId::parse("hmr1").unwrap();
+    for (writes, answers) in [(memory.writes.clone(), true), (gone, false)] {
+        let writes = writes.watched_by(observation.clone());
+        assert_eq!(writes.spent(&marge, &id).await.is_ok(), answers);
+        let kept = writes.keep_answer(a_spent(&id), "marble".into()).await;
+        assert_eq!(kept.is_ok(), answers);
     }
 
     scrape(
         metrics,
         Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: mailboxes.sessions(),
-            mailboxes,
+            sessions: memory.sessions.clone(),
         },
     )
     .await
@@ -382,10 +403,8 @@ async fn metrics_store_observer_times_the_requests_rail() {
 async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
     let metrics = Arc::new(Metrics::new());
     let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
-    let mail = (*mail_fixture().await)
-        .clone()
-        .watched_by(observation.clone());
-    session_write(&mail.sessions(), true)
+    let sessions = ports().await.sessions.watched_by(observation);
+    session_write(&sessions, true)
         .await
         .expect_err("the write is refused");
     let text = scrape(metrics, ports().await).await;
@@ -458,54 +477,19 @@ fn timed(text: &str, rail: &str, operation: &str) -> [Option<f64>; 3] {
 #[tokio::test]
 async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_store_errors() {
     use jojobot_domain::log::LogError;
-    use jojobot_domain::log::testing::{unsettled_mail, unsettled_requests, unsettled_writes};
-    use jojobot_domain::mailbox::MailboxError;
-    use jojobot_domain::request::{Receipt, Request as Asked, RequestId};
-    use jojobot_domain::session::SessionError;
+    use jojobot_domain::log::testing::unsettled_writes;
+    use jojobot_domain::request::RequestId;
 
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
-    let asked = Receipt {
-        request: Asked {
-            bot: marge.clone(),
-            id: RequestId::parse("hmr1").unwrap(),
-            verb: "capture".into(),
-            digest: "marble".into(),
-        },
-        key: None,
-    };
-    let id = &asked.request.id;
+    let id = RequestId::parse("hmr1").unwrap();
     let mut miscounted = Vec::new();
     for error in [LogError::Indeterminate, LogError::Conflict] {
         let metrics = Arc::new(Metrics::new());
         let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
 
-        let mail = unsettled_mail(error.clone()).watched_by(observation.clone());
-        let made = mail
-            .create_mailbox(&MailboxName("quartzite".into()), &marge, None)
-            .await;
-        let written = session_write(&mail.sessions(), false).await;
         let conflict = error == LogError::Conflict;
-        assert!(
-            match conflict {
-                true => matches!(made, Err(MailboxError::Conflict)),
-                false => matches!(made, Err(MailboxError::Indeterminate)),
-            },
-            "{error:?}: {made:?}"
-        );
-        assert!(
-            match conflict {
-                true => matches!(written, Err(SessionError::Conflict)),
-                false => matches!(written, Err(SessionError::Indeterminate)),
-            },
-            "{error:?}: {written:?}"
-        );
-
-        let ledger = unsettled_requests(error.clone()).watched_by(observation.clone());
-        assert!(ledger.lookup(&marge, id).await.is_err());
-        assert!(ledger.parts(&marge, id).await.is_err());
-        assert!(ledger.fill(&asked, "marble").await.is_err());
-        assert!(ledger.finish(&asked, "marble").await.is_err());
-
         let writes = unsettled_writes(error.clone()).watched_by(observation.clone());
         let made = writes
             .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
@@ -518,15 +502,31 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
             "{error:?}: {made:?}"
         );
 
+        assert!(writes.spent(&marge, &id).await.is_err());
+        assert!(
+            writes
+                .keep_answer(a_spent(&id), "marble".into())
+                .await
+                .is_err()
+        );
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: world.reads.clone(),
+            writes,
+        };
+        let word = build_new_message(
+            marge.clone(),
+            "a word",
+            "jojobot",
+            jiff::Timestamp::UNIX_EPOCH,
+        );
+        assert!(mail.try_leave(word).await.is_err());
+
         let text = scrape(metrics, ports().await).await;
         for (rail, operation) in [
             ("memory", "write"),
             ("mailboxes", "write"),
-            ("sessions", "write"),
             ("requests", "lookup"),
-            ("requests", "parts"),
             ("requests", "fill"),
-            ("requests", "finish"),
         ] {
             let ends = timed(&text, rail, operation);
             if ends != [None, None, Some(1.0)] {
@@ -537,61 +537,78 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
     assert!(miscounted.is_empty(), "{miscounted:?}");
 }
 
-/// **One read of a box is one operation**: a write when it takes delivery, a read when there
-/// is nothing to take. Asking for the log position is neither.
+/// **Each read of a message by its owner is one act on mail**, counted as one write, also when
+/// the message was taken before and nothing changes.
 #[tokio::test]
 async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
-    use jojobot_domain::mailbox::{Acting, TakenBy};
-
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
-    memory
+    let made = memory
         .writes
         .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let name = MailboxName("quartzite".into());
-    memory
-        .mail
-        .create_mailbox(&name, &marge, None)
-        .await
-        .unwrap();
-    memory
-        .mail
-        .post_message(build_new_message(
-            name.clone(),
-            "the marble is back",
-            "bot:marge",
-            jiff::Timestamp::UNIX_EPOCH,
-        ))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+        .await;
+    made.unwrap().written().unwrap();
+    let word = build_new_message(
+        marge,
+        "the marble is back",
+        "jojobot",
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    let left = memory.mail.leave(word).await;
 
-    // The first read takes the message; the second finds nothing to take.
-    let mut counted = Vec::new();
     let metrics = Arc::new(Metrics::new());
-    let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
-    let mail = (*memory.mail).clone().watched_by(observation.clone());
-    assert!(mail.changes().is_some());
-    for seen_before in [false, true] {
-        let delivery = mail
-            .read_mailbox(&name, TakenBy::Reading, Acting::anyone_anytime())
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        let seen: Vec<bool> = delivery.messages.iter().map(|m| m.seen_before).collect();
-        assert_eq!(seen, [seen_before]);
+    let watched = jojobot_domain::log::watch::Watched::by(metrics.clone());
+    let writes = memory.writes.clone().watched_by(watched);
+    let mail = jojobot_domain::log::mail::testing::Mail {
+        writes,
+        ..memory.mail.clone()
+    };
+    for (seen_before, acts) in [(false, 1.0), (true, 2.0)] {
+        assert_eq!(mail.read(&left.id).await.seen_before, seen_before);
         let text = scrape(metrics.clone(), ports().await).await;
-        counted.push(["read", "write"].map(|operation| timed(&text, "mailboxes", operation)));
+        assert_eq!(timed(&text, "mailboxes", "write"), [Some(acts), None, None]);
+        assert_eq!(timed(&text, "mailboxes", "read"), [None, None, None]);
     }
-    let (none, one) = ([None, None, None], [Some(1.0), None, None]);
-    assert_eq!(counted, [[none, one], [one, one]]);
+}
+
+/// **A mail write that is refused, or that changes nothing, is counted as a write too.** The
+/// pair is the case above, where the write lands.
+#[tokio::test]
+async fn metrics_store_a_mail_write_that_is_refused_or_changes_nothing_is_counted() {
+    use jojobot_domain::mailbox::{MessageId, TakenBy};
+    let memory =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let marge = EntityId("bot:marge".into());
+    let made = memory
+        .writes
+        .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+        .await;
+    made.unwrap().written().unwrap();
+    let metrics = Arc::new(Metrics::new());
+    let watched = jojobot_domain::log::watch::Watched::by(metrics.clone());
+    let writes = memory.writes.clone().watched_by(watched);
+    let by = || jojobot_domain::actor::Actor::System("jojobot".into());
+
+    let nobody = writes
+        .mail(by(), None, |post, at| {
+            post.read_one(&MessageId("m9".into()), at)
+        })
+        .await;
+    assert!(nobody.is_err(), "{nobody:?}");
+    let empty = writes
+        .mail(by(), None, move |post, at| {
+            post.read_all(&marge, TakenBy::Reading, at)
+        })
+        .await;
+    assert!(empty.expect("an empty box reads").messages.is_empty());
+
+    let text = scrape(metrics.clone(), ports().await).await;
+    assert_eq!(
+        timed(&text, "mailboxes", "write"),
+        [Some(1.0), Some(1.0), None],
+        "{text}"
+    );
 }
 
 /// **The per-verb timing is the one that times a memory verb.** The mcp layer times every
@@ -722,7 +739,6 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let ports = Ports {
         clock: jojobot_domain::clock::Clock::default(),
         sessions: world.sessions.clone(),
-        mailboxes: world.mail.clone(),
     };
     let failed = Ports {
         clock: jojobot_domain::clock::Clock::default(),
@@ -801,7 +817,6 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
     let ports = Ports {
         clock: jojobot_domain::clock::Clock::default(),
         sessions: world.sessions.clone(),
-        mailboxes: world.mail.clone(),
     };
     let text = scrape(Arc::new(Metrics::new()), ports).await;
     assert_eq!(live(&text), Some(1.0), "{text}");

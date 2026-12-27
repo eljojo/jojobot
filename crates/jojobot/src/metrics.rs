@@ -16,7 +16,6 @@
 //! timeout, and a read that fails or runs out of time is a metric saying so.
 
 use jojobot_adapters::observe::SEAM_LOCK_HISTOGRAMS;
-use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
@@ -36,18 +35,13 @@ use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::Registry;
 
 use jojobot_domain::app::AppPrincipal;
-use jojobot_domain::mailbox::{Mailbox, MailboxName};
-use jojobot_domain::memory::{EntityId, kinds};
+use jojobot_domain::mailbox::{Mailbox, box_name};
+use jojobot_domain::memory::{EntityKind, kinds};
 use jojobot_domain::session::SessionState;
 use jojobot_mcp::observe::{CallEnd, CallObserver};
 
 /// The one path the metrics listener serves.
 pub const PATH: &str = "/metrics";
-
-/// **How long a scrape waits for one store read.** A scraper times out on its
-/// own clock, and a scrape that hangs on the store would read as jojobot being
-/// down when only one gauge is.
-const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The text format the encoder writes, which Prometheus and VictoriaMetrics
 /// both read.
@@ -110,13 +104,13 @@ fn kind_label(token: &str) -> String {
 /// The box a box's mail is counted under: a shipped bot's own name, the
 /// operator's for a person's box, and [`OTHER`] for the rest.
 fn box_label(held: &Mailbox) -> String {
-    if held.is_private() {
+    if held.owner.kind() == Some(EntityKind::PERSON) {
         PERSON_BOX.to_string()
-    } else if let Some((handle, _)) = jojobot_mcp::seed::SHIPPED_BOTS
+    } else if jojobot_mcp::seed::SHIPPED_BOTS
         .iter()
-        .find(|(handle, _)| held.owner.as_str() == *handle)
+        .any(|(handle, _)| held.owner.as_str() == *handle)
     {
-        MailboxName::named_for(&EntityId((*handle).to_string())).0
+        box_name(&held.owner)
     } else {
         OTHER.to_string()
     }
@@ -490,9 +484,8 @@ impl Metrics {
     }
 
     /// **Fill the gauges a scrape reads, then encode everything.** Each read is
-    /// made once; only the mailbox read runs under [`READ_TIMEOUT`], because the
-    /// others read the in-memory State and have nothing to time out. A read that
-    /// fails leaves its gauges empty and says so on [`READ_OK`].
+    /// made once, over the memory. A read that fails leaves its gauges empty and says so on
+    /// [`READ_OK`].
     async fn scrape(&self, ports: &Ports) -> String {
         let mut last_read = self.scraping.lock().await;
         self.uptime.set(self.started.elapsed().as_secs_f64());
@@ -572,9 +565,16 @@ impl Metrics {
         self.answered(READ_SESSIONS, read);
 
         self.mail.clear();
-        let boxes = tokio::time::timeout(READ_TIMEOUT, ports.mailboxes.list_mailboxes()).await;
+        let boxes = self.reads.get().map(|reads| {
+            reads.mail(|post| {
+                post.owners()
+                    .into_iter()
+                    .map(|owner| post.count(owner))
+                    .collect::<Vec<_>>()
+            })
+        });
         let read = match boxes {
-            Ok(Ok(boxes)) => {
+            Some(Ok(boxes)) => {
                 for held in &boxes {
                     let mailbox = box_label(held);
                     let counts = held.counts;
@@ -743,7 +743,6 @@ pub struct Ports {
     /// The clock the server runs on, which says when a run went quiet.
     pub clock: jojobot_domain::clock::Clock,
     pub sessions: jojobot_domain::log::sessions::Sessions,
-    pub mailboxes: Arc<Mail>,
 }
 
 #[derive(Clone)]
@@ -789,7 +788,7 @@ pub fn overhead(lender: &dyn jojobot_domain::log::projection::FamilyLender) -> O
 mod tests {
     use super::*;
     use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::mailbox::{MailboxName, StateCounts};
+    use jojobot_domain::mailbox::StateCounts;
     use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::testing::*;
 
@@ -872,8 +871,7 @@ mod tests {
             .expect("not blocked");
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let closed = Metrics::new();
         closed.watch_reads(jojobot_domain::log::claims::Reads::new(
@@ -922,8 +920,7 @@ mod tests {
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let text = metrics.scrape(&ports).await;
         let lines: Vec<_> = text
@@ -964,8 +961,7 @@ mod tests {
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let text = metrics.scrape(&ports).await;
         // The edges on each side are the ones the series had before.
@@ -1004,8 +1000,7 @@ mod tests {
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let line = |text: &str, name: &str| -> String {
             text.lines()
@@ -1048,7 +1043,6 @@ mod tests {
         assert_eq!(kind_label("person"), "person");
         assert_eq!(kind_label("donut"), OTHER);
         let held = |owner: &str| Mailbox {
-            name: MailboxName::named_for(&EntityId(owner.to_string())),
             owner: EntityId(owner.to_string()),
             counts: StateCounts::default(),
             quarantined: Vec::new(),
@@ -1074,8 +1068,7 @@ mod tests {
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let bytes = |text: &str| -> u64 {
             text.lines()
@@ -1139,8 +1132,7 @@ mod tests {
         metrics.watch_reads(reads_of(&memory));
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let bytes = |text: &str| -> u64 {
             text.lines()
@@ -1174,8 +1166,7 @@ mod tests {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let subject = EntityId("person:milhouse".into());
         memory
@@ -1262,8 +1253,7 @@ mod tests {
             .expect("not blocked");
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: served.mail.sessions(),
-            mailboxes: served.mail.clone(),
+            sessions: served.sessions.clone(),
         };
         let count = |lender: Arc<dyn jojobot_domain::log::projection::FamilyLender>| {
             let mut held = jojobot_domain::log::claims::Payload::default();
@@ -1321,8 +1311,7 @@ mod tests {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.mail.sessions(),
-            mailboxes: memory.mail.clone(),
+            sessions: memory.sessions.clone(),
         };
         let people = |text: &str| {
             text.lines()

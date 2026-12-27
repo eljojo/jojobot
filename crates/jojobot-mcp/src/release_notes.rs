@@ -6,28 +6,25 @@
 //!
 //! **The ledger is on the bot.** Which notes a bot has been told is a fact about
 //! the bot, kept by jojobot under [`RELEASE_NOTES_TOLD`] on one record of its own,
-//! so a quarantine or a box repair cannot undo it (rule 493). A message still lists
-//! the ids of the notes it carries on its last line, `Notes: a, b`: a bot that
-//! holds no ledger yet, on a store written before it existed, is seeded once from
-//! the messages that list them. A bot made by `add_entity` is told every note its
+//! so a quarantine cannot undo it (rule 493). A message lists the ids of the notes it carries on
+//! its last line, `Notes: a, b`, so a bot whose record is missing or behind is read from the
+//! messages it holds and is told nothing twice. A bot made by `add_entity` is told every note its
 //! build ships and sent none, because a note is about a change the bot did not
 //! live through. A restart sends nothing twice and writes nothing.
 //!
 //! The pass never stops a boot: a read or a post that fails warns, and the next
 //! start sends what is still unsent.
 
-use jojobot_domain::log::mail::Mail;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
+use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::{Guarded, NewMessage};
+use jojobot_domain::log::mail::{Post, Sender};
+use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
-use jojobot_domain::memory::review;
 use jojobot_domain::memory::{
-    EntityId, EntityKind, FactPatch, FactStatus, MemoryError, NewFact, RELEASE_NOTES_TOLD,
-    REPORTS_TO,
+    EntityId, EntityKind, MemoryError, NewFact, RELEASE_NOTES_TOLD, REPORTS_TO,
 };
 
 /// **The sender of a message jojobot itself leaves.** Reserved by being no
@@ -234,80 +231,38 @@ fn subject(notes: &[&Note], part: Option<(usize, usize)>) -> String {
     }
 }
 
-/// **The ids of the notes a message lists**, read off its last line.
-fn listed(body: &str) -> BTreeSet<String> {
-    body.trim_end()
-        .lines()
-        .last()
-        .and_then(|line| line.strip_prefix(NOTES_LINE))
-        .map(|ids| ids.split(',').map(|id| id.trim().to_string()).collect())
-        .unwrap_or_default()
-}
-
 /// **The ids of every note this build ships that reads.**
 pub(crate) fn shipped_ids() -> BTreeSet<String> {
     read_all(SHIPPED).into_iter().map(|note| note.id).collect()
 }
 
-/// **The notes a bot's ledger holds**, or `None` for a bot that holds none yet.
-fn ledger_of(fields: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
-    fields.get(RELEASE_NOTES_TOLD).map(|ids| {
-        ids.split(',')
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .collect()
-    })
+/// The notes a bot was told, as its ledger holds them.
+fn ids_in(list: &str) -> impl Iterator<Item = String> + '_ {
+    list.split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
 }
 
-/// **What a bot has been told, and so what its box is owed**: the notes its ledger
-/// holds and the notes the system's messages in its box list. A note in the box is
-/// told whether or not the write that records it landed, so a ledger write that
-/// failed is recovered from the box at the next start (rule 498: the one place
-/// this is decided).
-fn told(ledger: Option<&BTreeSet<String>>, mailed: Option<&BTreeSet<String>>) -> BTreeSet<String> {
-    ledger
+/// The notes jojobot's own messages to a bot list, each on its last line.
+fn mailed(post: Post<'_>, bot: &EntityId) -> BTreeSet<String> {
+    let mail = post
+        .owner(bot)
+        .map(|owner| post.mail_of(owner))
+        .unwrap_or_default();
+    let ours = mail
         .into_iter()
-        .chain(mailed)
-        .flatten()
-        .cloned()
-        .collect()
-}
-
-/// **Write a bot's ledger** onto the one record jojobot keeps for it, rewritten in
-/// place when it exists. The record takes no slot and is not one of the bot's
-/// rules (see [`RELEASE_NOTES_RECORD`]). A ledger that already says this writes
-/// nothing.
-pub(crate) async fn record_told(
-    writes: &Writes,
-    reads: &Reads,
-    bot: &EntityId,
-    told: &BTreeSet<String>,
-    day: jiff::civil::Date,
-) -> Result<(), MemoryError> {
-    let value = ledger_text(told);
-    let standing = reads.recall(bot)?.into_iter().find(|fact| {
-        fact.status == FactStatus::Active && review::is_release_notes_record(&fact.fields)
+        .filter(|letter| letter.posted.sender == Sender::Jojobot);
+    let lists = ours.filter_map(|letter| {
+        letter
+            .posted
+            .body
+            .trim_end()
+            .lines()
+            .last()?
+            .strip_prefix(NOTES_LINE)
     });
-    match standing {
-        Some(record) if record.fields.get(RELEASE_NOTES_TOLD) == Some(&value) => Ok(()),
-        Some(record) => writes
-            .update_fact(
-                &record.address(),
-                FactPatch {
-                    fields: [(RELEASE_NOTES_TOLD.to_string(), value)].into(),
-                    sets: [RELEASE_NOTES_TOLD.to_string()].into(),
-                    ..Default::default()
-                },
-                bot,
-            )
-            .await
-            .map(|_| ()),
-        None => writes
-            .capture(ledger_record(bot, told, day))
-            .await
-            .map(|_| ()),
-    }
+    lists.flat_map(ids_in).collect()
 }
 
 /// **The ledger as a value**: the ids, comma-joined, as the key holds them.
@@ -338,52 +293,24 @@ pub(crate) fn ledger_record(
     }
 }
 
-/// **Send each bot the notes this build ships and its box has not been sent.**
-/// The binary spawns it once the listener is open, and the story harness calls it
-/// when it serves.
-pub async fn send_unsent_notes(
-    writes: &Writes,
-    reads: &Reads,
-    mailboxes: &Arc<Mail>,
-    clock: &Clock,
-) {
-    send_from(SHIPPED, writes, reads, mailboxes, clock).await;
+/// **Send each bot the notes this build ships and it has not been told.** The messages to a bot and
+/// the ledger that says so are one save.
+/// The binary spawns it once the listener is open, and the story harness calls it when it serves.
+pub async fn send_unsent_notes(writes: &Writes, reads: &Reads, clock: &Clock) {
+    send_from(SHIPPED, writes, reads, clock).await;
     // **The pass ends with a line of its own**, so a caller that reads the log can
     // tell the notes are in the boxes and the ledgers are written.
     tracing::info!("release notes pass finished");
 }
 
 /// [`send_unsent_notes`] over the notes it is given, so a case can ship others.
-///
-/// **The ledger it keeps for each bot is jojobot's own capture**, decided by the
-/// store with the job of the engine's writes.
 pub(crate) async fn send_from(
     source: &[(&str, &str)],
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<Mail>,
-    clock: &Clock,
-) {
-    jojobot_domain::log::claims::job::within(
-        crate::memory::capture_job::engine_capture_job(clock),
-        send_each(source, writes, reads, mailboxes, clock),
-    )
-    .await;
-}
-
-async fn send_each(
-    source: &[(&str, &str)],
-    writes: &Writes,
-    reads: &Reads,
-    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) {
     let notes = read_all(source);
-    if notes.is_empty() {
-        return;
-    }
-    // Every read is made once, and a failed one ends the pass: sending on a ledger
-    // that could not be read would send twice.
     let bots = match reads.list_entities(Some(EntityKind::BOT)) {
         Ok(bots) => bots,
         Err(e) => {
@@ -391,140 +318,104 @@ async fn send_each(
             return;
         }
     };
-    let boxes = match mailboxes.list_mailboxes().await {
-        Ok(boxes) => boxes,
-        Err(e) => {
-            tracing::warn!(error = %e, "RELEASE NOTES NOT SENT — the boxes could not be listed");
-            return;
-        }
-    };
-    let sent = match mailboxes.sent_by(&[SYSTEM_SENDER]).await {
-        Ok(sent) => sent,
-        Err(e) => {
-            tracing::warn!(error = %e, "RELEASE NOTES NOT SENT — what was sent could not be read");
-            return;
-        }
-    };
-    let mut mailed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for message in &sent {
-        mailed
-            .entry(message.mailbox.as_str().to_string())
-            .or_default()
-            .extend(listed(&message.body));
-    }
-    let day = clock.today_in(&jiff::tz::TimeZone::UTC);
-    for bot in bots.iter().filter(|bot| bot.browsable()) {
-        // A bot's own box, found by its owner and never made here: a bot without
-        // one is a boot that has not healed it, and the next start sends.
-        let Some(mailbox) = boxes.iter().find(|held| held.owner == bot.id) else {
-            tracing::warn!(bot = %bot.id, "no release notes sent — the bot has no box yet");
-            continue;
+    for bot in bots.into_iter().filter(|bot| bot.browsable()) {
+        let sent = match reads.fields(&bot.id) {
+            Ok(fields) => tell(&notes, writes, reads, &bot.id, &fields, clock).await,
+            Err(e) => Err(e),
         };
-        let fields = match reads.fields(&bot.id) {
-            Ok(fields) => fields,
-            Err(e) => {
-                tracing::warn!(bot = %bot.id, error = %e, "no release notes sent — the bot could not be read");
-                continue;
-            }
-        };
-        let ledger = ledger_of(&fields);
-        let mut told = told(ledger.as_ref(), mailed.get(mailbox.name.as_str()));
-        // A note that narrows a call comes first, so it leads the first message.
-        let mut unsent: Vec<&Note> = notes
-            .iter()
-            .filter(|note| !told.contains(&note.id))
-            .collect();
-        unsent.sort_by_key(|note| !note.narrows);
-        if unsent.is_empty() {
-            keep_ledger(writes, reads, &bot.id, ledger.as_ref(), &told, day).await;
-            continue;
+        match sent {
+            Ok(0) => {}
+            Ok(sent) => tracing::info!(bot = %bot.id, notes = sent, "release notes sent"),
+            Err(e) => tracing::warn!(bot = %bot.id, error = %e, "release notes not sent"),
         }
-        let manager = fields.get(REPORTS_TO).cloned();
-        let compose = |batch: &[&Note], part: Option<(usize, usize)>| NewMessage {
-            mailbox: mailbox.name.clone(),
-            body: message_body(batch, manager.as_deref()),
-            subject: Some(subject(batch, part)),
-            sender: SYSTEM_SENDER.to_string(),
-            sent_at: clock.now(),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        };
-        // **Every unsent note is sent at this start**, in as many messages as it
-        // takes, each holding as many whole notes as one message can be handed
-        // whole. A note longer than any message is skipped with a warning and the
-        // rest are still sent. A batch is measured with the widest part its
-        // subject can carry, because the part counts against the room and is not
-        // known until every batch is planned.
-        let mut batches: Vec<&[&Note]> = Vec::new();
-        let mut rest: &[&Note] = &unsent;
-        while !rest.is_empty() {
-            let mut count = rest.len();
-            while count > 0
-                && crate::mailboxes::post_message::body_room_beyond(&compose(
-                    &rest[..count],
-                    Some((99, 99)),
-                ))
-                .is_some()
-            {
-                count -= 1;
-            }
-            if count == 0 {
-                tracing::warn!(bot = %bot.id, note = %rest[0].id, "no release note sent — the note is longer than a message can be");
-                rest = &rest[1..];
-                continue;
-            }
-            batches.push(&rest[..count]);
-            rest = &rest[count..];
-        }
-        let parts = batches.len();
-        for (at, batch) in batches.iter().enumerate() {
-            // **A post that does not land names the notes it carried**, so the line
-            // says which note to fix as well as why.
-            let carried = batch
-                .iter()
-                .map(|note| note.id.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            let part = (parts > 1).then_some((at + 1, parts));
-            match mailboxes.post_message(compose(batch, part)).await {
-                Ok(Guarded::Written(_)) => {
-                    tracing::info!(bot = %bot.id, notes = batch.len(), "release notes sent");
-                    told.extend(batch.iter().map(|note| note.id.clone()));
-                }
-                Ok(_) => {
-                    tracing::warn!(bot = %bot.id, notes = %carried, "release notes not sent — the post was blocked");
-                    break;
-                }
-                Err(e) => {
-                    tracing::warn!(bot = %bot.id, notes = %carried, error = %e, "release notes not sent — the post failed");
-                    break;
-                }
-            }
-        }
-        keep_ledger(writes, reads, &bot.id, ledger.as_ref(), &told, day).await;
     }
 }
 
-/// **Write the ledger when it is not what the bot holds.** A write that fails
-/// warns: the notes it would record are in the box, and the next start seeds
-/// from them again.
-async fn keep_ledger(
+/// Tell one bot what it was not told, and answer how many notes that was.
+async fn tell(
+    notes: &[Note],
     writes: &Writes,
     reads: &Reads,
     bot: &EntityId,
-    held: Option<&BTreeSet<String>>,
-    told: &BTreeSet<String>,
-    day: jiff::civil::Date,
-) {
-    // A bot told nothing yet holds no ledger rather than an empty one.
-    if held == Some(told) || (held.is_none() && told.is_empty()) {
-        return;
+    fields: &BTreeMap<String, String>,
+    clock: &Clock,
+) -> Result<usize, MemoryError> {
+    let kept = fields.get(RELEASE_NOTES_TOLD);
+    let held: BTreeSet<String> = kept.into_iter().flat_map(|list| ids_in(list)).collect();
+    let mut told = reads.mail(|post| mailed(post, bot))?;
+    told.extend(held.iter().cloned());
+    // A note that narrows a call comes first, so it leads the first message.
+    let mut unsent: Vec<&Note> = notes
+        .iter()
+        .filter(|note| !told.contains(&note.id))
+        .collect();
+    unsent.sort_by_key(|note| !note.narrows);
+    let manager = fields.get(REPORTS_TO).map(String::as_str);
+    let compose = |batch: &[&Note], part: Option<(usize, usize)>| NewMessage {
+        to: bot.clone(),
+        body: message_body(batch, manager),
+        subject: Some(subject(batch, part)),
+        sender: SYSTEM_SENDER.to_string(),
+        sent_at: clock.now(),
+        in_reply_to: None,
+        supersedes: None,
+        posted_by_session: None,
+    };
+    // **Every unsent note is sent at this start**, in as many messages as it takes, each holding
+    // as many whole notes as one message can be handed whole. A note longer than any message is
+    // skipped with a warning. A batch is measured with the widest part its subject can carry,
+    // because the part is not known until every batch is planned.
+    let too_long = |batch: &[&Note]| {
+        crate::mailboxes::post_message::body_room_beyond(&compose(batch, Some((99, 99)))).is_some()
+    };
+    unsent.retain(|note| {
+        let fits = !too_long(&[*note]);
+        if !fits {
+            tracing::warn!(%bot, note = %note.id, "no release note sent — the note is longer than a message can be");
+        }
+        fits
+    });
+    let mut batches: Vec<&[&Note]> = Vec::new();
+    let mut rest: &[&Note] = &unsent;
+    while !rest.is_empty() {
+        let whole = (1..=rest.len())
+            .rev()
+            .find(|count| !too_long(&rest[..*count]))
+            .unwrap_or(1);
+        batches.push(&rest[..whole]);
+        rest = &rest[whole..];
     }
-    if let Err(e) = record_told(writes, reads, bot, told, day).await {
-        tracing::warn!(bot = %bot, error = %e, "the release notes a bot was told were not recorded");
+    let parts = batches.len();
+    let part = |at: usize| (parts > 1).then_some((at + 1, parts));
+    let messages: Vec<_> = batches
+        .iter()
+        .enumerate()
+        .map(|(at, batch)| compose(batch, part(at)))
+        .collect();
+    told.extend(unsent.iter().map(|note| note.id.clone()));
+    if told == held {
+        return Ok(0);
     }
+    let (bot, day) = (bot.clone(), clock.today_in(&jiff::tz::TimeZone::UTC));
+    let kept = kept.is_some();
+    let telling = writes.decide(Actor::System(SYSTEM_SENDER.into()), None, move |turn| {
+        for message in &messages {
+            turn.post(message, false)
+                .map_err(|e| MemoryError::Store(e.to_string()))?;
+        }
+        match kept {
+            true => turn.rewrite(
+                &bot,
+                RELEASE_NOTES_TOLD,
+                [(RELEASE_NOTES_TOLD, ledger_text(&told))],
+            )?,
+            false => drop(turn.capture(ledger_record(&bot, &told, day))?),
+        }
+        Ok::<_, MemoryError>(((), String::new()))
+    });
+    let job = crate::memory::capture_job::engine_capture_job(clock);
+    jojobot_domain::log::claims::job::within(job, telling).await?;
+    Ok(unsent.len())
 }
 
 #[cfg(test)]
@@ -533,7 +424,7 @@ mod tests {
     use crate::harness::Served;
     use jojobot_domain::testing::*;
 
-    use jojobot_domain::mailbox::{MailboxName, Message};
+    use jojobot_domain::mailbox::Message;
     use jojobot_domain::memory::{EntityId, NewEntity};
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
@@ -550,14 +441,14 @@ mod tests {
         memory.reads.clone()
     }
 
-    fn ports() -> (Served, Arc<Mail>) {
+    fn ports() -> (Served, Mail) {
         let memory = Served::bare();
         let mail = memory.mail.clone();
         (memory, mail)
     }
 
     /// A bot with its box, the two made together as the software makes them.
-    async fn a_bot(memory: &Served, mailboxes: &Arc<Mail>, slug: &str) -> EntityId {
+    async fn a_bot(memory: &Served, mailboxes: &Mail, slug: &str) -> EntityId {
         let id = EntityId(format!("bot:{slug}"));
         memory
             .writes
@@ -566,10 +457,6 @@ mod tests {
             .expect("add ok")
             .written()
             .expect("an empty board blocks nothing");
-        mailboxes
-            .create_mailbox(&MailboxName(slug.to_string()), &id, None)
-            .await
-            .expect("the box opens");
         id
     }
 
@@ -584,7 +471,7 @@ mod tests {
         memory.writes.capture(fact).await.expect("capture ok");
     }
 
-    async fn pass(notes: &[(&str, &str)], memory: &Served, mailboxes: &Arc<Mail>) {
+    async fn pass(notes: &[(&str, &str)], memory: &Served, mailboxes: &Mail) {
         send_from(
             notes,
             &writes_for(memory),
@@ -596,7 +483,7 @@ mod tests {
     }
 
     /// The messages the system sender left in one box, oldest first.
-    async fn from_the_system(mailboxes: &Arc<Mail>, box_name: &str) -> Vec<Message> {
+    async fn from_the_system(mailboxes: &Mail, box_name: &str) -> Vec<Message> {
         mailboxes
             .sent_by(&[SYSTEM_SENDER])
             .await
@@ -612,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_told_a_note_is_sent_only_the_notes_shipped_after_it() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
@@ -650,7 +537,7 @@ mod tests {
         use jojobot_adapters::testing::log_harness::LogHarness;
         let store = FaultsAppendsNaming::new();
         let memory = Served::of(LogHarness::bare_over_store(store.clone()).await);
-        let mailboxes: Arc<Mail> = memory.mail.clone();
+        let mailboxes: Mail = memory.mail.clone();
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
@@ -696,7 +583,7 @@ mod tests {
     #[tokio::test]
     async fn each_bot_is_sent_the_notes_it_has_not_been_sent_once() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let marge = a_bot(&memory, &mailboxes, "marge").await;
         let bart = a_bot(&memory, &mailboxes, "bart").await;
@@ -762,7 +649,7 @@ mod tests {
     #[tokio::test]
     async fn a_start_sends_every_unsent_note_in_as_many_messages_as_it_takes() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let long = |title: &str| {
             format!(
@@ -833,7 +720,7 @@ mod tests {
     #[tokio::test]
     async fn a_batch_filled_to_the_room_still_fits_with_the_part_in_its_subject() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         let note = |filler: &str, title: &str| {
             format!(
@@ -854,7 +741,7 @@ mod tests {
             ];
             let both: Vec<&Note> = notes.iter().collect();
             let probe = build_new_message(
-                MailboxName("homer".to_string()),
+                EntityId("bot:homer".to_string()),
                 message_body(&both, None),
                 SYSTEM_SENDER.to_string(),
                 Clock::default().now(),
@@ -954,7 +841,7 @@ mod tests {
     /// Faults on reads and sealed appends over the same State the pass serves.
     struct FailsOnce {
         inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-        mail: Arc<Mail>,
+        mail: Mail,
         writes: Writes,
         box_name: &'static str,
         failed: std::sync::atomic::AtomicBool,
@@ -962,7 +849,7 @@ mod tests {
         fault: Fault,
     }
     impl FailsOnce {
-        fn over(memory: &Served, box_name: &'static str, fault: Fault) -> Arc<Mail> {
+        fn over(memory: &Served, box_name: &'static str, fault: Fault) -> Mail {
             Arc::new(
                 Mail::over_log(
                     Arc::new(Self {
@@ -1021,7 +908,6 @@ mod tests {
         }
         async fn submit(
             &self,
-            receipt: Option<(jojobot_domain::request::Reservation, String)>,
             members: Vec<jojobot_domain::log::projection::Member>,
             at: jiff::Timestamp,
         ) -> Result<(), jojobot_domain::log::LogError> {
@@ -1050,7 +936,7 @@ mod tests {
                     "the store went away".into(),
                 ));
             }
-            self.inner.submit(receipt, members, at).await
+            self.inner.submit(members, at).await
         }
     }
 
@@ -1059,10 +945,10 @@ mod tests {
     #[tokio::test]
     async fn a_post_that_fails_between_two_bots_is_made_up_by_the_next_start() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<Mail> = concrete.clone();
+        let unfailing: Mail = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
         a_bot(&memory, &unfailing, "marge").await;
-        let mailboxes: Arc<Mail> = FailsOnce::over(&memory, "homer", Fault::Nothing);
+        let mailboxes: Mail = FailsOnce::over(&memory, "homer", Fault::Nothing);
 
         let logged = logged_during(Box::pin(pass(&[("tick", ONE)], &memory, &mailboxes))).await;
         assert!(
@@ -1102,7 +988,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_with_no_box_is_skipped_and_the_rest_are_sent() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         memory
             .writes
             .add_entity(NewEntity::new(
@@ -1134,7 +1020,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_longer_than_a_message_is_sent_to_no_one() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         a_bot(&memory, &mailboxes, "marge").await;
         let huge = format!(
@@ -1158,9 +1044,9 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_read_what_was_sent_sends_nothing() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<Mail> = concrete.clone();
+        let unfailing: Mail = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
-        let failing: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::WhatWasSent);
+        let failing: Mail = FailsOnce::over(&memory, "nobody", Fault::WhatWasSent);
 
         pass(&[("tick", ONE)], &memory, &failing).await;
         assert!(
@@ -1172,12 +1058,7 @@ mod tests {
     }
 
     /// **A pass whose reads go through these `reads`**, the writes still through `memory`.
-    async fn pass_over(
-        notes: &[(&str, &str)],
-        memory: &Served,
-        reads: &Reads,
-        mailboxes: &Arc<Mail>,
-    ) {
+    async fn pass_over(notes: &[(&str, &str)], memory: &Served, reads: &Reads, mailboxes: &Mail) {
         send_from(
             notes,
             &writes_for(memory),
@@ -1222,17 +1103,16 @@ mod tests {
         }
 
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         mailboxes
-            .post_message(build_new_message(
-                MailboxName("homer".into()),
+            .leave(build_new_message(
+                EntityId("bot:homer".into()),
                 "Text.\n\nNotes: tick\n\n",
                 SYSTEM_SENDER.to_string(),
                 Clock::default().now(),
             ))
-            .await
-            .expect("the post lands");
+            .await;
         pass(&[("tick", ONE)], &memory, &mailboxes).await;
         assert_eq!(
             from_the_system(&mailboxes, "homer").await.len(),
@@ -1248,7 +1128,7 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
         let memory = Served::bare();
-        let mailboxes: Arc<Mail> = memory.mail.clone();
+        let mailboxes: Mail = memory.mail.clone();
         a_bot(&memory, &mailboxes, "homer").await;
         a_bot(&memory, &mailboxes, "marge").await;
 
@@ -1276,9 +1156,9 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_boxes_sends_nothing() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<Mail> = concrete.clone();
+        let unfailing: Mail = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
-        let failing: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::TheBoxes);
+        let failing: Mail = FailsOnce::over(&memory, "nobody", Fault::TheBoxes);
 
         pass(&[("tick", ONE)], &memory, &failing).await;
         assert!(
@@ -1295,7 +1175,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
         let memory = Served::bare();
-        let mailboxes: Arc<Mail> = memory.mail.clone();
+        let mailboxes: Mail = memory.mail.clone();
         a_bot(&memory, &mailboxes, "gamma").await;
         a_bot(&memory, &mailboxes, "marge").await;
 
@@ -1326,10 +1206,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_blocked_post_sends_nothing_and_the_next_start_sends() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<Mail> = concrete.clone();
+        let unfailing: Mail = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
         a_bot(&memory, &unfailing, "marge").await;
-        let blocking: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::PostsBlocked);
+        let blocking: Mail = FailsOnce::over(&memory, "nobody", Fault::PostsBlocked);
 
         pass(&[("tick", ONE)], &memory, &blocking).await;
         for bot in ["homer", "marge"] {
@@ -1356,7 +1236,7 @@ mod tests {
     #[tokio::test]
     async fn one_bad_note_is_dropped_and_the_rest_are_sent() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
 
         pass(
@@ -1397,7 +1277,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_healed_of_a_missing_box_is_sent_its_notes() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         let moe = EntityId("bot:moe".into());
         memory
             .writes
@@ -1410,10 +1290,6 @@ mod tests {
         pass(&[("tick", ONE)], &memory, &mailboxes).await;
         assert!(from_the_system(&mailboxes, "moe").await.is_empty());
 
-        mailboxes
-            .create_mailbox(&MailboxName("moe".into()), &moe, None)
-            .await
-            .expect("the box is healed");
         pass(&[("tick", ONE)], &memory, &mailboxes).await;
         assert_eq!(from_the_system(&mailboxes, "moe").await.len(), 1);
         pass(&[("tick", ONE)], &memory, &mailboxes).await;
@@ -1689,7 +1565,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_that_narrows_a_call_is_delivered_first_and_says_so() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<Mail> = concrete;
+        let mailboxes: Mail = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         let narrowing = REACH
             .replace("miss:", "narrows: true\nmiss:")

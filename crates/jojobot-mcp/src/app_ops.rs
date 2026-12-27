@@ -12,6 +12,7 @@
 //! An operation not extracted yet is absent from the registry and is never
 //! written by hand (rule 676).
 
+use crate::memory::Halt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -396,7 +397,7 @@ async fn capture(call: Call) -> Answer {
     let day = handler.instance_today().await;
     let actor = call.actor();
     let said = Box::pin(handler.said_by(call.attribution(&actor), args, day)).await;
-    match crate::memory::Halt::split(said) {
+    match Halt::split(said) {
         Ok(Ok(said)) => done(&CapturedView {
             address: said[0].address().to_string(),
             subject: said[0].subject.to_string(),
@@ -434,7 +435,7 @@ async fn add_entity(call: Call) -> Answer {
         .handler
         .made_by(call.attribution(&actor), args, day, None)
         .await;
-    match crate::memory::Halt::split(made) {
+    match Halt::split(made) {
         Ok(Ok(made)) => done(&AddedView {
             handle: made.entity.id.to_string(),
             first_claim: made.fact.map(|fact| fact.address().to_string()),
@@ -451,7 +452,7 @@ async fn post_message(call: Call) -> Answer {
         Err(answer) => return answer,
     };
     let handler = &call.handler;
-    let recipient = match handler.message_recipient(&args).await {
+    let recipient = match Halt::split(handler.message_recipient(&args).await) {
         Ok(Ok(recipient)) => recipient,
         Ok(Err(refused)) => return refusal(&refused),
         Err(e) => return mistaken(e),
@@ -461,31 +462,21 @@ async fn post_message(call: Call) -> Answer {
         args_sent,
         kind: None,
         keys: Vec::new(),
-        to_operator: recipient.to_the_operator,
+        to_operator: recipient.is_the_operator(),
         recipient: Some(recipient.addressee.clone()),
         bound_app: None,
     };
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let destination = match handler.message_destination(&call.actor(), &recipient).await {
-        Ok(Ok(destination)) => destination,
-        Ok(Err(refused)) => return refusal(&refused),
-        Err(e) => return mistaken(e),
-    };
-    match handler
-        .post_message_write(
-            &call.actor(),
-            args,
-            &recipient,
-            destination,
-            Default::default(),
-        )
-        .await
-    {
+    match Halt::split(
+        handler
+            .post_message_write(&call.actor(), args, &recipient, None)
+            .await,
+    ) {
         Ok(Ok(posting)) => done(&PostedView {
             id: posting.posted.id.0.clone(),
-            mailbox: posting.posted.mailbox.as_str().to_string(),
+            mailbox: jojobot_domain::mailbox::box_name(&posting.posted.to),
             sent_at: posting.posted.sent_at.to_string(),
         }),
         Ok(Err(refused)) => refusal(&refused),
@@ -529,20 +520,25 @@ async fn mailbox_counts(call: Call) -> Answer {
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let boxes = match call.handler.mailboxes.mailbox_counts().await {
-        Ok(boxes) => boxes,
+    let rows = call.handler.reads.mail(|post| {
+        let row = |owner| {
+            let held = post.count(owner);
+            BoxWaiting {
+                bot: held.owner.to_string(),
+                new: held.counts.new,
+                quarantined: held.quarantined.len(),
+                oldest_new_sent_at: post.oldest_new(owner).map(|at| at.to_string()),
+            }
+        };
+        let theirs = post.owners().into_iter().map(row);
+        theirs
+            .filter(|row| row.bot.starts_with("bot:"))
+            .collect::<Vec<_>>()
+    });
+    let mut rows = match rows {
+        Ok(rows) => rows,
         Err(e) => return unavailable(e),
     };
-    let mut rows: Vec<BoxWaiting> = boxes
-        .iter()
-        .filter(|(held, _)| !held.is_private())
-        .map(|(held, oldest)| BoxWaiting {
-            bot: held.owner.as_str().to_string(),
-            new: held.counts.new,
-            quarantined: held.quarantined.len(),
-            oldest_new_sent_at: oldest.map(|at| at.to_string()),
-        })
-        .collect();
     rows.sort_by(|a, b| a.bot.cmp(&b.bot));
     done(&BoxesWaiting { boxes: rows })
 }

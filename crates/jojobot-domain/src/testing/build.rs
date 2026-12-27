@@ -13,7 +13,7 @@ use jiff::{Timestamp, civil::Date};
 use crate::app::AppStamp;
 use crate::log::claims::ClaimBody;
 use crate::log::{ObjectId, RecordId};
-use crate::mailbox::{MailboxName, Message, MessageId, MessageState, NewMessage, TakenBy};
+use crate::mailbox::{Message, MessageId, MessageState, NewMessage, TakenBy};
 use crate::memory::done_gate::Override;
 use crate::memory::text_edit::TextEdit;
 use crate::memory::{
@@ -59,20 +59,19 @@ pub fn build_entity_patch() -> EntityPatch {
 
 /// A message to post.
 pub fn build_new_message(
-    mailbox: MailboxName,
+    to: EntityId,
     body: impl Into<String>,
     sender: impl Into<String>,
     sent_at: Timestamp,
 ) -> NewMessage {
     NewMessage {
-        mailbox,
+        to,
         body: body.into(),
         subject: None,
         sender: sender.into(),
         sent_at,
         in_reply_to: None,
         supersedes: None,
-        sender_mail_waiting_at_send: None,
         posted_by_session: None,
     }
 }
@@ -80,14 +79,14 @@ pub fn build_new_message(
 /// A message on the board that nobody has taken.
 pub fn build_message(
     id: MessageId,
-    mailbox: MailboxName,
+    to: EntityId,
     body: impl Into<String>,
     sender: impl Into<String>,
     sent_at: Timestamp,
 ) -> Message {
     Message {
         id,
-        mailbox,
+        to,
         body: body.into(),
         subject: None,
         sender: sender.into(),
@@ -235,20 +234,19 @@ setters!(EntityPatchSetters for EntityPatch {
 });
 
 setters!(NewMessageSetters for NewMessage {
-    with_mailbox => mailbox: MailboxName,
+    with_to => to: EntityId,
     with_body => body: String,
     with_subject => subject: Option<String>,
     with_sender => sender: String,
     with_sent_at => sent_at: Timestamp,
     with_in_reply_to => in_reply_to: Option<MessageId>,
     with_supersedes => supersedes: Option<MessageId>,
-    with_sender_mail_waiting_at_send => sender_mail_waiting_at_send: Option<usize>,
     with_posted_by_session => posted_by_session: Option<String>,
 });
 
 setters!(MessageSetters for Message {
     with_id => id: MessageId,
-    with_mailbox => mailbox: MailboxName,
+    with_to => to: EntityId,
     with_body => body: String,
     with_subject => subject: Option<String>,
     with_sender => sender: String,

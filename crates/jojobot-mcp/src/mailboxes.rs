@@ -3,12 +3,12 @@
 //!
 //! One file per verb, each holding its arguments, its description and an
 //! entrypoint. [`wire`] is the response vocabulary and [`declined`] the
-//! refusals; the machinery with a single caller lives with that caller —
-//! `my_box` in [`read_mailbox`]. `Ownership` is the exception and lives in
-//! [`wire`] instead; see its doc comment for why.
+//! refusals; the machinery with a single caller lives with that caller.
 
 use crate::answer::routes::Router as ToolRouter;
 
+use jojobot_domain::actor::Actor;
+use jojobot_domain::log::mail::{Decided, Post};
 use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, schemars, tool};
 
 use crate::*;
@@ -20,9 +20,6 @@ pub mod list_sent;
 pub mod mark_processed;
 #[cfg(test)]
 mod operator_boxes_tests;
-pub mod operator_rail;
-#[cfg(test)]
-mod operator_rail_tests;
 #[cfg(test)]
 mod poll_gate_tests;
 pub mod post_message;
@@ -60,10 +57,16 @@ pub(crate) fn router() -> ToolRouter<Jojobot> {
 }
 
 impl Jojobot {
-    fn mail_job(&self, caller: Option<&Caller>) -> jojobot_domain::log::claims::job::CaptureJob {
-        let actor = caller
-            .map(|caller| jojobot_domain::actor::Actor::Bot(caller.bot.clone()))
-            .unwrap_or_else(|| jojobot_domain::actor::Actor::System("jojobot".into()));
-        self.capture_job(&actor, Arc::default())
+    /// Decide an act on mail and save it, in the run of `caller`.
+    async fn on_mail<T: Send + 'static>(
+        &self,
+        caller: &Caller,
+        act: impl Fn(Post<'_>, jiff::Timestamp) -> Decided<T> + Send + 'static,
+    ) -> Result<T, MailboxError> {
+        let (by, run) = (
+            Actor::Bot(caller.bot.clone()),
+            caller.sid.as_str().to_string(),
+        );
+        self.writes.mail(by, Some(run), act).await
     }
 }

@@ -87,7 +87,7 @@ async fn as_request<T: Send + 'static>(
 ) -> T {
     let scope = scope(id);
     writer
-        .run(async move { request::within(scope, request::armed(job)).await })
+        .run(async move { request::within(scope, job).await })
         .await
 }
 

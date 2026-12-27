@@ -3,6 +3,8 @@
 //! the tables first, and reads the log where they hold no message.
 use std::collections::BTreeMap;
 
+use jojobot_domain::log::ObjectId;
+use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::mail::{MailEvent, PushEnd};
 
 /// Whether the store has the table. A store that 9.3.6 created has no old table.
@@ -126,54 +128,39 @@ pub(super) async fn message_ids(pool: &sqlx::MySqlPool, mailbox: &str) -> Vec<St
             .await
             .expect("message inventory reads");
     }
-    logged_message_ids(&logged_mail(pool).await, mailbox)
+    let handle = format!("bot:{mailbox}");
+    let claims = jojobot_adapters::testing::claims_events(pool).await;
+    let owner = claims
+        .into_iter()
+        .rev()
+        .find_map(|event| match event.payload {
+            ClaimEvent::AddressBound { object, address } if address == handle => Some(object),
+            _ => None,
+        });
+    let owner = owner.expect("the log names the owner of the box");
+    ids_left_for(&logged_mail(pool).await, &owner)
 }
 
-fn logged_message_ids(events: &[MailEvent], mailbox: &str) -> Vec<String> {
-    let mut boxes = BTreeMap::new();
-    let mut ids = Vec::new();
-    for event in events {
-        match event {
-            MailEvent::MailboxCreated { box_id, name, .. } => {
-                boxes.insert(box_id.clone(), name.as_str().to_string());
-            }
-            MailEvent::MailboxRepointed {
-                from_owner: _,
-                to_owner: _,
-                box_id,
-                name_after,
-            } => {
-                boxes.insert(box_id.clone(), name_after.as_str().to_string());
-            }
-            MailEvent::MessagePosted(message) => {
-                ids.push((message.box_id.clone(), message.message.as_str().to_string()));
-            }
-            _ => {}
-        }
-    }
-    ids.into_iter()
-        .filter(|(held, _)| boxes.get(held).is_some_and(|name| name == mailbox))
-        .map(|(_, id)| id)
+fn ids_left_for(events: &[MailEvent], owner: &ObjectId) -> Vec<String> {
+    let posted = events.iter().filter_map(|event| match event {
+        MailEvent::MessagePosted(message) if message.recipient == *owner => Some(message),
+        _ => None,
+    });
+    posted
+        .map(|message| message.message.as_str().to_string())
         .collect()
 }
 
 #[test]
 fn the_logs_mail_reads_as_the_tables_do() {
-    use jojobot_domain::log::ObjectId;
-    use jojobot_domain::log::mail::{BoxId, Posted, PushOutcome, Sender};
-    use jojobot_domain::mailbox::{MailboxName, MessageId};
+    use jojobot_domain::log::mail::{Posted, PushOutcome, Sender};
+    use jojobot_domain::mailbox::MessageId;
     let at: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().expect("a moment");
-    let opened = |id: &str, name: &str| MailEvent::MailboxCreated {
-        box_id: BoxId(id.into()),
-        name: MailboxName(name.into()),
-        owner: ObjectId("alpha".into()),
-    };
-    let posted = |id: &str, mailbox: &str, subject: &str| {
+    let posted = |id: &str, to: &str, subject: &str| {
         MailEvent::MessagePosted(Box::new(Posted {
             message: MessageId(id.into()),
-            box_id: BoxId(mailbox.into()),
             sender: Sender::Jojobot,
-            recipient: ObjectId("alpha".into()),
+            recipient: ObjectId(to.into()),
             subject: Some(subject.into()),
             body: "alpha".into(),
             in_reply_to: None,
@@ -189,13 +176,11 @@ fn the_logs_mail_reads_as_the_tables_do() {
         due_at: at,
     };
     let events = [
-        opened("b1", "alpha"),
-        opened("b2", "beta"),
-        posted("m2", "b1", "alpha"),
+        posted("m2", "alpha", "alpha"),
         queued("m2"),
-        posted("m1", "b1", "beta"),
+        posted("m1", "alpha", "beta"),
         queued("m1"),
-        posted("m3", "b2", "gamma"),
+        posted("m3", "beta", "gamma"),
         MailEvent::PushAttempted {
             message: MessageId("m2".into()),
             attempt: 1,
@@ -210,9 +195,9 @@ fn the_logs_mail_reads_as_the_tables_do() {
         },
     ];
     assert_eq!(
-        logged_message_ids(&events, "alpha"),
+        ids_left_for(&events, &ObjectId("alpha".into())),
         ["m2".to_string(), "m1".to_string()],
-        "the box's own messages, in the order they were posted"
+        "what was left for it, in the order it was posted"
     );
     assert_eq!(
         logged_pushes(&events, ["alpha", "beta"]),

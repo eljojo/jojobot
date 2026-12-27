@@ -328,9 +328,7 @@ async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
     }
     let world = Served::plain();
     let observed = Arc::new(Observed::default());
-    let server = handler_on(&world)
-        .with_requests(world.requests())
-        .with_call_observer(observed.clone());
+    let server = handler_on(&world).with_call_observer(observed.clone());
     crate::memory::testing::ensure(&server, "bot:otto").await;
     crate::memory::testing::ensure(&server, "person:alpha").await;
     let args = json!({"subject":"person:alpha", "content":"Reads the map", "request_id":"alpha"});

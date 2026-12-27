@@ -119,24 +119,17 @@ async fn store() -> Boxes {
     for (name, owner) in [
         ("person-ned-flanders", "person:ned-flanders"),
         ("epsilon", "bot:epsilon"),
-    ] {
-        mail.create_mailbox(&MailboxName(name.into()), &EntityId(owner.into()), None)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-    }
+    ] {}
     Boxes { world, mail }
 }
 
 async fn post(boxes: &Boxes, to: &str, subject: Option<&str>, body: &str) -> MessageId {
     let posted = boxes
-        .post_message(
+        .leave(
             build_new_message(MailboxName(to.into()), body, "bot:gamma", at(0))
                 .with_subject(subject.map(str::to_string)),
         )
-        .await
-        .expect("the post lands");
+        .await;
     match posted {
         Guarded::Written(message) => message.id,
         other => panic!("the post did not land: {other:?}"),
@@ -283,9 +276,9 @@ async fn a_replaced_message_is_not_pushed_when_its_retry_comes_due() {
     assert!(down.sent.is_empty(), "{down:?}");
     assert_eq!(outbox.rows()[0].push.attempts, 1, "the first try failed");
     let replacement = boxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName("person-ned-flanders".into()),
+                EntityId("person:ned-flanders".into()),
                 "the new",
                 "bot:gamma",
                 at(0),
@@ -293,8 +286,7 @@ async fn a_replaced_message_is_not_pushed_when_its_retry_comes_due() {
             .with_subject(Some("replacement".into()))
             .with_supersedes(Some(original.clone())),
         )
-        .await
-        .expect("the replacement lands");
+        .await;
     let Guarded::Written(replacement) = replacement else {
         panic!("the replacement did not land: {replacement:?}");
     };
@@ -349,7 +341,7 @@ async fn a_processed_message_is_not_pushed_when_its_retry_comes_due() {
     boxes
         .mark_processed(
             &finished,
-            &MailboxName("person-ned-flanders".into()),
+            &EntityId("person:ned-flanders".into()),
             None,
             Acting::anyone_anytime(),
         )
@@ -538,9 +530,9 @@ async fn a_quarantined_message_is_withdrawn_without_being_pushed() {
     let id = post(&boxes, "epsilon", None, "set aside").await;
     // A person's mail can be set aside by the operator's own rail.
     let id = boxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName("person-ned-flanders".into()),
+                EntityId("person:ned-flanders".into()),
                 "set aside",
                 "bot:gamma",
                 at(0),
@@ -548,14 +540,11 @@ async fn a_quarantined_message_is_withdrawn_without_being_pushed() {
             .with_in_reply_to(Some(id)),
         )
         .await
-        .unwrap()
-        .written()
-        .unwrap()
         .id;
     boxes
         .quarantine(
             &id,
-            &MailboxName("person-ned-flanders".into()),
+            &EntityId("person:ned-flanders".into()),
             "unreadable",
             Acting::anyone_anytime(),
         )

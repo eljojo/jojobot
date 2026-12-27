@@ -5,8 +5,10 @@
 //! What a later start of either release posts is not in the tables.
 use super::*;
 use jojobot_adapters::writer::Writer;
-use jojobot_domain::log::mail::{BoxId, MailEvent, PushEnd, Sender, State};
+use jojobot_domain::log::ObjectId;
+use jojobot_domain::log::mail::{Letter, MailEvent, Post, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
+use jojobot_domain::mailbox::{MailboxError, MessageState, StateCounts, box_name};
 use jojobot_domain::memory::{EntityId, mention, resolve_handle};
 use sqlx::{Column, Row};
 use std::collections::BTreeMap;
@@ -70,15 +72,35 @@ pub(super) async fn the_log_gives_the_recorded_mail_answers(pool: &sqlx::MySqlPo
     let writer = Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     let events: Vec<MailEvent> = logged(pool, |_| false).await.0;
-    let state = State::replay(&events).expect("the log's mail events replay");
-    let mail = jojobot_domain::log::mail::Mail::over_log(
-        writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
-    recorded_behavior(&mail, &state, fixture).await;
-    drop(mail);
+    let state = replayed(&events);
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    recorded_behavior(&reads, &state, fixture);
+    drop(reads);
     writer.drain().await;
+}
+
+/// The mail these events make.
+fn replayed(events: &[MailEvent]) -> State {
+    let mut state = State::default();
+    for event in events {
+        state
+            .apply_in_run(event, None)
+            .expect("the log's mail events replay");
+    }
+    state
+}
+
+/// The mail left for one owner that is not finished, in the order a delivery hands it over.
+fn unfinished<'a>(state: &'a State, owner: &'a ObjectId) -> Vec<&'a str> {
+    let open = |letter: &&Letter| {
+        state
+            .state_of(letter)
+            .is_some_and(|held| held.is_unprocessed())
+    };
+    let letters = state.to([owner]).into_iter().filter(open);
+    letters
+        .map(|letter| letter.posted.message.as_str())
+        .collect()
 }
 
 async fn moved_mail(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
@@ -151,7 +173,12 @@ async fn rows(pool: &sqlx::MySqlPool) -> Rows {
 }
 
 /// The recorder reads bot boxes through the deployed surface. Person boxes use only SQL.
-async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State, fixture: &str) {
+fn recorded_behavior(reads: &jojobot_domain::log::claims::Reads, state: &State, fixture: &str) {
+    let answered = reads.mail(|live| recorded_answers_hold(live, state, fixture));
+    answered.expect("the memory is lent");
+}
+
+fn recorded_answers_hold(live: Post<'_>, state: &State, fixture: &str) {
     let oracle: serde_json::Value = serde_json::from_slice(
         &std::fs::read(std::path::Path::new(fixture).join("mail_behavior.json"))
             .expect("the deployed behavior oracle is beside the dump"),
@@ -163,7 +190,6 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
         !boxes.is_empty(),
         "the deployed behavior oracle is not empty"
     );
-    let live = mail.list_mailboxes().await.expect("the boxes read");
     let mut observed = 0;
     for recorded in boxes {
         let name = recorded["name"].as_str().unwrap();
@@ -172,18 +198,21 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
             owner.starts_with("bot:"),
             "the behavior oracle must not read a person's box"
         );
-        let held = live
-            .iter()
-            .find(|held| held.name.as_str() == name)
-            .expect("the recorded box survives");
-        assert_eq!(held.owner.as_str(), owner);
-        // The counts of the events read, so release notes a later start posts into
-        // the box are outside them. A box the move carried has its name as its id, and
-        // a box opened in the log has an id of its own.
-        let (box_id, _, _, counts) = state
-            .boxes()
-            .find(|(_, held, _, _)| held.as_str() == name)
-            .unwrap_or_else(|| panic!("the log holds the recorded box {name}"));
+        let holder = live
+            .claims
+            .wearer_of(owner)
+            .expect("the owner of a recorded box survives");
+        assert_eq!(box_name(&EntityId(owner.into())), name);
+        // The counts of the events read, so release notes a later start posts to the
+        // owner are outside them.
+        let mut counts = StateCounts::default();
+        for held in state
+            .to([holder])
+            .into_iter()
+            .filter_map(|letter| state.state_of(letter))
+        {
+            counts.add(held);
+        }
         for (key, actual) in [
             ("new", counts.new),
             ("read", counts.read),
@@ -200,8 +229,16 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
                 "{name}.{key}"
             );
         }
-        let aside: std::collections::BTreeSet<_> =
-            held.quarantined.iter().map(|id| id.as_str()).collect();
+        let letters = live.mail.to([holder]).into_iter();
+        let set_aside = letters.filter(|letter| live.mail.state_of(letter).is_none());
+        let aside: std::collections::BTreeSet<_> = set_aside
+            .map(|letter| letter.posted.message.as_str())
+            .chain(
+                live.mail
+                    .unreadable_of(holder)
+                    .map(|held| held.card.as_str()),
+            )
+            .collect();
         let expected: std::collections::BTreeSet<_> = recorded["quarantined"]["ids"]
             .as_array()
             .unwrap()
@@ -213,7 +250,7 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
             aside.len() as u64,
             recorded["quarantined"]["count"].as_u64().unwrap()
         );
-        let order: Vec<_> = state.unprocessed(box_id).map(|id| id.as_str()).collect();
+        let order = unfinished(state, holder);
         let expected: Vec<_> = recorded["delivery_order"]
             .as_array()
             .unwrap()
@@ -224,23 +261,29 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
         for recorded in recorded["messages"].as_array().unwrap() {
             observed += 1;
             let id = jojobot_domain::mailbox::MessageId(recorded["id"].as_str().unwrap().into());
-            let actual = mail
-                .message_by_id(&id)
-                .await
-                .expect("the imported message lookup answers");
+            let letter = live.mail.letter(&id);
+            let actual = letter.and_then(|letter| live.message(letter));
             let expected = &recorded["message"];
             if expected["status"] == "blocked" {
                 assert!(actual.is_none(), "a set-aside card cannot become readable");
                 assert!(
-                    state.set_aside(&id).is_some()
-                        || state.unreadable().any(|held| held.card == id),
+                    state
+                        .letter(&id)
+                        .is_some_and(|letter| letter.aside.is_some())
+                        || state.unreadable(&id).is_some(),
                     "a set-aside card cannot disappear"
                 );
                 continue;
             }
-            let actual =
-                serde_json::to_value(actual.expect("a deployed readable message stays readable"))
-                    .unwrap();
+            let actual = actual.expect("a deployed readable message stays readable");
+            if let Some(mailbox) = expected.get("mailbox") {
+                assert_eq!(
+                    &serde_json::json!(box_name(&actual.to)),
+                    mailbox,
+                    "{id}: mailbox"
+                );
+            }
+            let actual = serde_json::to_value(actual).unwrap();
             for key in ["id", "state", "taken_by", "notes"] {
                 assert!(
                     expected.get(key).is_some(),
@@ -249,7 +292,6 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
                 assert_eq!(actual[key], expected[key], "{id}: {key}");
             }
             for key in [
-                "mailbox",
                 "body",
                 "subject",
                 "sender",
@@ -264,10 +306,7 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
                     assert_eq!(&actual[key], expected, "{id}: {key}");
                 }
             }
-            let actual = mail
-                .message_history(&id)
-                .await
-                .expect("the imported history reads");
+            let actual = live.history(letter.expect("it was served above"));
             let expected = recorded["history"]["history"]["events"]
                 .as_array()
                 .expect("the deployed history is readable");
@@ -282,10 +321,7 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
                 );
                 for (key, value) in [
                     ("run", actual.by_session.clone()),
-                    (
-                        "box",
-                        actual.by_box.as_ref().map(|name| name.as_str().to_string()),
-                    ),
+                    ("box", Some(actual.by_box.clone())),
                     ("notes", actual.notes.clone()),
                     ("reason", actual.reason.clone()),
                 ] {
@@ -384,7 +420,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
         before.messages.len(),
         "no stored message disappears"
     );
-    let state = State::replay(&events).expect("stored events replay");
+    let state = replayed(&events);
     let mut positions: Vec<_> = before
         .messages
         .iter()
@@ -424,13 +460,24 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
     };
     for held in &before.boxes {
         let name = held["name"].as_deref().unwrap();
-        let id = BoxId(name.into());
-        let owner = held["owner"].as_deref().unwrap();
-        assert_eq!(
-            state.box_of(&id).unwrap().1,
-            &source_object(owner).expect("a recorded owner resolves")
-        );
-        let count = state.counts(&id).expect("every box survives");
+        let owner = source_object(held["owner"].as_deref().unwrap());
+        let owner = owner.expect("a recorded owner resolves");
+        let opened = events.iter().find_map(|event| match event {
+            MailEvent::MailboxCreated { box_id, owner } if box_id == name => Some(owner),
+            _ => None,
+        });
+        assert_eq!(opened, Some(&owner), "{name}: whose it is");
+        let mut count = [0usize; 5];
+        for letter in state.to([&owner]) {
+            count[match state.state_of(letter) {
+                Some(MessageState::New) => 0,
+                Some(MessageState::Read) => 1,
+                Some(MessageState::Processed) => 2,
+                Some(MessageState::Superseded) => 3,
+                None => 4,
+            }] += 1;
+        }
+        count[4] += state.unreadable_of(&owner).count();
         let messages: Vec<_> = before
             .messages
             .iter()
@@ -470,32 +517,18 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                 ));
             }
         }
-        assert_eq!(
-            [
-                count.new,
-                count.read,
-                count.processed,
-                count.superseded,
-                count.quarantined + count.unreadable
-            ],
-            counts,
-            "{name}: row counts"
-        );
+        assert_eq!(count, counts, "{name}: row counts");
         order.sort();
         assert_eq!(
-            state
-                .unprocessed(&id)
-                .map(|id| id.as_str())
-                .collect::<Vec<_>>(),
+            unfinished(&state, &owner),
             order.into_iter().map(|(_, _, id)| id).collect::<Vec<_>>()
         );
     }
     for row in &before.messages {
         let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
-        let Some(posted) = state.posted(&id) else {
+        let Some(letter) = state.letter(&id) else {
             let held = state
-                .unreadable()
-                .find(|held| held.card == id)
+                .unreadable(&id)
                 .expect("an unreadable row is retained");
             let mut expected = row.clone();
             for (table, children) in [
@@ -522,6 +555,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             assert_eq!(held.raw.len(), expected.len(), "raw cells cannot collapse");
             continue;
         };
+        let posted = &letter.posted;
         assert_eq!(
             posted.sender,
             sender_of(row["sender"].as_deref().unwrap()).expect("a readable sender resolves")
@@ -563,9 +597,9 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
         );
         assert_eq!(posted.posted_by_session, row["posted_by_session"]);
         let expected_notes = row["notes"].as_deref().map(legacy_text);
-        assert_eq!(state.notes(&id), expected_notes.as_deref());
+        assert_eq!(letter.notes, expected_notes);
         assert_eq!(
-            state.taken_by(&id).map(|by| by.as_token()),
+            letter.taken_by.map(|by| by.as_token()),
             row["taken_by"].as_deref()
         );
         let old: Vec<_> = before
@@ -573,8 +607,8 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             .iter()
             .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
             .collect();
-        assert_eq!(state.history(&id).len(), old.len());
-        for (held, old) in state.history(&id).iter().zip(old) {
+        assert_eq!(letter.steps.len(), old.len());
+        for (at, (held, old)) in letter.steps.iter().zip(old).enumerate() {
             let kind = match held.to {
                 jojobot_domain::log::mail::To::Read => "read",
                 jojobot_domain::log::mail::To::Processed => "processed",
@@ -582,7 +616,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             };
             assert_eq!(Some(kind), old["kind"].as_deref());
             assert_eq!(
-                held.ordinal as u64,
+                at as u64 + 1,
                 old["ordinal"].as_ref().unwrap().parse::<u64>().unwrap()
             );
             assert_eq!(
@@ -598,30 +632,28 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                     .unwrap()
             );
             assert_eq!(held.session, old["by_session"]);
-            assert_eq!(held.by_box.as_deref(), old["by_box"].as_deref());
             assert_eq!(held.notes, old["notes"]);
             assert_eq!(held.reason, old["reason"]);
         }
     }
-    let mail = jojobot_domain::log::mail::Mail::over_log(
-        writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
     if let Some(fixture) = recorded {
-        recorded_behavior(&mail, &state, fixture).await;
+        recorded_behavior(&reads, &state, fixture);
     }
     for row in &before.messages {
         if row["state"].as_deref() == Some("quarantined") {
             let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
-            let held = state.set_aside(&id).expect("quarantine metadata survives");
-            assert_eq!(Some(held.by.as_str()), row["quarantined_by"].as_deref());
+            let letter = state.letter(&id).expect("a message set aside is kept");
+            let refused = reads
+                .mail(|post| post.named(&id).map(drop))
+                .expect("the memory is lent");
+            let Err(MailboxError::QuarantinedOnPurpose { by, reason, .. }) = refused else {
+                panic!("a message set aside is named as that: {refused:?}");
+            };
+            assert_eq!(Some(by.as_str()), row["quarantined_by"].as_deref());
+            assert_eq!(Some(reason.as_str()), row["quarantine_reason"].as_deref());
+            let decided = letter.steps.last().map(|step| step.at);
             assert_eq!(
-                Some(held.reason.as_str()),
-                row["quarantine_reason"].as_deref()
-            );
-            assert_eq!(
-                held.at,
+                decided,
                 row["quarantined_at"].as_ref().map(|at| at.parse().unwrap())
             );
             let expected: Vec<_> = before
@@ -638,7 +670,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                     by_session: event["by_session"].clone(),
                     by_box: event["by_box"]
                         .clone()
-                        .map(jojobot_domain::mailbox::MailboxName),
+                        .expect("the recorded change names its box"),
                     prior_state: jojobot_domain::mailbox::MessageState::from_token(
                         event["prior_state"].as_deref().unwrap_or("new"),
                     )
@@ -648,18 +680,17 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                 })
                 .collect();
             assert!(!expected.is_empty(), "the quarantined history was recorded");
-            assert_eq!(
-                mail.message_history(&id)
-                    .await
-                    .expect("the quarantined message retains its history"),
-                expected,
-                "{id}: retained history"
-            );
+            let kept = reads.mail(|post| post.mail.letter(&id).map(|letter| post.history(letter)));
+            let kept = kept.expect("the memory is lent").expect("it is kept");
+            assert_eq!(kept, expected, "{id}: retained history");
         }
     }
     for push in &before.pushes {
         let message = jojobot_domain::mailbox::MessageId(push["message_id"].clone().unwrap());
-        let held = state.push_of(&message).expect("outbox row survives");
+        let letter = state
+            .letter(&message)
+            .expect("the message of a push is kept");
+        let held = letter.push.as_ref().expect("outbox row survives");
         assert_eq!(
             held.first_due,
             push["enqueued_at"].as_ref().unwrap().parse().unwrap()
@@ -695,11 +726,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
 pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool) {
     let writer = Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let mail = jojobot_domain::log::mail::Mail::over_log(
-        writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
     let pending = rows(pool)
         .await
         .pushes
@@ -715,14 +742,26 @@ pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool)
             ..Default::default()
         };
         let at = first_due.checked_add(Duration::from_secs(121)).unwrap();
-        assert!(matches!(
-            mail.push_start(&message, at, &policy).await.unwrap(),
-            Some(jojobot_domain::log::mail::PushStart::Over(
-                PushEnd::Abandoned
-            ))
-        ));
+        let decided = reads.mail(|post| post.push_start(&message, at, &policy));
+        let decided = decided
+            .expect("the memory is lent")
+            .expect("the push is decided");
+        assert!(
+            decided.answer.is_none(),
+            "a push whose window has passed is not sent"
+        );
+        let over = |event: &MailEvent| {
+            matches!(
+                event,
+                MailEvent::PushFinished {
+                    outcome: PushEnd::Abandoned,
+                    ..
+                }
+            )
+        };
+        assert!(decided.events.iter().any(over), "{:?}", decided.events);
     }
-    drop(mail);
+    drop(reads);
     writer.drain().await;
 }
 

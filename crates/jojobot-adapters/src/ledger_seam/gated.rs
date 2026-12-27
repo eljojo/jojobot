@@ -21,8 +21,7 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        self.submit_members(None, Self::members(events, claims), at)
-            .await
+        self.submit_members(Self::members(events, claims), at).await
     }
 
     /// The ledger events of a batch and its claims, in the order a batch holds them.

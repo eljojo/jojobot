@@ -1,28 +1,22 @@
 //! **The stored form of a ledger event**: the log envelope with a typed payload,
 //! as bytes. `meaning_version` is fixed when an event is written; an unknown kind
-//! or version is an error, never skipped (design section 3). The domain keeps no
-//! wire format, so the encoding lives here, in private mirrors of the domain's
-//! values.
+//! or version is an error, never skipped (design section 3).
 
 use jiff::Timestamp;
 use jojobot_domain::log::{Event, ObjectId, RequestId};
-use jojobot_domain::request::Recorded;
+use jojobot_domain::request::KEPT_FOR;
 use jojobot_domain::request::events::{
-    AppAttempt, AppKey, Commit, LedgerEvent, LegacyRow, Part, Request, RequestKey,
+    AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const MEANING_VERSION: u32 = 1;
 /// What every kind of this family starts with.
 pub(crate) const FAMILY: &str = "Ledger";
-const PART_COMMITTED: &str = "LedgerRequestPartCommitted";
 const COMMITTED: &str = "LedgerRequestCommitted";
 const RECEIPT_RECORDED: &str = "LedgerRequestReceiptRecorded";
-const COMPLETED: &str = "LedgerRequestCompleted";
-const EXPIRED: &str = "LedgerRequestExpired";
 const APP_ATTEMPT: &str = "LedgerAppAttemptCommitted";
-const IMPORTED: &str = "LedgerImported";
 
 /// Why stored bytes are not a ledger event this build understands.
 #[derive(Debug, thiserror::Error)]
@@ -31,16 +25,6 @@ pub enum DecodeError {
     Unreadable(String),
     #[error("a ledger event has a kind or meaning this build does not know: {0} v{1}")]
     Unknown(String, u32),
-}
-
-#[derive(Serialize, Deserialize)]
-struct PartWire {
-    request: Request,
-    name: String,
-    landed: String,
-    note: Option<String>,
-    written_at: Timestamp,
-    expires_at: Timestamp,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,155 +42,48 @@ struct ReceiptWire {
     receipt: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct CompletedWire {
-    commit: Commit,
-    required_parts: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ExpiredWire {
-    key: RequestKey,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ImportedWire {
-    #[serde(with = "RowWire")]
-    row: LegacyRow,
-    generation: u64,
-}
-
-/// The stored shape of a [`LegacyRow`], which serde writes and reads in its place.
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "LegacyRow", tag = "shape")]
-enum RowWire {
-    RequestReceipt {
-        bot_key: ObjectId,
-        request_id: RequestId,
-        verb: String,
-        args_digest: String,
-        landed: String,
-        receipt: Option<String>,
-        written_at: Timestamp,
-    },
-    RequestPart {
-        bot_key: ObjectId,
-        request_id: RequestId,
-        part: String,
-        verb: String,
-        args_digest: String,
-        landed: String,
-        note: Option<String>,
-        written_at: Timestamp,
-    },
-    AppWrite {
-        app_id: String,
-        event_key: String,
-        digest: String,
-        landed: String,
-        written_at: Timestamp,
-    },
-}
-
-fn to_value<T: Serialize>(wire: &T) -> Value {
-    serde_json::to_value(wire).expect("a ledger event is plain data")
-}
-
 pub fn encode(event: &LedgerEvent) -> Vec<u8> {
-    // The envelope names the request and the part the event is about, so a
-    // reader that wants no payload can still tell what it concerns.
-    let (kind, request, part, source, payload) = match event {
-        LedgerEvent::RequestPartCommitted(part) => (
-            PART_COMMITTED,
-            Some(part.request.key.id.clone()),
-            Some(part.name.clone()),
-            None,
-            to_value(&PartWire {
-                request: part.request.clone(),
-                name: part.name.clone(),
-                landed: part.recorded.landed.clone(),
-                note: part.recorded.note.clone(),
-                written_at: part.written_at,
-                expires_at: part.expires_at,
-            }),
-        ),
+    let plain = "a ledger event is plain data";
+    let (kind, request, payload) = match event {
         LedgerEvent::RequestCommitted(commit) => (
             COMMITTED,
             Some(commit.request.key.id.clone()),
-            None,
-            None,
-            to_value(commit),
+            serde_json::to_value(commit),
         ),
-        LedgerEvent::RequestReceiptRecorded { key, receipt } => (
-            RECEIPT_RECORDED,
-            Some(key.id.clone()),
-            None,
-            None,
-            to_value(&ReceiptWire {
+        LedgerEvent::RequestReceiptRecorded { key, receipt } => {
+            let wire = ReceiptWire {
                 key: key.clone(),
                 receipt: receipt.clone(),
-            }),
-        ),
-        LedgerEvent::RequestCompleted {
-            commit,
-            required_parts,
-        } => (
-            COMPLETED,
-            Some(commit.request.key.id.clone()),
-            None,
-            None,
-            to_value(&CompletedWire {
-                commit: commit.clone(),
-                required_parts: required_parts.clone(),
-            }),
-        ),
-        LedgerEvent::RequestExpired { key } => (
-            EXPIRED,
-            Some(key.id.clone()),
-            None,
-            None,
-            to_value(&ExpiredWire { key: key.clone() }),
-        ),
-        LedgerEvent::AppAttemptCommitted(attempt) => (
-            APP_ATTEMPT,
-            None,
-            None,
-            None,
-            to_value(&AppWire {
-                app_id: attempt.key.app_id.clone(),
-                event_key: attempt.key.event_key.clone(),
-                digest: attempt.digest.clone(),
-                landed: attempt.landed.clone(),
-                written_at: attempt.written_at,
-            }),
-        ),
-        LedgerEvent::Imported { row, generation } => (
-            IMPORTED,
-            None,
-            None,
-            Some(imported_time(row)),
-            to_value(&ImportedWire {
-                row: row.clone(),
-                generation: *generation,
-            }),
-        ),
+            };
+            (
+                RECEIPT_RECORDED,
+                Some(key.id.clone()),
+                serde_json::to_value(wire),
+            )
+        }
+        LedgerEvent::AppAttemptCommitted(attempt) => {
+            let AppAttempt {
+                key: AppKey { app_id, event_key },
+                digest,
+                landed,
+                written_at,
+            } = attempt.clone();
+            let wire = AppWire {
+                app_id,
+                event_key,
+                digest,
+                landed,
+                written_at,
+            };
+            (APP_ATTEMPT, None, serde_json::to_value(wire))
+        }
     };
+    let payload = payload.expect(plain);
     let envelope = Event {
         request,
-        part,
-        imported_source_time: source,
         ..Event::new(kind, MEANING_VERSION, None, payload)
     };
-    serde_json::to_vec(&envelope).expect("a ledger event is plain data")
-}
-
-/// The time the old store gave a retained row, kept as the import's source time.
-fn imported_time(row: &LegacyRow) -> Timestamp {
-    match row {
-        LegacyRow::RequestReceipt { written_at, .. }
-        | LegacyRow::RequestPart { written_at, .. }
-        | LegacyRow::AppWrite { written_at, .. } => *written_at,
-    }
+    serde_json::to_vec(&envelope).expect(plain)
 }
 
 /// **The ledger's own events, out of a log that holds every family's.** The
@@ -227,66 +104,146 @@ fn payload<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T, DecodeError>
 }
 
 pub fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
-    let envelope: Event<Value> =
-        serde_json::from_slice(bytes).map_err(|e| DecodeError::Unreadable(e.to_string()))?;
-    if envelope.meaning_version != MEANING_VERSION {
-        return Err(DecodeError::Unknown(
-            envelope.event_kind,
-            envelope.meaning_version,
-        ));
+    let Event {
+        event_kind,
+        meaning_version,
+        payload: value,
+        ..
+    } = serde_json::from_slice::<Event<Value>>(bytes)
+        .map_err(|e| DecodeError::Unreadable(e.to_string()))?;
+    if meaning_version != MEANING_VERSION {
+        return Err(DecodeError::Unknown(event_kind, meaning_version));
     }
-    let value = envelope.payload;
-    Ok(match envelope.event_kind.as_str() {
-        PART_COMMITTED => {
-            let part: PartWire = payload(value)?;
-            LedgerEvent::RequestPartCommitted(Part {
-                request: part.request,
-                name: part.name,
-                recorded: Recorded {
-                    landed: part.landed,
-                    note: part.note,
-                },
-                written_at: part.written_at,
-                expires_at: part.expires_at,
-            })
-        }
-        COMMITTED => LedgerEvent::RequestCommitted(payload::<Commit>(value)?),
+    Ok(match event_kind.as_str() {
+        COMMITTED => LedgerEvent::RequestCommitted(payload(value)?),
         RECEIPT_RECORDED => {
-            let wire: ReceiptWire = payload(value)?;
-            LedgerEvent::RequestReceiptRecorded {
-                key: wire.key,
-                receipt: wire.receipt,
-            }
+            let ReceiptWire { key, receipt } = payload(value)?;
+            LedgerEvent::RequestReceiptRecorded { key, receipt }
         }
-        COMPLETED => {
-            let wire: CompletedWire = payload(value)?;
-            LedgerEvent::RequestCompleted {
-                commit: wire.commit,
-                required_parts: wire.required_parts,
-            }
-        }
-        EXPIRED => LedgerEvent::RequestExpired {
-            key: payload::<ExpiredWire>(value)?.key,
-        },
-        APP_ATTEMPT => {
-            let wire: AppWire = payload(value)?;
-            LedgerEvent::AppAttemptCommitted(AppAttempt {
-                key: AppKey {
-                    app_id: wire.app_id,
-                    event_key: wire.event_key,
-                },
-                digest: wire.digest,
-                landed: wire.landed,
-                written_at: wire.written_at,
-            })
-        }
-        IMPORTED => {
-            let wire: ImportedWire = payload(value)?;
-            LedgerEvent::Imported {
-                row: wire.row,
-                generation: wire.generation,
-            }
-        }
-        kind => return Err(DecodeError::Unknown(kind.to_string(), MEANING_VERSION)),
+        APP_ATTEMPT => LedgerEvent::AppAttemptCommitted(attempt(payload(value)?)),
+        _ => before::decode(&event_kind, value)?
+            .ok_or(DecodeError::Unknown(event_kind, meaning_version))?,
     })
+}
+
+fn attempt(wire: AppWire) -> AppAttempt {
+    let AppWire {
+        app_id,
+        event_key,
+        digest,
+        landed,
+        written_at,
+    } = wire;
+    AppAttempt {
+        key: AppKey { app_id, event_key },
+        digest,
+        landed,
+        written_at,
+    }
+}
+
+/// **What a log from before this build holds.** A write was saved in parts then, each under the
+/// id, and a last event closed it. A part reads as a write that says it is not whole; the event
+/// that closed it, when there is one, comes after and takes its place.
+mod before {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Part {
+        request: Request,
+        name: String,
+        landed: String,
+        written_at: Timestamp,
+        expires_at: Timestamp,
+    }
+
+    #[derive(Deserialize)]
+    struct Completed {
+        commit: Commit,
+    }
+
+    #[derive(Deserialize)]
+    struct Imported {
+        row: Row,
+        generation: u64,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "shape")]
+    enum Row {
+        RequestReceipt(OfRequest),
+        RequestPart(OfRequest),
+        AppWrite(AppWire),
+    }
+
+    #[derive(Deserialize)]
+    struct OfRequest {
+        bot_key: ObjectId,
+        request_id: RequestId,
+        part: Option<String>,
+        verb: String,
+        args_digest: String,
+        landed: String,
+        receipt: Option<String>,
+        written_at: Timestamp,
+    }
+
+    fn unfinished(part: &str, landed: &str) -> String {
+        let told = "This write was made in parts by the build before this one and may not be \
+                    whole. Read the thing back, and send what is missing under a new request_id.";
+        json!({"unfinished": told, "part": part, "landed": landed}).to_string()
+    }
+
+    pub(super) fn decode(kind: &str, value: Value) -> Result<Option<LedgerEvent>, DecodeError> {
+        let commit = match kind {
+            "LedgerRequestPartCommitted" => {
+                let Part {
+                    request,
+                    name,
+                    landed,
+                    written_at,
+                    expires_at,
+                } = payload(value)?;
+                let landed = unfinished(&name, &landed);
+                Commit {
+                    request,
+                    landed,
+                    receipt: None,
+                    written_at,
+                    expires_at,
+                }
+            }
+            "LedgerRequestCompleted" => payload::<Completed>(value)?.commit,
+            "LedgerImported" => {
+                let Imported { row, generation } = payload(value)?;
+                let row = match row {
+                    Row::AppWrite(wire) => {
+                        return Ok(Some(LedgerEvent::AppAttemptCommitted(attempt(wire))));
+                    }
+                    Row::RequestReceipt(row) | Row::RequestPart(row) => row,
+                };
+                let key = RequestKey {
+                    actor: row.bot_key,
+                    id: row.request_id,
+                    generation,
+                };
+                Commit {
+                    request: Request {
+                        key,
+                        verb: row.verb,
+                        digest: row.args_digest,
+                    },
+                    landed: match row.part {
+                        Some(part) => unfinished(&part, &row.landed),
+                        None => row.landed,
+                    },
+                    receipt: row.receipt,
+                    written_at: row.written_at,
+                    expires_at: row.written_at + KEPT_FOR,
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(LedgerEvent::RequestCommitted(commit)))
+    }
 }

@@ -172,7 +172,6 @@ fn stored(kind: &str, version: u32) -> Vec<u8> {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: None,
         imported_source_time: None,

@@ -60,16 +60,39 @@ fn write_rows() -> Vec<Row> {
             Some(json!("thing:gamma")),
         ),
         row(
+            "MergeWouldUnseatTheOperator",
+            vec![
+                add("person", "milhouse", "Milhouse"),
+                add("person", "marge", "Marge"),
+                sets("topic:instance", json!({"operator": "person:milhouse"})),
+            ],
+            merge("person:milhouse", "person:marge"),
+            Some(json!("person:marge")),
+        ),
+        row(
             "MailboxRenameWouldChangeWhoMayRead",
-            vec![add("bot", "marge", "Marge")],
+            vec![
+                add("bot", "marge", "Marge"),
+                first(
+                    "post_message",
+                    json!({"to": "bot:marge", "body": "the flue is cold"}),
+                ),
+            ],
             rename("bot:marge", "person:marge"),
             Some(json!("person:marge")),
         ),
         row(
-            "MailboxRenameWouldCollide",
-            vec![add("bot", "gamma", "Gamma"), add("bot", "theta", "Theta")],
-            rename("bot:gamma", "thing:theta"),
-            Some(json!("thing:theta")),
+            "MergeWouldChangeWhoMayReadMail",
+            vec![
+                add("bot", "marge", "Marge"),
+                add("thing", "gamma", "Gamma"),
+                first(
+                    "post_message",
+                    json!({"to": "bot:marge", "body": "the flue is cold"}),
+                ),
+            ],
+            merge("bot:marge", "thing:gamma"),
+            Some(json!("thing:gamma")),
         ),
         row(
             "BreaksFit",

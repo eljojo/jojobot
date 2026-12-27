@@ -10,9 +10,8 @@ use jiff::Timestamp;
 use super::claims::{Serial, job};
 use super::projection::{FamilyPort, FamilyView, Member};
 use super::watch::{End, Operation, Rail, Watched};
-use super::{Event, LogError, RequestId, RunId};
+use super::{Event, LogError, RunId};
 use crate::actor::Actor;
-use crate::request::{self, Reservation};
 
 /// What a call decided: the events to append, possibly none, and its answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +60,6 @@ impl<P> Event<P> {
             run: None,
             session_card: None,
             request: None,
-            part: None,
             occurred_at: None,
             written_at: None,
             imported_source_time: None,
@@ -76,7 +74,6 @@ impl<P> Event<P> {
             run: self.run.clone(),
             session_card: self.session_card.clone(),
             request: self.request.clone(),
-            part: self.part.clone(),
             occurred_at: self.occurred_at,
             written_at: self.written_at,
             imported_source_time: self.imported_source_time,
@@ -85,37 +82,15 @@ impl<P> Event<P> {
     }
 }
 
-/// The envelopes of one call's payloads, and the request it took. The actor is the
-/// job's, else the request's bot, else the engine's.
-pub fn enveloped<P>(
-    payloads: Vec<P>,
-    run: Option<String>,
-    at: Timestamp,
-) -> (Vec<Event<P>>, Option<Reservation>) {
-    let held = request::take();
-    let actor = job::current().map(|job| job.actor).unwrap_or_else(|| {
-        held.as_ref().map_or_else(
-            || Actor::System("jojobot".into()),
-            |held| Actor::Bot(held.request().bot.clone()),
-        )
-    });
-    let request = held
-        .as_ref()
-        .map(|held| RequestId(held.request().id.as_str().into()));
-    let part = held
-        .as_ref()
-        .and_then(|held| held.part().map(str::to_string));
-    let events = payloads
-        .into_iter()
-        .map(|payload| Event {
-            run: run.clone().map(RunId),
-            request: request.clone(),
-            part: part.clone(),
-            written_at: Some(at),
-            ..Event::new("", 0, Some(actor.clone()), payload)
-        })
-        .collect();
-    (events, held)
+/// The envelopes of one call's payloads. The actor is the job's, else the engine's.
+pub fn enveloped<P>(payloads: Vec<P>, run: Option<String>, at: Timestamp) -> Vec<Event<P>> {
+    let actor = job::current_actor();
+    let event = |payload| Event {
+        run: run.clone().map(RunId),
+        written_at: Some(at),
+        ..Event::new("", 0, Some(actor.clone()), payload)
+    };
+    payloads.into_iter().map(event).collect()
 }
 
 /// **A family's one door to the log**: a read of the State the writer holds, and a write
@@ -149,14 +124,6 @@ impl Log {
         self
     }
 
-    /// The same port, queue and watcher, answering for another family.
-    pub(super) fn for_family(&self, family: &'static str) -> Self {
-        Log {
-            family,
-            ..self.clone()
-        }
-    }
-
     /// Ask the State once; `None` when the writer cannot lend it.
     pub fn read<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
         let started = Instant::now();
@@ -167,26 +134,6 @@ impl Log {
         };
         self.watched
             .ended(Rail::of_family(self.family), Operation::Read, end, started);
-        answer
-    }
-
-    /// [`Log::read`] for a caller that writes when the State alone does not answer. The read
-    /// is told to the watcher when it answers; when it does not, the write is told for both.
-    /// A preparation error keeps the write's refusal observation without entering its queue.
-    pub fn read_or_write<T, E>(
-        &self,
-        read: impl FnOnce(FamilyView<'_>) -> Option<Result<T, E>>,
-    ) -> Option<Result<T, E>> {
-        let started = Instant::now();
-        let answer = self.ask(read).flatten();
-        if let Some(result) = &answer {
-            let (operation, end) = match result {
-                Ok(_) => (Operation::Read, End::Ok),
-                Err(_) => (Operation::Write, End::Refused),
-            };
-            self.watched
-                .ended(Rail::of_family(self.family), operation, end, started);
-        }
         answer
     }
 
@@ -222,15 +169,14 @@ impl Log {
         serially(self.serial.as_ref(), work).await
     }
 
-    /// Decide over the State and append what was decided. `prepare` answers with the events
-    /// and, besides the call's answer, the receipt text the request ledger keeps. The watcher
-    /// is told the whole time the caller waited, the wait for the writer's queue included.
+    /// Decide over the State and append what was decided. The watcher is told the whole time
+    /// the caller waited, the wait for the writer's queue included.
     pub async fn execute<E, T, Er>(
         &self,
         run: Option<String>,
         at: Timestamp,
         member: fn(Event<E>) -> Member,
-        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, (T, String)>, Er> + Send + 'static,
+        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, T>, Er> + Send + 'static,
     ) -> Result<T, Er>
     where
         E: Send + 'static,
@@ -251,7 +197,7 @@ impl Log {
         run: Option<String>,
         at: Timestamp,
         member: fn(Event<E>) -> Member,
-        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, (T, String)>, Er> + Send + 'static,
+        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, T>, Er> + Send + 'static,
     ) -> (End, Result<T, Er>)
     where
         E: Send + 'static,
@@ -279,15 +225,14 @@ impl Log {
                     )));
                 }
             };
-            let (answer, landed) = prepared.answer;
+            let answer = prepared.answer;
             if prepared.events.is_empty() {
                 return (End::Ok, Ok(answer));
             }
-            let (events, reservation) = enveloped(prepared.events, run, at);
-            let members = events.into_iter().map(member).collect();
+            let events = enveloped(prepared.events, run, at);
             match me
                 .port
-                .submit(reservation.map(|held| (held, landed)), members, at)
+                .submit(events.into_iter().map(member).collect(), at)
                 .await
             {
                 Ok(()) => (End::Ok, Ok(answer)),

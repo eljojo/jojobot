@@ -40,18 +40,20 @@ impl Named for State {
     }
 
     fn holds(&self, handle: &EntityId) -> bool {
-        let wears = |object: &ObjectId, spelling: &str| {
-            self.objects.contains_key(object) && self.own_handle_str(object) == Some(spelling)
-        };
         if let Some(collection) = handle.as_str().strip_suffix("/#") {
-            return self.addresses.get(collection).is_some_and(|object| {
-                wears(object, collection)
+            return self.wearer_of(collection).is_some_and(|object| {
+                self.objects.get(object).is_some_and(|held| !held.archived)
                     && !self.redirects.contains_key(object)
-                    && !self.objects[object].archived
                     && self.numbers_by(object).is_some()
             });
         }
         self.row_named(handle).is_some()
+    }
+
+    fn renumbered(&self, handle: &EntityId) -> Option<EntityId> {
+        let (collection, number) = numbered_handle(handle)?;
+        let now = self.own_handle_of(self.wearer_of(&collection.0)?)?;
+        (now != collection).then(|| EntityId(format!("{now}/{number}")))
     }
 }
 
@@ -82,14 +84,6 @@ impl State {
                     .resolve(&held.id.0)
                     .and_then(|object| self.numbers_by(object))
                     .is_some()
-        })
-    }
-
-    /// Whether `spelling` is the own handle of a thing that was folded away.
-    pub(crate) fn is_folded_handle(&self, spelling: &EntityId) -> bool {
-        self.wearer_of(&spelling.0).is_some_and(|object| {
-            self.redirects.contains_key(object)
-                && self.own_handle_str(object) == Some(spelling.as_str())
         })
     }
 

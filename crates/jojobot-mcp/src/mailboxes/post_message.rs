@@ -6,7 +6,7 @@
 pub(crate) mod descriptions;
 
 use super::*;
-use crate::answer::compose::Answer;
+use crate::memory::Halt;
 
 mod closing;
 pub(crate) mod write;
@@ -111,132 +111,55 @@ fn named_by(addressee: &EntityId, bots: &[Entity]) -> Option<(EntityId, bool)> {
     })
 }
 
-/// Leave a message in a box.
 impl Jojobot {
-    /// **Nothing was written: that addressee has nowhere to receive.**
-    ///
-    /// Several repairs wear one refusal, and the answer says which: a bot whose
-    /// box is missing, a bot holding more than one (damage rather than anything a
-    /// caller did), a mail board that could not be read, and the ways an
-    /// addressee is no bot's handle.
-    ///
-    /// **`OwnBox::None` is itself five conditions, told apart here.** A person is
-    /// told how the operator's box opens. jojobot is told that nobody reads a
-    /// reply to a release note and who to tell. A bot on the roster that holds no
-    /// box is the "creation that did not finish" case: booting that bot opens
-    /// it. A name that is answered to, as another bot's own name or alias, is not
-    /// damage: the box exists under the handle that name belongs to, and only the
-    /// handle is an address. A name nobody answers to is no bot, and booting it
-    /// opens nothing, so it is told the roster, the add_entity that makes a bot
-    /// with its box, and the operator.
-    pub(crate) async fn no_such_addressee(&self, addressee: &EntityId, found: OwnBox) -> Answer {
-        let roster = self.bot_roster().await;
-        // **The near-miss screen, over the bot directory.** A typo must not
-        // send a report somewhere nobody reads, and the candidates are names
-        // the caller already knows: the same screen a creation is held to,
-        // asked the other way round. Fetched once and reused below, so the
-        // "is this actually somebody's name or alias" question asks the same
-        // directory the screen just read rather than a second lookup.
+    /// **Nothing was written: nobody of that name has mail.** The names it may have meant come
+    /// with it, by the screen a new name is held to.
+    pub(crate) fn no_such_addressee(&self, addressee: &EntityId) -> Answer {
         let bots = self
             .reads
             .list_entities(Some(EntityKind::BOT))
             .unwrap_or_default();
         let nearby = guard::screen(addressee, &[addressee.slug()], &bots);
-        // **Which word the refusal wears is decided by what was found**: damage
-        // is a person's, and a board that could not be read may read on a later try.
-        let is_damage = matches!(found, OwnBox::Several(_));
-        let may_read_later = matches!(found, OwnBox::Unreadable);
-        let how_to_proceed = match found {
-            OwnBox::Several(boxes) => format!(
-                "Nothing was written. '{addressee}' owns more than one mailbox ({}), and one bot \
-                 has exactly one. This is damage rather than anything you did: jojobot will not \
-                 guess which half of somebody's mail to deliver. Report it — it needs a person.",
-                boxes
-                    .iter()
-                    .map(|b| b.as_str().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
-            // A person is not booted and has no creation to finish: the
-            // operator's box opens at the first post or code request.
-            OwnBox::None if addressee.kind() == Some(EntityKind::PERSON) => format!(
-                "Nothing was found. Only the operator has a mailbox among people, and \
-                 '{addressee}' has none, so nothing has been sent. To reach the operator, write \
-                 to the handle the boot names under operator: their box opens at the first \
-                 post_message to it."
-            ),
-            // **Mail from jojobot is a release note and has no reply path.** No
-            // start_here boots jojobot, so the boot advice below would send the
-            // caller to a move that does not exist; a person is the one to tell.
-            OwnBox::None
-                if addressee.as_str() == format!("bot:{}", crate::release_notes::SYSTEM_SENDER) =>
-            {
-                format!(
-                    "Nothing was written. Mail from '{}' is a release note: nobody reads \
-                 a box under that name, so a reply has nowhere to go. To tell someone, write to \
-                 the handle the boot names under operator.",
-                    crate::release_notes::SYSTEM_SENDER
-                )
-            }
-            // **A bot that exists and holds no box** is not "known by a name":
-            // the name comparison below would match its display name against its
-            // own handle. It is the unfinished creation, said of a bot that is
-            // there.
-            OwnBox::None if bots.iter().any(|bot| &bot.id == addressee) => format!(
-                "Nothing was written. '{addressee}' is a bot but has no mailbox. A box opens with \
-                 the bot that owns it, so this is a creation that did not finish rather than a \
-                 step somebody skipped — booting that bot with start_here opens it. If you meant \
-                 somebody else: {roster}.",
-            ),
-            OwnBox::None => match named_by(addressee, &bots) {
-                Some((owner, via_alias)) => format!(
-                    "Nothing was written. '{addressee}' is not a bot's own handle — it is {} of \
-                     {owner}. An alias is a second name, never a second address: send to \
-                     {owner} instead.",
-                    if via_alias { "an alias" } else { "the name" },
-                ),
-                None => format!(
-                    "Nothing was written. No bot has the handle '{addressee}', so there is no \
-                     box to write to, and booting that name opens nothing. If you meant somebody \
-                     else: {roster}. A bot's box opens in the add_entity that creates the bot. To \
-                     reach a person, write to the handle the boot names under operator.",
-                ),
-            },
-            OwnBox::Unreadable => "Nothing was written. jojobot could not read the mail board, so \
-                 it cannot say where this belongs. Nothing is wrong with your call — try it again."
-                .to_string(),
-            OwnBox::The(_) => unreachable!("a resolved box is not a refusal"),
-        };
-        // The blocked shape every other refusal on this surface wears, with
-        // the addressee as what was attempted: a caller branches on `status`,
-        // never on which gate fired.
-        let how_to_proceed = if is_damage {
-            WayForward::person(how_to_proceed)
-        } else if may_read_later {
-            WayForward::mailbox_store_failure(how_to_proceed)
+        let release_notes = format!("bot:{}", crate::release_notes::SYSTEM_SENDER);
+        let why = if addressee.kind() == Some(EntityKind::PERSON) {
+            format!(
+                "Only the operator has a mailbox among people, and '{addressee}' is not the \
+                 operator. To reach the operator, write to the handle the boot names under \
+                 operator."
+            )
+        } else if addressee.as_str() == release_notes {
+            format!(
+                "Mail from '{}' is a release note: nobody reads a box under that name, so a \
+                 reply has nowhere to go. To tell someone, write to the handle the boot names \
+                 under operator.",
+                crate::release_notes::SYSTEM_SENDER
+            )
+        } else if let Some((owner, via_alias)) = named_by(addressee, &bots) {
+            format!(
+                "'{addressee}' is not a bot's own handle — it is {} of {owner}. An alias is a \
+                 second name, never a second address: send to {owner} instead.",
+                if via_alias { "an alias" } else { "the name" },
+            )
         } else {
-            WayForward::from(how_to_proceed)
+            let mut roster: Vec<_> = bots.iter().map(|bot| bot.id.to_string()).collect();
+            roster.sort();
+            let roster = match roster.is_empty() {
+                true => "no bot has a mailbox yet".to_string(),
+                false => roster.join(", "),
+            };
+            format!(
+                "No bot has the handle '{addressee}', so there is no box to write to, and \
+                 booting that name opens nothing. If you meant somebody else: {roster}. A bot's \
+                 box opens in the add_entity that creates the bot. To reach a person, write to \
+                 the handle the boot names under operator."
+            )
         };
-        blocked_body("NoSuchAddressee", addressee, &nearby, how_to_proceed)
-    }
-
-    /// Every bot on the board, for a refusal that offers somewhere to go.
-    /// Names only: a caller that named the wrong one is choosing, not weighing.
-    async fn bot_roster(&self) -> String {
-        let Ok(boxes) = self.mailboxes.list_mailboxes().await else {
-            return "jojobot cannot read the board to say who is there".to_string();
-        };
-        let mut names: Vec<String> = boxes
-            .iter()
-            .map(|held| held.owner.to_string())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        names.sort();
-        match names.is_empty() {
-            true => "no bot has a mailbox yet".to_string(),
-            false => names.join(", "),
-        }
+        blocked_body(
+            "NoSuchAddressee",
+            addressee,
+            &nearby,
+            format!("Nothing was written. {why}"),
+        )
     }
 }
 
@@ -252,153 +175,53 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<PostMessageArgs>,
     ) -> Result<Answer, McpError> {
-        // **The sender is derived, never declared.** A free-text field recorded
-        // exactly as claimed makes every "who left this?" answer only as good
-        // as the caller's honesty and their memory of what they called
-        // themselves last time. The handle says who is asking, so the handle
-        // says who sent it.
+        // The sender is derived, never declared: the key says who is asking.
         let caller = match self.identified_for_write(Some(&args.sid)).await {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        let sid = args.sid;
+        Halt::settle(self.post_as(&caller, args).await)
+    }
+
+    async fn post_as(&self, caller: &Caller, args: PostMessageArgs) -> Result<Answer, Halt> {
+        let PostMessageArgs {
+            to,
+            body,
+            subject,
+            in_reply_to,
+            supersedes,
+            sid,
+            ..
+        } = args;
         let args = write::MessageWrite {
-            to: args.to,
-            body: args.body,
-            subject: args.subject,
-            in_reply_to: args.in_reply_to,
-            supersedes: args.supersedes,
+            to,
+            body,
+            subject,
+            in_reply_to,
+            supersedes,
         };
-        let recipient = match self.message_recipient(&args).await? {
-            Ok(recipient) => recipient,
-            Err(refused) => return Ok(refused),
-        };
-        // **A call that finds its message already posted under this id is
-        // finishing the write.** What the post is checked against (a reply that
-        // names a message, a message it replaces) was true before the post and
-        // is not asked again; the receipt is built from the message as posted.
-        if let Some(recorded) = jojobot_domain::request::skip("post") {
-            let posted = serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                .ok()
-                .and_then(|landed| landed.get("id")?.as_str().map(|id| MessageId(id.into())));
-            let Some(id) = posted else {
-                return mailbox_declined(MailboxError::Store(
-                    "the committed post cannot be named".into(),
-                ));
-            };
-            let delivered = jojobot_domain::request::skip("delivery")
-                .map(|recorded| serde_json::from_str::<serde_json::Value>(&recorded.landed))
-                .transpose()
-                .map_err(|error| McpError::internal_error(error.to_string(), None))?
-                .map(|value| {
-                    value["ids"]
-                        .as_array()
-                        .map(|ids| {
-                            ids.iter()
-                                .filter_map(|id| id.as_str().map(|id| MessageId(id.into())))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                });
-            let posting =
-                match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-                    self.mail_job(Some(&caller)),
-                    self.mailboxes.finish_post(
-                        &id,
-                        &caller.bot,
-                        delivered,
-                        mailbox::Acting::by(caller.sid.as_str(), self.clock().now()),
-                    ),
-                ))
-                .await
-                {
-                    Ok(posting) => posting,
-                    Err(error) => return mailbox_declined(error),
-                };
-            return self
-                .posted(
-                    &sid,
-                    &caller,
-                    recipient.to_the_operator,
-                    recipient.fold.as_ref(),
-                    posting,
-                )
-                .await;
-        }
-        let destination = match self
-            .message_destination(
-                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                &recipient,
-            )
-            .await?
-        {
-            Ok(destination) => destination,
-            Err(refused) => return Ok(refused),
-        };
-        // **Read before the write.** This supplies the sender's count to the
-        // message audit; `Mail::post` recounts and delivers the sender's waiting
-        // mail in one shared-State operation, so the stored count describes
-        // the mail waiting at that operation.
-        let sender_mail_waiting_at_send = self.own_new_count(&caller.bot).await;
-        // **Stamped here, alongside `sender_mail_waiting_at_send`.** A run's
-        // record is made lazily by its first write, and a post can BE that
-        // first write: stamping before the record existed left the message
-        // with no run, so `written_by_other_run` stayed silent for exactly the
-        // message a fresh run opened with.
-        //
-        // A post the store then refuses (a reply naming nothing) has still
-        // opened the run's record. The record carries no claim about the post:
-        // it is the run, which exists because the caller is writing.
-        let posted_by_session = self
-            .session_for(&caller, None)
-            .await
-            .ok()
-            .map(|card| card.0);
-        match self
-            .post_message_write(
-                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                args,
-                &recipient,
-                destination,
-                write::MessageAudit {
-                    sender_mail_waiting_at_send,
-                    posted_by_session,
-                    run: Some(caller.sid.as_str().to_string()),
-                },
-            )
-            .await?
-        {
-            Ok(message) => {
-                self.posted(
-                    &sid,
-                    &caller,
-                    recipient.to_the_operator,
-                    recipient.fold.as_ref(),
-                    message,
-                )
-                .await
-            }
-            Err(refused) => Ok(refused),
-        }
+        let recipient = self.message_recipient(&args).await?;
+        let actor = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
+        let posting = self
+            .post_message_write(&actor, args, &recipient, Some(caller))
+            .await?;
+        Ok(self.posted(&sid, caller, &recipient, posting).await)
     }
 }
 
 impl Jojobot {
-    /// **The answer to a post, and the second part of it**: the receipt of the
-    /// message and the sender's own mail, taken in the same call. A call that
-    /// finds the message already posted under its id comes here too, with the
-    /// message as the earlier call posted it.
+    /// **The answer to a post**: the receipt of the message, and the poster's own mail.
     async fn posted(
         &self,
         sid: &str,
-        caller: &crate::caller::Caller,
-        to_the_operator: bool,
-        fold: Option<&folded::Fold>,
+        caller: &Caller,
+        recipient: &write::Recipient,
         posting: jojobot_domain::log::mail::Posting,
-    ) -> Result<Answer, McpError> {
+    ) -> Answer {
+        let to_the_operator = recipient.is_the_operator();
         let closed = closing::Closed::of(&posting);
         let message = posting.posted;
-        self.beat("post_message", message.mailbox.as_str(), Some(sid))
+        self.beat("post_message", &box_name(&message.to), Some(sid))
             .await;
         let mut body = message_receipt_json(
             &message,
@@ -410,8 +233,17 @@ impl Jojobot {
                  include_bodies: true returns it, and takes no delivery"
             }),
         );
-        if let Some(fold) = fold {
-            folded::note(&mut body, fold);
+        // **A post to a bot that was folded away says where it went.**
+        if let Some(sent_to) = &recipient.sent_to {
+            let survivor = &recipient.addressee;
+            body["folded"] = serde_json::json!({
+                "sent_to": sent_to,
+                "folded_into": survivor,
+                "note": format!(
+                    "sent to {sent_to}, which was folded into {survivor}: the message is in \
+                     {survivor}'s box"
+                ),
+            });
         }
         // **A replacement changes two messages**: the one it posts and
         // the one it replaces, which its reader is no longer handed.
@@ -455,20 +287,13 @@ impl Jojobot {
         } else {
             None
         };
-        jojobot_domain::request::finished();
-        let resumed = crate::request::resumed_layers();
-        let changed = match resumed.is_empty() {
-            true => changed,
-            false => changed.and(crate::changed::Changed::not_read()),
-        };
         // **The count of messages TAKEN, read before the delivery is
         // fitted**: fitting changes how many are shown, and the line
         // says how many became the caller's to finish.
         let collected = delivered.as_ref().map_or(0, |(rendered, ..)| {
             rendered["count"].as_u64().unwrap_or_default()
         });
-        let mut layers = resumed;
-        layers.extend(changed.layers());
+        let mut layers = changed.layers();
         layers.extend(crate::answer::postcondition_layers(left_standing(
             collected,
         )));
@@ -499,7 +324,7 @@ impl Jojobot {
                     .map(|layer| layer.under_object("your_mail")),
             );
         }
-        Ok(Answer::new(body, layers))
+        Answer::new(body, layers)
     }
 }
 
@@ -547,7 +372,7 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
     let whole = |body: String| -> bool {
         let message = Message {
             id: MessageId("x".repeat(64)),
-            mailbox: new.mailbox.clone(),
+            to: new.to.clone(),
             body,
             subject: new.subject.clone(),
             sender: new.sender.clone(),
@@ -556,7 +381,7 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
             notes: None,
             in_reply_to: new.in_reply_to.clone(),
             taken_by: Some(mailbox::TakenBy::Reading),
-            sender_mail_waiting_at_send: new.sender_mail_waiting_at_send,
+            sender_mail_waiting_at_send: Some(usize::from(u16::MAX)),
             posted_by_session: new.posted_by_session.clone(),
             supersedes: new.supersedes.clone(),
             superseded_by: None,
@@ -572,7 +397,7 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
             })
             .collect();
         let delivery = Delivery {
-            mailbox: new.mailbox.clone(),
+            to: new.to.clone(),
             messages: vec![Delivered {
                 message,
                 seen_before: false,
@@ -626,7 +451,6 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
 
 #[cfg(test)]
 mod addressee_tests;
-mod folded;
 #[cfg(test)]
 mod folded_tests;
 
@@ -1170,7 +994,7 @@ mod tests {
     fn the_room_for_a_body_does_not_depend_on_how_the_moment_prints() {
         let message = |sent_at: &str| {
             build_new_message(
-                mailbox::MailboxName("otto".into()),
+                mailbox::EntityId("bot:otto".into()),
                 "x".repeat(40_000),
                 "bot:epsilon",
                 sent_at.parse().expect("a moment"),

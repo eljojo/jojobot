@@ -6,7 +6,6 @@ use crate::html_assertions::{element, place, section};
 use crate::support::ui_board::*;
 use crate::support::{self, browser, location, log_in, spawn_idp};
 use jiff::civil::Date;
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use jojobot_domain::testing::*;
 
@@ -240,28 +239,6 @@ async fn a_child_of_an_archived_parent_stands_only_on_its_kind_page() {
     ct.cancel();
 }
 
-/// A bot that owns two boxes shows both, each under its own heading.
-#[tokio::test]
-async fn a_bot_that_owns_two_boxes_shows_both() {
-    let board = seeded_log_board().await;
-    board
-        .mailboxes
-        .create_mailbox(
-            &MailboxName("kiln-spare".to_string()),
-            &EntityId("bot:otto".into()),
-            None,
-        )
-        .await
-        .expect("the second box opens")
-        .written()
-        .expect("the second box is admitted");
-
-    let page = page_over_the_log(&board, "/bot:otto/").await;
-
-    assert!(page.contains("<h2>Mailbox otto</h2>"), "{page}");
-    assert!(page.contains("<h2>Mailbox kiln-spare</h2>"), "{page}");
-}
-
 /// The operator's box lists the oldest message first. The message posted second is
 /// dated first, so the order of posting cannot give this answer.
 #[tokio::test]
@@ -270,19 +247,13 @@ async fn the_operators_box_lists_the_oldest_first() {
     with_an_operators_mail_over_the_log(&board).await;
     let earlier = jiff::Timestamp::constant(FIXED_INSTANT.as_second() - 86_400, 0);
     let message = build_new_message(
-        MailboxName::named_for(&EntityId("person:lisa".into())),
+        EntityId("person:lisa".into()),
         "the earlier note".to_string(),
         "bot:otto".to_string(),
         earlier,
     )
     .with_subject(Some("Sent a day before".to_string()));
-    board
-        .mailboxes
-        .post_message(message)
-        .await
-        .expect("posted")
-        .written()
-        .expect("the post landed");
+    board.mailboxes.leave(message).await;
 
     let page = page_over_the_log(&board, "/person:lisa/").await;
 
@@ -591,25 +562,13 @@ async fn a_mention_in_a_field_a_journal_or_a_message_is_not_a_link() {
     .await;
     board
         .mailboxes
-        .create_mailbox(
-            &MailboxName("marge".to_string()),
-            &EntityId("bot:marge".into()),
-            None,
-        )
-        .await
-        .expect("the box opens");
-    board
-        .mailboxes
-        .post_message(build_new_message(
-            MailboxName("marge".to_string()),
+        .leave(build_new_message(
+            EntityId("bot:marge".to_string()),
             "message of @person:alpha".to_string(),
             "bot:otto".to_string(),
             FIXED_INSTANT,
         ))
-        .await
-        .expect("posted")
-        .written()
-        .expect("the post landed");
+        .await;
     let linked = "<a href=\"/person:alpha/\">@person:alpha</a>";
 
     let thing = page_over_the_log(&board, WIDGETS).await;

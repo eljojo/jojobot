@@ -1116,14 +1116,14 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
 /// `act` under the request id every call of the spend cases shares, so the second call
 /// finds the id spent. The act runs as the engine, as the writes of a role do.
 async fn under_a_spent_id<T>(bot: &EntityId, act: impl std::future::Future<Output = T>) -> T {
-    use crate::request::{Request, RequestId, Scope, armed, digest_of, within};
+    use crate::request::{Request, RequestId, Scope, digest_of, within};
     let scope = Scope::new(Request {
         bot: bot.clone(),
         id: RequestId::parse("lease-composite-1").unwrap(),
         verb: "update_entity".into(),
         digest: digest_of("{}"),
     });
-    within(scope, armed(engine_job(act))).await
+    within(scope, engine_job(act)).await
 }
 
 /// A role held by `delta` whose lease has been renewed, so its heartbeat home holds a

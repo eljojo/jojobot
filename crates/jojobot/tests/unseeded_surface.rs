@@ -36,13 +36,12 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // about is a process that LOST the set, not one that never had it while
     // its store was being filled.
     let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
-    let mailboxes = stack.harness.mail.clone();
     let state = app_state::app_state(
         addr,
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
         stack.search.clone(),
-        mailboxes,
+        stack.harness.sessions.clone(),
     );
     // **A store with its records, and a process that loses the set.** That is the
     // state `main` tolerates and logs: the kinds could not be reached, and it serves
@@ -50,7 +49,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // loaded, a session is opened by the door, and the set is emptied after that,
     // which is the half that failed: the State reads its things by kind, so the
     // door cannot hand out a session once the set is gone.
-    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());

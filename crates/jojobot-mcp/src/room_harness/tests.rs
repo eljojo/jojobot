@@ -36,23 +36,17 @@ async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
     let bot = EntityId("bot:assistant".into());
     handler
         .mailboxes
-        .create_mailbox(&MailboxName("assistant".into()), &bot, None)
-        .await
-        .expect("box");
-    handler
-        .mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName("assistant".into()),
+                EntityId("bot:assistant".into()),
                 "a room brief",
                 "bot:assistant",
                 handler.clock.now(),
             )
             .with_subject(Some("the room's goal".into())),
         )
-        .await
-        .expect("message");
-    let before = handler.mailboxes.scan_messages().await.expect("mail");
+        .await;
+    let before = handler.mailboxes.all();
     let grader = Harness::new(handler.clone());
     let read = grader
         .read(
@@ -69,10 +63,7 @@ async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
             .any(|hit| hit["hit"] == "message"),
         "{read}"
     );
-    assert_eq!(
-        handler.mailboxes.scan_messages().await.expect("mail"),
-        before
-    );
+    assert_eq!(handler.mailboxes.all(), before);
     assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
@@ -212,7 +203,7 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
         Some("bot:assistant")
     );
     assert!(history.iter().all(|write| write.session.is_none()));
-    let mail = handler.mailboxes.scan_messages().await.expect("mail");
+    let mail = handler.mailboxes.all();
     assert_eq!(mail.len(), 1);
     assert_eq!(mail[0].sender, "bot:assistant");
     let events = handler

@@ -29,7 +29,7 @@ use axum::{
     routing::{get, post},
 };
 use jojobot_domain::clock::Clock;
-use jojobot_query_api::{MailHandle, OperatorMailCommands, QueryHandle};
+use jojobot_query_api::{MailPage, QueryHandle};
 
 /// **Everything a page holds**, built by the composition root. The read handles
 /// are the pages' one door to the graph; the last two fields are what the mail
@@ -37,8 +37,7 @@ use jojobot_query_api::{MailHandle, OperatorMailCommands, QueryHandle};
 #[derive(Clone)]
 pub struct PageState {
     pub queries: QueryHandle,
-    pub mail: MailHandle,
-    pub commands: OperatorMailCommands,
+    pub mail: MailPage,
     pub clock: Clock,
     /// Whether the allowlist admits exactly one person. A UI session carries no
     /// subject, so the operator's private mail is served only when the one
@@ -151,8 +150,7 @@ mod tests {
     #[test]
     fn every_public_domain_trait_is_forbidden_to_a_page_or_named_as_no_store() {
         // A trait that sends or helps and holds no store.
-        const NO_STORE: [&str; 7] = [
-            "Refuses",
+        const NO_STORE: [&str; 6] = [
             "Carrier",
             "Nudge",
             "Notifier",

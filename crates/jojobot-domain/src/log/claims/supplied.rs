@@ -2169,7 +2169,7 @@ mod tests {
     /// retirement leaves it a document id like any stored row.
     #[test]
     fn a_dropped_record_can_be_renamed() {
-        use crate::log::claims::prepare::{RenameInputs, RenameRequest, prepare_rename};
+        use crate::log::claims::prepare::{RenameRequest, prepare_rename};
         let (_, supplied) = loops();
         let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
         let identity = import::supply_identity("view:loops");
@@ -2182,7 +2182,7 @@ mod tests {
         crate::log::claims::tests::declare_shipped_kinds(&mut state);
         let declared = state.declared_types();
         let request = RenameRequest {
-            inputs: RenameInputs::default(),
+            caller: None,
             from: EntityId("view:loops".into()),
             to: EntityId("view:my-week".into()),
             parent: None,

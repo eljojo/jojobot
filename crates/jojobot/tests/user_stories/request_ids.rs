@@ -4,6 +4,8 @@
 //! landed, the second one returns the first one's receipt, marked as a repeat,
 //! and writes nothing. If the first one wrote nothing, the second one runs.
 
+use jojobot_domain::memory::EntityId;
+use jojobot_domain::request::RequestId;
 use serde_json::{Value, json};
 
 use super::dsl::{Session, Story};
@@ -131,14 +133,18 @@ async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
         .await
         .json();
     assert_eq!(claims(&s).await, 1);
-    let ledger = story.log_requests();
-    let old = ledger
-        .last_fill()
-        .expect("MCP passed the first scope to fill");
-    assert!(old.key.is_some(), "the first scope holds its generation");
+    let writes = story.writes();
+    let (bot, id) = (
+        EntityId("bot:otto".into()),
+        RequestId::parse("r1").expect("an id"),
+    );
+    let old = writes
+        .spent(&bot, &id)
+        .await
+        .expect("the log reads")
+        .expect("the id is spent");
 
-    ledger.expire_for_test(&old).await;
-    // The log derives a new generation from the spend's second after retention.
+    // An id is free again once it is no longer kept.
     clock.stating(jiff::civil::date(2026, 8, 5));
     let second = s
         .call("capture", capture("owns a radio", "r1"))
@@ -149,13 +155,21 @@ async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
         "a new generation wrote: {second}"
     );
     assert_eq!(claims(&s).await, 2);
-    let new = ledger
-        .last_fill()
-        .expect("MCP passed the new scope to fill");
-    assert_ne!(old.key, new.key, "reuse has a separate generation");
+    let new = writes
+        .spent(&bot, &id)
+        .await
+        .expect("the log reads")
+        .expect("the id is spent");
+    assert_ne!(
+        old.request.key, new.request.key,
+        "reuse has a separate generation"
+    );
     assert_ne!(first, second, "the two writes have separate receipts");
 
-    ledger.fill(&old, "late-first-receipt").await.unwrap();
+    writes
+        .keep_answer(old.request.key, "late-first-receipt".into())
+        .await
+        .unwrap();
     let replay = s
         .call("capture", capture("owns a radio", "r1"))
         .await

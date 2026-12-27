@@ -1,7 +1,7 @@
 //! The receipt of the closures committed with a post in the shared State.
 
 use super::*;
-use jojobot_domain::log::mail::NotClosed;
+use jojobot_domain::log::mail::{NotClosed, To};
 
 #[derive(Default)]
 pub(super) struct Closed {
@@ -14,8 +14,8 @@ pub(super) struct Closed {
 impl Closed {
     pub(super) fn of(posting: &jojobot_domain::log::mail::Posting) -> Self {
         let mut changed = crate::changed::Changed::default();
-        for step in &posting.transitions {
-            if step.to == jojobot_domain::log::mail::To::Processed {
+        for step in &posting.changes {
+            if step.to == To::Processed {
                 changed = changed.and(crate::changed::Changed::value(
                     step.message.as_str(),
                     crate::changed::STATE,
@@ -24,9 +24,16 @@ impl Closed {
                 ));
             }
         }
+        let closed = posting
+            .changes
+            .iter()
+            .filter(|step| step.to == To::Processed);
+        let closed = closed.map(|step| step.message.clone());
         Self {
             answered: posting.answered.clone(),
-            older: posting.older.clone(),
+            older: closed
+                .filter(|id| posting.answered.as_ref() != Some(id))
+                .collect(),
             not_closed: posting.not_closed.clone(),
             changed,
         }
@@ -95,7 +102,7 @@ pub(super) fn what_a_post_left_standing(message: &Message, closed: &Closed) -> S
     format!(
         "The message is in {}'s box, waiting. {moved}, and nobody is obliged to read it before \
          they next open the box.{replaces}{left_open}",
-        message.mailbox.as_str(),
+        box_name(&message.to),
     )
 }
 

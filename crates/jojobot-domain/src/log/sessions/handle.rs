@@ -29,12 +29,15 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn over_log(port: Arc<dyn FamilyPort>) -> Self {
-        Self::through(Log::new(port, "sessions"))
+        Self {
+            log: Log::new(port, "sessions"),
+        }
     }
 
-    /// The handle over a door another family's handle opened.
-    pub(in crate::log) fn through(log: Log) -> Self {
-        Self { log }
+    /// Tell `watched` of each read and write of this handle.
+    pub fn watched_by(mut self, watched: crate::log::watch::Watched) -> Self {
+        self.log = self.log.watched_by(watched);
+        self
     }
 
     pub fn serialised_by(mut self, serial: Serial) -> Self {
@@ -155,29 +158,6 @@ impl Sessions {
         .await
     }
 
-    /// Keep that `author` rewrote the charter of `bot`. A rewrite by the bot itself writes
-    /// nothing.
-    pub async fn charter_changed(
-        &self,
-        bot: &EntityId,
-        author: &EntityId,
-        by_session: Option<&str>,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        let (bot, author, run) = (bot.clone(), author.clone(), by_session.map(str::to_string));
-        self.write(
-            run,
-            at,
-            |_| "charter change noted".into(),
-            move |view| {
-                let bot = owner_of(view.claims, &bot)?.clone();
-                let author = owner_of(view.claims, &author)?.clone();
-                super::prepare_charter_change(view.sessions, bot, author, at)
-            },
-        )
-        .await
-    }
-
     /// Write a batch of counts as one append, in order. A count the State refuses stops none
     /// of the others and comes back with its reason.
     pub async fn count(
@@ -185,11 +165,8 @@ impl Sessions {
         counts: Vec<Counted>,
         at: Timestamp,
     ) -> Result<Vec<SessionError>, SessionError> {
-        self.write(
-            None,
-            at,
-            |_| String::new(),
-            move |view| {
+        self.log
+            .execute(None, at, Member::Sessions, move |view| {
                 Ok(each(counts.into_iter().map(|counted| match counted {
                     Counted::Call(key) => {
                         super::prepare_usage(view.sessions, usage_key(view.claims, key)?, 1)
@@ -198,9 +175,8 @@ impl Sessions {
                         super::prepare_served(view.sessions, &RunId(run), day, chars)
                     }
                 })))
-            },
-        )
-        .await
+            })
+            .await
     }
 
     /// One write that names the run it changes.
@@ -213,30 +189,9 @@ impl Sessions {
         + 'static,
     ) -> Result<T, SessionError> {
         let held = run.clone();
-        let landed = |_: &T| "run written".to_string();
-        self.write(Some(run.0.clone()), at, landed, move |view| {
-            decide(view, &held)
-        })
-        .await
-    }
-
-    /// One write. `run` is the run its events are attributed to, and `landed` the text a
-    /// repeat of the call reads back in place of writing twice.
-    pub(super) async fn write<T: Send + 'static>(
-        &self,
-        run: Option<String>,
-        at: Timestamp,
-        landed: impl FnOnce(&T) -> String + Send + 'static,
-        decide: impl FnOnce(FamilyView<'_>) -> Result<Prepared<T>, SessionError> + Send + 'static,
-    ) -> Result<T, SessionError> {
         self.log
-            .execute(run, at, Member::Sessions, move |view| {
-                let decided = decide(view)?;
-                let landed = landed(&decided.answer);
-                Ok(Prepared {
-                    events: decided.events,
-                    answer: (decided.answer, landed),
-                })
+            .execute(Some(run.0.clone()), at, Member::Sessions, move |view| {
+                decide(view, &held)
             })
             .await
     }

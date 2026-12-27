@@ -120,13 +120,13 @@ fn found_by(index: &FullTextIndex, query: &SearchQuery) -> BTreeSet<String> {
 fn pm_and_a_persons_box() -> Vec<Mailbox> {
     vec![
         Mailbox {
-            name: MailboxName("pm".into()),
+            name: EntityId("bot:pm".into()),
             owner: EntityId("bot:homer".into()),
             counts: Default::default(),
             quarantined: Vec::new(),
         },
         Mailbox {
-            name: MailboxName("person-milhouse".into()),
+            name: EntityId("person:milhouse".into()),
             owner: EntityId("person:milhouse".into()),
             counts: Default::default(),
             quarantined: Vec::new(),

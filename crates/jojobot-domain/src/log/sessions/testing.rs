@@ -29,11 +29,8 @@ impl Sessions {
     /// Begin a run.
     pub async fn begin(&self, begin: Begin, at: Timestamp) -> Result<RunId, SessionError> {
         let run = Some(begin.run.0.clone());
-        self.write(
-            run,
-            at,
-            |_| "run started".into(),
-            move |view| {
+        self.log()
+            .execute(run, at, Member::Sessions, move |view| {
                 let started = Started {
                     card: SessionCardId(begin.run.0.clone()),
                     run: begin.run,
@@ -49,9 +46,8 @@ impl Sessions {
                     Some(told) => super::prepare_begin(view.sessions, started, told),
                     None => super::prepare_start(view.sessions, started),
                 }
-            },
-        )
-        .await
+            })
+            .await
     }
 
     /// Keep the key a boot handed out, for a run that has not written yet.
@@ -63,11 +59,8 @@ impl Sessions {
         (timezone, day): (Option<String>, Option<Date>),
         at: Timestamp,
     ) -> Result<RunId, SessionError> {
-        self.write(
-            None,
-            at,
-            |_| "minted run noted".into(),
-            move |view| {
+        self.log()
+            .execute(None, at, Member::Sessions, move |view| {
                 let issue = IssueKey {
                     run,
                     bot: owner_of(view.claims, &bot)?.clone(),
@@ -77,9 +70,8 @@ impl Sessions {
                     day,
                 };
                 super::prepare_issue_key(view.sessions, issue)
-            },
-        )
-        .await
+            })
+            .await
     }
 
     /// **A run and the key that opens it**, straight into the log and past the writer's queue, for a
@@ -111,7 +103,7 @@ impl Sessions {
         })?;
         let event = |event| Member::Sessions(crate::log::Event::new("", 0, None, event));
         let members = prepared.into_iter().map(event).collect();
-        let staged = self.log().port.submit(None, members, at).await;
+        let staged = self.log().port.submit(members, at).await;
         staged.map_err(|error| SessionError::Store(error.to_string()))
     }
 

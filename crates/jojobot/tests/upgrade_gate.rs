@@ -330,7 +330,6 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: at("2026-11-12T06:00:00Z"),
         written_at: at("2026-11-12T06:00:01Z"),
         imported_source_time: Some(jiff::Timestamp::UNIX_EPOCH),
@@ -1647,7 +1646,7 @@ const PLANTED_RECEIPT_ID: &str = "gate-live-receipt";
 struct LoggedLedger {
     events: std::collections::BTreeSet<String>,
     receipts: Vec<(String, String, jiff::Timestamp)>,
-    planted: (String, jojobot_domain::request::Stored),
+    planted: (String, jojobot_domain::request::events::Commit),
 }
 
 /// **The object id of the first bot the recorded log holds**, read from the State the
@@ -1679,8 +1678,7 @@ async fn read_the_ledger_the_log_holds(
     store_port: u16,
     git_ref: &str,
 ) -> LoggedLedger {
-    use jojobot_domain::request::KEPT_FOR;
-    use jojobot_domain::request::events::{LedgerEvent, LegacyRow};
+    use jojobot_domain::request::events::LedgerEvent;
     let mut store = open_the_store(state_dir, store_port).await;
     // **The key a receipt names is the bot's object id**, which the recorded log holds
     // and no entity row does.
@@ -1698,22 +1696,10 @@ async fn read_the_ledger_the_log_holds(
     let receipts = events
         .into_iter()
         .filter_map(|event| match event {
-            LedgerEvent::RequestCommitted(commit)
-            | LedgerEvent::RequestCompleted { commit, .. } => Some((
-                commit.request.key.actor.0,
-                commit.request.key.id.0,
-                commit.expires_at,
-            )),
-            LedgerEvent::Imported {
-                row:
-                    LegacyRow::RequestReceipt {
-                        bot_key,
-                        request_id,
-                        written_at,
-                        ..
-                    },
-                ..
-            } => Some((bot_key.0, request_id.0, written_at + KEPT_FOR)),
+            LedgerEvent::RequestCommitted(commit) => {
+                let key = commit.request.key;
+                Some((key.actor.0, key.id.0, commit.expires_at))
+            }
             _ => None,
         })
         .collect();
@@ -1752,26 +1738,17 @@ async fn assert_the_log_alone_answers_the_old_ledger(
     let writer = jojobot_adapters::writer::Writer::default();
     jojobot_adapters::testing::open_seam(&writer, &pool).await;
     let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
-    let ledger = writer.requests(jojobot_domain::clock::Clock::Real);
-    // **A receipt names the bot's object id**, and a lookup asks for its handle, which the
-    // State of the log answers.
-    let handle_of = |badge: String| {
-        let reads = reads.clone();
-        async move {
-            reads
-                .at(|state| state.handle(&jojobot_domain::log::ObjectId(badge.clone())))
-                .expect("the State reads")
-                .unwrap_or_else(|| panic!("the bot {badge} is held at {git_ref}"))
-        }
+    // **A receipt names the bot's object id.**
+    let kept = |badge: &str, id: &str| {
+        let bot = jojobot_domain::log::ObjectId(badge.into());
+        let id = RequestId::parse(id).expect("a good id");
+        let id = jojobot_domain::log::RequestId(id.as_str().into());
+        let at = jiff::Timestamp::now();
+        let held = reads.over(|view| view.ledger.lookup(&bot, &id, at).cloned());
+        held.expect("the ledger reads")
     };
     let (badge, expected) = &before.planted;
-    let planted = ledger
-        .lookup(
-            &handle_of(badge.clone()).await,
-            &RequestId::parse(PLANTED_RECEIPT_ID).expect("a good id"),
-        )
-        .await
-        .expect("the ledger reads");
+    let planted = kept(badge, PLANTED_RECEIPT_ID);
     assert_eq!(
         planted.as_ref(),
         Some(expected),
@@ -1792,11 +1769,7 @@ async fn assert_the_log_alone_answers_the_old_ledger(
         if twice || left.abs() < margin || id == PLANTED_RECEIPT_ID {
             continue;
         }
-        let request = RequestId::parse(id).expect("a good id");
-        let answer = ledger
-            .lookup(&handle_of(badge.clone()).await, &request)
-            .await
-            .expect("the ledger reads");
+        let answer = kept(badge, id);
         assert_eq!(
             answer.is_some(),
             left.is_positive(),

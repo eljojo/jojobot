@@ -29,7 +29,7 @@ use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
     Provenance, Standing, types, validate_edge, validate_form,
 };
-use crate::mailbox::{Message, visibility::VisibleBoxes};
+use crate::mailbox::{Message, visibility::MailReader};
 use crate::session::SessionId;
 
 /// One document as the index needs it: its prose, the entity it is (if it is
@@ -264,7 +264,7 @@ pub struct SearchQuery {
     pub asked_by: Option<EntityId>,
     /// The domain's per-message predicate, applied before ranking and paging.
     /// The default permits no mail, including when no caller is named.
-    pub mail_visibility: VisibleBoxes,
+    pub mail_reader: MailReader,
     /// How many results to return.
     pub limit: usize,
     /// **Which day ranking measures recency against.** `RecordedAt` by
@@ -287,7 +287,7 @@ impl Default for SearchQuery {
             answers_type: None,
             fits_type: None,
             asked_by: None,
-            mail_visibility: VisibleBoxes::default(),
+            mail_reader: MailReader::Nobody,
             include_mail: false,
             include_history: false,
             include_review_marks: false,

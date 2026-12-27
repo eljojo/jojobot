@@ -15,8 +15,7 @@ use jojobot::auth::IssuerEndpoints;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::MailboxName;
+use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
@@ -204,57 +203,43 @@ async fn seed_mail_and_runs(
     mailboxes: &Mail,
     sessions: &jojobot_domain::log::sessions::Sessions,
 ) {
-    let box_name = MailboxName("otto".to_string());
     mailboxes
-        .create_mailbox(&box_name, bot, None)
-        .await
-        .expect("the box opens");
-    mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                box_name,
+                bot.clone(),
                 "The gorge inspection needs a second pair of eyes.".to_string(),
                 "bot:assistant".to_string(),
                 FIXED_INSTANT,
             )
             .with_subject(Some("A second pair of eyes".to_string())),
         )
-        .await
-        .expect("the message is posted")
-        .written()
-        .expect("the message is admitted");
+        .await;
 
     mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName("otto".to_string()),
+                EntityId("bot:otto".to_string()),
                 LONG_BODY.to_string(),
                 "bot:assistant".to_string(),
                 FIXED_INSTANT,
             )
             .with_subject(Some("The north section counts".to_string())),
         )
-        .await
-        .expect("the long message is posted")
-        .written()
-        .expect("the long message is admitted");
+        .await;
 
     // Short, so the fold stays the long body's alone — this one is here for the
     // two free-text fields a message carries.
     mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName("otto".to_string()),
+                EntityId("bot:otto".to_string()),
                 typed("message-body"),
                 "bot:assistant".to_string(),
                 FIXED_INSTANT,
             )
             .with_subject(Some(typed("message-subject"))),
         )
-        .await
-        .expect("the markup-bearing message is posted")
-        .written()
-        .expect("the markup-bearing message is admitted");
+        .await;
 
     seed_log_run(
         sessions,
@@ -329,7 +314,7 @@ pub async fn seed_log_served(
 /// with the mail and the runs the pages read. No memory port stands anywhere in it.
 pub struct LogBoard {
     pub stack: support::log_stack::LogStack,
-    pub mailboxes: Arc<Mail>,
+    pub mailboxes: Mail,
     /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are lent
     /// no State while this is set.
     pub state_down: Arc<std::sync::atomic::AtomicBool>,
@@ -504,7 +489,7 @@ pub async fn spawn_log_jojobot_searching(
         idp.validator_for(CLIENT_ID, allowed),
         reqwest::Client::new(),
     );
-    let served = board.stack.app_state(addr, board.mailboxes.clone(), clock);
+    let served = board.stack.app_state(addr, clock);
     let search: Arc<dyn Search> = match behind {
         Some(behind) => Arc::new(BehindSearch {
             inner: served.search.clone(),
@@ -605,37 +590,21 @@ pub const OPERATOR_SUBJECT: &str = "A report for the operator";
 
 /// **The operator's box and two messages**: one to the operator and one to a bot.
 async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
-    let box_name = MailboxName::named_for(operator);
-    mailboxes
-        .create_mailbox(&box_name, operator, None)
-        .await
-        .expect("the operator's box opens");
-    let post = |mailbox: MailboxName, subject: &str, body: &str| {
-        build_new_message(
-            mailbox,
-            body.to_string(),
-            "bot:otto".to_string(),
-            FIXED_INSTANT,
-        )
-        .with_subject(Some(subject.to_string()))
+    let post = |to: EntityId, subject: &str, body: &str| {
+        build_new_message(to, body.to_string(), "bot:otto".to_string(), FIXED_INSTANT)
+            .with_subject(Some(subject.to_string()))
     };
     let to_the_operator = mailboxes
-        .post_message(post(box_name, OPERATOR_SUBJECT, OPERATOR_BODY))
+        .leave(post(operator.clone(), OPERATOR_SUBJECT, OPERATOR_BODY))
         .await
-        .expect("posted")
-        .written()
-        .expect("the post landed")
         .id;
     let to_a_bot = mailboxes
-        .post_message(post(
-            MailboxName("otto".to_string()),
+        .leave(post(
+            EntityId("bot:otto".to_string()),
             "A note for a bot",
             "the kiln is relined",
         ))
         .await
-        .expect("posted")
-        .written()
-        .expect("the post landed")
         .id;
     OperatorMail {
         to_the_operator,

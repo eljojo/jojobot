@@ -25,9 +25,8 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
-use jojobot_domain::mailbox::{Mailbox, MessageId};
-use jojobot_domain::memory::EntityId;
-use jojobot_query_api::{MailHandle, Refused};
+use jojobot_domain::mailbox::MessageId;
+use jojobot_query_api::Refused;
 use serde::Deserialize;
 
 use crate::{PageState, refuse, same_origin};
@@ -36,39 +35,6 @@ use crate::{PageState, refuse, same_origin};
 /// when the allowlist does not admit exactly one person.
 pub(crate) const WITHHELD: &str =
     "This instance admits more than one person, so the operator's private mail is not shown here.";
-
-/// **The box the operator owns, as the verbs resolve it**: one, none, several or
-/// unreadable are four answers, and a caller never picks one of several
-/// (rule 598). The ownership question is the MCP side's `owned_box`; this adds the
-/// box itself, for its counts.
-pub(crate) enum OperatorsBox {
-    /// The one box the operator owns.
-    The(Mailbox),
-    /// They own none.
-    None,
-    /// They own more than one, which is damage and not a choice.
-    Several(Vec<String>),
-    /// The board could not be read.
-    Unreadable,
-}
-
-/// The box the operator owns.
-pub(crate) async fn operators_box(mail: &MailHandle, operator: &EntityId) -> OperatorsBox {
-    let Ok(boxes) = mail.boxes(&jojobot_domain::actor::Actor::Operator).await else {
-        return OperatorsBox::Unreadable;
-    };
-    match jojobot_query_api::words::owned_box(&boxes, operator) {
-        jojobot_query_api::words::OwnBox::The(name) => boxes
-            .into_iter()
-            .find(|held| held.name == name)
-            .map_or(OperatorsBox::Unreadable, OperatorsBox::The),
-        jojobot_query_api::words::OwnBox::None => OperatorsBox::None,
-        jojobot_query_api::words::OwnBox::Several(names) => {
-            OperatorsBox::Several(names.iter().map(|name| name.as_str().to_string()).collect())
-        }
-        jojobot_query_api::words::OwnBox::Unreadable => OperatorsBox::Unreadable,
-    }
-}
 
 /// What the page's forms send.
 #[derive(Debug, Deserialize)]
@@ -121,18 +87,6 @@ fn answer(refused: Refused, failed: &str) -> Response {
                 "jojobot could not read the instance's record, so nothing was changed. Try again.",
             )
         }
-        Refused::NoBox => refuse(StatusCode::NOT_FOUND, "The operator has no mailbox yet."),
-        Refused::SeveralBoxes(names) => refuse(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &jojobot_query_api::words::operator_owns_several_boxes(&names),
-        ),
-        Refused::BoardUnreadable(err) => {
-            tracing::warn!(error = %err, "the mail board could not be read for an action");
-            refuse(
-                StatusCode::BAD_GATEWAY,
-                "jojobot could not read the mail board, so nothing was changed. Try again.",
-            )
-        }
         Refused::NotTheirs => refuse(
             StatusCode::NOT_FOUND,
             "That message is not in the operator's mailbox, so nothing was changed.",
@@ -158,7 +112,7 @@ pub async fn open(
     if let Some(refusal) = gate(&state, &headers) {
         return refusal;
     }
-    match state.commands.open(&MessageId(form.id)).await {
+    match state.mail.open(&MessageId(form.id)).await {
         Ok(operator) => Redirect::to(&format!("/{}/", operator.as_str())).into_response(),
         Err(refused) => answer(refused, "open that message"),
     }
@@ -179,11 +133,7 @@ pub async fn processed(
         .as_deref()
         .map(str::trim)
         .filter(|note| !note.is_empty());
-    match state
-        .commands
-        .mark_processed(&MessageId(form.id), note)
-        .await
-    {
+    match state.mail.finish(&MessageId(form.id), note).await {
         Ok(operator) => Redirect::to(&format!("/{}/", operator.as_str())).into_response(),
         Err(refused) => answer(refused, "mark that message processed"),
     }

@@ -35,20 +35,21 @@ pub enum MemoryError {
     /// The instance's operator must stay a person.
     #[error("renaming '{from}' to '{to}' would unseat the operator")]
     RenameWouldUnseatTheOperator { from: EntityId, to: EntityId },
+    /// The instance's operator stays a thing of its own.
+    #[error("merging '{folded}' into '{survivor}' would unseat the operator")]
+    MergeWouldUnseatTheOperator {
+        folded: EntityId,
+        survivor: EntityId,
+    },
     /// Moving a box into or out of the person kind changes its readers.
     #[error("renaming '{from}' to '{to}' would change who may read its mailbox")]
     MailboxRenameWouldChangeWhoMayRead { from: EntityId, to: EntityId },
-    /// A different box already wears the name the destination would take.
-    #[error("renaming '{from}' to '{to}' would collide with mailbox '{name}'")]
-    MailboxRenameWouldCollide {
-        from: EntityId,
-        to: EntityId,
-        name: String,
-        owner: EntityId,
+    /// Mail stays with the kind it was left for.
+    #[error("merging '{folded}' into '{survivor}' would change who may read its mail")]
+    MergeWouldChangeWhoMayReadMail {
+        folded: EntityId,
+        survivor: EntityId,
     },
-    /// A mailbox read error keeps its lane's error shape and retry word.
-    #[error("{0}")]
-    MailboxRead(Box<crate::mailbox::MailboxError>),
     /// The commit may have landed, but no result can be reconstructed.
     #[error("{}", crate::request::INDETERMINATE_WRITE)]
     Indeterminate,

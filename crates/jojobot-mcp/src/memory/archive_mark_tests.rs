@@ -11,15 +11,13 @@ use serde_json::json;
 
 /// A handler over `world`, keeping the ids it is sent in `ledger`.
 fn healthy(world: Served) -> Jojobot {
-    let ledger = world.requests();
-    handler_on(&world).with_requests(ledger)
+    handler_on(&world)
 }
 
 /// **A handler whose store refuses every commit**: the archive and its mark are one
 /// append, so neither lands.
 fn append_refusing(world: Served) -> Jojobot {
-    let ledger = world.requests();
-    handler_on(&world.over(FailsFromCommit::wrapping(1))).with_requests(ledger)
+    handler_on(&world.over(FailsFromCommit::wrapping(1)))
 }
 
 /// A thread holding one claim, and that claim's address, in a store whose writes
@@ -386,8 +384,7 @@ async fn an_append_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_a
     let jojobot = handler_on(&memory.over(FailsFromCommit::wrapping_for(
         1,
         Cause::Refusal("the rule says no"),
-    )))
-    .with_requests(memory.requests());
+    )));
 
     for send in 0..2 {
         let said = told(defrag_archives(&jojobot, &address, Some("archive-9")).await);

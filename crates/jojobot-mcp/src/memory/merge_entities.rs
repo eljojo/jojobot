@@ -102,7 +102,7 @@ impl Jojobot {
         // **A merge into a bot request that changes its folded spec carries the
         // next generation**, which the store writes in the same act from the claims
         // State: this verb works out no number.
-        let done = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+        let done = jojobot_domain::log::claims::job::within(
             self.capture_job(
                 &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
                 std::sync::Arc::clone(&call.reads),
@@ -115,7 +115,7 @@ impl Jojobot {
                 &call.caller.bot,
                 Some(call.caller.sid.as_str()),
             ),
-        ))
+        )
         .await
         .map_err(|e| call.declined(e))?;
         self.registry.note_merged(done.folded.as_str());

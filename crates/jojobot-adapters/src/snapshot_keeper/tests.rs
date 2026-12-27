@@ -23,7 +23,7 @@ fn recorded(id: &str, count: u64) -> impl Iterator<Item = TeachingEvent> + '_ {
 /// return the position it is whole at.
 async fn teach(seam: &Arc<Seam>, id: &str, count: u64) -> Position {
     let members = recorded(id, count).map(Member::Teaching).collect();
-    seam.submit_members(None, members, at(0)).await.unwrap();
+    seam.submit_members(members, at(0)).await.unwrap();
     seam.applied().expect("the State is not behind")
 }
 
@@ -495,7 +495,6 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
 /// the verbs of each family.
 #[tokio::test]
 async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
-    use jojobot_domain::mailbox::MailboxName;
     use jojobot_domain::memory::{EntityId, NewEntity};
 
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -510,14 +509,7 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         .unwrap();
     let seam = world.writer().seam().unwrap();
     teach(&seam, "marge", 2).await;
-    let name = MailboxName("homer".into());
-    world
-        .mail
-        .create_mailbox(&name, &homer, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let name = EntityId("bot:homer".into());
     world
         .writes
         .capture(build_new_fact(

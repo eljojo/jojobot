@@ -186,7 +186,6 @@ impl jojobot_domain::log::projection::FamilyPort for Beaten {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -194,7 +193,7 @@ impl jojobot_domain::log::projection::FamilyPort for Beaten {
         if let Some(foreign) = foreign {
             foreign.await;
         }
-        self.own.submit(receipt, members, at).await
+        self.own.submit(members, at).await
     }
 }
 

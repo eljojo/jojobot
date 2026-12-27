@@ -27,21 +27,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::mailbox::{Message, MessageId};
+use crate::actor::Actor;
+use crate::log::claims::{Reads, Writes};
+use crate::log::mail::{Due, PushEnd};
+use crate::mailbox::{MailboxError, Message, MessageId};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-
-/// Why the outbox could not be read or written.
-#[derive(Debug, thiserror::Error)]
-pub enum PushError {
-    /// The commit may have landed, but no result can be reconstructed.
-    #[error("{}", crate::request::INDETERMINATE_WRITE)]
-    Indeterminate,
-    /// The store behind the outbox failed.
-    #[error("the push outbox could not be reached: {0}")]
-    Store(String),
-}
 
 /// **The one thing a post does about a push once its row is written**: tell
 /// whoever delivers that there is something to look at. It returns at once and
@@ -101,6 +93,11 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// The last moment a push first owed at `first_due` is still tried.
+    pub fn deadline(&self, first_due: Timestamp) -> Timestamp {
+        first_due.checked_add(self.window).unwrap_or(Timestamp::MAX)
+    }
+
     /// The wait after the `attempts`-th failure.
     pub fn delay_after(&self, attempts: u32) -> Duration {
         let doublings = attempts.saturating_sub(1).min(32);
@@ -140,22 +137,34 @@ pub struct Drained {
     pub next_due: Option<Timestamp>,
 }
 
-/// **The policy of delivering pushes**, over the ports it needs.
+/// **The policy of delivering pushes**, over what it needs.
 pub struct Pushing<'a> {
-    pub mail: &'a crate::log::mail::Mail,
+    pub reads: &'a Reads,
+    pub writes: &'a Writes,
     pub notifier: &'a dyn Notifier,
     pub policy: Policy,
 }
 
 impl Pushing<'_> {
-    pub async fn drain(&self, now: Timestamp) -> Result<Drained, PushError> {
+    pub async fn drain(&self, now: Timestamp) -> Result<Drained, MailboxError> {
         let mut drained = Drained::default();
-        for id in self.mail.due_pushes(now).map_err(mail_error)? {
+        let due = self.reads.mail(|post| {
+            post.mail
+                .due_pushes(now)
+                .map(|(_, id)| id.clone())
+                .collect::<Vec<_>>()
+        })?;
+        for id in due {
             if let Err(error) = self.settle(&id, now, &mut drained).await {
                 drained.unrecorded.push((id, error.to_string()));
             }
         }
-        drained.next_due = self.mail.next_push_due().map_err(mail_error)?;
+        drained.next_due = self.reads.mail(|post| {
+            post.mail
+                .due_pushes(Timestamp::MAX)
+                .next()
+                .map(|(at, _)| *at)
+        })?;
         Ok(drained)
     }
 
@@ -164,52 +173,44 @@ impl Pushing<'_> {
         id: &MessageId,
         now: Timestamp,
         drained: &mut Drained,
-    ) -> Result<(), PushError> {
-        use crate::log::mail::{PushEnd, PushStart};
-        match self
-            .mail
-            .push_start(id, now, &self.policy)
-            .await
-            .map_err(mail_error)?
-        {
-            None => {}
-            Some(PushStart::Over(PushEnd::Abandoned)) => {
+    ) -> Result<(), MailboxError> {
+        let by = || Actor::System("jojobot".into());
+        let (looked, policy) = (id.clone(), self.policy);
+        let start = self.writes.mail(by(), None, move |post, _| {
+            post.push_start(&looked, now, &policy)
+        });
+        let message = match start.await? {
+            None => return Ok(()),
+            Some(Due::Over(PushEnd::Abandoned)) => {
                 drained
                     .abandoned
                     .push((id.clone(), "the retry window elapsed".into()));
+                return Ok(());
             }
-            Some(PushStart::Over(_)) => {
+            Some(Due::Over(_)) => {
                 drained
                     .withdrawn
                     .push((id.clone(), "the message no longer needs a push".into()));
+                return Ok(());
             }
-            Some(PushStart::Send(message)) => {
-                let sent = self.notifier.deliver(&Notification::of(&message)).await;
-                let next = self
-                    .mail
-                    .push_result(id, sent.is_ok(), now, &self.policy)
-                    .await
-                    .map_err(mail_error)?;
-                match sent {
-                    Ok(()) => drained.sent.push(id.clone()),
-                    Err(error) if next.is_none() => {
-                        drained.abandoned.push((id.clone(), error.to_string()))
-                    }
-                    Err(_) => {}
-                }
-            }
+            Some(Due::Send(message)) => message,
+        };
+        let sent = self.notifier.deliver(&Notification::of(&message)).await;
+        let (tried, went) = (id.clone(), sent.is_ok());
+        let next = self
+            .writes
+            .mail(by(), None, move |post, _| {
+                post.push_result(&tried, went, now, &policy)
+            })
+            .await?;
+        match sent {
+            Ok(()) => drained.sent.push(id.clone()),
+            Err(error) if next.is_none() => drained.abandoned.push((id.clone(), error.to_string())),
+            Err(_) => {}
         }
         Ok(())
     }
 }
-
-fn mail_error(error: crate::mailbox::MailboxError) -> PushError {
-    match error {
-        crate::mailbox::MailboxError::Indeterminate => PushError::Indeterminate,
-        other => PushError::Store(other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

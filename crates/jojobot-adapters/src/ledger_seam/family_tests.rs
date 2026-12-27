@@ -7,7 +7,6 @@ use jojobot_domain::log::mail::{BoxId, MailEvent, Sender};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{Event, LogStore, Position};
-use jojobot_domain::mailbox::MailboxName;
 
 use super::Seam;
 use super::fixtures::{actor, at, claims_events, homer, request_id, spent};
@@ -20,7 +19,7 @@ fn mail() -> Vec<Member> {
     [
         MailEvent::MailboxCreated {
             box_id: BoxId("alpha".into()),
-            name: MailboxName("homer".into()),
+            name: EntityId("bot:homer".into()),
             owner: homer(),
         },
         MailEvent::MailImportCompleted,
@@ -34,7 +33,6 @@ fn mail() -> Vec<Member> {
             run: None,
             session_card: None,
             request: None,
-            part: None,
             occurred_at: None,
             written_at: Some(at(1)),
             imported_source_time: None,
@@ -52,7 +50,7 @@ fn assert_applied(seam: &Seam) {
         assert!(state.mail.import_completed());
         assert_eq!(
             state.mail.box_of(&BoxId("alpha".into())),
-            Some((&MailboxName("homer".into()), &homer()))
+            Some((&EntityId("bot:homer".into()), &homer()))
         );
     }));
 }
@@ -62,7 +60,6 @@ async fn mail_and_claims_and_the_receipt_commit_as_one_batch_and_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     seam.submit_members(
-        None,
         [Seam::members(vec![spent()], claims_events()), mail()].concat(),
         at(1),
     )
@@ -83,7 +80,6 @@ async fn a_mail_batch_that_does_not_commit_moves_no_family() {
     log.inject(Fault::BetweenMembers).await;
     assert!(
         seam.submit_members(
-            None,
             [Seam::members(vec![spent()], claims_events()), mail()].concat(),
             at(1)
         )
@@ -130,7 +126,6 @@ async fn a_mail_range_is_published_once_after_all_families_apply() {
     writer
         .run(async move {
             seam.submit_members(
-                None,
                 [Seam::members(vec![spent()], claims_events()), mail()].concat(),
                 at(1),
             )
@@ -172,7 +167,7 @@ async fn a_mailbox_owner_of_a_declared_kind_uses_the_states_vocabulary() {
         .expect("the declared-kind owner write answers")
         .written()
         .expect("the owner is admitted");
-    let name = MailboxName("alpha".into());
+    let name = EntityId("bot:alpha".into());
 
     // A token interned by another State does not become this State's vocabulary.
     let other = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -182,11 +177,6 @@ async fn a_mailbox_owner_of_a_declared_kind_uses_the_states_vocabulary() {
     ));
     assert!(other.mail.list_mailboxes().await.unwrap().is_empty());
 
-    let created = world
-        .mail
-        .create_mailbox(&name, &owner, None)
-        .await
-        .expect("a kind the State declares is valid for a box owner");
     let Guarded::Written(created) = created else {
         panic!("the declared-kind owner is known: {created:?}");
     };
@@ -221,15 +211,9 @@ async fn the_mail_handle_queues_pushes_only_with_a_configured_notifier() {
         } else {
             (*world.mail).clone()
         };
-        handle
-            .create_mailbox(&MailboxName("homer".into()), &owner, None)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
         let mut new = message("homer", "jojobot");
         new.body = "pushneedle".into();
-        let posted = handle.post_message(new).await.unwrap().written().unwrap();
+        let posted = handle.leave(new).await;
         let port = world.writer().family_port();
         assert!(port.lend(&mut |view| {
             assert_eq!(view.mail.push_of(&posted.id).is_some(), pushing);
@@ -256,9 +240,7 @@ async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail
         seam.submit(Vec::new(), events, at(1)).await.unwrap();
     }
     let completion = mail().pop().unwrap();
-    seam.submit_members(None, vec![completion], at(1))
-        .await
-        .unwrap();
+    seam.submit_members(vec![completion], at(1)).await.unwrap();
     let writer = crate::writer::Writer::holding(seam.clone());
     let handle = jojobot_domain::log::mail::Mail::over_log(
         writer.family_port(),
@@ -292,7 +274,7 @@ async fn restored_mail_a_crlf_body_normalizes_to_plain_newlines() {
         "first\r\r\n\r\ncompare a & b, 1 < 2 > 0, keep &amp;\r\n\r\n```\na loose fence".into();
     input.subject = Some("<alpha> & beta | *gamma*".into());
     let expected = "first\n\ncompare a & b, 1 < 2 > 0, keep &amp;\n\n```\na loose fence";
-    let posted = handle.post_message(input).await.unwrap().written().unwrap();
+    let posted = handle.leave(input).await;
     assert_eq!(posted.body, expected);
     assert_eq!(posted.subject.as_deref(), Some("<alpha> & beta | *gamma*"));
     let delivered = handle
@@ -313,11 +295,11 @@ async fn restored_mail_a_delivery_orders_inside_one_second() {
         let mut input = message("beta", "bot:alpha");
         input.body = body.into();
         input.sent_at = at(3) + jiff::SignedDuration::from_nanos(nanos);
-        handle.post_message(input).await.unwrap().written().unwrap();
+        handle.leave(input).await;
     }
     let delivery = handle
         .read_mailbox(
-            &MailboxName("beta".into()),
+            &EntityId("bot:beta".into()),
             TakenBy::Reading,
             Acting::unnamed(at(4)),
         )
@@ -353,12 +335,7 @@ async fn restored_mail_notes_that_fit_are_untouched() {
 
     let log = InMemoryLog::default();
     let (_, handle) = mail_handle(&log).await;
-    let posted = handle
-        .post_message(message("beta", "bot:alpha"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let posted = handle.leave(message("beta", "bot:alpha")).await;
     let notes = "x".repeat(NOTES_BUDGET);
     let processed = handle
         .mark_processed(
@@ -385,12 +362,7 @@ async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one
     let log = InMemoryLog::default();
     let (_, handle) = mail_handle(&log).await;
     let handle = Arc::new(handle);
-    let original = handle
-        .post_message(message("beta", "bot:alpha"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let original = handle.leave(message("beta", "bot:alpha")).await;
     let ready = Arc::new(tokio::sync::Barrier::new(4));
     let mut calls = tokio::task::JoinSet::new();
     for number in 0..4 {
@@ -436,7 +408,7 @@ async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one
         .unwrap()
         .counts;
     assert_eq!((counted.total(), counted.superseded), (2, 1));
-    let stored = handle.scan_messages().await.unwrap();
+    let stored = handle.all();
     assert_eq!(stored.len(), 2);
     assert_eq!(
         stored
@@ -456,18 +428,10 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
     use jojobot_domain::request::{self, Request, Scope};
     let log = InMemoryLog::default();
     let (seam, handle) = mail_handle(&log).await;
-    let Guarded::Written(answered) = handle
-        .post_message(message("beta", "bot:alpha"))
-        .await
-        .unwrap()
-    else {
+    let Guarded::Written(answered) = handle.leave(message("beta", "bot:alpha")).await else {
         panic!("a post");
     };
-    let Guarded::Written(waiting) = handle
-        .post_message(message("beta", "bot:alpha"))
-        .await
-        .unwrap()
-    else {
+    let Guarded::Written(waiting) = handle.leave(message("beta", "bot:alpha")).await else {
         panic!("a post");
     };
     let before = log.read_from(Position(0), 64).await.unwrap();
@@ -481,7 +445,7 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
     });
     let Guarded::Written(posting) = request::within(
         scope.clone(),
-        request::armed(handle.post(reply, Acting::by("run-alpha", at(4)))),
+        handle.post(reply, Acting::by("run-alpha", at(4))),
     )
     .await
     .unwrap() else {
@@ -543,10 +507,7 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
         Arc::new(crate::writer::Writer::holding(replay)),
         jojobot_domain::clock::Clock::Real,
     );
-    assert_eq!(
-        handle.scan_messages().await.unwrap(),
-        replayed.scan_messages().await.unwrap()
-    );
+    assert_eq!(handle.all(), replayed.all());
     let history = replayed.message_history(&answered.id).await.unwrap();
     assert_eq!(
         history.last().unwrap().by_session.as_deref(),
@@ -557,29 +518,21 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
         handle
             .process(
                 &[waiting.id.clone(), MessageId("zz9".into())],
-                &MailboxName("beta".into()),
+                &EntityId("bot:beta".into()),
                 Some("done"),
                 Acting::unnamed(at(5))
             )
             .await
             .is_err()
     );
-    assert_eq!(
-        handle
-            .message_by_id(&waiting.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
-        MessageState::Read
-    );
+    assert_eq!(handle.by_id(&waiting.id).unwrap().state, MessageState::Read);
     assert_eq!(
         log.read_from(Position(0), 64).await.unwrap().len(),
         checkpoint
     );
     handle
         .read_mailbox(
-            &MailboxName("beta".into()),
+            &EntityId("bot:beta".into()),
             jojobot_domain::mailbox::TakenBy::Reading,
             Acting::unnamed(at(5)),
         )
@@ -597,11 +550,7 @@ async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures()
     use jojobot_domain::mailbox::{Acting, Guarded, MessageState};
     let log = InMemoryLog::default();
     let (_, handle) = mail_handle(&log).await;
-    let Guarded::Written(waiting) = handle
-        .post_message(message("beta", "bot:alpha"))
-        .await
-        .unwrap()
-    else {
+    let Guarded::Written(waiting) = handle.leave(message("beta", "bot:alpha")).await else {
         panic!("a post");
     };
     let mut reply = message("alpha", "bot:beta");
@@ -614,30 +563,17 @@ async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures()
             .await
             .is_err()
     );
-    assert_eq!(
-        handle
-            .message_by_id(&waiting.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
-        MessageState::New
-    );
+    assert_eq!(handle.by_id(&waiting.id).unwrap().state, MessageState::New);
     assert_eq!(log.read_from(Position(0), 64).await.unwrap().len(), count);
     assert!(matches!(
         handle.post(reply, Acting::by("run-alpha", at(4))).await,
         Ok(Guarded::Written(_))
     ));
     assert_eq!(
-        handle
-            .message_by_id(&waiting.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
+        handle.by_id(&waiting.id).unwrap().state,
         MessageState::Processed
     );
-    assert_eq!(handle.scan_messages().await.unwrap().len(), 2);
+    assert_eq!(handle.all().len(), 2);
     assert_eq!(
         log.read_from(Position(0), 64).await.unwrap().len(),
         count + 1
@@ -652,11 +588,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
     for lost_acknowledgement in [false, true] {
         let log = InMemoryLog::default();
         let (seam, handle) = mail_handle(&log).await;
-        let Guarded::Written(posted) = handle
-            .post_message(message("beta", "bot:alpha"))
-            .await
-            .unwrap()
-        else {
+        let Guarded::Written(posted) = handle.leave(message("beta", "bot:alpha")).await else {
             panic!("a post");
         };
         if lost_acknowledgement {
@@ -673,7 +605,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         handle
             .process(
                 std::slice::from_ref(&posted.id),
-                &MailboxName("beta".into()),
+                &EntityId("bot:beta".into()),
                 Some("done"),
                 Acting::by("run-alpha", at(5)),
             )
@@ -709,7 +641,6 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         copy.message = imported_id.clone();
         copy.thread_root = imported_id.clone();
         seam.submit_members(
-            None,
             vec![Member::Mail(Event {
                 payload: MailEvent::MessageImported(Box::new(Imported {
                     posted: *copy,
@@ -790,17 +721,12 @@ async fn a_push_uses_wall_time_while_the_post_keeps_the_stated_day() {
         .written()
         .unwrap();
     let mail = (*world.mail).clone().pushing();
-    let name = MailboxName::named_for(&owner);
-    mail.create_mailbox(&name, &owner, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let name = owner.clone();
     let mut new = message(name.as_str(), "jojobot");
     new.body = "clockneedle".into();
     new.sent_at = clock.now();
     let before = jiff::Timestamp::now();
-    let posted = mail.post_message(new).await.unwrap().written().unwrap();
+    let posted = mail.leave(new).await;
     let after = jiff::Timestamp::now();
     assert_eq!(posted.sent_at.to_zoned(jiff::tz::TimeZone::UTC).date(), day);
     let mut due = None;
@@ -832,11 +758,10 @@ impl jojobot_domain::log::projection::FamilyPort for HeldMailReply {
     }
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.submit(receipt, members, at).await?;
+        self.inner.submit(members, at).await?;
         if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.committed.notify_one();
             self.release.notified().await;
@@ -858,7 +783,7 @@ impl Subscriber for MailPublication {
 
 #[tokio::test]
 async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_cancelled() {
-    use jojobot_domain::log::mail::Mail;
+    use jojobot_domain::log::mail::testing::Mail;
     use jojobot_domain::log::projection::FamilyLender;
     use jojobot_domain::mailbox::{Acting, MessageState, TakenBy};
     use jojobot_domain::memory::{EntityId, NewEntity};
@@ -899,26 +824,8 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
                     .unwrap();
             }
         }
-        for name in ["alpha", "beta"] {
-            world
-                .mail
-                .create_mailbox(
-                    &MailboxName(name.into()),
-                    &EntityId(format!("bot:{name}")),
-                    None,
-                )
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
-        }
-        let first = world
-            .mail
-            .post_message(message("beta", "bot:alpha"))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
+        for name in ["alpha", "beta"] {}
+        let first = world.mail.leave(message("beta", "bot:alpha")).await;
         let writer = world.writer();
         let port = Arc::new(HeldMailReply {
             inner: writer.family_port(),
@@ -931,11 +838,11 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
         writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
         let id = first.id.clone();
         let caller = tokio::spawn(async move {
-            let beta = MailboxName("beta".into());
+            let beta = EntityId("bot:beta".into());
             match command {
                 "create" => {
                     mail.create_mailbox(
-                        &MailboxName("gamma".into()),
+                        &EntityId("bot:gamma".into()),
                         &EntityId("bot:gamma".into()),
                         None,
                     )
@@ -991,12 +898,12 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
         );
         assert!(!port.armed.load(Ordering::SeqCst));
         assert!(port.lend(&mut |view| {
-            let beta = view.mail.box_named(&MailboxName("beta".into()));
+            let beta = view.mail.box_named(&EntityId("bot:beta".into()));
             match command {
-                "create" => assert!(view.mail.box_named(&MailboxName("gamma".into())).is_some()),
+                "create" => assert!(view.mail.box_named(&EntityId("bot:gamma".into())).is_some()),
                 "repoint" => {
                     assert!(beta.is_none());
-                    assert!(view.mail.box_named(&MailboxName("delta".into())).is_some());
+                    assert!(view.mail.box_named(&EntityId("bot:delta".into())).is_some());
                 }
                 "post" => assert_eq!(view.mail.counts(beta.unwrap()).unwrap().new, 2),
                 "read_box" | "read_one" => {
@@ -1039,24 +946,11 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
         .unwrap()
         .written()
         .unwrap();
-    let name = MailboxName("bart".into());
-    world
-        .mail
-        .create_mailbox(&name, &owner, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let name = EntityId("bot:bart".into());
     let mut new = message("bart", "bot:bart");
     new.body = "see @thing:alpha".into();
     new.subject = Some("see @thing:alpha".into());
-    let first = world
-        .mail
-        .post_message(new.clone())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let first = world.mail.leave(new.clone()).await;
     let stored = format!("see {}{}", mention::MARK, thing.badge.unwrap());
     let port = world.writer().family_port();
     let mut emitted = None;
@@ -1107,13 +1001,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
     assert_eq!(world.mail.changes(), unchanged);
     let mut bare = message("bart", "bot:bart");
     bare.body = format!("a bare {} marker", mention::MARK);
-    let allowed = world
-        .mail
-        .post_message(bare.clone())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let allowed = world.mail.leave(bare.clone()).await;
     assert_eq!(allowed.body, bare.body);
     world
         .mail
@@ -1140,16 +1028,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
         .unwrap()
         .written()
         .unwrap();
-    assert_eq!(
-        world
-            .mail
-            .message_by_id(&first.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .body,
-        "see @thing:beta"
-    );
+    assert_eq!(world.mail.by_id(&first.id).unwrap().body, "see @thing:beta");
     let delivered = world
         .mail
         .read_message(&first.id, jojobot_domain::mailbox::Acting::anyone_anytime())
@@ -1160,13 +1039,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
         Some("see @thing:beta")
     );
     assert_eq!(delivered.message.notes.as_deref(), Some("see @thing:beta"));
-    let old = world
-        .mail
-        .post_message(new.clone())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let old = world.mail.leave(new.clone()).await;
     assert_eq!(old.body, "see @thing:alpha (no such handle)");
     assert!(
         port.lend(&mut |view| assert_eq!(
@@ -1176,13 +1049,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
     );
     new.body = "see @thing:beta".into();
     new.subject = Some("see @thing:beta".into());
-    let current = world
-        .mail
-        .post_message(new)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let current = world.mail.leave(new).await;
     assert_eq!(current.body, "see @thing:beta");
     assert!(port.lend(&mut |view| assert_eq!(view.mail.posted(&current.id).unwrap().body, stored)));
     world
@@ -1217,7 +1084,6 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let before = seam.lock("repair").0.applied;
     let members = mail();
     seam.submit_members(
-        None,
         [
             Seam::members(vec![spent()], claims_events()),
             members.clone(),
@@ -1258,7 +1124,6 @@ async fn a_mail_commit_with_an_unappliable_prepared_event_appends_nothing() {
     members.push(members[0].clone());
     let error = seam
         .submit_members(
-            None,
             [Seam::members(vec![spent()], claims_events()), members].concat(),
             at(1),
         )

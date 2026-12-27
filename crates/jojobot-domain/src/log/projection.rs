@@ -20,10 +20,6 @@ pub struct State {
     pub mail: crate::log::mail::State,
     #[serde(default)]
     pub sessions: crate::log::sessions::State,
-    /// **The log holds a ledger event.** The ledger State evicts, so it cannot say. A State
-    /// read back from a snapshot carries it. Nothing reads it now that no import follows a
-    /// boot; it stays because the snapshot shape holds it.
-    pub ledger_seen: bool,
     /// Derived from the claims after apply, rebuilt on snapshot restore: the session that wrote
     /// each bot's held `working_on`.
     #[serde(skip)]
@@ -48,8 +44,6 @@ pub enum Member {
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyError {
     #[error(transparent)]
-    Ledger(#[from] crate::request::events::MissingPart),
-    #[error(transparent)]
     Mail(#[from] crate::log::mail::ApplyError),
     #[error(transparent)]
     Sessions(#[from] crate::log::sessions::ApplyError),
@@ -57,8 +51,6 @@ pub enum ApplyError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
-    #[error(transparent)]
-    Ledger(#[from] crate::request::events::Unsealable),
     #[error(transparent)]
     Claims(#[from] crate::memory::MemoryError),
     #[error(transparent)]
@@ -195,16 +187,12 @@ pub trait FamilyPort: FamilyLender {
     async fn settle(&self) -> Result<(), super::LogError>;
 
     /// **Commit one write as one append**: the log holds every member of it or none.
-    /// `receipt` is the call's reservation and what the write landed; the port builds the
-    /// event that spends the id over the State the batch is sealed on, places it after the
-    /// ledger events the batch opens with, and tells the reservation how it went. A commit
-    /// whose outcome is not known answers [`LogError::Indeterminate`](super::LogError) and
-    /// leaves the next write to settle first, so a resend finds the id. A log that another
-    /// writer moved, or an id that is spent, answers [`LogError::Conflict`](super::LogError),
-    /// and the caller decides the write again.
+    /// A commit whose outcome is not known answers
+    /// [`LogError::Indeterminate`](super::LogError) and leaves the next write to settle first, so
+    /// a resend finds its id. A log that another writer moved answers
+    /// [`LogError::Conflict`](super::LogError), and the caller decides the write again.
     async fn submit(
         &self,
-        receipt: Option<(crate::request::Reservation, String)>,
         members: Vec<Member>,
         at: jiff::Timestamp,
     ) -> Result<(), super::LogError>;
@@ -238,19 +226,16 @@ impl State {
         members: impl IntoIterator<Item = &'a Member, IntoIter: Clone>,
     ) -> Result<(), CheckError> {
         let members = members.into_iter();
-        let (mut ledger, mut mail, mut sessions) = (None, None, None);
+        let (mut mail, mut sessions) = (None, None);
         for member in members.clone() {
             match member {
-                Member::Ledger(event) => ledger
-                    .get_or_insert_with(|| crate::request::events::State::clone(&self.ledger))
-                    .admit(event)?,
                 Member::Mail(event) => mail
                     .get_or_insert_with(|| self.mail.clone())
-                    .apply(&event.payload)?,
+                    .apply_in_run(&event.payload, None)?,
                 Member::Sessions(event) => sessions
                     .get_or_insert_with(|| self.sessions.clone())
                     .apply(&event.payload)?,
-                Member::Claims(_) | Member::Teaching(_) => {}
+                Member::Claims(_) | Member::Teaching(_) | Member::Ledger(_) => {}
             }
         }
         // The claims interpreter repairs what it meets, so a malformed binding is asked for.
@@ -272,12 +257,10 @@ impl State {
         match member {
             Member::Claims(event) => return Ok(self.claims.apply_at(event, position)),
             Member::Teaching(event) => Arc::make_mut(&mut self.teaching).apply(event),
-            Member::Ledger(event) => self.apply_ledger(event)?,
-            Member::Mail(event) => self.mail.apply_in_run(
-                &event.payload,
-                event.run.as_ref().map(|run| run.0.as_str()),
-                position,
-            )?,
+            Member::Ledger(event) => Arc::make_mut(&mut self.ledger).apply(event),
+            Member::Mail(event) => self
+                .mail
+                .apply_in_run(&event.payload, event.run.as_ref().map(|run| run.0.as_str()))?,
             Member::Sessions(event) => self.sessions.apply(&event.payload)?,
         }
         Ok(Default::default())
@@ -286,16 +269,6 @@ impl State {
     /// Finish the cross-family projection before a batch is lent to readers.
     pub fn refresh_working_on_writers(&mut self) {
         self.working_on_writers = self.claims.working_on_writers();
-    }
-
-    /// Apply one ledger event and note that the log holds one.
-    pub fn apply_ledger(
-        &mut self,
-        event: &LedgerEvent,
-    ) -> Result<(), crate::request::events::MissingPart> {
-        Arc::make_mut(&mut self.ledger).apply(event)?;
-        self.ledger_seen = true;
-        Ok(())
     }
 
     /// **A State read back from a snapshot, finished.** The one door a loaded State comes
@@ -384,83 +357,6 @@ mod tests {
                 .family_view(super::super::Position(0))
                 .newest_stamp_from(day),
             Some(late)
-        );
-    }
-
-    #[test]
-    fn admission_refuses_an_already_spent_slot() {
-        use crate::request::events::{Commit, Request, RequestKey};
-        let at = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-        let event = LedgerEvent::RequestCommitted(Commit {
-            request: Request {
-                key: RequestKey {
-                    actor: crate::log::ObjectId("bot:homer".into()),
-                    id: crate::log::RequestId("alpha".into()),
-                    generation: 1,
-                },
-                verb: "capture".into(),
-                digest: "digest-alpha".into(),
-            },
-            landed: "{}".into(),
-            receipt: None,
-            written_at: at,
-            expires_at: at + jiff::SignedDuration::from_secs(10),
-        });
-        let mut state = State::default();
-        state
-            .apply(&Member::Ledger(event.clone()), super::super::Position(0))
-            .unwrap();
-        assert_eq!(
-            Arc::make_mut(&mut state.ledger.clone()).admit(&event),
-            Err(crate::request::events::Unsealable::Spent)
-        );
-        assert!(
-            matches!(
-                state.check_members([Member::Ledger(event)].iter()),
-                Err(CheckError::Ledger(
-                    crate::request::events::Unsealable::Spent
-                ))
-            ),
-            "admission must answer the ledger's own refusal"
-        );
-    }
-
-    /// **The ledger State evicts, so the State says on its own that the log holds a ledger
-    /// event**, and says it again after it is serialized and read back.
-    #[test]
-    fn a_ledger_member_marks_the_log_as_holding_one_through_a_restore() {
-        use crate::request::events::{Commit, LedgerEvent, Request, RequestKey};
-        let mut state = State::default();
-        assert!(!state.ledger_seen, "an empty State holds no ledger event");
-        let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-        let spent = LedgerEvent::RequestCommitted(Commit {
-            request: Request {
-                key: RequestKey {
-                    actor: crate::log::ObjectId("bot:homer".into()),
-                    id: crate::log::RequestId("alpha".into()),
-                    generation: 1,
-                },
-                verb: "capture".into(),
-                digest: "digest-alpha".into(),
-            },
-            landed: "{}".into(),
-            receipt: None,
-            written_at: at,
-            expires_at: at + jiff::SignedDuration::from_secs(10),
-        });
-        state
-            .apply(&Member::Ledger(spent), super::super::Position(0))
-            .expect("a committed request applies");
-        assert!(state.ledger_seen);
-        let restored: State =
-            serde_json::from_slice(&serde_json::to_vec(&state).expect("the State serializes"))
-                .expect("the State reads back");
-        assert!(
-            restored
-                .restored()
-                .expect("the State is one a log built")
-                .ledger_seen,
-            "a restored State forgot that the log holds a ledger event"
         );
     }
 }

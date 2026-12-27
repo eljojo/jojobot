@@ -21,8 +21,8 @@ async fn list_sent_counts_the_damage_in_a_box_it_cannot_show_and_names_none_of_i
     assert_eq!(clean["unreadable_elsewhere"]["count"], 0, "{clean}");
 
     // ── a message in a sibling's box and one in the caller's own cannot be read
-    story.mail_is_unreadable_in("marge", "4213").await;
-    story.mail_is_unreadable_in("sigma", "4212").await;
+    story.mail_is_unreadable_in("bot:marge", "4213").await;
+    story.mail_is_unreadable_in("bot:sigma", "4212").await;
     let met = sigma.call("list_sent", json!({})).await.json();
     // The sibling's damage is counted, and nothing of it is told.
     assert_eq!(met["unreadable_elsewhere"]["count"], 1, "{met}");

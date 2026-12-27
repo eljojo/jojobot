@@ -16,7 +16,6 @@ use jojobot::AppState;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::mail::Mail;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::search::Search;
 
@@ -40,14 +39,9 @@ impl Opened {
     /// **Run the startup passes the binary runs** over the decorated ports: the handle
     /// registry, the shipped identities with their boxes, the instance record and the
     /// shipped types.
-    pub async fn start(self, clock: Clock, mailboxes: &Arc<Mail>) -> LogStack {
-        jojobot::wiring::run_startup_passes(
-            &self.harness.writes,
-            &self.harness.reads,
-            mailboxes,
-            &clock,
-        )
-        .await;
+    pub async fn start(self, clock: Clock) -> LogStack {
+        jojobot::wiring::run_startup_passes(&self.harness.writes, &self.harness.reads, &clock)
+            .await;
         LogStack {
             harness: self.harness,
             indexed: self.indexed,
@@ -63,8 +57,7 @@ impl LogStack {
     /// the shipped identities with their boxes, the instance record, the shipped types).
     pub async fn boot(clock: Clock) -> LogStack {
         let opened = Self::open(clock, None).await;
-        let mail = opened.harness.mail.clone();
-        opened.start(clock, &mail).await
+        opened.start(clock).await
     }
 
     /// **The harness, the index over its State and the search over that index**, with no
@@ -103,7 +96,7 @@ impl LogStack {
     /// **The state a case serves from**: every memory read answers from the log's State, every
     /// write commits to it, and `search` is the index the follower keeps. `memory` is the port
     /// that still stands beside them.
-    pub fn app_state(&self, addr: SocketAddr, mailboxes: Arc<Mail>, clock: Clock) -> AppState {
+    pub fn app_state(&self, addr: SocketAddr, clock: Clock) -> AppState {
         AppState {
             apps: Default::default(),
             metrics: None,
@@ -114,16 +107,14 @@ impl LogStack {
             reads: self.harness.reads.clone(),
             writes: self.harness.writes.clone(),
             search: self.search.clone(),
-            session_log: mailboxes.sessions(),
+            session_log: self.harness.sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                mailboxes.sessions(),
+                self.harness.sessions.clone(),
                 jojobot_domain::clock::Clock::Real,
             )),
-            mailboxes,
             teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
                 self.harness.writer(),
             )),
-            requests: None,
             registry: self.registry.clone(),
             ui: None,
             clock,

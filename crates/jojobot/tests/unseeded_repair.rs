@@ -33,17 +33,16 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     // handle, so the store is booted for it — and the set is emptied before
     // the call under test, which is the state this case is about.
     let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
-    let mailboxes = stack.harness.mail.clone();
     let state = app_state::app_state(
         addr,
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
         stack.search.clone(),
-        mailboxes,
+        stack.harness.sessions.clone(),
     );
     // The store is fine and the set is not loaded — what `main` tolerates when
     // the store was unreachable at startup, and serves anyway.
-    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
 
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());

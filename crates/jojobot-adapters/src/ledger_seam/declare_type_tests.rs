@@ -155,14 +155,11 @@ async fn a_declaration_spends_the_id_of_its_call() {
     let (writes, seam, _log, _) = writes_with_a_bot_and_homer().await;
     let scope = a_call("alpha");
 
-    request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .declare_type(card("tally", Origin::Declared, "tusks"), None)
-                .await
-        }),
-    )
+    request::within(scope.clone(), async {
+        writes
+            .declare_type(card("tally", Origin::Declared, "tusks"), None)
+            .await
+    })
     .await
     .expect("the declaration commits");
 

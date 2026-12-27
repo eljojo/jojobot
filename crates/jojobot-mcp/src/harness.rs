@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::memory::testing::{SpySearch, add_args};
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -208,7 +208,7 @@ fn served_declaring(
 pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
-    pub(crate) mail: Arc<Mail>,
+    pub(crate) mail: Mail,
     pub(crate) sessions: jojobot_domain::log::sessions::Sessions,
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
@@ -366,13 +366,6 @@ impl Served {
             sessions: self.sessions.clone(),
             counting: self.counting.clone(),
         }
-    }
-
-    /// **The ledger of spent request ids over this world's State**, the port a handler is
-    /// built with (`with_requests`) so a call sent again under an id finds what the writes
-    /// of the world spent.
-    pub(crate) fn requests(&self) -> Arc<jojobot_domain::request::Ledger> {
-        self.harness.requests()
     }
 
     /// **How many renewals of a role's lease the world has kept in place**: a renewal
@@ -749,12 +742,11 @@ impl jojobot_domain::log::projection::FamilyPort for YieldsAround {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 
@@ -799,12 +791,11 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsTheNextCommit {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
         self.gate.hold().await;
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 
@@ -865,7 +856,6 @@ impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -886,7 +876,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
                 crate::memory::testing::Cause::Conflict => jojobot_domain::log::LogError::Conflict,
             });
         }
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 
@@ -940,7 +930,6 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -952,7 +941,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
                 "a role cannot be released".into(),
             ));
         }
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 

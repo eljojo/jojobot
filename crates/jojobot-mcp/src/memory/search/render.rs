@@ -73,7 +73,7 @@ pub(super) fn hit_json(
         Hit::Message { message, snippet } => serde_json::json!({
             "hit": "message",
             "id": message.id.as_str(),
-            "mailbox": message.mailbox.as_str(),
+            "mailbox": box_name(&message.to),
             "state": message.state.as_token(),
             "sender": message.sender,
             "subject": message.subject,

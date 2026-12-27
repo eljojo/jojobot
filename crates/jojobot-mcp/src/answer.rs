@@ -84,7 +84,6 @@ pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
     "MailboxQuarantined",
     "MailboxQuarantinedOnPurpose",
     "MailboxRenameWouldChangeWhoMayRead",
-    "MailboxRenameWouldCollide",
     "MarkReviewedInBulk",
     "MemoryDeclinedArms",
     "MemoryRefusal",
@@ -224,11 +223,6 @@ impl WayForward {
 
     /// A refusal because the memory store could not be read: an outage, so `retry`.
     pub(crate) fn memory_store_failure(text: impl Into<String>) -> Self {
-        Self::with(Some(FixBy::Retry), text)
-    }
-
-    /// A refusal because the mailbox store could not be read: an outage, so `retry`.
-    pub(crate) fn mailbox_store_failure(text: impl Into<String>) -> Self {
         Self::with(Some(FixBy::Retry), text)
     }
 

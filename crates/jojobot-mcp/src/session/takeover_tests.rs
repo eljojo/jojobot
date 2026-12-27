@@ -46,7 +46,7 @@ async fn claim_args_at_the_operators_word(
         .as_str()
         .unwrap_or_else(|| panic!("a challenge was made: {asked}"))
         .to_string();
-    let mut mail = jojobot.mailboxes.scan_messages().await.expect("scan ok");
+    let mut mail = jojobot.mailboxes.all();
     mail.sort_by_key(|message| message.sent_at);
     let code = mail
         .iter()

@@ -18,25 +18,22 @@ impl Jojobot {
             .into_iter()
             .map(|entity| Held::Entity(entity.id.to_string()))
             .collect();
-        let mail = self
-            .mailboxes
-            .scan_messages()
-            .await
+        let mail: Vec<_> = self
+            .reads
+            .mail(|post| {
+                let state = |letter: &jojobot_domain::log::mail::Letter| {
+                    Some((letter.posted.message.0.clone(), post.mail.state_of(letter)?))
+                };
+                post.mail.all().into_iter().filter_map(state).collect()
+            })
             .map_err(|error| error.to_string())?;
-        wanted.extend(
-            mail.iter()
-                .map(|message| Held::Message(message.id.to_string())),
-        );
+        wanted.extend(mail.iter().map(|(id, _)| Held::Message(id.clone())));
         for (what, _) in &previous {
             if !wanted.contains(what) {
                 wanted.push(what.clone());
             }
         }
-        let messages = HeldMessages(
-            mail.into_iter()
-                .map(|message| (message.id.0, message.state))
-                .collect(),
-        );
+        let messages = HeldMessages(mail.into_iter().collect());
         let mut current = Vec::with_capacity(wanted.len());
         let mut notices = Vec::new();
         for what in wanted {

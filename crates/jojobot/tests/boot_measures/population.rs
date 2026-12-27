@@ -5,7 +5,7 @@ use jojobot_adapters::testing::TestStore;
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::sessions::{Begin, Counted, SessionEvent};
 use jojobot_domain::log::{Append, Event, RunId};
-use jojobot_domain::mailbox::{Acting, MailboxName, MessageId};
+use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::usage::{CallKey, CallOutcome};
 
 /// The recorder's seed is emitted by the real writer, with no legacy claim rows.
@@ -131,7 +131,7 @@ async fn scale_to_grows_the_retained_log_population() {
     drop(writer);
     // **The mail and the calls reach the State a boot folds**, not only the log.
     let served = TestStore::over_begun_log(&pool).await;
-    let messages = served.mail.scan_messages().await.expect("the mail reads");
+    let messages = served.mail.all();
     assert_eq!(
         messages.len(),
         1_201,
@@ -204,29 +204,20 @@ async fn seed_a_recording(pool: &sqlx::MySqlPool) {
         .expect("the seed bot lands")
         .written()
         .expect("not blocked");
-    let inbox = MailboxName("sigma".into());
-    fixture
-        .mail
-        .create_mailbox(&inbox, &bot, None)
-        .await
-        .expect("the seed box opens")
-        .written()
-        .expect("not blocked");
+    let inbox = EntityId("bot:sigma".into());
     let now = jiff::Timestamp::now();
     fixture
         .mail
-        .post(
-            build_new_message(inbox, "The kettle sits on shelf 1", bot.to_string(), now),
-            Acting {
-                session: None,
-                at: now,
-            },
-        )
-        .await
-        .expect("the seed message lands")
-        .written()
-        .expect("not blocked");
-    let sessions = fixture.mail.sessions();
+        .leave(build_new_message(
+            inbox,
+            "The kettle sits on shelf 1",
+            bot.to_string(),
+            now,
+        ))
+        .await;
+    let sessions =
+        jojobot_domain::log::sessions::Sessions::over_log(fixture.writer().family_port())
+            .serialised_by(fixture.writer().serial());
     let run = sessions
         .begin(
             Begin {

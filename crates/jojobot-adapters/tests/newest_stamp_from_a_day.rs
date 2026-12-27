@@ -12,7 +12,6 @@ use jojobot_adapters::testing::shared_database;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::sessions::{Begin, Sessions};
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{EntryId, NewEntry};
 use jojobot_domain::testing::*;
@@ -212,10 +211,15 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
     // The rest of a boot: without it this process cannot read a handle.
     let clock = Clock::stating(date(2026, 6, 1));
     let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-        .serialised_by(writer.serial());
-    let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
         .serialised_by(writer.serial())
         .pushing();
+    let mail = jojobot_domain::log::mail::testing::Mail {
+        reads: jojobot_domain::log::claims::Reads::new(
+            std::sync::Arc::new(writer.clone()),
+            std::sync::Arc::new(|| Ok(())),
+        ),
+        writes: writes.clone(),
+    };
     let person = EntityId("person:ned-flanders".into());
     writes
         .add_entity(jojobot_domain::memory::NewEntity::new(
@@ -227,22 +231,14 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .unwrap()
         .written()
         .unwrap();
-    mail.create_mailbox(&MailboxName::named_for(&person), &person, None)
-        .await
-        .expect("create ok")
-        .written()
-        .expect("not blocked");
     let posted = mail
-        .post_message(build_new_message(
-            MailboxName("person-ned-flanders".into()),
+        .leave(build_new_message(
+            EntityId("person:ned-flanders".into()),
             "a word for the person",
             "jojobot",
             at("2026-06-01T10:00:00Z"),
         ))
         .await
-        .expect("post ok")
-        .written()
-        .expect("not blocked")
         .id;
     // One failed try and then the landing, as the drain records them: each
     // writes a row of the outbox and a row of the attempt record.
@@ -251,15 +247,28 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .checked_add(std::time::Duration::from_secs(60))
         .unwrap();
     let policy = jojobot_domain::push::Policy::default();
-    mail.push_result(&posted, false, wall, &policy)
+    let tried = posted.clone();
+    writes
+        .mail(
+            jojobot_domain::actor::Actor::System("jojobot".into()),
+            None,
+            move |post, _| post.push_result(&tried, false, wall, &policy),
+        )
         .await
         .expect("a failure is kept");
-    mail.push_result(&posted, true, retry, &policy)
+    let tried = posted.clone();
+    writes
+        .mail(
+            jojobot_domain::actor::Actor::System("jojobot".into()),
+            None,
+            move |post, _| post.push_result(&tried, true, retry, &policy),
+        )
         .await
         .expect("the landing is kept");
     let port = writer.family_port();
     assert!(port.lend(&mut |view| {
-        let push = view.mail.push_of(&posted).expect("the push intent is held");
+        let letter = view.mail.letter(&posted).expect("the message is held");
+        let push = letter.push.as_ref().expect("the push intent is held");
         assert_eq!(push.attempts, 2);
         assert_eq!(
             push.ended,

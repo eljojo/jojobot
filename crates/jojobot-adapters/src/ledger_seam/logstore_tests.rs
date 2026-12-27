@@ -485,10 +485,9 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     let homer = EntityId("person:homer".into());
 
     let scope = a_call("alpha");
-    request::within(
-        scope.clone(),
-        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
-    )
+    request::within(scope.clone(), async {
+        writes.set_prose(&homer, "Homer keeps bees.", None).await
+    })
     .await
     .expect("the page commits");
 
@@ -514,10 +513,9 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
         "the import, the bot, the thing and the page with its receipt: one batch each"
     );
 
-    let again = request::within(
-        a_call("alpha"),
-        request::armed(async { writes.set_prose(&homer, "A second page.", None).await }),
-    )
+    let again = request::within(a_call("alpha"), async {
+        writes.set_prose(&homer, "A second page.", None).await
+    })
     .await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
@@ -548,10 +546,9 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
 
     log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
-    let lost = request::within(
-        scope.clone(),
-        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
-    )
+    let lost = request::within(scope.clone(), async {
+        writes.set_prose(&homer, "Homer keeps bees.", None).await
+    })
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
@@ -562,10 +559,9 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
 
     // The resend: the next call settles first, and finds the id spent by the write the
     // log took.
-    let resent = request::within(
-        a_call("alpha"),
-        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
-    )
+    let resent = request::within(a_call("alpha"), async {
+        writes.set_prose(&homer, "Homer keeps bees.", None).await
+    })
     .await;
     assert!(
         matches!(resent, Err(MemoryError::Conflict)),
@@ -1070,18 +1066,15 @@ async fn update_fact_spends_the_id_of_its_call_in_the_batch_of_the_edit() {
         .expect("nothing blocks it");
 
     let scope = a_call("alpha");
-    Box::pin(request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .update_fact(
-                    &claim.address(),
-                    build_fact_patch().with_content(Some("likes pearls".into())),
-                    &EntityId("bot:homer".into()),
-                )
-                .await
-        }),
-    ))
+    Box::pin(request::within(scope.clone(), async {
+        writes
+            .update_fact(
+                &claim.address(),
+                build_fact_patch().with_content(Some("likes pearls".into())),
+                &EntityId("bot:homer".into()),
+            )
+            .await
+    }))
     .await
     .expect("the edit answers");
 
@@ -1123,14 +1116,11 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     let day = jiff::civil::date(2026, 11, 1);
 
     let scope = a_call("alpha");
-    let written = request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes donuts", day))
-                .await
-        }),
-    )
+    let written = request::within(scope.clone(), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes donuts", day))
+            .await
+    })
     .await
     .expect("the capture answers")
     .written()
@@ -1154,14 +1144,11 @@ async fn capture_spends_the_id_of_its_call_in_the_batch_of_the_claim() {
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 4, "the claim and its receipt are one batch");
 
-    let again = request::within(
-        a_call("alpha"),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes pearls", day))
-                .await
-        }),
-    )
+    let again = request::within(a_call("alpha"), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes pearls", day))
+            .await
+    })
     .await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
@@ -1206,6 +1193,69 @@ pub(super) fn landed_under_alpha(seam: &Seam) -> Option<String> {
     })
 }
 
+fn a_job() -> job::CaptureJob {
+    jojobot_domain::log::claims::capture_write::jobless_job(&jojobot_domain::actor::Actor::Operator)
+}
+
+/// **A group of captures that carries an id spends it in the batch of the group**: the
+/// ledger holds every address the group landed under, and a second group under the same
+/// id is a conflict that appends nothing.
+#[tokio::test]
+async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let group = |first: &str, second: &str| {
+        vec![
+            build_new_fact(homer.clone(), first, day),
+            build_new_fact(homer.clone(), second, day),
+        ]
+    };
+
+    let scope = a_call("alpha");
+    let written = Box::pin(job::within(
+        a_job(),
+        request::within(scope.clone(), async {
+            writes
+                .capture_many(group("a heading", "a second claim"), Default::default())
+                .await
+        }),
+    ))
+    .await
+    .expect("the group answers")
+    .written()
+    .expect("nothing blocks it");
+
+    assert!(scope.was_spent(), "the call's id is spent");
+    let landed = landed_under_alpha(&seam).expect("the ledger holds the id");
+    for fact in &written {
+        assert!(
+            landed.contains(&fact.address().to_string()),
+            "the receipt names {}: {landed}",
+            fact.address()
+        );
+    }
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the group and its receipt are one batch");
+
+    let again = Box::pin(job::within(
+        a_job(),
+        request::within(a_call("alpha"), async {
+            writes
+                .capture_many(group("another", "and another"), Default::default())
+                .await
+        }),
+    ))
+    .await;
+    assert!(
+        matches!(again, Err(MemoryError::Conflict)),
+        "a second group under a spent id is a conflict: {again:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the refused group appended nothing");
+}
+
 /// **A capture whose outcome is unknown answers its resend as a repeat**: the
 /// log took the write, the id is unspent for the first call and the seam is behind,
 /// and the resend settles first and finds the id spent.
@@ -1218,14 +1268,11 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
 
     log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
-    let lost = request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes donuts", day))
-                .await
-        }),
-    )
+    let lost = request::within(scope.clone(), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes donuts", day))
+            .await
+    })
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
@@ -1234,14 +1281,11 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
         "the writer settled the unknown outcome in its own job"
     );
 
-    let resent = request::within(
-        a_call("alpha"),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes donuts", day))
-                .await
-        }),
-    )
+    let resent = request::within(a_call("alpha"), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes donuts", day))
+            .await
+    })
     .await;
     assert!(
         matches!(resent, Err(MemoryError::Conflict)),
@@ -1253,6 +1297,51 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     );
     let batches = log.read_from(Position(0), 10).await.expect("the log reads");
     assert_eq!(batches.len(), 4, "the claim was written once");
+}
+
+/// **The same for a group of captures.**
+#[tokio::test]
+async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
+    use jojobot_domain::request;
+
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let group = || {
+        vec![
+            build_new_fact(homer.clone(), "a heading", day),
+            build_new_fact(homer.clone(), "a second claim", day),
+        ]
+    };
+
+    log.inject(Fault::LandedWithNoFence).await;
+    let scope = a_call("alpha");
+    let lost = Box::pin(job::within(
+        a_job(),
+        request::within(scope.clone(), async {
+            writes.capture_many(group(), Default::default()).await
+        }),
+    ))
+    .await;
+    assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
+    assert!(!scope.was_spent(), "the id stays unspent for this call");
+
+    let resent = Box::pin(job::within(
+        a_job(),
+        request::within(a_call("alpha"), async {
+            writes.capture_many(group(), Default::default()).await
+        }),
+    ))
+    .await;
+    assert!(
+        matches!(resent, Err(MemoryError::Conflict)),
+        "the resend finds the id spent: {resent:?}"
+    );
+    assert!(
+        landed_under_alpha(&seam).is_some(),
+        "the ledger holds the id"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    assert_eq!(batches.len(), 4, "the group was written once");
 }
 
 /// **An edit whose outcome is unknown answers its resend as a repeat.**
@@ -1276,26 +1365,20 @@ async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
 
     log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
-    let lost = Box::pin(request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .update_fact(&claim.address(), edit("likes pearls"), &caller)
-                .await
-        }),
-    ))
+    let lost = Box::pin(request::within(scope.clone(), async {
+        writes
+            .update_fact(&claim.address(), edit("likes pearls"), &caller)
+            .await
+    }))
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
 
-    let resent = Box::pin(request::within(
-        a_call("alpha"),
-        request::armed(async {
-            writes
-                .update_fact(&claim.address(), edit("likes pearls"), &caller)
-                .await
-        }),
-    ))
+    let resent = Box::pin(request::within(a_call("alpha"), async {
+        writes
+            .update_fact(&claim.address(), edit("likes pearls"), &caller)
+            .await
+    }))
     .await;
     assert!(
         matches!(resent, Err(MemoryError::Conflict)),
@@ -1701,10 +1784,9 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     let day = jiff::civil::date(2026, 11, 2);
 
     let scope = a_call("alpha");
-    request::within(
-        scope.clone(),
-        request::armed(async { writes.merge(&marge, &lisa, None, day, &caller, None).await }),
-    )
+    request::within(scope.clone(), async {
+        writes.merge(&marge, &lisa, None, day, &caller, None).await
+    })
     .await
     .expect("the merge commits");
 
@@ -1730,14 +1812,11 @@ async fn merge_spends_the_id_of_its_call_in_the_batch_of_the_write() {
         "the import, four things and the merge with its receipt: one batch each"
     );
 
-    let again = request::within(
-        a_call("alpha"),
-        request::armed(async {
-            writes
-                .merge(&milhouse, &lisa, None, day, &caller, None)
-                .await
-        }),
-    )
+    let again = request::within(a_call("alpha"), async {
+        writes
+            .merge(&milhouse, &lisa, None, day, &caller, None)
+            .await
+    })
     .await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
@@ -2667,12 +2746,11 @@ impl jojobot_domain::log::projection::FamilyPort for GivesWay {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
-        self.0.submit(receipt, members, at).await
+        self.0.submit(members, at).await
     }
 }
 
@@ -2730,14 +2808,11 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
     let day = jiff::civil::date(2026, 11, 1);
 
     let scope = a_call("alpha");
-    request::within(
-        scope.clone(),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes donuts", day))
-                .await
-        }),
-    )
+    request::within(scope.clone(), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes donuts", day))
+            .await
+    })
     .await
     .expect("the capture answers")
     .written()
@@ -2751,14 +2826,11 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
         landed_under_alpha(&seam).is_some(),
         "the ledger holds the id"
     );
-    let again = request::within(
-        a_call("alpha"),
-        request::armed(async {
-            writes
-                .capture(build_new_fact(homer.clone(), "likes pearls", day))
-                .await
-        }),
-    )
+    let again = request::within(a_call("alpha"), async {
+        writes
+            .capture(build_new_fact(homer.clone(), "likes pearls", day))
+            .await
+    })
     .await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
@@ -2992,12 +3064,11 @@ impl jojobot_domain::log::projection::FamilyPort for NeedsTheWriter {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 

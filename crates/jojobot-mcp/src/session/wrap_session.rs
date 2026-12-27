@@ -457,8 +457,7 @@ mod tests {
     #[tokio::test]
     async fn a_wrap_window_is_judged_by_the_clock_of_the_server_that_is_asked() {
         let world = crate::harness::Served::bare();
-        let requests = world.requests();
-        let jojobot = connection(world).with_requests(requests);
+        let jojobot = connection(world);
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;

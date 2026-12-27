@@ -116,27 +116,14 @@ async fn mail_visible_by_id_down_the_chart_takes_nothing_and_refuses_above_and_b
         let receipt = send(&jojobot, recipient, "otto", "chartneedle").await;
         let id = receipt["id"].as_str().unwrap();
         let key = MessageId(id.into());
-        let before = jojobot
-            .mailboxes
-            .message_by_id(&key)
-            .await
-            .unwrap()
-            .unwrap();
+        let before = jojobot.mailboxes.by_id(&key).unwrap();
         let events = jojobot.mailboxes.message_history(&key).await.unwrap();
         let peek = open(&jojobot, &homer, id, false).await;
         assert_eq!(peek["body"], "chartneedle", "{peek}");
         assert_eq!(peek["state"], "new", "{peek}");
         assert_eq!(peek["taken"], false, "{peek}");
         assert_eq!(open(&jojobot, &homer, id, true).await["taken"], false);
-        assert_eq!(
-            jojobot
-                .mailboxes
-                .message_by_id(&key)
-                .await
-                .unwrap()
-                .unwrap(),
-            before
-        );
+        assert_eq!(jojobot.mailboxes.by_id(&key).unwrap(), before);
         assert_eq!(
             jojobot.mailboxes.message_history(&key).await.unwrap(),
             events

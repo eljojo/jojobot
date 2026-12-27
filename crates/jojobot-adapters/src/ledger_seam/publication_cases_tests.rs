@@ -8,7 +8,6 @@ use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::sessions::Begin;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, SealedBatch};
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::request;
 use jojobot_domain::session::SessionState;
@@ -175,10 +174,9 @@ async fn a_write_refused_behind_a_damaged_claim_spends_no_id_and_the_ledgers_go_
     let end = head(&log).await;
 
     let scope = a_call("alpha");
-    let refused = request::within(
-        scope.clone(),
-        request::armed(async { writes.set_prose(&homer, "Homer keeps bees.", None).await }),
-    )
+    let refused = request::within(scope.clone(), async {
+        writes.set_prose(&homer, "Homer keeps bees.", None).await
+    })
     .await;
 
     assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
@@ -356,11 +354,6 @@ async fn a_snapshot_holds_nothing_of_a_rename_merge_post_or_wrap_that_lands_mean
             .expect("nothing blocks it");
     }
     let bot = EntityId("bot:epsilon".into());
-    world
-        .mail
-        .create_mailbox(&MailboxName("epsilon".into()), &bot, None)
-        .await
-        .expect("a box");
     let run = jojobot_domain::log::RunId("tsttst".into());
     let begun = world
         .sessions
@@ -409,14 +402,13 @@ async fn a_snapshot_holds_nothing_of_a_rename_merge_post_or_wrap_that_lands_mean
             )
             .await
             .expect("the merge commits");
-        mail.post_message(build_new_message(
-            MailboxName("epsilon".into()),
+        mail.leave(build_new_message(
+            EntityId("bot:epsilon".into()),
             "a body",
             "bot:epsilon",
             at(2),
         ))
-        .await
-        .expect("the post commits");
+        .await;
         sessions
             .close(&begun, SessionState::Wrapped, at(3))
             .await

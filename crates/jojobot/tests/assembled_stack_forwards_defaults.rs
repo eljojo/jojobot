@@ -91,26 +91,19 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let gamma = created("bot:gamma", "Gamma").await;
     let piano = created("thing:piano", "Piano").await;
 
-    let box_name = jojobot_domain::mailbox::MailboxName("gamma".into());
-    booted
-        .mailboxes
-        .create_mailbox(&box_name, &gamma, None)
-        .await
-        .expect("the live mail handle opens the box")
-        .written()
-        .expect("the name is available");
-    let posted = booted
-        .mailboxes
-        .post_message(build_new_message(
+    let box_name = EntityId("bot:gamma".into());
+    let mail = jojobot_domain::log::mail::testing::Mail {
+        reads: booted.reads.clone(),
+        writes: booted.writes.clone(),
+    };
+    let posted = mail
+        .leave(build_new_message(
             box_name.clone(),
             "switchneedle",
             "jojobot",
             booted.clock.now(),
         ))
-        .await
-        .expect("the production mail write lands")
-        .written()
-        .expect("the post is admitted");
+        .await;
     let families = booted.writer.family_port();
     assert!(families.lend(&mut |view| {
         assert!(
@@ -118,32 +111,15 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
             "boot activates the mail family"
         );
         assert!(
-            view.mail.posted(&posted.id).is_some(),
+            view.mail.letter(&posted.id).is_some(),
             "the live write reaches State"
         );
     }));
-    booted
-        .mailboxes
-        .read_message(
-            &posted.id,
-            jojobot_domain::mailbox::Acting::unnamed(booted.clock.now()),
-        )
-        .await
-        .expect("the live delivery lands");
-    booted
-        .mailboxes
-        .mark_processed(
-            &posted.id,
-            &box_name,
-            Some("done"),
-            jojobot_domain::mailbox::Acting::unnamed(booted.clock.now()),
-        )
-        .await
-        .expect("the live closure lands");
+    mail.read(&posted.id).await;
+    mail.finish(&posted.id, Some("done")).await;
     assert!(families.lend(&mut |view| {
-        let history = view.mail.history(&posted.id);
+        let history = &view.mail.letter(&posted.id).expect("it is held").steps;
         assert_eq!(history.len(), 2);
-        assert!(history[0].position < history[1].position);
         assert_eq!(history[1].notes.as_deref(), Some("done"));
     }));
 

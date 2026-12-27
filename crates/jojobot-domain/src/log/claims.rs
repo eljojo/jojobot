@@ -1604,6 +1604,11 @@ impl State {
             .or_else(|| self.retired_addresses.get(spelling))
     }
 
+    /// Every object folded into this one, at any depth.
+    pub fn folded_into(&self, survivor: &ObjectId) -> impl Iterator<Item = &ObjectId> {
+        self.folded_under.get(survivor).into_iter().flatten()
+    }
+
     /// The object an identity stands for now: itself, or its merge survivor.
     pub fn survivor<'a>(&'a self, object: &'a ObjectId) -> &'a ObjectId {
         let mut at = object;
@@ -2056,7 +2061,7 @@ pub mod type_change;
 pub use indexes::Located;
 pub use prepare::{
     Admitted, BootFloor, BootSize, ClaimSize, MergePlan, MergeRequest, PURPOSE_FILING_MAX,
-    RenameInputs, RenameRequest, merge_staged_events, prepare_merge, prepare_rename, refuses_boot,
+    RenameRequest, merge_staged_events, prepare_merge, prepare_rename, refuses_boot,
     server_written_error, server_written_key, widest_stamp,
 };
 pub use rules::HeldRecord;

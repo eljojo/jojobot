@@ -4,8 +4,6 @@ use crate::writer::LOCK_HELD;
 use crate::writer::sql::StoreError;
 use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::push::PushError;
-use jojobot_domain::request::RequestError;
 use jojobot_domain::session::SessionError;
 use jojobot_domain::teaching::TeachingError;
 
@@ -44,10 +42,8 @@ fn unreached(why: &str, store: &str) -> String {
 classify!(MemoryError, |why| unreached(&why, "memory"));
 classify!(MailboxError, |why| unreached(&why, "mailbox"));
 classify!(SessionError, |why| unreached(&why, "session"));
-classify!(RequestError, |why| unreached(&why, "request"));
 classify!(TeachingError, |why| why);
 classify!(jojobot_domain::log::LogError, |why| why);
-classify!(PushError, |why| why);
 
 #[cfg(test)]
 mod tests {

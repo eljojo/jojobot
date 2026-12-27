@@ -8,7 +8,7 @@ use jojobot_domain::log::mail::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
     RawCell, Sender, To, Transition, Unreadable,
 };
-use jojobot_domain::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
+use jojobot_domain::mailbox::{MessageId, MessageState, TakenBy};
 
 use super::*;
 
@@ -41,7 +41,6 @@ fn envelope(payload: MailEvent) -> Event<MailEvent> {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(at()),
         imported_source_time: None,
@@ -55,7 +54,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
         (
             MailEvent::MailboxCreated {
                 box_id: BoxId("box-alpha".into()),
-                name: MailboxName("alpha".into()),
+                name: EntityId("bot:alpha".into()),
                 owner: ObjectId("obj-alpha".into()),
             },
             r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-alpha"}}}"#,
@@ -65,7 +64,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 box_id: BoxId("box-alpha".into()),
                 from_owner: ObjectId("obj-alpha".into()),
                 to_owner: ObjectId("obj-gamma".into()),
-                name_after: MailboxName("gamma".into()),
+                name_after: EntityId("bot:gamma".into()),
             },
             r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"box_id":"box-alpha","from_owner":"obj-alpha","to_owner":"obj-gamma","name_after":"gamma"}}}"#,
         ),
@@ -378,7 +377,6 @@ fn session_import_codec_pins_the_completion_marker_and_meaning() {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(at()),
         imported_source_time: None,

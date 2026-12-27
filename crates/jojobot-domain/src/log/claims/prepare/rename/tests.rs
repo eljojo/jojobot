@@ -6,16 +6,6 @@ use super::{RenameRequest, prepare_rename};
 use crate::memory::types::DeclaredType;
 use crate::memory::{EntityId, MemoryError, marked_stored_handle};
 
-fn mailbox(owner: &str) -> crate::mailbox::Mailbox {
-    let owner = id(owner);
-    crate::mailbox::Mailbox {
-        name: crate::mailbox::MailboxName::named_for(&owner),
-        owner,
-        counts: Default::default(),
-        quarantined: Vec::new(),
-    }
-}
-
 fn heavy_boot() -> super::super::BootFloor {
     super::super::BootFloor {
         after: crate::text::BOOT_ANSWER.budget + 1,
@@ -86,7 +76,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
         },
     );
     let mut request = rename("role:alpha", "voucher:beta");
-    request.inputs.caller = Some(id("bot:beta"));
+    request.caller = Some(id("bot:beta"));
     assert_eq!(
         refused(&state, &request),
         MemoryError::HandleDeclined {
@@ -95,7 +85,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
             allowed: vec![id("bot:alpha")],
         }
     );
-    request.inputs.caller = Some(id("bot:alpha"));
+    request.caller = Some(id("bot:alpha"));
     assert_eq!(
         refused(&state, &request),
         MemoryError::VoucherIssued {
@@ -120,7 +110,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
                 &manager,
             ),
         );
-        request.inputs.caller = Some(id("bot:beta"));
+        request.caller = Some(id("bot:beta"));
         assert_eq!(
             refused(&state, &request),
             MemoryError::VoucherIssued {
@@ -131,7 +121,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
 }
 
 #[test]
-fn operator_identity_precedes_mailbox_privacy() {
+fn who_the_operator_is_comes_before_who_may_read_their_mail() {
     let mut state = world();
     for event in thing("k-instance", crate::memory::INSTANCE_RECORD, "Instance") {
         apply(&mut state, &event);
@@ -150,8 +140,7 @@ fn operator_identity_precedes_mailbox_privacy() {
             &marked_stored_handle("k-homer"),
         ),
     );
-    let mut request = rename("person:homer", "bot:alpha");
-    request.inputs.mailboxes = Some(Ok(vec![mailbox("person:homer")]));
+    let request = rename("person:homer", "bot:alpha");
     assert_eq!(
         refused(&state, &request),
         MemoryError::RenameWouldUnseatTheOperator {
@@ -159,62 +148,6 @@ fn operator_identity_precedes_mailbox_privacy() {
             to: id("bot:alpha"),
         }
     );
-}
-
-#[test]
-fn mailbox_privacy_precedes_collision() {
-    let mut state = world();
-    for event in thing("k-alpha", "bot:alpha", "Alpha") {
-        apply(&mut state, &event);
-    }
-    let mut request = rename("person:homer", "bot:alpha");
-    request.inputs.mailboxes = Some(Ok(vec![mailbox("person:homer"), mailbox("bot:alpha")]));
-    assert_eq!(
-        refused(&state, &request),
-        MemoryError::MailboxRenameWouldChangeWhoMayRead {
-            from: id("person:homer"),
-            to: id("bot:alpha"),
-        }
-    );
-}
-
-#[test]
-fn mailbox_collision_precedes_boot_size() {
-    let mut state = world();
-    for event in thing("k-beta", "bot:beta", "Beta") {
-        apply(&mut state, &event);
-    }
-    for event in thing("k-alpha", "bot:alpha", "Alpha") {
-        apply(&mut state, &event);
-    }
-    let mut request = rename("bot:alpha", "bot:beta");
-    request.inputs.mailboxes = Some(Ok(vec![mailbox("bot:alpha"), mailbox("bot:beta")]));
-    assert_eq!(
-        refused_with_boot(&state, &request),
-        MemoryError::MailboxRenameWouldCollide {
-            from: id("bot:alpha"),
-            to: id("bot:beta"),
-            name: "beta".into(),
-            owner: id("bot:beta"),
-        }
-    );
-}
-
-#[test]
-fn mailbox_read_failure_precedes_boot_size() {
-    let mut state = world();
-    for event in thing("k-alpha", "bot:alpha", "Alpha") {
-        apply(&mut state, &event);
-    }
-    let error = crate::mailbox::MailboxError::Store("offline".into());
-    let mut request = rename("bot:alpha", "bot:beta");
-    request.inputs.mailboxes = Some(Err(error.clone()));
-    assert_eq!(
-        refused_with_boot(&state, &request),
-        MemoryError::MailboxRead(Box::new(error))
-    );
-    assert!(state.resolve("bot:alpha").is_some());
-    assert!(state.resolve("bot:beta").is_none());
 }
 
 #[test]
@@ -266,7 +199,7 @@ fn world() -> State {
 
 fn rename(from: &str, to: &str) -> RenameRequest {
     RenameRequest {
-        inputs: super::RenameInputs::default(),
+        caller: None,
         from: id(from),
         to: id(to),
         parent: None,
@@ -391,7 +324,7 @@ fn a_numbered_source_faces_its_members_role_ownership_guard() {
         Some(&object("k-member"))
     );
     let mut request = rename("bot:alpha/2", "role:delta");
-    request.inputs.caller = Some(id("bot:beta"));
+    request.caller = Some(id("bot:beta"));
     let expected = MemoryError::HandleDeclined {
         role: id("role:gamma"),
         act: "rename or retype it".to_string(),

@@ -284,7 +284,7 @@ async fn under<T>(
         verb: verb.into(),
         digest: digest_of("{}"),
     });
-    within(scope, armed(act)).await
+    within(scope, act).await
 }
 
 /// **A creation whose request id was spent by another call leaves nothing.** The id is spent

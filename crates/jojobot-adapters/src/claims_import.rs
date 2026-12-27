@@ -303,7 +303,7 @@ async fn append_over_the_seam(
         .collect();
     let count = members.len();
     if count > 0 {
-        seam.submit_members(None, members, at)
+        seam.submit_members(members, at)
             .await
             .map_err(seam_failed)?;
     }

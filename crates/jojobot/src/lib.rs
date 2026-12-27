@@ -1,7 +1,6 @@
 //! jojobot library surface — the app is assembled here so both the binary and
 //! the integration tests build the exact same router.
 
-use jojobot_domain::log::mail::Mail;
 pub mod app_api;
 pub mod auth;
 pub mod background;
@@ -57,9 +56,6 @@ pub struct AppState {
     /// A separate port, not a second store: in production both fields are the one
     /// indexed adapter, so every write keeps the index current.
     pub search: Arc<dyn Search>,
-    /// The Mail handle backing the mailbox tools. It borrows the mail family
-    /// from the shared writer State and appends through that same writer.
-    pub mailboxes: Arc<Mail>,
     /// **The handle on the sessions the log holds**, on the writer's port and queue.
     pub session_log: jojobot_domain::log::sessions::Sessions,
     /// **The lane a call's count and served characters are queued on**, written to the
@@ -69,10 +65,6 @@ pub struct AppState {
     /// taught how a domain behaves. Always the real adapter; no toy store
     /// ships.
     pub teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
-    /// **The ledger of request ids that writes have spent**, in the store the
-    /// writes go to. `None` is an instance that keeps none, and a call that
-    /// sends a `request_id` to it is refused before it writes.
-    pub requests: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **Every session handle this process can address**, shared by every
     /// connection. Built and filled from the board before the server serves, so
     /// the first caller after a restart gets the same answer as the second.
@@ -176,11 +168,9 @@ fn build_app_with(
     let reads = state.reads.clone();
     let writes = state.writes.clone();
     let search = state.search.clone();
-    let mailboxes = state.mailboxes.clone();
     let session_log = state.session_log.clone();
     let counting = state.counting.clone();
     let teachings = state.teachings.clone();
-    let requests = state.requests.clone();
     // **One registry per process, never per connection** — a session handle is
     // an address across connections, so a registry built per connect would
     // forget each one as it handed it out. Filled from the board before the
@@ -200,7 +190,6 @@ fn build_app_with(
                 counting: counting.clone(),
             },
             search.clone(),
-            mailboxes.clone(),
             teachings.clone(),
             registry.clone(),
         )
@@ -211,12 +200,8 @@ fn build_app_with(
             Some(budget) => handler.listening_for(budget),
             None => handler,
         };
-        let handler = match &observer {
+        match &observer {
             Some(observer) => handler.with_call_observer(observer.clone()),
-            None => handler,
-        };
-        match &requests {
-            Some(requests) => handler.with_requests(requests.clone()),
             None => handler,
         }
     };
@@ -282,15 +267,7 @@ fn build_app_with(
                 state.search.clone(),
                 state.clock,
             ),
-            mail: jojobot_mcp::mailboxes::operator_rail::rail(
-                state.reads.clone(),
-                state.mailboxes.clone(),
-            ),
-            commands: jojobot_mcp::mailboxes::operator_rail::commands(
-                state.reads.clone(),
-                state.mailboxes.clone(),
-                state.clock,
-            ),
+            mail: jojobot_query_api::MailPage::new(state.reads.clone(), state.writes.clone()),
             clock: state.clock,
             admits_exactly_one_person: ui.admits_exactly_one_person(),
             origin: ui.origin().to_string(),

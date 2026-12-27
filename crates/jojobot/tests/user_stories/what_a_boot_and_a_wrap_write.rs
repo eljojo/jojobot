@@ -155,45 +155,6 @@ async fn a_wrap_says_what_it_changed_and_the_story_stays() {
     }
 }
 
-/// **A box a boot had to open is opened once.** The next boot says nothing of a
-/// repair, and mail posted to the box is there after a restart.
-#[tokio::test]
-async fn a_box_a_boot_opened_is_not_repaired_again_and_takes_mail() {
-    let story = Story::begin("bot:otto").await;
-    let s = story.session().await.asking_whole();
-    without_a_box(&story, "bot:gamma", "Gamma").await;
-
-    let (first, run) = story
-        .call("start_here", json!({"bot": "gamma", "brief": true}))
-        .await;
-    let first = first.json();
-    assert_eq!(
-        first["identity"]["owned_mailbox"]["healed"], true,
-        "{first}"
-    );
-    run.expect("a run").journal("working").await;
-    s.call(
-        "post_message",
-        json!({"to": "bot:gamma", "body": "the spokes are counted"}),
-    )
-    .await;
-
-    let again = story.restarted().await;
-    let (second, run) = again
-        .call(
-            "start_here",
-            json!({"bot": "gamma", "brief": true, "resume": "new"}),
-        )
-        .await;
-    let second = second.json();
-    let owned = &second["identity"]["owned_mailbox"];
-    assert!(owned["healed"].is_null(), "{second}");
-    run.expect("a run")
-        .call("read_mailbox", json!({}))
-        .await
-        .says("the spokes are counted");
-}
-
 /// **A wrapped run is not picked up by its name.** The refusal writes nothing,
 /// and the code its wrap handed back still reopens the run.
 #[tokio::test]

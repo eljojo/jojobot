@@ -65,55 +65,6 @@ async fn a_call_with_two_faults_is_answered_for_the_one_that_comes_first() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// **A box whose name is taken does not fail the boot.** The bot gets its
-/// session, and the session writes. The refusal is in the block of the box.
-#[tokio::test]
-async fn a_boot_beside_a_taken_box_name_hands_out_a_session_that_writes() {
-    let (story, one) = Story::begin_with_session("bot:otto").await;
-    an_operator(&story, &one).await;
-    one.add("bot:marge", "Marge").await;
-    // A former build moved the thing in one save and its box in another. The
-    // writer's rename moves the thing alone, which is that half-done state.
-    story
-        .writes()
-        .rename_entity(
-            &jojobot_domain::memory::EntityId("bot:marge".into()),
-            &jojobot_domain::memory::EntityId(format!("bot:{AS_A_PERSONS_BOX}")),
-            None,
-            jiff::civil::date(2026, 6, 6),
-            jojobot_domain::memory::Override::none(),
-            None,
-        )
-        .await
-        .expect("the rename is admitted")
-        .written()
-        .expect("the rename lands");
-    one.call(
-        "post_message",
-        json!({"to": "person:milhouse", "body": "the kiln is cold"}),
-    )
-    .await;
-
-    let booted = one
-        .attempt(
-            "start_here",
-            json!({"bot": AS_A_PERSONS_BOX, "brief": true, "sid": null}),
-        )
-        .await;
-    assert_eq!(
-        booted["identity"]["owned_mailbox"]["refusal_code"], "NameTaken",
-        "{booted}"
-    );
-    assert!(booted.get("status").is_none(), "{booted}");
-    let sid = booted["session"]["sid"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the boot hands out a session: {booted}"));
-    let beat = one
-        .attempt("journal", json!({"entry": "the kiln is hot", "sid": sid}))
-        .await;
-    assert!(beat["entry"]["id"].is_string(), "{beat}");
-}
-
 /// **A refusal that wrote does not spend its request id.** A refused blank entry
 /// starts the record of the run. The same id sent again, after a restart too, is
 /// judged again and refused again, and an entry sent under it then lands.

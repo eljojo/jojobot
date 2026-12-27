@@ -19,16 +19,6 @@ use crate::changed::Changed;
 mod args;
 pub use args::RenameEntityArgs;
 
-/// What a rename left.
-struct Renamed {
-    /// The handle the thing wore.
-    from: EntityId,
-    entity: Entity,
-    /// The box that followed it.
-    mailbox: Option<mailbox::MailboxName>,
-    changed: Changed,
-}
-
 impl Jojobot {
     pub(crate) fn rename_entity_router() -> ToolRouter<Self> {
         ToolRouter::new().with_route((Self::rename_entity_tool_attr(), Self::rename_entity))
@@ -44,50 +34,115 @@ impl Jojobot {
     }
 
     async fn rename_entity_call(&self, args: RenameEntityArgs) -> Result<Answer, Halt> {
-        let call = self.writing("rename_entity", args.sid.as_deref()).await?;
-        let day = call.day(args.recorded_at.as_deref()).await?;
-        let slot = TokenSlot::from(&args);
-        let request = RenameRequest {
-            inputs: RenameInputs {
-                caller: Some(call.caller.bot.clone()),
-                mailboxes: None,
-            },
-            from: EntityId::person(&args.handle),
-            // **Always fully qualified — no bare-slug convenience here.** A
-            // capture's subject reads a bare slug as `person:` because that is
-            // the ordinary case; a rename's destination has no ordinary case, so
-            // guessing a kind would be guessing the caller's intent about the
-            // one thing this call exists to let them state.
-            to: EntityId(args.to.trim().to_string()),
-            parent: args.parent.as_deref().map(EntityId::person),
-            day,
-            token: args.override_token.clone(),
-            reason: args.override_reason.clone(),
-        };
-        let renamed = self
-            .in_a_turn(&call, move |turn| renamed_thing(turn, request, slot))
-            .await;
-        let renamed = renamed.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
-        Ok(self.receipt_of_a_rename(renamed, &call).await)
+        let mut call = self.writing("rename_entity", args.sid.as_deref()).await?;
+        let named = self.row_handle(&EntityId::person(&args.handle)).await;
+        let from = named.map_err(|e| call.declined(e))?;
+        // **Always fully qualified — no bare-slug convenience here.** A
+        // capture's subject reads a bare slug as `person:` because that is
+        // the ordinary case; a rename's destination has no ordinary case, so
+        // guessing a kind would be guessing the caller's intent about the
+        // one thing this call exists to let them state.
+        let to = EntityId(args.to.trim().to_string());
+        let parent = args.parent.as_deref().map(EntityId::person);
+        let date = call.day(args.recorded_at.as_deref()).await?;
+        call.watch(&from).await;
+        let allowed = jojobot_domain::memory::Override::new(
+            args.override_token.as_deref(),
+            args.override_reason.as_deref(),
+        );
+        let run = Some(call.caller.sid.as_str());
+        let actor = jojobot_domain::actor::Actor::Bot(call.caller.bot.clone());
+        let job = self.capture_job(&actor, std::sync::Arc::clone(&call.reads));
+        let renaming = self
+            .writes
+            .rename_entity(&from, &to, parent, date, allowed, run);
+        let renaming = jojobot_domain::log::claims::job::within(job, renaming);
+        let renamed = renaming.await.map_err(|e| call.declined(e))?;
+        match renamed {
+            Guarded::Written(entity) => self.renamed(call, &from, entity).await,
+            // **A parent refusal is not a near miss, and saying it is offers
+            // a way forward that leads back to the same wall.** Neither of
+            // these is overridable: a parent must already exist, because
+            // nothing is created as a side effect of renaming something
+            // else, and nothing is its own parent. The near-miss sentence
+            // tells a caller to re-call with a token, and a caller who does
+            // is refused again and minted another. Rule 68 is about a way
+            // FORWARD. Mirrors `add_entity`'s own two arms below.
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } if candidates
+                .iter()
+                .any(|c| c.reason == guard::MatchReason::SelfParent) =>
+            {
+                Ok(blocked_body(
+                    "RenameEntity",
+                    &attempted,
+                    &candidates,
+                    format!(
+                        "Nothing was renamed. '{attempted}' names itself as its parent, and \
+                         nothing is its own parent. No override_token lifts this. Name the \
+                         entity this one sits under, or leave parent off to leave the current \
+                         parent alone."
+                    ),
+                ))
+            }
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } if attempted != to => Ok(blocked_body(
+                "RenameEntity",
+                &attempted,
+                &candidates,
+                format!(
+                    "Nothing was renamed. '{attempted}' is the parent this call named, and it \
+                     is not an entity jojobot knows. No override_token lifts this: nothing is \
+                     created as a side effect of renaming something else. Create '{attempted}' \
+                     with its own add_entity call first, then re-call this one — or drop the \
+                     parent to leave '{from}' under its current parent."
+                ),
+            )),
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                // **Each candidate carries what tells it apart**, when anyone said.
+                let near = candidates.clone();
+                let candidates = self
+                    .reads
+                    .at(|state| told_apart(state, candidates))
+                    .unwrap_or(near);
+                Ok(blocked_result(
+                    &attempted,
+                    &candidates,
+                    Blocked::Renaming(TokenSlot::from(&args)),
+                ))
+            }
+        }
     }
 
-    async fn receipt_of_a_rename(&self, renamed: Renamed, call: &Writing<'_>) -> Answer {
-        let Renamed {
-            from,
-            entity,
-            mailbox,
-            changed,
-        } = renamed;
+impl Jojobot {
+    async fn renamed(
+        &self,
+        call: super::writing::Writing<'_>,
+        from: &EntityId,
+        entity: Entity,
+    ) -> Result<Answer, Halt> {
         call.beat(entity.id.as_str()).await;
-        // **Every handle THIS PROCESS already holds for `from` has to move
-        // too**, or it keeps attributing everything it does to the identity that
-        // just stopped answering to that name. Nothing on the write path knows
-        // this registry exists.
-        self.registry.rebind_bot(&from, &entity.id);
+        // **The other half of a rename**: every handle THIS PROCESS already holds for `from` has to move
+        // too, or it keeps attributing everything it does to the
+        // identity that just stopped answering to that name.
+        // Nothing on the write path knows this registry exists, so
+        // it is not something `Memory::rename_entity` could have
+        // done for us.
+        self.registry.rebind_bot(from, &entity.id);
         let mut body = entity_json(&entity);
         if let Some(obj) = body.as_object_mut() {
-            if let Some(mailbox) = mailbox {
-                obj.insert("mailbox".into(), mailbox.as_str().into());
+            if entity.kind == EntityKind::BOT {
+                obj.insert(
+                    "mailbox".into(),
+                    jojobot_domain::mailbox::box_name(&entity.id).into(),
+                );
             }
             // **A rename moves the handle and never the display name**, so a
             // reslug leaves the old words on the thing. Said only when the name
@@ -1121,7 +1176,7 @@ mod tests {
         // can never be a bot's box name.
         assert_eq!(
             boxes_owned_by(&jojobot, "person:ned-flanders").await,
-            vec![mailbox::MailboxName("person-ned-flanders".into())],
+            vec![mailbox::EntityId("person:ned-flanders".into())],
             "the box followed its owner"
         );
         assert!(

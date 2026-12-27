@@ -44,7 +44,6 @@ pub struct Event<P> {
     pub run: Option<RunId>,
     pub session_card: Option<SessionCardId>,
     pub request: Option<RequestId>,
-    pub part: Option<String>,
     pub occurred_at: Option<Timestamp>,
     pub written_at: Option<Timestamp>,
     pub imported_source_time: Option<Timestamp>,

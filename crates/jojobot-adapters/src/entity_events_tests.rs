@@ -146,7 +146,6 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: Some(jiff::Timestamp::now()),
                 imported_source_time: None,

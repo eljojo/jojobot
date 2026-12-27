@@ -151,7 +151,7 @@ pub struct LogHarness {
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
     pub reads: Reads,
-    pub mail: Arc<jojobot_domain::log::mail::Mail>,
+    pub mail: jojobot_domain::log::mail::testing::Mail,
     /// The handle that sessions read and write the log through.
     pub sessions: jojobot_domain::log::sessions::Sessions,
     /// The lane a call's count is queued on, written to the sessions log.
@@ -295,13 +295,12 @@ impl LogHarness {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: Some(at),
                 imported_source_time: None,
                 payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
             });
-            seam.submit_members(None, vec![marker], at)
+            seam.submit_members(vec![marker], at)
                 .await
                 .expect("the empty mail import commits");
         }
@@ -319,17 +318,13 @@ impl LogHarness {
                     jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted,
                 )
             });
-            seam.submit_members(None, vec![marker], at)
+            seam.submit_members(vec![marker], at)
                 .await
                 .expect("the empty sessions import commits");
         }
         let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
             .serialised_by(writer.serial());
         let counting = Arc::new(crate::counting::Counting::new(sessions.clone(), clock));
-        let mail = Arc::new(
-            jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
-        );
         // **The layer that follows the log is the one the served stack uses**: a landed write
         // is published to the writer the index subscribes to.
         let follower = ServedState::over(writer.clone());
@@ -341,6 +336,10 @@ impl LogHarness {
                 follower.clone(),
             )));
         let reads = follower.reads();
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: reads.clone(),
+            writes: writes.clone(),
+        };
         LogHarness {
             seam,
             log,
@@ -382,19 +381,24 @@ impl LogHarness {
     /// output shape; it is not a message a live write can produce.
     pub async fn unreadable_mail(
         &self,
-        name: &jojobot_domain::mailbox::MailboxName,
+        owner: &str,
         id: &jojobot_domain::mailbox::MessageId,
         why: &str,
     ) {
         use jojobot_domain::log::mail::{MailEvent, RawCell, Unreadable};
-        let mut box_id = None;
-        assert!(self.writer.family_port().lend(&mut |view| {
-            box_id = view.mail.box_named(name).cloned();
-        }));
-        let box_id = box_id.expect("the damaged row sits in a held box");
+        let mut held = None;
+        assert!(
+            self.writer
+                .family_port()
+                .lend(&mut |view| held = view.claims.resolve(owner).cloned())
+        );
+        let (box_id, owner) = (
+            format!("the box of {owner}"),
+            held.expect("its owner is held"),
+        );
         let raw = [
             ("id", Some(id.as_str())),
-            ("mailbox", Some(name.as_str())),
+            ("mailbox", Some(box_id.as_str())),
             ("ordinal", Some("1")),
             ("body", Some("damaged row")),
             ("subject", None),
@@ -417,12 +421,16 @@ impl LogHarness {
             value: value.map(str::to_string),
         })
         .collect();
-        self.submit_mail(vec![MailEvent::UnreadableImported(Box::new(Unreadable {
+        let row = Unreadable {
             card: id.clone(),
-            box_id: Some(box_id),
+            box_id: Some(box_id.clone()),
             raw,
             why: why.into(),
-        }))])
+        };
+        self.submit_mail(vec![
+            MailEvent::MailboxCreated { box_id, owner },
+            MailEvent::UnreadableImported(Box::new(row)),
+        ])
         .await;
     }
 
@@ -439,7 +447,6 @@ impl LogHarness {
                     run: None,
                     session_card: None,
                     request: None,
-                    part: None,
                     occurred_at: None,
                     written_at: Some(at),
                     imported_source_time: None,
@@ -450,7 +457,7 @@ impl LogHarness {
         let seam = self.seam.clone();
         self.writer
             .run(async move {
-                seam.submit_members(None, members, at)
+                seam.submit_members(members, at)
                     .await
                     .expect("the mail fixtures commit");
             })
@@ -609,21 +616,6 @@ impl LogHarness {
     /// Read the State the seam holds.
     pub fn read_claims<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         self.seam.read_claims(read)
-    }
-
-    /// **The ledger of spent request ids over this harness's State**, the port a handler
-    /// is built with (`with_requests`) so a call sent again under an id finds the parts and
-    /// the spent id the log holds. The write verbs spend ids into the same State.
-    pub fn requests(&self) -> Arc<jojobot_domain::request::Ledger> {
-        self.requests_over(self.port())
-    }
-
-    /// The same ledger, with spends passing through the case's faulting port.
-    pub fn requests_over(&self, port: Arc<dyn FamilyPort>) -> Arc<jojobot_domain::request::Ledger> {
-        Arc::new(
-            jojobot_domain::request::Ledger::over_log(port, self.clock)
-                .serialised_by(self.writer.serial()),
-        )
     }
 }
 
@@ -913,7 +905,6 @@ mod tests {
     #[tokio::test]
     async fn a_case_wraps_the_port_and_keeps_the_harness_reads() {
         use jojobot_domain::log::testing::{Fault, FaultLog};
-        use jojobot_domain::request::Reservation;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         struct Counts(Arc<dyn FamilyPort>, Arc<AtomicUsize>);
@@ -932,12 +923,11 @@ mod tests {
             }
             async fn submit(
                 &self,
-                receipt: Option<(Reservation, String)>,
                 members: Vec<jojobot_domain::log::projection::Member>,
                 at: jiff::Timestamp,
             ) -> Result<(), jojobot_domain::log::LogError> {
                 self.1.fetch_add(1, Ordering::SeqCst);
-                self.0.submit(receipt, members, at).await
+                self.0.submit(members, at).await
             }
         }
 
@@ -1170,15 +1160,12 @@ mod tests {
             verb: "set_prose".into(),
             digest: "digest-alpha".into(),
         });
-        request::within(
-            scope.clone(),
-            request::armed(async {
-                harness
-                    .writes
-                    .set_prose(&homer, "Homer keeps bees.", None)
-                    .await
-            }),
-        )
+        request::within(scope.clone(), async {
+            harness
+                .writes
+                .set_prose(&homer, "Homer keeps bees.", None)
+                .await
+        })
         .await
         .expect("the page commits");
         assert!(scope.was_spent(), "the write spent its id");
@@ -1321,11 +1308,10 @@ mod tests {
             }
             async fn submit(
                 &self,
-                receipt: Option<(jojobot_domain::request::Reservation, String)>,
                 members: Vec<jojobot_domain::log::projection::Member>,
                 at: jiff::Timestamp,
             ) -> Result<(), jojobot_domain::log::LogError> {
-                self.inner.submit(receipt, members, at).await?;
+                self.inner.submit(members, at).await?;
                 self.landed.fetch_add(1, Ordering::SeqCst);
                 self.held
                     .acquire()

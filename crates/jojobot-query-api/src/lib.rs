@@ -17,9 +17,7 @@ pub use jojobot_domain::log::claims::{LeftOut, Moment, Thing};
 pub use jojobot_domain::memory::graph::{GraphQuery, Include, Selection};
 pub use jojobot_domain::memory::{EntityId, FieldAges, FieldBacking, MemoryError};
 pub use list_ticks::TickRead;
-pub use mail::{
-    MailHandle, MailRail, OperatorIs, OperatorMail, OperatorMailCommands, RailMessages, Refused,
-};
+pub use mail::{MailPage, OperatorIs, Refused, operator_of};
 pub mod left_out;
 pub mod words;
 pub use question::{Question, parse_date};

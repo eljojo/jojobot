@@ -936,12 +936,9 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     let first = tokio::spawn({
         let (writes, homer, scope) = (writes.clone(), homer.clone(), call());
         async move {
-            request::within(
-                scope,
-                request::armed(
-                    async move { writes.set_prose(&homer, "Homer keeps bees.", None).await },
-                ),
-            )
+            request::within(scope, async move {
+                writes.set_prose(&homer, "Homer keeps bees.", None).await
+            })
             .await
         }
     });
@@ -975,13 +972,10 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     // The resend, under the same id.
     let resent = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        request::within(
-            call(),
-            request::armed({
-                let (writes, homer) = (writes.clone(), homer.clone());
-                async move { writes.set_prose(&homer, "Homer keeps bees.", None).await }
-            }),
-        ),
+        request::within(call(), {
+            let (writes, homer) = (writes.clone(), homer.clone());
+            async move { writes.set_prose(&homer, "Homer keeps bees.", None).await }
+        }),
     )
     .await
     .expect("the resend ends");

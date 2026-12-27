@@ -30,14 +30,7 @@ pub(super) enum Phase {
 struct Native {
     phase: Phase,
     unhandled: bool,
-    /// The claims events the open transaction's writer has added to its batch.
-    #[cfg(test)]
-    emitted: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
 }
-
-// Only a test emits claims events into a transaction; production writers stage theirs.
-#[cfg(test)]
-pub(crate) mod emitted;
 
 tokio::task_local! {
     static NATIVE: RefCell<Native>;
@@ -207,10 +200,6 @@ impl Pool {
             return self.reader().begin().await;
         }
         set_phase(Phase::BeforeCommit);
-        // **A transaction starts with nothing emitted**: what an earlier one
-        // emitted and did not commit (it rolled back) is not this one's.
-        #[cfg(test)]
-        emitted::take_emitted();
         // **The ledgers open before the first transaction of a job begins**, never
         // inside one: the writer holds one connection, and the open writes.
         if let Some(writer) = Writer::current() {

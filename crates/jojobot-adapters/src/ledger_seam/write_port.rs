@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use jojobot_domain::log::LogError;
 use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
-use jojobot_domain::request::Reservation;
 
 use super::Seam;
 use crate::ledger_log::LedgerError;
@@ -60,14 +59,9 @@ impl FamilyPort for Writer {
         true
     }
 
-    async fn submit(
-        &self,
-        receipt: Option<(Reservation, String)>,
-        members: Vec<Member>,
-        at: Timestamp,
-    ) -> Result<(), LogError> {
+    async fn submit(&self, members: Vec<Member>, at: Timestamp) -> Result<(), LogError> {
         opened(self)?
-            .submit_members(receipt, members, at)
+            .submit_members(members, at)
             .await
             .map_err(log_error)
     }

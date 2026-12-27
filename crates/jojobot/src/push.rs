@@ -9,7 +9,7 @@
 //! earliest pending retry falls due, and goes back to sleep with nothing to
 //! wake for when the outbox holds nothing pending.
 
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::claims::{Reads, Writes};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -215,12 +215,24 @@ pub struct Runner {
 impl Runner {
     /// Start the task. Its first pass is the drain of whatever an earlier run
     /// left pending.
-    pub fn start(mailboxes: Arc<Mail>, notifier: Arc<dyn Notifier>, policy: Policy) -> Self {
+    pub fn start(
+        reads: Reads,
+        writes: Writes,
+        notifier: Arc<dyn Notifier>,
+        policy: Policy,
+    ) -> Self {
         let wake = Arc::new(Notify::new());
         // A stored permit: the task's first wait ends at once.
         wake.notify_one();
         let stop = CancellationToken::new();
-        let task = tokio::spawn(run(mailboxes, notifier, policy, wake.clone(), stop.clone()));
+        let task = tokio::spawn(run(
+            reads,
+            writes,
+            notifier,
+            policy,
+            wake.clone(),
+            stop.clone(),
+        ));
         Runner {
             wake,
             stop: stop.clone(),
@@ -254,7 +266,8 @@ impl Nudge for Runner {
 }
 
 async fn run(
-    mailboxes: Arc<Mail>,
+    reads: Reads,
+    writes: Writes,
     notifier: Arc<dyn Notifier>,
     policy: Policy,
     wake: Arc<Notify>,
@@ -273,7 +286,8 @@ async fn run(
         let mut spoiled_passes = 0u32;
         loop {
             let pushing = Pushing {
-                mail: mailboxes.as_ref(),
+                reads: &reads,
+                writes: &writes,
                 notifier: notifier.as_ref(),
                 policy,
             };
@@ -340,7 +354,6 @@ mod tests {
     use jojobot_domain::log::LogError;
     use jojobot_domain::log::mail::PushEnd;
     use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
-    use jojobot_domain::mailbox::{Guarded, MailboxName};
     use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::push::testing::FakeNotifier;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -371,19 +384,11 @@ mod tests {
         async fn settle(&self) -> Result<(), LogError> {
             self.inner.settle().await
         }
-        async fn submit(
-            &self,
-            receipt: Option<(jojobot_domain::request::Reservation, String)>,
-            members: Vec<Member>,
-            at: Timestamp,
-        ) -> Result<(), LogError> {
+        async fn submit(&self, members: Vec<Member>, at: Timestamp) -> Result<(), LogError> {
             if spend(&self.writes) {
-                if let Some((held, _)) = receipt {
-                    held.failed();
-                }
                 return Err(LogError::Store("the fixture refused the append".into()));
             }
-            self.inner.submit(receipt, members, at).await
+            self.inner.submit(members, at).await
         }
         fn needs_the_writer(&self) -> bool {
             self.inner.needs_the_writer()
@@ -400,8 +405,8 @@ mod tests {
             assert!(self.port.lend(&mut |view| {
                 outcome = view
                     .mail
-                    .push_of(&self.message)
-                    .and_then(|push| push.ended.as_ref().map(|(end, _)| *end));
+                    .letter(&self.message)
+                    .and_then(|letter| letter.push.as_ref()?.ended.map(|(end, _)| end));
             }));
             outcome
         }
@@ -423,41 +428,31 @@ mod tests {
             .unwrap()
             .written()
             .unwrap();
-        let boxes = (*world.mail).clone().pushing();
-        boxes
-            .create_mailbox(&MailboxName("person-ned-flanders".into()), &owner, None)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        let posted = boxes
-            .post_message(
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            writes: world.writes.clone().pushing(),
+            reads: world.reads.clone(),
+        };
+        let posted = mail
+            .leave(
                 build_new_message(
-                    MailboxName("person-ned-flanders".into()),
+                    EntityId("person:ned-flanders".into()),
                     "a body",
                     "jojobot",
                     Timestamp::now(),
                 )
                 .with_subject(Some("a subject".into())),
             )
-            .await
-            .unwrap();
-        let Guarded::Written(posted) = posted else {
-            panic!("the post did not land: {posted:?}")
-        };
+            .await;
         let port = world.writer().family_port();
-        let mail = Arc::new(
-            Mail::over_log(
-                Arc::new(Failures {
-                    inner: port.clone(),
-                    reads: AtomicU32::new(reads),
-                    writes: AtomicU32::new(writes),
-                }),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(world.writer().serial()),
-        );
-        let runner = Runner::start(mail, notifier, QUICK);
+        let port_that_fails = Arc::new(Failures {
+            inner: port.clone(),
+            reads: AtomicU32::new(reads),
+            writes: AtomicU32::new(writes),
+        });
+        let reads = Reads::new(port_that_fails.clone(), Arc::new(|| Ok(())));
+        let writes = Writes::over_log(port_that_fails, jojobot_domain::clock::Clock::Real)
+            .serialised_by(world.writer().serial());
+        let runner = Runner::start(reads, writes, notifier, QUICK);
         (
             runner,
             Rows {

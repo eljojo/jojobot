@@ -3940,20 +3940,14 @@ mod tests {
             100_000,
             jojobot_domain::usage::CountDay::Known(today),
         );
-        let stopped = jojobot
+        let error = jojobot
             .call("start_here", json!({"compacted": true,"sid": live.clone()}))
             .await
-            .expect("a report answers");
-        assert!(
-            json_of(&stopped).to_string().contains("bot-request:theta"),
-            "a report stops too: {stopped:?}"
-        );
-        assert_eq!(
-            compaction_marks(&jojobot, &name),
-            0,
-            "a stopped report marks nothing"
-        );
+            .expect_err("a report stops too");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        assert_eq!(compaction_marks(&jojobot, &name), 1);
         held.settle().await;
+        assert!(run_named(&jojobot, &name).served_chars < 100_000);
 
         jojobot
             .call("start_here", json!({}))
@@ -3962,14 +3956,10 @@ mod tests {
         let reopened = boot_answering(&jojobot, "delta", &code).await;
         assert_eq!(reopened["session"]["resumed"], true, "{reopened}");
 
-        let again = restarted_over(&jojobot, &served);
-        let again = again
+        let error = restarted_over(&jojobot, &served)
             .call("start_here", json!({"bot": "gamma"}))
             .await
-            .expect("start_here answers");
-        assert!(
-            json_of(&again).to_string().contains("bot-request:theta"),
-            "{again:?}"
-        );
+            .expect_err("the damage outlives a restart");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
     }
 }

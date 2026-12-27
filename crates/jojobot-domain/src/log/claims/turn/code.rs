@@ -3,8 +3,7 @@
 
 use super::*;
 use crate::challenge::{self, Challenge, ChallengeState, Redemption, WINDOW, decide_redemption};
-use crate::log::mail::Letter;
-use crate::mailbox;
+use crate::mailbox::NewMessage;
 use crate::memory::EntityKind;
 use crate::voucher::{ROOT, Voucher, VoucherState};
 
@@ -39,7 +38,7 @@ impl Turn<'_> {
         bot: &EntityId,
         code_hash: String,
         today: Date,
-        mut letter: Letter,
+        mut letter: NewMessage,
         body: impl FnOnce(&EntityId) -> String,
     ) -> Result<Asked, MemoryError> {
         for held in self.holding(EntityKind::CHALLENGE, challenge::BOT, bot.as_str())? {
@@ -69,31 +68,10 @@ impl Turn<'_> {
         };
         let words = format!("a code for {bot}");
         let made = self.keep(EntityKind::CHALLENGE, made.fields(), words, today)?;
-        letter.message.body = body(&made);
-        self.send(letter)?;
+        letter.body = body(&made);
+        let unsent = |error| MemoryError::Store(format!("a message was not sent: {error}"));
+        self.post(&letter, false).map_err(unsent)?;
         Ok(Asked::Sent(made))
-    }
-
-    /// **A message jojobot sends with this change.** Its sender is handed none of its own mail.
-    fn send(&mut self, letter: Letter) -> Result<(), MemoryError> {
-        let view = FamilyView {
-            claims: &self.now,
-            ..self.before
-        };
-        let unsent = |why: String| MemoryError::Store(format!("a message was not sent: {why}"));
-        let sent = letter
-            .decide(view, self.at, false)
-            .map_err(|error| unsent(error.to_string()))?;
-        if !matches!(sent.answer, mailbox::Guarded::Written(_)) {
-            return Err(unsent("its box is not to be had".into()));
-        }
-        let sent: Vec<_> = sent
-            .events
-            .into_iter()
-            .map(|event| Member::Mail(self.said(event)))
-            .collect();
-        self.change.beside.extend(sent);
-        Ok(())
     }
 
     /// **Hear the operator's code.** The right one is spent by the run it starts, and a wrong one

@@ -85,38 +85,16 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
             .written()
             .unwrap();
     }
-    let person = jojobot_domain::mailbox::MailboxName("person-ned-flanders".into());
-    state
-        .create_mailbox(
-            &person,
-            &jojobot_domain::memory::EntityId("person:ned-flanders".into()),
-            None,
-        )
-        .await
-        .expect("a box");
-    let bots = jojobot_domain::mailbox::MailboxName("alpha".into());
-    state
-        .create_mailbox(
-            &bots,
-            &jojobot_domain::memory::EntityId("bot:alpha".into()),
-            None,
-        )
-        .await
-        .expect("a bot's box");
+    let person = EntityId("person:ned-flanders".into());
+    let bots = EntityId("bot:alpha".into());
     let woken = Arc::new(Woken::default());
     let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), woken.clone());
 
     let new = |to: jojobot_domain::mailbox::MailboxName, body: &str| {
         build_new_message(to, body, "jojobot", jiff::Timestamp::UNIX_EPOCH)
     };
-    state
-        .post_message(new(bots, "the damper is still hand-cut"))
-        .await
-        .expect("the post into a bot's box is accepted");
-    state
-        .post_message(new(person, "a note for the person"))
-        .await
-        .expect("the post into a person's box is accepted");
+    state.leave(new(bots, "the damper is still hand-cut")).await;
+    state.leave(new(person, "a note for the person")).await;
     store.writer().drain().await;
     store.index().read_words().expect("the mail reads");
     let heard = store

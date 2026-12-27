@@ -1,613 +1,594 @@
-//! What the mail events say: counts, order, replacement, push and the wire names.
+//! **What each act on mail decides**, over a memory of three bots and one person.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::log::ObjectId;
-use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
+use crate::log::claims::State as Claims;
+use crate::log::claims::tests::{Thing, state_of};
+use crate::log::command::Prepared;
+use crate::mailbox::{
+    MailboxError, MessageId, MessageState, NewMessage, SupersedeRefusal, TakenBy,
+};
 use crate::memory::EntityId;
+use crate::push::Policy;
+use crate::testing::build_new_message;
 
-pub(super) fn at(second: i64) -> Timestamp {
-    Timestamp::from_second(1_700_000_000 + second).expect("a moment")
+fn at(second: i64) -> Timestamp {
+    Timestamp::from_second(second).expect("a moment")
 }
 
-/// The permanent id a test gives the object a handle names. It shares nothing with the
-/// handle's spelling, so a read that shows the id where a handle belongs is visible.
-pub(super) fn obj(handle: &str) -> ObjectId {
-    ObjectId(format!("obj-{}", handle.replace(':', "-")))
+fn id(id: &str) -> MessageId {
+    MessageId(id.into())
 }
 
-pub(super) fn party(handle: &str) -> Party {
-    Party {
-        id: obj(handle),
-        handle: EntityId(handle.to_string()),
-    }
+fn bot(name: &str) -> EntityId {
+    EntityId(format!("bot:{name}"))
 }
 
-/// Resolves the objects the tests name: `bot:` and `person:` handles over the ids [`obj`] makes.
-pub(super) struct TestHandles;
-
-impl Handles for TestHandles {
-    fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
-        let rest = id.0.strip_prefix("obj-")?;
-        let (kind, slug) = rest.split_once('-')?;
-        Some(EntityId(format!("{kind}:{slug}")))
-    }
-
-    fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
-        self.handle_of(id)
-    }
-
-    fn id_of(&self, handle: &str) -> Option<ObjectId> {
-        handle.contains(':').then(|| obj(handle))
-    }
+/// A memory, the mail over it, and the moment of the next act.
+struct World {
+    claims: Claims,
+    mail: State,
+    now: i64,
 }
 
-pub(super) fn box_id(name: &str) -> BoxId {
-    BoxId(format!("box-{name}"))
-}
-
-pub(super) fn message(id: &str) -> MessageId {
-    MessageId(id.to_string())
-}
-
-fn cell(column: &str, value: Option<&str>) -> RawCell {
-    RawCell {
-        column: column.to_string(),
-        value: value.map(str::to_string),
-    }
-}
-
-pub(super) fn created(name: &str) -> MailEvent {
-    MailEvent::MailboxCreated {
-        box_id: box_id(name),
-        name: MailboxName(name.to_string()),
-        owner: obj(&format!("bot:{name}")),
-    }
-}
-
-pub(super) fn posted(id: &str, to: &str, second: i64) -> Posted {
-    Posted {
-        message: message(id),
-        box_id: box_id(to),
-        sender: Sender::Object(obj("bot:beta")),
-        recipient: obj(&format!("bot:{to}")),
-        subject: None,
-        body: format!("body of {id}"),
-        in_reply_to: None,
-        thread_root: message(id),
-        supersedes: None,
-        sent_at: at(second),
-        sender_mail_waiting_at_send: Some(0),
-        posted_by_session: None,
-    }
-}
-
-pub(super) fn post(id: &str, to: &str, second: i64) -> MailEvent {
-    MailEvent::MessagePosted(Box::new(posted(id, to, second)))
-}
-
-pub(super) fn moved(id: &str, from: MessageState, to: To, second: i64) -> MailEvent {
-    MailEvent::MessageTransitioned(Transition {
-        message: message(id),
-        from,
-        to,
-        by_box: Some(box_id("alpha")),
-        taker: (to == To::Read).then_some(TakenBy::Reading),
-        notes: (to == To::Processed).then(|| "done".to_string()),
-        reason: (to == To::Quarantined).then(|| "set aside".to_string()),
-        at: at(second),
-        cause: Cause::Explicit,
-    })
-}
-
-pub(super) fn state_after(events: &[MailEvent]) -> State {
-    // A real boot declares the kinds before mail reads its owners.
-    crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
-    State::replay(events).expect("the events apply")
-}
-
-pub(super) fn counts(state: &State, name: &str) -> Counts {
-    state.counts(&box_id(name)).expect("the box is held")
-}
-
-#[test]
-fn a_post_counts_new_and_a_box_delivers_oldest_first_by_the_declared_instant() {
-    let state = state_after(&[
-        created("alpha"),
-        post("m2", "alpha", 20),
-        post("m1", "alpha", 10),
-    ]);
-    assert_eq!(counts(&state, "alpha").new, 2);
-    let order: Vec<&str> = state
-        .unprocessed(&box_id("alpha"))
-        .map(|id| id.as_str())
-        .collect();
-    assert_eq!(
-        order,
-        ["m1", "m2"],
-        "by the declared instant, not by arrival"
-    );
-    // Filing order breaks a tie between two messages declared at one instant.
-    let tied = state_after(&[
-        created("alpha"),
-        post("m9", "alpha", 5),
-        post("m3", "alpha", 5),
-    ]);
-    let order: Vec<&str> = tied
-        .unprocessed(&box_id("alpha"))
-        .map(|id| id.as_str())
-        .collect();
-    assert_eq!(order, ["m9", "m3"]);
-    assert_eq!(state.served_state(&message("m1")), Some(MessageState::New));
-}
-
-#[test]
-fn taking_delivery_and_processing_move_the_counts_and_keep_the_history() {
-    let state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        post("m2", "alpha", 11),
-        moved("m1", MessageState::New, To::Read, 30),
-        moved("m1", MessageState::Read, To::Processed, 40),
-    ]);
-    let held = counts(&state, "alpha");
-    assert_eq!((held.new, held.read, held.processed), (1, 0, 1));
-    assert_eq!(state.taken_by(&message("m1")), Some(TakenBy::Reading));
-    assert_eq!(state.notes(&message("m1")), Some("done"));
-    let steps: Vec<To> = state
-        .history(&message("m1"))
-        .iter()
-        .map(|step| step.to)
-        .collect();
-    assert_eq!(steps, [To::Read, To::Processed]);
-    let owed: Vec<&str> = state
-        .unprocessed(&box_id("alpha"))
-        .map(|id| id.as_str())
-        .collect();
-    assert_eq!(owed, ["m2"], "a processed message is owed no more");
-}
-
-#[test]
-fn mail_activity_advances_the_stated_clock_without_wall_clock_pushes() {
-    let day = at(0).to_zoned(jiff::tz::TimeZone::UTC).date();
-    let mut state = state_after(&[created("alpha"), post("m1", "alpha", 10)]);
-    assert_eq!(state.newest_stamp_from(day), Some(at(10)));
-    state
-        .apply(&MailEvent::PushQueued {
-            message: message("m1"),
-            due_at: at(90_000),
-        })
-        .unwrap();
-    for (sent, second) in [(false, 90_001), (true, 90_061)] {
-        let prepared = prepare_push_result(
-            &state,
-            &message("m1"),
-            sent,
-            at(second),
-            &crate::push::Policy::default(),
-        )
-        .expect("the push result has a pending intent");
-        for event in prepared.events {
-            state.apply(&event).expect("the emitted push event applies");
+impl World {
+    fn new() -> Self {
+        let things = [
+            "bot:alpha",
+            "bot:beta",
+            "bot:gamma",
+            "person:milhouse",
+            "thing:kettle",
+        ];
+        let things = things.map(|handle| Thing {
+            handle,
+            ..Thing::default()
+        });
+        World {
+            claims: state_of(&things),
+            mail: State::default(),
+            now: 0,
         }
     }
-    assert_eq!(state.newest_stamp_from(day), Some(at(10)));
-    assert_eq!(state.newest_stamp_from(day.tomorrow().unwrap()), None);
-    state
-        .apply(&moved("m1", MessageState::New, To::Quarantined, 20))
-        .unwrap();
-    assert_eq!(state.newest_stamp_from(day), Some(at(20)));
-    let snapshot = serde_json::to_vec(&state).unwrap();
-    let restored: State = serde_json::from_slice(&snapshot).unwrap();
-    assert_eq!(restored.newest_stamp_from(day), Some(at(20)));
+
+    /// Decide over the world, and keep what was decided when it was not refused.
+    fn act<T>(
+        &mut self,
+        act: impl FnOnce(Post<'_>, Timestamp) -> Decided<T>,
+    ) -> Result<(T, Vec<MailEvent>), MailboxError> {
+        self.now += 1;
+        let Prepared { events, answer } = act(
+            Post {
+                mail: &self.mail,
+                claims: &self.claims,
+            },
+            at(self.now),
+        )?;
+        for event in &events {
+            self.mail
+                .apply_in_run(event, Some("run1"))
+                .expect("what was decided applies");
+        }
+        Ok((answer, events))
+    }
+
+    fn try_post(
+        &mut self,
+        name: &str,
+        from: &str,
+        to: &str,
+        shape: impl FnOnce(&mut NewMessage),
+    ) -> Result<(Posting, Vec<MailEvent>), MailboxError> {
+        let mut new = build_new_message(EntityId(to.into()), "a body", from, at(self.now));
+        shape(&mut new);
+        self.act(|post, now| post.post(id(name), &new, now, Some(now), true))
+    }
+
+    fn post(&mut self, name: &str, from: &str, to: &str) -> Posting {
+        self.try_post(name, from, to, |_| {})
+            .expect("it is posted")
+            .0
+    }
+
+    fn reply(&mut self, name: &str, from: &str, to: &str, answers: &str) -> Posting {
+        let reply = self.try_post(name, from, to, |new| new.in_reply_to = Some(id(answers)));
+        reply.expect("it is posted").0
+    }
+
+    fn take_all(&mut self, name: &str) -> Vec<(String, bool)> {
+        let taken = self.act(|post, now| post.read_all(&bot(name), TakenBy::Reading, now));
+        let messages = taken.expect("it is read").0.messages;
+        messages
+            .into_iter()
+            .map(|held| (held.message.id.0, held.seen_before))
+            .collect()
+    }
+
+    fn state(&self, name: &str) -> Option<MessageState> {
+        self.mail
+            .state_of(self.mail.letter(&id(name)).expect("it is held"))
+    }
+}
+
+/// What went where, by name.
+fn moved(changes: &[Transition]) -> Vec<(&str, To)> {
+    changes
+        .iter()
+        .map(|change| (change.message.as_str(), change.to))
+        .collect()
 }
 
 #[test]
-fn a_replacement_supersedes_its_unread_original_and_setting_it_aside_gives_it_back() {
-    let mut replacement = posted("m2", "alpha", 20);
-    replacement.supersedes = Some(message("m1"));
-    let mut state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        MailEvent::MessagePosted(Box::new(replacement)),
-    ]);
-    let held = counts(&state, "alpha");
-    assert_eq!((held.new, held.superseded), (1, 1));
-    assert_eq!(
-        state.served_state(&message("m1")),
-        Some(MessageState::Superseded)
+fn a_post_is_refused_for_a_reader_a_sender_a_body_or_an_answer_that_is_not_there() {
+    let mut world = World::new();
+    let to_a_thing = world.try_post("m1", "bot:alpha", "thing:kettle", |_| {});
+    assert!(
+        matches!(to_a_thing, Err(MailboxError::NoReader(_))),
+        "{to_a_thing:?}"
     );
-    assert_eq!(state.replaced_by(&message("m1")), Some(&message("m2")));
-    let owed: Vec<&str> = state
-        .unprocessed(&box_id("alpha"))
-        .map(|id| id.as_str())
-        .collect();
-    assert_eq!(owed, ["m2"], "a replaced message is never delivered");
+    let to_nobody = world.try_post("m1", "bot:alpha", "bot:omega", |_| {});
+    assert!(
+        matches!(to_nobody, Err(MailboxError::NoReader(_))),
+        "{to_nobody:?}"
+    );
+    let from_nobody = world.try_post("m1", "bot:omega", "bot:beta", |_| {});
+    assert!(
+        matches!(from_nobody, Err(MailboxError::InvalidMessage(_))),
+        "{from_nobody:?}"
+    );
+    let empty = world.try_post("m1", "bot:alpha", "bot:beta", |new| new.body = "  ".into());
+    assert!(
+        matches!(empty, Err(MailboxError::InvalidMessage(_))),
+        "{empty:?}"
+    );
+    let answers = |new: &mut NewMessage| new.in_reply_to = Some(id("m9"));
+    let to_nothing = world.try_post("m1", "bot:alpha", "bot:beta", answers);
+    assert!(
+        matches!(to_nothing, Err(MailboxError::UnknownMessage { .. })),
+        "{to_nothing:?}"
+    );
+    assert!(world.mail.all().is_empty(), "nothing refused was kept");
+}
 
-    state
-        .apply(&moved("m2", MessageState::New, To::Quarantined, 50))
-        .expect("the replacement is set aside");
-    let held = counts(&state, "alpha");
+#[test]
+fn a_reply_closes_what_it_answers_in_the_posters_own_mail_and_nowhere_else() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    // Gamma answers mail that is beta's: beta still owes it.
     assert_eq!(
-        (held.new, held.superseded, held.quarantined),
-        (1, 0, 1),
-        "the original is given back"
+        moved(&world.reply("m2", "bot:gamma", "bot:alpha", "m1").changes),
+        []
     );
-    assert_eq!(state.replaced_by(&message("m1")), None);
-    assert_eq!(state.served_state(&message("m2")), None);
-    let owed: Vec<&str> = state
-        .unprocessed(&box_id("alpha"))
-        .map(|id| id.as_str())
-        .collect();
-    assert_eq!(owed, ["m1"]);
+    let own = world.reply("m3", "bot:beta", "bot:alpha", "m1");
+    assert_eq!(moved(&own.changes), [("m1", To::Processed)]);
+    assert_eq!(own.changes[0].notes.as_deref(), Some("answered by m3"));
+    assert_eq!(world.state("m1"), Some(MessageState::Processed));
+    // Answered again, it is left as it is.
     assert_eq!(
-        state
-            .set_aside_in(&box_id("alpha"))
-            .map(|id| id.as_str())
+        moved(&world.reply("m4", "bot:beta", "bot:alpha", "m1").changes),
+        []
+    );
+}
+
+#[test]
+fn a_newer_word_on_a_thread_closes_the_senders_older_words_that_were_read() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world.reply("m2", "bot:alpha", "bot:beta", "m1");
+    world.take_all("beta");
+    world.reply("m3", "bot:alpha", "bot:beta", "m1");
+    world.post("other", "bot:alpha", "bot:beta");
+    let newer = world.reply("m4", "bot:alpha", "bot:beta", "m1");
+    assert_eq!(
+        moved(&newer.changes),
+        [],
+        "the two that were read were closed by m3"
+    );
+    assert_eq!(world.state("m2"), Some(MessageState::Processed));
+    assert_eq!(
+        world.state("m3"),
+        Some(MessageState::New),
+        "nobody has read it"
+    );
+    assert_eq!(
+        world.state("other"),
+        Some(MessageState::New),
+        "it is on no thread"
+    );
+}
+
+#[test]
+fn no_post_moves_a_persons_mail_and_each_to_a_person_is_owed_a_push() {
+    let mut world = World::new();
+    let (_, events) = world
+        .try_post("m1", "bot:alpha", "person:milhouse", |_| {})
+        .unwrap();
+    assert!(matches!(&events[1], MailEvent::PushQueued { message, .. } if *message == id("m1")));
+    let answered = world.reply("m2", "bot:alpha", "person:milhouse", "m1");
+    assert_eq!(moved(&answered.changes), []);
+    let own = world.act(|post, now| post.finish(&[id("m1")], &bot("alpha"), None, now));
+    assert!(matches!(own, Err(MailboxError::Private(_))), "{own:?}");
+    let person = EntityId("person:milhouse".into());
+    world
+        .act(|post, now| post.finish(&[id("m1")], &person, None, now))
+        .expect("it is theirs");
+    let (_, events) = world
+        .try_post("m3", "bot:alpha", "bot:beta", |_| {})
+        .unwrap();
+    assert_eq!(events.len(), 1, "a bot is pushed nothing: {events:?}");
+}
+
+#[test]
+fn a_post_takes_delivery_of_the_posters_own_mail_except_what_it_settles() {
+    let mut world = World::new();
+    world.post("m1", "bot:beta", "bot:alpha");
+    world.post("m2", "bot:gamma", "bot:alpha");
+    let posting = world.reply("m3", "bot:alpha", "bot:beta", "m1");
+    let taken = posting.delivery.expect("alpha has mail").messages;
+    assert_eq!(
+        taken
+            .iter()
+            .map(|held| held.message.id.as_str())
             .collect::<Vec<_>>(),
         ["m2"]
     );
-}
-
-#[test]
-fn a_replacement_does_not_supersede_an_original_that_was_already_read() {
-    let mut replacement = posted("m2", "alpha", 20);
-    replacement.supersedes = Some(message("m1"));
-    let state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        moved("m1", MessageState::New, To::Read, 15),
-        MailEvent::MessagePosted(Box::new(replacement)),
-    ]);
-    let held = counts(&state, "alpha");
-    assert_eq!((held.new, held.read, held.superseded), (1, 1, 0));
-}
-
-#[test]
-fn a_repoint_moves_the_name_and_owner_and_leaves_the_messages_in_the_box() {
-    let state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        MailEvent::MailboxRepointed {
-            box_id: box_id("alpha"),
-            from_owner: obj("bot:alpha"),
-            to_owner: obj("bot:gamma"),
-            name_after: MailboxName("gamma".into()),
-        },
-    ]);
-    assert_eq!(state.box_named(&MailboxName("alpha".into())), None);
-    assert_eq!(
-        state.box_named(&MailboxName("gamma".into())),
-        Some(&box_id("alpha"))
+    assert_eq!(world.state("m2"), Some(MessageState::Read));
+    // To themself, a poster is handed nothing: what they left is there for the next one.
+    assert!(
+        world
+            .post("m4", "bot:alpha", "bot:alpha")
+            .delivery
+            .is_none()
     );
-    let (name, owner) = state.box_of(&box_id("alpha")).expect("the box");
-    assert_eq!((name.as_str(), owner), ("gamma", &obj("bot:gamma")));
-    assert_eq!(counts(&state, "alpha").new, 1);
+    assert_eq!(world.state("m4"), Some(MessageState::New));
 }
 
 #[test]
-fn a_push_is_due_until_it_is_attempted_and_finished() {
-    let mut state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        MailEvent::PushQueued {
-            message: message("m1"),
-            due_at: at(10),
-        },
-    ]);
-    let due = |state: &State, now: i64| -> Vec<String> {
-        state
-            .due_pushes(at(now))
-            .map(|(_, id)| id.to_string())
+fn a_replacement_stands_in_for_what_nobody_has_read_and_only_its_sender_makes_one() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    let replaces = |old: &'static str| move |new: &mut NewMessage| new.supersedes = Some(id(old));
+    let refusal = |answer: Result<_, MailboxError>| match answer {
+        Err(MailboxError::CannotSupersede(refused)) => refused,
+        other => panic!("it is refused: {:?}", other.map(|_: (Posting, _)| ())),
+    };
+    let other = refusal(world.try_post("m2", "bot:gamma", "bot:beta", replaces("m1")));
+    assert!(
+        matches!(other, SupersedeRefusal::OtherSender { .. }),
+        "{other:?}"
+    );
+    let elsewhere = refusal(world.try_post("m2", "bot:alpha", "bot:gamma", replaces("m1")));
+    assert!(
+        matches!(elsewhere, SupersedeRefusal::OtherBox { .. }),
+        "{elsewhere:?}"
+    );
+    world
+        .try_post("m2", "bot:alpha", "bot:beta", replaces("m1"))
+        .expect("it replaces");
+    let twice = refusal(world.try_post("m3", "bot:alpha", "bot:beta", replaces("m1")));
+    assert!(
+        matches!(twice, SupersedeRefusal::AlreadySuperseded { .. }),
+        "{twice:?}"
+    );
+
+    assert_eq!(world.state("m1"), Some(MessageState::Superseded));
+    // The replacement set aside gives the first one back.
+    world
+        .act(|post, now| post.set_aside(&id("m2"), &bot("beta"), "wrong", now))
+        .unwrap();
+    assert_eq!(world.take_all("beta"), [("m1".to_string(), false)]);
+}
+
+#[test]
+fn a_delivery_is_oldest_first_and_flags_what_was_taken_before() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world
+        .act(|post, now| post.read_one(&id("m1"), now))
+        .expect("it is taken");
+    world.post("m2", "bot:gamma", "bot:beta");
+    world.post("m3", "bot:alpha", "bot:beta");
+    world
+        .act(|post, now| post.finish(&[id("m2")], &bot("beta"), None, now))
+        .unwrap();
+    assert_eq!(
+        world.take_all("beta"),
+        [("m1".to_string(), true), ("m3".to_string(), false)]
+    );
+    // One that is finished is served as it is, and nothing moves.
+    let (again, events) = world
+        .act(|post, now| post.read_one(&id("m2"), now))
+        .unwrap();
+    assert!(again.seen_before && events.is_empty());
+    assert_eq!(again.message.state, MessageState::Processed);
+}
+
+#[test]
+fn finishing_is_all_or_none_and_leaves_a_finished_one_as_it_is() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world.post("m2", "bot:alpha", "bot:beta");
+    world.post("m3", "bot:alpha", "bot:gamma");
+    let one_is_not_theirs = [id("m1"), id("m3")];
+    let refused = world.act(|post, now| post.finish(&one_is_not_theirs, &bot("beta"), None, now));
+    assert!(
+        matches!(refused, Err(MailboxError::NotYourMessage { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(world.state("m1"), Some(MessageState::New));
+
+    let first = [id("m1")];
+    world
+        .act(|post, now| post.finish(&first, &bot("beta"), Some("read it"), now))
+        .unwrap();
+    let both = [id("m1"), id("m2"), id("m2")];
+    let finish = world.act(|post, now| post.finish(&both, &bot("beta"), Some("later"), now));
+    let ((messages, changes), _) = finish.expect("both are beta's");
+    assert_eq!(moved(&changes), [("m2", To::Processed)]);
+    let notes: Vec<_> = messages.iter().map(|held| held.notes.as_deref()).collect();
+    assert_eq!(notes, [Some("read it"), Some("later")]);
+}
+
+#[test]
+fn a_message_set_aside_is_named_and_acted_on_by_nobody() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world.post("m2", "bot:alpha", "bot:beta");
+    world
+        .act(|post, now| post.finish(&[id("m2")], &bot("beta"), None, now))
+        .unwrap();
+    let finished = world.act(|post, now| post.set_aside(&id("m2"), &bot("beta"), "why", now));
+    assert!(
+        finished.is_err(),
+        "a finished record stays readable: {finished:?}"
+    );
+    world
+        .act(|post, now| post.set_aside(&id("m1"), &bot("beta"), "not mine", now))
+        .unwrap();
+    let read = world.act(|post, now| post.read_one(&id("m1"), now));
+    assert!(
+        matches!(&read, Err(MailboxError::QuarantinedOnPurpose { by, reason, .. })
+            if by == "beta" && reason == "not mine"),
+        "{read:?}"
+    );
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
+    };
+    let held = post.count(post.owner(&bot("beta")).expect("beta has mail"));
+    assert_eq!(
+        (held.quarantined, held.counts.processed),
+        (vec![id("m1")], 1)
+    );
+}
+
+/// **A fold moves mail that was left and keeps the name on mail that was sent.**
+#[test]
+fn a_folded_bots_mail_is_the_survivors_and_what_it_sent_is_its_own() {
+    use crate::log::claims::ClaimEvent;
+    let mut world = World::new();
+    world.post("m2", "bot:beta", "bot:gamma");
+    world.post("m1", "bot:gamma", "bot:beta");
+    world.post("m3", "bot:alpha", "bot:gamma");
+    let object = |name: &str| crate::log::ObjectId(format!("bot:{name}"));
+    let fold = ClaimEvent::ObjectRedirected {
+        folded: object("beta"),
+        survivor: object("alpha"),
+    };
+    crate::log::claims::tests::apply(&mut world.claims, &fold);
+
+    let sent = |sender: &str| -> Vec<String> {
+        let post = Post {
+            mail: &world.mail,
+            claims: &world.claims,
+        };
+        post.sent_by(sender)
+            .into_iter()
+            .map(|(_, letter)| letter.posted.message.0.clone())
             .collect()
     };
-    assert_eq!(due(&state, 9), Vec::<String>::new());
-    assert_eq!(due(&state, 10), ["m1"]);
-    state
-        .apply(&MailEvent::PushAttempted {
-            message: message("m1"),
-            attempt: 1,
-            outcome: PushOutcome::Failed,
-            at: at(11),
-            next_due: Some(at(70)),
-        })
-        .expect("an attempt applies");
-    assert_eq!(due(&state, 60), Vec::<String>::new());
-    assert_eq!(due(&state, 70), ["m1"]);
-    assert_eq!(state.push_of(&message("m1")).expect("a row").attempts, 1);
-    state
-        .apply(&MailEvent::PushFinished {
-            message: message("m1"),
-            outcome: PushEnd::Sent,
-            at: at(71),
-        })
-        .expect("the push ends");
-    assert_eq!(due(&state, 1_000), Vec::<String>::new());
-    assert!(
-        state
-            .push_of(&message("m1"))
-            .expect("a row")
-            .ended
-            .is_some()
-    );
-}
-
-#[test]
-fn an_imported_message_keeps_its_row_and_history_and_the_import_marks_itself_complete() {
-    let stored_step = ImportedStep {
-        ordinal: 7,
-        from: Some(MessageState::New),
-        to: To::Read,
-        by_box: Some("alpha".to_string()),
-        notes: Some("looked".to_string()),
-        reason: None,
-        session: Some("run-one".to_string()),
-        at: at(12),
-    };
-    let mut read = posted("m1", "alpha", 10);
-    read.in_reply_to = None;
-    let mut aside = posted("m2", "alpha", 11);
-    aside.supersedes = None;
-    let state = state_after(&[
-        created("alpha"),
-        MailEvent::MessageImported(Box::new(Imported {
-            posted: read,
-            state: ImportedState::Read,
-            taken_by: Some(TakenBy::Posting),
-            notes: None,
-            history: vec![stored_step],
-        })),
-        MailEvent::MessageImported(Box::new(Imported {
-            posted: aside,
-            state: ImportedState::Quarantined {
-                by: "bot:alpha".into(),
-                reason: "set aside".into(),
-                at: Some(at(13)),
-            },
-            taken_by: None,
-            notes: None,
-            history: Vec::new(),
-        })),
-    ]);
-    let held = counts(&state, "alpha");
-    assert_eq!((held.read, held.quarantined), (1, 1));
-    assert_eq!(state.taken_by(&message("m1")), Some(TakenBy::Posting));
     assert_eq!(
-        state.history(&message("m1")),
-        [Step {
-            ordinal: 7,
-            position: crate::log::Position(0),
-            from: Some(MessageState::New),
-            to: To::Read,
-            by_box: Some("alpha".to_string()),
-            notes: Some("looked".to_string()),
-            reason: None,
-            session: Some("run-one".to_string()),
-            at: at(12),
-        }],
-        "an imported step keeps every value it was stored with"
+        (sent("bot:beta"), sent("bot:alpha")),
+        (vec!["m2".into()], vec!["m3".into()])
     );
-    let aside = state.set_aside(&message("m2")).expect("set aside");
-    assert_eq!(
-        (aside.by.as_str(), aside.reason.as_str(), aside.at),
-        ("bot:alpha", "set aside", Some(at(13)))
-    );
-    assert!(!state.import_completed());
-    let mut state = state;
-    state
-        .apply(&MailEvent::MailImportCompleted)
-        .expect("applies");
-    assert!(state.import_completed());
+    assert_eq!(world.take_all("alpha"), [("m1".to_string(), false)]);
+    let (read, _) = world
+        .act(|post, now| post.read_one(&id("m2"), now))
+        .unwrap();
+    assert_eq!(read.message.sender, "bot:beta");
 }
 
+/// **A fold between two kinds, which an old log can hold, moves no mail.** What a person was left
+/// stays private and theirs, what a bot was left stays that bot's, and the survivor's own mail is
+/// as it was. The pair is the fold of two bots above.
 #[test]
-fn an_event_that_names_what_the_state_does_not_hold_is_refused() {
-    let mut state = state_after(&[created("alpha"), post("m1", "alpha", 10)]);
-    assert!(matches!(
-        state.apply(&post("m9", "beta", 12)),
-        Err(ApplyError::UnknownBox(_))
-    ));
-    assert!(matches!(
-        state.apply(&moved("m9", MessageState::New, To::Read, 12)),
-        Err(ApplyError::UnknownMessage(_))
-    ));
-    assert!(matches!(
-        state.apply(&moved("m1", MessageState::Read, To::Processed, 12)),
-        Err(ApplyError::WrongState { .. })
-    ));
-    assert!(matches!(
-        state.apply(&post("m1", "alpha", 12)),
-        Err(ApplyError::MessageHeld(_))
-    ));
-    assert!(matches!(
-        state.apply(&created("alpha")),
-        Err(ApplyError::BoxHeld(_))
-    ));
-}
-
-#[test]
-fn a_state_reads_back_from_its_serialized_form() {
-    let mut replacement = posted("m2", "alpha", 20);
-    replacement.supersedes = Some(message("m1"));
-    let state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        MailEvent::MessagePosted(Box::new(replacement)),
-        MailEvent::PushQueued {
-            message: message("m2"),
-            due_at: at(20),
-        },
-        moved("m2", MessageState::New, To::Read, 30),
-    ]);
-    let bytes = serde_json::to_vec(&state).expect("the State serializes");
-    let back: State = serde_json::from_slice(&bytes).expect("the State reads back");
-    assert_eq!(back, state);
-}
-
-/// **The wire names are stored and nothing outside this process declares them**, so one
-/// case pins the literals: the kind of every variant, and the shape of one event.
-#[test]
-fn the_event_kinds_and_one_wire_shape_are_pinned_by_literal() {
-    let every = [
-        (created("alpha"), "MailboxCreated"),
-        (
-            MailEvent::MailboxRepointed {
-                box_id: box_id("alpha"),
-                from_owner: obj("bot:alpha"),
-                to_owner: obj("bot:gamma"),
-                name_after: MailboxName("gamma".into()),
-            },
-            "MailboxRepointed",
-        ),
-        (post("m1", "alpha", 1), "MessagePosted"),
-        (
-            moved("m1", MessageState::New, To::Read, 2),
-            "MessageTransitioned",
-        ),
-        (
-            MailEvent::PushQueued {
-                message: message("m1"),
-                due_at: at(1),
-            },
-            "PushQueued",
-        ),
-        (
-            MailEvent::PushAttempted {
-                message: message("m1"),
-                attempt: 1,
-                outcome: PushOutcome::Sent,
-                at: at(2),
-                next_due: None,
-            },
-            "PushAttempted",
-        ),
-        (
-            MailEvent::PushFinished {
-                message: message("m1"),
-                outcome: PushEnd::Withdrawn,
-                at: at(3),
-            },
-            "PushFinished",
-        ),
-        (
-            MailEvent::MessageImported(Box::new(Imported {
-                posted: posted("m1", "alpha", 1),
-                state: ImportedState::New,
-                taken_by: None,
-                notes: None,
-                history: Vec::new(),
-            })),
-            "MessageImported",
-        ),
-        (
-            MailEvent::UnreadableImported(Box::new(Unreadable {
-                card: message("m1"),
-                box_id: Some(box_id("alpha")),
-                raw: vec![cell("body", Some("a row"))],
-                why: "no body".into(),
-            })),
-            "UnreadableImported",
-        ),
-        (MailEvent::MailImportCompleted, "MailImportCompleted"),
-    ];
-    for (event, kind) in &every {
-        assert_eq!(event.kind(), *kind);
-        let wire = serde_json::to_value(event).expect("an event serializes");
-        let named = match &wire {
-            serde_json::Value::Object(map) => map.keys().next().cloned(),
-            serde_json::Value::String(text) => Some(text.clone()),
-            other => panic!("an event is a tagged variant, not {other}"),
+fn a_fold_between_two_kinds_moves_no_mail() {
+    use crate::log::claims::ClaimEvent;
+    for (folded, survivor) in [
+        ("person:milhouse", "bot:alpha"),
+        ("bot:beta", "person:milhouse"),
+        ("bot:beta", "thing:kettle"),
+    ] {
+        let mut world = World::new();
+        world.post("m1", "bot:gamma", folded);
+        let object = |handle: &str| world.claims.resolve(handle).expect("it is held").clone();
+        let fold = ClaimEvent::ObjectRedirected {
+            folded: object(folded),
+            survivor: object(survivor),
         };
-        assert_eq!(named.as_deref(), Some(*kind), "serde writes the kind");
-        let back: MailEvent = serde_json::from_value(wire).expect("an event reads back");
-        assert_eq!(&back, event);
+        crate::log::claims::tests::apply(&mut world.claims, &fold);
+        let post = Post {
+            mail: &world.mail,
+            claims: &world.claims,
+        };
+        let letter = post.mail.letter(&id("m1")).expect("it is held");
+        assert_eq!(
+            post.message(letter).expect("it reads").to.as_str(),
+            folded,
+            "into {survivor}"
+        );
+        assert_eq!(
+            post.is_private(&id("m1")),
+            folded.starts_with("person:"),
+            "{folded}"
+        );
+        if let Some(survivor) = post.owner(&EntityId(survivor.into())) {
+            assert!(
+                post.mail_of(survivor).is_empty(),
+                "{folded} left its mail to {survivor:?}"
+            );
+            assert_eq!(post.count(survivor).counts.new, 0);
+        }
+        let owners = post.owners().into_iter().map(|owner| post.count(owner));
+        let holds: Vec<_> = owners
+            .filter(|held| held.counts.new == 1)
+            .map(|held| held.owner.0)
+            .collect();
+        assert_eq!(holds, [folded], "somebody still has it, and once");
     }
-    assert_eq!(
-        serde_json::to_string(&created("alpha")).expect("serializes"),
-        r#"{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-bot-alpha"}}"#
-    );
 }
 
 #[test]
-fn an_unreadable_row_is_kept_whole_and_counted_in_its_box_and_never_dropped() {
-    let card = |id: &str, box_id: Option<BoxId>| {
-        MailEvent::UnreadableImported(Box::new(Unreadable {
-            card: message(id),
-            box_id,
-            raw: vec![cell("id", Some(id)), cell("body", None)],
-            why: "the description does not parse".into(),
-        }))
+fn a_history_names_each_change_with_the_state_before_it_and_the_run() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world.take_all("beta");
+    world
+        .act(|post, now| post.finish(&[id("m1")], &bot("beta"), Some("done"), now))
+        .unwrap();
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
     };
-    let mut state = state_after(&[
-        created("alpha"),
-        post("m1", "alpha", 10),
-        card("u1", Some(box_id("alpha"))),
-        card("u2", None),
-    ]);
-    assert_eq!(counts(&state, "alpha").unreadable, 1);
-    assert_eq!(
-        counts(&state, "alpha").new,
-        1,
-        "a readable message is unaffected"
-    );
-    let kept: Vec<&[RawCell]> = state
-        .unreadable_in(&box_id("alpha"))
-        .map(|held| held.raw.as_slice())
+    let history = post.history(world.mail.letter(&id("m1")).unwrap());
+    let told: Vec<_> = history
+        .iter()
+        .map(|step| {
+            (
+                step.ordinal,
+                step.prior_state,
+                step.notes.as_deref(),
+                step.by_session.as_deref(),
+            )
+        })
         .collect();
     assert_eq!(
-        kept,
-        [&[cell("id", Some("u1")), cell("body", None)][..]],
-        "every cell is kept, a null apart from an empty text"
+        told,
+        [
+            (1, MessageState::New, None, Some("run1")),
+            (2, MessageState::Read, Some("done"), Some("run1")),
+        ]
     );
-    assert_eq!(
-        state.unreadable().count(),
-        2,
-        "a row with no box is kept too"
-    );
-    // It is no message: it is not delivered and no verb reaches it as one.
-    assert_eq!(state.posted(&message("u1")), None);
-    assert!(
-        state
-            .unprocessed(&box_id("alpha"))
-            .all(|id| id.as_str() == "m1")
-    );
-    // A card id is held once, among readable messages and unreadable rows alike.
-    assert!(matches!(
-        state.apply(&card("u1", None)),
-        Err(ApplyError::MessageHeld(_))
-    ));
-    assert!(matches!(
-        state.apply(&card("m1", None)),
-        Err(ApplyError::MessageHeld(_))
-    ));
-    assert!(matches!(
-        state.apply(&card("u3", Some(box_id("beta")))),
-        Err(ApplyError::UnknownBox(_))
-    ));
-    let bytes = serde_json::to_vec(&state).expect("serializes");
-    let back: State = serde_json::from_slice(&bytes).expect("reads back");
-    assert_eq!(back, state);
 }
 
-/// A snapshot holds a copy while it encodes, so a post that lands then pays for what the copy
-/// does not share.
 #[test]
-fn a_copy_changed_by_one_post_shares_the_messages_it_did_not_change() {
-    let held = 500;
-    let mut events = vec![created("alpha")];
-    events.extend((0..held).map(|n| post(&format!("m{n}"), "alpha", n)));
-    let state = state_after(&events);
-    let mut changed = state.clone();
-    changed
-        .apply(&post("later", "alpha", held))
-        .expect("the post applies");
-    assert_eq!(changed.messages.len(), state.messages.len() + 1);
-    let copied = (state.messages.iter())
-        .filter(|(id, row)| !std::ptr::eq(*row, &changed.messages[*id]))
-        .count();
+fn an_owed_push_is_sent_once_tried_again_until_its_window_ends_and_dropped_when_not_wanted() {
+    let policy = Policy::default();
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "person:milhouse");
+    let (due, _) = world
+        .act(|post, now| post.push_start(&id("m1"), now, &policy))
+        .unwrap();
+    assert!(matches!(due, Some(Due::Send(message)) if message.id == id("m1")));
+    let (next, _) = world
+        .act(|post, now| post.push_result(&id("m1"), false, now, &policy))
+        .unwrap();
+    let next = next.expect("a failure is tried again");
+    assert_eq!(world.mail.due_pushes(next).count(), 1);
+    let late = policy.deadline(at(world.now)) + SignedDuration::from_secs(60);
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
+    };
+    let given_up = post.push_start(&id("m1"), late, &policy).unwrap().answer;
     assert!(
-        copied * 4 < state.messages.len(),
-        "one post copied {copied}"
+        matches!(given_up, Some(Due::Over(PushEnd::Abandoned))),
+        "{given_up:?}"
+    );
+    let (none, _) = world
+        .act(|post, now| post.push_result(&id("m1"), true, now, &policy))
+        .unwrap();
+    assert_eq!(
+        (none, world.mail.due_pushes(late).count()),
+        (None, 0),
+        "it went out once"
+    );
+
+    world.post("m2", "bot:alpha", "person:milhouse");
+    let person = EntityId("person:milhouse".into());
+    world
+        .act(|post, now| post.finish(&[id("m2")], &person, None, now))
+        .unwrap();
+    let (due, _) = world
+        .act(|post, now| post.push_start(&id("m2"), now, &policy))
+        .unwrap();
+    assert!(
+        matches!(due, Some(Due::Over(PushEnd::Withdrawn))),
+        "{due:?}"
+    );
+}
+
+/// **A log from before this build** opened boxes, moved them and carried rows whole.
+#[test]
+fn mail_from_before_the_log_is_its_owners_also_after_the_box_moved() {
+    let mut world = World::new();
+    let object = |name: &str| crate::log::ObjectId(format!("bot:{name}"));
+    let posted = Posted {
+        message: id("m1"),
+        sender: Sender::Object(object("alpha")),
+        recipient: object("gamma"),
+        subject: None,
+        body: "an old word".into(),
+        in_reply_to: None,
+        thread_root: id("m1"),
+        supersedes: None,
+        sent_at: at(1),
+        sender_mail_waiting_at_send: None,
+        posted_by_session: None,
+    };
+    let row = Unreadable {
+        card: id("bad"),
+        box_id: Some("b1".into()),
+        raw: vec![],
+        why: "no body".into(),
+    };
+    for event in [
+        MailEvent::MailboxCreated {
+            box_id: "b1".into(),
+            owner: object("gamma"),
+        },
+        MailEvent::MessageImported(Box::new(Imported {
+            posted,
+            state: ImportedState::Read,
+            taken_by: None,
+            notes: None,
+            history: vec![],
+        })),
+        MailEvent::UnreadableImported(Box::new(row)),
+        MailEvent::MailboxRepointed {
+            from_owner: object("gamma"),
+            to_owner: object("beta"),
+        },
+    ] {
+        world
+            .mail
+            .apply_in_run(&event, None)
+            .expect("an old event applies");
+    }
+    assert_eq!(world.take_all("beta"), [("m1".to_string(), true)]);
+    assert_eq!(world.take_all("gamma"), []);
+    let read = world.act(|post, now| post.read_one(&id("bad"), now));
+    assert!(
+        matches!(&read, Err(MailboxError::Quarantined { reason, .. }) if reason == "no body"),
+        "{read:?}"
+    );
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
+    };
+    assert_eq!(
+        post.count(post.owner(&bot("beta")).unwrap()).quarantined,
+        [id("bad")]
     );
 }

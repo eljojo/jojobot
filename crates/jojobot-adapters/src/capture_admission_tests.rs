@@ -34,7 +34,6 @@ fn envelope(payload: ClaimEvent) -> Event<ClaimEvent> {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(at()),
         imported_source_time: None,

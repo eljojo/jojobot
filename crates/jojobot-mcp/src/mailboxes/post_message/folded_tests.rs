@@ -68,17 +68,7 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         Some(EntityId("bot:gamma".into())),
         "the imported forwarding row serves the renamed survivor",
     );
-    for slug in ["gamma", "bart"] {
-        jojobot
-            .mailboxes
-            .create_mailbox(
-                &jojobot_domain::mailbox::MailboxName(slug.into()),
-                &EntityId(format!("bot:{slug}")),
-                None,
-            )
-            .await
-            .expect("the retained bot has its box");
-    }
+    for slug in ["gamma", "bart"] {}
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "gamma", "{receipt}");
     assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
@@ -126,17 +116,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
         .await;
     let memory = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&memory);
-    for slug in ["marge", "bart"] {
-        jojobot
-            .mailboxes
-            .create_mailbox(
-                &jojobot_domain::mailbox::MailboxName(slug.into()),
-                &EntityId(format!("bot:{slug}")),
-                None,
-            )
-            .await
-            .expect("the retained bot has its box");
-    }
+    for slug in ["marge", "bart"] {}
     assert!(memory.reads.merge_events(None).is_empty());
     let renamed = json_of(
         &jojobot

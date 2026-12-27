@@ -14,7 +14,6 @@ use serde_json::json;
 /// due clear, so the first is the one a case refuses.
 fn clear_refusing(world: &Served, commits_fail_from: usize) -> Jojobot {
     handler_on(&world.over(FailsFromCommit::wrapping(commits_fail_from)))
-        .with_requests(world.requests())
 }
 
 /// A call sent the way the dispatch sends one that carries a `request_id`.
@@ -94,7 +93,6 @@ async fn owned_work_with_a_due_moment(jojobot: &Jojobot) -> String {
 #[tokio::test]
 async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finishes_it() {
     let (healthy, world) = handler_staged();
-    let healthy = healthy.with_requests(world.requests());
     let address = owned_work_with_a_due_moment(&healthy).await;
 
     let edit = || {
@@ -143,7 +141,6 @@ async fn an_edit_that_ended_what_was_owed_fills_working_on_when_the_resend_finis
 #[tokio::test]
 async fn a_capture_that_ended_what_was_owed_fills_working_on_when_the_resend_finishes_it() {
     let (healthy, world) = handler_staged();
-    let healthy = healthy.with_requests(world.requests());
     owned_work_with_a_due_moment(&healthy).await;
 
     let capture = || {

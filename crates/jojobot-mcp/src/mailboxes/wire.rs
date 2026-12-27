@@ -4,101 +4,15 @@
 //! `read_mailbox` and `mark_processed` must not drift into three spellings of
 //! one message. The receipt renderer is here too, and it is where the rule that
 //! eliding is never silent is actually enforced.
-//!
-//! [`Ownership`] lives here, not in `orient`: it scopes both the boot
-//! snapshot and a poll's counts alike, and mailbox scoping written inside
-//! orientation would be worse than machinery kept beside the vocabulary it
-//! renders.
 
 use super::*;
-use crate::answer::compose::Answer;
-
-/// Which boxes a caller drains, and **whether jojobot could tell**.
-///
-/// The two are separate answers on purpose. "You drain none of these" and
-/// "jojobot cannot read the store that says which you drain" produce the same
-/// listing and mean opposite things, and a caller acts on both.
-/// Ownership is never unknown here, so there is no flag for it: whoever
-/// renders a listing has already answered the ownership question by
-/// construction.
-pub(crate) struct Ownership {
-    /// The boxes this caller drains. Empty when they drain none.
-    mine: Vec<String>,
-}
-
-impl Ownership {
-    pub(crate) fn known(mine: Vec<String>) -> Self {
-        Ownership { mine }
-    }
-
-    /// Whether this caller drains this box — and so whether its counts are
-    /// theirs to see. One question, not two, because every box has an owner
-    /// by construction: there is no "nobody drains it, show counts to
-    /// everybody" case.
-    pub(crate) fn drains(&self, name: &str) -> bool {
-        self.mine.iter().any(|m| m == name)
-    }
-}
-
-impl Jojobot {
-    /// Which boxes this caller drains, **off a listing already in hand**.
-    ///
-    /// Ownership is a read of the boxes themselves, never an ACL and never a
-    /// read of Memory: a box states its one owner, so the answer is in the
-    /// same listing being rendered. Never split this into two reads of one
-    /// world — they can disagree, rendering as "jojobot cannot tell who
-    /// drains what" beside a listing that plainly said.
-    ///
-    /// A caller that names no bot drains nothing — the right answer for a pure
-    /// sender, and for an anonymous `start_here`.
-    pub(crate) fn ownership_of(boxes: &[mailbox::Mailbox], named: Option<&EntityId>) -> Ownership {
-        // **Whoever the caller says they are, and nobody by default.** There is
-        // no connection to fall back to any more: a caller with no handle owns
-        // nothing, which is exactly right for one that only posts.
-        let bot = named.cloned();
-        // Every box has an owner, so there is no unclaimed box that should be
-        // visible to everybody: a caller sees counts only for boxes it
-        // drains, and every other box by name alone.
-        let Some(bot) = bot else {
-            return Ownership::known(Vec::new());
-        };
-        Ownership::known(
-            boxes
-                .iter()
-                .filter(|b| b.owner == bot)
-                .map(|b| b.name.to_string())
-                .collect(),
-        )
-    }
-}
-
-/// **The owner named does not exist.** Reported with what Memory's own screen
-/// found, so a typo comes back with the handle it probably meant.
-pub(crate) fn unknown_owner(attempted: &EntityId, candidates: &[EntityMatch]) -> Answer {
-    let nearest: Vec<&str> = candidates.iter().map(|c| c.handle.as_str()).collect();
-    let how = if nearest.is_empty() {
-        format!(
-            "Nothing was created. There is no entity '{attempted}', and a mailbox is created FOR \
-             somebody — so jojobot has nobody to file this box under. Create the owner with \
-             add_entity first, then create the box."
-        )
-    } else {
-        format!(
-            "Nothing was created. There is no entity '{attempted}'. Did you mean {}? A mailbox is \
-             created FOR somebody, so the owner has to exist first — confirm which one it is, or \
-             add_entity the new one and then create the box.",
-            nearest.join(", ")
-        )
-    };
-    blocked_body("UnknownOwner", attempted, candidates, how)
-}
 
 /// A mailbox on the wire: its name, what is in it per state, and what is in it
 /// that could not be read — a caller must see "N unreadable" rather than
 /// nothing, because a quarantined card is invisible to every other verb.
 pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
     let mut body = serde_json::json!({
-        "name": mailbox.name.as_str(),
+        "name": box_name(&mailbox.owner),
         "counts": {
             "new": mailbox.counts.new,
             "read": mailbox.counts.read,
@@ -115,32 +29,6 @@ pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
         counts.insert("superseded".into(), mailbox.counts.superseded.into());
     }
     body
-}
-
-/// **A bot holding more than one box, where a box would otherwise go.** One
-/// box per bot is settled, so this is damage: it names every box, weighs none
-/// of them, and says the repair takes a person — which of them is the real one
-/// is not something jojobot can work out.
-///
-/// One rendering, because a boot answers this question TWICE — once for the
-/// caller's own identity and once for its entry on the board — and the two
-/// halves of one payload disagreeing about whether the mail was measured is
-/// worse than either half alone. The counts key is present and null with
-/// `counts_elided` beside it, the same way every other withheld count on this
-/// surface is: eliding is never silent.
-pub(crate) fn several_boxes_json<'a>(
-    boxes: impl IntoIterator<Item = &'a Mailbox>,
-) -> serde_json::Value {
-    let named: Vec<&str> = boxes.into_iter().map(|b| b.name.as_str()).collect();
-    serde_json::json!({
-        "counts": serde_json::Value::Null,
-        "counts_elided": true,
-        "damage": format!(
-            "owns more than one mailbox ({}), and one bot has exactly one. jojobot will not \
-             weigh half of somebody's mail as though it were all of it. It needs a person.",
-            named.join(", "),
-        ),
-    })
 }
 
 /// What is on a box that jojobot cannot read as a message.
@@ -182,7 +70,7 @@ pub(crate) fn counted_json(mailbox: &Mailbox) -> serde_json::Value {
         // gives, from the same verb, about the same box — and one verb calling
         // one thing two names is the drift this file exists to stop.
         obj.remove("name");
-        obj.insert("mailbox".into(), mailbox.name.as_str().into());
+        obj.insert("mailbox".into(), box_name(&mailbox.owner).into());
         obj.insert("delivered".into(), false.into());
         // **Read mail is owed until it is marked processed**, so a poll that
         // counts some says so in the block a post uses, and does not say that
@@ -207,7 +95,7 @@ pub(crate) fn counted_json(mailbox: &Mailbox) -> serde_json::Value {
 pub(crate) fn message_json(message: &Message) -> serde_json::Value {
     let mut rendered = serde_json::json!({
         "id": message.id.as_str(),
-        "mailbox": message.mailbox.as_str(),
+        "mailbox": box_name(&message.to),
         "sender": message.sender,
         "sent_at": message.sent_at.to_string(),
         // Null for every message posted before there was a field for one, and
@@ -387,16 +275,19 @@ impl Jojobot {
             // A read that fails or finds nothing says nothing: the notice is a
             // courtesy about the reader's own history, and an unreadable
             // original is no reason to withhold the message.
-            let Ok(Some(original)) = self.mailboxes.message_by_id(replaced).await else {
+            let state = self
+                .reads
+                .mail(|post| post.mail.state_of(post.mail.letter(replaced)?));
+            let Ok(Some(state)) = state else {
                 continue;
             };
             // **A superseded original was never delivered**, so there is nothing
             // the reader has seen to point back at.
             if !matches!(
-                original.state,
+                state,
                 mailbox::MessageState::New | mailbox::MessageState::Superseded
             ) {
-                note_replaces_one_already_seen(json, replaced, original.state);
+                note_replaces_one_already_seen(json, replaced, state);
             }
         }
     }
@@ -449,7 +340,7 @@ pub(crate) fn note_written_by_other_run(
 /// `seen_before`.
 pub(crate) fn delivery_json(delivery: &Delivery, new_only: bool) -> serde_json::Value {
     serde_json::json!({
-        "mailbox": delivery.mailbox.as_str(),
+        "mailbox": box_name(&delivery.to),
         "count": delivery.messages.len(),
         "new_only": new_only,
         "messages": delivery
@@ -503,7 +394,7 @@ pub(crate) fn split_leftovers(delivery: Delivery, new_only: bool) -> (Delivery, 
         .partition(|delivered| delivered.seen_before);
     (
         Delivery {
-            mailbox: delivery.mailbox,
+            to: delivery.to,
             messages: fresh,
         },
         leftovers,
@@ -671,15 +562,3 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \
     answer ceiling is left out: read_message returns one whole by id";
-
-/// One of the mailbox guard's candidates on the wire.
-pub(crate) fn mailbox_candidate_json(candidate: &MailboxMatch) -> serde_json::Value {
-    serde_json::json!({
-        "name": candidate.name.as_str(),
-        "reason": match candidate.reason {
-            mailbox::guard::MatchReason::Exact => "exact",
-            mailbox::guard::MatchReason::Near => "near",
-            mailbox::guard::MatchReason::Contains => "contains",
-        },
-    })
-}

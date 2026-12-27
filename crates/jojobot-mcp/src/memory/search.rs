@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::answer::compose::Answer;
+use jojobot_domain::mailbox::visibility::MailReader;
 
 mod notes;
 pub use notes::not_listed_note;
@@ -305,18 +306,16 @@ impl Jojobot {
         // **Kept for the answer.** The declaration moves into the query, and an
         // empty answer under it has to be able to say what the type is.
         let asked_answers = declared.clone();
-        let mail_visibility = if args.include_mail.unwrap_or(false) {
-            self.mail_visibility(asking.as_ref().map(|caller| &caller.bot))
-                .await?
-        } else {
-            Default::default()
+        let mail_reader = match args.include_mail.unwrap_or(false) {
+            true => self.mail_reader(asking.as_ref().map(|caller| &caller.bot))?,
+            false => MailReader::Nobody,
         };
         let kinds = self.reads.kind_set();
         let query = prepared_query(
             &kinds,
             &args,
             asking.as_ref().map(|caller| caller.bot.clone()),
-            mail_visibility,
+            mail_reader,
             declared,
             fits,
         )?;
@@ -593,7 +592,7 @@ impl Jojobot {
                 // **An author finding its own mail in a box above it** reads no
                 // notes the recipient wrote (rule 139: never up).
                 if let Hit::Message { message, .. } = hit
-                    && !query.mail_visibility.reads_inside(&message.mailbox)
+                    && !query.mail_reader.reads_all_of(&message.to)
                 {
                     crate::mailboxes::wire::withhold_notes(&mut json);
                 }
@@ -831,14 +830,14 @@ pub fn unseen_by(query: &search::SearchQuery, index: &dyn search::Search, hits: 
 }
 
 /// **The query a `search` call asks the index**, built from the call's arguments
-/// and the parts that need a store to resolve (the asker, mail visibility, the
+/// and the parts that need a store to resolve (the asker, whose mail it reads, the
 /// named types). The verb and the query handle's `search` both build it here, so
 /// a bot and the operator's page ask one question the same way.
 pub(crate) fn prepared_query(
     kinds: &jojobot_domain::memory::kinds::KindSet,
     args: &SearchArgs,
     asked_by: Option<EntityId>,
-    mail_visibility: jojobot_domain::mailbox::visibility::VisibleBoxes,
+    mail_reader: MailReader,
     answers_type: Option<jojobot_domain::memory::types::DeclaredType>,
     fits_type: Option<jojobot_domain::memory::types::DeclaredType>,
 ) -> Result<search::SearchQuery, McpError> {
@@ -853,7 +852,7 @@ pub(crate) fn prepared_query(
         })
         .transpose()?;
     Ok(SearchQuery {
-        mail_visibility,
+        mail_reader,
         answers_type,
         fits_type,
         asked_by,
@@ -1707,7 +1706,7 @@ mod tests {
         let spy = Arc::new(SpySearch::answering(vec![Hit::Message {
             message: build_message(
                 MessageId("42".into()),
-                MailboxName("pm".into()),
+                EntityId("bot:pm".into()),
                 "The kiln rebuild landed; the damper is still hand-cut.",
                 "bot:gamma",
                 jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
@@ -1744,14 +1743,14 @@ mod tests {
         assert_eq!(
             query
                 .mail_visibility
-                .message(&MailboxName("pm".into()), Some("bot:gamma")),
+                .message(&EntityId("bot:pm".into()), Some("bot:gamma")),
             mailbox::visibility::MessageVisibility::Readable,
             "the real visibility rule must serve this author's hit",
         );
         assert!(
             !query
                 .mail_visibility
-                .reads_inside(&MailboxName("pm".into()))
+                .reads_inside(&EntityId("bot:pm".into()))
         );
         assert_eq!(hit["mailbox"], "pm");
         assert_eq!(hit["state"], "processed", "an archive reads as one");
@@ -1858,7 +1857,7 @@ mod tests {
             vec![Hit::Message {
                 message: build_message(
                     MessageId("42".into()),
-                    MailboxName("pm".into()),
+                    EntityId("bot:pm".into()),
                     "the damper is still hand-cut",
                     "dev",
                     jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),

@@ -1,0 +1,789 @@
+//! **What each act on mail decides**, over one look at everything. Whoever answers for a bot has
+//! its mail: there is no box to open, to name or to find missing, and a bot folded into another
+//! leaves its mail to that one. Who may read mail goes by the kind of the one it was left for, so
+//! a fold between two kinds moves none.
+
+use std::collections::BTreeMap;
+
+use jiff::Timestamp;
+
+use super::events::*;
+use super::state::{Letter, State};
+use crate::log::ObjectId;
+use crate::log::claims::{Reads, State as Claims, Written};
+use crate::log::command;
+use crate::log::projection::FamilyView;
+use crate::mailbox::{
+    Delivered, Delivery, Mailbox, MailboxError, Message, MessageEvent, MessageEventKind, MessageId,
+    MessageState, NewMessage, Quarantined, StateCounts, SupersedeRefusal, TakenBy, box_name,
+    normalize_body, normalize_notes, normalize_subject, refuse_quarantine_of, validate_body,
+    validate_message_id, validate_notes, validate_sender, validate_subject,
+};
+use crate::memory::{EntityId, EntityKind, mention};
+use crate::push::Policy;
+
+pub type Decided<T> = Result<command::Prepared<MailEvent, T>, MailboxError>;
+
+/// Mail beside the things it names, at one moment.
+#[derive(Clone, Copy)]
+pub struct Post<'a> {
+    pub mail: &'a State,
+    pub claims: &'a Claims,
+}
+
+impl<'a> From<FamilyView<'a>> for Post<'a> {
+    fn from(view: FamilyView<'a>) -> Self {
+        Post {
+            mail: view.mail,
+            claims: view.claims,
+        }
+    }
+}
+
+/// What a post made, besides the message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Posting {
+    pub posted: Message,
+    /// The message the post answered, when it stood in the poster's own mail and is closed now.
+    pub answered: Option<MessageId>,
+    /// The message the post answered, when it cannot be closed, and whether that was decided.
+    pub not_closed: Option<(MessageId, NotClosed)>,
+    /// What the post closed and what it took delivery of.
+    pub changes: Vec<Transition>,
+    /// The poster's own waiting mail.
+    pub delivery: Option<Delivery>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotClosed {
+    Unreadable,
+    SetAside,
+}
+
+/// Who a caller names, and whose mail that is.
+impl<'a> Post<'a> {
+    /// **Whose mail a name stands for**: a bot's, or a person's.
+    pub fn owner(&self, name: &EntityId) -> Option<&'a ObjectId> {
+        let owner = self.claims.resolve(name.as_str())?;
+        let kind = self.claims.handle(owner)?.kind();
+        matches!(kind, Some(EntityKind::BOT | EntityKind::PERSON)).then_some(owner)
+    }
+
+    fn whose(&self, name: &EntityId) -> Result<&'a ObjectId, MailboxError> {
+        self.owner(name)
+            .ok_or_else(|| MailboxError::NoReader(name.clone()))
+    }
+
+    /// Whether any mail was ever left for this one.
+    pub fn has_mail(&self, name: &EntityId) -> bool {
+        self.owner(name)
+            .is_some_and(|owner| !self.mail_of(owner).is_empty())
+    }
+
+    /// **Whether what `from` was left would get other readers under the name `to`.**
+    pub fn changes_readers(&self, from: &EntityId, to: &EntityId) -> bool {
+        let now = self.claims.canonical_handle(from.as_str());
+        now.is_some_and(|now| now.kind() != to.kind() && self.has_mail(&now))
+    }
+
+    /// **Who has the mail that was left for this one**: the one it was folded into when that is
+    /// of the same kind, and itself otherwise.
+    fn keeper<'l>(&'l self, left_for: &'l ObjectId) -> &'l ObjectId {
+        let survivor = self.claims.survivor(left_for);
+        let same = self.kind_of(survivor) == self.kind_of(left_for);
+        if same { survivor } else { left_for }
+    }
+
+    fn all_of(&self, owner: &'a ObjectId) -> impl Iterator<Item = &'a ObjectId> {
+        let folded = self.claims.folded_into(owner);
+        std::iter::once(owner).chain(folded.filter(move |one| self.keeper(one) == owner))
+    }
+
+    fn owner_of<'l>(&'l self, letter: &'l Letter) -> &'l ObjectId {
+        self.keeper(&letter.posted.recipient)
+    }
+
+    fn kind_of(&self, owner: &ObjectId) -> Option<EntityKind> {
+        self.claims.own_handle(owner)?.kind()
+    }
+
+    fn is(&self, owner: &ObjectId, kind: EntityKind) -> bool {
+        self.kind_of(owner) == Some(kind)
+    }
+
+    /// The handle an owner of mail wears now.
+    fn worn(&self, owner: &ObjectId) -> EntityId {
+        self.claims
+            .own_handle(owner)
+            .unwrap_or_else(|| EntityId(owner.0.clone()))
+    }
+
+    /// The name an answer gives to an owner's mail.
+    fn name_of(&self, owner: &ObjectId) -> String {
+        box_name(&self.worn(owner))
+    }
+
+    /// A bot keeps the name it holds itself: a fold leaves what it sent under its own.
+    pub fn sender_name(&self, sender: &Sender) -> String {
+        match sender {
+            Sender::Object(id) => self
+                .claims
+                .own_handle(id)
+                .map_or_else(|| id.0.clone(), |handle| handle.to_string()),
+            Sender::App(id) => format!("app/{id}"),
+            Sender::Jojobot => "jojobot".into(),
+        }
+    }
+
+    /// The one a name stands for as a sender, which no fold follows.
+    pub fn sender(&self, name: &str) -> Option<Sender> {
+        let name = name.trim();
+        let app = || {
+            Some(Sender::App(
+                crate::app::AppId::parse(name.strip_prefix("app/")?).ok()?,
+            ))
+        };
+        let object = self.claims.wearer_of(name).cloned().map(Sender::Object);
+        object
+            .or_else(app)
+            .or_else(|| (name == "jojobot").then_some(Sender::Jojobot))
+    }
+}
+
+/// What a reader is served.
+impl<'a> Post<'a> {
+    /// A message as it is served, or none for one that was set aside.
+    pub fn message(&self, letter: &Letter) -> Option<Message> {
+        let Posted {
+            message,
+            subject,
+            body,
+            in_reply_to,
+            supersedes,
+            sent_at,
+            ..
+        } = &letter.posted;
+        let shown = |text: &String| self.shown(text);
+        Some(Message {
+            id: message.clone(),
+            to: self.worn(self.owner_of(letter)),
+            body: shown(body),
+            subject: subject.as_ref().map(shown),
+            sender: self.sender_name(&letter.posted.sender),
+            sent_at: *sent_at,
+            state: self.mail.state_of(letter)?,
+            notes: letter.notes.as_ref().map(shown),
+            in_reply_to: in_reply_to.clone(),
+            supersedes: supersedes.clone(),
+            superseded_by: self.mail.replaced_by(message).cloned(),
+            taken_by: letter.taken_by,
+            sender_mail_waiting_at_send: letter.posted.sender_mail_waiting_at_send,
+            posted_by_session: letter.posted.posted_by_session.clone(),
+        })
+    }
+
+    /// An owner's mail, oldest first.
+    pub fn mail_of(&self, owner: &'a ObjectId) -> Vec<&'a Letter> {
+        self.mail.to(self.all_of(owner))
+    }
+
+    /// Everybody who has mail of their own: each bot, and anybody else once something was left.
+    pub fn owners(&self) -> Vec<&'a ObjectId> {
+        let named = Reads::list_entities_from(self.claims, None).unwrap_or_default();
+        let theirs = named.into_iter().filter_map(|thing| {
+            let owner = self.claims.wearer_of(thing.id.as_str())?;
+            let bot = thing.kind == EntityKind::BOT && thing.merged_into.is_none();
+            let has = bot || self.keeper(owner) == owner && !self.mail_of(owner).is_empty();
+            has.then_some(owner)
+        });
+        theirs.collect()
+    }
+
+    /// How much mail an owner has in each state, and what of it no read can show.
+    pub fn count(&self, owner: &'a ObjectId) -> Mailbox {
+        let (mut counts, mut quarantined) = (StateCounts::default(), Vec::new());
+        for letter in self.mail_of(owner) {
+            match self.mail.state_of(letter) {
+                Some(state) => counts.add(state),
+                None => quarantined.push(letter.posted.message.clone()),
+            }
+        }
+        quarantined.extend(
+            self.all_of(owner)
+                .flat_map(|owner| self.mail.unreadable_of(owner).map(|row| row.card.clone())),
+        );
+        Mailbox {
+            owner: self.worn(owner),
+            counts,
+            quarantined,
+        }
+    }
+
+    /// What this one sent that can be read, oldest first, each beside whose mail it is.
+    pub fn sent_by(&self, sender: &str) -> Vec<(EntityId, &'a Letter)> {
+        let readable = |letter: &&Letter| self.mail.state_of(letter).is_some();
+        let sender = self.sender(sender);
+        self.mail
+            .from(&sender)
+            .into_iter()
+            .filter(readable)
+            .map(|letter| (self.worn(self.owner_of(letter)), letter))
+            .collect()
+    }
+
+    /// Every message no read can show, by whose mail it is.
+    pub fn damaged(&self) -> BTreeMap<EntityId, Vec<MessageId>> {
+        let mut damaged = BTreeMap::<_, Vec<_>>::new();
+        for id in self.mail.damaged() {
+            if let Some(owner) = self.mail.left_for(id) {
+                damaged
+                    .entry(self.worn(self.keeper(owner)))
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+        damaged
+    }
+
+    /// When the longest waiting of an owner's new messages was sent.
+    pub fn oldest_new(&self, owner: &'a ObjectId) -> Option<Timestamp> {
+        let new = |letter: &&Letter| self.mail.state_of(letter) == Some(MessageState::New);
+        self.mail_of(owner)
+            .into_iter()
+            .find(new)
+            .map(|letter| letter.posted.sent_at)
+    }
+
+    /// **The message a caller names**, or the refusal it is owed: one set aside or never readable
+    /// is there and cannot be acted on, which is not "no such message".
+    pub fn named(&self, id: &MessageId) -> Result<&'a Letter, MailboxError> {
+        validate_message_id(id)?;
+        let attempted = id.to_string();
+        if let Some(row) = self.mail.unreadable(id) {
+            return Err(MailboxError::Quarantined {
+                attempted,
+                reason: row.why.clone(),
+            });
+        }
+        let letter = self.mail.letter(id);
+        let letter = letter.ok_or_else(|| MailboxError::UnknownMessage {
+            attempted: attempted.clone(),
+        })?;
+        match &letter.aside {
+            Some(reason) => Err(MailboxError::QuarantinedOnPurpose {
+                attempted,
+                by: self.name_of(self.owner_of(letter)),
+                reason: self.shown(reason),
+            }),
+            None => Ok(letter),
+        }
+    }
+
+    fn served(&self, letter: &Letter) -> Message {
+        self.message(letter)
+            .expect("a message that is not set aside is served")
+    }
+
+    /// A stored text as a reader is served it: each mention as the handle its thing wears now.
+    fn shown(&self, text: &str) -> String {
+        mention::rendered(&self.claims.kind_set(), text, self.claims)
+    }
+
+    /// Every change of state a message went through, in order.
+    pub fn history(&self, letter: &Letter) -> Vec<MessageEvent> {
+        let mailbox = self.name_of(self.owner_of(letter));
+        let event = |(at, step): (usize, &Step)| MessageEvent {
+            ordinal: at + 1,
+            kind: match step.to {
+                To::Read => MessageEventKind::Read,
+                To::Processed => MessageEventKind::Processed,
+                To::Quarantined => MessageEventKind::Quarantined,
+            },
+            at: step.at,
+            by_session: step.session.clone(),
+            by_box: mailbox.clone(),
+            prior_state: step.from.unwrap_or(MessageState::New),
+            notes: step.notes.clone(),
+            reason: step.reason.clone(),
+        };
+        letter.steps.iter().enumerate().map(event).collect()
+    }
+
+    /// Why a reply cannot close this message, when it cannot.
+    fn not_closed(&self, answered: &MessageId) -> Option<(MessageId, NotClosed)> {
+        let why = match self.mail.letter(answered) {
+            None => NotClosed::Unreadable,
+            Some(held) => held.aside.as_ref().map(|_| NotClosed::SetAside)?,
+        };
+        Some((answered.clone(), why))
+    }
+}
+
+/// One change of one message, by name.
+fn change(id: &MessageId, from: MessageState, to: To, at: Timestamp) -> Transition {
+    Transition {
+        message: id.clone(),
+        from,
+        to,
+        taker: None,
+        notes: None,
+        reason: None,
+        at,
+    }
+}
+
+/// What writes.
+impl<'a> Post<'a> {
+    /// The stored form of a text a caller sent: each mention is a name that does not move.
+    /// `beside` is the other text of the same write.
+    fn stored(&self, text: &str, beside: Option<&str>) -> Result<String, MailboxError> {
+        if let Some(told) = mention::forged_refusal(&[text]) {
+            return Err(MailboxError::InvalidMessage(told));
+        }
+        let (kinds, known) = (self.claims.kind_set(), Written(self.claims));
+        mention::resolved_beside(&kinds, text, beside.as_slice(), &known)
+            .map_err(|_| MailboxError::KindsNeverLoaded)
+    }
+
+    /// **Leave a message.** The same change closes what it answers and the sender's older words on
+    /// the thread, owes a person their push, and takes delivery of the poster's own mail.
+    pub fn post(
+        &self,
+        id: MessageId,
+        new: &NewMessage,
+        at: Timestamp,
+        push_at: Option<Timestamp>,
+        delivers: bool,
+    ) -> Decided<Posting> {
+        let to = self.whose(&new.to)?;
+        validate_sender(&new.sender)?;
+        validate_body(&new.body)?;
+        validate_subject(new.subject.as_deref())?;
+        let sender = self.sender(&new.sender).ok_or_else(|| {
+            MailboxError::InvalidMessage(format!(
+                "the sender {:?} names no object or app",
+                new.sender
+            ))
+        })?;
+        let mine = self.owner(&EntityId(new.sender.trim().into()));
+        let mine = mine.filter(|mine| self.is(mine, EntityKind::BOT));
+        if let Some(answered) = &new.in_reply_to {
+            validate_message_id(answered)?;
+            if !self.mail.holds(answered) {
+                return Err(MailboxError::UnknownMessage {
+                    attempted: answered.to_string(),
+                });
+            }
+        }
+        new.supersedes
+            .as_ref()
+            .map(|old| self.replaces(old, to, &sender))
+            .transpose()?;
+
+        let answers = new
+            .in_reply_to
+            .as_ref()
+            .and_then(|answered| self.mail.letter(answered));
+        let body = normalize_body(&new.body);
+        let subject = normalize_subject(new.subject.as_deref());
+        let posted = Posted {
+            message: id.clone(),
+            sender,
+            recipient: to.clone(),
+            subject: subject
+                .as_deref()
+                .map(|text| self.stored(text, Some(&body)))
+                .transpose()?,
+            body: self.stored(&body, subject.as_deref())?,
+            in_reply_to: new.in_reply_to.clone(),
+            thread_root: answers.map_or_else(|| id.clone(), |held| held.posted.thread_root.clone()),
+            supersedes: new.supersedes.clone(),
+            sent_at: new.sent_at,
+            sender_mail_waiting_at_send: mine.map(|mine| self.count(mine).counts.new),
+            posted_by_session: new.posted_by_session.clone(),
+        };
+        let mine = mine.filter(|_| delivers);
+        let mut changes = self.closed_by(&posted, answers, to, mine, at);
+        let delivery = mine.filter(|mine| *mine != to).map(|mine| {
+            let owed = self.owed(mine).filter(|letter| {
+                let id = &letter.posted.message;
+                new.supersedes.as_ref() != Some(id)
+                    && !changes.iter().any(|done| done.message == *id)
+            });
+            let (taken, messages) = self.taken(owed.collect(), TakenBy::Posting, at);
+            changes.extend(taken);
+            Delivery {
+                to: self.worn(mine),
+                messages,
+            }
+        });
+        let own = answers.filter(|held| mine == Some(self.owner_of(held)));
+        let own = own.map(|held| held.posted.message.clone());
+        let answered = own.filter(|id| {
+            changes
+                .iter()
+                .any(|done| done.message == *id && done.to == To::Processed)
+        });
+        let not_closed = new
+            .in_reply_to
+            .as_ref()
+            .and_then(|answered| self.not_closed(answered));
+        let owed = push_at.filter(|_| self.is(to, EntityKind::PERSON));
+        let letter = Letter::from(posted.clone());
+        let mut events = vec![MailEvent::MessagePosted(Box::new(posted))];
+        events.extend(changes.iter().cloned().map(MailEvent::MessageTransitioned));
+        events.extend(owed.map(|due_at| MailEvent::PushQueued {
+            message: id,
+            due_at,
+        }));
+        let posted = self.message(&letter).expect("a new message is served");
+        Ok(command::Prepared {
+            events,
+            answer: Posting {
+                posted,
+                answered,
+                not_closed,
+                changes,
+                delivery,
+            },
+        })
+    }
+
+    /// Whether a sender may replace this message with one to the same reader.
+    fn replaces(
+        &self,
+        old: &MessageId,
+        to: &ObjectId,
+        sender: &Sender,
+    ) -> Result<(), MailboxError> {
+        let held = self.named(old)?;
+        let attempted = old.to_string();
+        Err(MailboxError::CannotSupersede(
+            if held.posted.sender != *sender {
+                SupersedeRefusal::OtherSender { attempted }
+            } else if self.owner_of(held) != to {
+                let (sits_in, posting_into) = (self.name_of(self.owner_of(held)), self.name_of(to));
+                SupersedeRefusal::OtherBox {
+                    attempted,
+                    sits_in,
+                    posting_into,
+                }
+            } else if let Some(by) = self.mail.replaced_by(old) {
+                SupersedeRefusal::AlreadySuperseded {
+                    attempted,
+                    by: by.to_string(),
+                }
+            } else {
+                return Ok(());
+            },
+        ))
+    }
+
+    /// **What a post closes**: the message it answers, when that is the poster's own mail, and the
+    /// sender's older messages on the thread that were read. Only a person moves a person's mail.
+    fn closed_by(
+        &self,
+        posted: &Posted,
+        answers: Option<&'a Letter>,
+        to: &'a ObjectId,
+        mine: Option<&'a ObjectId>,
+        at: Timestamp,
+    ) -> Vec<Transition> {
+        let Some(answered) = &posted.in_reply_to else {
+            return Vec::new();
+        };
+        let close = |letter: &Letter, from, notes| {
+            let closed = change(&letter.posted.message, from, To::Processed, at);
+            Transition {
+                notes: Some(notes),
+                ..closed
+            }
+        };
+        let open = |state: &MessageState| matches!(state, MessageState::New | MessageState::Read);
+        let mine = answers.filter(|held| mine == Some(self.owner_of(held)));
+        let state = mine.and_then(|held| self.mail.state_of(held)).filter(open);
+        let own = mine.zip(state);
+        let own =
+            own.map(|(held, from)| close(held, from, format!("answered by {}", posted.message)));
+        let older = match self.is(to, EntityKind::PERSON) {
+            true => Vec::new(),
+            false => self.mail.from([&posted.sender]),
+        };
+        let older = older.into_iter().filter(|held| {
+            self.owner_of(held) == to
+                && held.posted.thread_root == posted.thread_root
+                && held.posted.sent_at <= posted.sent_at
+                && self.mail.state_of(held) == Some(MessageState::Read)
+                && !(own.is_some() && held.posted.message == *answered)
+        });
+        let words = "closed by a newer message from the same sender on this thread";
+        let older = older.map(|held| {
+            close(
+                held,
+                MessageState::Read,
+                format!("{words}: {}", posted.message),
+            )
+        });
+        own.clone().into_iter().chain(older).collect()
+    }
+
+    /// What an owner has not finished, oldest first.
+    fn owed(&self, owner: &'a ObjectId) -> impl Iterator<Item = &'a Letter> {
+        let owes = |state: MessageState| state.is_unprocessed();
+        self.mail_of(owner)
+            .into_iter()
+            .filter(move |held| self.mail.state_of(held).is_some_and(owes))
+    }
+
+    /// Hand these messages over. The new ones are taken by it, and the others come flagged.
+    fn taken(
+        &self,
+        owed: Vec<&'a Letter>,
+        taker: TakenBy,
+        at: Timestamp,
+    ) -> (Vec<Transition>, Vec<Delivered>) {
+        let mut changes = Vec::new();
+        let hand_over = |letter| {
+            let mut message = self.served(letter);
+            let fresh = message.state == MessageState::New;
+            if fresh {
+                changes.push(Transition {
+                    taker: Some(taker),
+                    ..change(&message.id, message.state, To::Read, at)
+                });
+                (message.state, message.taken_by) = (MessageState::Read, None);
+            }
+            // One read before takers were kept names this reader, and nothing is stored for it.
+            message.taken_by.get_or_insert(taker);
+            Delivered {
+                message,
+                seen_before: !fresh,
+            }
+        };
+        let messages = owed.into_iter().map(hand_over).collect();
+        (changes, messages)
+    }
+
+    /// **Take delivery of all an owner is owed**, oldest first.
+    pub fn read_all(&self, owner: &EntityId, taker: TakenBy, at: Timestamp) -> Decided<Delivery> {
+        let owner = self.whose(owner)?;
+        let (changes, messages) = self.taken(self.owed(owner).collect(), taker, at);
+        let events = changes
+            .into_iter()
+            .map(MailEvent::MessageTransitioned)
+            .collect();
+        Ok(command::Prepared {
+            events,
+            answer: Delivery {
+                to: self.worn(owner),
+                messages,
+            },
+        })
+    }
+
+    /// Take one message. Only one that nobody has taken moves.
+    pub fn read_one(&self, id: &MessageId, at: Timestamp) -> Decided<Delivered> {
+        let letter = self.named(id)?;
+        let message = self.served(letter);
+        if message.state != MessageState::New {
+            return Ok(command::Prepared::nothing(Delivered {
+                message,
+                seen_before: true,
+            }));
+        }
+        let (changes, mut messages) = self.taken(vec![letter], TakenBy::Reading, at);
+        let events = changes
+            .into_iter()
+            .map(MailEvent::MessageTransitioned)
+            .collect();
+        Ok(command::Prepared {
+            events,
+            answer: messages.remove(0),
+        })
+    }
+
+    /// Whether this is a person's mail, readable or not. No bot is told anything else about it.
+    pub fn is_private(&self, id: &MessageId) -> bool {
+        self.mail
+            .left_for(id)
+            .is_some_and(|owner| self.is(owner, EntityKind::PERSON))
+    }
+
+    fn own(&self, id: &MessageId, owner: &ObjectId) -> Result<&'a Letter, MailboxError> {
+        if self.is_private(id) && !self.is(owner, EntityKind::PERSON) {
+            return Err(MailboxError::Private(id.clone()));
+        }
+        let letter = self.named(id)?;
+        let sits_in = self.owner_of(letter);
+        if sits_in != owner {
+            let (mailbox, by) = (self.name_of(sits_in), self.name_of(owner));
+            return Err(MailboxError::NotYourMessage {
+                attempted: id.to_string(),
+                mailbox,
+                by,
+            });
+        }
+        Ok(letter)
+    }
+
+    /// **Finish messages, all or none.** One already finished, or replaced before it was taken, is
+    /// left as it is.
+    pub fn finish(
+        &self,
+        ids: &[MessageId],
+        owner: &EntityId,
+        notes: Option<&str>,
+        at: Timestamp,
+    ) -> Decided<(Vec<Message>, Vec<Transition>)> {
+        let owner = self.whose(owner)?;
+        validate_notes(notes)?;
+        let notes = normalize_notes(notes)
+            .map(|text| self.stored(&text, None))
+            .transpose()?;
+        let (mut changes, mut messages) = (Vec::<Transition>::new(), Vec::<Message>::new());
+        for id in ids {
+            let mut message = self.served(self.own(id, owner)?);
+            if messages.iter().any(|held| held.id == *id) {
+                continue;
+            }
+            if message.state.is_unprocessed() {
+                let notes = notes.clone();
+                message.notes = notes.as_deref().map(|text| self.shown(text));
+                changes.push(Transition {
+                    notes,
+                    ..change(id, message.state, To::Processed, at)
+                });
+                message.state = MessageState::Processed;
+            }
+            messages.push(message);
+        }
+        let events = changes
+            .iter()
+            .cloned()
+            .map(MailEvent::MessageTransitioned)
+            .collect();
+        Ok(command::Prepared {
+            events,
+            answer: (messages, changes),
+        })
+    }
+
+    /// **Set a message aside on purpose.** No verb lifts it, so a finished record is refused.
+    pub fn set_aside(
+        &self,
+        id: &MessageId,
+        owner: &EntityId,
+        reason: &str,
+        at: Timestamp,
+    ) -> Decided<(Quarantined, MessageState)> {
+        let owner = self.whose(owner)?;
+        let message = self.served(self.own(id, owner)?);
+        refuse_quarantine_of(id, message.state)?;
+        let stored = self.stored(reason.trim(), None)?;
+        let reason = self.shown(&stored);
+        let aside = Transition {
+            reason: Some(stored),
+            ..change(id, message.state, To::Quarantined, at)
+        };
+        let answer = Quarantined {
+            id: id.clone(),
+            owner: message.to,
+            reason,
+            at,
+        };
+        Ok(command::Prepared {
+            events: vec![MailEvent::MessageTransitioned(aside)],
+            answer: (answer, message.state),
+        })
+    }
+}
+
+/// What to do about a push that is owed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Due {
+    Send(Box<Message>),
+    Over(PushEnd),
+}
+
+/// Pushes to a person.
+impl Post<'_> {
+    /// **Whether an owed push is still wanted.** One whose message is finished or gone is
+    /// withdrawn, and one found past its window is given up on, not sent late.
+    pub fn push_start(
+        &self,
+        id: &MessageId,
+        at: Timestamp,
+        policy: &Policy,
+    ) -> Decided<Option<Due>> {
+        let letter = self.mail.letter(id);
+        let push = letter
+            .and_then(|letter| letter.push.as_ref())
+            .filter(|push| push.ended.is_none());
+        let Some((letter, push)) = letter.zip(push) else {
+            return Ok(command::Prepared::nothing(None));
+        };
+        let end = match self
+            .message(letter)
+            .filter(|message| message.state.is_unprocessed())
+        {
+            _ if at > policy.deadline(push.first_due) => PushEnd::Abandoned,
+            Some(message) => {
+                return Ok(command::Prepared::nothing(Some(Due::Send(Box::new(
+                    message,
+                )))));
+            }
+            None => PushEnd::Withdrawn,
+        };
+        let events = vec![MailEvent::PushFinished {
+            message: id.clone(),
+            outcome: end,
+            at,
+        }];
+        Ok(command::Prepared {
+            events,
+            answer: Some(Due::Over(end)),
+        })
+    }
+
+    /// **How one attempt went**, and when the next is owed. A failure is tried again after the
+    /// policy's wait, until the window has run out.
+    pub fn push_result(
+        &self,
+        id: &MessageId,
+        sent: bool,
+        at: Timestamp,
+        policy: &Policy,
+    ) -> Decided<Option<Timestamp>> {
+        let push = self.mail.letter(id).and_then(|letter| letter.push.as_ref());
+        let Some(push) = push.filter(|push| push.ended.is_none()) else {
+            return Ok(command::Prepared::nothing(None));
+        };
+        let (attempt, deadline) = (push.attempts + 1, policy.deadline(push.first_due));
+        let retry = at
+            .checked_add(policy.delay_after(attempt))
+            .unwrap_or(deadline)
+            .min(deadline);
+        let (outcome, next, end) = match sent {
+            true => (PushOutcome::Sent, None, Some(PushEnd::Sent)),
+            false if at >= deadline => (PushOutcome::Failed, None, Some(PushEnd::Abandoned)),
+            false => (PushOutcome::Failed, Some(retry), None),
+        };
+        let message = id.clone();
+        let tried = MailEvent::PushAttempted {
+            message: message.clone(),
+            attempt,
+            outcome,
+            at,
+            next_due: next,
+        };
+        let over = end.map(|outcome| MailEvent::PushFinished {
+            message,
+            outcome,
+            at,
+        });
+        Ok(command::Prepared {
+            events: std::iter::once(tried).chain(over).collect(),
+            answer: next,
+        })
+    }
+}

@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::AppState;
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::mail::testing::Mail;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -50,13 +50,11 @@ pub struct Story {
     /// stores, raw: the index, the decorators and the registry are what a
     /// restart rebuilds, and rebuilding them is the point.
     world: World,
-    mail: Arc<Mail>,
     /// **The counting lane and the sessions log** the server counts its calls through.
     counting: Arc<jojobot_adapters::counting::Counting>,
     session_log: jojobot_domain::log::sessions::Sessions,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
-    log_ledger: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **The log stack the server serves from**, for what a story stages past the verbs.
     stack: Option<Arc<crate::support::log_stack::LogStack>>,
     /// **The one writer of this story's server**, which subscribers read the State's
@@ -540,28 +538,11 @@ impl Story {
         story
     }
 
-    pub fn log_requests(&self) -> Arc<jojobot_domain::request::Ledger> {
-        self.log_ledger
-            .clone()
-            .expect("the story serves the log ledger")
-    }
-
     /// **The log this story's server writes**, for what no verb can put there: a batch
     /// another build wrote.
     pub fn log(&self) -> jojobot_domain::log::testing::InMemoryLog {
         let World::Log(log) = self.world.clone();
         log
-    }
-
-    /// **The next commit of the part called `part` fails once and stores
-    /// nothing**, as a store that stops between two parts of one write. The part
-    /// before it stands.
-    pub fn fails_the_next_commit_of(&self, part: &str) {
-        self.faults.fail_the_next_commit_of(part);
-    }
-
-    pub fn assert_failed_mail_commits(&self, kinds: &[&str]) {
-        self.faults.assert_failed_mail_commits(kinds);
     }
 
     /// Every commit from now on fails as `how`, with or without a request id.
@@ -587,13 +568,6 @@ impl Story {
         self.faults.refuse_whole_commits(words);
     }
 
-    /// **Every commit of the part called `part` is refused by a rule**, with
-    /// `words`, and stores nothing: a store that answers and says no, as against
-    /// one that is down. The same call sent again is refused the same way.
-    pub fn refuses_every_commit_of(&self, part: &str, words: &str) {
-        self.faults.refuse_every_commit_of(part, words);
-    }
-
     /// Seed posting permission for stories about other mail behavior.
     pub async fn permit_operator_posts(&self, bots: &str) {
         let mut setting = build_new_fact(
@@ -615,7 +589,7 @@ impl Story {
 
     /// The same sessions log the served handlers read and write.
     pub fn session_log(&self) -> jojobot_domain::log::sessions::Sessions {
-        self.mail.sessions()
+        self.session_log.clone()
     }
 
     /// A historical run in the served State, with the bot resolved from claims.
@@ -683,8 +657,11 @@ impl Story {
     }
 
     /// The mailbox store under this story's server, for the same reason.
-    pub fn mail_store(&self) -> Arc<Mail> {
-        self.mail.clone()
+    pub fn mail_store(&self) -> Mail {
+        Mail {
+            reads: self.reads(),
+            writes: self.writes(),
+        }
     }
 
     /// **The kind of every event the log holds**, in order, without the counts of
@@ -899,30 +876,21 @@ impl Story {
         let World::Log(log) = world;
         let opened = crate::support::log_stack::LogStack::open(clock, Some(log)).await;
         let faults = Arc::new(commit_faults::CommitFaults::default());
-        let raw_mail = Mail::over_log(
-            faults.over_families(opened.harness.writer().family_port()),
-            clock,
+        let session_log = jojobot_domain::log::sessions::Sessions::over_log(
+            faults.over(opened.harness.writer().family_port()),
         )
         .serialised_by(opened.harness.writer().serial());
-        let mail_store = Arc::new(if push.is_some() {
-            raw_mail.pushing()
-        } else {
-            raw_mail
-        });
         let indexed = opened.indexed.clone();
         let index = indexed.index();
         let memory_index = indexed.clone();
         let wired = jojobot::wiring::assemble_ports(
             indexed.clone(),
-            mail_store.clone(),
+            session_log.clone(),
             // **The server's own clock, as the binary wires it**: a run's history
             // is stamped on the day the server is acting out.
             clock,
         );
         let search = wired.search;
-        let boxes: Arc<Mail> = wired.mailboxes;
-        let boxes_for_seed = boxes.clone();
-        let session_log = boxes.sessions();
         let counting = wired.counting.clone();
         // **The startup passes the binary runs, by the same function** —
         // the handle registry filled from the board, and the default identity,
@@ -930,7 +898,7 @@ impl Story {
         // store that already holds runs from an earlier spawn, so the registry
         // must be filled as a real restart fills it. Run before anything serves,
         // as the binary does.
-        let stack = opened.start(clock, &boxes_for_seed).await;
+        let stack = opened.start(clock).await;
         let served_stack = &stack;
         let seed_writes = served_stack.harness.writes.clone();
         let seed_reads = served_stack.harness.reads.clone();
@@ -939,13 +907,7 @@ impl Story {
         // task of its own.** A story is deterministic, so it sends them here and
         // waits, which leaves every box as a started binary leaves it a moment
         // later.
-        jojobot_mcp::release_notes::send_unsent_notes(
-            &seed_writes,
-            &seed_reads,
-            &boxes_for_seed,
-            &clock,
-        )
-        .await;
+        jojobot_mcp::release_notes::send_unsent_notes(&seed_writes, &seed_reads, &clock).await;
         // **The operator's own window is served too, over the same state.**
         // A story that could not open a page could not tell whether what it
         // wrote is visible to the one reader who does not speak MCP — and every
@@ -963,20 +925,7 @@ impl Story {
             reqwest::Client::new(),
         );
         let writer = served_stack.harness.writer();
-        let runner = push.map(|(notifier, policy)| {
-            Arc::new(jojobot::push::Runner::start(
-                boxes.clone(),
-                notifier,
-                policy,
-            ))
-        });
-        let nudge = runner
-            .clone()
-            .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, runner));
-        let log_requests = stack
-            .harness
-            .requests_over(faults.over(stack.harness.port()));
-        let (reads, writes, search, ledger): (_, _, _, Arc<jojobot_domain::request::Ledger>) = {
+        let (reads, writes, search) = {
             let stack = served_stack;
             (
                 stack.harness.reads.clone(),
@@ -993,17 +942,32 @@ impl Story {
                         Some(hand) => writes.on_a_clock_that_moves(hand),
                         None => writes,
                     };
-                    match after {
+                    let writes = match after {
                         Some(after) => {
                             writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
                         }
                         None => writes,
+                    };
+                    if push.is_some() {
+                        writes.pushing()
+                    } else {
+                        writes
                     }
                 },
                 search,
-                log_requests.clone(),
             )
         };
+        let runner = push.map(|(notifier, policy)| {
+            Arc::new(jojobot::push::Runner::start(
+                reads.clone(),
+                writes.clone(),
+                notifier,
+                policy,
+            ))
+        });
+        let nudge = runner
+            .clone()
+            .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, runner));
         let state = AppState {
             apps,
             metrics: None,
@@ -1016,11 +980,9 @@ impl Story {
             search,
             session_log: session_log.clone(),
             counting: counting.clone(),
-            mailboxes: boxes,
             teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
                 stack.harness.writer(),
             )),
-            requests: Some(ledger),
             registry,
             ui: Some(Arc::new(ui)),
             // The shape a story runs against is the one a fresh instance
@@ -1043,11 +1005,9 @@ impl Story {
             ct,
             bot: bot.to_string(),
             world: world_for_restart,
-            mail: mail_store,
             counting,
             session_log,
             faults,
-            log_ledger: Some(log_requests),
             stack: Some(Arc::new(stack)),
             reads,
             writes,
@@ -1130,17 +1090,8 @@ impl Story {
     /// A story uses it for the claim a verb cannot make about itself, that a
     /// refusal moved nothing and that a post landed.
     pub async fn mail_held_by(&self, owner: &str) -> (usize, usize, usize) {
-        let boxes = self.mail.list_mailboxes().await.expect("the board reads");
-        boxes
-            .iter()
-            .filter(|held| held.owner.as_str() == owner)
-            .fold((0, 0, 0), |(new, read, done), held| {
-                (
-                    new + held.counts.new,
-                    read + held.counts.read,
-                    done + held.counts.processed,
-                )
-            })
+        let counts = self.mail_store().counts(owner);
+        (counts.new, counts.read, counts.processed)
     }
 
     /// **How many messages a person's box holds in each state**, `(new, read,
@@ -1181,47 +1132,11 @@ impl Story {
     /// bot has a verb that does this, so the story reaches past the surface, as
     /// the operator does.
     pub async fn operators_mail(&self, owner: &str) -> Vec<(String, String)> {
-        let boxes: Vec<_> = self
-            .mail
-            .list_mailboxes()
-            .await
-            .expect("the board reads")
+        self.mail_store()
+            .of(owner)
             .into_iter()
-            .filter(|held| held.owner.as_str() == owner)
-            .map(|held| held.name)
-            .collect();
-        let mut held: Vec<_> = self
-            .mail
-            .scan_messages()
-            .await
-            .expect("the store scans")
-            .into_iter()
-            .filter(|message| boxes.contains(&message.mailbox))
-            .collect();
-        held.sort_by_key(|message| message.sent_at);
-        held.into_iter()
             .map(|message| (message.subject.unwrap_or_default(), message.body))
             .collect()
-    }
-
-    /// **Give a bot a second box, straight in the store.** No verb on the
-    /// served surface does this: a box opens with its bot. It is the damage
-    /// every read of a box is entitled to refuse over, planted the only way it
-    /// can arrive.
-    pub async fn plant_a_second_box(&self, bot: &str, name: &str) {
-        let written = self
-            .mail
-            .create_mailbox(
-                &jojobot_domain::mailbox::MailboxName(name.to_string()),
-                &jojobot_domain::memory::EntityId(bot.to_string()),
-                None,
-            )
-            .await
-            .expect("the store writes it");
-        assert!(
-            matches!(written, jojobot_domain::mailbox::Guarded::Written(_)),
-            "the second box {name:?} was never opened, so there is no damage to meet"
-        );
     }
 
     /// **Do the operator's act on a message: submit the Mark processed form on
@@ -1272,22 +1187,7 @@ impl Story {
     /// what the operator does uses [`Story::mark_processed_on_the_page`].
     pub async fn retire_in_the_store(&self, id: &str) {
         let id = jojobot_domain::mailbox::MessageId(id.to_string());
-        let filed_in = self
-            .mail
-            .message_by_id(&id)
-            .await
-            .expect("the store reads the message")
-            .expect("the message is filed")
-            .mailbox;
-        self.mail
-            .mark_processed(
-                &id,
-                &filed_in,
-                None,
-                jojobot_domain::mailbox::Acting::anyone_anytime(),
-            )
-            .await
-            .expect("the store retires it");
+        self.mail_store().finish(&id, None).await;
     }
 
     /// **Open the operator's own page for a handle, the way a browser does.**

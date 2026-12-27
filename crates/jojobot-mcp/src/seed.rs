@@ -31,13 +31,9 @@
 //! one. A vocabulary is what a writer fills in; what to do about a rhythm that
 //! has gone quiet is a separate capability.
 
-use jojobot_domain::log::mail::Mail;
-use std::sync::Arc;
-
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::guard;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
@@ -231,8 +227,6 @@ pub enum Seeded {
     Created,
     /// It was already there and was left exactly as it was.
     AlreadyThere,
-    /// The bot was already there without its box, and now the box is there.
-    BoxOpened,
     /// The store could not be reached. Nothing was written.
     Unreachable(String),
 }
@@ -249,61 +243,42 @@ pub struct StartupSeeds {
 }
 
 /// **The seeding passes a boot runs once the stores are wired**, as one call: the
-/// shipped identities with their boxes, the instance record, and the shipped types.
+/// shipped identities, the instance record, and the shipped types.
 /// The binary's boot and the test harness both call it, so a pass that breaks here
 /// reddens the boot and every case that boots a stack.
-pub async fn startup_seeds(
-    writes: &Writes,
-    reads: &Reads,
-    mailboxes: &Arc<Mail>,
-    clock: &Clock,
-) -> StartupSeeds {
+pub async fn startup_seeds(writes: &Writes, reads: &Reads, clock: &Clock) -> StartupSeeds {
     StartupSeeds {
-        identities: ensure_shipped_identities(writes, reads, mailboxes, clock).await,
+        identities: ensure_shipped_identities(writes, reads, clock).await,
         instance: ensure_instance_record(writes, reads).await,
         types: ensure_shipped_types(writes).await,
     }
 }
 
-/// Make sure every shipped bot exists, with its mailbox. One answer per bot,
+/// Make sure every shipped bot exists. One answer per bot,
 /// in the order of [`SHIPPED_BOTS`].
 pub async fn ensure_shipped_identities(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) -> Vec<(&'static str, Seeded)> {
     let mut seeded = Vec::new();
     for (handle, name) in SHIPPED_BOTS {
         seeded.push((
             handle,
-            ensure_identity(writes, reads, mailboxes, clock, handle, name).await,
+            ensure_identity(writes, reads, clock, handle, name).await,
         ));
     }
     seeded
 }
 
-/// Make sure the default identity exists, with its mailbox.
-pub async fn ensure_default_identity(
-    writes: &Writes,
-    reads: &Reads,
-    mailboxes: &Arc<Mail>,
-) -> Seeded {
-    ensure_identity(
-        writes,
-        reads,
-        mailboxes,
-        &Clock::default(),
-        DEFAULT_BOT,
-        "Assistant",
-    )
-    .await
+/// Make sure the default identity exists.
+pub async fn ensure_default_identity(writes: &Writes, reads: &Reads) -> Seeded {
+    ensure_identity(writes, reads, &Clock::default(), DEFAULT_BOT, "Assistant").await
 }
 
 /// **Idempotent, and it never changes an existing bot.** A live instance has
 /// one with facts on it — rules somebody wrote — so a seed that overwrote
-/// would be a data-loss bug wearing a setup step's clothes. The one thing it
-/// adds to a bot that exists is the box the bot lacks.
+/// would be a data-loss bug wearing a setup step's clothes.
 ///
 /// **A shipped handle is the software's own, so it is created past the name
 /// screen.** A thing whose name resembles the bot must not keep the bot from
@@ -313,36 +288,22 @@ pub async fn ensure_default_identity(
 async fn ensure_identity(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<Mail>,
     clock: &Clock,
     handle: &str,
     name: &str,
 ) -> Seeded {
     let id = EntityId(handle.to_string());
-    let box_name = MailboxName(id.slug().to_string());
 
     // **Read through the State, written through the port.** A read that fails is
     // `Unreachable`, never a bot that is not there: seeding on it would write over a
     // thing the State could not show.
     match reads.list_entities(Some(EntityKind::BOT)) {
-        // A bot folded into another is no identity (rule 466): it keeps its
-        // handle, so nothing is created, and no box is opened for it.
-        Ok(bots) if bots.iter().any(|b| b.id == id && b.merged_into.is_some()) => {
-            return Seeded::AlreadyThere;
-        }
-        Ok(bots) if bots.iter().any(|b| b.id == id) => {
-            return match mailboxes.list_mailboxes().await {
-                Ok(boxes) if boxes.iter().any(|b| b.name == box_name) => Seeded::AlreadyThere,
-                Ok(_) => open_box(mailboxes, &box_name, &id, Seeded::BoxOpened).await,
-                Err(e) => Seeded::Unreachable(e.to_string()),
-            };
-        }
+        Ok(bots) if bots.iter().any(|bot| bot.id == id) => return Seeded::AlreadyThere,
         Ok(_) => {}
         Err(e) => return Seeded::Unreachable(e.to_string()),
     }
 
-    // The box opens with the bot, inside the same act, and a name near a shipped one is no
-    // question here: the software makes the handles it ships.
+    // A name near a shipped one is no question here: the software makes the handles it ships.
     let new = NewEntity::new(id.clone(), name, "jojobot");
     let day = clock.today_in(&jiff::tz::TimeZone::UTC);
     let made = writes.decide(Actor::System("jojobot".into()), None, move |turn| {
@@ -359,7 +320,6 @@ async fn ensure_identity(
             }
             Err(refused) => return Err(refused),
         }
-        turn.open_box(&new.id)?;
         Ok::<_, MemoryError>(((), String::new()))
     });
     match made.await {
@@ -370,21 +330,6 @@ async fn ensure_identity(
 
 /// The reason a shipped handle is created over a resemblance.
 const SHIPPED_REASON: &str = "a handle the software ships, created by the software itself";
-
-/// Open a bot's box. The bot may have landed without its box; the next boot
-/// finds that and comes here again.
-async fn open_box(
-    mailboxes: &Arc<Mail>,
-    box_name: &MailboxName,
-    owner: &EntityId,
-    done: Seeded,
-) -> Seeded {
-    match mailboxes.create_mailbox(box_name, owner, None).await {
-        Ok(jojobot_domain::mailbox::Guarded::Written(_)) => done,
-        Ok(_) => Seeded::Unreachable(format!("the box for {owner} was refused")),
-        Err(e) => Seeded::Unreachable(e.to_string()),
-    }
-}
 
 /// **Make sure the instance's own record exists**, so the first write onto it
 /// (the operator, the zone, a setting) needs no `add_entity` that only exists
@@ -442,7 +387,7 @@ mod tests {
         memory.reads.clone()
     }
 
-    fn ports() -> (crate::harness::Served, Arc<Mail>) {
+    fn ports() -> (crate::harness::Served, Mail) {
         let memory = crate::harness::Served::bare();
         let mail = memory.mail.clone();
         (memory, mail)
@@ -679,10 +624,6 @@ mod tests {
             .expect("the fixture owner is admitted");
         // One letter off `assistant` — a near miss by the mailbox guard's own
         // budget.
-        let opened = mailboxes
-            .create_mailbox(&MailboxName("assistan".into()), &other, None)
-            .await
-            .expect("create ok");
         assert!(
             matches!(opened, jojobot_domain::mailbox::Guarded::Written(_)),
             "an empty board blocks nothing: {opened:?}"

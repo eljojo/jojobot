@@ -84,6 +84,36 @@ async fn a_write_to_a_thing_in_a_merge_loop_is_stored_damage() {
     carries(&answer, None, &[]);
 }
 
+/// The record refuses a bot as the operator, and a merge of the operator is
+/// refused, so only a merge from before that rule leaves a bot there.
+#[tokio::test]
+async fn an_operator_that_an_old_merge_folded_into_a_bot_gets_no_mail() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    one.add("bot:theta", "Theta").await;
+    one.add("person:milhouse", "Milhouse").await;
+    one.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who runs this",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+    story
+        .merge_listing_no_claims("person:milhouse", "bot:theta")
+        .await;
+    let answer = refuses(
+        &story,
+        &one,
+        (
+            "post_message",
+            json!({"to": "bot:theta", "body": "the kiln is cold"}),
+        ),
+        "RefusesANonPersonOperator",
+        "change",
+    )
+    .await;
+    carries(&answer, Some(json!("bot:theta")), &[]);
+}
+
 #[tokio::test]
 async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_runs() {
     let (story, one) = Story::begin_with_session("bot:otto").await;
@@ -164,7 +194,7 @@ async fn a_message_the_store_cannot_read_is_quarantined() {
     let marge = story.as_bot("bot:marge").await;
     one.attempt("post_message", json!({"to": "marge", "body": "the box"}))
         .await;
-    story.mail_is_unreadable_in("marge", "4213").await;
+    story.mail_is_unreadable_in("bot:marge", "4213").await;
     let answer = refuses(
         &story,
         &marge,

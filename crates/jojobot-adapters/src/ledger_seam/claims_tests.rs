@@ -252,7 +252,7 @@ async fn a_store_with_no_snapshot_table_keeps_what_was_written_across_two_restar
             writer
                 .run(async move {
                     written
-                        .submit_members(None, super::Seam::members(vec![], claims_events()), at(1))
+                        .submit_members(super::Seam::members(vec![], claims_events()), at(1))
                         .await
                 })
                 .await

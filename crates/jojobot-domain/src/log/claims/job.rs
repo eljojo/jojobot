@@ -113,7 +113,7 @@ pub use testing::test_job;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request::context::Context;
+    use crate::request::Context;
 
     fn job() -> CaptureJob {
         CaptureJob {

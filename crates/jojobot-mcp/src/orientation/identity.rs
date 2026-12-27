@@ -350,25 +350,6 @@ fn identity_layer(name: &'static str, body: serde_json::Value) -> crate::answer:
     )
 }
 
-/// A box block as the one core layer `owned_mailbox`.
-fn box_layer(body: serde_json::Value) -> crate::answer::compose::Layer {
-    identity_layer("owned_mailbox", body)
-}
-
-pub(super) fn unavailable_box(bot: &EntityId) -> crate::answer::compose::Layer {
-    box_layer(serde_json::json!({
-        "available": false,
-        "note": format!(
-            "the mailbox world is not reachable right now, so jojobot cannot say \
-             whether your box exists or what is waiting in it — its tools will say \
-             why. What is not in doubt is its NAME: a box is named for the bot that \
-             owns it, so yours is '{}'. Treat that as the name to expect, not as \
-             confirmation it is there.",
-            bot.slug()
-        ),
-    }))
-}
-
 /// **What the identity a boot carries is built from.** See
 /// [`Jojobot::identity_layers`].
 pub(crate) struct IdentityParts<'a> {
@@ -378,7 +359,7 @@ pub(crate) struct IdentityParts<'a> {
     pub(crate) in_force: &'a [Fact],
     pub(crate) seat_count: usize,
     pub(crate) as_of: jiff::civil::Date,
-    pub(crate) owned_mailbox: Vec<crate::answer::compose::Layer>,
+    pub(crate) owned_mailbox: crate::answer::compose::Layer,
 }
 
 /// Said beside the rules an answer to the offer carries.
@@ -484,11 +465,7 @@ impl Jojobot {
                     .into(),
             ),
         ];
-        if owned_mailbox.is_empty() {
-            layers.push(box_layer(serde_json::Value::Null));
-        } else {
-            layers.extend(owned_mailbox);
-        }
+        layers.push(owned_mailbox);
         // **Not truncate-then-hunt.** A retired rule (filtered above) is not
         // withheld information a session might want, and gets no marker —
         // that discipline is unchanged. A rule IN FORCE but left at home is
@@ -549,381 +526,26 @@ impl Jojobot {
         layers
     }
 
-    /// The live state of the box a bot owns — **and the one place jojobot heals
-    /// one that is missing.**
-    ///
-    /// A box opens with its bot, so a bot whose box is absent is damage: an
-    /// `add_entity` that wrote the identity and then failed to open the box, or
-    /// a record predating the rule. The operator's ruling is that jojobot fixes
-    /// it rather than filing it — *"the system should auto heal next time when
-    /// it notices it's not there but it should. and notify the agent that the
-    /// message/box wasn't created."*
-    ///
-    /// **This is not rule 18 being bent.** The intentional act already happened:
-    /// somebody stood up the bot, and a bot's box is part of what a bot IS
-    /// rather than a second thing they forgot to ask for. Healing completes an
-    /// interrupted act; it mints nothing nobody asked for. The repair is only
-    /// legitimate because it needs no judgement — the owner is in hand and the
-    /// name is derived from it, so there is exactly one correct box.
-    ///
-    /// **Boot is the only place that heals**, and that is a deliberate limit.
-    /// Counting a box and scoping a listing are pure reads of the board, and
-    /// healing there would make every read a potential write. `post_message`
-    /// names somebody *else's* box: writing another identity's infrastructure is
-    /// not this caller's act, and the owner heals it the moment it boots — which
-    /// is the next time anyone would drain it anyway. A message is not more
-    /// delivered for a box existing that nobody has booted to read.
-    pub(crate) async fn owned_mailbox(
-        &self,
+    /// A booting bot's own mail, as its boot shows it. One folded into another is no identity
+    /// (rule 466), and its mail is read by that one.
+    pub(crate) fn owned_mailbox(
         entity: &Entity,
-    ) -> Result<crate::answer::compose::Layer, McpError> {
-        let bot = &entity.id;
-        // The mailbox half degrades on its own, exactly as the snapshot's does.
-        // Hard-erroring here made every box-owning identity unbootable over an
-        // outage in the *other* world — while its charter and its rules, the
-        // things a session most needs, were sitting right there in Memory.
-        let boxes = match self.mailboxes.list_mailboxes().await {
-            Ok(boxes) => boxes,
-            Err(_) => {
-                // Not `null`, which is the answer for a bot that owns no box:
-                // jojobot does not know whether it owns one, and saying it does
-                // not would be a guess a session would act on.
-                // **What is unknowable is EXISTENCE, not the name.** A box is
-                // named for the bot that owns it, by construction — `add_entity`
-                // opens it that way and the heal repairs it that way — so a
-                // caller left with "jojobot cannot say which box is yours" was
-                // being told a mystery about the one half that is derivable
-                // from what it already holds. What jojobot genuinely cannot say
-                // is whether that box is there and what is in it, and the
-                // difference matters to a caller deciding whether to wait or to
-                // report damage.
-                //
-                // `name` stays null deliberately. Filling it in would be
-                // asserting a box exists that jojobot cannot see, and the store
-                // predates the name-is-the-handle rule — a box owned under some
-                // other name is a thing history can hold. The note says what is
-                // derivable; the field goes on saying only what is read.
-                return Ok(unavailable_box(bot));
-            }
+        mail: Option<Mailbox>,
+    ) -> crate::answer::compose::Layer {
+        let mut body = match mail.filter(|_| entity.merged_into.is_none()) {
+            Some(mail) => mailbox_json(&mail),
+            None => serde_json::json!({
+                "name": null,
+                "note": "this bot was folded into another bot, which has its mail",
+            }),
         };
-
-        // **A lookup by owner, not a claim read.** A box is created for
-        // somebody, so ownership is stated once on the box itself — there is no
-        // second field on the bot's record to keep in step with it.
-        //
-        // A box this bot owns is a box that exists — ownership is stated on
-        // the box, so there is no separate "claimed but not yet created" state
-        // to handle, and no `exists` field either.
-        //
-        // **Owning several boxes is damage, and it is reported rather than
-        // resolved.** One box per bot is settled everywhere else on this
-        // surface, and this is the field a boot points every session at: taking
-        // the first match hands a session half its mail, counted, as the whole
-        // of it — and hands it that beside a snapshot in the same payload
-        // refusing to weigh the very same box. The heal does not run here
-        // either. It is legitimate only because there is exactly one correct
-        // box; with two on the board, which one is real is not derivable, so
-        // nothing opens, merges or picks one.
-        let mut owned: Vec<Mailbox> = boxes.into_iter().filter(|b| &b.owner == bot).collect();
-        match owned.len() {
-            1 => {
-                let mut mailbox = owned.remove(0);
-                // Mail owns the stable object, so a claims rename changes the owner
-                // it reports before the follow-up changes the box's stored name.
-                let unfinished = mailbox.name != MailboxName::named_for(bot)
-                    && self.reads.former_handles().iter().any(|former| {
-                        Some(&former.badge) == entity.badge.as_ref()
-                            && MailboxName::named_for(&former.former) == mailbox.name
-                    });
-                let mut repair_error = None;
-                if unfinished {
-                    match self.mailboxes.repoint_owner(bot, bot).await {
-                        Ok(repointed) => mailbox = repointed.unwrap_or(mailbox),
-                        // The existing box still reads. A failed name repair must
-                        // not withhold the charter and rules needed to use it.
-                        Err(err) => repair_error = Some(err),
-                    }
-                }
-                let mut body = Self::owned_box(std::slice::from_ref(&mailbox)).body;
-                if let Some(obj) = body.as_object_mut() {
-                    if unfinished {
-                        obj.insert("healed".into(), repair_error.is_none().into());
-                    }
-                    if let Some(err) = repair_error {
-                        let note = if matches!(&err, mailbox::MailboxError::NameTaken { .. }) {
-                            obj.insert(
-                                "refusal_code".into(),
-                                crate::mailboxes::mailbox_refusal_code(&err).into(),
-                            );
-                            if let Some(word) = crate::mailboxes::mailbox_lane(&err).0 {
-                                obj.insert(
-                                    crate::answer::FixBy::KEY.into(),
-                                    word.as_token().into(),
-                                );
-                            }
-                            err.to_string()
-                        } else {
-                            crate::boundary::store_failed(
-                                "repairing the mailbox name",
-                                &err.to_string(),
-                            )
-                        };
-                        obj.insert("note".into(), note.into());
-                    }
-                }
-                Ok(box_layer(body))
-            }
-            0 => match self.box_under_a_former_handle(entity).await? {
-                Some(found) => Ok(found),
-                // **A bot folded into another is no identity** (rule 466), so a
-                // boot as its handle heals no box for it.
-                None if entity.merged_into.is_some() => Ok(box_layer(serde_json::json!({
-                    "available": true,
-                    "name": serde_json::Value::Null,
-                    "note": "this bot was folded into another bot and has no box; a boot does \
-                             not open one for a folded bot",
-                }))),
-                None => Ok(self.heal_missing_box(bot).await),
-            },
-            _ => Ok(Self::owned_box(&owned)),
-        }
-    }
-
-    pub(crate) fn owned_box(owned: &[Mailbox]) -> crate::answer::compose::Layer {
-        let mut body = match owned {
-            [] => return box_layer(serde_json::Value::Null),
-            [mailbox] => {
-                let mut body = mailbox_json(mailbox);
-                let read = body["counts"]["read"].as_u64().unwrap_or(0);
-                for layer in crate::mailboxes::wire::owed_read_layers(read) {
-                    body[layer.name] = layer.body;
-                }
-                body
-            }
-            _ => {
-                let mut body = several_boxes_json(owned.iter());
-                // The board answered, so this is a ruling about what is on
-                // it rather than an outage — and `name` is null because
-                // naming one of the boxes is the same choice as counting
-                // it. The damage text carries all of them.
-                body["name"] = serde_json::Value::Null;
-                body
-            }
-        };
-        body["available"] = true.into();
-        box_layer(body)
-    }
-
-    /// **Follow the bot's former handles before `owned_mailbox` decides its
-    /// box is missing.**
-    ///
-    /// A rename's mailbox repoint (`rename_entity.rs`'s own
-    /// `repoint_mailbox`) is a second write, after the entity move has
-    /// already committed, and the two are not one transaction. A store
-    /// error in the window between them, or anything else that keeps the
-    /// second write from running, leaves the box standing under the OLD
-    /// handle while this bot already answers to a new one. Read as
-    /// "missing" by the caller above, that would heal a fresh, empty box —
-    /// and the real mail, still sitting under the old handle, would go
-    /// unmentioned from then on: the next boot finds the healed box, reads
-    /// it as fine, and never looks under the name that moved.
-    ///
-    /// **Idempotent, and it repairs an instance that already happened, not
-    /// only a future one.** A rename whose repoint landed cleanly finds
-    /// nothing here — its box already answers to the current handle, so
-    /// `owned_mailbox`'s fast path above already returned. This only fires
-    /// when the mailbox world is genuinely behind the entity world, and
-    /// running it twice against an already-repointed box finds no former
-    /// handle owning one, exactly as if nothing had ever gone wrong.
-    ///
-    /// **Exactly one candidate, or none.** More than one former handle
-    /// owning a box is a different, rarer shape of damage — which former
-    /// owner is the right one to repoint is not derivable the way "the box
-    /// under MY one former handle" is — and this declines to guess, leaving
-    /// the caller to fall through to the ordinary heal.
-    async fn box_under_a_former_handle(
-        &self,
-        entity: &Entity,
-    ) -> Result<Option<crate::answer::compose::Layer>, McpError> {
-        let Some(badge) = &entity.badge else {
-            // No badge is a row from before the fill, or a build-supplied
-            // record — either way, nothing it used to be called was ever
-            // recorded.
-            return Ok(None);
-        };
-        let Ok(boxes) = self.mailboxes.list_mailboxes().await else {
-            // The board already answered "unreachable" to the caller above,
-            // through its own degrade path — nothing new to say here.
-            return Ok(None);
-        };
-        let former = self.reads.former_handles();
-        // **Deduplicated by handle, not one entry per former-handle row.**
-        // A handle vacated and reclaimed writes the SAME former handle more
-        // than once (0045's own doc: renaming A to B, back to A, then to B
-        // again writes "A" twice) — a raw filter-map over those rows would
-        // count one real candidate as two and read as ambiguous.
-        let old_handles: std::collections::HashSet<&EntityId> = former
-            .iter()
-            .filter(|f| &f.badge == badge)
-            .map(|f| &f.former)
-            .collect();
-        let candidates: Vec<&EntityId> = old_handles
-            .into_iter()
-            .filter(|old| boxes.iter().any(|b| &b.owner == *old))
-            .collect();
-        let [old] = candidates.as_slice() else {
-            return Ok(None);
-        };
-        let Some(mailbox) = self
-            .mailboxes
-            .repoint_owner(old, &entity.id)
-            .await
-            .map_err(crate::answer::lane_error)?
-        else {
-            // Listed a moment ago, gone by the repoint — another run of this
-            // same bot already repaired it. Nothing left to do here.
-            return Ok(None);
-        };
-        let mut body = mailbox_json(&mailbox);
-        if let Some(obj) = body.as_object_mut() {
-            obj.insert("available".into(), true.into());
-            obj.insert("healed".into(), true.into());
-            obj.insert(
-                "note".into(),
-                format!(
-                    "YOUR BOX was found under a former handle ('{old}') and has been repointed \
-                     to '{}'. A rename's own mailbox repoint should have done this at the time \
-                     and did not; this boot finished it. Nothing posted to you was lost.",
-                    entity.id,
-                )
-                .into(),
-            );
-        }
-        let read = body["counts"]["read"].as_u64().unwrap_or(0);
-        for layer in crate::mailboxes::wire::owed_read_layers(read) {
+        for layer in
+            crate::mailboxes::wire::owed_read_layers(body["counts"]["read"].as_u64().unwrap_or(0))
+        {
             body[layer.name] = layer.body;
         }
-        Ok(Some(box_layer(body)))
-    }
-
-    /// Open the box this bot should have had, and **say that it was missing.**
-    ///
-    /// The notification is half the ruling, not a courtesy. A silent repair is
-    /// the thing this codebase forbids everywhere else — eliding is never
-    /// silent — and a session that cannot tell "your box is here" from "your box
-    /// was gone and is here now" cannot report the damage to anybody who could
-    /// ask why it happened.
-    ///
-    /// **One attempt, never a loop.** If the repair does not land, that is said
-    /// too, and the boot still returns whole: the charter and the rules are in
-    /// the other world entirely and are what a session most needs.
-    pub(crate) async fn heal_missing_box(&self, bot: &EntityId) -> crate::answer::compose::Layer {
-        /// The repair did not land and the box is genuinely not there. Damage,
-        /// and it takes a person — so it says so, and says what still works.
-        fn still_missing(name: &MailboxName, said: Option<&str>) -> crate::answer::compose::Layer {
-            box_layer(serde_json::json!({
-                "available": true,
-                "name": serde_json::Value::Null,
-                "healed": false,
-                "note": format!(
-                    "YOUR BOX '{name}' is missing and jojobot could not open it. You have an \
-                     identity with no way to receive mail, and this is damage rather than a \
-                     setup step: a box opens with its bot. Nothing you post is affected — \
-                     post_message needs no box of your own. Tell the operator.{}",
-                    // **The failure's own words do not ride into a boot.** This
-                    // is the first thing a session reads, and the mailbox
-                    // world's account of what went wrong names pages and
-                    // tables — logged instead, see [`crate::boundary`].
-                    said.map(|s| {
-                        format!(" {}", crate::boundary::store_failed("opening it", s))
-                    })
-                    .unwrap_or_default()
-                ),
-            }))
-        }
-
-        let name = MailboxName(bot.slug().to_string());
-        match self.mailboxes.create_mailbox(&name, bot, None).await {
-            Ok(mailbox::Guarded::Written(opened)) => {
-                let mut body = mailbox_json(&opened);
-                if let Some(obj) = body.as_object_mut() {
-                    obj.insert("available".into(), true.into());
-                    obj.insert("healed".into(), true.into());
-                    obj.insert(
-                        "note".into(),
-                        format!(
-                            "YOUR BOX '{name}' was missing and jojobot has just opened it. A box \
-                         opens with its bot, so its absence means that creation was \
-                         interrupted — the identity existed with no way to receive mail. It \
-                         is repaired and this boot is otherwise normal, but anything posted \
-                         to you before now was refused as an unknown box and was never \
-                         stored: tell the operator, since only they can say what was lost."
-                        )
-                        .into(),
-                    );
-                }
-                box_layer(body)
-            }
-            // **Blocked on an exact name means somebody else just opened it.**
-            // Two boots of one bot can both find no box and both come here; the
-            // loser's create meets its own box and is refused, because an exact
-            // name can never be forced. Reading that as "the repair failed"
-            // told a session it had no way to receive mail about a box that was
-            // working, and sent it to a person over nothing. The box is right
-            // there — report it, with its counts, and say who opened it.
-            // **Only the bot's own box answers this.** Another owner may hold the
-            // name, and that box is not this bot's to be told of.
-            Ok(mailbox::Guarded::Blocked { .. }) => match self
-                .mailbox_named(&name)
-                .await
-                .filter(|mailbox| &mailbox.owner == bot)
-            {
-                Some(mailbox) => {
-                    let mut body = mailbox_json(&mailbox);
-                    if let Some(obj) = body.as_object_mut() {
-                        obj.insert("available".into(), true.into());
-                        // Not `healed`, because this call did not open it — and
-                        // not silent either, because the box WAS missing when
-                        // this boot looked and a session that saw the gap is
-                        // owed the end of the story.
-                        obj.insert("healed".into(), false.into());
-                        obj.insert(
-                            "note".into(),
-                            format!(
-                                "YOUR BOX '{name}' was missing when this boot looked and is here \
-                                 now: another run of this same bot opened it while this one was \
-                                 starting. Nothing is wrong and there is nothing to report — \
-                                 anything posted to you before it existed was refused as an \
-                                 unknown box, and that window has closed."
-                            )
-                            .into(),
-                        );
-                    }
-                    box_layer(body)
-                }
-                // Blocked, and the bot still has no box: a near miss on the name
-                // or another owner's box, which is a real failure and gets the
-                // same answer every other one gets.
-                None => still_missing(&name, None),
-            },
-            // **The world answered and the box still is not there**, which is a
-            // different thing from the world being unreachable — so `available`
-            // stays true and `name` is null rather than claiming a box.
-            Err(err) => still_missing(&name, Some(&err.to_string())),
-            _ => still_missing(&name, None),
-        }
-    }
-
-    /// The box with this name, or `None` — including when jojobot cannot read
-    /// the board at all, since for this caller "not there" and "cannot tell"
-    /// lead to the same next move.
-    async fn mailbox_named(&self, name: &MailboxName) -> Option<Mailbox> {
-        self.mailboxes
-            .list_mailboxes()
-            .await
-            .ok()?
-            .into_iter()
-            .find(|b| &b.name == name)
+        body["available"] = true.into();
+        identity_layer("owned_mailbox", body)
     }
 }
 

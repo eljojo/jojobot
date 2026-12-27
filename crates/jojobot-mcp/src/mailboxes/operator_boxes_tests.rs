@@ -5,7 +5,6 @@
 use super::testing::*;
 use crate::harness::json_of;
 use crate::harness::with_args;
-use jojobot_domain::mailbox::MailboxName;
 use serde_json::json;
 
 async fn posters(jojobot: &crate::Jojobot, sid: &str, value: &str) {
@@ -111,15 +110,6 @@ async fn a_post_to_an_operator_owning_two_boxes_says_the_shared_sentence() {
     let landed = send(&jojobot, "person:milhouse", "epsilon", "the first note").await;
     assert_ne!(landed["status"], "blocked", "{landed}");
 
-    jojobot
-        .mailboxes
-        .create_mailbox(
-            &MailboxName("milhouse-spare".to_string()),
-            &jojobot_domain::memory::EntityId("person:milhouse".to_string()),
-            None,
-        )
-        .await
-        .expect("a second box is written straight to the store");
     let names: Vec<String> = boxes_owned_by(&jojobot, "person:milhouse")
         .await
         .iter()

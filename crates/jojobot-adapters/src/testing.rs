@@ -488,7 +488,7 @@ pub struct TestStore {
     /// [`at`](Self::at).
     pub writes: jojobot_domain::log::claims::Writes,
     /// Mail borrows and writes the same projections and serial owner as the claims handles.
-    pub mail: std::sync::Arc<jojobot_domain::log::mail::Mail>,
+    pub mail: jojobot_domain::log::mail::testing::Mail,
 }
 
 impl TestStore {
@@ -550,13 +550,10 @@ impl TestStore {
             std::sync::Arc::new(|| Ok(())),
         );
         let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
-        let mail = std::sync::Arc::new(
-            jojobot_domain::log::mail::Mail::over_log(
-                folded.writer().family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(folded.writer().serial()),
-        );
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: reads.clone(),
+            writes: writes.clone(),
+        };
         TestStore {
             pool: pool.clone(),
             folded,
@@ -914,7 +911,7 @@ pub async fn plant_a_live_receipt(
     pool: &sqlx::MySqlPool,
     actor: &str,
     id: &str,
-) -> jojobot_domain::request::Stored {
+) -> jojobot_domain::request::events::Commit {
     use jojobot_domain::log::{ObjectId, RequestId};
     use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
     let now = jiff::Timestamp::now();
@@ -939,12 +936,7 @@ pub async fn plant_a_live_receipt(
         &LedgerEvent::RequestCommitted(commit.clone()),
     )
     .await;
-    jojobot_domain::request::Stored {
-        verb: commit.request.verb,
-        digest: commit.request.digest,
-        landed: commit.landed,
-        receipt: commit.receipt,
-    }
+    commit
 }
 
 /// **Append a member of another family behind whatever the log holds**, as that
@@ -971,7 +963,6 @@ pub async fn plant_unknown_ledger_member(pool: &sqlx::MySqlPool, name: &str) -> 
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: None,
         imported_source_time: None,

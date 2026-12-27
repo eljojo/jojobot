@@ -59,7 +59,6 @@ fn admitted(state: &State, events: &[SessionEvent]) -> bool {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: Some(at(1)),
                 imported_source_time: None,

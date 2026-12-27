@@ -7,16 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 
 use futures_util::FutureExt;
-use jojobot_domain::request::context::Context;
+use jojobot_domain::request::Context;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 mod fence;
 pub(crate) use fence::LOCK_HELD;
 pub mod publish;
-// A write that spends a request id in its own SQL transaction is a test's only.
-#[cfg(test)]
-pub(crate) mod requests;
 pub(crate) mod sql;
 
 #[cfg(test)]
@@ -161,12 +158,6 @@ impl Writer {
     /// at the call because they open on the writer's first job.
     pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         Arc::new(self.clone())
-    }
-
-    /// The request ledger shares this writer's State and queue.
-    pub fn requests(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::request::Ledger {
-        jojobot_domain::request::Ledger::over_log(self.family_port(), clock)
-            .serialised_by(self.serial())
     }
 
     /// **Open the ledgers over the store on the first call and hand them back.**

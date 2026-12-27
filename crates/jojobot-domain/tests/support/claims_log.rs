@@ -4,7 +4,6 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, import};
 use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
 use jojobot_domain::log::{Event, LogError};
-use jojobot_domain::request::Reservation;
 
 struct Port {
     state: Mutex<State>,
@@ -22,13 +21,7 @@ impl FamilyPort for Port {
         Ok(())
     }
 
-    async fn submit(
-        &self,
-        receipt: Option<(Reservation, String)>,
-        members: Vec<Member>,
-        _at: jiff::Timestamp,
-    ) -> Result<(), LogError> {
-        assert!(receipt.is_none(), "these cases write claims only");
+    async fn submit(&self, members: Vec<Member>, _at: jiff::Timestamp) -> Result<(), LogError> {
         // The events are applied straight to the State: this isolated port holds no
         // encoded log, so the cases read exactly what the State folds from the events.
         let mut state = self.state.lock().unwrap();
@@ -70,7 +63,6 @@ impl World {
     pub async fn append(&self, events: Vec<Event<ClaimEvent>>) {
         self.port
             .submit(
-                None,
                 events.into_iter().map(Member::Claims).collect(),
                 jiff::Timestamp::now(),
             )

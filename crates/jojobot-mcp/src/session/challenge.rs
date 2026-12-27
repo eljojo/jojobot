@@ -62,7 +62,7 @@ impl Jojobot {
         today: Date,
     ) -> Result<Answer, McpError> {
         let declined = |text: String| Ok(handle_declined(bot.as_str(), text));
-        let operator = match instance_zone::operator_of(&self.reads).await {
+        let operator = match instance_zone::operator_of(&self.reads) {
             Ok(OperatorIs::Person(operator)) => operator,
             Ok(OperatorIs::NotAPerson(held)) => {
                 return declined(format!(
@@ -89,25 +89,18 @@ impl Jojobot {
             }
             Err(e) => return Ok(self.ask_failed(bot, &e)),
         }
-        // A code goes only where a post to the operator would go.
-        let mailbox = match self.operator_box_destination(&operator).await {
-            Ok((mailbox, _)) => mailbox,
-            Err(refused) => return Ok(refused),
-        };
         let code = jojobot_domain::handle::draw(CODE_LEN);
         let minutes = WINDOW.as_secs() / 60;
-        let message = NewMessage {
-            mailbox,
+        let letter = NewMessage {
+            to: operator,
             body: String::new(),
             subject: Some(format!("A code to start a session as {bot}")),
             sender: bot.to_string(),
             sent_at: self.clock().now(),
             in_reply_to: None,
             supersedes: None,
-            sender_mail_waiting_at_send: None,
             posted_by_session: None,
         };
-        let letter = self.mailboxes.letter(message, Some(operator));
         let (asking, hash) = (bot.clone(), self.hash_of_code(&code));
         let ask = move |turn: &mut Turn<'_>| {
             let body = |challenge: &EntityId| {
@@ -123,7 +116,7 @@ impl Jojobot {
             ))
         };
         let job = crate::memory::capture_job::engine_capture_job(self.clock());
-        match self.decided_without_id(job, None, ask).await {
+        match self.decided(job, None, ask).await {
             Ok(Asked::Sent(challenge)) => Ok(crate::answer::compose::Answer::new(
                 serde_json::json!({}),
                 Self::challenge_layers(&challenge, bot, minutes),
@@ -445,7 +438,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("a challenge was made: {body}"))
                 .to_string(),
         );
-        let mut mail = jojobot.mailboxes.scan_messages().await.expect("scan ok");
+        let mut mail = jojobot.mailboxes.all();
         mail.sort_by_key(|message| message.sent_at);
         let code = mail
             .iter()

@@ -116,18 +116,9 @@ impl Writing<'_> {
         self.server.beat(self.verb, example, self.key).await;
     }
 
-    /// **What the write changed on each watched thing**, under the handle that thing
-    /// has now. A call that finished a write an earlier call began cannot say what
-    /// that call changed.
+    /// **What the write changed on each watched thing**, under the handle that thing has now.
     pub(crate) async fn changes(&self, after: &[&EntityId]) -> Vec<Layer> {
-        let mut layers = crate::request::resumed_layers();
-        let changed = if layers.is_empty() {
-            self.changed(after).await
-        } else {
-            Changed::not_read()
-        };
-        layers.extend(changed.layers());
-        layers
+        self.changed(after).await.layers()
     }
 
     /// The same account, for a receipt that places it itself.

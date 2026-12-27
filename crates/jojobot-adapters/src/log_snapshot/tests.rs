@@ -55,7 +55,6 @@ async fn an_unknown_mail_meaning_refuses_boot() {
         run: None,
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(jiff::Timestamp::UNIX_EPOCH),
         imported_source_time: None,
@@ -86,7 +85,7 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     for payload in [
         MailEvent::MailboxCreated {
             box_id: BoxId("alpha".into()),
-            name: jojobot_domain::mailbox::MailboxName("homer".into()),
+            name: EntityId("bot:homer".into()),
             owner: ObjectId("beta".into()),
         },
         MailEvent::MailImportCompleted,
@@ -99,7 +98,6 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: Some(jiff::Timestamp::UNIX_EPOCH),
                 imported_source_time: None,
@@ -121,10 +119,7 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     assert!(mail.import_completed());
     assert_eq!(
         mail.box_of(&BoxId("alpha".into())),
-        Some((
-            &jojobot_domain::mailbox::MailboxName("homer".into()),
-            &ObjectId("beta".into())
-        ))
+        Some((&EntityId("bot:homer".into()), &ObjectId("beta".into())))
     );
 
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
@@ -609,7 +604,6 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
         run: Some(jojobot_domain::log::RunId("run-a".into())),
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(jiff::Timestamp::UNIX_EPOCH),
         imported_source_time: None,
@@ -791,7 +785,6 @@ async fn each_defect_of_a_snapshot_has_its_own_named_reason() {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: None,
                 imported_source_time: None,

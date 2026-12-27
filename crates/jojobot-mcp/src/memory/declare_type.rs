@@ -328,14 +328,16 @@ impl Jojobot {
             .declared_types()
             .into_iter()
             .find(|t| t.name == args.name.trim());
-        let change = jojobot_domain::request::armed(self.writes.declare_type_with_override(
-            DeclaredType::new(&args.name, fields),
-            by_session,
-            args.override_token().map(str::to_string),
-            args.override_reason().map(str::to_string),
-        ))
-        .await
-        .map_err(|e| Halt::declined("declare_type", e))?;
+        let change = self
+            .writes
+            .declare_type_with_override(
+                DeclaredType::new(&args.name, fields),
+                by_session,
+                args.override_token().map(str::to_string),
+                args.override_reason().map(str::to_string),
+            )
+            .await
+            .map_err(|e| Halt::declined("declare_type", e))?;
         let declared = change.declared;
         let moved = change.moved;
         // **The override is logged before anything else is read**, so a read that

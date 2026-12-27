@@ -170,7 +170,6 @@ async fn a_batch_with_one_id_that_is_not_the_callers_closes_nothing() {
 #[tokio::test]
 async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_receipt() {
     let (jojobot, served) = mailbox_world();
-    let jojobot = jojobot.with_requests(served.requests());
     owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     let first = post(&jojobot, "otto", "gamma", None).await;
@@ -451,7 +450,7 @@ async fn a_reply_that_cannot_commit_leaves_its_closure_and_delivery_unwritten() 
     let asked = post(&jojobot, "otto", "gamma", None).await;
     read_everything(&jojobot, "otto").await;
     let waiting = post(&jojobot, "otto", "gamma", None).await;
-    let before = jojobot.mailboxes.scan_messages().await.unwrap();
+    let before = jojobot.mailboxes.all();
     faults.refuse_writes(true);
     let error = jojobot
         .call("post_message", json!({"to": "gamma","sid": as_bot(&jojobot, "otto"),"body": "the reply","in_reply_to": asked.clone()}))
@@ -462,7 +461,7 @@ async fn a_reply_that_cannot_commit_leaves_its_closure_and_delivery_unwritten() 
         "Store",
         "{error:?}"
     );
-    assert_eq!(jojobot.mailboxes.scan_messages().await.unwrap(), before);
+    assert_eq!(jojobot.mailboxes.all(), before);
     assert_eq!(held(&jojobot, &asked).await.state, MessageState::Read);
     assert_eq!(held(&jojobot, &waiting).await.state, MessageState::New);
 
@@ -721,7 +720,7 @@ async fn a_reply_names_the_answered_message_it_could_not_close() {
     let damaged = MessageId("9001".into());
     served
         .unreadable_mail(
-            &mailbox::MailboxName("otto".into()),
+            &mailbox::EntityId("bot:otto".into()),
             &damaged,
             "a cell cannot be read",
         )

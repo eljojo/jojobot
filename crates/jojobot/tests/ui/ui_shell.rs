@@ -30,9 +30,7 @@ async fn rails(board: &LogBoard) -> Rails {
         .collect();
     let mut mail: Vec<String> = board
         .mailboxes
-        .scan_messages()
-        .await
-        .expect("the mail rail is readable")
+        .all()
         .iter()
         .map(|message| format!("{message:?}"))
         .collect();

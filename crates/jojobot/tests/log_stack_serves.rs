@@ -73,8 +73,7 @@ async fn a_server_over_the_log_serves_what_it_writes_and_search_finds_it() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
     let stack = log_stack::LogStack::boot(Clock::Real).await;
-    let mailboxes = stack.harness.mail.clone();
-    let state = stack.app_state(addr, mailboxes, Clock::Real);
+    let state = stack.app_state(addr, Clock::Real);
     let ct = CancellationToken::new();
     let app = build_app(state, ct.child_token());
     let shutdown = ct.clone();

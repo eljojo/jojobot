@@ -5,10 +5,13 @@
 
 mod descriptions;
 
+use super::read_mailbox::nobody_asks;
 use super::*;
 use crate::answer::compose::Answer;
+use jojobot_domain::log::mail::Transition;
 
-mod many;
+/// The most messages one call closes.
+const MOST_IDS: usize = 200;
 
 /// Arguments to `mark_processed`.
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
@@ -84,17 +87,17 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        // **The run this change is recorded under**, by its public name, and the
-        // moment on the server's own clock.
-        let acting = jojobot_domain::mailbox::Acting {
-            session: caller.as_ref().map(|caller| caller.sid.as_str()),
-            at: self.clock().now(),
-        };
         let one = args.message_id.trim();
-        let id = match (one.is_empty(), args.message_ids.as_deref()) {
-            (false, None) => MessageId(one.to_string()),
+        let (ids, many) = match (one.is_empty(), args.message_ids.as_deref()) {
+            (false, None) => (vec![MessageId(one.to_string())], false),
             (true, Some(many)) => {
-                return self.close_many(&args, many, caller.as_ref(), acting).await;
+                let mut wanted: Vec<MessageId> = Vec::new();
+                for id in many.iter().map(|id| MessageId(id.trim().to_string())) {
+                    if !wanted.contains(&id) {
+                        wanted.push(id);
+                    }
+                }
+                (wanted, true)
             }
             _ => {
                 return Ok(misused(
@@ -103,167 +106,187 @@ impl Jojobot {
                 ));
             }
         };
-        // **Mail in a person's box is moved by that person alone.** Neither the
-        // retirement nor the quarantine below is asked of a bot, whoever wrote
-        // the message: retiring one would tell its writer, and anyone else who
-        // asked after it, that the person had dealt with it. Asked before
-        // either branch so no path reaches the store first.
-        let located = self
-            .mailboxes
-            .message_by_id(&id)
-            .await
-            .map_err(crate::answer::lane_error)?;
-        if let Some(refused) = self
-            .privacy_refusal(&id, located.as_ref())
-            .await
-            .map_err(crate::answer::lane_error)?
-        {
-            return Ok(refused);
-        }
-        // **A blank reason is refused, never read as absent.** `notes` may be
-        // blank-is-absent because leaving it off retires the message anyway.
-        // A quarantine is a decision that needs its reason: reading a blank one
-        // as "no quarantine" retired a message nobody had handled, with
-        // whatever `notes` rode along.
-        let quarantine_reason = args.quarantine.as_deref().map(str::trim);
-        if quarantine_reason.is_some_and(str::is_empty) {
+        if many && args.quarantine.is_some() {
             return Ok(misused(
-                "Nothing was written: `quarantine` was sent blank, and a quarantine records a \
-                 decision, so it needs the reason. Send the reason in `quarantine`, or leave \
-                 `quarantine` off to retire the message with `notes` instead.",
+                "Nothing was written: `message_ids` closes messages, and a quarantine is a \
+                 decision about one. Quarantine them one at a time with `message_id`.",
             ));
         }
-        if let Some(reason) = quarantine_reason {
-            // **The two are mutually exclusive, and the pair is refused rather
-            // than one half dropped.** A quarantine records no processing
-            // outcome, so `notes` beside it has nowhere to go; taking the
-            // quarantine and losing the text without a word would cost the
-            // caller what it wrote and teach it nothing.
-            if args
-                .notes
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|notes| !notes.is_empty())
-            {
-                return Ok(misused(
-                    "Nothing was written: `quarantine` and `notes` were both sent, and a \
-                     quarantine records no outcome, so there is nowhere to keep the notes. Send \
-                     `quarantine` alone to set the message aside, or `notes` alone to retire it \
-                     with the outcome.",
-                ));
-            }
-            let mine = match self.my_box(caller.as_ref()).await {
-                Ok(mine) => mine,
-                Err(refused) => return Ok(refused),
-            };
-            return match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-                self.mail_job(caller.as_ref()),
-                self.mailboxes.quarantine(&id, &mine.name, reason, acting),
-            ))
-            .await
-            {
-                Ok(quarantined) => {
-                    self.beat("quarantine", quarantined.id.as_str(), args.sid.as_deref())
-                        .await;
-                    let changed = match &located {
-                        Some(before) => crate::changed::Changed::value(
-                            quarantined.id.as_str(),
-                            crate::changed::STATE,
-                            Some(before.state.as_token()),
-                            Some(mailbox::QUARANTINE_STATE_TOKEN),
-                        ),
-                        None => crate::changed::Changed::not_read(),
-                    };
-                    Ok(Answer::new(
-                        quarantine_receipt_json(&quarantined),
-                        changed.layers(),
-                    ))
-                }
-                Err(e) => mailbox_declined(e),
-            };
+        if ids.is_empty() || ids.len() > MOST_IDS {
+            return Ok(misused(format!(
+                "Nothing was written: `message_ids` names {} messages, and a call closes from 1 \
+                 to {MOST_IDS}. Send the ids in calls of that size.",
+                ids.len()
+            )));
         }
         // What the caller asked to record, blank-is-absent.
         let asked = args
             .notes
             .as_deref()
             .map(str::trim)
-            .filter(|n| !n.is_empty());
-        // **The same box the quarantine above resolves**: mail is finished by
-        // the bot whose box it is in, and by nobody else.
-        let mine = match self.my_box(caller.as_ref()).await {
-            Ok(mine) => mine,
-            Err(refused) => return Ok(refused),
-        };
-        match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-            self.mail_job(caller.as_ref()),
-            self.mailboxes
-                .mark_processed(&id, &mine.name, args.notes.as_deref(), acting),
-        ))
-        .await
-        {
-            Ok(processed) => {
-                self.beat("mark_processed", processed.id.as_str(), args.sid.as_deref())
-                    .await;
-                let mut body = message_receipt_json(
-                    &processed,
-                    Some(
-                        "you had this body from the read that handed it to you. read_message \
-                         returns it, and a processed message comes back unchanged — processed \
-                         is terminal",
-                    ),
-                );
-                // **The caller read this message a moment ago**, so its
-                // subject and its opening line are not restated: the answer
-                // confirms the id, the state and the notes. `read_message`
-                // still returns both.
-                if let Some(object) = body.as_object_mut() {
-                    object.remove("subject");
-                    object.remove("body_head");
-                }
-                // **The cut is a substitution, announced the way every
-                // other one is.** It had a flag of its own, so a caller who
-                // had learnt to read `delta` for what jojobot changed had
-                // to learn a second field for this one verb.
-                //
-                // **Only a record this call OFFERED can have been cut.**
-                // Both stores carry a pre-existing note forward when the
-                // caller supplies none, and nothing gates re-processing, so
-                // comparing unconditionally made a second call report a cut
-                // of a record it never sent.
-                let mut layers = crate::answer::delta_layers(crate::answer::Difference::between(
-                    "notes",
-                    asked,
-                    processed.notes.as_deref().unwrap_or(""),
-                ));
-                layers.extend(crate::answer::postcondition_layers(
-                    what_a_retirement_left_standing(&processed),
-                ));
-                let changed = match &located {
-                    Some(before) => crate::changed::Changed::value(
-                        processed.id.as_str(),
-                        crate::changed::STATE,
-                        Some(before.state.as_token()),
-                        Some(processed.state.as_token()),
-                    )
-                    .and(crate::changed::Changed::text(
-                        processed.id.as_str(),
-                        crate::changed::NOTES,
-                        None,
-                        before.notes.as_deref(),
-                        processed.notes.as_deref(),
-                    )),
-                    None => crate::changed::Changed::not_read(),
-                };
-                layers.extend(changed.layers());
-                Ok(Answer::new(body, layers))
-            }
-            // Both misses here are answers, not failures: an id that names
-            // nothing, and an id naming a card jojobot cannot read. They stay
-            // different answers — one is repairable by a better id, the other
-            // only by a person on the board — in the guards' one shape.
-            Err(e) => mailbox_declined(e),
+            .filter(|notes| !notes.is_empty());
+        // **A blank reason is refused, never read as absent.** `notes` may be
+        // blank-is-absent because leaving it off retires the message anyway.
+        // A quarantine is a decision that needs its reason: reading a blank one
+        // as "no quarantine" retired a message nobody had handled, with
+        // whatever `notes` rode along.
+        let reason = args.quarantine.as_deref().map(str::trim);
+        if reason.is_some_and(str::is_empty) {
+            return Ok(misused(
+                "Nothing was written: `quarantine` was sent blank, and a quarantine records a \
+                 decision, so it needs the reason. Send the reason in `quarantine`, or leave \
+                 `quarantine` off to retire the message with `notes` instead.",
+            ));
         }
+        // **The two are mutually exclusive, and the pair is refused rather than one half
+        // dropped.** A quarantine records no processing outcome, so `notes` beside it has
+        // nowhere to go.
+        if reason.is_some() && asked.is_some() {
+            return Ok(misused(
+                "Nothing was written: `quarantine` and `notes` were both sent, and a \
+                 quarantine records no outcome, so there is nowhere to keep the notes. Send \
+                 `quarantine` alone to set the message aside, or `notes` alone to retire it \
+                 with the outcome.",
+            ));
+        }
+        let Some(caller) = caller else {
+            return Ok(nobody_asks());
+        };
+        let bot = caller.bot.clone();
+        if let Some(reason) = reason {
+            let (id, reason) = (ids[0].clone(), reason.to_string());
+            let aside = self.on_mail(&caller, move |post, at| {
+                post.set_aside(&id, &bot, &reason, at)
+            });
+            return match aside.await {
+                Ok((aside, from)) => {
+                    self.beat("quarantine", aside.id.as_str(), args.sid.as_deref())
+                        .await;
+                    let changed = crate::changed::Changed::value(
+                        aside.id.as_str(),
+                        crate::changed::STATE,
+                        Some(from.as_token()),
+                        Some(mailbox::QUARANTINE_STATE_TOKEN),
+                    );
+                    Ok(Answer::new(
+                        quarantine_receipt_json(&aside),
+                        changed.layers(),
+                    ))
+                }
+                Err(refused) => mailbox_declined(refused),
+            };
+        }
+        let notes = asked.map(str::to_string);
+        let finish = self.on_mail(&caller, move |post, at| {
+            post.finish(&ids, &bot, notes.as_deref(), at)
+        });
+        let (messages, moved) = match finish.await {
+            Ok(finished) => finished,
+            Err(refused) => return mailbox_declined(refused),
+        };
+        if let Some(first) = moved.first() {
+            self.beat(
+                "mark_processed",
+                first.message.as_str(),
+                args.sid.as_deref(),
+            )
+            .await;
+        }
+        let closed = |message: &&Message| moved.iter().any(|step| step.message == message.id);
+        let kept = messages
+            .iter()
+            .find(closed)
+            .and_then(|message| message.notes.as_deref());
+        // **The notes told are the ones the store holds**, and one that was cut, or sent for a
+        // message that was closed before, is announced as not kept.
+        let held = kept.or_else(|| messages[0].notes.as_deref().filter(|_| !many));
+        let differs = crate::answer::Difference::between("notes", asked, held.unwrap_or_default());
+        let mut layers = crate::answer::delta_layers(differs);
+        let (body, standing) = match many {
+            false => (
+                one_closed_json(&messages[0]),
+                what_a_retirement_left_standing(&messages[0]),
+            ),
+            true => many_closed_json(&messages, &moved, kept),
+        };
+        layers.extend(crate::answer::postcondition_layers(standing));
+        let mut changed = crate::changed::Changed::default();
+        for step in &moved {
+            let id = step.message.as_str();
+            let to = MessageState::Processed.as_token();
+            changed = changed.and(crate::changed::Changed::value(
+                id,
+                crate::changed::STATE,
+                Some(step.from.as_token()),
+                Some(to),
+            ));
+            if !many {
+                changed = changed.and(crate::changed::Changed::text(
+                    id,
+                    crate::changed::NOTES,
+                    None,
+                    None,
+                    kept,
+                ));
+            }
+        }
+        layers.extend(changed.layers());
+        Ok(Answer::new(body, layers))
     }
+}
+
+/// **The caller read this message a moment ago**, so the receipt confirms the id, the state and
+/// the notes, and `read_message` still returns the rest.
+fn one_closed_json(message: &Message) -> serde_json::Value {
+    let mut body = message_receipt_json(
+        message,
+        Some(
+            "you had this body from the read that handed it to you. read_message \
+             returns it, and a processed message comes back unchanged — processed \
+             is terminal",
+        ),
+    );
+    if let Some(object) = body.as_object_mut() {
+        object.remove("subject");
+        object.remove("body_head");
+    }
+    body
+}
+
+/// What a call that closed many did, and what it left standing. A superseded message is final and
+/// was not closed here, so it is named apart and never counted.
+fn many_closed_json(
+    messages: &[Message],
+    moved: &[Transition],
+    notes: Option<&str>,
+) -> (serde_json::Value, String) {
+    let closed: Vec<&str> = moved.iter().map(|step| step.message.as_str()).collect();
+    let left = |state: MessageState| -> Vec<&str> {
+        let ids = messages
+            .iter()
+            .filter(|message| message.state == state)
+            .map(|message| message.id.as_str());
+        ids.filter(|id| !closed.contains(id)).collect()
+    };
+    let mut body = serde_json::json!({
+        "processed": closed.len(),
+        "ids": closed,
+        "already_processed": left(MessageState::Processed),
+    });
+    let superseded = left(MessageState::Superseded);
+    if !superseded.is_empty() {
+        body["superseded"] = superseded.into();
+    }
+    if let Some(notes) = notes {
+        body["notes"] = notes.into();
+    }
+    let standing = format!(
+        "{} messages are processed, which is the last state on this rail. Each is \
+         archived and not deleted: it stays readable, and a read of it moves nothing. \
+         The same call sent again closes none twice.",
+        closed.len()
+    );
+    (body, standing)
 }
 
 /// **What a caller's own retirement did to the message.**
@@ -281,9 +304,9 @@ impl Jojobot {
 fn quarantine_receipt_json(quarantined: &mailbox::Quarantined) -> serde_json::Value {
     serde_json::json!({
         "id": quarantined.id.as_str(),
-        "mailbox": quarantined.mailbox.as_str(),
+        "mailbox": box_name(&quarantined.owner),
         "state": mailbox::QUARANTINE_STATE_TOKEN,
-        "quarantined_by": quarantined.by,
+        "quarantined_by": box_name(&quarantined.owner),
         "quarantine_reason": quarantined.reason,
         "quarantined_at": quarantined.at.to_string(),
     })
@@ -841,7 +864,7 @@ mod tests {
         let (jojobot, store) = mailbox_world();
         make_box(&jojobot, "inbox").await;
         store.unreadable_mail(
-            &MailboxName("inbox".into()),
+            &EntityId("bot:inbox".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -1123,7 +1146,7 @@ mod tests {
         assert_eq!(midway["status"], "blocked", "{midway}");
         assert_eq!(midway["fix_by"], "retry", "{midway}");
         assert_eq!(
-            store_counts(&jojobot, &mailbox::MailboxName("person-lisa".into())).await,
+            store_counts(&jojobot, &mailbox::EntityId("person:lisa".into())).await,
             (1, 0, 0),
             "the box now wears its new name and its message was not retired"
         );
@@ -1132,7 +1155,7 @@ mod tests {
         assert_eq!(again["status"], "blocked", "{again}");
         assert_eq!(again["fix_by"], "change", "{again}");
         assert_eq!(
-            store_counts(&jojobot, &mailbox::MailboxName("person-lisa".into())).await,
+            store_counts(&jojobot, &mailbox::EntityId("person:lisa".into())).await,
             (1, 0, 0),
             "the second refusal moved nothing either"
         );

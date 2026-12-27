@@ -215,7 +215,6 @@ fn delivered(answer: &Value) -> &Vec<Value> {
 /// **A bot an older build made**, with its box, written into the stores under the
 /// server: it holds no record of what it was told.
 async fn an_old_bot(story: &Story, slug: &str, name: &str) {
-    use jojobot_domain::mailbox::MailboxName;
     use jojobot_domain::memory::{EntityId, NewEntity};
     let id = EntityId(format!("bot:{slug}"));
     story
@@ -225,11 +224,6 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
         .expect("the bot is written")
         .written()
         .expect("nothing blocks a roster bot");
-    story
-        .mail_store()
-        .create_mailbox(&MailboxName(slug.to_string()), &id, None)
-        .await
-        .expect("its box opens");
 }
 
 #[tokio::test]
@@ -395,6 +389,52 @@ async fn a_quarantined_note_is_told_and_never_sent_again() {
         shipped_note_ids(),
         "the bot that quarantined its note is still told every note"
     );
+}
+
+/// **A bot whose record is missing or behind is not told its old notes again.** Moe and Marge
+/// were told every note at a start. Moe then loses the record, and Marge's is one that a failed
+/// write left at its first note; the next start sends them nothing and their records are whole.
+/// The paired positive is Bart, whom nothing was ever sent.
+#[tokio::test]
+async fn a_bot_whose_record_is_lost_or_behind_is_told_nothing_again() {
+    use jojobot_domain::memory::EntityId;
+    let story = Story::begin("bot:otto").await;
+    an_old_bot(&story, "moe", "Moe").await;
+    an_old_bot(&story, "marge", "Marge").await;
+    let told = story.restarted().await;
+    let (sent, ..) = told.mail_held_by("bot:moe").await;
+    assert!(sent >= 1, "the start told Moe");
+    let moe = EntityId("bot:moe".into());
+    let held = told.reads().recall(&moe).expect("Moe reads");
+    let record = held
+        .iter()
+        .find(|fact| jojobot_domain::memory::review::is_release_notes_record(&fact.fields))
+        .expect("the start wrote the record");
+    let gone = jojobot_domain::memory::FactPatch {
+        clear_fields: vec!["release_notes_told".to_string()],
+        ..build_fact_patch()
+    };
+    told.writes()
+        .update_fact(&record.address(), gone, &moe)
+        .await
+        .expect("the record loses what it held");
+    let first = &shipped_note_ids()[..1];
+    set_told_underneath(&told, "bot:marge", first, "the record is behind").await;
+    an_old_bot(&told, "bart", "Bart").await;
+
+    let later = told.restarted().await;
+    for bot in ["bot:moe", "bot:marge", "bot:bart"] {
+        assert_eq!(
+            later.mail_held_by(bot).await,
+            (sent, 0, 0),
+            "{bot} is told once"
+        );
+        assert_eq!(
+            told_ids(&later.as_bot(bot).await, bot).await,
+            shipped_note_ids(),
+            "{bot}"
+        );
+    }
 }
 
 /// **The ids of every note this build ships**, from the folders on disk: the told

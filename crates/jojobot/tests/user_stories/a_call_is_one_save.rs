@@ -1,13 +1,8 @@
-//! "The write said it failed halfway. Can I send it again and have it finish?"
+//! "The write said it failed. Can I send it again and have all of it?"
 //!
-//! **A write that commits in several parts can be sent again under the same
-//! `request_id`.** The parts that landed stay, the part that did not is written
-//! by the second call, and the store holds each part once. Once every part is
-//! written the id is spent, and a third send answers from the first full
-//! receipt.
-//!
-//! Document puts commit their sections together. A failed commit leaves no
-//! section, and a successful retry is then replayed from its whole receipt.
+//! **A call is one save, however much it writes.** One that failed left nothing, the same call
+//! sent again under its `request_id` writes all of it, and a third send answers from the
+//! receipt of the second.
 
 use serde_json::{Value, json};
 
@@ -29,323 +24,14 @@ async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
         .expect("a count of versions")
 }
 
-#[tokio::test]
-async fn a_charter_whose_change_record_failed_is_finished_by_sending_it_again() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-    let args = json!({ "bot": "bot:gamma", "prose": CHARTER, "request_id": "charter-1" });
-    let before = row_versions(&delta, "bot:gamma").await;
-
-    // ── the charter lands, and the note of the change does not ──────────────
-    story.fails_the_next_commit_of("charter_change");
-    let first = delta.refused("set_charter", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    first.says("charter");
-    let held = gamma
-        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
-        .await;
-    // The positive the negative rests on: the first part is there.
-    assert_eq!(
-        held.json()["objects"][0]["prose"],
-        CHARTER,
-        "{}",
-        held.raw()
-    );
-    assert_eq!(
-        charter_notice(&held),
-        Value::Null,
-        "the second part did not land: {}",
-        held.raw()
-    );
-
-    // ── the same call again finishes it, and writes the charter once ────────
-    let finished = delta.call("set_charter", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["charter"]),
-        "{finished}"
-    );
-    let told = gamma.call("list_entities", json!({ "kind": "bot" })).await;
-    assert_eq!(charter_notice(&told)["by"], "bot:delta", "{}", told.raw());
-    assert_eq!(
-        row_versions(&delta, "bot:gamma").await,
-        before + 1,
-        "the charter was written once, though the call was sent twice"
-    );
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = delta.call("set_charter", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-
-#[tokio::test]
-async fn a_restart_between_the_two_calls_still_finishes_the_write() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-    let args = json!({ "bot": "bot:gamma", "prose": CHARTER, "request_id": "charter-2" });
-
-    story.fails_the_next_commit_of("charter_change");
-    delta.refused("set_charter", args.clone()).await;
-
-    let restarted = story.restarted().await;
-    let delta = restarted.as_bot("bot:delta").await;
-    let finished = delta.call("set_charter", args).await.json();
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["charter"]),
-        "{finished}"
-    );
-    let gamma = restarted.as_bot("bot:gamma").await;
-    let told = gamma.call("list_entities", json!({ "kind": "bot" })).await;
-    assert_eq!(charter_notice(&told)["by"], "bot:delta", "{}", told.raw());
-}
-
-#[tokio::test]
-async fn an_id_sent_with_other_arguments_before_the_write_finished_is_turned_back() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-
-    story.fails_the_next_commit_of("charter_change");
-    delta
-        .refused(
-            "set_charter",
-            json!({ "bot": "bot:gamma", "prose": CHARTER, "request_id": "charter-3" }),
-        )
-        .await;
-    let other = delta
-        .refused(
-            "set_charter",
-            json!({ "bot": "bot:gamma", "prose": "Another text.", "request_id": "charter-3" }),
-        )
-        .await;
-    other.holds_at("/fix_by", "change");
-    // The charter that stands is the first call's.
-    let held = gamma
-        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
-        .await;
-    assert_eq!(
-        held.json()["objects"][0]["prose"],
-        CHARTER,
-        "{}",
-        held.raw()
-    );
-}
-
-#[tokio::test]
-async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:milhouse", "Milhouse").await;
-    s.call(
-        "archive_entity",
-        json!({ "handle": "person:milhouse", "reason": "listed twice" }),
-    )
-    .await;
-    let args = json!({
-        "handle": "person:milhouse", "reason": "it was real", "restore": true,
-        "request_id": "restore-1",
-    });
-    let claims = |answer: &Answer| answer.json()["objects"][0]["facts"].clone();
-
-    // ── the commit fails: the restore and the claim that records it are one act ──
-    story.fails_the_next_whole_commit();
-    let first = s.refused("archive_entity", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the entity was archived to begin with.
-    let listed = s.list("person").await;
-    assert!(
-        !listed.raw().contains("person:milhouse"),
-        "the restore alone is visible: {}",
-        listed.raw()
-    );
-    let held = s
-        .shape(
-            "what Milhouse holds",
-            json!({ "subject": "person:milhouse", "facts": true }),
-        )
-        .await;
-    assert_eq!(
-        claims(&held).as_array().map_or(0, Vec::len),
-        0,
-        "{}",
-        held.raw()
-    );
-
-    // ── the same call again writes both, once, with the reason it was archived ──
-    let finished = s.call("archive_entity", args.clone()).await.json();
-    assert_eq!(finished["restored"], true, "{finished}");
-    assert!(
-        finished["recorded_as"]
-            .as_str()
-            .is_some_and(|address| address.starts_with("person:milhouse#")),
-        "{finished}"
-    );
-    s.list("person").await.says("person:milhouse");
-    let held = s
-        .shape(
-            "what Milhouse holds",
-            json!({ "subject": "person:milhouse", "facts": true }),
-        )
-        .await;
-    assert_eq!(
-        claims(&held).as_array().map_or(0, Vec::len),
-        1,
-        "{}",
-        held.raw()
-    );
-    held.says("listed twice").says("it was real");
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = s.call("archive_entity", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-
-#[tokio::test]
-async fn a_rename_of_a_bot_whose_save_failed_moves_nothing_and_is_sent_again() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    gamma
-        .post("delta", "for the new name", "mail that has to follow")
-        .await;
-    let args = json!({ "handle": "bot:delta", "to": "bot:epsilon", "request_id": "rename-1" });
-
-    // ── the save fails, and neither the handle nor the box moves ────────────
-    story.fails_the_next_whole_commit();
-    let first = gamma.refused("rename_entity", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    gamma.recall("bot:delta").await.says("Delta");
-    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
-    assert!(has_a_box(&story, "delta").await);
-    assert!(!has_a_box(&story, "epsilon").await);
-
-    // ── the same call again moves both, once ────────────────────────────────
-    let made = gamma.call("rename_entity", args.clone()).await.json();
-    assert!(made.get("repeat").is_none(), "{made}");
-    assert_eq!(made["mailbox"], "epsilon", "{made}");
-    assert!(has_a_box(&story, "epsilon").await);
-    assert!(!has_a_box(&story, "delta").await);
-    assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
-    assert_eq!(
-        row_versions(&gamma, "bot:epsilon").await,
-        2,
-        "the creation and one rename"
-    );
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = gamma.call("rename_entity", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert_eq!(third["mailbox"], "epsilon", "{third}");
-}
-
-#[tokio::test]
-async fn a_numbered_rename_moves_the_thing_and_its_box_in_one_save() {
-    let story = Story::begin("bot:gamma").await;
-    let gamma = story.session().await.asking_whole();
-    gamma
-        .call(
-            "add_entity",
-            json!({"kind": "topic", "handle": "alpha", "name": "Alpha",
-                   "source": "user-named", "sets": {"numbers_by": "number"}}),
-        )
-        .await;
-    gamma
-        .call(
-            "add_entity",
-            json!({"kind": "bot", "handle": "delta", "name": "Delta",
-                   "source": "user-named", "parent": "topic:alpha", "sets": {"number": "2"}}),
-        )
-        .await;
-    let message = gamma
-        .post("delta", "for the new name", "mail that has to follow")
-        .await;
-    let args = json!({"handle": "topic:alpha/2", "to": "bot:epsilon", "request_id": "rename-1"});
-
-    story.fails_the_next_whole_commit();
-    let first = gamma.refused("rename_entity", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    let unmoved = gamma
-        .call("recall", json!({"subject": "topic:alpha/2"}))
-        .await
-        .json();
-    assert_eq!(unmoved["objects"][0]["id"], "bot:delta", "{unmoved}");
-    assert!(has_a_box(&story, "delta").await);
-    assert!(!has_a_box(&story, "epsilon").await);
-
-    let finished = gamma.call("rename_entity", args.clone()).await.json();
-    assert_eq!(finished["id"], "bot:epsilon", "{finished}");
-    assert_eq!(finished["mailbox"], "epsilon", "{finished}");
-    let epsilon = story.as_bot("bot:epsilon").await;
-    let moved = epsilon
-        .call("read_message", json!({"message_id": message}))
-        .await
-        .json();
-    assert_eq!(moved["id"], message, "{moved}");
-    assert_eq!(moved["mailbox"], "epsilon", "{moved}");
-    assert_eq!(moved["body"], "mail that has to follow", "{moved}");
-
-    let third = gamma.call("rename_entity", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    for key in ["id", "mailbox", "changed"] {
-        assert_eq!(
-            third[key], finished[key],
-            "receipt changed at {key}: {third}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_rename_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("org:moes-tavern", "Moes Tavern").await;
-    s.add("place:moes", "Moe's").await;
-    s.add("place:gorge-spot", "The back room").await;
-    let call = json!({"handle": "place:gorge-spot", "to": "place:moes-tavern"});
-    let token = s
-        .refused("rename_entity", call.clone())
-        .await
-        .advised("override_token");
-    let args = json!({
-        "handle": "place:gorge-spot", "to": "place:moes-tavern",
-        "override_token": token,
-        "override_reason": "the back room became its own premises",
-        "request_id": "rename-2",
-    });
-
-    // ── the commit fails: the rename and the reason that let it through are one act ──
-    story.fails_the_next_whole_commit();
-    let first = s.refused("rename_entity", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the thing is there, under the handle it had.
-    s.recall("place:gorge-spot").await.says("back room");
-    s.list("place").await.never_says("moes-tavern");
-
-    // ── the same call again writes both, once ────────────────────────────────
-    let finished = s.call("rename_entity", args).await.json();
-    assert_eq!(finished["id"], "place:moes-tavern", "{finished}");
-    let renamed = s.recall("place:moes-tavern").await;
-    renamed.says("back room");
-    renamed.says("premises");
-    assert_eq!(
-        row_versions(&s, "place:moes-tavern").await,
-        2,
-        "the creation and one rename"
-    );
-}
-
 /// Whether the board holds a box of this name.
 async fn has_a_box(story: &Story, name: &str) -> bool {
-    story
-        .mail_store()
-        .list_mailboxes()
-        .await
-        .expect("the board reads")
-        .iter()
-        .any(|held| held.name.as_str() == name)
+    use jojobot_domain::mailbox::box_name;
+    story.mail_store().ask(|post| {
+        post.owners()
+            .into_iter()
+            .any(|owner| box_name(&post.count(owner).owner) == name)
+    })
 }
 
 #[tokio::test]
@@ -378,149 +64,6 @@ async fn a_bot_whose_save_failed_is_made_whole_by_sending_it_again() {
     let third = gamma.call("add_entity", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-
-#[tokio::test]
-async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_same_mail() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-    delta
-        .post("gamma", "a note for gamma", "mail that waits for gamma")
-        .await;
-    let args = json!({
-        "to": "delta", "subject": "an answer", "body": "gamma answers delta",
-        "request_id": "post-1",
-    });
-
-    // ── the failed append leaves both boxes unchanged ─────────────────────
-    story.fails_the_next_whole_commit();
-    let first = gamma.refused("post_message", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    story.assert_failed_mail_commits(&["MessagePosted"]);
-    // Posting and taking delivery share the append, so neither lands.
-    let sent = gamma
-        .call("list_sent", json!({"include_bodies": true}))
-        .await
-        .json();
-    assert!(
-        sent["messages"]
-            .as_array()
-            .expect("sent messages")
-            .is_empty(),
-        "{sent}"
-    );
-    let counts = delta
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(counts["counts"]["new"], 0, "{counts}");
-    assert_eq!(counts["counts"]["read"], 0, "{counts}");
-    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
-    let retained = gamma
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(retained["counts"]["new"], 1, "{retained}");
-    assert_eq!(retained["counts"]["read"], 0, "{retained}");
-    assert_eq!(retained["counts"]["processed"], 0, "{retained}");
-
-    // ── the same call again takes the same mail, and posts nothing twice ────
-    let finished = gamma.call("post_message", args.clone()).await.json();
-    assert!(finished.get("repeat").is_none(), "{finished}");
-    assert!(
-        finished.get("parts_already_written").is_none(),
-        "{finished}"
-    );
-    assert!(
-        finished["your_mail"]
-            .to_string()
-            .contains("mail that waits for gamma"),
-        "the mail comes back whole: {finished}"
-    );
-    let sent = gamma
-        .call("list_sent", json!({"include_bodies": true}))
-        .await
-        .json();
-    let messages = sent["messages"].as_array().expect("sent messages");
-    assert_eq!(messages.len(), 1, "{sent}");
-    let id = messages[0]["id"].as_str().expect("message id");
-    let counts = delta
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(counts["counts"]["new"], 1, "{counts}");
-    assert_eq!(counts["counts"]["read"], 0, "{counts}");
-    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
-    let read = delta
-        .call("read_message", json!({"message_id": id}))
-        .await
-        .json();
-    assert_eq!(read["id"], id, "{read}");
-    assert_eq!(read["body"], "gamma answers delta", "{read}");
-    let counts = gamma
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(counts["counts"]["new"], 0, "{counts}");
-    assert_eq!(counts["counts"]["read"], 1, "{counts}");
-    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = gamma.call("post_message", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-    let sent = gamma
-        .call("list_sent", json!({"include_bodies": true}))
-        .await
-        .json();
-    let messages = sent["messages"].as_array().expect("sent messages");
-    assert_eq!(messages.len(), 1, "{sent}");
-    let id = messages[0]["id"].as_str().expect("message id");
-    let read = delta
-        .call("read_message", json!({"message_id": id}))
-        .await
-        .json();
-    assert_eq!(read["id"], id, "{read}");
-    assert_eq!(read["body"], "gamma answers delta", "{read}");
-    let counts = delta
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(counts["counts"]["new"], 0, "{counts}");
-    assert_eq!(counts["counts"]["read"], 1, "{counts}");
-    assert_eq!(counts["counts"]["processed"], 0, "{counts}");
-    story.assert_failed_mail_commits(&["MessagePosted"]);
-}
-
-#[tokio::test]
-async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and_opens_it_once() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.names_lisa_the_operator().await;
-    story.permit_operator_posts("bot:otto").await;
-    let args = json!({
-        "to": "person:lisa", "subject": "the figure", "body": "a figure for the operator",
-        "request_id": "post-2",
-    });
-
-    // ── the box does not open, and nothing is posted ────────────────────────
-    story.fails_the_next_whole_commit();
-    s.refused("post_message", args.clone()).await;
-    story.assert_failed_mail_commits(&["MailboxCreated"]);
-    assert!(!has_a_box(&story, "person-lisa").await);
-    assert_eq!(story.mail_held_by("person:lisa").await, (0, 0, 0));
-
-    // ── the same call again opens it and posts, once ────────────────────────
-    let posted = s.call("post_message", args.clone()).await.json();
-    assert_eq!(posted["mailbox"], "person-lisa", "{posted}");
-    assert!(has_a_box(&story, "person-lisa").await);
-    assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
-
-    // ── and a third send is the first receipt ───────────────────────────────
-    let third = s.call("post_message", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
-    story.assert_failed_mail_commits(&["MailboxCreated"]);
 }
 
 #[tokio::test]
@@ -1097,28 +640,61 @@ async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_ag
     assert!(third.get("parts_already_written").is_none(), "{third}");
 }
 
-/// **An id belongs to the bot that sent it, also while its call is half written**: another
-/// bot's call under the same id is a first call, and the first bot still finishes its own.
+/// **A call is one save.** Whatever it writes, a save that fails wrote none of it, the same call
+/// sent again writes all of it, and a third gets the second one's receipt.
 #[tokio::test]
-async fn another_bot_reusing_an_id_leaves_a_half_written_call_to_its_owner() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    for bot in ["bot:delta", "bot:patty", "bot:moe"] {
-        gamma.add(bot, bot).await;
+async fn a_call_whose_save_failed_wrote_nothing_and_lands_whole_when_sent_again() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    s.names_lisa_the_operator().await;
+    story.permit_operator_posts("bot:gamma").await;
+    s.add("bot:delta", "Delta").await;
+    s.add("topic:flea", "Flea").await;
+    s.numbers_its_members("topic:flea").await;
+    let calls = [
+        (
+            "set_charter",
+            json!({"bot": "bot:delta", "prose": "Tends the kiln."}),
+        ),
+        (
+            "post_message",
+            json!({"to": "bot:delta", "subject": "Kiln", "body": "It is hot."}),
+        ),
+        (
+            "post_message",
+            json!({"to": "person:lisa", "subject": "Kiln", "body": "It is hot."}),
+        ),
+        (
+            "rename_entity",
+            json!({"handle": "topic:flea", "to": "topic:tarps"}),
+        ),
+        (
+            "rename_entity",
+            json!({"handle": "bot:delta", "to": "bot:moe"}),
+        ),
+        (
+            "add_entity",
+            json!({"kind": "bot", "handle": "patty", "name": "Patty", "source": "user-named"}),
+        ),
+    ];
+    for (at, (verb, mut args)) in calls.into_iter().enumerate() {
+        args["request_id"] = json!(format!("call-{at}"));
+        let held = story.log_events().await;
+        story.fails_the_next_whole_commit();
+        s.refused(verb, args.clone())
+            .await
+            .holds_at("/fix_by", "retry");
+        assert_eq!(
+            story.log_events().await,
+            held,
+            "{verb}: no part of it landed"
+        );
+
+        let landed = s.call(verb, args.clone()).await.json();
+        assert!(landed.get("repeat").is_none(), "{verb}: {landed}");
+        let held = story.log_events().await;
+        assert!(!held.is_empty(), "{verb}: it landed");
+        let again = s.call(verb, args).await.json();
+        assert_eq!(again["repeat"], true, "{verb}: {again}");
+        assert_eq!(story.log_events().await, held, "{verb}: and it landed once");
     }
-    let delta = story.as_bot("bot:delta").await;
-    let args = |bot: &str| json!({ "bot": bot, "prose": CHARTER, "request_id": "shared-1" });
-
-    story.fails_the_next_commit_of("charter_change");
-    gamma.refused("set_charter", args("bot:patty")).await;
-
-    let other = delta.call("set_charter", args("bot:moe")).await.json();
-    assert!(other.get("repeat").is_none(), "{other}");
-    assert!(other.get("parts_already_written").is_none(), "{other}");
-
-    let finished = gamma.call("set_charter", args("bot:patty")).await.json();
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["charter"]),
-        "{finished}"
-    );
 }

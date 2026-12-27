@@ -47,17 +47,6 @@ impl Jojobot {
         run: Option<RunId>,
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
     ) -> Result<T, E> {
-        let decided = self.decided_without_id(job, run, decide);
-        Box::pin(jojobot_domain::request::armed(decided)).await
-    }
-
-    /// [`Self::decided`] for a save whose answer is not kept under a request id.
-    pub(crate) async fn decided_without_id<T: Send + 'static, E: Refuses>(
-        &self,
-        job: CaptureJob,
-        run: Option<RunId>,
-        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
-    ) -> Result<T, E> {
         let writes = self
             .writes
             .decide(job.actor.clone(), run.map(|run| run.0), decide);
@@ -66,7 +55,6 @@ impl Jojobot {
 
     /// The job of the captures one call makes, written by `actor`.
     pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
-        let mail_available = self.mailboxes.available();
         let (clock, skills) = (*self.clock(), self.skills);
         let mut job = CaptureJob {
             actor: actor.clone(),
@@ -76,7 +64,6 @@ impl Jojobot {
         job.boot = Some(Arc::new(move |view, bot| {
             let floor = BootMeasure {
                 view,
-                mail_available,
                 clock,
                 skills,
             }

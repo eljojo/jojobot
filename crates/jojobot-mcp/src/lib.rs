@@ -27,7 +27,6 @@
 //! **input** grammar is untouched — ids and kind tokens stay lowercase
 //! `kind:slug`, and a capitalized kind on input is still rejected.
 
-use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 
 mod answer;
@@ -51,9 +50,6 @@ pub mod release_notes;
 mod request;
 #[cfg(any(test, feature = "testing"))]
 pub mod room_harness;
-mod stopped;
-#[cfg(test)]
-mod stopped_tests;
 pub mod views;
 
 /// **Everything this build supplies, in one place.**
@@ -84,12 +80,10 @@ pub mod session;
 mod settings;
 pub mod sid;
 mod status_bar;
-pub use status_bar::owned_box;
 mod teaching;
 /// The direction teaching, so a story compares what it was served to the text itself.
 pub use teaching::CLAIM_DIRECTION_TEACHING;
 mod windows;
-pub use status_bar::OwnBox;
 
 pub(crate) use answer::compose::Answer;
 pub(crate) use answer::*;
@@ -117,8 +111,8 @@ mod switch;
 use jojobot_domain::log::sessions::Run;
 // The cases that still build state on the port name these through the crate root.
 use jojobot_domain::mailbox::{
-    self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Message, MessageId, NewMessage,
-    guard::MailboxMatch,
+    self, Delivered, Delivery, Mailbox, MailboxError, Message, MessageId, MessageState, NewMessage,
+    box_name,
 };
 #[cfg(test)]
 use jojobot_domain::memory::Guarded;
@@ -191,7 +185,6 @@ pub struct Jojobot {
     search: Arc<dyn Search>,
     /// Mail has its own vocabulary and borrows its family from the same writer
     /// State as claims.
-    mailboxes: Arc<Mail>,
     /// The sessions the log holds, read and written through the writer's door.
     pub(crate) session_log: jojobot_domain::log::sessions::Sessions,
     /// Where a call's count is queued.
@@ -200,10 +193,6 @@ pub struct Jojobot {
     /// already been taught how a domain behaves. See
     /// [`jojobot_domain::teaching`].
     teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
-    /// **The ledger of request ids that writes have spent.** `None` is an
-    /// instance that keeps none, and a call that sends a `request_id` to it is
-    /// refused before it writes. See [`jojobot_domain::request`].
-    requests: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **Told of every call the store counts**, when the process keeps numbers
     /// of its own for a scraper. `None` tells nobody. See [`observe`].
     observer: Option<Arc<dyn observe::CallObserver>>,
@@ -389,14 +378,12 @@ impl Jojobot {
     pub fn new(
         memory: MemoryPorts,
         search: Arc<dyn Search>,
-        mailboxes: Arc<Mail>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
     ) -> Self {
         Self::carrying(
             memory,
             search,
-            mailboxes,
             teachings,
             registry,
             jojobot_domain::attention::shipped(),
@@ -411,7 +398,6 @@ impl Jojobot {
     pub fn carrying(
         memory: MemoryPorts,
         search: Arc<dyn Search>,
-        mailboxes: Arc<Mail>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
         carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
@@ -427,9 +413,7 @@ impl Jojobot {
             session_log: memory.sessions,
             counting: memory.counting,
             search,
-            mailboxes,
             teachings,
-            requests: None,
             observer: None,
             registry,
             carriers: Arc::new(carriers),
@@ -493,16 +477,6 @@ impl Jojobot {
     pub fn with_writes(self, writes: jojobot_domain::log::claims::Writes) -> Self {
         Self {
             writes: writes.on_clock(self.clock),
-            ..self
-        }
-    }
-
-    /// **The same handler, keeping request ids in `requests`.** The store that
-    /// stores the writes spends into the same ledger, in the write's own step.
-    #[must_use]
-    pub fn with_requests(self, requests: Arc<jojobot_domain::request::Ledger>) -> Self {
-        Self {
-            requests: Some(requests),
             ..self
         }
     }

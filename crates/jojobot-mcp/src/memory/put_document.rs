@@ -140,23 +140,8 @@ impl Jojobot {
                 self.restore_document(&call, &args.document, asked, confirmed, day)
                     .await
             }
-            _ => Err(call.declined(MemoryError::InvalidFact(
-                "put_document writes a markdown file onto a document, or puts the \
-                 document back as it stood with `restore_to`: send `markdown` or \
-                 `restore_to`, not both and not neither"
-                    .into(),
-            ))),
-        }
-    }
-
-    /// **A file put onto a document**, decided and saved in one turn: where the new sections
-    /// go, what each is cut to, and every record they become.
-    async fn put_markdown(
-        &self,
-        call: &Writing<'_>,
-        args: &PutDocumentArgs,
-        markdown: &str,
-    ) -> Result<Answer, Halt> {
+            (Some(markdown), None) => markdown,
+        };
         let provenance = parse_provenance(args.provenance.as_deref())?;
         let mut read_fields = std::collections::BTreeMap::new();
         for (key, sent) in [
@@ -363,6 +348,42 @@ impl Jojobot {
                     .insert(document::EDGES.to_string(), edges.encode());
             }
         }
+        // **The document as it stands before the first section is written**,
+        // for the receipt's account of which sections the write added.
+        let before = self.as_it_stands(&subject).await;
+        let mut continuation_of = std::collections::BTreeMap::new();
+        let mut heading = 0;
+        for (at, chunk) in chunks.iter().enumerate() {
+            if chunk.continues {
+                continuation_of.insert(at, heading);
+            } else {
+                heading = at;
+            }
+        }
+        let job = self.capture_job(
+            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+            std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+        );
+        let written = jojobot_domain::log::claims::job::within(
+            job,
+            self.writes.capture_many(facts, continuation_of),
+        )
+        .await;
+        let facts = match written {
+            Ok(Guarded::Written(facts)) => facts,
+            Ok(Guarded::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(blocked_result(
+                    &attempted,
+                    &candidates,
+                    Blocked::MustExist("put_document"),
+                ));
+            }
+            Err(error) => return memory_declined("put_document", error),
+        };
+        let landed: Vec<FactAddress> = facts.iter().map(|fact| fact.address()).collect();
 
         let before = scan(&turn.now, &subject)?;
         let mut addresses = Vec::with_capacity(facts.len());

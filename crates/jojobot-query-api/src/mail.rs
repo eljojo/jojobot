@@ -1,136 +1,120 @@
-//! **The mail rail's own read, and the operator's two actions, as a page sees them.**
-//!
-//! A page asks the rail the verbs read from and never holds the mailbox port: a
-//! GET takes no delivery, because nothing here can. The two actions are the only
-//! write a page can reach, and each is a command that checks the operator and
-//! the box inside itself.
-
-use std::sync::Arc;
+//! **The operator's own mail, and what sits in a bot's, as a page sees it.** A look takes no
+//! delivery. The two acts are the only writes a page can reach, and each moves the operator's own
+//! mail and nobody else's.
 
 use jojobot_domain::actor::Actor;
-use jojobot_domain::mailbox::{Mailbox, MailboxError, MailboxName, Message, MessageId};
-use jojobot_domain::memory::{EntityId, MemoryError};
+use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::mailbox::{Mailbox, MailboxError, Message, MessageId};
+use jojobot_domain::memory::{EntityId, EntityKind, INSTANCE_RECORD, MemoryError, OPERATOR};
 
-/// **What the instance's record makes of its operator**: the record names
-/// nobody, names something that is not a person, or names a person.
+/// What the instance's record makes of its operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperatorIs {
     /// The record or the key is absent.
     Nobody,
-    /// The record holds a handle of a kind that is not a person, so there is no
-    /// operator yet.
+    /// The record holds a handle of another kind, so there is no operator yet.
     NotAPerson(EntityId),
-    /// The person the record names.
     Person(EntityId),
 }
 
-/// **The messages the rail answered an asker, and what it left out of them.**
-/// Eliding is never silent: `notes_withheld` names each message whose recipient's
-/// notes were taken off, and `left_out` counts the messages the asker may not read.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RailMessages {
-    pub messages: Vec<Message>,
-    pub notes_withheld: Vec<MessageId>,
-    pub left_out: usize,
+/// **The operator, as the verbs and the window both read them.** A record that cannot be read is
+/// an error and never "nobody" (rule 130).
+pub fn operator_of(reads: &Reads) -> Result<OperatorIs, MemoryError> {
+    let fields = match reads.fields(&EntityId(INSTANCE_RECORD.into())) {
+        Err(MemoryError::UnknownEntity { .. }) => Default::default(),
+        fields => fields?,
+    };
+    let held = fields
+        .get(OPERATOR)
+        .map(|held| held.trim())
+        .filter(|held| !held.is_empty());
+    let held = held.map(|held| EntityId(held.into()));
+    Ok(match held {
+        None => OperatorIs::Nobody,
+        Some(held) if held.kind() == Some(EntityKind::PERSON) => OperatorIs::Person(held),
+        Some(held) => OperatorIs::NotAPerson(held),
+    })
 }
 
-/// **The read side of the mail rail.** Every method moves nothing and marks
-/// nothing.
-#[async_trait::async_trait]
-pub trait MailRail: Send + Sync {
-    /// Who the instance's record names as operator.
-    async fn operator(&self) -> Result<OperatorIs, MemoryError>;
-    /// The boxes the asker may read, with their counts and quarantined messages.
-    async fn boxes(&self, asker: &Actor) -> Result<Vec<Mailbox>, MailboxError>;
-    /// The messages the asker may read, in every state, of `in_box` or of every box.
-    async fn messages(
-        &self,
-        asker: &Actor,
-        in_box: Option<&MailboxName>,
-    ) -> Result<RailMessages, MailboxError>;
-}
-
-/// The handle a page holds for the mail rail.
-#[derive(Clone)]
-pub struct MailHandle(Arc<dyn MailRail>);
-
-impl From<Arc<dyn MailRail>> for MailHandle {
-    fn from(rail: Arc<dyn MailRail>) -> Self {
-        Self(rail)
-    }
-}
-
-impl MailHandle {
-    pub async fn operator(&self) -> Result<OperatorIs, MemoryError> {
-        self.0.operator().await
-    }
-
-    pub async fn boxes(&self, asker: &Actor) -> Result<Vec<Mailbox>, MailboxError> {
-        self.0.boxes(asker).await
-    }
-
-    pub async fn messages(
-        &self,
-        asker: &Actor,
-        in_box: Option<&MailboxName>,
-    ) -> Result<RailMessages, MailboxError> {
-        self.0.messages(asker, in_box).await
-    }
-}
-
-/// **Why a command changed nothing.** Each is a different repair, so a page says
-/// each apart.
+/// Why an act changed nothing. Each is a different repair, so a page says each apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// The instance names no operator.
     NoOperator,
-    /// The record names something that is not a person.
     NotAPerson(EntityId),
     /// The instance's record could not be read.
     RecordUnreadable(String),
-    /// The operator has no mailbox yet.
-    NoBox,
-    /// The operator owns more than one box, which is damage and not a choice.
-    SeveralBoxes(Vec<String>),
-    /// The mail board could not be read, and why.
-    BoardUnreadable(String),
-    /// The message is not in the operator's box.
+    /// The message is not the operator's.
     NotTheirs,
     /// The write itself failed.
     Failed(String),
 }
 
-/// **The operator's two actions.** Each returns the operator, whose page the
-/// action lands back on.
-#[async_trait::async_trait]
-pub trait OperatorMail: Send + Sync {
-    /// Take delivery of one message in the operator's box.
-    async fn open(&self, id: &MessageId) -> Result<EntityId, Refused>;
-    /// Mark one message in the operator's box processed, with an optional note.
-    async fn mark_processed(&self, id: &MessageId, note: Option<&str>)
-    -> Result<EntityId, Refused>;
-}
-
-/// The handle a page holds for the operator's two actions.
+/// What a page holds for mail.
 #[derive(Clone)]
-pub struct OperatorMailCommands(Arc<dyn OperatorMail>);
-
-impl From<Arc<dyn OperatorMail>> for OperatorMailCommands {
-    fn from(commands: Arc<dyn OperatorMail>) -> Self {
-        Self(commands)
-    }
+pub struct MailPage {
+    reads: Reads,
+    writes: Writes,
 }
 
-impl OperatorMailCommands {
-    pub async fn open(&self, id: &MessageId) -> Result<EntityId, Refused> {
-        self.0.open(id).await
+impl MailPage {
+    pub fn new(reads: Reads, writes: Writes) -> Self {
+        Self { reads, writes }
     }
 
-    pub async fn mark_processed(
-        &self,
-        id: &MessageId,
-        note: Option<&str>,
-    ) -> Result<EntityId, Refused> {
-        self.0.mark_processed(id, note).await
+    pub fn operator(&self) -> Result<OperatorIs, MemoryError> {
+        operator_of(&self.reads)
+    }
+
+    /// The mail of one bot or person, oldest first, and how much there is in each state.
+    pub fn of(&self, owner: &EntityId) -> Result<(Mailbox, Vec<Message>), MailboxError> {
+        self.reads.mail(|post| {
+            let owner = post
+                .owner(owner)
+                .ok_or_else(|| MailboxError::NoReader(owner.clone()))?;
+            let mail = post
+                .mail_of(owner)
+                .into_iter()
+                .filter_map(|letter| post.message(letter));
+            Ok((post.count(owner), mail.collect()))
+        })?
+    }
+
+    /// Take delivery of one message of the operator's.
+    pub async fn open(&self, id: &MessageId) -> Result<EntityId, Refused> {
+        let (operator, id) = (self.theirs(id)?, id.clone());
+        let opened = self.writes.mail(Actor::Operator, None, move |post, at| {
+            post.read_one(&id, at)
+        });
+        opened.await.map_err(|e| Refused::Failed(e.to_string()))?;
+        Ok(operator)
+    }
+
+    /// Mark one message of the operator's processed, with a note where there is one.
+    pub async fn finish(&self, id: &MessageId, note: Option<&str>) -> Result<EntityId, Refused> {
+        let operator = self.theirs(id)?;
+        let (owner, id, note) = (operator.clone(), id.clone(), note.map(str::to_string));
+        let finished = self.writes.mail(Actor::Operator, None, move |post, at| {
+            post.finish(std::slice::from_ref(&id), &owner, note.as_deref(), at)
+        });
+        finished.await.map_err(|e| Refused::Failed(e.to_string()))?;
+        Ok(operator)
+    }
+
+    /// The operator, once the message is theirs.
+    fn theirs(&self, id: &MessageId) -> Result<EntityId, Refused> {
+        let operator = match self.operator() {
+            Ok(OperatorIs::Person(operator)) => operator,
+            Ok(OperatorIs::Nobody) => return Err(Refused::NoOperator),
+            Ok(OperatorIs::NotAPerson(held)) => return Err(Refused::NotAPerson(held)),
+            Err(e) => return Err(Refused::RecordUnreadable(e.to_string())),
+        };
+        let held = self
+            .reads
+            .mail(|post| Some(post.message(post.mail.letter(id)?)?.to));
+        match held {
+            Ok(Some(to)) if to == operator => Ok(operator),
+            Ok(_) => Err(Refused::NotTheirs),
+            Err(e) => Err(Refused::Failed(e.to_string())),
+        }
     }
 }

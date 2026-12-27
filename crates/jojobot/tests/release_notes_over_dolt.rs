@@ -1,20 +1,16 @@
 //! **The release notes are sent once over the real mailbox store.** What a bot
 //! was told is kept on the bot, in a record of its own that holds the notes'
-//! ids; a box that holds a system message listing them is the older ledger, and
-//! still counts for a bot that has no record. A fake that stores a body verbatim
-//! cannot show what a real store hands back, so the cases run over a Dolt store:
-//! a first start sends and writes the record, a second start sends nothing, a
-//! stored message whose body ends with a newline still counts, and a bot whose
-//! box holds no message but whose record lists the notes is sent nothing.
+//! ids. The cases run over a Dolt store: a first start sends and writes the
+//! record, a second start sends nothing, and a bot whose box holds no message
+//! but whose record lists the notes is sent nothing.
 
 use jojobot_domain::testing::*;
-use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::{MailboxName, Message};
+use jojobot_domain::mailbox::Message;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_mcp::release_notes::{SYSTEM_SENDER, send_unsent_notes};
 
@@ -40,27 +36,26 @@ async fn a_start(
 ) -> (
     jojobot_domain::log::claims::Writes,
     jojobot_domain::log::claims::Reads,
-    Arc<jojobot_domain::log::mail::Mail>,
+    jojobot_domain::log::mail::testing::Mail,
 ) {
     let world = jojobot_adapters::testing::TestStore::open(pool).await;
-    (
-        world.writes.clone(),
-        world.reads.clone(),
-        world.mail.clone(),
-    )
+    let (writes, reads) = (world.writes.clone(), world.reads.clone());
+    let mail = jojobot_domain::log::mail::testing::Mail {
+        reads: reads.clone(),
+        writes: writes.clone(),
+    };
+    (writes, reads, mail)
 }
 
 /// The messages the system sender left in one box, oldest first.
 async fn from_the_system(
-    mailboxes: &Arc<jojobot_domain::log::mail::Mail>,
+    mailboxes: &jojobot_domain::log::mail::testing::Mail,
     box_name: &str,
 ) -> Vec<Message> {
-    mailboxes
-        .sent_by(&[SYSTEM_SENDER])
-        .await
-        .expect("the sent mail reads")
-        .into_iter()
-        .filter(|message| message.mailbox.as_str() == box_name)
+    let mut held = mailboxes.of(&format!("bot:{box_name}"));
+    held.sort_by_key(|message| message.sent_at);
+    held.into_iter()
+        .filter(|message| message.sender == SYSTEM_SENDER)
         .collect()
 }
 
@@ -105,17 +100,13 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
             .expect("add ok")
             .written()
             .expect("an empty board blocks nothing");
-        mailboxes
-            .create_mailbox(&MailboxName(slug.to_string()), &id, None)
-            .await
-            .expect("the box opens");
     }
 
     // ── the first start sends every note to each box ────────────────────────
     // The notes together are more than one message holds, so a start sends as
     // many messages as it takes; each names its notes on its last line and the
     // ledger is every one of those lines together.
-    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
+    send_unsent_notes(&memory, &reads, &Clock::default()).await;
     let first = from_the_system(&mailboxes, "homer").await;
     assert!(
         first.len() > 1,
@@ -194,7 +185,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
     // A restart ends the old writer before opening its successor.
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
-    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
+    send_unsent_notes(&memory, &reads, &Clock::default()).await;
     for slug in ["homer", "marge", "lisa"] {
         assert_eq!(
             from_the_system(&mailboxes, slug).await.len(),
@@ -203,44 +194,8 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         );
     }
 
-    // ── a stored ledger posted with a newline at its end still counts ───────
-    let bart = EntityId("bot:bart".into());
-    memory
-        .add_entity(NewEntity::new(bart.clone(), "bart", "user-named"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("an empty board blocks nothing");
-    mailboxes
-        .create_mailbox(&MailboxName("bart".into()), &bart, None)
-        .await
-        .expect("the box opens");
-    mailboxes
-        .post_message(build_new_message(
-            MailboxName("bart".into()),
-            format!("Notes sent before.\n\n{ledger}\n\n"),
-            SYSTEM_SENDER.to_string(),
-            Clock::default().now(),
-        ))
-        .await
-        .expect("the post lands");
-    let stored = from_the_system(&mailboxes, "bart").await;
-    assert_eq!(
-        stored[0].body.trim_end(),
-        stored[0].body,
-        "the real store hands a body back without the whitespace at its end"
-    );
-    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
-    assert_eq!(
-        from_the_system(&mailboxes, "bart").await.len(),
-        1,
-        "the notes the stored message lists are not sent again"
-    );
-
     // ── a bot with the record and no message is sent nothing ────────────────
-    // The record alone is the ledger: the box holds no system message, so the
-    // older ledger says nothing, and only the record read back from the real
-    // store keeps the notes from going out again.
+    // The record alone is the ledger, read back from the real store.
     let milhouse = EntityId("bot:milhouse".into());
     memory
         .add_entity(NewEntity::new(milhouse.clone(), "milhouse", "user-named"))
@@ -248,10 +203,6 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         .expect("add ok")
         .written()
         .expect("an empty board blocks nothing");
-    mailboxes
-        .create_mailbox(&MailboxName("milhouse".into()), &milhouse, None)
-        .await
-        .expect("the box opens");
     // A record an older build wrote, spelled out rather than read from the
     // constants the code reads it with.
     memory
@@ -280,7 +231,7 @@ async fn over_the_real_store_a_start_sends_the_notes_and_the_next_start_sends_no
         .expect("the record is written");
     drop((memory, reads, mailboxes));
     let (memory, reads, mailboxes) = a_start(&pool).await;
-    send_unsent_notes(&memory, &reads, &mailboxes, &Clock::default()).await;
+    send_unsent_notes(&memory, &reads, &Clock::default()).await;
     assert_eq!(
         from_the_system(&mailboxes, "milhouse").await.len(),
         0,

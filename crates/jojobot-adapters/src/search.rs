@@ -25,7 +25,7 @@ use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery};
 use tantivy::schema::{FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
 
-use jojobot_domain::mailbox::visibility::MailScope;
+use jojobot_domain::mailbox::visibility::MailReader;
 use std::collections::{BTreeMap, HashSet};
 
 use jojobot_domain::log::claims::{Reads, State};
@@ -1033,53 +1033,27 @@ impl FullTextIndex {
         (Occur::Must, Box::new(BooleanQuery::new(keys)))
     }
 
-    /// **The messages a caller reads, asked for by box and by author**, from the
-    /// domain's one rule ([`VisibleBoxes::mail_scope`]). The terms number the
-    /// boxes, not the messages; this decides nothing about who reads what.
-    /// `None` when the caller reads no mail at all.
+    /// **The messages a caller reads**: its own, those of the bots below it, and what it sent. A
+    /// person's mail is not in the index. None for a caller that reads no mail at all.
     fn mail_clause(&self, query: &SearchQuery) -> Option<Box<dyn Query>> {
         let f = &self.fields;
-        let term = |field: Field, value: &str| -> Box<dyn Query> {
-            Box::new(TermQuery::new(
-                Term::from_field_text(field, value),
-                IndexRecordOption::Basic,
-            ))
+        let term = |field: Field, value: &EntityId| -> (Occur, Box<dyn Query>) {
+            let term = Term::from_field_text(field, value.as_str());
+            (
+                Occur::Should,
+                Box::new(TermQuery::new(term, IndexRecordOption::Basic)),
+            )
         };
         let mut clauses = vec![self.must_term(f.class, CLASS_MESSAGE)];
-        match query.mail_visibility.mail_scope() {
-            MailScope::EveryBoxBut(receipts_only) => {
-                clauses.extend(
-                    receipts_only
-                        .iter()
-                        .map(|name| (Occur::MustNot, term(f.mail_box, name.as_str()))),
-                );
-            }
-            MailScope::Boxes {
-                read,
-                author,
-                author_boxes,
-            } => {
-                let mut admitted: Vec<(Occur, Box<dyn Query>)> = read
-                    .iter()
-                    .map(|name| (Occur::Should, term(f.mail_box, name.as_str())))
-                    .collect();
-                if let Some(author) = author.filter(|_| !author_boxes.is_empty()) {
-                    let boxes = author_boxes
-                        .iter()
-                        .map(|name| (Occur::Should, term(f.mail_box, name.as_str())))
-                        .collect();
-                    admitted.push((
-                        Occur::Should,
-                        Box::new(BooleanQuery::new(vec![
-                            (Occur::Must, term(f.mail_sender, &author)),
-                            (Occur::Must, Box::new(BooleanQuery::new(boxes))),
-                        ])),
-                    ));
-                }
-                if admitted.is_empty() {
-                    return None;
-                }
-                clauses.push((Occur::Must, Box::new(BooleanQuery::new(admitted))));
+        match &query.mail_reader {
+            MailReader::Nobody => return None,
+            MailReader::EveryBot => {}
+            MailReader::Bot { caller, below, .. } => {
+                let theirs = std::iter::once(caller)
+                    .chain(below)
+                    .map(|bot| term(f.mail_box, bot));
+                let read = theirs.chain([term(f.mail_sender, caller)]).collect();
+                clauses.push((Occur::Must, Box::new(BooleanQuery::new(read))));
             }
         }
         Some(Box::new(BooleanQuery::new(clauses)))
@@ -1502,9 +1476,7 @@ fn identity(hit: &Hit) -> (&'static str, String) {
         Hit::Entity { entity, .. } => (CLASS_ENTITY, entity.id.to_string()),
         Hit::Fact { fact, .. } => (CLASS_FACT, fact.address().to_string()),
         Hit::Prose { doc_id, .. } => (CLASS_PROSE, doc_id.clone()),
-        Hit::Message { message, .. } => {
-            (CLASS_MESSAGE, format!("{}/{}", message.mailbox, message.id))
-        }
+        Hit::Message { message, .. } => (CLASS_MESSAGE, format!("{}/{}", message.to, message.id)),
         // **A beat has no address of its own** — the id on it names the run,
         // and a run is many beats — so what tells two apart is what they say.
         // Keying on the run alone made a whole chronology read as one line.

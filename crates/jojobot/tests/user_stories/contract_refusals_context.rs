@@ -94,26 +94,6 @@ fn context_rows() -> Vec<Row> {
             post("person:milhouse"),
             Some(json!("person:milhouse")),
         ),
-        // The record refuses a bot as the operator, so the fold of the
-        // operator into a bot is what puts one there.
-        row(
-            "RefusesANonPersonOperator",
-            vec![
-                add("bot", "theta", "Theta"),
-                add("person", "milhouse", "Milhouse"),
-                first(
-                    "capture",
-                    json!({"subject": "topic:instance", "content": "who runs this",
-                           "sets": {"operator": "person:milhouse"}}),
-                ),
-                first(
-                    "merge_entities",
-                    json!({"duplicate": "person:milhouse", "survivor": "bot:theta"}),
-                ),
-            ],
-            post("bot:theta"),
-            Some(json!("bot:theta")),
-        ),
     ]
 }
 

@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use super::State;
+use crate::log::mail::Post;
 use crate::log::projection::{FamilyLender, FamilyView};
 #[cfg(feature = "testing")]
 mod faults;
@@ -110,6 +111,11 @@ impl Reads {
     /// answers first; a State that cannot answer is an error.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
         self.over(|view| read(view.claims))
+    }
+
+    /// Read mail and the things it names at one moment.
+    pub fn mail<T>(&self, read: impl FnOnce(Post<'_>) -> T) -> Result<T, MemoryError> {
+        self.over(|view| read(view.into()))
     }
 
     /// [`Reads::at`], over every family the log holds.

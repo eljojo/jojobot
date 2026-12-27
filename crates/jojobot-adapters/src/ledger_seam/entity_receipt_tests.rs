@@ -56,7 +56,7 @@ async fn spends<'a>(
     second: Call<'a>,
 ) {
     let scope = a_call("alpha");
-    request::within(scope.clone(), request::armed(first))
+    request::within(scope.clone(), first)
         .await
         .expect("the write commits");
     assert!(scope.was_spent(), "the call's id is spent");
@@ -66,7 +66,7 @@ async fn spends<'a>(
         "the ledger holds what the write landed: {landed}"
     );
     let before = batches(log).await;
-    let again = request::within(a_call("alpha"), request::armed(second)).await;
+    let again = request::within(a_call("alpha"), second).await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
         "a second write under a spent id is a conflict: {again:?}"
@@ -89,7 +89,7 @@ async fn resent<'a>(
 ) {
     log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
-    let lost = request::within(scope.clone(), request::armed(first)).await;
+    let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
     assert!(
@@ -97,7 +97,7 @@ async fn resent<'a>(
         "the writer settled the unknown outcome in its own job"
     );
 
-    let again = request::within(a_call("alpha"), request::armed(resend)).await;
+    let again = request::within(a_call("alpha"), resend).await;
     assert!(
         matches!(again, Err(MemoryError::Conflict)),
         "the resend finds the id spent: {again:?}"
@@ -120,7 +120,7 @@ async fn lost_once<'a>(
     let before = batches(log).await;
     log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
-    let lost = request::within(scope.clone(), request::armed(first)).await;
+    let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
     assert!(
@@ -128,7 +128,7 @@ async fn lost_once<'a>(
         "the writer settled the unknown outcome in its own job"
     );
 
-    let _ = request::within(a_call("alpha"), request::armed(resend)).await;
+    let _ = request::within(a_call("alpha"), resend).await;
     let landed = landed_under_alpha(seam).expect("the ledger holds the id the lost write spent");
     assert!(landed.contains(handle), "{landed}");
     assert_eq!(

@@ -9,7 +9,6 @@ use std::process::Stdio;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
@@ -54,13 +53,6 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
         .expect("the bot is seeded")
         .written()
         .expect("the bot is admitted");
-    world
-        .mail
-        .create_mailbox(&MailboxName("milhouse".into()), &bot, None)
-        .await
-        .expect("the box opens")
-        .written()
-        .expect("the box is admitted");
     drop(world);
     seeding_server.stop().await;
 

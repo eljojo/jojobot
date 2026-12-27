@@ -132,7 +132,7 @@ pub fn tried<T>(
     let job = jobless_job(&by);
     let draw = Arc::new(|| crate::handle::draw(KEY_LEN));
     let view = held.family_view(crate::log::Position(0));
-    let mut turn = Turn::new(view, by, None, at, job, draw);
+    let mut turn = Turn::new(view, by, None, at, job, draw, false);
     act(&mut turn)?;
     Ok(turn
         .change

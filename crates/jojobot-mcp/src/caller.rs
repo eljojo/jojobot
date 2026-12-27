@@ -431,10 +431,7 @@ impl Jojobot {
     /// Called BEFORE the write, never after. `beat` runs once the store has
     /// already answered, and `blocked` means `wrote: false` on this surface — one
     /// handed back over a write that landed would be a worse lie than the silence
-    /// it replaced. **The one exception is a call with several steps under a
-    /// `request_id` that stopped after its first** ([`crate::stopped::Stopped::unfinished`]): its
-    /// `wrote: false` is the step that was refused, and its way forward names the
-    /// parts that landed.
+    /// it replaced.
     pub(crate) fn attributable(&self, sid: Option<&str>) -> Result<(), Answer> {
         self.caller(sid).map(|_| ())
     }
@@ -624,7 +621,7 @@ mod tests {
     #[tokio::test]
     async fn a_resend_of_a_spent_id_is_answered_while_the_state_cannot_answer() {
         let world = crate::harness::Served::bare();
-        let healthy = crate::harness::handler_on(&world).with_requests(world.requests());
+        let healthy = crate::harness::handler_on(&world);
         let blind = healthy
             .clone()
             .with_reads(jojobot_domain::log::claims::Reads::new(

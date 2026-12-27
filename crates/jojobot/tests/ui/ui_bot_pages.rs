@@ -6,12 +6,9 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
 use jojobot_mcp::orientation::instance_zone::unzoned_frame;
-use std::sync::Arc;
 
 /// The text of the one folded block in this chunk of a page.
 fn summary_of(chunk: &str) -> &str {
@@ -58,15 +55,6 @@ fn minute(n: usize) -> jiff::Timestamp {
 async fn otto_bare_over_the_log() -> LogBoard {
     let board = otto_without_mail_over_the_log_at(jojobot_domain::clock::Clock::Real).await;
     board
-        .mailboxes
-        .create_mailbox(
-            &MailboxName("otto".to_string()),
-            &EntityId("bot:otto".into()),
-            None,
-        )
-        .await
-        .expect("the box opens");
-    board
 }
 
 /// The page of a bot holding `n` messages, the first sent earliest.
@@ -75,17 +63,16 @@ async fn otto_page_with_mail(n: usize) -> String {
     for i in 1..=n {
         board
             .mailboxes
-            .post_message(
+            .leave(
                 build_new_message(
-                    MailboxName("otto".to_string()),
+                    EntityId("bot:otto".to_string()),
                     format!("body {i}"),
                     "bot:assistant".to_string(),
                     minute(i),
                 )
                 .with_subject(Some(format!("mail-{i:02}"))),
             )
-            .await
-            .expect("the message is posted");
+            .await;
     }
     page_over_the_log(&board, "/bot:otto/").await
 }
@@ -346,11 +333,9 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         ))
         .await
         .expect("the claim is written");
-    let mailboxes: Arc<Mail> = board.mailboxes.clone();
     jojobot_mcp::release_notes::send_unsent_notes(
         &board.stack.harness.writes,
         &board.stack.harness.reads,
-        &mailboxes,
         &Default::default(),
     )
     .await;

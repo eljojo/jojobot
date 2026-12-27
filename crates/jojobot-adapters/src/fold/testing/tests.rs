@@ -311,7 +311,6 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsFirstAppend {
     }
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -319,7 +318,7 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsFirstAppend {
         if first && !self.after_commit {
             self.hold().await;
         }
-        self.inner.submit(receipt, members, at).await?;
+        self.inner.submit(members, at).await?;
         if first && self.after_commit {
             self.hold().await;
         }

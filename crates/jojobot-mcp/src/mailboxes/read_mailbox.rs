@@ -50,170 +50,15 @@ pub struct ReadMailboxArgs {
     pub(crate) sid: Option<String>,
 }
 
-/// Which mailbox gate stopped a write — because the way out of each is
-/// different, and one copy-pasted paragraph fits neither.
-/// Why a read has no ONE box to open. Each state is a different next move —
-/// one generic miss would be advice that fits none of them.
-enum NoBox {
-    /// No handle, so no identity, so no box.
-    Anonymous,
-    /// A world that is down. jojobot does not know, which is not the same as
-    /// "you own none" and must never be rendered as it.
-    Unknowable,
-    /// A bot with no box. **Not a state a bot reaches by any route** — a box
-    /// opens with its bot — so this is a broken identity rather than an
-    /// incomplete one, and it takes a person rather than a verb.
-    Broken,
-    /// A bot with more than one box. One box per bot is settled, so this is
-    /// damage too — and the opposite repair from [`NoBox::Broken`]: no boot
-    /// heals it, because jojobot cannot know which of them is the real one.
-    Several(Vec<mailbox::MailboxName>),
-    /// **The box this handle owns is a person's.** A bot reads the box it
-    /// owns, and a person's box is read by nobody who speaks through this
-    /// surface, so a handle bound to a person has no box here. Nothing on the
-    /// surface binds one, and the refusal holds if something does.
-    Private,
-}
-
-/// The refusal a read gets when there is no box behind its handle.
-fn no_box_for(attempted: &str, why: NoBox) -> Answer {
-    // **Which word the refusal wears is decided by why there is no box.**
-    // Damage is a person's. A world that cannot be reached has no word yet: it
-    // reads like a transient failure and may be damage, and which it is has
-    // not been ruled on.
-    let is_damage = matches!(why, NoBox::Several(_));
-    let not_ruled_on = matches!(why, NoBox::Unknowable);
-    let how_to_proceed = match why {
-        NoBox::Anonymous => {
-            format!(
-                "Nothing was done. This call carried no `sid`, and a call on a mailbox acts on the box \
-                 of whoever is asking — so jojobot has nobody to open one for. {ROUTE_TO_A_SID} \
-                 Then pass the handle on every call. To leave mail in somebody else's box you \
-                 do not need one of your own: post_message leaves mail in a box without reading \
-                 that box."
-            )
-        }
-        NoBox::Unknowable => {
-            "Nothing was done, and nothing is wrong with your call. Which box you drain is \
-             stated on the box itself, and the mailbox world is not reachable right now — so \
-             jojobot cannot say whose box this is rather than saying you have none. Try again; \
-             if it persists a person has to look."
-                .to_string()
-        }
-        NoBox::Broken => format!(
-            "Nothing was done, and nothing was created. '{attempted}' is a bot with no \
-             mailbox, and that should not be possible: a box opens with the bot that owns it, so \
-             an identity without one was interrupted mid-creation or predates the rule. \
-             BOOT AGAIN through start_here and jojobot will open it — the repair needs no verb \
-             of yours and no person, because the owner is known and the name is its handle. Tell \
-             the operator afterwards: mail sent to you before the repair was refused as an \
-             unknown box and was never stored. Posting into other boxes still works and needs \
-             none of this: post_message leaves mail in a box without reading that box."
-        ),
-        NoBox::Private => format!(
-            "Nothing was done, and nothing moved. '{attempted}' owns a person's mailbox, and \
-             no bot reads one: a bot reads the box it owns, and this handle is not a bot's. \
-             Mail written to a person is read by that person alone, on a surface that is not \
-             this one."
-        ),
-        NoBox::Several(boxes) => format!(
-            "Nothing was done, and nothing moved out of new. '{attempted}' owns more than \
-             one mailbox ({}), and one bot has exactly one. This is damage rather than anything \
-             you did: acting on one of them would handle half your mail and report it as all of \
-             it, so jojobot will not choose. Report it — it needs a person, and no boot repairs \
-             it, because which box is the real one is not something jojobot can work out. Posting \
-             into other boxes still works and needs none of this: post_message leaves mail in a \
-             box without reading that box.",
-            boxes
-                .iter()
-                .map(|b| b.as_str().to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
-    };
-    let how_to_proceed = if is_damage {
-        WayForward::person(how_to_proceed)
-    } else if not_ruled_on {
-        WayForward::mailbox_store_failure(how_to_proceed)
-    } else {
-        WayForward::from(how_to_proceed)
-    };
-
-    crate::answer::refuse(
-        "NoBoxFor",
-        how_to_proceed,
-        Some(serde_json::json!(attempted)),
-        serde_json::json!({}),
-    )
-}
-
-impl Jojobot {
-    /// The boxes a caller drains — the ones whose state is theirs to see.
-    ///
-    /// **Whose box a read opens — resolved from the handle, never named.**
-    ///
-    /// Reading IS delivery: a name in the caller's hand is a way to move
-    /// somebody else's mail out of `new` and make it theirs-no-longer. The
-    /// own-box norm was stated in the essay in the strongest words available
-    /// and was still only advice for as long as the parameter sat there. The
-    /// `sid` already says whose box it is, so the parameter is gone and the
-    /// norm is structural.
-    ///
-    /// **Posting keeps its name, deliberately.** `post_message` reaches
-    /// somebody else's box and leaves mail there without reading it, which is
-    /// exactly the shape of a request — and is the way forward this refusal
-    /// points at. The only box it takes delivery of is the sender's own. The
-    /// asymmetry is the design.
-    ///
-    /// Four ways to have no one box, and they are not one answer: the caller
-    /// has no identity, jojobot cannot read who owns what, the bot has no box
-    /// at all, or it holds more than one. A bot can never claim a box nobody
-    /// has opened, so that is not a fifth case.
-    ///
-    /// **More than one is damage, and it refuses rather than choosing.** One
-    /// box per bot is settled everywhere else on this surface; taking the
-    /// first match here would drain one box, leave the other's mail waiting,
-    /// and report the delivery as whole.
-    ///
-    /// The whole record, not just its name. Counting needs the box's
-    /// per-state counts and its unreadable report, and both are already in
-    /// the listing this read walks — fetching the name here and the counts
-    /// again a moment later would be two reads of one world that can
-    /// disagree with each other.
-    pub(crate) async fn my_box(&self, caller: Option<&Caller>) -> Result<Mailbox, Answer> {
-        let Some(caller) = caller else {
-            return Err(no_box_for("", NoBox::Anonymous));
-        };
-        // One read, of one world: which box is mine is a lookup by owner
-        // over the boxes themselves, not a claim read off this bot's entity
-        // record — this path needs only Mailboxes, not Memory.
-        //
-        // **A world that is down is not an answer of "no".** An outage means
-        // jojobot cannot say whose box this is; rendering that as "you have
-        // none" would send a caller off to repair a box it already has.
-        let boxes = match self.mailboxes.list_mailboxes().await {
-            Ok(boxes) => boxes,
-            Err(_) => return Err(no_box_for(caller.bot.as_str(), NoBox::Unknowable)),
-        };
-        // The count is taken over the list already in hand: which of the four
-        // answers this is depends on how many boxes name this owner, and
-        // asking the board a second time would be two reads that can disagree.
-        let mut owned: Vec<Mailbox> = boxes
-            .into_iter()
-            .filter(|b| b.owner == caller.bot)
-            .collect();
-        match owned.len() {
-            // **A person's box is never a caller's own.** The rule that a bot
-            // reads the box it owns assumes a bot owns it.
-            1 if owned[0].is_private() => Err(no_box_for(caller.bot.as_str(), NoBox::Private)),
-            1 => Ok(owned.remove(0)),
-            0 => Err(no_box_for(caller.bot.as_str(), NoBox::Broken)),
-            _ => Err(no_box_for(
-                caller.bot.as_str(),
-                NoBox::Several(owned.into_iter().map(|b| b.name).collect()),
-            )),
-        }
-    }
+/// **A call on somebody's own mail that says nobody.**
+pub(super) fn nobody_asks() -> Answer {
+    let told = format!(
+        "Nothing was done. This call carried no `sid`, and a call on a mailbox acts on the box of \
+         whoever is asking — so jojobot has nobody to open one for. {ROUTE_TO_A_SID} Then pass the \
+         handle on every call. To leave mail in somebody else's box you do not need one of your \
+         own: post_message leaves mail in a box without reading that box."
+    );
+    crate::answer::refuse("NoBoxFor", told, Some("".into()), serde_json::json!({}))
 }
 
 /// Take delivery of everything unprocessed in the caller's own box.
@@ -231,97 +76,50 @@ impl Jojobot {
         Parameters(args): Parameters<ReadMailboxArgs>,
     ) -> Result<Answer, McpError> {
         let caller = match self.caller(args.sid.as_deref()) {
-            Ok(caller) => caller,
+            Ok(Some(caller)) => caller,
+            Ok(None) => return Ok(nobody_asks()),
             Err(refused) => return Ok(refused),
         };
-        let caller = caller.as_ref();
-        let mine = match self.my_box(caller).await {
-            Ok(mine) => mine,
-            Err(refused) => return Ok(refused),
-        };
-        // **A read of one's OWN box, made with one's own sid, renews the
-        // caller's role claims** — the same renewal a write makes. A session
-        // that only polls writes nothing, so its healthy claim would age out.
-        // It runs for the count and the delivery alike, and the answer does not
-        // wait for it: a due renewal is a memory write, and a write waits for
-        // the gate behind any long write.
-        // `read_message` on one's own box renews too, and no other read does.
-        // The store applies it only while this sid still holds the role, so a
-        // wrapped session's poll leases nothing.
-        self.renew_role_claims_after_answer(caller);
-        // **Counting returns before the delivery path is entered at all.** Not
-        // "deliver, then render less" — that would move every message out of
-        // `new` and hand the caller work it only wanted to weigh, which is
-        // worse than having no way to poll at all. The counts are read off the
-        // listing `my_box` already walked; nothing else is called.
+        self.renew_role_claims_after_answer(Some(&caller));
+        let own = self
+            .reads
+            .mail(|post| post.owner(&caller.bot).map(|owner| post.count(owner)));
+        let own = own.map_err(crate::answer::lane_error)?;
+        let own =
+            own.ok_or_else(|| McpError::internal_error("the bot of this run is not held", None))?;
         if args.counts_only.unwrap_or(false) {
-            return Ok(Answer::new(counted_json(&mine), Vec::new()));
+            return Ok(Answer::new(counted_json(&own), Vec::new()));
         }
-        let name = mine.name;
-        let archived = mine.counts.processed;
-        let unreadable = mine.quarantined.len();
-        // **The safe branch is the default.** The cheap, common read is a poll
-        // for news; re-shipping a body its reader already has is the expensive
-        // case, and a caller that follows defaults rather than prose must land
-        // on the conservative one. Nothing goes silent either way — a leftover
-        // is still delivered, counted, flagged and owed.
         let new_only = args.new_only.unwrap_or(true);
-        let acting = jojobot_domain::mailbox::Acting {
-            session: caller.map(|caller| caller.sid.as_str()),
-            at: self.clock().now(),
-        };
-        // Somebody opened their box: they were looking.
-        match jojobot_domain::log::claims::job::within(
-            self.mail_job(caller),
-            self.mailboxes
-                .read_mailbox(&name, mailbox::TakenBy::Reading, acting),
-        )
-        .await
-        .map_err(crate::answer::lane_error)?
-        {
-            mailbox::Guarded::Written(delivery) => {
-                let (delivery, leftovers) = split_leftovers(delivery, new_only);
-                let mut rendered = delivery_json(&delivery, new_only);
-                // **An empty delivery names what it looked through.** Nothing
-                // waiting and nothing there are the same empty list without it.
-                // Added only to a delivery that came back empty.
-                if delivery.messages.is_empty() && leftovers.is_empty() {
-                    let mut left_out = vec![format!("processed mail ({archived})")];
-                    if mine.counts.superseded > 0 {
-                        left_out.push(format!("superseded mail ({})", mine.counts.superseded));
-                    }
-                    if unreadable > 0 {
-                        left_out.push(format!("{unreadable} unreadable messages"));
-                    }
-                    rendered["searched"] = crate::answer::population_line(
-                        &format!("the unprocessed mail in box {}", name.as_str()),
-                        &left_out,
-                        "read_message takes one message by id, processed ones included; \
-                         search with include_mail finds it by its words",
-                    )
-                    .into();
-                }
-                let viewer = caller.and_then(|caller| caller.card.as_ref());
-                self.mark_other_runs(&mut rendered, &delivery, viewer).await;
-                self.mark_replaces_seen(&mut rendered, &delivery).await;
-                let page = delivery_layer(&mut rendered);
-                let mut layers = leftovers_layers(&leftovers);
-                layers.push(page);
-                Ok(Answer::new(rendered, layers))
-            }
-            mailbox::Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(mailbox_blocked(
-                &attempted,
-                &candidates,
-                BlockedBox::MustExist("read_mailbox"),
-            )),
-            mailbox::Guarded::UnknownOwner {
-                attempted,
-                candidates,
-            } => Ok(unknown_owner(&attempted, &candidates)),
+        let bot = caller.bot.clone();
+        let taking = self.on_mail(&caller, move |post, at| {
+            post.read_all(&bot, mailbox::TakenBy::Reading, at)
+        });
+        let delivery = taking.await.map_err(crate::answer::lane_error)?;
+        let (delivery, leftovers) = split_leftovers(delivery, new_only);
+        let mut rendered = delivery_json(&delivery, new_only);
+        if delivery.messages.is_empty() && leftovers.is_empty() {
+            let (counts, unreadable) = (own.counts, own.quarantined.len());
+            let mut left_out = vec![format!("processed mail ({})", counts.processed)];
+            left_out.extend(
+                (counts.superseded > 0).then(|| format!("superseded mail ({})", counts.superseded)),
+            );
+            left_out.extend((unreadable > 0).then(|| format!("{unreadable} unreadable messages")));
+            let searched = crate::answer::population_line(
+                &format!("the unprocessed mail in box {}", box_name(&own.owner)),
+                &left_out,
+                "read_message takes one message by id, processed ones included; search with \
+                 include_mail finds it by its words",
+            );
+            rendered["searched"] = searched.into();
         }
+        self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
+            .await;
+        self.mark_replaces_seen(&mut rendered, &delivery).await;
+        let page = delivery_layer(&mut rendered);
+        let mut layers = leftovers_layers(&leftovers);
+        layers.push(page);
+        Ok(Answer::new(rendered, layers))
     }
 }
 
@@ -348,7 +146,7 @@ mod tests {
         };
         let post = |body: String| {
             jojobot.mailboxes.post_message(build_new_message(
-                jojobot_domain::mailbox::MailboxName("dev".into()),
+                EntityId("bot:dev".into()),
                 body,
                 "bot:epsilon",
                 jiff::Timestamp::now(),
@@ -362,12 +160,7 @@ mod tests {
             };
             jojobot
                 .mailboxes
-                .quarantine(
-                    &posted.id,
-                    &jojobot_domain::mailbox::MailboxName("dev".into()),
-                    "set aside",
-                    acting,
-                )
+                .quarantine(&posted.id, &EntityId("bot:dev".into()), "set aside", acting)
                 .await
                 .expect("quarantine ok");
         }
@@ -551,7 +344,7 @@ mod tests {
         send(&jojobot, "dev", "epsilon", "the shipment landed").await;
         boxes
             .unreadable_mail(
-                &MailboxName("dev".into()),
+                &EntityId("bot:dev".into()),
                 &MessageId("4212".into()),
                 "its row cannot be read — a state or a sender has been edited past parsing",
             )
@@ -1185,9 +978,7 @@ mod tests {
         // the store holds against the message.
         let stored = jojobot
             .mailboxes
-            .scan_messages()
-            .await
-            .expect("scan ok")
+            .all()
             .into_iter()
             .find(|m| m.id.as_str() == id)
             .expect("the message is there");
@@ -1275,14 +1066,13 @@ mod tests {
         // existed left behind.
         jojobot
             .mailboxes
-            .post_message(build_new_message(
-                jojobot_domain::mailbox::MailboxName("dev".into()),
+            .leave(build_new_message(
+                EntityId("bot:dev".into()),
                 "a message with no run recorded",
                 "bot:epsilon",
                 jiff::Timestamp::now(),
             ))
-            .await
-            .expect("post ok");
+            .await;
 
         let delivery = json_of(
             &jojobot

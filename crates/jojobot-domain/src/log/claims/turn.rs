@@ -26,12 +26,12 @@ use crate::memory::{
     self, EntityId, FactAddress, FactPatch, FactStatus, Guarded, MemoryError, NewFact, mention,
     types::DeclaredType,
 };
-use crate::request::events::LedgerEvent;
 
 mod code;
 mod engine;
 mod journal;
 mod laid;
+mod mail;
 mod rules;
 mod start;
 #[cfg(test)]
@@ -56,8 +56,8 @@ pub struct Mark(State, sessions::State, Change);
 #[derive(Clone, Default)]
 pub(super) struct Change {
     pub(super) events: Vec<Event<ClaimEvent>>,
-    pub(super) ledger: Option<LedgerEvent>,
-    /// The mail in it, what it does to runs, and what a run forgets it was taught.
+    /// The mail in it, what it does to runs, what a run forgets it was taught, and the attempt of
+    /// an app it is.
     pub(super) beside: Vec<Member>,
     /// The role claims in it, which a newer heartbeat can still refuse, and the moment of a
     /// renewal, which the heartbeat home keeps (rule 743).
@@ -87,6 +87,8 @@ pub struct Turn<'a> {
     draw: Draw,
     /// The words of the other claims this write holds, such as the sections of one put.
     pub(super) beside: Vec<String>,
+    /// Whether a person is told of new mail by a push.
+    pushes: bool,
     pub(super) change: Change,
 }
 
@@ -127,6 +129,7 @@ impl<'a> Turn<'a> {
         at: Timestamp,
         job: CaptureJob,
         draw: Draw,
+        pushes: bool,
     ) -> Self {
         let now = before.claims.clone();
         let filed = |bot: &EntityId| {
@@ -151,6 +154,7 @@ impl<'a> Turn<'a> {
             job,
             draw,
             beside: Vec::new(),
+            pushes,
             change: Change::default(),
         }
     }

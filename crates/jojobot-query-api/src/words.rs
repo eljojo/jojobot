@@ -29,51 +29,6 @@ pub fn operator_is_not_a_person(held: &EntityId) -> String {
     )
 }
 
-/// **The sentence for an operator who owns more than one mailbox.** One person has
-/// exactly one, so several is damage and not a choice: no caller picks one of them,
-/// and a person has to repair it. The verbs' refusal and the operator's page both
-/// say this sentence, so they cannot tell a caller different things (rule 498).
-pub fn operator_owns_several_boxes(names: &[String]) -> String {
-    format!(
-        "The operator owns more than one mailbox ({}), and one person has exactly one. This is \
-         stored damage rather than a mistake in any call: nothing sent through a verb or this \
-         page changes it, and a person who runs this instance has to repair it. A session that \
-         meets it reports it.",
-        names.join(", ")
-    )
-}
-
-/// **What a bot has for a mailbox.** One box per bot is settled, so the other
-/// two answers are damage rather than variety — and they are apart from each
-/// other because a bot with no box and a bot with two are different repairs.
-pub enum OwnBox {
-    /// The one box it owns.
-    The(jojobot_domain::mailbox::MailboxName),
-    /// It owns none. A bot's box opens with the bot, so this is a creation
-    /// that was interrupted or a record predating the rule.
-    None,
-    /// It owns more than one, which nothing should be able to produce.
-    Several(Vec<jojobot_domain::mailbox::MailboxName>),
-    /// The board could not be read, so this says nothing about the bot.
-    Unreadable,
-}
-
-/// **The ownership question, over a board already read.** Apart from the fetch
-/// so that a caller holding the listing can answer it — and anything else the
-/// same listing answers — without asking the store for the table again.
-pub fn owned_box(boxes: &[jojobot_domain::mailbox::Mailbox], bot: &EntityId) -> OwnBox {
-    let mut owned: Vec<jojobot_domain::mailbox::MailboxName> = boxes
-        .iter()
-        .filter(|held| &held.owner == bot)
-        .map(|held| held.name.clone())
-        .collect();
-    match owned.len() {
-        1 => OwnBox::The(owned.pop().expect("one box")),
-        0 => OwnBox::None,
-        _ => OwnBox::Several(owned),
-    }
-}
-
 /// One live section of a document: the record, its order key and the section it
 /// holds.
 pub struct Held<'a> {

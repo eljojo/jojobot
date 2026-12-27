@@ -78,6 +78,10 @@ pub trait Named {
     fn wearer(&self, badge: &str) -> Option<EntityId>;
     /// Whether a typed handle, or a collection's numbering marker, is here.
     fn holds(&self, handle: &EntityId) -> bool;
+    /// The spelling today of a number typed under a handle its collection gave up.
+    fn renumbered(&self, _: &EntityId) -> Option<EntityId> {
+        None
+    }
 }
 
 /// **What a write asks beside a read**: what a typed handle is stored as, and what
@@ -465,15 +469,16 @@ pub fn rendered_mapped_beside<N: Named + ?Sized>(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
+        let now = known.renumbered(&handle);
         // A number cut from a longer spelling names nothing unless the text has
         // it alone, so it reads as unknown even where a member holds it.
-        let here = known.holds(&handle)
+        let here = known.holds(now.as_ref().unwrap_or(&handle))
             && !cut_and_not_written_alone(kinds, text, at, &handle, &[], known);
         match here {
             // It reads as a link and it names something that is here. Nothing
             // to say: marking it would be reporting damage that is not there.
-            true => None,
-            false => Some((format!("@{} {UNKNOWN}", handle.as_str()), end)),
+            true => now.map(|now| (format!("@{now}"), end)),
+            false => Some((format!("@{} {UNKNOWN}", now.unwrap_or(handle)), end)),
         }
     })
 }

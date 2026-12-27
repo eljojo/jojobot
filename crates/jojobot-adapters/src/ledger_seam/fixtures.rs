@@ -32,7 +32,6 @@ pub(super) fn event(payload: ClaimEvent) -> Event<ClaimEvent> {
         run: Some(RunId("run-a".into())),
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: Some(at(0)),
         imported_source_time: None,

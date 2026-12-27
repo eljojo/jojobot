@@ -144,39 +144,3 @@ async fn a_store_holding_a_topic_named_defrag_still_boots_defrag_and_keeps_why()
         "with no neighbour there was nothing to be told apart from: {plain}"
     );
 }
-
-/// **A shipped bot that an operator's store holds without its box gets the box at
-/// the start and takes a post.** The paired control is a bot the software does
-/// not ship, held the same way: the start opens no box for it.
-#[tokio::test]
-async fn a_prefilled_defrag_with_no_box_gets_one_at_the_start_and_a_boxless_other_bot_gets_none() {
-    use jojobot_domain::memory::{EntityId, NewEntity};
-    let story = Story::begin_over_a_prefilled_store(
-        "bot:otto",
-        vec![
-            NewEntity::new(EntityId("bot:defrag".into()), "Defrag", "jojobot"),
-            NewEntity::new(EntityId("bot:lisa".into()), "Lisa", "user-named"),
-        ],
-    )
-    .await;
-    // A boot would repair the missing box and hide a failed startup provision.
-    story.page("bot:defrag").await.says("<h2>Mailbox ");
-    let (before, _, _) = story.box_counts_on_the_page("bot:defrag").await;
-
-    let s = story.session().await;
-    s.post("defrag", "A first note", "the box takes it").await;
-    let (after, _, _) = story.box_counts_on_the_page("bot:defrag").await;
-    assert_eq!(after, before + 1, "the box took the note");
-    // The start opened no box for a bot it does not ship, so a post to it is
-    // turned back, naming the bot it was meant for and writing nothing.
-    s.refused(
-        "post_message",
-        json!({"to": "lisa", "subject": "Nobody home", "body": "no box to land in"}),
-    )
-    .await
-    .says("bot:lisa")
-    .says("\"wrote\":false")
-    // Said of a bot that exists: the refusal sends the caller to the boot that
-    // opens its box, and not to a bot of the same name that it is "the name of".
-    .says("start_here");
-}

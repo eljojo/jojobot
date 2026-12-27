@@ -186,3 +186,65 @@ async fn the_history_of_a_survivor_holds_the_versions_of_the_thing_folded_into_i
         alone[0]
     );
 }
+
+/// **A merge never hands mail to other readers.** Mail left for a bot keeps the bot from being
+/// folded into a person or a thing. The operator is never folded into anything, with mail or
+/// without. The pairs are a bot folded into a bot, whose mail goes along, and a person entered
+/// twice, who is folded into the operator.
+#[tokio::test]
+async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    for (handle, name) in [
+        ("person:milhouse", "Milhouse"),
+        ("person:lisa", "Lisa"),
+        ("bot:marge", "Marge"),
+        ("bot:theta", "Theta"),
+        ("thing:gamma", "Gamma"),
+    ] {
+        s.add(handle, name).await;
+    }
+    s.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who runs this",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+    story.permit_operator_posts("bot:otto").await;
+    s.call(
+        "post_message",
+        json!({"to": "person:milhouse", "body": "for you alone"}),
+    )
+    .await;
+    s.call(
+        "post_message",
+        json!({"to": "bot:marge", "body": "the flue is cold"}),
+    )
+    .await;
+
+    let (unseats, hands_over) = (
+        "MergeWouldUnseatTheOperator",
+        "MergeWouldChangeWhoMayReadMail",
+    );
+    for (duplicate, survivor, code) in [
+        ("person:milhouse", "bot:theta", unseats),
+        ("person:milhouse", "person:lisa", unseats),
+        ("bot:marge", "person:milhouse", hands_over),
+        ("bot:marge", "thing:gamma", hands_over),
+    ] {
+        let merge =
+            json!({"duplicate": duplicate, "survivor": survivor, "reason": "entered twice"});
+        let refused = s.refused("merge_entities", merge).await;
+        let said = refused.json();
+        assert_eq!(said["refusal_code"], code, "{said}");
+    }
+    let theta = story.as_bot("bot:theta").await;
+    let read = theta.call("read_mailbox", json!({})).await;
+    assert_eq!(read.json()["count"], 0, "{}", read.raw());
+
+    s.merge_entities("bot:marge", "bot:theta", "the same bot entered twice", None)
+        .await;
+    let read = theta.call("read_mailbox", json!({})).await;
+    assert!(read.raw().contains("the flue is cold"), "{}", read.raw());
+    s.merge_entities("person:lisa", "person:milhouse", "entered twice", None)
+        .await;
+}

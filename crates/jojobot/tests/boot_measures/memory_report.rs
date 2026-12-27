@@ -2184,8 +2184,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             metrics,
             Ports {
                 clock: jojobot_domain::clock::Clock::default(),
-                sessions: world.mail.sessions(),
-                mailboxes: world.mail.clone(),
+                sessions: world.sessions.clone(),
             },
         )
         .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())

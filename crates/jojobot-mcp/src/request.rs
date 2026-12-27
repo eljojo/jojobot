@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::request::{Request, RequestId, Scope, Stored, digest_of};
+use jojobot_domain::request::events::Commit;
+use jojobot_domain::request::{Request, RequestId, Scope, digest_of};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
 
@@ -152,13 +153,6 @@ impl Jojobot {
             return Begun::Absent;
         };
         let verb = call.name.as_ref();
-        let Some(ledger) = self.requests.as_ref() else {
-            return Begun::Refused(handle_declined(
-                verb,
-                "This instance keeps no request ids, so nothing was written. Send the call \
-                 without request_id.",
-            ));
-        };
         let id = match RequestId::parse(raw) {
             Ok(id) => id,
             Err(refused) => {
@@ -205,38 +199,15 @@ impl Jojobot {
                 ),
             ));
         };
-        match ledger.lookup(&caller.bot, &id).await {
-            Ok(Some(stored)) => return Begun::Repeat(replay(&stored, verb, &digest)),
+        match self.writes.spent(&caller.bot, &id).await {
+            Ok(Some(spent)) => return Begun::Repeat(replay(&spent, verb, &digest)),
             Ok(None) => {}
             Err(_) => return unreadable(),
         }
-        // **A write that commits in parts may have written some of them under
-        // this id.** The call that finishes it must be the call that began it: a
-        // different verb or different arguments would finish a plan it does not
-        // hold, so it is refused and the parts that stand are named.
-        let written = match ledger.parts(&caller.bot, &id).await {
-            Ok(written) => written,
-            Err(_) => return unreadable(),
-        };
-        // Asked first: parts nothing can finish are not finished by the first call either.
-        if let Some(first) = written.first()
-            && !finishes_parts(&first.verb, &written)
-        {
-            return Begun::Refused(unfinished_by_former_writer(verb));
-        }
-        if let Some(first) = written.first()
-            && (first.verb != verb || first.digest != digest)
-        {
-            return Begun::Refused(handle_declined(
-                verb,
-                format!(
-                    "This request_id began a {} that wrote {} and did not finish, and this call \
-                     is not the same call, so nothing was written. Send the first call again \
-                     unchanged to finish it, or send this one under a new request_id.",
-                    first.verb,
-                    crate::answer::counted(written.len(), "part", "parts"),
-                ),
-            ));
+        // Only a compaction report keeps its answer at the boot door: a start's answer holds a
+        // session key, and nothing stores that.
+        if verb == "start_here" && arguments.get("compacted") != Some(&Value::Bool(true)) {
+            return Begun::Absent;
         }
         let request = Request {
             bot: caller.bot,
@@ -244,21 +215,7 @@ impl Jojobot {
             verb: verb.to_string(),
             digest,
         };
-        Begun::Fresh(
-            if written.is_empty() {
-                Scope::new(request)
-            } else {
-                Scope::resuming(
-                    request,
-                    written.first().and_then(|row| row.key.clone()),
-                    written
-                        .into_iter()
-                        .map(|row| (row.part, row.recorded))
-                        .collect(),
-                )
-            },
-            flight,
-        )
+        Begun::Fresh(Scope::new(request), flight)
     }
 
     /// **After the verb has answered.** If the write spent the id, the answer is
@@ -279,78 +236,31 @@ impl Jojobot {
         scope: &Scope,
         answered: &CallToolResponse,
     ) -> Option<CallToolResult> {
-        let ledger = self.requests.as_ref()?;
         let request = scope.request();
-        if scope.took_parts() && !scope.was_spent() {
-            // **A write that commits in parts spends its id when the verb says
-            // every part is written.** A verb that stopped earlier leaves the id
-            // open, and the same call under the same id finishes it.
-            if scope.was_finished() {
-                let mut kept = match answered {
-                    CallToolResponse::Complete(result) => Some(result.clone()),
-                    _ => None,
-                };
-                if let Some(result) = kept.as_mut() {
-                    crate::held::without_notice(result);
-                    without_resume_marks(result);
-                    without_key(result);
-                }
-                if let Some(result) = &kept
-                    && let Ok(receipt) = serde_json::to_string(result)
-                    && let Err(error) = ledger.finish(&scope.receipt(), &receipt).await
-                {
-                    tracing::error!(%error, "the receipt of a finished request id was not stored");
-                }
-            }
+        let Some(key) = scope.spent() else {
+            let spent = self
+                .writes
+                .spent(&request.bot, &request.id)
+                .await
+                .ok()
+                .flatten();
+            return spent.map(|spent| replay(&spent, &request.verb, &request.digest));
+        };
+        let CallToolResponse::Complete(result) = answered else {
             return None;
+        };
+        // **The receipt holds no notice of what changed**: it is the answer to the write, replayed
+        // to a caller whose held things did not move at that moment.
+        let mut kept = result.clone();
+        crate::held::without_notice(&mut kept);
+        without_key(&mut kept);
+        if let Ok(receipt) = serde_json::to_string(&kept)
+            && let Err(error) = self.writes.keep_answer(key.clone(), receipt).await
+        {
+            tracing::error!(%error, "the receipt of a spent request id was not stored");
         }
-        if scope.was_spent() {
-            // **The receipt holds no notice of what changed**: it is the answer
-            // to the write, replayed to a caller whose held things did not move
-            // at that moment.
-            let mut kept = match answered {
-                CallToolResponse::Complete(result) => Some(result.clone()),
-                _ => None,
-            };
-            if let Some(result) = kept.as_mut() {
-                crate::held::without_notice(result);
-                without_key(result);
-            }
-            if let Some(result) = &kept
-                && let Ok(receipt) = serde_json::to_string(result)
-                && let Err(error) = ledger.fill(&scope.receipt(), &receipt).await
-            {
-                tracing::error!(%error, "the receipt of a spent request id was not stored");
-            }
-            return None;
-        }
-        match ledger.lookup(&request.bot, &request.id).await {
-            Ok(Some(stored)) => Some(replay(&stored, &request.verb, &request.digest)),
-            _ => None,
-        }
+        None
     }
-}
-
-/// **The receipt of a finished write reads as the write, not as the call that
-/// finished it**: the marks of [`resumed_layers`] are taken off before it is
-/// stored, and a repeat adds its own.
-fn without_resume_marks(result: &mut CallToolResult) {
-    let Some(block) = result.content.first_mut() else {
-        return;
-    };
-    let Some(text) = block.as_text() else {
-        return;
-    };
-    let Ok(mut body) = serde_json::from_str::<Value>(&text.text) else {
-        return;
-    };
-    let Some(object) = body.as_object_mut() else {
-        return;
-    };
-    for key in ["repeat", "repeat_note", "parts_already_written"] {
-        object.remove(key);
-    }
-    *block = ContentBlock::text(body.to_string());
 }
 
 /// **A stored receipt holds no session key.** The answer to a compaction report
@@ -376,61 +286,6 @@ fn drop_key(body: &mut Value) -> bool {
         .and_then(Value::as_object_mut)
         .and_then(|session| session.remove("sid"))
         .is_some()
-}
-
-/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
-/// claims is one of them by the name of its part. A put names its parts the same way and is one
-/// save, so its parts are never finished.
-const IN_PARTS: [&str; 2] = ["post_message", "set_charter"];
-
-fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
-    let chunks = written.iter().all(|row| row.part.starts_with("chunk-"));
-    IN_PARTS.contains(&verb) || (verb != "put_document" && chunks)
-}
-
-/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
-/// one save now, so no later call finishes them.
-fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
-    handle_declined(
-        verb,
-        WayForward::person(
-            "This request_id holds a write the former writer began in parts and did not finish. \
-             Read the thing back to see which parts landed, then send only what is missing under \
-             a new request_id.",
-        ),
-    )
-}
-
-/// **The marks of an answer built by a call that skipped parts an earlier call
-/// wrote.** The answer is marked as a repeat and names the parts that were
-/// already written, so a caller reads that this call finished the write rather
-/// than made it. No layer when no part was skipped.
-pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    let skipped = jojobot_domain::request::skipped();
-    if skipped.is_empty() {
-        return Vec::new();
-    }
-    vec![
-        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
-        Layer::new(
-            "parts_already_written",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            skipped.into(),
-        ),
-        Layer::new(
-            "repeat_note",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            "This request id began a write that commits in parts and did not \
-        finish. The parts named in `parts_already_written` were written by an earlier call and \
-        were not written again; this call wrote the rest."
-                .into(),
-        ),
-    ]
 }
 
 /// **The arguments of a call as one text, the same for the same arguments**: keys
@@ -483,7 +338,7 @@ fn write_canonical(value: &Value, out: &mut String) {
 /// When the receipt was not kept (the process stopped between the commit and the
 /// store of the receipt), the answer says that the write landed and gives what
 /// the write returned.
-fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
+fn replay(stored: &Commit, verb: &str, digest: &str) -> CallToolResult {
     let kept = stored
         .receipt
         .as_deref()
@@ -533,7 +388,7 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
 }
 
 pub(crate) fn replay_marker_layers(
-    stored: &Stored,
+    stored: &Commit,
     verb: &str,
     digest: &str,
 ) -> Vec<crate::answer::compose::Layer> {
@@ -557,20 +412,20 @@ pub(crate) fn replay_marker_layers(
              returned.",
         );
     }
-    if stored.verb != verb {
+    if stored.request.verb != verb {
         layers.push(Layer::new(
             "first_verb",
             Kind::Core,
             Tier::High,
             "recall",
-            stored.verb.as_str().into(),
+            stored.request.verb.as_str().into(),
         ));
         note.push_str(&format!(
             " The first call was a {}, not a {verb}.",
-            stored.verb
+            stored.request.verb
         ));
     }
-    if stored.digest != digest {
+    if stored.request.digest != digest {
         layers.push(Layer::new(
             "arguments_differed",
             Kind::Core,
@@ -928,7 +783,6 @@ mod dispatch_tests {
     #[tokio::test]
     async fn a_resend_behind_a_stuck_call_is_refused_with_retry() {
         let (jojobot, world) = crate::harness::handler_staged();
-        let jojobot = jojobot.with_requests(world.requests());
         make_bot(&jojobot, "defrag").await;
         let sid = as_bot(&jojobot, "defrag");
         let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(

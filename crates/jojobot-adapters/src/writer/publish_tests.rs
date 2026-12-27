@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::EntityId;
 use tokio::sync::Notify;
 
@@ -76,26 +76,13 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
         .unwrap()
         .written()
         .unwrap();
-    world
-        .mail
-        .create_mailbox(&MailboxName("epsilon".into()), &owner, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
     let writer = world.writer();
     let seen = Arc::new(Batches::default());
     writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
     for body in ["first", "second"] {
         let mut message = a_post("epsilon");
         message.body = body.into();
-        world
-            .mail
-            .post_message(message)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
+        world.mail.leave(message).await;
     }
     writer.drain().await;
     {
@@ -108,11 +95,6 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
         );
         assert_ne!(ends(&batches[..1]), ends(&batches[1..2]));
     }
-    world
-        .mail
-        .create_mailbox(&MailboxName("epsilon".into()), &owner, None)
-        .await
-        .unwrap();
     writer.drain().await;
     assert_eq!(
         seen.0.lock().unwrap().len(),

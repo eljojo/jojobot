@@ -168,7 +168,6 @@ async fn aged_hostile_world() -> World {
 }
 
 async fn world(aged: bool) -> World {
-    use jojobot_domain::mailbox::MailboxName;
     use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 
     let (first, clock) = if aged {
@@ -303,21 +302,15 @@ async fn world(aged: bool) -> World {
     ] {
         for i in 0..MESSAGES {
             let body = filler(700, seed + i);
-            let posted = mail
-                .post_message(
-                    build_new_message(
-                        MailboxName(to.into()),
-                        body.clone(),
-                        from,
-                        jiff::Timestamp::now(),
-                    )
-                    .with_subject(Some(format!("report {i}"))),
-                )
-                .await
-                .expect("a message lands");
-            let jojobot_domain::mailbox::Guarded::Written(message) = posted else {
-                panic!("a message to a box that exists lands");
-            };
+            let new = build_new_message(
+                EntityId(format!("bot:{to}")),
+                body.clone(),
+                from,
+                jiff::Timestamp::now(),
+            );
+            let message = mail
+                .leave(new.with_subject(Some(format!("report {i}"))))
+                .await;
             kept.push((message.id.as_str().to_string(), body));
         }
     }
@@ -343,21 +336,10 @@ async fn world(aged: bool) -> World {
     // measured**, so the boxes hold the messages this world posted and nothing
     // else. A processed message is in no delivery and in neither count of the
     // box, which is what the cases below read.
-    use jojobot_domain::mailbox::Acting;
     let mail = story.mail_store();
-    for note in mail
-        .sent_by(&[jojobot_mcp::release_notes::SYSTEM_SENDER])
-        .await
-        .expect("the system's mail reads")
-    {
-        mail.mark_processed(
-            &note.id,
-            &note.mailbox,
-            Some("handled"),
-            Acting::unnamed(jiff::Timestamp::now()),
-        )
-        .await
-        .expect("the note is handled");
+    let notes = mail.all().into_iter();
+    for note in notes.filter(|held| held.sender == jojobot_mcp::release_notes::SYSTEM_SENDER) {
+        mail.finish(&note.id, Some("handled")).await;
     }
     // The server holds its mail in memory, so it reads the board again.
     let otto = story.as_bot("bot:otto").await;

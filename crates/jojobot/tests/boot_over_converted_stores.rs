@@ -10,7 +10,6 @@ use jojobot_adapters::testing::{Scratch, free_port, legacy};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::sessions::Begin;
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
 
@@ -38,6 +37,13 @@ async fn stop(booted: Booted) {
     store.stop().await;
 }
 
+fn support_mail(booted: &Booted) -> jojobot_domain::log::mail::testing::Mail {
+    jojobot_domain::log::mail::testing::Mail {
+        reads: booted.reads.clone(),
+        writes: booted.writes.clone(),
+    }
+}
+
 /// Add a bot, post it a message and begin a run of its own.
 async fn use_it(booted: &Booted) {
     let bot = EntityId("bot:marge".into());
@@ -48,30 +54,18 @@ async fn use_it(booted: &Booted) {
         .expect("the bot is added")
         .written()
         .expect("not blocked");
-    let mailbox = MailboxName::named_for(&bot);
-    booted
-        .mailboxes
-        .create_mailbox(&mailbox, &bot, None)
-        .await
-        .expect("the box opens")
-        .written()
-        .expect("not blocked");
+    let mailbox = bot.clone();
     let at: jiff::Timestamp = "2026-06-01T10:00:00Z".parse().expect("a moment");
-    booted
-        .mailboxes
-        .post_message(build_new_message(
+    support_mail(booted)
+        .leave(build_new_message(
             mailbox,
             "a word for marge",
             "jojobot",
             at,
         ))
-        .await
-        .expect("the post lands")
-        .written()
-        .expect("not blocked");
+        .await;
     booted
-        .mailboxes
-        .sessions()
+        .sessions
         .begin(
             Begin {
                 run: RunId("mrg1".into()),
@@ -97,17 +91,13 @@ async fn answers(booted: &Booted) -> [Vec<String>; 3] {
         .into_iter()
         .map(|thing| format!("{} {}", thing.id, thing.name))
         .collect();
-    let mut mail: Vec<_> = booted
-        .mailboxes
-        .scan_messages()
-        .await
-        .expect("the mail reads")
+    let mut mail: Vec<_> = support_mail(booted)
+        .all()
         .into_iter()
         .map(|message| format!("{} {}", message.sender, message.body))
         .collect();
     let mut runs: Vec<_> = booted
-        .mailboxes
-        .sessions()
+        .sessions
         .all()
         .expect("the runs read")
         .into_iter()

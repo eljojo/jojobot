@@ -45,7 +45,6 @@ async fn handler_over(served: &Served) -> Jojobot {
     )
     .with_reads(served.reads.clone())
     .with_writes(served.writes.clone())
-    .with_requests(served.requests())
 }
 
 async fn reports_to(jojobot: &Jojobot, bot: &str, manager: &str) {
@@ -200,7 +199,7 @@ async fn post(
 ) -> serde_json::Value {
     json_of(
         &jojobot
-            .post_message(Parameters(PostMessageArgs {
+            .leave(Parameters(PostMessageArgs {
                 request_id: None,
                 to: to.into(),
                 body: body.into(),
@@ -209,8 +208,7 @@ async fn post(
                 supersedes: supersedes.map(str::to_string),
                 sid: sid.into(),
             }))
-            .await
-            .expect("a post answers"),
+            .await,
     )
 }
 
@@ -477,7 +475,7 @@ async fn audiences(jojobot: &Jojobot, served: &Served, sids: &Sids, correction: 
 
     // The operator's page reads the whole box; a bot beside it reads none of it.
     let rail = super::operator_rail::rail(served.reads.clone(), served.mail.clone());
-    let homer = MailboxName("homer".into());
+    let homer = EntityId("bot:homer".into());
     let page = rail
         .messages(&Actor::Operator, Some(&homer))
         .await

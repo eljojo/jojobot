@@ -106,7 +106,6 @@ pub fn decode(bytes: &[u8]) -> Result<Event<ClaimEvent>, DecodeError> {
         run: envelope.run,
         session_card: envelope.session_card,
         request: envelope.request,
-        part: envelope.part,
         occurred_at: envelope.occurred_at,
         written_at: envelope.written_at,
         imported_source_time: envelope.imported_source_time,

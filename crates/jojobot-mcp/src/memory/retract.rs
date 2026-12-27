@@ -49,21 +49,23 @@ impl Jojobot {
     /// A message is not a record at an address, so `retract` cannot take it
     /// back. The refusal names `post_message` with `supersedes`, the one way to
     /// replace or withdraw a message that was sent.
-    async fn refuses_a_message_id(&self, given: &str) -> Option<Answer> {
+    fn refuses_a_message_id(&self, given: &str) -> Option<Answer> {
         let id = jojobot_domain::mailbox::MessageId(given.trim().to_string());
         jojobot_domain::mailbox::validate_message_id(&id).ok()?;
-        let held = self.mailboxes.message_by_id(&id).await.ok().flatten()?;
+        self.reads
+            .mail(|post| post.mail.letter(&id).is_some())
+            .ok()
+            .filter(|held| *held)?;
         Some(crate::mailboxes::mailbox_blocked_body(
             "RefusesAMessageId",
-            held.id.as_str(),
-            None,
+            id.as_str(),
             format!(
                 "Nothing was written. '{}' is the id of a message, and retract takes back a \
                  record at an address like person:milhouse#3. A sent message is never deleted or \
                  edited. To replace or withdraw one you sent, call post_message again to the same \
                  box with supersedes set to this id: the new message replaces it, and a reader \
                  who has not yet read the original is not handed it.",
-                held.id
+                id
             ),
         ))
     }
@@ -89,7 +91,7 @@ impl Jojobot {
         let address = match FactAddress::parse(&args.address) {
             Ok(address) => address,
             Err(e) => {
-                let refused = self.refuses_a_message_id(&args.address).await;
+                let refused = self.refuses_a_message_id(&args.address);
                 return Err(refused.map_or_else(|| crate::answer::lane_error(e).into(), Halt::from));
             }
         };

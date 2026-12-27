@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use jojobot::AppState;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::sessions::Sessions;
 use jojobot_domain::memory::search::Search;
 
 pub fn app_state(
@@ -19,7 +19,7 @@ pub fn app_state(
     reads: Reads,
     writes: Writes,
     search: Arc<dyn Search>,
-    mailboxes: Arc<Mail>,
+    sessions: Sessions,
 ) -> AppState {
     AppState {
         apps: Default::default(),
@@ -31,14 +31,12 @@ pub fn app_state(
         reads,
         writes,
         search,
-        session_log: mailboxes.sessions(),
+        session_log: sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            sessions,
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),

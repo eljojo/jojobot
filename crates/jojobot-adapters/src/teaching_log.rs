@@ -198,9 +198,7 @@ impl LoggedTeachings {
                     prepared.map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
                 if !prepared.events.is_empty() {
                     let members = prepared.events.into_iter().map(Member::Teaching).collect();
-                    seam.submit_members(None, members, at)
-                        .await
-                        .map_err(refused)?;
+                    seam.submit_members(members, at).await.map_err(refused)?;
                 }
                 Ok(prepared.answer)
             })

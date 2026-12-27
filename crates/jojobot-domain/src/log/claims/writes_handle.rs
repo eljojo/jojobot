@@ -18,21 +18,23 @@ use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, st
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{
-    ClaimEvent, MergeRequest, Reads, RenameInputs, RenameRequest, State, job, prepare_merge,
+    ClaimEvent, MergeRequest, Reads, RenameRequest, State, job, prepare_merge, prepare_rename,
 };
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
-use crate::log::command::Log;
-use crate::log::projection::{FamilyPort, Member};
+use crate::log::command::{Log, Prepared};
+use crate::log::mail::{MailEvent, Post};
+use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::log::watch::{End, Landed, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
+use crate::mailbox::MailboxError;
 use crate::memory::{
     self as memory, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, mention, types,
 };
-use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
-use crate::request::json_text;
+use crate::request::events::{AppAttempt, AppKey, Commit, LedgerEvent, RequestKey};
+use crate::request::{Request, RequestId, json_text};
 use crate::session::role_write::RoleWrite;
 use crate::session::{ROLE_HOLDER, renewal_is_due, role_state};
 
@@ -50,6 +52,7 @@ pub struct Writes {
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
     draw: Draw,
+    pushes: bool,
     /// **Work a case runs before each verb enters the writer's queue.** Compiled with the
     /// `testing` feature alone, so a served build has neither the field nor the check.
     #[cfg(feature = "testing")]
@@ -99,6 +102,9 @@ fn answered<T>(decided: Result<T, MemoryError>) -> Result<Guarded<T>, MemoryErro
 
 /// What a write of the memory is refused with, by the rules here or by its caller's own.
 pub trait Refuses: From<MemoryError> + Send + 'static {
+    /// What a call that can answer this wrote, for who counts the writes.
+    const RAIL: Rail = Rail::Memory;
+
     /// How a call that answered this ended, as [`End`] tells it of the log's own errors.
     fn end(&self) -> End {
         End::Refused
@@ -111,6 +117,17 @@ impl Refuses for MemoryError {
             Self::Store(_) | Self::Indeterminate | Self::Conflict => End::StoreError,
             // A block is an answer.
             Self::Blocked { .. } => End::Ok,
+            _ => End::Refused,
+        }
+    }
+}
+
+impl Refuses for MailboxError {
+    const RAIL: Rail = Rail::Mailboxes;
+
+    fn end(&self) -> End {
+        match self {
+            Self::Store(_) | Self::Indeterminate | Self::Conflict => End::StoreError,
             _ => End::Refused,
         }
     }
@@ -137,6 +154,8 @@ impl Writes {
     /// pointer to it.
     fn run<T: Send + 'static, E: Refuses>(
         &self,
+        rail: Rail,
+        operation: Operation,
         work: impl Future<Output = Result<T, E>> + Send + 'static,
     ) -> impl Future<Output = Result<T, E>> + Send {
         let work = Box::pin(work);
@@ -149,9 +168,7 @@ impl Writes {
             let began = std::time::Instant::now();
             let answer = self.log.serially(work).await;
             let end = answer.as_ref().map_or_else(E::end, |_| End::Ok);
-            self.log
-                .watched
-                .ended(Some(Rail::Memory), Operation::Write, end, began);
+            self.log.watched.ended(Some(rail), operation, end, began);
             answer
         }
     }
@@ -185,6 +202,7 @@ impl Writes {
             hand: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
+            pushes: false,
             #[cfg(feature = "testing")]
             before: None,
         }
@@ -214,6 +232,14 @@ impl Writes {
     pub fn watched_by(mut self, watched: Watched) -> Writes {
         self.log = self.log.watched_by(watched);
         self
+    }
+
+    /// This handle, where a person is told of new mail by a push.
+    pub fn pushing(self) -> Writes {
+        Writes {
+            pushes: true,
+            ..self
+        }
     }
 
     /// This handle with another source of keys for new things.
@@ -256,11 +282,39 @@ impl Writes {
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
     ) -> Result<T, E> {
         let me = self.clone();
-        self.run(async move {
+        self.run(E::RAIL, Operation::Write, async move {
             me.log.port.settle().await.map_err(MemoryError::from)?;
             me.decided(by, run, decide).await
         })
         .await
+    }
+
+    /// **Decide an act on mail and save it.** One that changes nothing is answered without the
+    /// writer.
+    pub async fn mail<T: Send + 'static>(
+        &self,
+        by: Actor,
+        run: Option<String>,
+        act: impl Fn(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MailboxError>
+        + Send
+        + 'static,
+    ) -> Result<T, MailboxError> {
+        let (at, began) = (self.clock().now(), std::time::Instant::now());
+        let looked = self.lent().families(|view| act(view.into(), at));
+        let looked = looked.map_err(MailboxError::from).and_then(|looked| looked);
+        if looked
+            .as_ref()
+            .is_ok_and(|looked| !looked.events.is_empty())
+        {
+            return self
+                .decide(by, run, move |turn| Ok((turn.mail(act)?, String::new())))
+                .await;
+        }
+        let end = looked.as_ref().map_or_else(MailboxError::end, |_| End::Ok);
+        self.log
+            .watched
+            .ended(Some(Rail::Mailboxes), Operation::Write, end, began);
+        looked.map(|looked| looked.answer)
     }
 
     /// The body of [`Self::decide`], for a caller that is in the writer's queue already.
@@ -273,7 +327,15 @@ impl Writes {
         let at = self.clock().now();
         let job = job::current().unwrap_or_else(|| jobless_job(&by));
         let (answer, landed, change) = self.lent().families(|view| {
-            let mut turn = Turn::new(view, by, run.map(RunId), at, job, self.draw.clone());
+            let mut turn = Turn::new(
+                view,
+                by,
+                run.map(RunId),
+                at,
+                job,
+                self.draw.clone(),
+                self.pushes,
+            );
             let (answer, landed) = decide(&mut turn)?;
             turn.starts_still_fit()?;
             Ok::<_, E>((answer, landed, turn.change))
@@ -295,16 +357,27 @@ impl Writes {
         if change.events.is_empty() && change.beside.is_empty() && !change.spends_unchanged {
             return Ok(());
         }
-        // The id is taken once the write is decided: what writes nothing leaves it unspent.
-        let receipt = crate::request::take().map(|reservation| (reservation, landed));
+        // The id is spent with the write: what writes nothing leaves it free.
+        let call = crate::request::unspent();
+        let spent = call
+            .as_deref()
+            .map(|call| self.spend(call.request(), landed, at))
+            .transpose()?;
+        let key = spent.as_ref().map(|commit| commit.request.key.clone());
+        let spent = spent.map(|commit| Member::Ledger(LedgerEvent::RequestCommitted(commit)));
         let claims = change.events.iter().cloned().map(Member::Claims);
-        let ledger = change.ledger.into_iter().map(Member::Ledger);
-        let members: Vec<_> = ledger.chain(claims).chain(change.beside).collect();
-        // A change that states nothing is appended only to spend the id of its call.
-        if members.is_empty() && receipt.is_none() {
+        let members = spent
+            .into_iter()
+            .chain(claims)
+            .chain(change.beside)
+            .collect::<Vec<_>>();
+        if members.is_empty() {
             return Ok(());
         }
-        self.log.port.submit(receipt, members, at).await?;
+        self.log.port.submit(members, at).await?;
+        if let (Some(call), Some(key)) = (call, key) {
+            call.spend(key);
+        }
         if let Some(home) = &self.lease_home {
             after_append(
                 home.as_ref(),
@@ -321,6 +394,61 @@ impl Writes {
             self.log.watched.landed(&landed).await;
         }
         Ok(())
+    }
+}
+
+/// The ids that calls carry.
+impl Writes {
+    /// The write that spends an id. One that is spent already belongs to a call that landed first,
+    /// and this one is sent again to be told so.
+    fn spend(
+        &self,
+        request: &Request,
+        landed: String,
+        at: Timestamp,
+    ) -> Result<Commit, MemoryError> {
+        self.lent().families(|view| {
+            let bot = view.claims.wearer_of(request.bot.as_str()).cloned();
+            let bot = bot.ok_or_else(|| {
+                MemoryError::Refused("the bot of the request answers to nothing".into())
+            })?;
+            match view.ledger.lookup(&bot, &request.id, at) {
+                Some(_) => Err(MemoryError::Conflict),
+                None => Ok(Commit::of(request, bot, landed, at)),
+            }
+        })?
+    }
+
+    /// **What an id was spent on**, or none for one that is free. It waits its turn behind the
+    /// writes, so a call sent again finds what the first one did.
+    pub async fn spent(
+        &self,
+        bot: &EntityId,
+        id: &RequestId,
+    ) -> Result<Option<Commit>, MemoryError> {
+        let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
+        self.run(Rail::Requests, Operation::Lookup, async move {
+            me.log.port.settle().await?;
+            let at = me.clock().now();
+            let held = |view: FamilyView<'_>| {
+                view.ledger
+                    .lookup(view.claims.wearer_of(bot.as_str())?, &id, at)
+                    .cloned()
+            };
+            me.lent().families(held)
+        })
+        .await
+    }
+
+    /// Keep what a call was answered, for when it is sent again.
+    pub async fn keep_answer(&self, key: RequestKey, receipt: String) -> Result<(), MemoryError> {
+        let me = self.clone();
+        let kept = Member::Ledger(LedgerEvent::RequestReceiptRecorded { key, receipt });
+        self.run(Rail::Requests, Operation::Fill, async move {
+            me.log.port.settle().await?;
+            Ok(me.log.port.submit(vec![kept], me.clock().now()).await?)
+        })
+        .await
     }
 }
 
@@ -393,7 +521,7 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let request = RenameRequest {
-            inputs: RenameInputs::default(),
+            caller: None,
             from: from.clone(),
             to: to.clone(),
             parent,
@@ -402,10 +530,36 @@ impl Writes {
             reason: resemblance.reason.map(str::to_string),
         };
         let run = session.map(str::to_string);
-        let renamed = self.decide(by(None), run, move |turn| {
-            let entity = turn.rename(&request)?;
-            let landed = landed(Some(&request.to), None);
-            Ok((entity, landed))
+        let renamed = self.decide(by(None), run.clone(), move |turn| {
+            let request = RenameRequest {
+                caller: turn.bot().cloned(),
+                ..request
+            };
+            let (from, to) = (&request.from, &request.to);
+            if Post::from(turn.before).changes_readers(from, to) {
+                let (from, to) = (from.clone(), to.clone());
+                return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to });
+            }
+            let events = prepare_rename(&turn.now, &turn.now.declared_types(), &request)?;
+            turn.admit(events);
+            if let Some(reason) = &kept_reason {
+                let held = Reads::fields_from(&turn.now, to)?;
+                let held = held.get(memory::guard::TOLD_APART_BY).map(String::as_str);
+                let name = entity_named(&turn.now, to.as_str())?.name;
+                let run = run.as_deref();
+                let kept = memory::rename_reason::claim(to, &name, held, reason, date, run);
+                // A name in the reason is no name of the rename's own.
+                turn.note(kept).map_err(|refused| match refused {
+                    MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
+                        "the reason names '{attempted}', and nothing is known by that name"
+                    )),
+                    refused => refused,
+                })?;
+            }
+            Ok((
+                entity_named(&turn.now, to.as_str())?,
+                landed(Some(to), None),
+            ))
         });
         answered(renamed.await)
     }
@@ -440,6 +594,21 @@ impl Writes {
                 caller,
             };
             let (plan, events) = merge_decided(&turn.now, &request, run, turn.at)?;
+            let into = turn
+                .now
+                .handle(&plan.survivor)
+                .unwrap_or_else(|| request.survivor.clone());
+            if turn
+                .now
+                .is_the_operator(&request.folded, &turn.now.declared_types())
+            {
+                let (folded, survivor) = (request.folded, request.survivor);
+                return Err(MemoryError::MergeWouldUnseatTheOperator { folded, survivor });
+            }
+            if Post::from(turn.before).changes_readers(&request.folded, &into) {
+                let (folded, survivor) = (request.folded, request.survivor);
+                return Err(MemoryError::MergeWouldChangeWhoMayReadMail { folded, survivor });
+            }
             if memory::role_named_by(&request.folded).is_some() {
                 turn.change.folded_role = Some(storage_key_in(&turn.now, &plan.folded));
             }
@@ -483,6 +652,7 @@ impl Writes {
             turn.admit(events);
             let stored =
                 mention::rendered(&turn.now.kind_set(), &stored, &super::Written(&turn.now));
+            turn.tell_of_a_charter(&handle)?;
             Ok((stored, landed(Some(&handle), None)))
         })
         .await
@@ -512,7 +682,7 @@ impl Writes {
     ) -> Result<Guarded<Fact>, MemoryError> {
         let (me, address) = (self.clone(), address.clone());
         let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
-        let edited = self.run(async move {
+        let edited = self.run(Rail::Memory, Operation::Write, async move {
             me.log.port.settle().await.map_err(MemoryError::from)?;
             if let Some(home) = &me.lease_home
                 && let Some(renewed) =
@@ -735,12 +905,16 @@ fn app_event(turn: &mut Turn<'_>, event: &AppEvent) -> Result<(AppOutcome, Strin
     let record = turn.capture(event.first.clone())?;
     let fact = turn.fact(&record)?;
     let landed = landed(Some(&entity.id), Some(&fact));
-    turn.change.ledger = Some(LedgerEvent::AppAttemptCommitted(AppAttempt {
-        key,
-        digest: event.digest.clone(),
-        landed: landed.clone(),
-        written_at: turn.at,
-    }));
+    turn.change
+        .beside
+        .push(Member::Ledger(LedgerEvent::AppAttemptCommitted(
+            AppAttempt {
+                key,
+                digest: event.digest.clone(),
+                landed: landed.clone(),
+                written_at: turn.at,
+            },
+        )));
     Ok((
         AppOutcome::Landed(Box::new(Guarded::Written((entity, fact)))),
         landed,

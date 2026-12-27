@@ -52,15 +52,13 @@ impl Rail {
 }
 
 /// What was asked. A family's door reads and writes, and the claims' door tells its writes
-/// alone; the request ledger has four calls.
+/// alone; an id is looked up and its answer filled in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Read,
     Write,
     Lookup,
-    Parts,
     Fill,
-    Finish,
     FirstContact,
     FirstContacts,
     SelectContacts,
@@ -70,13 +68,11 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Operation; 12] = [
+    pub const ALL: [Operation; 10] = [
         Operation::Read,
         Operation::Write,
         Operation::Lookup,
-        Operation::Parts,
         Operation::Fill,
-        Operation::Finish,
         Operation::FirstContact,
         Operation::FirstContacts,
         Operation::SelectContacts,
@@ -90,9 +86,7 @@ impl Operation {
             Operation::Read => "read",
             Operation::Write => "write",
             Operation::Lookup => "lookup",
-            Operation::Parts => "parts",
             Operation::Fill => "fill",
-            Operation::Finish => "finish",
             Operation::FirstContact => "first_contact",
             Operation::FirstContacts => "first_contacts",
             Operation::SelectContacts => "select_contacts",

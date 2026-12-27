@@ -127,111 +127,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sealed_batch_a_legacy_document_chunk_receipt_blocks_duplicate_replay() {
-        use jojobot_domain::memory::document;
-        use jojobot_domain::request::RequestId;
-
-        let (jojobot, ledger) = handler_with_ledger().await;
-        ensure(&jojobot, "document:alpha").await;
-        let anchor = served(
-            &jojobot,
-            "put_document",
-            serde_json::json!({
-                "document": "document:alpha", "markdown": "# Gamma\n\nanchor\n",
-            }),
-        )
-        .await;
-        assert_eq!(anchor["sections"], 1, "{anchor}");
-        let anchored = jojobot
-            .reads
-            .recall(&EntityId("document:alpha".into()))
-            .unwrap();
-        assert_eq!(anchored.len(), 1);
-        let markdown = "# Alpha\n\nfirst\n\n# Beta\n\nsecond\n";
-        let args = serde_json::json!({
-            "document": "document:alpha", "markdown": markdown,
-            "after": anchor["first"],
-            "request_id": "legacy-document-alpha", "sid": TEST_SID,
-        });
-        let call = serde_json::from_value(serde_json::json!({
-            "name": "put_document", "arguments": args.clone(),
-        }))
-        .unwrap();
-        let crate::request::Begun::Fresh(scope, flight) = jojobot
-            .begin_request(
-                &call,
-                &jojobot.call_context(Some(TEST_SID), &call.name, false),
-            )
-            .await
-        else {
-            panic!("a new document request has a scope");
-        };
-        let sections = document::split(markdown).unwrap();
-        let orders = jojobot_domain::memory::order::spread(
-            Some(&anchored[0].fields["order"]),
-            None,
-            sections.len(),
-        )
-        .unwrap();
-        let plan = serde_json::json!({
-            "orders": orders,
-            "ordinal": anchored.len() + markdown.len(),
-            "edges": sections.iter().map(|section| document::record_fields(section, "V")[document::EDGES].clone()).collect::<Vec<_>>(),
-        }).to_string();
-        let section = &sections[0];
-        let mut new = build_new_fact(
-            EntityId("document:alpha".into()),
-            section.first_line.clone(),
-            jiff::civil::Date::constant(2026, 11, 18),
-        );
-        new.details = Some(section.body.clone());
-        new.fields = document::record_fields(section, &orders[0]);
-        new.session = Some(TEST_SID.into());
-        // The former put writer sent computed section fields straight to the
-        // memory port. The public capture door correctly refuses those fields.
-        let first = jojobot_domain::request::within(
-            scope,
-            jojobot_domain::request::armed_part("chunk-0", Some(plan), jojobot.writes.capture(new)),
-        )
-        .await
-        .unwrap()
-        .written()
-        .expect("the former section writer lands its first chunk");
-        drop(flight);
-        let parts = ledger
-            .parts(
-                &jojobot.run_opened(TEST_SID).unwrap().bot,
-                &RequestId::parse("legacy-document-alpha").unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(parts.len(), 1, "{parts:?}");
-        assert_eq!(parts[0].part, "chunk-0");
-        let landed: serde_json::Value = serde_json::from_str(&parts[0].recorded.landed).unwrap();
-        assert_eq!(landed["address"], first.address().to_string());
-        let before = jojobot
-            .reads
-            .recall(&EntityId("document:alpha".into()))
-            .unwrap();
-        assert_eq!(before.len(), 2);
-        let repeated = served(&jojobot, "put_document", args).await;
-        assert_eq!(
-            repeated["status"], "blocked",
-            "a pending legacy chunk receipt must block a new grouped put: {repeated}"
-        );
-        assert_eq!(
-            jojobot
-                .reads
-                .recall(&EntityId("document:alpha".into()))
-                .unwrap(),
-            before,
-            "a legacy receipt must never duplicate the document's first section"
-        );
-    }
-
-    #[tokio::test]
     async fn sealed_batch_same_request_returns_the_first_receipt_for_both_doors() {
-        let (jojobot, ledger) = handler_with_ledger().await;
+        let jojobot = handler_of_a_bot().await;
         ensure(&jojobot, "list:alpha").await;
         ensure(&jojobot, "document:beta").await;
         for (verb, subject, args) in [
@@ -269,18 +166,6 @@ mod tests {
                 .map(|fact| fact.fields["order"].clone())
                 .collect();
             assert_eq!(orders.len(), 3, "each item has its own place");
-            let parts = jojobot_domain::request::Ledger::parts(
-                &ledger,
-                &jojobot.run_opened(TEST_SID).unwrap().bot,
-                &jojobot_domain::request::RequestId::parse(args["request_id"].as_str().unwrap())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-            assert!(
-                parts.is_empty(),
-                "an ordinary group keeps no request parts: {parts:?}"
-            );
         }
     }
 
@@ -428,14 +313,11 @@ mod tests {
         );
     }
 
-    /// A handler whose writes under a `request_id` are kept in the ledger its world holds, so
-    /// a case can read the parts and the spent ids back. The bot the id belongs to is made.
-    async fn handler_with_ledger() -> (Jojobot, Arc<jojobot_domain::request::Ledger>) {
-        let (jojobot, world) = crate::harness::handler_staged();
-        let ledger = world.requests();
-        let jojobot = jojobot.with_requests(ledger.clone());
+    /// A handler with the bot whose request ids it is sent.
+    async fn handler_of_a_bot() -> Jojobot {
+        let (jojobot, _) = crate::harness::handler_staged();
         ensure(&jojobot, "bot:otto").await;
-        (jojobot, ledger)
+        jojobot
     }
 
     /// A list with two chores, and their addresses.
@@ -522,7 +404,7 @@ mod tests {
     /// second batch are told nothing, because the first delivered what it spent.
     #[tokio::test]
     async fn a_whole_batch_spends_a_note_once_and_a_repeat_batch_spends_nothing() {
-        let (jojobot, _) = handler_with_ledger().await;
+        let jojobot = handler_of_a_bot().await;
         ensure(&jojobot, "list:homer-chores").await;
         ensure(&jojobot, "person:marge").await;
         // The session's first-contact teaching is outside the budget and crowds
@@ -564,7 +446,7 @@ mod tests {
     /// and one that only stands in order lands in order.
     #[tokio::test]
     async fn ticks_are_judged_in_order_and_a_batch_that_cannot_stand_writes_nothing() {
-        let (jojobot, _) = handler_with_ledger().await;
+        let jojobot = handler_of_a_bot().await;
         let (lawn, car) = two_chores(&jojobot).await;
 
         for second in ["dropped", "done"] {

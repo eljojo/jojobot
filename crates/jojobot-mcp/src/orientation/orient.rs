@@ -9,13 +9,12 @@ use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Tier};
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::log::claims::turn::{Ask, Start, Word};
-use jojobot_domain::mailbox::Mailbox;
+use jojobot_domain::log::mail::Post;
 
 /// Boot inputs read at one log position. The Mail probe runs before this borrow.
 pub(crate) struct BootView<'a> {
     pub view: jojobot_domain::log::projection::FamilyView<'a>,
     pub reads: Option<&'a jojobot_domain::log::claims::Reads>,
-    pub mail_available: bool,
     pub clock: jojobot_domain::clock::Clock,
 }
 
@@ -43,19 +42,6 @@ impl BootView<'_> {
         self.checked("list_entities", Some(""), || {
             Reads::list_entities_from(self.view.claims, None)
         })
-    }
-
-    fn boxes(&self) -> Result<Vec<Mailbox>, mailbox::MailboxError> {
-        if self.mail_available {
-            Ok(jojobot_domain::log::mail::list_mailboxes(
-                self.view.mail,
-                self.view.claims,
-            ))
-        } else {
-            Err(mailbox::MailboxError::Store(
-                "the mail State is not available".into(),
-            ))
-        }
     }
 
     pub fn identity(
@@ -93,32 +79,9 @@ impl BootView<'_> {
                 jojobot_domain::memory::rule_seats_of(&Default::default())
             }
         };
-        let owned_mailbox = match self.boxes() {
-            Ok(boxes) => {
-                let mut owned: Vec<_> = boxes.into_iter().filter(|b| &b.owner == bot).collect();
-                if self.reads.is_none() {
-                    if owned.is_empty() {
-                        owned.push(Mailbox {
-                            name: MailboxName::named_for(bot),
-                            owner: bot.clone(),
-                            counts: Default::default(),
-                            quarantined: Vec::new(),
-                        });
-                    }
-                    let former = state.former_handles();
-                    for mailbox in &mut owned {
-                        if former.iter().any(|former| {
-                            Some(&former.badge) == entity.badge.as_ref()
-                                && MailboxName::named_for(&former.former) == mailbox.name
-                        }) {
-                            mailbox.name = MailboxName::named_for(bot);
-                        }
-                    }
-                }
-                vec![Jojobot::owned_box(&owned)]
-            }
-            Err(_) => vec![super::identity::unavailable_box(bot)],
-        };
+        let post = Post::from(self.view);
+        let owned_mailbox =
+            Jojobot::owned_mailbox(entity, post.owner(bot).map(|owner| post.count(owner)));
         let review = if jojobot_domain::memory::review::is_defrag(bot) {
             Jojobot::review_queue_from(self.index().map(|things| {
                 things
@@ -198,7 +161,6 @@ impl BootView<'_> {
             snapshot: Jojobot::snapshot_from(
                 bot,
                 entity_summary(index),
-                self.boxes(),
                 self.checked("declared_kinds", None, || Ok(state.declared_kinds().len())),
                 self.checked("declared_types", None, || {
                     Ok(state.declared_types_shared().as_ref().clone())
@@ -221,22 +183,6 @@ impl BootView<'_> {
             ),
         })
     }
-}
-
-/// **A bot's own box, in the boot's snapshot** — [`mailbox_json`] with its
-/// `quarantined` report dropped when there is nothing in it. A zero count is
-/// not a fact worth a field: an agent reading `quarantined.count`
-/// unconditionally already treats an absent report as zero, so nothing here
-/// is a silent elision — see [`quarantined_json`] for what the field holds
-/// when there is something to say.
-fn own_mail_json(mailbox: &jojobot_domain::mailbox::Mailbox) -> serde_json::Value {
-    let mut mail = mailbox_json(mailbox);
-    if mail["quarantined"]["count"] == 0
-        && let Some(object) = mail.as_object_mut()
-    {
-        object.remove("quarantined");
-    }
-    mail
 }
 
 /// **What a piece of text costs in the answer a caller receives**, in
@@ -638,12 +584,10 @@ impl Jojobot {
         answering: Answering,
         as_of: jiff::civil::Date,
     ) -> Result<Result<BootParts, Vec<EntityMatch>>, McpError> {
-        let mail_available = self.mailboxes.available();
         let assembled = self.reads.over(|view| {
             let boot = BootView {
                 view,
                 reads: Some(&self.reads),
-                mail_available,
                 clock: *self.clock(),
             };
             let index = boot.index();
@@ -662,7 +606,6 @@ impl Jojobot {
                 snapshot: Self::snapshot_from(
                     bot,
                     entity_summary(&Err(error)),
-                    self.mailboxes.list_mailboxes().await,
                     Ok(self.reads.declared_kinds().len()),
                     Ok(self.reads.declared_types()),
                 ),
@@ -684,31 +627,6 @@ impl Jojobot {
             parts.identity = self.identity_value_since(parts.identity, bot, answering, as_of)?;
         }
         Ok(Ok(parts))
-    }
-
-    /// **A start that was not refused mends the bot's mailbox**, and the answer shows the mended one.
-    async fn mend_box(
-        &self,
-        bot: &EntityId,
-        identity: &mut serde_json::Value,
-    ) -> Result<(), McpError> {
-        let held = self
-            .reads
-            .scan_entity(bot)
-            .ok()
-            .flatten()
-            .and_then(|doc| doc.entity);
-        if let Some(entity) = held.filter(|_| !identity.is_null()) {
-            let mended = self.owned_mailbox(&entity).await?.body;
-            if ["note", "healed"]
-                .iter()
-                .any(|said| mended.get(said).is_some())
-                || mended["name"].is_null()
-            {
-                identity["owned_mailbox"] = mended;
-            }
-        }
-        Ok(())
     }
 
     pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<Answer, McpError> {
@@ -801,9 +719,6 @@ impl Jojobot {
                 Ok(session) => session,
                 Err(refused) => return Ok(refused),
             };
-            if !(session["sid"].is_null() && session["claim"]["status"] == "refused") {
-                self.mend_box(bot, &mut identity).await?;
-            }
         }
         let timezone_layers = {
             let resumed = session
@@ -947,50 +862,14 @@ impl Jojobot {
     pub(crate) fn snapshot_from(
         bot: Option<&EntityId>,
         entities: serde_json::Value,
-        listed: Result<
-            Vec<jojobot_domain::mailbox::Mailbox>,
-            jojobot_domain::mailbox::MailboxError,
-        >,
         kinds: Result<usize, MemoryError>,
         types: Result<Vec<jojobot_domain::memory::types::DeclaredType>, MemoryError>,
     ) -> serde_json::Value {
-        let mail = match &listed {
-            // **When there is no roster to hang mail on, mail answers for
-            // itself.** The bots come from Memory, so a Memory that cannot be
-            // read would otherwise take the whole mail board down with it —
-            // and whose box is whose is the mail world's own fact, never
-            // Memory's. So an unreadable entity index costs the roster and
-            // nothing else.
-            Ok(boxes) if entities["available"] == serde_json::Value::Bool(false) => {
-                let mine = Self::ownership_of(boxes, bot);
-                serde_json::json!({
-                    "available": true,
-                    "note": "the entity roster is unreadable, so mail is listed by owner here \
-                             rather than beside the bots. Another bot's mail counts are never \
-                             shown here, whichever way this boot lists them.",
-                    "by_owner": boxes
-                        .iter()
-                        .map(|b| serde_json::json!({
-                            "owner": b.owner.as_str(),
-                            "yours": mine.drains(b.name.as_str()),
-                            "mail": match mine.drains(b.name.as_str()) {
-                                true => own_mail_json(b),
-                                false => serde_json::json!({}),
-                            },
-                        }))
-                        .collect::<Vec<_>>(),
-                })
-            }
-            Ok(_) => serde_json::json!({
-                "available": true,
-                "note": "another bot's mail counts are never shown here — only its own boot or \
-                         its own poll can see them",
-            }),
-            Err(_) => serde_json::json!({
-                "available": false,
-                "note": "the mailbox world is not reachable right now — its tools will say why",
-            }),
-        };
+        let mail = serde_json::json!({
+            "available": true,
+            "note": "another bot's mail counts are never shown here — only its own boot or \
+                     its own poll can see them",
+        });
         let mut entities = entities;
         // **The roster is capped before mail is hung on it**, so the same
         // bounded list serves a boot whose mailbox world is unreachable.
@@ -1012,31 +891,17 @@ impl Jojobot {
                 object.insert("bots_left_out".into(), left_out);
             }
         }
-        if bot.is_none()
-            && let (Ok(boxes), Some(object)) = (&listed, entities.as_object_mut())
-            && let Some(serde_json::Value::Array(bots)) = object.get_mut("bots")
+        if let Some(bots) = entities
+            .get_mut("bots")
+            .and_then(|bots| bots.as_array_mut())
         {
             for entry in bots {
-                let handle = entry.as_str().unwrap_or_default();
-                let owned: Vec<_> = boxes
-                    .iter()
-                    .filter(|b| b.owner.as_str() == handle)
-                    .collect();
-                let mail = match owned.as_slice() {
-                    [] => serde_json::Value::Null,
-                    [_] => serde_json::json!({}),
-                    several => several_boxes_json(several.iter().copied()),
+                *entry = match bot {
+                    Some(_) => serde_json::json!({"handle": entry.as_str()}),
+                    None => {
+                        serde_json::json!({"handle": entry.as_str(), "yours": false, "mail": {}})
+                    }
                 };
-                *entry = serde_json::json!({"handle": handle, "yours": false, "mail": mail});
-            }
-        }
-        if bot.is_some()
-            && let Some(bots) = entities
-                .get_mut("bots")
-                .and_then(|bots| bots.as_array_mut())
-        {
-            for entry in bots {
-                *entry = serde_json::json!({"handle": entry.as_str()});
             }
         }
         // **The vocabulary the software arrived holding, counted at the door.**
@@ -2069,7 +1934,7 @@ mod tests {
         make_bot(&jojobot, "delta").await;
         boxes
             .unreadable_mail(
-                &MailboxName("delta".into()),
+                &EntityId("bot:delta".into()),
                 &MessageId("4212".into()),
                 "its row cannot be read — a state or a sender has been edited past parsing",
             )
@@ -2118,7 +1983,7 @@ mod tests {
 
         boxes
             .unreadable_mail(
-                &MailboxName("gamma".into()),
+                &EntityId("bot:gamma".into()),
                 &MessageId("4212".into()),
                 "its row cannot be read — a state or a sender has been edited past parsing",
             )

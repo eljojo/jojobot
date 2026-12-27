@@ -15,7 +15,6 @@ use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, start_unhurried};
-use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 const DAY: &str = "2026-06-01";
@@ -70,9 +69,13 @@ async fn stamp_of_a_beat_over(
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
         let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial());
-        let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
-            .serialised_by(writer.serial())
-            .pushing();
+        let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: jojobot_domain::log::claims::Reads::new(
+                std::sync::Arc::new(writer.clone()),
+                std::sync::Arc::new(|| Ok(())),
+            ),
+            writes: writes.clone().pushing(),
+        };
         let person = EntityId("person:ned-flanders".into());
         writes
             .add_entity(NewEntity::new(person.clone(), "Ned Flanders", "fixture"))
@@ -80,23 +83,15 @@ async fn stamp_of_a_beat_over(
             .unwrap()
             .written()
             .unwrap();
-        mail.create_mailbox(&MailboxName::named_for(&person), &person, None)
-            .await
-            .expect("the operator's box opens")
-            .written()
-            .expect("not blocked");
         // Stamped at the day's first second, so the beat the binary writes is
         // still within minutes of midnight when nothing else moves the clock.
-        mail.post_message(build_new_message(
-            MailboxName::named_for(&person),
+        mail.leave(build_new_message(
+            person.clone(),
             "a word for the person",
             "jojobot",
             format!("{DAY}T00:00:01Z").parse().expect("a moment"),
         ))
-        .await
-        .expect("the post lands")
-        .written()
-        .expect("not blocked");
+        .await;
         assert_eq!(
             jojobot::wiring::newest_stamp_from(&writer, jiff::civil::date(2026, 6, 1))
                 .expect("the seeded activity reads"),

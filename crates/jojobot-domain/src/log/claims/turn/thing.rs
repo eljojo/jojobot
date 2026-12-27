@@ -5,12 +5,7 @@ use crate::log::claims::entity_write::{
     ArchiveRequest, entity_named, prepare_add_entity, prepare_archive, prepare_overlay_edit,
     prepare_restore, prepare_update_entity, written_about,
 };
-use crate::log::claims::writes_handle::handle_of_revision;
-use crate::log::claims::{RenameRequest, prepare_rename};
-use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
-use crate::mailbox::{self, Mailbox, MailboxName, OwnerLookup};
-use crate::memory::restore_history::RestoreHistory;
-use crate::memory::{self, Archived, Entity, EntityPatch, Fact, NewEntity, guard};
+use crate::memory::{Entity, EntityPatch, NewEntity, guard};
 
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
@@ -140,86 +135,6 @@ impl Turn<'_> {
                 "{thing} was there before this write, so the claim is captured like any other"
             ))),
         }
-    }
-
-    /// **The box a bot has**, named for it: the bot and its box are one save.
-    pub fn open_box(&mut self, bot: &EntityId) -> Result<MailboxName, MemoryError> {
-        let refused = |why: &dyn std::fmt::Display| {
-            MemoryError::InvalidEntity(format!("the box of {bot} cannot be opened: {why}"))
-        };
-        let name = MailboxName::named_for(bot);
-        let owner = self.party(bot)?;
-        let made = prepare_create(
-            self.before.mail,
-            &self.now.kind_set(),
-            &name,
-            &owner,
-            &OwnerLookup::Known,
-            None,
-            BoxId(crate::handle::draw(16)),
-        );
-        let made = made.map_err(|error| refused(&error))?;
-        if !matches!(made.answer, mailbox::Guarded::Written(_)) {
-            return Err(refused(&format!("a box named '{name}' is there already")));
-        }
-        self.files(made.events);
-        Ok(name)
-    }
-
-    /// **A handle renamed**, with the claim that keeps the reason for a name that resembles
-    /// another.
-    pub fn rename(&mut self, request: &RenameRequest) -> Result<Entity, MemoryError> {
-        let to = &request.to;
-        let events = prepare_rename(&self.now, &self.now.declared_types(), request)?;
-        self.admit(events);
-        let lifted = memory::Override::new(request.token.as_deref(), request.reason.as_deref());
-        if let Some(reason) = lifted.kept_reason() {
-            let held = Reads::fields_from(&self.now, to)?;
-            let held = held.get(guard::TOLD_APART_BY).map(String::as_str);
-            let name = entity_named(&self.now, to.as_str())?.name;
-            let run = self.run.as_ref().map(|run| run.0.as_str());
-            let kept = memory::rename_reason::claim(to, &name, held, reason, request.day, run);
-            // A name in the reason is no name of the rename's own.
-            self.note(kept).map_err(|refused| match refused {
-                MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
-                    "the reason names '{attempted}', and nothing is known by that name"
-                )),
-                refused => refused,
-            })?;
-        }
-        entity_named(&self.now, to.as_str())
-    }
-
-    /// Every box, each with the handle its owner wears.
-    pub fn boxes(&self) -> Vec<Mailbox> {
-        crate::log::mail::list_mailboxes(self.before.mail, &self.now)
-    }
-
-    /// **The box of a thing takes the name its handle gives**, in the save that renames it. A
-    /// thing with no box changes nothing.
-    pub fn move_box(&mut self, owner: &EntityId) -> Result<Option<MailboxName>, MemoryError> {
-        let party = self.party(owner)?;
-        let moved = prepare_repoint(self.before.mail, &self.now, &party, &party);
-        let moved = moved.map_err(|error| {
-            MemoryError::InvalidEntity(format!("the box of {owner} cannot follow: {error}"))
-        })?;
-        self.files(moved.events);
-        Ok(moved.answer.map(|held| held.name))
-    }
-
-    fn party(&self, handle: &EntityId) -> Result<Party, MemoryError> {
-        let id = self.now.resolve(handle.as_str()).cloned();
-        let id = id.ok_or_else(|| MemoryError::Store(format!("{handle} is not held")))?;
-        Ok(Party {
-            id,
-            handle: handle.clone(),
-        })
-    }
-
-    fn files(&mut self, events: Vec<MailEvent>) {
-        let filed = events.into_iter().map(|one| Member::Mail(self.said(one)));
-        let filed: Vec<_> = filed.collect();
-        self.change.beside.extend(filed);
     }
 
     /// **A read can carry the thing's own row whole**, or the row is no bigger than it was.

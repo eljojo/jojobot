@@ -118,26 +118,13 @@ impl Harness {
                 }
                 "post_message" => {
                     let args = decode(args)?;
-                    let recipient =
-                        accepted(self.handler.message_recipient(&args).await.map_err(err)?)?;
-                    let destination = accepted(
-                        self.handler
-                            .message_destination(&actor, &recipient)
-                            .await
-                            .map_err(err)?,
-                    )?;
-                    accepted(
-                        self.handler
-                            .post_message_write(
-                                &actor,
-                                args,
-                                &recipient,
-                                destination,
-                                crate::mailboxes::post_message::write::MessageAudit::default(),
-                            )
-                            .await
-                            .map_err(err)?,
-                    )?;
+                    let to = self.handler.message_recipient(&args).await;
+                    let to = accepted(crate::memory::Halt::split(to).map_err(err)?)?;
+                    let posted = self
+                        .handler
+                        .post_message_write(&actor, args, &to, None)
+                        .await;
+                    accepted(crate::memory::Halt::split(posted).map_err(err)?)?;
                 }
                 _ => return Err(format!("{verb} is not room furniture")),
             }

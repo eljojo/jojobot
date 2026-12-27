@@ -191,7 +191,7 @@ async fn a_move_that_ended_what_was_owed_takes_the_due_moment_off_in_the_same_ap
     let text = "# Alpha\nfirst\n# Beta\nsecond\n# Gamma\nthird\n# Delta\nfourth\n";
     let store = crate::session::testing::FaultsAppendsNaming::new();
     let world = Served::of(LogHarness::bare_over_store(store.clone()).await);
-    let healthy = handler_on(&world).with_requests(world.requests());
+    let healthy = handler_on(&world);
     // A request is a bot's: the ledger refuses a spend by a bot the world does not hold.
     make_bot(&healthy, "otto").await;
     put_text(&healthy, text).await;

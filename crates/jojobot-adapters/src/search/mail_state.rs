@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::testing::log_harness::LogHarness;
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::mailbox::{
     Acting, MailboxName, Message, MessageId, MessageState, NewMessage, TakenBy,
 };
@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 struct Board {
     world: LogHarness,
     memory: Arc<IndexedMemory>,
-    mail: Arc<Mail>,
+    mail: Mail,
     search: Retrieval,
 }
 
@@ -28,17 +28,7 @@ impl Board {
             added(&world, handle, name).await;
         }
         let mail = world.mail.clone();
-        for name in ["alpha", "beta"] {
-            mail.create_mailbox(
-                &MailboxName(name.into()),
-                &EntityId(format!("bot:{name}")),
-                None,
-            )
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-        }
+        for name in ["alpha", "beta"] {}
         let memory = Arc::new(
             IndexedMemory::over_reads_that_can_go_blind(world.reads.clone(), world.writer())
                 .expect("the index opens"),
@@ -56,12 +46,7 @@ impl Board {
         self.post_to("alpha", body).await
     }
     async fn post_to(&self, to: &str, body: &str) -> Message {
-        self.mail
-            .post_message(new_message(to, body, None))
-            .await
-            .unwrap()
-            .written()
-            .unwrap()
+        self.mail.leave(new_message(to, body, None)).await
     }
     async fn asked(&self, word: &str) -> Result<Vec<Message>, MemoryError> {
         Ok(self
@@ -155,12 +140,12 @@ async fn tied_mail_is_served_oldest_first_by_its_instant() {
     let mut posted = Vec::new();
     for second in [200, 100] {
         let message = build_new_message(
-            MailboxName("alpha".into()),
+            EntityId("bot:alpha".into()),
             body,
             "jojobot",
             jiff::Timestamp::from_second(second).expect("an instant"),
         );
-        let posting = board.mail.post_message(message).await.unwrap();
+        let posting = board.mail.leave(message).await;
         posted.push(posting.written().unwrap().id);
         // Indexed as it arrives, so the index holds the newer message first.
         board.search.search_page(&query).await.unwrap();
@@ -305,15 +290,12 @@ async fn a_replacement_shows_on_the_original_and_setting_it_aside_restores_the_o
     let original = board.post("the flue is forged").await;
     let replacement = board
         .mail
-        .post_message(new_message(
+        .leave(new_message(
             "alpha",
             "the chimney is pressed",
             Some(original.id.clone()),
         ))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+        .await;
     assert_eq!(
         board.hits("forged").await[0].superseded_by,
         Some(replacement.id.clone())
@@ -380,9 +362,8 @@ async fn a_blocked_post_indexes_nothing() {
     board.post("the one that started").await;
     let blocked = board
         .mail
-        .post_message(new_message("delta", "blockedneedle", None))
-        .await
-        .unwrap();
+        .leave(new_message("delta", "blockedneedle", None))
+        .await;
     assert!(matches!(
         blocked,
         jojobot_domain::mailbox::Guarded::Blocked { .. }
@@ -462,7 +443,7 @@ async fn a_rename_onto_a_handle_mail_names_as_unknown_serves_it_as_known() {
     let premise = board.hits("kiln").await[0].body.clone();
     assert!(premise.contains("no such handle"), "{premise}");
     renamed(&board, "person:wiggum", "person:edna-krabappel").await;
-    let state = board.mail.scan_messages().await.unwrap();
+    let state = board.mail.all();
     assert_ne!(state[0].body, premise, "the rename moves the State");
     assert_eq!(board.hits("kiln").await[0].body, state[0].body);
 }
@@ -481,7 +462,7 @@ async fn a_rename_of_a_collection_rereads_mail_naming_a_number_it_lacks() {
     ] {
         renamed(&board, from, to).await;
         for _ in 0..3 {
-            let state = board.mail.scan_messages().await.unwrap();
+            let state = board.mail.all();
             let expected = format!("the lid is on @{to}/7 (no such handle) and @thing:kettle");
             assert_eq!(state[0].body, expected);
             assert_eq!(board.hits("lid").await[0].body, state[0].body);
@@ -596,7 +577,7 @@ async fn mail_numbered_reader_keeps_one_marker_after_two_renames() {
     ] {
         renamed(&board, from, to).await;
         for _ in 0..3 {
-            let read = board.mail.message_by_id(&posted.id).await.unwrap().unwrap();
+            let read = board.mail.by_id(&posted.id).unwrap();
             assert_eq!(
                 read.body,
                 format!("see @thing:kettle and @{to}/7 (no such handle)")
@@ -655,7 +636,7 @@ async fn mail_numbered_reader_keeps_a_merged_collection_spelling() {
         .await
         .unwrap();
     for _ in 0..3 {
-        let read = board.mail.message_by_id(&posted.id).await.unwrap().unwrap();
+        let read = board.mail.by_id(&posted.id).unwrap();
         assert_eq!(read.body, "see @topic:gamma/1 and @topic:gamma/99");
         assert_eq!(board.hits("see").await[0].body, read.body);
     }

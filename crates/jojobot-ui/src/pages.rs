@@ -11,6 +11,7 @@ use axum::{
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{Dropped, Moment, Reached, Thing};
+use jojobot_domain::mailbox::{Mailbox, box_name};
 use jojobot_domain::memory::view_inputs;
 use jojobot_domain::memory::{
     Damaged, Entity, EntityId, EntityKind, Fact, FieldAges, FieldBacking, MemoryError, entries,
@@ -369,15 +370,18 @@ pub(crate) async fn node(
     // The records that are not entities hang off the one entity that owns
     // them, so they are reached by walking from a handle like everything else.
     if entity.kind == EntityKind::BOT {
-        generic.push_str(&mailbox_section(&mail, &entity.id).await);
+        // A bot folded into another left its mail to that one.
+        if entity.merged_into.is_none() {
+            generic.push_str(&mailbox_section(&mail, &entity.id));
+        }
         generic.push_str(&sessions_section(&now, &entity.id));
     } // **The operator's own box is on the operator's own page and nowhere else.**
     // Opening the page moves no mail: the listing is a GET, and a prefetch of it
     // must not mark anything seen.
     if entity.kind == EntityKind::PERSON {
-        match mail.operator().await {
+        match mail.operator() {
             Ok(OperatorIs::Person(operator)) if operator == entity.id => {
-                generic.push_str(&operators_mailbox_section(&state, &mail, &entity.id).await);
+                generic.push_str(&operators_mailbox_section(&state, &mail, &entity.id));
             }
             Ok(_) => {}
             // A person's page cannot tell whether the box is theirs when the
@@ -390,7 +394,7 @@ pub(crate) async fn node(
     // **The handle the record names as operator, when it is not a person**, says so
     // on its own page in the MCP side's words: no mail is finished from here.
     if entity.kind != EntityKind::PERSON
-        && let Ok(OperatorIs::NotAPerson(held)) = mail.operator().await
+        && let Ok(OperatorIs::NotAPerson(held)) = mail.operator()
         && held == entity.id
     {
         generic.push_str(&format!(
@@ -502,90 +506,61 @@ fn working_on_section(
     out
 }
 
-/// The mailbox this bot owns, and the mail sitting in it.
-///
-/// **This read takes no delivery.** `list_mailboxes` and `scan_messages` move
-/// nothing and mark nothing, which is what lets a window watch the mail rail
-/// without changing it. The delivery verbs are not reachable from here and must
-/// not become so: a page that marked a message read would take it out of the
-/// waiting state its real consumer has never seen it in.
-async fn mailbox_section(mail: &jojobot_query_api::MailHandle, bot: &EntityId) -> String {
-    let boxes = match mail.boxes(&jojobot_domain::actor::Actor::Operator).await {
-        Ok(boxes) => boxes,
+/// How much mail there is, in the line above its table.
+fn mail_counted(held: &Mailbox) -> String {
+    let unreadable = match held.quarantined.len() {
+        0 => String::new(),
+        left => format!(", and {left} jojobot cannot read"),
+    };
+    format!(
+        "<h2>Mailbox {}</h2>\n<p>{} new, {} read, {} processed{unreadable}.</p>\n",
+        escape(&box_name(&held.owner)),
+        held.counts.new,
+        held.counts.read,
+        held.counts.processed,
+    )
+}
+
+/// The mail of this bot, the newest first. **This read takes no delivery**: a window watches mail
+/// without changing it.
+fn mailbox_section(mail: &jojobot_query_api::MailPage, bot: &EntityId) -> String {
+    let (held, mut mail) = match mail.of(bot) {
+        Ok(found) => found,
         Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
     };
-    let owned: Vec<_> = boxes
-        .into_iter()
-        .filter(|box_| &box_.owner == bot)
-        .collect();
-    if owned.is_empty() {
-        return "<h2>Mailbox</h2>\n<p>This bot owns no mailbox.</p>\n".to_string();
+    let mut out = mail_counted(&held);
+    if mail.is_empty() {
+        out.push_str("<p>Nothing has been left here.</p>\n");
+        return out;
     }
-
-    let mut out = String::new();
-    for box_ in owned {
+    mail.reverse();
+    let left = mail.len().saturating_sub(MAIL_SHOWN);
+    mail.truncate(MAIL_SHOWN);
+    out.push_str(
+        "<table id=\"mailbox\">\n<tr><th>Id</th><th>State</th><th>From</th><th>About</th>\
+         <th>Sent</th><th>Outcome</th></tr>\n",
+    );
+    for message in mail {
         out.push_str(&format!(
-            "<h2>Mailbox {}</h2>\n<p>{} new, {} read, {} processed",
-            escape(box_.name.as_str()),
-            box_.counts.new,
-            box_.counts.read,
-            box_.counts.processed,
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n\
+             <tr><td colspan=\"6\">{}</td></tr>\n",
+            escape(message.id.as_str()),
+            escape(message.state.as_token()),
+            escape(&message.sender),
+            escape(message.subject.as_deref().unwrap_or("")),
+            escape(&message.sent_at.to_string()),
+            escape(message.notes.as_deref().unwrap_or("")),
+            block(&message.body),
         ));
-        if !box_.quarantined.is_empty() {
-            // Invisible to every other verb, so this is the only place its
-            // existence is stated at all.
-            out.push_str(&format!(
-                ", and {} jojobot cannot read",
-                box_.quarantined.len()
-            ));
-        }
-        out.push_str(".</p>\n");
-
-        let operator = jojobot_domain::actor::Actor::Operator;
-        let mut mail = match mail.messages(&operator, Some(&box_.name)).await {
-            Ok(read) => read.messages,
-            Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
-        };
-        // **The newest first**, and the message's id breaks a tie so two
-        // readings of one page agree.
-        mail.sort_by(|a, b| {
-            b.sent_at
-                .cmp(&a.sent_at)
-                .then_with(|| b.id.as_str().cmp(a.id.as_str()))
-        });
-
-        if mail.is_empty() {
-            out.push_str("<p>Nothing has been left here.</p>\n");
-            continue;
-        }
-        let left = mail.len().saturating_sub(MAIL_SHOWN);
-        mail.truncate(MAIL_SHOWN);
-        out.push_str(
-            "<table id=\"mailbox\">\n<tr><th>Id</th><th>State</th><th>From</th><th>About</th>\
-             <th>Sent</th><th>Outcome</th></tr>\n",
-        );
-        for message in mail {
-            out.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n\
-                 <tr><td colspan=\"6\">{}</td></tr>\n",
-                escape(message.id.as_str()),
-                escape(message.state.as_token()),
-                escape(&message.sender),
-                escape(message.subject.as_deref().unwrap_or("")),
-                escape(&message.sent_at.to_string()),
-                escape(message.notes.as_deref().unwrap_or("")),
-                block(&message.body),
-            ));
-        }
-        out.push_str("</table>\n");
-        if left > 0 {
-            out.push_str(&left_out_line(
-                "mailbox-left-out",
-                left,
-                "older messages are",
-                "`search` with include_mail reads them, whatever their state.",
-            ));
-        }
+    }
+    out.push_str("</table>\n");
+    if left > 0 {
+        out.push_str(&left_out_line(
+            "mailbox-left-out",
+            left,
+            "older messages are",
+            "`search` with include_mail reads them, whatever their state.",
+        ));
     }
     out
 }
@@ -602,9 +577,9 @@ async fn mailbox_section(mail: &jojobot_query_api::MailHandle, bot: &EntityId) -
 /// **Only while the allowlist admits exactly one person.** A session carries no
 /// subject, so with any other number of people admitted, anyone who logs in
 /// would read the operator's mail; the section says so instead.
-async fn operators_mailbox_section(
+fn operators_mailbox_section(
     state: &PageState,
-    mail: &jojobot_query_api::MailHandle,
+    mail: &jojobot_query_api::MailPage,
     operator: &EntityId,
 ) -> String {
     if !state.admits_exactly_one_person {
@@ -613,45 +588,11 @@ async fn operators_mailbox_section(
             escape(crate::mail::WITHHELD)
         );
     }
-    let held = match crate::mail::operators_box(mail, operator).await {
-        crate::mail::OperatorsBox::The(held) => held,
-        crate::mail::OperatorsBox::None => {
-            return "<h2>Mailbox</h2>\n<p>Nobody has written to this person yet.</p>\n".to_string();
-        }
-        // **Damage, said and not picked from**: the verbs refuse it the same way.
-        crate::mail::OperatorsBox::Several(names) => {
-            return format!(
-                "<h2>Mailbox</h2>\n<p id=\"mailbox-damaged\">{}</p>\n",
-                escape(&jojobot_query_api::words::operator_owns_several_boxes(
-                    &names
-                ))
-            );
-        }
-        crate::mail::OperatorsBox::Unreadable => {
-            return blind("Mailbox", "the mail rail", "the board could not be read");
-        }
-    };
-    let operator = jojobot_domain::actor::Actor::Operator;
-    let mut mail = match mail.messages(&operator, Some(&held.name)).await {
-        Ok(read) => read.messages,
+    let (held, mail) = match mail.of(operator) {
+        Ok(found) => found,
         Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
     };
-    mail.sort_by_key(|message| message.sent_at);
-
-    let mut out = format!(
-        "<h2>Mailbox {}</h2>\n<p>{} new, {} read, {} processed",
-        escape(held.name.as_str()),
-        held.counts.new,
-        held.counts.read,
-        held.counts.processed,
-    );
-    if !held.quarantined.is_empty() {
-        out.push_str(&format!(
-            ", and {} jojobot cannot read",
-            held.quarantined.len()
-        ));
-    }
-    out.push_str(".</p>\n");
+    let mut out = mail_counted(&held);
     if mail.is_empty() {
         out.push_str("<p>Nothing has been left here.</p>\n");
         return out;

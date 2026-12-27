@@ -86,7 +86,6 @@ async fn a_check_in_lands_its_claim_and_its_schedule_in_one_append() {
 #[tokio::test]
 async fn a_check_in_sent_again_under_its_id_writes_neither_record_twice() {
     let (jojobot, world) = crate::harness::handler_staged();
-    let jojobot = jojobot.with_requests(world.requests());
     ensure(&jojobot, "bot:otto").await;
     a_weekly_rhythm(&jojobot, "descale", "2026-08-01", "due_date").await;
     let args = with_args(

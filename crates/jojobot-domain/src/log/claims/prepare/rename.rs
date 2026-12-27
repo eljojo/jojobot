@@ -21,18 +21,12 @@ use crate::memory::guard::{self, Decision};
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
 
-/// Inputs the claims State cannot read, captured for this rename call.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RenameInputs {
-    pub caller: Option<EntityId>,
-    pub mailboxes: Option<Result<Vec<crate::mailbox::Mailbox>, crate::mailbox::MailboxError>>,
-}
-
 /// **One rename, as the caller asks it.** Every name is a spelling the caller
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameRequest {
-    pub inputs: RenameInputs,
+    /// The bot that asks, when one does.
+    pub caller: Option<EntityId>,
     pub from: EntityId,
     pub to: EntityId,
     /// The new parent, when the call names one.
@@ -69,7 +63,7 @@ impl RenameRequest {
         if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
             return Err(refused);
         }
-        if let Some(caller) = &self.inputs.caller
+        if let Some(caller) = &self.caller
             && let Some(refused) = super::chart::Chart::new(state, declared, &Default::default())
                 .refuses_role_change(
                     from,
@@ -86,54 +80,36 @@ impl RenameRequest {
         if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
             return Err(refused);
         }
-        let person = Some(EntityKind::PERSON);
-        if to.kind() != person
-            && let Some(instance) = state.resolve(crate::memory::INSTANCE_RECORD)
-        {
-            let held = state.fields_served(instance, declared);
-            let held = crate::memory::with_manager_served(&held, |stored| {
-                state
-                    .handle(&ObjectId(stored.to_string()))
-                    .unwrap_or_else(|| stored.clone())
+        if to.kind() != Some(EntityKind::PERSON) && state.is_the_operator(from, declared) {
+            return Err(MemoryError::RenameWouldUnseatTheOperator {
+                from: from.clone(),
+                to: to.clone(),
             });
-            if let Some(operator) = held.get(crate::memory::OPERATOR) {
-                let now = state
-                    .canonical_handle(from.as_str())
-                    .unwrap_or_else(|| from.clone());
-                if now.as_str() == operator.trim() {
-                    return Err(MemoryError::RenameWouldUnseatTheOperator {
-                        from: from.clone(),
-                        to: to.clone(),
-                    });
-                }
-            }
-        }
-        let boxes = match &self.inputs.mailboxes {
-            Some(Ok(boxes)) => boxes.as_slice(),
-            Some(Err(error)) => return Err(MemoryError::MailboxRead(Box::new(error.clone()))),
-            None => &[],
-        };
-        if boxes.iter().any(|mailbox| &mailbox.owner == from) {
-            if (from.kind() == person) != (to.kind() == person) {
-                return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead {
-                    from: from.clone(),
-                    to: to.clone(),
-                });
-            }
-            let name = crate::mailbox::MailboxName::named_for(to);
-            if let Some(existing) = boxes
-                .iter()
-                .find(|mailbox| mailbox.name == name && &mailbox.owner != from)
-            {
-                return Err(MemoryError::MailboxRenameWouldCollide {
-                    from: from.clone(),
-                    to: to.clone(),
-                    name: name.0,
-                    owner: existing.owner.clone(),
-                });
-            }
         }
         Ok(())
+    }
+}
+
+impl State {
+    /// **Whether `who`, by any name they wear or wore, is the person the instance names as its
+    /// operator.**
+    pub(in crate::log::claims) fn is_the_operator(
+        &self,
+        who: &EntityId,
+        declared: &[DeclaredType],
+    ) -> bool {
+        let Some(instance) = self.resolve(crate::memory::INSTANCE_RECORD) else {
+            return false;
+        };
+        let held = self.fields_served(instance, declared);
+        let held = crate::memory::with_manager_served(&held, |stored| {
+            self.handle(&ObjectId(stored.to_string()))
+                .unwrap_or_else(|| stored.clone())
+        });
+        let now = self.canonical_handle(who.as_str());
+        let now = now.unwrap_or_else(|| who.clone());
+        held.get(crate::memory::OPERATOR)
+            .is_some_and(|operator| operator.trim() == now.as_str())
     }
 }
 

@@ -114,7 +114,6 @@ impl jojobot_domain::log::projection::FamilyPort for PausedMerge {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -122,7 +121,7 @@ impl jojobot_domain::log::projection::FamilyPort for PausedMerge {
             self.pause.entered.notify_one();
             self.pause.release.notified().await;
         }
-        self.port.submit(receipt, members, at).await
+        self.port.submit(members, at).await
     }
 }
 

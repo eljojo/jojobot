@@ -20,7 +20,6 @@ pub(super) fn under(
         run: run.map(|run| RunId(run.into())),
         session_card: None,
         request: None,
-        part: None,
         occurred_at: None,
         written_at: None,
         imported_source_time: None,
@@ -28,7 +27,7 @@ pub(super) fn under(
     }
 }
 
-pub(super) fn apply(state: &mut State, event: &ClaimEvent) {
+pub(crate) fn apply(state: &mut State, event: &ClaimEvent) {
     state.apply(&envelope(event.clone()));
 }
 

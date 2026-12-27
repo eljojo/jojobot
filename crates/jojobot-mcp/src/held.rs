@@ -489,8 +489,14 @@ impl Jojobot {
         if ids.is_empty() {
             return HeldMessages::default();
         }
-        match self.mailboxes.states_by_id(&ids).await {
-            Ok(found) => HeldMessages(found.into_iter().map(|(id, state)| (id.0, state)).collect()),
+        let states = self.reads.mail(|post| {
+            let state = |id: &MessageId| post.mail.state_of(post.mail.letter(id)?);
+            ids.iter()
+                .filter_map(|id| Some((id.0.clone(), state(id)?)))
+                .collect()
+        });
+        match states {
+            Ok(found) => HeldMessages(found),
             Err(e) => {
                 tracing::warn!(error = %e, "held messages could not be read; their held versions stay");
                 HeldMessages::default()
@@ -694,13 +700,10 @@ impl Jojobot {
         if held == QUARANTINED {
             return None;
         }
-        let mut events = self
-            .mailboxes
-            .message_history(&MessageId(id.clone()))
-            .await
+        let events = self
+            .message_changes(id)
             .inspect_err(|e| unread(what, e))
             .ok()?;
-        events.sort_by_key(|event| event.ordinal);
         let since = events_after(&events, held);
         let mut quarantines = since
             .iter()
@@ -711,6 +714,16 @@ impl Jojobot {
             .any(|event| event.by_session.as_deref() != Some(me))
             .then(|| serde_json::json!({"message": id, "state": QUARANTINED}));
         Some(news)
+    }
+
+    /// Every change of state of a message, in order.
+    fn message_changes(&self, id: &str) -> Result<Vec<MessageEvent>, MemoryError> {
+        self.reads.mail(|post| {
+            let letter = post.mail.letter(&MessageId(id.into()));
+            letter
+                .map(|letter| post.history(letter))
+                .unwrap_or_default()
+        })
     }
 
     /// **What another session did to a held thing since it was served.**
@@ -747,15 +760,13 @@ impl Jojobot {
                 }))
             }
             (Held::Message(id), Version::Message(held), Version::Message(state)) => {
-                let mut events = match self.mailboxes.message_history(&MessageId(id.clone())).await
-                {
+                let events = match self.message_changes(id) {
                     Ok(events) => events,
                     Err(e) => {
                         unread(what, &e);
                         return Changed::Unread;
                     }
                 };
-                events.sort_by_key(|event| event.ordinal);
                 let since = events_after(&events, held);
                 if !another_wrote(since.iter().map(|event| event.by_session.as_deref()), me) {
                     return Changed::Own;
@@ -1251,7 +1262,6 @@ mod tests {
                 run: None,
                 session_card: None,
                 request: None,
-                part: None,
                 occurred_at: None,
                 written_at: None,
                 imported_source_time: None,

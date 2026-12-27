@@ -199,12 +199,7 @@ impl FamilyPort for SessionFaults {
     fn needs_the_writer(&self) -> bool {
         self.inner.needs_the_writer()
     }
-    async fn submit(
-        &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        members: Vec<Member>,
-        at: jiff::Timestamp,
-    ) -> Result<(), LogError> {
+    async fn submit(&self, members: Vec<Member>, at: jiff::Timestamp) -> Result<(), LogError> {
         if holds(&self.refusing, &members) {
             if let Some((held, _)) = receipt {
                 held.failed();
@@ -221,7 +216,7 @@ impl FamilyPort for SessionFaults {
         if self.yielding.load(SeqCst) {
             tokio::task::yield_now().await;
         }
-        self.inner.submit(receipt, members, at).await?;
+        self.inner.submit(members, at).await?;
         if self.yielding.load(SeqCst) {
             tokio::task::yield_now().await;
         }

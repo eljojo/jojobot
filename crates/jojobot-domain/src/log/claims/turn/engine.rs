@@ -65,6 +65,21 @@ impl Turn<'_> {
         Ok(answer)
     }
 
+    /// Note that a bot's charter was rewritten by another bot, so that its open runs are told.
+    pub(in crate::log::claims) fn tell_of_a_charter(
+        &mut self,
+        written: &EntityId,
+    ) -> Result<(), MemoryError> {
+        let object = |handle: &EntityId| self.now.resolve(handle.as_str()).cloned();
+        let author = self.bot().and_then(object);
+        let bot = object(written).filter(|_| written.kind() == Some(EntityKind::BOT));
+        let (Some(bot), Some(author), at) = (bot, author, self.at) else {
+            return Ok(());
+        };
+        let noted = self.to_runs(|runs| sessions::prepare_charter_change(runs, bot, author, at));
+        noted.map_err(|error| MemoryError::Store(error.to_string()))
+    }
+
     /// The things of a kind that hold `value` under `key`.
     pub(super) fn holding(
         &self,

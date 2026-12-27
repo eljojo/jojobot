@@ -55,12 +55,7 @@ async fn a_citation_is_expanded_when_the_kinds_read() {
     );
     assert_ne!(landed["status"], "blocked", "{landed}");
     let id = jojobot_domain::mailbox::MessageId(landed["id"].as_str().expect("an id").to_string());
-    let stored = jojobot
-        .mailboxes
-        .message_by_id(&id)
-        .await
-        .expect("the board reads")
-        .expect("the message exists");
+    let stored = jojobot.mailboxes.by_id(&id).expect("the message exists");
     assert!(
         stored.body.contains(&format!("\"{SAID}\"")),
         "the words are written beside the citation: {}",

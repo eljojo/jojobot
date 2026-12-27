@@ -311,14 +311,7 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
         .unwrap()
         .written()
         .unwrap();
-    let box_name = MailboxName("alpha".into());
-    world
-        .mail
-        .create_mailbox(&box_name, &owner, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    let box_name = EntityId("bot:alpha".into());
     let writer = world.writer();
     let mail = world.mail.clone();
     let reloads = writer.submitted_jobs();
@@ -424,7 +417,6 @@ async fn writer_recovery_rail_memory_waits_for_teaching_publication() {
 
 #[tokio::test]
 async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
-    use jojobot_domain::mailbox::MailboxName;
     use jojobot_domain::memory::NewEntity;
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let owner = EntityId("bot:alpha".into());
@@ -435,16 +427,7 @@ async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
         .unwrap()
         .written()
         .unwrap();
-    behind_teaching_on(world.writer(), move |_| async move {
-        world
-            .mail
-            .create_mailbox(&MailboxName("alpha".into()), &owner, None)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-    })
-    .await;
+    behind_teaching_on(world.writer(), move |_| async move {}).await;
 }
 
 // A closed pool makes an unowned native operation finish immediately. These

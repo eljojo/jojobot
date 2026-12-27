@@ -34,7 +34,7 @@ use crate::attention;
 use crate::memory::{self, Edge, EntityId, MemoryError, NewFact, types::DeclaredType};
 pub use limits::{BootFloor, BootSize, ClaimSize, PURPOSE_FILING_MAX, refuses_boot, widest_stamp};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
-pub use rename::{RenameInputs, RenameRequest, prepare_rename};
+pub use rename::{RenameRequest, prepare_rename};
 
 pub type Admitted = Vec<ClaimEvent>;
 

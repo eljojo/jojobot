@@ -51,8 +51,6 @@ const MAIL_PILE_AT: usize = 20;
 /// compaction, which forgets what a run was taught.
 pub(crate) const MAIL_PILE_DOMAIN: &str = "mail-pile";
 
-pub use jojobot_query_api::words::{OwnBox, owned_box};
-
 #[derive(Clone, Default)]
 pub(crate) struct StatusBar(serde_json::Map<String, serde_json::Value>);
 
@@ -136,8 +134,7 @@ impl Jojobot {
         let Some(asking) = caller else {
             return StatusBar(bar);
         };
-        // One board read supplies both waiting and owed counts.
-        let counts = self.own_mail_counts(asking).await;
+        let counts = self.own_mail_counts(&asking.bot);
         if let Some((waiting, _)) = counts.filter(|(waiting, _)| *waiting > 0) {
             bar.insert("mail_waiting".into(), waiting.into());
         }
@@ -178,38 +175,16 @@ impl Jojobot {
         (at > told).then(|| charter_notice(by.as_str(), at, asking.bot.as_str()))
     }
 
-    /// **The box a bot owns**, found by its owner rather than by its name.
-    ///
-    /// A bot's box is named for its handle, and nothing enforces that: the box
-    /// states who owns it, so ownership is the fact to read and the name is a
-    /// convention a caller should never have to know.
-    ///
-    /// **One box per bot is settled, so anything else is damage.** Not a case
-    /// to choose from and not a shape to leave room for: picking one of two
-    /// would deliver half somebody's mail and report it as all of it.
-    pub(crate) async fn own_box(&self, bot: &EntityId) -> OwnBox {
-        let Ok(boxes) = self.mailboxes.list_mailboxes().await else {
-            return OwnBox::Unreadable;
-        };
-        owned_box(&boxes, bot)
-    }
-
-    /// **How many messages in the caller's own box are new, and how many are read
-    /// and not closed.** `None` is every case [`Jojobot::mail_waiting`] names.
-    async fn own_mail_counts(&self, asking: &Caller) -> Option<(usize, usize)> {
-        // **Which box is theirs and what is in it are one question of the
-        // board.** The listing carries both, and this block runs on every
-        // answer the surface gives — so a second read here is a second read of
-        // the whole message table on every call jojobot serves.
-        let boxes = self.mailboxes.list_mailboxes().await.ok()?;
-        let OwnBox::The(own) = owned_box(&boxes, &asking.bot) else {
-            return None;
-        };
-        // A person's box is counted for nobody: it is not a bot's own.
-        boxes
-            .iter()
-            .find(|held| held.name == own && !held.is_private())
-            .map(|held| (held.counts.new, held.counts.read))
+    /// How many messages of a bot are new, and how many are read and not closed; none when jojobot
+    /// could not tell.
+    pub(crate) fn own_mail_counts(&self, bot: &EntityId) -> Option<(usize, usize)> {
+        let counted = self
+            .reads
+            .mail(|post| Some(post.count(post.owner(bot)?).counts));
+        counted
+            .ok()
+            .flatten()
+            .map(|counts| (counts.new, counts.read))
     }
 
     /// **A pile of mail read and not closed, said once per session.** A bot that
@@ -224,29 +199,6 @@ impl Jojobot {
             .ok()
             .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
         pile_notice(owed, manager.as_deref())
-    }
-
-    /// **What is genuinely waiting for a bot in its own box, right now** — the
-    /// same figure [`Jojobot::mail_waiting`] reports, but for a bot named
-    /// directly rather than for whoever is asking, and with zero kept as a real
-    /// answer rather than folded into "nothing to report".
-    ///
-    /// **Zero has to survive here.** This is what travels with a message so a
-    /// later reader can check a claim about the sender's own mail against what
-    /// was actually true when they sent it — and a sender who truly had
-    /// nothing waiting is a fact worth keeping, not silence.
-    ///
-    /// `None` only when jojobot could not tell: no box, or a board it could not
-    /// read.
-    pub(crate) async fn own_new_count(&self, bot: &EntityId) -> Option<usize> {
-        let boxes = self.mailboxes.list_mailboxes().await.ok()?;
-        let OwnBox::The(own) = owned_box(&boxes, bot) else {
-            return None;
-        };
-        boxes
-            .iter()
-            .find(|held| held.name == own && !held.is_private())
-            .map(|held| held.counts.new)
     }
 }
 

@@ -15,7 +15,6 @@ use crate::request::Begun;
 /// sent again about `subject`; the first call was about `thing:alpha`.
 async fn sent_again_over(verb: &str, part: &str, subject: &str) -> Begun {
     let (jojobot, world) = handler_staged();
-    let jojobot = jojobot.with_requests(world.requests());
     ensure(&jojobot, "bot:otto").await;
     ensure(&jojobot, "thing:alpha").await;
     let sid = writing_as(&jojobot);

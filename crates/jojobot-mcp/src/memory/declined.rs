@@ -511,7 +511,6 @@ pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
 pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
     match e {
         MemoryError::LookupFailed(error) => memory_fix_by(error),
-        MemoryError::MailboxRead(error) => crate::answer::LaneError::fix_by(&**error),
         MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
         _ => memory_lane(e).0,
     }
@@ -520,9 +519,6 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
 /// The answer for a refusal: the arms below build the body and the word comes
 /// from [`memory_fix_by`], applied before each body is serialized.
 pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
-    if let MemoryError::MailboxRead(error) = e {
-        return Err(crate::answer::lane_error(*error));
-    }
     memory_declined_arms(verb, e)
 }
 
@@ -544,7 +540,6 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
     let says = Says::of(&e);
     match e {
         MemoryError::LookupFailed(error) => memory_declined(verb, *error),
-        MemoryError::MailboxRead(error) => Err(crate::answer::lane_error(*error)),
         MemoryError::HandleDeclined { role, act, allowed } => {
             let way: WayForward = if allowed.is_empty() {
                 WayForward::person(format!(
@@ -575,22 +570,24 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
                  it within the person kind, or name another person as operator first."
             ))
             )),
+        MemoryError::MergeWouldUnseatTheOperator { folded, survivor } => Ok(says.blocked(&survivor, WayForward::from(format!(
+                "Nothing was merged. '{folded}' is the instance's operator, and the operator \
+                 is a person of their own, so folding it into another thing would leave the \
+                 instance with no operator and a later post to it in another's box. Merge the \
+                 other one into it, or name another person as operator first."
+            ))
+            )),
         MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to } => Ok(says.blocked(&to, WayForward::from(format!(
-                "Nothing was renamed. '{from}' owns a mailbox, and a mailbox is private exactly \
-                 when a person owns it, so moving it into or out of the person kind would change \
-                 who may read that mail. Keep the kind: rename it within its kind, or leave it \
+                "Nothing was renamed. '{from}' has mail, and who may read mail goes by the kind of \
+                 the one it was left for: a person's is private, a bot's is read by that bot, and \
+                 nothing else has any. Keep the kind: rename it within its kind, or leave it \
                  as it is."
             ))
             )),
-        MemoryError::MailboxRenameWouldCollide {
-            from,
-            to,
-            name,
-            owner,
-        } => Ok(says.blocked(&to, WayForward::from(format!(
-                "Nothing was renamed. The mailbox '{name}' already belongs to {owner}, so \
-                 renaming '{from}' to '{to}' would collide with it before the entity itself \
-                 moved. Choose a destination whose slug is not already a mailbox name."
+        MemoryError::MergeWouldChangeWhoMayReadMail { folded, survivor } => Ok(says.blocked(&survivor, WayForward::from(format!(
+                "Nothing was merged. '{folded}' has mail, and who may read mail goes by the kind of \
+                 the one it was left for: a person's is private, a bot's is read by that bot, and \
+                 nothing else has any. Merge it into one of its own kind, or leave both as they are."
             ))
             )),
         MemoryError::UnknownEntity { attempted, nearest } => {
@@ -1894,12 +1891,10 @@ impl crate::answer::LaneError for MemoryError {
             _ => None,
         }
     }
-    /// A lookup that failed answers as the error inside, and a mailbox read as the
-    /// mailbox lane.
+    /// A lookup that failed answers as the error inside.
     fn handed_on(self) -> Result<Self, McpError> {
         match self {
             MemoryError::LookupFailed(error) => Err(crate::answer::lane_error(*error)),
-            MemoryError::MailboxRead(error) => Err(crate::answer::lane_error(*error)),
             e => Ok(e),
         }
     }
@@ -2607,10 +2602,26 @@ pub(crate) mod tests {
                 Some("change"),
             ),
             (
+                "MergeWouldUnseatTheOperator",
+                MemoryError::MergeWouldUnseatTheOperator {
+                    folded: EntityId(s("person:homer")),
+                    survivor: EntityId(s("person:marge")),
+                },
+                Some("change"),
+            ),
+            (
                 "MailboxRenameWouldChangeWhoMayRead",
                 MemoryError::MailboxRenameWouldChangeWhoMayRead {
                     from: EntityId(s("person:homer")),
                     to: EntityId(s("bot:alpha")),
+                },
+                Some("change"),
+            ),
+            (
+                "MergeWouldChangeWhoMayReadMail",
+                MemoryError::MergeWouldChangeWhoMayReadMail {
+                    folded: EntityId(s("person:homer")),
+                    survivor: EntityId(s("bot:alpha")),
                 },
                 Some("change"),
             ),

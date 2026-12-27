@@ -109,61 +109,16 @@ impl Jojobot {
     ) -> Result<String, Halt> {
         // **A charter is a bot's to rewrite and the operator's.** An app is
         // granted none, and the operator and the system write none here yet.
-        let Actor::Bot(author) = actor else {
+        if actor.bot().is_none() {
             return Err(Halt::declined(
                 "set_charter",
                 MemoryError::InvalidFact("this actor does not write charters".into()),
             ));
-        };
-        // **Two parts, each written once under a `request_id`**: the charter,
-        // then the note that another identity rewrote it. A resend finds the
-        // parts that landed, skips them, and writes the rest.
-        use jojobot_domain::request::{Part, part};
-        let stored = match part(
-            "charter",
-            None,
-            jojobot_domain::log::claims::job::within(
-                self.capture_job(actor, std::sync::Arc::clone(reads)),
-                self.writes.set_prose(bot, prose, by_session),
-            ),
-        )
-        .await
-        {
-            Part::Ran(Ok(stored)) => stored,
-            Part::Ran(Err(e)) => return Err(Halt::declined("set_charter", e)),
-            // The store trimmed it the way it always does, so the same text in
-            // is the same text stored.
-            Part::Recorded(_) => jojobot_domain::memory::normalize_prose(prose),
-        };
-        // **Every rewrite is kept, so the bot's running sessions can be told of
-        // another identity's.** The store tells a bot's own rewrite apart: it
-        // needs no notice and replaces nothing the sessions are told from. Without
-        // an id, a write that cannot be kept is logged and does not undo the
-        // charter, which has landed. With one, the call is not finished: the
-        // same call sent again writes the note.
-        let noted = part(
-            "charter_change",
-            None,
-            self.session_log
-                .charter_changed(bot, author, by_session, self.clock().now()),
-        )
-        .await;
-        if let Part::Ran(Err(e)) = noted {
-            tracing::warn!(error = %e, bot = %bot, "a charter change could not be kept");
-            if jojobot_domain::request::carries_an_id() {
-                return Err(Halt::Refused(handle_declined(
-                    "set_charter",
-                    crate::stopped::Stopped::of_lane(&e).unfinished(
-                        "The charter was written, and the note that tells the bot's running \
-                         sessions it changed was not.",
-                        "Send the same call again with the same request_id and it writes the \
-                         note and nothing else.",
-                    ),
-                )));
-            }
         }
-        jojobot_domain::request::finished();
-        Ok(stored)
+        let job = self.capture_job(actor, std::sync::Arc::clone(reads));
+        let written = self.writes.set_prose(bot, prose, by_session);
+        let written = jojobot_domain::log::claims::job::within(job, written);
+        written.await.map_err(|e| Halt::declined("set_charter", e))
     }
 }
 

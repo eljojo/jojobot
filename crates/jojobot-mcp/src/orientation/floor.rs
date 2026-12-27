@@ -21,7 +21,6 @@ use jojobot_domain::memory::FactStatus;
 pub(crate) struct BootMeasure<'a> {
     pub(crate) view: jojobot_domain::log::projection::FamilyView<'a>,
     pub(crate) clock: jojobot_domain::clock::Clock,
-    pub(crate) mail_available: bool,
     pub(crate) skills: &'static [crate::orientation::skills::Skill],
 }
 
@@ -154,7 +153,6 @@ impl BootMeasure<'_> {
         let boot = super::orient::BootView {
             view: self.view,
             reads: None,
-            mail_available: self.mail_available,
             clock: self.clock,
         };
         let index = boot.index();
@@ -223,20 +221,18 @@ impl Jojobot {
             }
         };
         let mut floors = Vec::new();
-        // Asked before the reads below: it takes the State's lock, which they hold.
-        let mail_available = self.mailboxes.available();
         for bot in index.iter().filter(|e| e.browsable()) {
             match self
-                .session_log
-                .read(|view| {
+                .reads
+                .over(|view| {
                     BootMeasure {
                         view,
                         clock: *self.clock(),
-                        mail_available,
                         skills: self.skills,
                     }
                     .floor(&bot.id)
                 })
+                .ok()
                 .flatten()
             {
                 Some(floor) => floors.push((bot.id.clone(), floor.total)),

@@ -999,7 +999,7 @@ async fn s3_served_oversized_boot_keeps_both_ceiling_notices() {
 #[tokio::test]
 async fn a6c_served_batch_metadata_survives_selection_and_replay() {
     let world = crate::harness::Served::plain();
-    let handler = crate::harness::handler_on(&world).with_requests(world.requests());
+    let handler = crate::harness::handler_on(&world);
     ensure(&handler, "bot:otto").await;
     ensure(&handler, "list:homer-chores").await;
     let args = json!({
@@ -1747,7 +1747,7 @@ async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
 #[tokio::test]
 async fn lean_receipts_replay_an_unreadable_setting_with_a_readable_control() {
     let world = crate::harness::Served::plain();
-    let healthy = crate::harness::handler_on(&world).with_requests(world.requests());
+    let healthy = crate::harness::handler_on(&world);
     ensure(&healthy, "person:alpha").await;
     capture_ok(
         &healthy,
@@ -1942,7 +1942,6 @@ async fn a_post_with_waiting_mail_and_its_replay_fit_the_answer_ceiling() {
         .chain((1_000..=1_300).step_by(10).map(|size| (size, 25)))
     {
         let (handler, world) = mailbox_world();
-        let handler = handler.with_requests(world.requests());
         let reader = owning(&handler, "otto").await;
         owning(&handler, "epsilon").await;
         for _ in 0..count {

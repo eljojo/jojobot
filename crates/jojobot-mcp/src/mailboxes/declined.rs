@@ -17,7 +17,8 @@ pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_lane, mailbox_refusal_co
 ///
 /// Mail above or beside the caller stays unreadable, even in the archive.
 /// Posting asks its owner without reading it or taking delivery.
-pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> Answer {
+pub(crate) fn not_yours(id: &MessageId, theirs: &EntityId, above: bool) -> Answer {
+    let theirs = box_name(theirs);
     let relation = if above {
         "above you on the chart"
     } else {
@@ -36,61 +37,15 @@ pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> An
         how_to_proceed,
         Some(serde_json::json!(id.as_str())),
         serde_json::json!({
-            "mailbox": theirs.as_str(),
+            "mailbox": theirs,
         }),
     )
 }
 
-/// One gate, because there is one way to meet a box name: by naming one that
-/// must already exist. Nothing mints a box, so nothing creates one by name.
-pub(crate) enum BlockedBox {
-    /// A write that only **names** a box. It cannot create one.
-    MustExist(&'static str),
-}
-
-/// The mailbox guard's answer: **nothing was written**, and here is what jojobot
-/// suspects you meant. A successful result carrying a structured payload, not a
-/// protocol error — the same shape the Memory verbs use, so one client-side
-/// branch handles both contexts.
-pub(crate) fn mailbox_blocked(
-    attempted: &MailboxName,
-    candidates: &[MailboxMatch],
-    gate: BlockedBox,
-) -> Answer {
-    let how_to_proceed = match gate {
-        BlockedBox::MustExist(verb) if candidates.is_empty() => format!(
-            "Nothing was written. '{attempted}' is not a mailbox jojobot knows, and nothing \
-             resembles it. {verb} cannot create one — and a new box is rarely the answer: a \
-             mailbox is a channel someone must be draining, so use start_here, whose snapshot \
-             lists up to twenty bots, each with the box it owns, and counts the rest under \
-             bots_left_out with the calls that list them all, to pick an existing one — or tell \
-             the operator there is nowhere fitting to put this. A box is \
-             opened only by standing up the bot that drains it, so if '{attempted}' should \
-             exist, what is missing is that identity.",
-        ),
-        BlockedBox::MustExist(_) => format!(
-            "Nothing was written. '{attempted}' is not a mailbox jojobot knows. If one of the \
-             names above is what you meant, use that — it is almost certainly a typo. \
-             Otherwise: a box exists only as some bot's own, so there is no box to open here \
-             without an identity to drain it. Prefer an existing box, or ask the operator.",
-        ),
-    };
-    mailbox_blocked_body(
-        "MailboxBlocked",
-        attempted.as_str(),
-        Some(candidates),
-        how_to_proceed,
-    )
-}
-
-/// The mailbox blocked envelope itself, once. `None` candidates is a refusal
-/// with nothing to suggest — an id nothing answers to — and the key is still
-/// present and empty, because a client that branches on its shape must not have
-/// to branch on whether it is there.
+/// The blocked envelope of a mail call, with nothing to suggest.
 pub(crate) fn mailbox_blocked_body(
     code: &'static str,
     attempted: &str,
-    candidates: Option<&[MailboxMatch]>,
     how_to_proceed: impl Into<WayForward>,
 ) -> Answer {
     crate::answer::refuse(
@@ -98,11 +53,7 @@ pub(crate) fn mailbox_blocked_body(
         how_to_proceed,
         Some(serde_json::json!(attempted)),
         serde_json::json!({
-            "candidates": candidates
-                .unwrap_or_default()
-                .iter()
-                .map(mailbox_candidate_json)
-                .collect::<Vec<_>>(),
+            "candidates": [],
         }),
     )
 }
@@ -123,7 +74,6 @@ pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> Answer {
     mailbox_blocked_body(
         "SubjectDeclined",
         attempted,
-        None,
         format!(
             "Nothing was written: {said}. A subject is one plain line of unformatted text, \
              because it is shown as a title rather than rendered. Send the message again with \
@@ -242,12 +192,7 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
     let code = mailbox_refusal_code(&e);
     let word = mailbox_lane(&e).0;
     let blocked = |attempted: &str, text: String| {
-        mailbox_blocked_body(
-            code,
-            attempted,
-            None,
-            WayForward::from(text).classified(word),
-        )
+        mailbox_blocked_body(code, attempted, WayForward::from(text).classified(word))
     };
     match e {
         MailboxError::UnknownMessage { attempted } => Ok(blocked(
@@ -268,6 +213,7 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
         } => Ok(mailbox_quarantined_on_purpose(
             code, word, &attempted, &by, &reason,
         )),
+        MailboxError::Private(ref id) => Ok(super::private::private_box(id)),
         MailboxError::NotYourMessage {
             attempted,
             mailbox,
@@ -292,10 +238,9 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
         MailboxError::CannotSupersede(ref refusal) => {
             Ok(blocked(refusal.attempted(), refusal.to_string()))
         }
-        // **A malformed name or id is a caller mistake, so it is an answer**
-        // (rule 68). The payload of these two IS the value that was refused,
-        // so the caller sees what jojobot read.
-        MailboxError::InvalidName(ref value) | MailboxError::InvalidMessageId(ref value) => {
+        // **A malformed id is a caller mistake, so it is an answer** (rule 68), and the caller
+        // sees what jojobot read.
+        MailboxError::InvalidMessageId(ref value) => {
             Ok(mailbox_malformed(code, word, &value.clone(), &e))
         }
         // The same answer, with nothing to put in `attempted`: what this
@@ -336,7 +281,6 @@ fn mailbox_malformed(
     mailbox_blocked_body(
         code,
         attempted,
-        None,
         WayForward::from(format!(
             "Nothing was written: {said}. Nothing about this needs the operator and nothing is \
              missing from the board — the call itself is what jojobot cannot carry out. Send it \
@@ -643,7 +587,7 @@ pub(crate) mod tests {
         let id = MessageId("9".to_string());
         assert_fix_by(
             "not_yours",
-            &not_yours(&id, &MailboxName("gamma".into()), false),
+            &not_yours(&id, &EntityId("bot:gamma".into()), false),
             "change",
         );
         assert_fix_by(
@@ -655,7 +599,7 @@ pub(crate) mod tests {
         assert_fix_by(
             "mailbox_blocked",
             &mailbox_blocked(
-                &MailboxName("nowhere".into()),
+                &EntityId("bot:nowhere".into()),
                 &[],
                 BlockedBox::MustExist("post_message"),
             ),
@@ -672,7 +616,7 @@ pub(crate) mod tests {
         let said = format!(
             "{:?}",
             mailbox_blocked(
-                &MailboxName("nowhere".into()),
+                &EntityId("bot:nowhere".into()),
                 &[],
                 BlockedBox::MustExist("post_message"),
             )

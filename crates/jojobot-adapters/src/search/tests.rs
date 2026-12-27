@@ -12,7 +12,7 @@ use super::test_only::SearchViaPort;
 
 use crate::log_capture::log_sink;
 use jiff::civil::date;
-use jojobot_domain::mailbox::{MailboxName, Message, MessageId, MessageState};
+use jojobot_domain::mailbox::{Message, MessageId, MessageState};
 use jojobot_domain::memory::search::{
     DEFAULT_LIMIT, EdgeFilter, EntityRef, RankClock, SourceStanding,
 };

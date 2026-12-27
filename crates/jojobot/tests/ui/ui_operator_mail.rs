@@ -13,8 +13,8 @@ use jiff::civil::Date;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_domain::log::mail::Mail;
-use jojobot_domain::mailbox::{MailboxName, MessageId};
+use jojobot_domain::log::mail::testing::Mail;
+use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
 use jojobot_domain::testing::*;
 use std::net::SocketAddr;
@@ -53,9 +53,7 @@ fn mark_form_for(page: &str, id: &str) -> bool {
 /// The state a message is in, read from the store rather than the page.
 async fn state_in_the_store(mailboxes: &Mail, id: &jojobot_domain::mailbox::MessageId) -> String {
     mailboxes
-        .message_by_id(id)
-        .await
-        .expect("reads")
+        .by_id(id)
         .expect("the message is there")
         .state
         .as_token()
@@ -128,9 +126,9 @@ async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_it
     let mail = with_an_operators_mail_over_the_log(&board).await;
     let replacement = board
         .mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName::named_for(&EntityId("person:lisa".into())),
+                EntityId("person:lisa".into()),
                 "the corrected figure".to_string(),
                 "bot:otto".to_string(),
                 FIXED_INSTANT,
@@ -139,9 +137,6 @@ async fn a_replaced_message_shows_as_replaced_on_the_operators_page_and_names_it
             .with_supersedes(Some(mail.to_the_operator.clone())),
         )
         .await
-        .expect("posted")
-        .written()
-        .expect("the replacement landed")
         .id;
     let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
@@ -234,9 +229,9 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
     let mail = with_an_operators_mail_over_the_log(&board).await;
     let mailboxes = board.mailboxes.clone();
     let second = mailboxes
-        .post_message(
+        .leave(
             build_new_message(
-                MailboxName::named_for(&EntityId("person:lisa".into())),
+                EntityId("person:lisa".into()),
                 "the second report is about the kiln".to_string(),
                 "bot:assistant".to_string(),
                 FIXED_INSTANT,
@@ -244,9 +239,6 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
             .with_subject(Some("A second report".to_string())),
         )
         .await
-        .expect("posted")
-        .written()
-        .expect("the post landed")
         .id;
     assert_eq!(state_in_the_store(&mailboxes, &mail.to_a_bot).await, "new");
     let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
@@ -631,9 +623,7 @@ async fn the_operator_marks_a_message_processed_with_a_note() {
     );
     assert_eq!(location(&done), "/person:lisa/");
     let held = mailboxes
-        .message_by_id(&mail.to_the_operator)
-        .await
-        .expect("reads")
+        .by_id(&mail.to_the_operator)
         .expect("the message is there");
     assert_eq!(held.state.as_token(), "processed");
     assert_eq!(held.notes.as_deref(), Some("paid on the second"));
@@ -657,11 +647,7 @@ async fn the_operator_marks_a_message_processed_with_a_note() {
         "a bot's message was processed from the operator's action: {}",
         refused.status()
     );
-    let bots = mailboxes
-        .message_by_id(&mail.to_a_bot)
-        .await
-        .expect("reads")
-        .expect("there");
+    let bots = mailboxes.by_id(&mail.to_a_bot).expect("there");
     assert_ne!(bots.state.as_token(), "processed");
     ct.cancel();
 }
@@ -702,11 +688,7 @@ async fn the_action_refuses_a_post_from_another_origin_and_one_with_no_session()
             reqwest::StatusCode::FORBIDDEN,
             "a POST {what} with a valid cookie was not refused"
         );
-        let held = mailboxes
-            .message_by_id(&mail.to_the_operator)
-            .await
-            .expect("reads")
-            .expect("there");
+        let held = mailboxes.by_id(&mail.to_the_operator).expect("there");
         assert_ne!(
             held.state.as_token(),
             "processed",
@@ -726,11 +708,7 @@ async fn the_action_refuses_a_post_from_another_origin_and_one_with_no_session()
         "a POST with no session was accepted: {}",
         no_session.status()
     );
-    let held = mailboxes
-        .message_by_id(&mail.to_the_operator)
-        .await
-        .expect("reads")
-        .expect("there");
+    let held = mailboxes.by_id(&mail.to_the_operator).expect("there");
     assert_ne!(held.state.as_token(), "processed");
     ct.cancel();
 }
@@ -741,7 +719,7 @@ const FIXED_INSTANT: jiff::Timestamp = jiff::Timestamp::constant(1_780_000_000, 
 struct Served {
     addr: SocketAddr,
     ct: CancellationToken,
-    mailboxes: Arc<Mail>,
+    mailboxes: Mail,
     cookie: String,
     /// The message in the operator's box, and the one in the bot's.
     to_homer: MessageId,
@@ -749,8 +727,8 @@ struct Served {
 }
 
 /// An instance whose record names `operator`, with a person and a bot that each
-/// own a box holding one message. `homer_boxes` is how many boxes the person owns.
-async fn serve(operator: &str, homer_boxes: usize) -> Served {
+/// own a box holding one message.
+async fn serve(operator: &str) -> Served {
     let opened =
         support::log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
     let mailboxes = opened.harness.mail.clone();
@@ -795,35 +773,13 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
             memory.capture(naming).await.expect("the operator is named");
         }
     }
-    let stack = opened
-        .start(jojobot_domain::clock::Clock::default(), &mailboxes)
-        .await;
+    let stack = opened.start(jojobot_domain::clock::Clock::default()).await;
 
-    let homers = MailboxName::named_for(&homer);
-    let gammas = MailboxName::named_for(&gamma);
-    mailboxes
-        .create_mailbox(&homers, &homer, None)
-        .await
-        .expect("the person's box opens")
-        .written()
-        .expect("the person's box is admitted");
-    for extra in 1..homer_boxes {
-        mailboxes
-            .create_mailbox(&MailboxName(format!("homer-{extra}")), &homer, None)
-            .await
-            .expect("another box of the person's opens")
-            .written()
-            .expect("the extra box is admitted");
-    }
-    mailboxes
-        .create_mailbox(&gammas, &gamma, None)
-        .await
-        .expect("the bot's box opens")
-        .written()
-        .expect("the bot's box is admitted");
-    let post = |mailbox: MailboxName, subject: &str| {
+    let homers = homer.clone();
+    let gammas = gamma.clone();
+    let post = |to: EntityId, subject: &str| {
         build_new_message(
-            mailbox,
+            to,
             format!("{subject}, in full"),
             "bot:gamma".to_string(),
             FIXED_INSTANT,
@@ -832,15 +788,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
     };
     let mut posted = Vec::new();
     for (mailbox, subject) in [(homers, "For the person"), (gammas, "For the bot")] {
-        posted.push(
-            mailboxes
-                .post_message(post(mailbox, subject))
-                .await
-                .expect("posted")
-                .written()
-                .expect("the post landed")
-                .id,
-        );
+        posted.push(mailboxes.leave(post(mailbox, subject)).await.id);
     }
     let to_gamma = posted.pop().expect("two posts");
     let to_homer = posted.pop().expect("two posts");
@@ -868,14 +816,12 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: mailboxes.sessions(),
+        session_log: stack.harness.sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            stack.harness.sessions.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes: mailboxes.clone(),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        requests: None,
         registry: stack.registry.clone(),
         ui: Some(Arc::new(ui)),
         clock: jojobot_domain::clock::Clock::default(),
@@ -931,9 +877,7 @@ impl Served {
     /// The state a message is in, read from the store and not from a page.
     async fn state_of(&self, id: &MessageId) -> String {
         self.mailboxes
-            .message_by_id(id)
-            .await
-            .expect("the board reads")
+            .by_id(id)
             .expect("the message exists")
             .state
             .to_string()
@@ -946,7 +890,7 @@ impl Served {
 /// with a person named, the same two POSTs on that person's message land.
 #[tokio::test]
 async fn a_record_naming_a_bot_as_operator_opens_and_finishes_no_mail() {
-    let bot_named = serve("bot:gamma", 1).await;
+    let bot_named = serve("bot:gamma").await;
     for action in ["open", "processed"] {
         let status = bot_named.post(action, &bot_named.to_gamma).await;
         assert!(
@@ -967,7 +911,7 @@ async fn a_record_naming_a_bot_as_operator_opens_and_finishes_no_mail() {
     );
     bot_named.ct.cancel();
 
-    let person_named = serve("person:homer", 1).await;
+    let person_named = serve("person:homer").await;
     let opened = person_named.post("open", &person_named.to_homer).await;
     assert!(opened.is_redirection(), "{opened}");
     assert_eq!(person_named.state_of(&person_named.to_homer).await, "read");
@@ -978,51 +922,6 @@ async fn a_record_naming_a_bot_as_operator_opens_and_finishes_no_mail() {
         "processed"
     );
     person_named.ct.cancel();
-}
-
-/// **A person who owns two boxes is damage, and the page does not pick one.** The
-/// page names the damage and shows no box, and both POSTs are refused with the
-/// message untouched. Paired: with one box they land.
-#[tokio::test]
-async fn an_operator_owning_two_boxes_is_damage_and_neither_is_picked() {
-    let two = serve("person:homer", 2).await;
-    let page = two.page("/person:homer/").await;
-    let names: Vec<String> = two
-        .mailboxes
-        .list_mailboxes()
-        .await
-        .expect("the board reads")
-        .into_iter()
-        .filter(|held| held.owner.as_str() == "person:homer")
-        .map(|held| held.name.as_str().to_string())
-        .collect();
-    assert!(
-        page.contains(
-            &jojobot_mcp::orientation::instance_zone::operator_owns_several_boxes(&names)
-        ),
-        "the page says the sentence the verbs say, naming both boxes: {page}"
-    );
-    assert!(
-        !page.contains("For the person"),
-        "the page does not pick a box: {page}"
-    );
-    for action in ["open", "processed"] {
-        let status = two.post(action, &two.to_homer).await;
-        assert!(
-            !status.is_redirection() && !status.is_success(),
-            "{action} is refused when the person owns two boxes: {status}"
-        );
-        assert_eq!(two.state_of(&two.to_homer).await, "new");
-    }
-    two.ct.cancel();
-
-    let one = serve("person:homer", 1).await;
-    let page = one.page("/person:homer/").await;
-    assert!(page.contains("For the person"), "{page}");
-    let opened = one.post("open", &one.to_homer).await;
-    assert!(opened.is_redirection(), "{opened}");
-    assert_eq!(one.state_of(&one.to_homer).await, "read");
-    one.ct.cancel();
 }
 
 // **The operator's mail page tells an instance with no operator from an

@@ -183,7 +183,8 @@ async fn main() -> anyhow::Result<()> {
             let notifier = jojobot::push::Ntfy::new(ntfy_config.clone())
                 .context("building the ntfy client")?;
             Some(Arc::new(jojobot::push::Runner::start(
-                booted.mailboxes.clone(),
+                booted.reads.clone(),
+                booted.writes.clone(),
                 Arc::new(notifier),
                 config.push_policy,
             )))
@@ -200,12 +201,8 @@ async fn main() -> anyhow::Result<()> {
         "{}/.well-known/oauth-protected-resource",
         origin_of(&config.resource)
     );
-    let (notes_writes, notes_reads, notes_mailboxes, notes_clock) = (
-        booted.writes.clone(),
-        booted.reads.clone(),
-        booted.mailboxes.clone(),
-        booted.clock,
-    );
+    let (notes_writes, notes_reads, notes_clock) =
+        (booted.writes.clone(), booted.reads.clone(), booted.clock);
     // **The claims State this process serves from**: the ledgers of the shared writer,
     // which is where the writes land.
     let claims = booted.writer.family_port();
@@ -214,8 +211,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let scraped = jojobot::metrics::Ports {
         clock: booted.clock,
-        sessions: booted.mailboxes.sessions(),
-        mailboxes: booted.mailboxes.clone(),
+        sessions: booted.sessions.clone(),
     };
     // **The grants are resolved here, not when the configuration is read**: they
     // name kinds, and the kind set is loaded when the store comes up.
@@ -233,11 +229,9 @@ async fn main() -> anyhow::Result<()> {
         writes: booted.writes,
         reads: booted.reads,
         search: booted.search,
-        session_log: booted.mailboxes.sessions(),
+        session_log: booted.sessions,
         counting: booted.counting.clone(),
-        mailboxes: booted.mailboxes,
         teachings: booted.teachings,
-        requests: Some(booted.requests),
         registry: booted.registry,
         ui,
         clock: booted.clock,
@@ -317,13 +311,8 @@ async fn main() -> anyhow::Result<()> {
     // would keep every caller out until it ended. A stop before it ends is safe:
     // the next start sends what is still unsent.
     let notes = tokio::spawn(async move {
-        jojobot_mcp::release_notes::send_unsent_notes(
-            &notes_writes,
-            &notes_reads,
-            &notes_mailboxes,
-            &notes_clock,
-        )
-        .await;
+        jojobot_mcp::release_notes::send_unsent_notes(&notes_writes, &notes_reads, &notes_clock)
+            .await;
     });
 
     // **The event log's snapshots are kept while this serves**, and the last one

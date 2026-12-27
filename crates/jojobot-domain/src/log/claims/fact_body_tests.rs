@@ -52,11 +52,9 @@ impl FamilyPort for Log {
     }
     async fn submit(
         &self,
-        receipt: Option<(crate::request::Reservation, String)>,
         members: Vec<Member>,
         _at: jiff::Timestamp,
     ) -> Result<(), crate::log::LogError> {
-        assert!(receipt.is_none(), "these cases append claims alone");
         for member in members {
             let Member::Claims(event) = member else {
                 panic!("these cases append claims alone");

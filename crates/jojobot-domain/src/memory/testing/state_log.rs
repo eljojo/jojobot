@@ -21,11 +21,9 @@ impl crate::log::projection::FamilyPort for StateLog {
     }
     async fn submit(
         &self,
-        receipt: Option<(crate::request::Reservation, String)>,
         members: Vec<crate::log::projection::Member>,
         _at: jiff::Timestamp,
     ) -> Result<(), crate::log::LogError> {
-        assert!(receipt.is_none(), "these cases append claims alone");
         let mut state = self.0.lock().expect("the State lock");
         for member in members {
             let crate::log::projection::Member::Claims(event) = member else {

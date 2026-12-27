@@ -393,7 +393,10 @@ impl Jojobot {
             let told = crate::release_notes::shipped_ids();
             let ledger = crate::release_notes::ledger_record(&thing, &told, today);
             turn.note_on_the_made(ledger)?;
-            body.insert("mailbox".into(), turn.open_box(&thing)?.as_str().into());
+            body.insert(
+                "mailbox".into(),
+                jojobot_domain::mailbox::box_name(&thing).into(),
+            );
         }
         let fact = record
             .as_ref()

@@ -1828,7 +1828,6 @@ impl jojobot_domain::log::projection::FamilyPort for UnstampedDocumentWrites {
 
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         mut members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -1837,7 +1836,7 @@ impl jojobot_domain::log::projection::FamilyPort for UnstampedDocumentWrites {
                 event.written_at = None;
             }
         }
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 

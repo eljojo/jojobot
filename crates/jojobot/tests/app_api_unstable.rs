@@ -61,10 +61,18 @@ struct Served {
     addr: SocketAddr,
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
-    mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     session_log: jojobot_domain::log::sessions::Sessions,
     metrics: Arc<jojobot::metrics::Metrics>,
     _stop: CancellationToken,
+}
+
+impl Served {
+    fn mail(&self) -> jojobot_domain::log::mail::testing::Mail {
+        jojobot_domain::log::mail::testing::Mail {
+            reads: self.memory.clone(),
+            writes: self.writes.clone(),
+        }
+    }
 }
 
 /// A read that fails by the name of the read and the thing it asks about, as a damaged record's
@@ -89,7 +97,6 @@ async fn serve_over(
     // **The views the build ships are served by the store, as in the binary**, so
     // an app that asks the view `ready` meets the one a bot meets.
     let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
-    let mailboxes = stack.harness.mail.clone();
     let metrics = Arc::new(jojobot::metrics::Metrics::new());
     let state = AppState {
         resource: format!("http://{addr}/mcp"),
@@ -108,14 +115,12 @@ async fn serve_over(
         },
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: mailboxes.sessions(),
+        session_log: stack.harness.sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            stack.harness.sessions.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes: mailboxes.clone(),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -123,7 +128,7 @@ async fn serve_over(
         apps: Apps::new(apps),
         metrics: Some(metrics.clone()),
     };
-    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
     for (handle, name) in [
         ("role:alpha", "Alpha"),
@@ -173,8 +178,7 @@ async fn serve_over(
         addr,
         memory: reads,
         writes,
-        session_log: mailboxes.sessions(),
-        mailboxes,
+        session_log: stack.harness.sessions.clone(),
         metrics,
         _stop: ct,
     }
@@ -329,21 +333,18 @@ async fn unstable_an_app_posts_to_the_operators_box_from_itself_and_to_no_other(
     .await;
     assert_eq!(status, 200, "{posted}");
     let message = served
-        .mailboxes
-        .read_message(
-            &jojobot_domain::mailbox::MessageId(posted["id"].as_str().unwrap().into()),
-            jojobot_domain::mailbox::Acting::unnamed(jiff::Timestamp::UNIX_EPOCH),
-        )
-        .await
-        .expect("reads")
-        .message;
+        .mail()
+        .by_id(&jojobot_domain::mailbox::MessageId(
+            posted["id"].as_str().unwrap().into(),
+        ))
+        .expect("reads");
     assert_eq!(message.sender, "app/springfield-watch");
     assert_eq!(message.sender_mail_waiting_at_send, None);
     assert_eq!(message.posted_by_session, None);
 
     // **A box that exists**, so the refusal below can only be the grant: to a
     // name no box answers to, the verb refuses first and the guard is never met.
-    open_box(&served, "alpha", "bot:alpha").await;
+    named_owner(&served, "bot:alpha").await;
     let (status, refused) = call(
         &served,
         &token,
@@ -1201,10 +1202,10 @@ async fn leave_replacing(
     supersedes: Option<jojobot_domain::mailbox::MessageId>,
 ) -> jojobot_domain::mailbox::MessageId {
     served
-        .mailboxes
-        .post_message(
+        .mail()
+        .leave(
             build_new_message(
-                jojobot_domain::mailbox::MailboxName(bot.into()),
+                EntityId(format!("bot:{bot}")),
                 "A body no counts read may carry.",
                 "jojobot",
                 sent_at.parse().expect("a moment"),
@@ -1213,13 +1214,28 @@ async fn leave_replacing(
             .with_supersedes(supersedes),
         )
         .await
-        .expect("the post lands")
-        .written()
-        .expect("the box exists")
         .id
 }
 
-async fn open_box(served: &Served, name: &str, owner: &str) {
+/// Say who the operator is, the one person mail can be left for.
+async fn name_the_operator(served: &Served, person: &str) {
+    named_owner(served, "topic:instance").await;
+    let mut naming = build_new_fact(
+        EntityId("topic:instance".into()),
+        "who the operator is",
+        jiff::civil::date(2026, 3, 4),
+    )
+    .with_fields([("operator".to_string(), person.to_string())].into())
+    .with_sets(["operator".to_string()].into());
+    naming.provenance = jojobot_domain::memory::Provenance::Testimony;
+    served
+        .writes
+        .capture(naming)
+        .await
+        .expect("the operator is named");
+}
+
+async fn named_owner(served: &Served, owner: &str) {
     let owner = EntityId(owner.into());
     if served
         .memory
@@ -1256,17 +1272,6 @@ async fn open_box(served: &Served, name: &str, owner: &str) {
             }
         }
     }
-    served
-        .mailboxes
-        .create_mailbox(
-            &jojobot_domain::mailbox::MailboxName(name.into()),
-            &owner,
-            None,
-        )
-        .await
-        .expect("the box creation answers")
-        .written()
-        .expect("the box creation is admitted");
 }
 
 #[tokio::test]
@@ -1274,13 +1279,20 @@ async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_
  {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
     let served = serve(vec![app], Registry::shipped()).await;
-    open_box(&served, "alpha", "bot:alpha").await;
-    open_box(&served, "beta", "bot:beta").await;
-    open_box(&served, "homer", "person:homer").await;
+    named_owner(&served, "bot:alpha").await;
+    named_owner(&served, "bot:beta").await;
+    named_owner(&served, "person:homer").await;
+    name_the_operator(&served, "person:homer").await;
     leave(&served, "alpha", "2026-03-05T10:00:00Z").await;
     leave(&served, "alpha", "2026-03-05T09:00:00Z").await;
     leave(&served, "beta", "2026-03-05T11:00:00Z").await;
-    leave(&served, "homer", "2026-03-05T08:00:00Z").await;
+    let to_the_operator = build_new_message(
+        EntityId("person:homer".into()),
+        "A body no counts read may carry.",
+        "jojobot",
+        "2026-03-05T08:00:00Z".parse().expect("a moment"),
+    );
+    served.mail().leave(to_the_operator).await;
 
     let (status, counted) = call(&served, &token, "mailbox_counts", json!({})).await;
     assert_eq!(status, 200, "{counted}");
@@ -1297,12 +1309,9 @@ async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_
     );
 
     // **Nothing moved**: the same two boxes still hold the same messages at `new`.
-    let boxes = served.mailboxes.list_mailboxes().await.expect("lists");
     let waiting = |name: &str| {
-        boxes
-            .iter()
-            .find(|held| held.name.as_str() == name)
-            .map(|held| (held.counts.new, held.counts.read))
+        let counts = served.mail().counts(&format!("bot:{name}"));
+        Some((counts.new, counts.read))
     };
     assert_eq!(waiting("alpha"), Some((2, 0)));
     assert_eq!(waiting("beta"), Some((1, 0)));
@@ -1312,7 +1321,7 @@ async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_
 async fn unstable_mailbox_counts_outside_the_grant_is_refused_naming_what_the_app_may_call() {
     let (app, token) = reader();
     let served = serve(vec![app], Registry::shipped()).await;
-    open_box(&served, "alpha", "bot:alpha").await;
+    named_owner(&served, "bot:alpha").await;
     leave(&served, "alpha", "2026-03-05T10:00:00Z").await;
 
     let (status, refused) = call(&served, &token, "mailbox_counts", json!({})).await;
@@ -1330,7 +1339,7 @@ async fn unstable_mailbox_counts_outside_the_grant_is_refused_naming_what_the_ap
 async fn unstable_mailbox_counts_reads_a_replacing_message_and_not_the_one_it_replaced() {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
     let served = serve(vec![app], Registry::shipped()).await;
-    open_box(&served, "alpha", "bot:alpha").await;
+    named_owner(&served, "bot:alpha").await;
     let older = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
     leave_replacing(&served, "alpha", "2026-03-05T10:00:00Z", Some(older)).await;
 
@@ -1353,18 +1362,9 @@ async fn unstable_mailbox_counts_reads_a_replacing_message_and_not_the_one_it_re
 async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined() {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
     let served = serve(vec![app], Registry::shipped()).await;
-    open_box(&served, "alpha", "bot:alpha").await;
+    named_owner(&served, "bot:alpha").await;
     let only = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
-    served
-        .mailboxes
-        .quarantine(
-            &only,
-            &jojobot_domain::mailbox::MailboxName("alpha".into()),
-            "a fixture's reason",
-            jojobot_domain::mailbox::Acting::unnamed(jiff::Timestamp::UNIX_EPOCH),
-        )
-        .await
-        .expect("the message is quarantined");
+    served.mail().set_aside(&only, "a fixture's reason").await;
 
     let (status, counted) = call(&served, &token, "mailbox_counts", json!({})).await;
     assert_eq!(status, 200, "{counted}");
@@ -1383,33 +1383,23 @@ async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined()
 /// Unreadable cards and read-then-resent leftovers are not covered here.
 #[tokio::test]
 async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_and_replaced() {
-    use jojobot_domain::mailbox::{Acting, MailboxName, MessageState};
+    use jojobot_domain::mailbox::MessageState;
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
     let served = serve(vec![app], Registry::shipped()).await;
-    open_box(&served, "alpha", "bot:alpha").await;
-    let acting = Acting::unnamed(jiff::Timestamp::UNIX_EPOCH);
-    let alpha = MailboxName("alpha".into());
+    named_owner(&served, "bot:alpha").await;
+    let alpha = EntityId("bot:alpha".into());
     let processed = leave_replacing(&served, "alpha", "2026-03-05T08:00:00Z", None).await;
     let read = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
     let original = leave_replacing(&served, "alpha", "2026-03-05T10:00:00Z", None).await;
     let replacement =
         leave_replacing(&served, "alpha", "2026-03-05T11:00:00Z", Some(original)).await;
     leave_replacing(&served, "alpha", "2026-03-05T12:00:00Z", None).await;
+    served.mail().finish(&processed, None).await;
+    served.mail().read(&read).await;
     served
-        .mailboxes
-        .mark_processed(&processed, &alpha, None, acting)
-        .await
-        .expect("closed");
-    served
-        .mailboxes
-        .read_message(&read, acting)
-        .await
-        .expect("read");
-    served
-        .mailboxes
-        .quarantine(&replacement, &alpha, "a fixture's reason", acting)
-        .await
-        .expect("quarantined");
+        .mail()
+        .set_aside(&replacement, "a fixture's reason")
+        .await;
 
     let (status, counted) = call(&served, &token, "mailbox_counts", json!({})).await;
     assert_eq!(status, 200, "{counted}");
@@ -1417,11 +1407,11 @@ async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_a
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["bot"] == "bot:alpha"))
         .unwrap_or_else(|| panic!("a row for the box: {counted}"));
-    let board = served.mailboxes.scan_messages().await.expect("the board");
+    let board = served.mail().all();
     let waiting = || {
         board
             .iter()
-            .filter(|m| m.mailbox == alpha && m.state == MessageState::New)
+            .filter(|m| m.to == alpha && m.state == MessageState::New)
     };
     let oldest = waiting().map(|m| m.sent_at.to_string()).min();
     assert_eq!(row["new"], waiting().count(), "{counted}");
@@ -1481,7 +1471,6 @@ async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
         jojobot::metrics::Ports {
             clock: Default::default(),
             sessions: served.session_log.clone(),
-            mailboxes: served.mailboxes.clone(),
         },
     )
     .oneshot(
@@ -1542,12 +1531,15 @@ async fn held(served: &Served) -> Held {
             .unwrap_or_default()
     };
     let mut boxes: Vec<_> = served
-        .mailboxes
-        .list_mailboxes()
-        .await
-        .expect("lists")
+        .mail()
+        .ask(|post| {
+            post.owners()
+                .into_iter()
+                .map(|owner| post.count(owner))
+                .collect::<Vec<_>>()
+        })
         .iter()
-        .map(|b| (b.name.as_str().to_string(), b.counts.new, b.counts.read))
+        .map(|held| (held.owner.to_string(), held.counts.new, held.counts.read))
         .collect();
     boxes.sort();
     Held {

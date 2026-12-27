@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
-use jojobot_domain::log::mail::Mail;
+use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::memory::search::Search;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -33,18 +33,17 @@ type TestPorts = (
     jojobot_domain::log::claims::Reads,
     jojobot_domain::log::claims::Writes,
     Arc<dyn Search>,
-    Arc<Mail>,
+    jojobot_domain::log::sessions::Sessions,
     Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
 async fn test_ports() -> TestPorts {
     let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
-    let mailboxes = stack.harness.mail.clone();
     (
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
         stack.search.clone(),
-        mailboxes,
+        stack.harness.sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
     )
 }
@@ -79,7 +78,7 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
     // the composition root does it — before anything can connect. A memory
     // write needs an identity now, so a server without one could not be
     // written to at all, and no real deployment is in that state.
-    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads, &state.mailboxes).await;
+    jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
     // …and with the vocabulary it ships, for the same reason: a caller asking
     // for a shipped type on a real instance finds one there.
     let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
@@ -98,7 +97,7 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
 }
 
 async fn no_auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
+    let (reads, writes, search, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -109,14 +108,12 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
         reads,
         writes,
         search,
-        session_log: mailboxes.sessions(),
+        session_log: sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            sessions,
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes,
         teachings,
-        requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -128,7 +125,7 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
 /// mounts and rejects unauthenticated requests. Token *acceptance* is covered by
 /// the unit golden tests in `auth.rs`.
 async fn auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
+    let (reads, writes, search, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -143,14 +140,12 @@ async fn auth_state(addr: SocketAddr) -> AppState {
         reads,
         writes,
         search,
-        session_log: mailboxes.sessions(),
+        session_log: sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            sessions,
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes,
         teachings,
-        requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -276,7 +271,7 @@ fn allowlist_state(
 ) -> impl FnOnce(SocketAddr) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppState>>> {
     move |addr| {
         Box::pin(async move {
-            let (reads, writes, search, mailboxes, teachings) = test_ports().await;
+            let (reads, writes, search, sessions, teachings) = test_ports().await;
             AppState {
                 apps: Default::default(),
                 metrics: None,
@@ -287,14 +282,12 @@ fn allowlist_state(
                 reads,
                 writes,
                 search,
-                session_log: mailboxes.sessions(),
+                session_log: sessions.clone(),
                 counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                    mailboxes.sessions(),
+                    sessions,
                     jojobot_domain::clock::Clock::Real,
                 )),
-                mailboxes,
                 teachings,
-                requests: None,
                 registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
                 ui: None,
                 clock: jojobot_domain::clock::Clock::default(),
@@ -372,7 +365,7 @@ async fn mcp_is_open_when_auth_disabled() {
 /// Auth-off state whose resource is a *public* URL, so the transport's Host
 /// allowlist must accept that hostname rather than only loopback.
 async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
+    let (reads, writes, search, sessions, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -383,14 +376,12 @@ async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
         reads,
         writes,
         search,
-        session_log: mailboxes.sessions(),
+        session_log: sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            mailboxes.sessions(),
+            sessions,
             jojobot_domain::clock::Clock::Real,
         )),
-        mailboxes,
         teachings,
-        requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -451,8 +442,8 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
 /// is a legitimate scenario and it is `no_auth_state`'s, where losing
 /// writes is the correct behaviour rather than a gap.
 async fn searchable_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, _) = test_ports().await;
-    support::app_state::app_state(addr, reads, writes, search, mailboxes)
+    let (reads, writes, search, sessions, _) = test_ports().await;
+    support::app_state::app_state(addr, reads, writes, search, sessions)
 }
 
 /// **The front door, over the wire.** A fact captured through the `capture` tool

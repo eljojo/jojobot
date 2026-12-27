@@ -220,7 +220,9 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
             )
         })
         .unwrap();
-    assert!(!old_reads);
+    // A number that names nobody is served under the name its collection wears now, so a read
+    // knows the collection by the name it gave up too.
+    assert!(old_reads);
     assert!(new_reads);
     assert!(old_writes);
     let refused = reads

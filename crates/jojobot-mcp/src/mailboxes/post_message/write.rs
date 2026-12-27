@@ -1,9 +1,15 @@
-//! Message decisions shared by the MCP handler and account-free room furniture.
+//! **One post, by whoever makes it**: a bot's verb, an app or a rehearsal. Who it is for is judged
+//! first, then what it says, and then it is saved.
+
+use jojobot_domain::actor::Actor;
+use jojobot_domain::log::mail::Posting;
+use jojobot_domain::memory::{INSTANCE_RECORD, OPERATOR, OPERATOR_POSTERS, REPORTS_TO, types};
 
 use super::*;
-use crate::answer::compose::Answer;
-use jojobot_domain::actor::Actor;
+use crate::memory::Halt;
+use crate::orientation::instance_zone::{self, OperatorIs};
 
+/// A post, as its caller sends it.
 #[derive(serde::Deserialize)]
 pub(crate) struct MessageWrite {
     pub(super) to: String,
@@ -13,197 +19,195 @@ pub(crate) struct MessageWrite {
     pub(super) supersedes: Option<String>,
 }
 
+/// Who a post is for.
 pub(crate) struct Recipient {
     pub(crate) addressee: EntityId,
-    pub(crate) to_the_operator: bool,
-    pub(super) fold: Option<folded::Fold>,
+    /// The name it was sent to, when that one was folded into the addressee.
+    pub(super) sent_to: Option<EntityId>,
 }
 
-#[derive(Default)]
-pub(crate) struct MessageAudit {
-    pub(super) sender_mail_waiting_at_send: Option<usize>,
-    pub(super) posted_by_session: Option<String>,
-    pub(super) run: Option<String>,
+impl Recipient {
+    pub(crate) fn is_the_operator(&self) -> bool {
+        self.addressee.kind() == Some(EntityKind::PERSON)
+    }
+}
+
+fn unreadable_operator(addressee: &EntityId) -> Answer {
+    let why = instance_zone::operator_unreadable();
+    let why = format!("Nothing was written. Who the operator is is {why}.");
+    blocked_body(
+        "OperatorsBox",
+        addressee,
+        &[],
+        WayForward::memory_store_failure(why),
+    )
 }
 
 impl Jojobot {
-    pub(crate) async fn message_recipient(
-        &self,
-        args: &MessageWrite,
-    ) -> Result<Result<Recipient, Answer>, McpError> {
-        // **Screened here so the refusal is an ANSWER.** A subject the record
-        // cannot carry is a caller mistake, and every other caller mistake on
-        // this surface comes back blocked with a way forward — this one reached
-        // the store's validator and came back as a protocol error, which is a
-        // failure rather than a next move (rule 68). The domain still refuses
-        // it; what this decides is the shape the caller sees.
+    /// Who a post is for, once its title is one that can be shown.
+    pub(crate) async fn message_recipient(&self, args: &MessageWrite) -> Result<Recipient, Halt> {
         if let Err(e) = mailbox::validate_subject(args.subject.as_deref()) {
-            return Ok(Err(subject_declined(
-                args.subject.as_deref().unwrap_or_default(),
-                &e,
-            )));
+            return Err(subject_declined(args.subject.as_deref().unwrap_or_default(), &e).into());
         }
-        // **The addressee is a bot, and its box is found by owner.** A box is
-        // named for its handle by convention and nothing enforces that, so
-        // reading ownership is what makes the address a fact rather than a
-        // guess about what somebody called their box.
-        let addressee = bot_handle(&args.to);
-        // **A name that is no handle is refused as one**, before anything looks
-        // for a box. Without this, `In Box!` reads as a colleague nobody has
-        // heard of — which sends the caller looking for a missing bot when what
-        // is wrong is the name they typed.
-        let kinds = self.reads.kind_set();
-        if let Err(e) = jojobot_domain::memory::validate_subject_in(&kinds, &addressee) {
-            return Ok(Err(misused(format!(
+        self.addressee(&args.to).await
+    }
+
+    /// **Who mail to this name goes to**, or why nobody of it has mail. Among people only the
+    /// operator has.
+    pub(crate) async fn addressee(&self, to: &str) -> Result<Recipient, Halt> {
+        let named = bot_handle(to);
+        if let Err(e) = jojobot_domain::memory::validate_subject_in(&self.reads.kind_set(), &named)
+        {
+            let told = format!(
                 "Nothing was written: {e}. Write to a bot by name — a bare name like 'gamma', or \
                  its full handle."
-            ))));
+            );
+            return Err(misused(told).into());
         }
-        if let Some(refused) = self.refuses_a_non_person_operator(&addressee).await {
-            return Ok(Err(refused));
-        }
-        // **A bot folded into another has no box of its own**: the post goes to
-        // the survivor, and the receipt says so.
-        let (addressee, fold) = match self.survivor_of(&addressee).await {
-            Ok(Some(fold)) => (fold.survivor.clone(), Some(fold)),
-            Ok(None) => (addressee, None),
-            Err(e) => return crate::memory::declined::memory_declined("post_message", e).map(Err),
+        let refused = |code, why: String| {
+            Halt::from(blocked_body(
+                code,
+                &named,
+                &[],
+                format!("Nothing was written{why}"),
+            ))
         };
-        // **A person is addressed by their handle, and only the operator has a
-        // box.** Posting to the operator is what opens it the first time.
-        let to_the_operator = addressee.kind() == Some(EntityKind::PERSON);
-        Ok(Ok(Recipient {
-            addressee,
-            to_the_operator,
-            fold,
-        }))
+        let operator = instance_zone::operator_of(&self.reads);
+        if named.kind() != Some(EntityKind::PERSON) {
+            if let Ok(OperatorIs::NotAPerson(held)) = &operator
+                && held == &named
+            {
+                let why = instance_zone::operator_is_not_a_person(held);
+                return Err(refused("RefusesANonPersonOperator", format!(": {why}.")));
+            }
+            let reader = self
+                .reads
+                .at(|state| state.handle(state.resolve(named.as_str())?));
+            let reader = reader.map_err(|e| Halt::declined("post_message", e))?;
+            let reader = reader.filter(|reader| reader.kind() == Some(EntityKind::BOT));
+            let addressee = reader.ok_or_else(|| self.no_such_addressee(&named))?;
+            let sent_to = (addressee != named).then_some(named);
+            return Ok(Recipient { addressee, sent_to });
+        }
+        match operator {
+            Ok(OperatorIs::Person(operator)) if operator == named => Ok(Recipient {
+                addressee: named,
+                sent_to: None,
+            }),
+            Ok(OperatorIs::Person(_)) => Err(refused(
+                "OperatorsBox",
+                ". Only the operator has a mailbox among people, and this person is not the \
+                 operator. To reach the operator, write to the handle the boot names under \
+                 operator."
+                    .into(),
+            )),
+            Ok(OperatorIs::NotAPerson(held)) => {
+                let why = instance_zone::operator_is_not_a_person(&held);
+                Err(refused("OperatorsBox", format!(": {why}.")))
+            }
+            Ok(OperatorIs::Nobody) => {
+                let why = instance_zone::no_operator_yet();
+                Err(refused(
+                    "OperatorsBox",
+                    format!(
+                        ". No person is the operator yet, so no person has a mailbox. The operator is \
+                     named on the instance's record: {why}."
+                    ),
+                ))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the instance's record could not be read for a post");
+                Err(unreadable_operator(&named).into())
+            }
+        }
     }
 
-    pub(crate) async fn message_destination(
+    /// **Who may write to the operator**: the bots their record names, or else the heads of the
+    /// chart. Any other is sent to its manager.
+    async fn may_write_to_the_operator(
         &self,
         actor: &Actor,
-        recipient: &Recipient,
-    ) -> Result<Result<MailboxName, Answer>, McpError> {
-        if let Some(refused) = self.operator_post_refusal(actor, recipient).await? {
-            return Ok(Err(refused));
-        }
-        let addressee = &recipient.addressee;
-        let destination = match addressee.kind() {
-            Some(EntityKind::PERSON) => match self.operator_box_destination(addressee).await {
-                Ok((name, _)) => name,
-                Err(refused) => return Ok(Err(refused)),
-            },
-            _ => match self.own_box(addressee).await {
-                OwnBox::The(name) => name,
-                elsewhere => return Ok(Err(self.no_such_addressee(addressee, elsewhere).await)),
-            },
+        operator: &EntityId,
+    ) -> Result<(), Halt> {
+        let Some(bot) = actor.bot() else {
+            return Ok(());
         };
-        Ok(Ok(destination))
+        let declined = |e| Halt::declined("post_message", e);
+        let fields = self.instance_fields().await.map_err(|error| {
+            tracing::warn!(%error, "the instance's record could not be read for a post");
+            unreadable_operator(operator)
+        })?;
+        let allowed = match fields.get(OPERATOR_POSTERS) {
+            Some(list) => types::list_holds(list, bot.as_str()),
+            None => self.chart_heads().await.map_err(declined)?.contains(bot),
+        };
+        if allowed || fields.get(OPERATOR).map(|held| held.trim()) != Some(operator.as_str()) {
+            return Ok(());
+        }
+        let route = match self.reads.fields(bot).map_err(declined)?.get(REPORTS_TO) {
+            Some(manager) => {
+                format!("Post to {manager}, the sender's reports_to manager, instead.")
+            }
+            None => format!("No reports_to manager is recorded for {bot}."),
+        };
+        let told = format!(
+            "Nothing was written. {bot} is not named in {OPERATOR_POSTERS} on {INSTANCE_RECORD}. {route}"
+        );
+        Err(blocked_body("OperatorPostNotAllowed", bot, &[], told).into())
     }
 
+    /// **Save a post**, in the run and under the card of the session that makes it, if one does.
     pub(crate) async fn post_message_write(
         &self,
         actor: &Actor,
         args: MessageWrite,
         recipient: &Recipient,
-        destination: MailboxName,
-        audit: MessageAudit,
-    ) -> Result<Result<jojobot_domain::log::mail::Posting, Answer>, McpError> {
-        // **Only a bot and an app send mail yet.** The operator and the system
-        // have no spelling to send under, so the write fails closed.
+        caller: Option<&Caller>,
+    ) -> Result<Posting, Halt> {
+        let declined = |e| Halt::from(mailbox_declined(e));
+        let to = &recipient.addressee;
+        let mut body = args.body;
+        if recipient.is_the_operator() {
+            self.may_write_to_the_operator(actor, to).await?;
+            body = self.quotes_expanded(&body).await.map_err(declined)?;
+        }
         let Some(sender) = actor.sender() else {
-            return mailbox_declined(MailboxError::InvalidMessage(
-                "this actor does not send messages yet".into(),
-            ))
-            .map(Err);
+            let why = "this actor does not send messages yet";
+            return Err(declined(MailboxError::InvalidMessage(why.into())));
         };
-        let to_the_operator = recipient.to_the_operator;
-        let supersedes = args
-            .supersedes
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(|id| MessageId(id.to_string()));
-        // **A post to the operator quotes them by address, and the address is
-        // checked.** Expanded here, before the body is measured and before it is
-        // written, so what is stored and what is measured against the ceiling are
-        // the same words.
-        let body = if to_the_operator {
-            match self.quotes_expanded(&args.body).await {
-                Ok(expanded) => expanded,
-                Err(e) => return mailbox_declined(e).map(Err),
-            }
-        } else {
-            args.body
+        let posted_by_session = match caller {
+            Some(caller) => self.session_for(caller, None).await.ok().map(|card| card.0),
+            None => None,
+        };
+        let named = |id: Option<String>| {
+            let id = id.map(|id| id.trim().to_string());
+            id.filter(|id| !id.is_empty()).map(MessageId)
         };
         let new = NewMessage {
-            mailbox: destination,
+            to: to.clone(),
             body,
             subject: args.subject,
             sender,
-            // Stamped here, at the edge, for the same reason `capture` stamps a
-            // date here: the domain stays clock-free, and a caller does not get
-            // to backdate a message it is posting now.
             sent_at: self.clock().now(),
-            in_reply_to: args
-                .in_reply_to
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(|id| MessageId(id.to_string())),
-            supersedes,
-            sender_mail_waiting_at_send: audit.sender_mail_waiting_at_send,
-            posted_by_session: audit.posted_by_session,
+            in_reply_to: named(args.in_reply_to),
+            supersedes: named(args.supersedes),
+            posted_by_session,
         };
-        // **A message nobody could be handed whole is not posted.** The reader
-        // of a box is handed the messages in it under the answer ceiling, and
-        // one whose body cannot fit even alone would come back with its body
-        // left out. Refused here, before anything is written, with the ways
-        // to send it.
+        // Refused here and not when it is read, because then nobody could mend it.
         if let Some(room) = body_room_beyond(&new) {
-            return mailbox_declined(MailboxError::InvalidMessage(format!(
+            return Err(declined(MailboxError::InvalidMessage(format!(
                 "this body is {} characters and the largest a reader can be handed whole is \
                  about {room}. Split it into several messages, or put the long text on a document \
                  with put_document and send its address",
                 new.body.chars().count()
-            )))
-            .map(Err);
+            ))));
         }
-        // Declined rather than errored: a reply naming a message jojobot does
-        // not hold is a bad reference, and every other bad reference on this
-        // surface comes back as the blocked shape.
-        let job = self.capture_job(actor, Arc::default());
-        let writing = jojobot_domain::log::claims::job::within(job, async {
-            let acting = mailbox::Acting {
-                session: audit.run.as_deref(),
-                at: self.clock().now(),
-            };
-            if to_the_operator {
-                self.mailboxes
-                    .post_opening_box(new, &recipient.addressee, acting)
-                    .await
-            } else {
-                self.mailboxes.post(new, acting).await
-            }
+        let run = caller.map(|caller| caller.sid.as_str().to_string());
+        let posting = self.writes.decide(actor.clone(), run, move |turn| {
+            let posting = turn.post(&new, true)?;
+            let landed = posting.posted.id.to_string();
+            Ok((posting, landed))
         });
-        let posted = match jojobot_domain::request::armed(writing).await {
-            Ok(posted) => posted,
-            Err(e) => return mailbox_declined(e).map(Err),
-        };
-        match posted {
-            mailbox::Guarded::Written(message) => Ok(Ok(message)),
-            mailbox::Guarded::Blocked {
-                attempted,
-                candidates,
-            } => Ok(Err(mailbox_blocked(
-                &attempted,
-                &candidates,
-                BlockedBox::MustExist("post_message"),
-            ))),
-            mailbox::Guarded::UnknownOwner {
-                attempted,
-                candidates,
-            } => Ok(Err(unknown_owner(&attempted, &candidates))),
-        }
+        posting.await.map_err(declined)
     }
 }

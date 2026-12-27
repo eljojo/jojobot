@@ -83,9 +83,7 @@ pub async fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
     frame_of_fields(&instance_fields_of(reads).await.unwrap_or_default())
 }
 
-pub use jojobot_query_api::words::{
-    frame_of_fields, operator_is_not_a_person, operator_owns_several_boxes,
-};
+pub use jojobot_query_api::words::{frame_of_fields, operator_is_not_a_person};
 
 /// **The instance's own record, folded**, for the readers that need what the
 /// operator wrote on it besides a zone: the status words it maps and the columns
@@ -140,12 +138,7 @@ pub(crate) fn operator_unreadable() -> String {
     format!("not known: {INSTANCE_RECORD} could not be read just now, so try again")
 }
 
-/// **What the instance's record makes of its operator.** The one reading of the
-/// record, public so the operator's window asks it what the verbs ask it
-/// (rule 598): the record names nobody, names something that is not a person, or
-/// names a person. Defined beside the window's read handle; [`operator_is_not_a_person`]
-/// says what a record naming something that is not a person means.
-pub use jojobot_query_api::OperatorIs;
+pub use jojobot_query_api::{OperatorIs, operator_of};
 
 /// **The handle the instance's record holds as its operator, whatever its kind**,
 /// or `None` when the record or the key is absent. **A store that cannot be read
@@ -163,25 +156,7 @@ pub async fn instance_operator_of(
         .map(EntityId))
 }
 
-/// **The operator, as the verbs and the window both read them.** The person rule
-/// is here and nowhere else: a handle of any other kind names nobody.
-pub async fn operator_of(reads: &Reads) -> Result<OperatorIs, jojobot_domain::memory::MemoryError> {
-    Ok(match instance_operator_of(reads).await? {
-        None => OperatorIs::Nobody,
-        Some(held) if held.kind() == Some(EntityKind::PERSON) => OperatorIs::Person(held),
-        Some(held) => OperatorIs::NotAPerson(held),
-    })
-}
-
 impl Jojobot {
-    /// **The handle the instance's record names as its operator**; see
-    /// [`instance_operator_of`].
-    pub(crate) async fn instance_operator(
-        &self,
-    ) -> Result<Option<EntityId>, jojobot_domain::memory::MemoryError> {
-        instance_operator_of(&self.reads).await
-    }
-
     /// **The boot's one line about the operator**: the handle the instance's
     /// record holds under [`INSTANCE_OPERATOR_KEY`], or a sentence saying there
     /// is no entity yet and which two writes make one. A record that is absent

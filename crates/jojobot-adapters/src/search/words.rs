@@ -2,12 +2,12 @@
 //! the next search reads those from the State, so a post or a beat waits for no index.
 
 use super::*;
-use jojobot_domain::log::mail::{self, MailEvent, To};
+use jojobot_domain::log::mail::{MailEvent, Post, To};
 use jojobot_domain::log::projection::{FamilyView, Member};
 use jojobot_domain::log::sessions::{self, SessionEvent};
 use jojobot_domain::log::{ObjectId, RunId};
-use jojobot_domain::mailbox::MessageId;
-use jojobot_domain::memory::mention;
+use jojobot_domain::mailbox::{MessageId, box_name};
+use jojobot_domain::memory::{EntityKind, mention};
 use std::collections::BTreeSet;
 
 /// **What changed since the index last read it.**
@@ -46,7 +46,6 @@ impl Owed {
                 MailEvent::MessageImported(row) => {
                     self.messages.insert(row.posted.message.clone());
                 }
-                MailEvent::MailboxRepointed { .. } => self.every = true,
                 _ => {}
             },
             Member::Sessions(event) => match &event.payload {
@@ -157,27 +156,20 @@ impl FullTextIndex {
         view: FamilyView<'_>,
         owed: &Owed,
     ) -> Result<Vec<TantivyDocument>, MemoryError> {
-        let mut messages = if owed.every {
-            mail::scan_messages(view.mail, view.claims)
-        } else {
-            owed.messages
+        let post = Post::from(view);
+        let letters: Vec<_> = match owed.every {
+            true => post.mail.all(),
+            false => owed
+                .messages
                 .iter()
-                .filter_map(|id| mail::message_by_id(view.mail, view.claims, id))
-                .collect()
+                .filter_map(|id| post.mail.letter(id))
+                .collect(),
         };
-        if messages.is_empty() {
-            return Ok(Vec::new());
-        }
-        let public: HashSet<_> = mail::list_mailboxes(view.mail, view.claims)
-            .into_iter()
-            .filter(|held| !held.is_private())
-            .map(|held| held.name)
-            .collect();
-        messages.retain(|message| public.contains(&message.mailbox));
-        mail::render_messages(view.claims, messages.iter_mut());
         let f = &self.fields;
-        messages
+        letters
             .into_iter()
+            .filter_map(|letter| post.message(letter))
+            .filter(|message| message.to.kind() == Some(EntityKind::BOT))
             .map(|message| {
                 Ok(doc!(
                     f.class => CLASS_MESSAGE,
@@ -187,10 +179,10 @@ impl FullTextIndex {
                         message.subject.unwrap_or_default(),
                         message.body,
                         message.sender,
-                        message.mailbox,
+                        box_name(&message.to),
                     ),
                     f.message_id => message.id.as_str(),
-                    f.mail_box => message.mailbox.as_str(),
+                    f.mail_box => message.to.as_str(),
                     f.mail_sender => message.sender.as_str(),
                     f.payload => payload_json(&Payload::Message {
                         at: message.sent_at,
@@ -253,8 +245,8 @@ impl FullTextIndex {
         id: &MessageId,
         terms: &[String],
     ) -> Option<Hit> {
-        let mut message = mail::message_by_id(view.mail, view.claims, id)?;
-        mail::render_messages(view.claims, std::iter::once(&mut message));
+        let post = Post::from(view);
+        let message = post.message(post.mail.letter(id)?)?;
         Some(Hit::Message {
             snippet: self.snippet(&message.body, terms),
             message,

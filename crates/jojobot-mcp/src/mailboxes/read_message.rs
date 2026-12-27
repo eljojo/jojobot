@@ -3,8 +3,10 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+use super::read_mailbox::nobody_asks;
 use super::*;
 use crate::answer::compose::Answer;
+use jojobot_domain::mailbox::visibility::MessageVisibility;
 
 /// Arguments to `read_message`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -69,116 +71,60 @@ impl Jojobot {
         Parameters(args): Parameters<ReadMessageArgs>,
     ) -> Result<Answer, McpError> {
         let id = MessageId(args.message_id.trim().to_string());
-        // **Whose message this is has to be settled BEFORE the delivery**, not
-        // after, because the delivery is the thing being guarded: `read_message`
-        // moves `new` to `read`, and a refusal handed back over a message it had
-        // already moved would be the breach plus a lie about it.
-        //
-        // Located through `message_by_id`, which is a read that moves nothing
-        // and asks the store for this one id. An id it cannot place falls
-        // through untouched: a message nobody can find is not deliverable
-        // either, and the verb below owns those two refusals (an id that names
-        // nothing, and one naming something unreadable) with words this has no
-        // business duplicating.
-        let located = self
-            .mailboxes
-            .message_by_id(&id)
-            .await
-            .map_err(crate::answer::lane_error)?;
-        // **A person's box is read by no bot, in any state.** This privacy
-        // refusal must precede the chart refusal so it names no private box.
-        // A board that cannot say refuses too, and so does a
-        // box it does not list. A card jojobot cannot read answers no lookup by
-        // id, and the refusal that follows would describe what is wrong with
-        // it.
-        if let Some(refused) = self
-            .privacy_refusal(&id, located.as_ref())
-            .await
+        if self
+            .reads
+            .mail(|post| post.is_private(&id))
             .map_err(crate::answer::lane_error)?
         {
-            return Ok(refused);
+            return Ok(super::private::private_box(&id));
         }
-        let readable = located;
-        let mut peek = false;
-        // **An author reading its own mail in a box above it** is told nothing the
-        // recipient wrote on it (rule 139: never up).
-        let mut upward = false;
-        // **A key that opens nothing is refused on every path below**, the history
-        // of an archived message exactly as a plain read of it.
         let caller = match self.caller(args.sid.as_deref()) {
-            Ok(caller) => caller,
+            Ok(Some(caller)) => caller,
+            Ok(None) => return Ok(nobody_asks()),
             Err(refused) => return Ok(refused),
         };
-        let caller = caller.as_ref();
-        if let Some(message) = &readable {
-            // The same three refusals a read of your own box gets — no handle,
-            // a world that cannot say, a bot whose box is missing — because it
-            // is the same question, asked by the same caller, about the same
-            // thing.
-            let mine = match self.my_box(caller).await {
-                Ok(mine) => mine,
-                Err(refused) => return Ok(refused),
-            };
-            let visible = self.mail_visibility(Some(&mine.owner)).await?;
-            if visible.message(&message.mailbox, Some(&message.sender))
-                != mailbox::visibility::MessageVisibility::Readable
-            {
-                return Ok(not_yours(
-                    &id,
-                    &message.mailbox,
-                    visible.above.contains(&message.mailbox),
-                ));
+        let reader = self.mail_reader(Some(&caller.bot))?;
+        let found = self.reads.mail(|post| post.message(post.mail.letter(&id)?));
+        let found = found.map_err(crate::answer::lane_error)?;
+        // An id no message answers to goes on, and the read words its refusal.
+        if let Some(message) = &found {
+            if reader.sees(&message.to, &message.sender) != MessageVisibility::Readable {
+                return Ok(not_yours(&id, &message.to, reader.answers_to(&message.to)));
             }
-            peek = mine.name != message.mailbox;
-            upward = !visible.reads_inside(&message.mailbox);
-            // **A read of one's own box renews the claim**, as `read_mailbox`
-            // does: a session that only reads its mail writes nothing.
-            if !peek {
-                self.renew_role_claims_after_answer(caller);
-            }
-        }
-        let viewer = caller.and_then(|caller| caller.card.as_ref());
-        // **The history is read where the message is readable, and nowhere
-        // else.** Everything above, privacy and ownership included, has already
-        // been asked; a message nobody can read falls through to the delivery
-        // verb, which owns the refusals for one that is unknown or set aside and
-        // moves nothing when it gives them.
-        if args.history.unwrap_or(false)
-            && let Some(message) = &readable
-        {
-            return match self.mailboxes.message_history(&id).await {
-                Ok(events) => Ok(Answer::new(
+            let upward = !reader.reads_all_of(&message.to);
+            if args.history.unwrap_or(false) {
+                let events = self
+                    .reads
+                    .mail(|post| post.mail.letter(&id).map(|letter| post.history(letter)));
+                let events = events
+                    .map_err(crate::answer::lane_error)?
+                    .unwrap_or_default();
+                return Ok(Answer::new(
                     history_json(message, &events, upward),
                     Vec::new(),
-                )),
-                Err(e) => mailbox_declined(e),
-            };
-        }
-        // A manager reads the located bytes, never the delivering store verb:
-        // even a new message stays new, with no delivery event or obligation.
-        if peek && let Some(message) = &readable {
-            let mut rendered = message_json(message);
-            if upward {
-                withhold_notes(&mut rendered);
+                ));
             }
-            rendered["seen_before"] = (message.state != mailbox::MessageState::New).into();
-            rendered["taken"] = false.into();
-            self.mark_other_run(&mut rendered, message, viewer).await;
-            return Ok(Answer::new(rendered, Vec::new()));
+            // **A look at another's mail takes nothing**: the message stays its owner's to handle.
+            if message.to != caller.bot {
+                let mut rendered = message_json(message);
+                if upward {
+                    withhold_notes(&mut rendered);
+                }
+                rendered["seen_before"] = (message.state != mailbox::MessageState::New).into();
+                rendered["taken"] = false.into();
+                self.mark_other_run(&mut rendered, message, caller.card.as_ref())
+                    .await;
+                return Ok(Answer::new(rendered, Vec::new()));
+            }
+            self.renew_role_claims_after_answer(Some(&caller));
         }
-        let acting = jojobot_domain::mailbox::Acting {
-            session: caller.map(|caller| caller.sid.as_str()),
-            at: self.clock().now(),
-        };
-        match jojobot_domain::log::claims::job::within(
-            self.mail_job(caller),
-            self.mailboxes.read_message(&id, acting),
-        )
-        .await
+        match self
+            .on_mail(&caller, move |post, at| post.read_one(&id, at))
+            .await
         {
             Ok(delivered) => {
                 let mut rendered = delivered_json(&delivered);
-                self.mark_other_run(&mut rendered, &delivered.message, viewer)
+                self.mark_other_run(&mut rendered, &delivered.message, caller.card.as_ref())
                     .await;
                 Ok(Answer::new(rendered, Vec::new()))
             }
@@ -213,9 +159,7 @@ fn history_json(
                 if let Some(run) = &event.by_session {
                     fields.insert("run".into(), run.as_str().into());
                 }
-                if let Some(by_box) = &event.by_box {
-                    fields.insert("box".into(), by_box.as_str().into());
-                }
+                fields.insert("box".into(), event.by_box.as_str().into());
                 if upward {
                     withheld |= event.notes.is_some() || event.reason.is_some();
                 } else {
@@ -249,7 +193,7 @@ fn history_json(
     }
     serde_json::json!({
         "id": message.id.as_str(),
-        "mailbox": message.mailbox.as_str(),
+        "mailbox": box_name(&message.to),
         "state": message.state.as_token(),
         "taken": false,
         "history": history,
@@ -553,14 +497,13 @@ mod tests {
         for body in ["short", &"x".repeat(40_000)] {
             let posted = jojobot
                 .mailboxes
-                .post_message(build_new_message(
-                    jojobot_domain::mailbox::MailboxName("dev".into()),
+                .leave(build_new_message(
+                    EntityId("bot:dev".into()),
                     body.to_string(),
                     "bot:epsilon",
                     jiff::Timestamp::now(),
                 ))
-                .await
-                .expect("post ok");
+                .await;
             let mailbox::Guarded::Written(posted) = posted else {
                 panic!("the store takes the post");
             };
@@ -595,7 +538,7 @@ mod tests {
         make_box(&jojobot, "inbox").await;
         let id = "4212".to_string();
         store.unreadable_mail(
-            &MailboxName("inbox".into()),
+            &EntityId("bot:inbox".into()),
             &MessageId(id.clone()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -731,7 +674,7 @@ mod tests {
             .await;
         store
             .unreadable_mail(
-                &mailbox::MailboxName("sigma".into()),
+                &mailbox::EntityId("bot:sigma".into()),
                 &mailbox::MessageId(ordinary_id.clone()),
                 "torn by hand",
             )
@@ -834,7 +777,7 @@ mod tests {
         assert_eq!(midway["fix_by"], "retry", "{midway}");
         assert!(!midway.to_string().contains("upsilon"), "{midway}");
         assert_eq!(
-            store_counts(&jojobot, &mailbox::MailboxName("person-lisa".into())).await,
+            store_counts(&jojobot, &mailbox::EntityId("person:lisa".into())).await,
             (0, 0, 1),
             "the box now wears its new name and its retired message is where it was"
         );

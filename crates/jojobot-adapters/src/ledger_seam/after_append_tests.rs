@@ -364,7 +364,6 @@ impl jojobot_domain::log::projection::FamilyPort for FailsToAppend {
 
     async fn submit(
         &self,
-        _receipt: Option<(jojobot_domain::request::Reservation, String)>,
         _members: Vec<jojobot_domain::log::projection::Member>,
         _at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {

@@ -42,15 +42,13 @@ async fn capture(world: &LogHarness, request: Request, days: i8) -> Arc<Scope> {
     let scope = Scope::new(request);
     within(
         scope.clone(),
-        armed(
-            world
-                .writes_over(world.port(), clock(days))
-                .capture(build_new_fact(
-                    EntityId("person:lisa".into()),
-                    "the attempt wrote this",
-                    jiff::civil::date(2026, 11, 5),
-                )),
-        ),
+        world
+            .writes_over(world.port(), clock(days))
+            .capture(build_new_fact(
+                EntityId("person:lisa".into()),
+                "the attempt wrote this",
+                jiff::civil::date(2026, 11, 5),
+            )),
     )
     .await
     .unwrap()

@@ -1,24 +1,13 @@
-//! Mailboxes — leave a message in any box; see what's new, what's seen, what's
+//! Mail: leave a message for one who is not here, and see what is new, what was seen and what is
 //! handled.
 //!
-//! A **bounded context beside Memory**, not an extension of it: nothing here is
-//! an entity or a fact, and no type crosses between the two. A mailbox is a
-//! named box; a message is one card in it; and **the column a message sits in IS
-//! its state** — `new → read → processed`, with `processed` terminal (archive
-//! semantics; nothing is ever deleted).
+//! Beside Memory, not a part of it: a message is no entity and no fact. It goes from `new` to
+//! `read` to `processed`, which is final; nothing is ever deleted.
 //!
-//! Two invariants shape the whole context:
-//!
-//! * **a typo must never mint a box.** `post_message` into an unknown mailbox
-//!   comes back [`Guarded::Blocked`] with candidates; only `create_mailbox`
-//!   brings one into existence — the same detection-without-inference the Memory
-//!   write guard runs, in this context's vocabulary.
-//! * **delivery is not consumption.** `read_mailbox` hands over everything
-//!   unprocessed and moves `new → read`; a consumer marks a message processed
-//!   only *after* acting on it, so a crash leaves the message visible as
-//!   already-seen rather than silently dropped. **The one exception is a
-//!   message its sender replaced before anybody took it**: it stays in `new`,
-//!   is not delivered, and the delivery names it apart.
+//! **Delivery is not consumption.** A read hands over all that is unprocessed and moves the new
+//! ones to `read`. The reader marks a message processed only after acting on it, so a crash leaves
+//! it there as seen before. **The one exception is a message its sender replaced before anybody
+//! took it**: it stays `new`, is not delivered, and the counts name it apart.
 //!
 //! **This is user-agnostic software: no user PII, fixtures included.** Mailbox
 //! names and senders in tests and examples are openly fictional or generic.
@@ -26,51 +15,18 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{EntityId, guard as memory_guard};
+use crate::memory::{EntityId, MemoryError};
 use crate::text;
 
-pub mod guard;
 pub mod quote;
-#[cfg(any(test, feature = "testing"))]
-mod testing;
 pub mod visibility;
 
-/// The name of a mailbox — the box a message is left in.
-///
-/// The grammar is the Memory handle's slug charset, `[a-z0-9-]+`, for the same
-/// three reasons: a name has exactly one spelling (so two sessions can't create
-/// `Inbox` and `inbox`), it cannot forge markup in a card, and it is what makes
-/// near-miss screening meaningful — an edit distance between free-form titles
-/// with mixed case and punctuation measures typography, not intent.
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-pub struct MailboxName(pub String);
-
-impl MailboxName {
-    /// Borrow the underlying name.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl MailboxName {
-    /// **The name the box of this owner wears**: a bot's box is named for its
-    /// bare slug, and a person's for the kind's word and the slug, so the two
-    /// can never be the same name. Derived from the owner and never chosen,
-    /// which is why a box that follows its owner through a rename can be named
-    /// again without asking anybody.
-    pub fn named_for(owner: &EntityId) -> Self {
-        match owner.kind() == Some(crate::memory::EntityKind::PERSON) {
-            true => MailboxName(format!("person-{}", owner.slug())),
-            false => MailboxName(owner.slug().to_string()),
-        }
-    }
-}
-
-impl std::fmt::Display for MailboxName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+/// **The name an answer gives to somebody's mail**: a bot's bare slug, and a person's with the
+/// word of the kind before it, so the two can never be the same.
+pub fn box_name(owner: &EntityId) -> String {
+    match owner.kind() == Some(crate::memory::EntityKind::PERSON) {
+        true => format!("person-{}", owner.slug()),
+        false => owner.slug().to_string(),
     }
 }
 
@@ -215,33 +171,6 @@ pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), M
             attempted: id.to_string(),
         }),
         MessageState::New | MessageState::Read => Ok(()),
-    }
-}
-
-/// Validate a mailbox name before it is written or looked up anywhere.
-///
-/// **Length is checked apart from the charset**, and named when it is the
-/// fault: folding both into one boolean left a name refused purely for being
-/// too long indistinguishable from one refused for a bad character, telling a
-/// caller only "names are [a-z0-9-]+" and nothing about the cap it also has
-/// to write under.
-pub fn validate_mailbox_name(name: &MailboxName) -> Result<(), MailboxError> {
-    let n = name.as_str();
-    if n.chars().count() > crate::memory::MAX_SLUG_CHARS {
-        return Err(MailboxError::InvalidMessage(format!(
-            "a mailbox name may be {} characters and this one is {}",
-            crate::memory::MAX_SLUG_CHARS,
-            n.chars().count()
-        )));
-    }
-    let ok = !n.is_empty()
-        && n.bytes().all(is_slug_byte)
-        && n.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && n.ends_with(|c: char| c.is_ascii_alphanumeric());
-    if ok {
-        Ok(())
-    } else {
-        Err(MailboxError::InvalidName(n.to_string()))
     }
 }
 
@@ -414,28 +343,10 @@ fn blank_is_absent(text: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Whether the owner resolves, with the current name candidates when it does not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OwnerLookup {
-    /// The handle resolves. Nothing else about the entity is reported, because
-    /// nothing else is this port's business.
-    Known,
-    /// It does not, and these are the entities it might have meant — Memory's
-    /// own screen, so a typo comes back with the handle it probably meant.
-    Unknown(Vec<memory_guard::EntityMatch>),
-}
-
 /// A mailbox and what is in it. The counts are the whole point of
 /// `list_mailboxes`: what's new, what's seen, what's handled, per box.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mailbox {
-    /// The box's name.
-    pub name: MailboxName,
-    /// Whose box it is. Stated once, here, and nowhere else — a mailbox
-    /// cannot exist without an owner, so this is never absent. It must never
-    /// also live as a claim on the owner's own entity record: a bot's
-    /// children are its sessions and its mailbox, and a child with no parent
-    /// is a state the system refuses to enter.
     pub owner: EntityId,
     /// How many messages sit in each state.
     pub counts: StateCounts,
@@ -446,19 +357,6 @@ pub struct Mailbox {
     /// surfaced: "N unreadable" instead of nothing.
     #[serde(default)]
     pub quarantined: Vec<MessageId>,
-}
-
-impl Mailbox {
-    /// **Whether this is a person's box rather than a bot's.** Mail in it is
-    /// written to the person and read by nobody who speaks through this
-    /// surface: every read path asks this one question and refuses on yes.
-    ///
-    /// The rule is the owner's kind, so it needs no column and no list of
-    /// names. An owner whose kind cannot be read is not private by guess; no
-    /// box can be made for one, because the create guard resolves its owner.
-    pub fn is_private(&self) -> bool {
-        self.owner.kind() == Some(crate::memory::EntityKind::PERSON)
-    }
 }
 
 /// Per-state message counts for one mailbox.
@@ -498,9 +396,8 @@ impl StateCounts {
 /// A message about to be posted — everything but the id, which the store mints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMessage {
-    /// The box to leave it in. **It must already exist**; this verb never
-    /// creates one.
-    pub mailbox: MailboxName,
+    /// Who it is for: a bot, or a person.
+    pub to: EntityId,
     /// The message itself.
     pub body: String,
     /// What it is about, in one line. Optional — see [`validate_subject`].
@@ -525,22 +422,7 @@ pub struct NewMessage {
     /// was sent by this sender and sits in the box this one goes to. See
     /// [`Message::supersedes`].
     pub supersedes: Option<MessageId>,
-    /// **What was genuinely waiting in the SENDER's own box at the moment they
-    /// sent this** — the same number the status bar would have shown them, read
-    /// before this post could touch it. `None` when jojobot could not tell (no
-    /// session, no box, an unreadable board); `Some(0)` is a real answer, not a
-    /// gap.
-    ///
-    /// Stamped at the edge, like `sent_at`: the domain stays free of the board
-    /// read this needs, so the caller supplies what it already asked the board
-    /// for. It travels with the message so a reader — never the sender, who
-    /// wrote the prose from memory — can check a claim about the sender's own
-    /// mail against what was actually true when they hit send.
-    pub sender_mail_waiting_at_send: Option<usize>,
-    /// **The id of the RUN that posted this** — an opaque token to this
-    /// module, stamped at the edge exactly as `sender_mail_waiting_at_send`
-    /// is: this bounded context knows nothing of a session, only that
-    /// something identifies one. `None` when the edge could not resolve one.
+    /// **The run that posted this**, when one is known.
     pub posted_by_session: Option<String>,
 }
 
@@ -549,8 +431,8 @@ pub struct NewMessage {
 pub struct Message {
     /// The store-minted id — what `mark_processed` targets.
     pub id: MessageId,
-    /// The box it is in.
-    pub mailbox: MailboxName,
+    /// Whose mail it is.
+    pub to: EntityId,
     /// The message body.
     pub body: String,
     /// What it is about, in one line, when the poster gave one. `None` is the
@@ -679,8 +561,8 @@ pub struct Delivered {
 /// named here at all** (rule 763); `read_message` still returns it by id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Delivery {
-    /// The box that was read.
-    pub mailbox: MailboxName,
+    /// Whose mail was read.
+    pub to: EntityId,
     /// Everything unprocessed, oldest first.
     pub messages: Vec<Delivered>,
 }
@@ -693,52 +575,6 @@ impl Delivery {
     }
 }
 
-/// The result of a write that names a mailbox: it either happened, or the guard
-/// stopped it and is asking. Modelled as a value rather than an error for the
-/// same reason Memory's is — a blocked write is a decision the caller owes, not
-/// a failure to log and move past.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Guarded<T> {
-    /// No suspicion, or the caller had already resolved it: this is the record.
-    Written(T),
-    /// **Nothing was written.** A creation takes a different name; a write that
-    /// only *names* a box takes an existing name or a `create_mailbox` first,
-    /// because it cannot create one. `candidates` may be empty — an
-    /// unrecognized name is blocked whether or not anything resembles it.
-    Blocked {
-        /// The name the caller tried to write.
-        attempted: MailboxName,
-        /// What the guard found, strongest first.
-        candidates: Vec<guard::MailboxMatch>,
-    },
-    /// **Nothing was written: the owner does not exist.** A box is created
-    /// *for* somebody, so an owner jojobot cannot resolve is the same class of
-    /// refusal as a capture's unknown subject — report, never provision.
-    ///
-    /// Its own variant rather than a [`Guarded::Blocked`] with entity handles
-    /// stuffed into a mailbox-shaped field: an owner that does not resolve is
-    /// not a near-miss on a box name, and a type that said so would be lying
-    /// about which of the two the caller got wrong. The candidates are the ones
-    /// Memory's own screen finds, so a typo comes back with the handle it
-    /// probably meant rather than a shrug.
-    UnknownOwner {
-        /// The owner the caller named.
-        attempted: EntityId,
-        /// What Memory's guard found nearby, strongest first.
-        candidates: Vec<memory_guard::EntityMatch>,
-    },
-}
-
-impl<T> Guarded<T> {
-    /// The written record, or `None` if the guard blocked the write.
-    pub fn written(self) -> Option<T> {
-        match self {
-            Guarded::Written(v) => Some(v),
-            Guarded::Blocked { .. } | Guarded::UnknownOwner { .. } => None,
-        }
-    }
-}
-
 /// Why a mailbox operation failed. Adapters map their transport/parse errors
 /// into these; the domain and the MCP layer speak only this vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -746,9 +582,6 @@ pub enum MailboxError {
     /// The commit may have landed, but no result can be reconstructed.
     #[error("{}", crate::request::INDETERMINATE_WRITE)]
     Indeterminate,
-    /// The mailbox name is not well-formed.
-    #[error("invalid mailbox name '{0}': names are [a-z0-9-]+, starting and ending alphanumeric")]
-    InvalidName(String),
     /// The message id is not a well-formed token.
     #[error("invalid message id '{0}': ids are [a-z0-9-]+")]
     InvalidMessageId(String),
@@ -873,39 +706,12 @@ pub enum MailboxError {
          transient conflict rather than a mistake in what was sent"
     )]
     Conflict,
-    /// **An owner holds more than one mailbox**, so a rename cannot tell
-    /// which one to follow. A box is opened once, with the bot that owns it
-    /// (M4); more than one for the same owner is damage from before this
-    /// guard existed, not a state this call can resolve by picking one.
-    #[error(
-        "{owner} owns {} mailboxes, not one, so a rename cannot tell which one to follow: {}. \
-         This is damage from before this guard existed — a person has to decide which box is \
-         the real one before the rename can proceed",
-        names.len(),
-        names.join(", ")
-    )]
-    OwnerHasMultipleBoxes {
-        /// The owner more than one box answers to.
-        owner: String,
-        /// Every name found for it.
-        names: Vec<String>,
-    },
-    /// **The destination name is already worn by a different box.** A
-    /// mailbox's name is its owner's slug, and two different owners cannot
-    /// share one — the same rule [`Mail::create_mailbox`](crate::log::mail::Mail::create_mailbox) screens for,
-    /// reached here from the write a rename makes: a name already taken,
-    /// discovered before anything moves rather than as a duplicate-key
-    /// failure after it does.
-    #[error(
-        "the mailbox name '{attempted}' already belongs to {held_by}, so this rename would \
-         collide with it. Choose a destination whose slug is not already a mailbox name"
-    )]
-    NameTaken {
-        /// The name the rename tried to take.
-        attempted: String,
-        /// Who already holds it.
-        held_by: String,
-    },
+    /// The message is a person's, and only that person opens or moves it.
+    #[error("message '{0}' is not one any bot reads")]
+    Private(MessageId),
+    /// Nobody of this name has mail.
+    #[error("nobody who has mail answers to '{0}'")]
+    NoReader(EntityId),
     /// **A mention this process cannot tell from an ordinary word**, because
     /// it has loaded no kinds at all. The same failure
     /// [`crate::memory::MemoryError::KindsNeverLoaded`] names on the memory
@@ -913,6 +719,19 @@ pub enum MailboxError {
     /// mentions on the same terms a claim's words do.
     #[error("{}", crate::memory::kinds::NotAKind::SetNeverLoaded)]
     KindsNeverLoaded,
+}
+
+/// What the save of a change answers, as mail says it.
+impl From<MemoryError> for MailboxError {
+    fn from(error: MemoryError) -> Self {
+        match error {
+            MemoryError::Indeterminate => Self::Indeterminate,
+            MemoryError::Conflict => Self::Conflict,
+            MemoryError::Refused(reason) => Self::Refused(reason),
+            MemoryError::Store(why) => Self::Store(why),
+            other => Self::Store(other.to_string()),
+        }
+    }
 }
 
 /// **Why a post may not replace the message it names.** The id names a message
@@ -984,37 +803,6 @@ impl std::fmt::Display for SupersedeRefusal {
     }
 }
 
-/// **Who made a change to a message, and when.**
-///
-/// One argument for the two things every verb that moves a message's state needs
-/// to record, so a verb is not widened twice. `session` is the run's public name,
-/// as [`NewMessage::posted_by_session`] is, and never the key the caller sent.
-/// It is `None` when the caller has no run yet, which a run that has only read
-/// is: a run's record is made by its first write. **A change nobody can name a
-/// run for is recorded without one**, and reads as unattributed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Acting<'a> {
-    /// The run that made the change.
-    pub session: Option<&'a str>,
-    /// The moment the change was made, on the server's own clock.
-    pub at: Timestamp,
-}
-
-impl<'a> Acting<'a> {
-    /// A change made by no run known to the store, at `at`.
-    pub fn unnamed(at: Timestamp) -> Self {
-        Acting { session: None, at }
-    }
-
-    /// A change made by `session`, at `at`.
-    pub fn by(session: &'a str, at: Timestamp) -> Self {
-        Acting {
-            session: Some(session),
-            at,
-        }
-    }
-}
-
 /// **What kind of change a message event records.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageEventKind {
@@ -1062,7 +850,7 @@ pub struct MessageEvent {
     /// **The box the change was made through**: the box a delivery read, the box
     /// the message was filed in for a read of one or a retirement, and the box
     /// that decided for a quarantine.
-    pub by_box: Option<MailboxName>,
+    pub by_box: String,
     /// **The state the message held before this change.** A quarantine keeps
     /// the state the message was set aside from, which the message itself no
     /// longer says.
@@ -1082,11 +870,8 @@ pub struct MessageEvent {
 pub struct Quarantined {
     /// The id that was quarantined.
     pub id: MessageId,
-    /// The box the message was filed in — read back, not the caller's own
-    /// claim, though the write refuses unless the two already agree.
-    pub mailbox: MailboxName,
-    /// The box that made the decision.
-    pub by: String,
+    /// Whose mail it was, who set it aside.
+    pub owner: EntityId,
     /// The reason it gave.
     pub reason: String,
     /// When the decision landed.
@@ -1103,53 +888,9 @@ mod tests {
     /// boxes.
     #[test]
     fn a_persons_box_and_a_bots_wear_different_names_for_the_same_slug() {
-        let named = |owner: &str| MailboxName::named_for(&EntityId(owner.into()));
-        assert_eq!(named("bot:milhouse").as_str(), "milhouse");
-        assert_eq!(named("person:milhouse").as_str(), "person-milhouse");
-    }
-
-    /// **A box owned by a person is private; a box owned by a bot is not.** The
-    /// rule is the owner's kind and nothing else, so it needs no column and no
-    /// list of names, and a box nobody could have named in advance is still
-    /// covered the moment its owner is a person.
-    #[test]
-    fn a_box_is_private_when_a_person_owns_it() {
-        let held = |owner: &str| Mailbox {
-            name: MailboxName("anything".into()),
-            owner: EntityId(owner.into()),
-            counts: StateCounts::default(),
-            quarantined: Vec::new(),
-        };
-        assert!(held("person:milhouse").is_private());
-        assert!(!held("bot:epsilon").is_private());
-        // An owner this process cannot read the kind of is not private by guess:
-        // the answer is the kind's, and a hand-edited id has none.
-        assert!(!held("nonsense").is_private());
-    }
-
-    #[test]
-    fn a_mailbox_name_has_exactly_one_spelling() {
-        for good in ["inbox", "errands", "box-2", "a"] {
-            assert!(
-                validate_mailbox_name(&MailboxName(good.into())).is_ok(),
-                "must accept {good:?}"
-            );
-        }
-        for bad in [
-            "",        // empty
-            "Inbox",   // uppercase would give one box two spellings
-            "in box",  // space
-            "in_box",  // underscore is out of the charset
-            "-inbox",  // leading separator
-            "inbox-",  // trailing separator
-            "in`box",  // could close a fence in a card
-            "in\nbox", // could forge a machine-block field
-        ] {
-            assert!(
-                validate_mailbox_name(&MailboxName(bad.into())).is_err(),
-                "must reject {bad:?}"
-            );
-        }
+        let named = |owner: &str| box_name(&EntityId(owner.into()));
+        assert_eq!(named("bot:milhouse"), "milhouse");
+        assert_eq!(named("person:milhouse"), "person-milhouse");
     }
 
     #[test]
@@ -1277,27 +1018,6 @@ mod tests {
         assert!(
             said.contains("120"),
             "the refusal must name the limit a caller has to write under: {said}"
-        );
-    }
-
-    /// 🚨 **The same refusal names the same two things.** A mailbox name and a
-    /// message id fold their length check into the same boolean as the
-    /// charset check, so a name refused purely for being too long is told
-    /// nothing past "names are [a-z0-9-]+" — the same guess the sender and
-    /// subject refusals used to invite.
-    #[test]
-    fn a_mailbox_name_past_the_limit_is_told_the_limit_and_the_length_it_sent() {
-        assert!(validate_mailbox_name(&MailboxName("a".repeat(64))).is_ok());
-        let refused =
-            validate_mailbox_name(&MailboxName("a".repeat(65))).expect_err("and it is capped");
-        let said = refused.to_string();
-        assert!(
-            said.contains("64"),
-            "must name the cap a caller writes under: {said}"
-        );
-        assert!(
-            said.contains("65"),
-            "must name the length actually sent: {said}"
         );
     }
 

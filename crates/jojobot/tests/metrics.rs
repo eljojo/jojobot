@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 28] = [
+const SEAM_SITES: [&str; 26] = [
     "admit_behind",
     "admit_import",
     "applied",
@@ -131,7 +131,6 @@ const SEAM_SITES: [&str; 28] = [
     "claims_settle",
     "claims_settle_cursor",
     "claims_settle_finish",
-    "commit_check",
     "commit_head",
     "commit_unknown",
     "import_check",
@@ -142,7 +141,6 @@ const SEAM_SITES: [&str; 28] = [
     "session_mark",
     "settle",
     "snapshot",
-    "spend_id",
     "staged_unknown",
     "teaching_read",
 ];
@@ -366,7 +364,6 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
             "admit_import",
             "apply",
             "claims_settle",
-            "commit_check",
             "commit_head",
             "members_check",
             "number_claims",

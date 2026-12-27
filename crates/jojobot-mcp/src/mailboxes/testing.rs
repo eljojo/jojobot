@@ -141,15 +141,6 @@ pub(crate) async fn owning(jojobot: &Jojobot, bot: &str) -> String {
 /// path is entitled to assume, so this is the damage those paths must report.
 pub(crate) async fn a_second_box(jojobot: &Jojobot, bot: &str, name: &str) {
     ensure_bot(jojobot, bot).await;
-    let written = jojobot
-        .mailboxes
-        .create_mailbox(
-            &MailboxName(name.into()),
-            &EntityId::new(EntityKind::BOT, bot),
-            None,
-        )
-        .await
-        .expect("the store writes it");
     assert!(
         matches!(written, mailbox::Guarded::Written(_)),
         "the fixture second box {name:?} was never opened, so nothing below is damage"
@@ -161,12 +152,6 @@ pub(crate) async fn a_second_box(jojobot: &Jojobot, bot: &str, name: &str) {
 pub(crate) async fn a_persons_box(jojobot: &Jojobot, person: &str) -> MailboxName {
     name_the_operator(jojobot, person).await;
     let owner = EntityId::new(EntityKind::PERSON, person);
-    let opened = jojobot
-        .mailboxes
-        .create_mailbox(&MailboxName::named_for(&owner), &owner, None)
-        .await
-        .expect("the store writes it")
-        .written();
     opened
         .expect("the operator's box is opened, or nothing below is private")
         .name
@@ -332,7 +317,6 @@ impl jojobot_domain::log::projection::FamilyPort for MailFaults {
     }
     async fn submit(
         &self,
-        receipt: Option<(jojobot_domain::request::Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
@@ -344,7 +328,7 @@ impl jojobot_domain::log::projection::FamilyPort for MailFaults {
                 "the board refuses writes".into(),
             ));
         }
-        self.inner.submit(receipt, members, at).await
+        self.inner.submit(members, at).await
     }
 }
 
@@ -437,12 +421,8 @@ impl Replacing {
         let (id, mail) = (MessageId(id.into()), self.mail.clone());
         self.faults.after_reads(2, move || {
             crate::harness::on_a_runtime(async move {
-                let original = mail
-                    .message_by_id(&id)
-                    .await
-                    .unwrap()
-                    .expect("the original is held");
-                mail.post_message(
+                let original = mail.by_id(&id).expect("the original is held");
+                mail.leave(
                     build_new_message(
                         original.mailbox,
                         "the sender replaced it",
@@ -451,10 +431,7 @@ impl Replacing {
                     )
                     .with_supersedes(Some(id)),
                 )
-                .await
-                .unwrap()
-                .written()
-                .expect("the replacement commits");
+                .await;
             });
         });
     }

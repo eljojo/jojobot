@@ -21,7 +21,6 @@ use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::projection::{FamilyView, Member, State as Projection};
 use jojobot_domain::log::sessions::{Change, SessionEvent};
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
-use jojobot_domain::request::Reservation;
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::request::events::LedgerEvent;
 #[cfg(test)]
@@ -341,105 +340,21 @@ impl Seam {
         writer.after_answer(async move { crate::dolt::snapshot(&pool.writer(), &boundary).await });
     }
 
-    /// **Commit a write that spends the id of its call**, in the same batch. The ledger
-    /// event is built here, at seal time, by [`events::spend`](jojobot_domain::request::events::spend)
-    /// over the State the batch is sealed on. A commit spends the id for the
-    /// call; a commit whose outcome is not known leaves the id unspent for this call and
-    /// the seam behind, so the next call settles from the log first and a resend finds
-    /// the id and answers as a repeat; any other failure hands the id back.
+    /// **Commit a write** as one batch over the State it was decided on. A commit whose outcome
+    /// is not known leaves the seam behind, so the next call settles from the log first.
     pub(crate) async fn submit_members(
         &self,
-        receipt: Option<(Reservation, String)>,
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        let outcome = self.append(receipt.as_ref(), members, at).await;
-        match (outcome, receipt) {
-            (Ok(Some(key)), Some((reservation, landed))) => {
-                reservation.spent_as(key, landed);
-                Ok(())
-            }
-            (Ok(_), Some((reservation, _))) => {
-                reservation.spent();
-                Ok(())
-            }
-            (Ok(_), None) => Ok(()),
-            (Err(error), Some((reservation, _))) => {
-                reservation.failed();
-                Err(error)
-            }
-            (Err(error), None) => Err(error),
-        }
-    }
-
-    /// **Spend the id of a call over the State a write is decided on.** The ledger is
-    /// the one the seam holds; the claims State is the one a transaction in flight
-    /// prepared, when there is one, else the one the seam holds, so a bot made in the
-    /// transaction answers. The one place a request id is spent (rule 498): the batch
-    /// a write appends through the port and the transaction a covered write commits
-    /// both call it.
-    pub(crate) fn spend_id(
-        &self,
-        reservation: &Reservation,
-        landed: String,
-        at: Timestamp,
-    ) -> Result<jojobot_domain::request::events::Spend, jojobot_domain::request::events::NotSpent>
-    {
-        let part = reservation
-            .part()
-            .map(|name| (name.to_string(), reservation.note().map(str::to_string)));
-        let (held, _hold) = self.lock("spend_id");
-        jojobot_domain::request::events::spend(
-            &held.projection.ledger,
-            &held.projection.claims,
-            reservation.request(),
-            part,
-            landed,
-            at,
-        )
-    }
-
-    async fn append(
-        &self,
-        receipt: Option<&(Reservation, String)>,
-        members: Vec<Member>,
-        at: Timestamp,
-    ) -> Result<Option<jojobot_domain::request::events::RequestKey>, LedgerError> {
-        let mut members = self.admit(members, at).await?;
-        let mut key = None;
-        if let Some((reservation, landed)) = receipt {
-            let spent =
-                self.spend_id(reservation, landed.clone(), at)
-                    .map_err(|error| match error {
-                        // The id is spent, or a batch another family sealed spent it: the
-                        // write was not committed, and sending it again finds the id.
-                        jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
-                        other => LedgerError::Refused(other.to_string()),
-                    })?;
-            // The event that spends the id stands after the ledger events the batch opens with.
-            let spend_at = members
-                .iter()
-                .take_while(|member| matches!(member, Member::Ledger(_)))
-                .count();
-            members.insert(spend_at, Member::Ledger(spent.event));
-            key = Some(spent.key);
-        }
-        self.lock("commit_check")
-            .0
-            .projection
-            .check_members(
-                members
-                    .iter()
-                    .filter(|member| matches!(member, Member::Ledger(_))),
-            )
-            .map_err(|error| LedgerError::Refused(error.to_string()))?;
+        let members = self.admit(members, at).await?;
         let head = self.lock("commit_head").0.applied;
         let batch = Self::seal(head.0, &members, at, None)?;
         match self.store.append(head, &batch).await {
             Ok(Append::Committed(range)) => {
                 let batch = self.applied_commit(StoredBatch::committed(range, members, false));
                 self.mark_sessions(batch.members.iter().map(|(_, member)| member));
-                Ok(key)
+                Ok(())
             }
             Ok(Append::DefinitelyNotCommitted) => Err(LedgerError::Store(
                 "the write was not committed; send it again".into(),

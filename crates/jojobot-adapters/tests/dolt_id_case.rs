@@ -18,7 +18,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
-use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
+use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 
 #[derive(Clone)]
 struct Store {
@@ -131,7 +131,6 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
             .await
             .into_folded(),
     );
-    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let subject = EntityId("thing:kettle".into());
     memory
         .writes
@@ -162,22 +161,24 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
     let mut fact = build_new_fact(subject, "boils water", date(2026, 9, 1));
     fact.provenance = Provenance::Testimony;
     let scope = Scope::new(upper.clone());
-    within(Arc::clone(&scope), armed(memory.writes.capture(fact)))
+    within(Arc::clone(&scope), memory.writes.capture(fact))
         .await
         .expect("the write lands");
-    assert!(scope.was_spent(), "the write spent its id");
+    assert!(scope.spent().is_some(), "the write spent its id");
 
     assert!(
-        ledger
-            .lookup(&upper.bot, &upper.id)
+        memory
+            .writes
+            .spent(&upper.bot, &upper.id)
             .await
             .expect("reads")
             .is_some(),
         "the id that was spent is found by its own spelling"
     );
     assert!(
-        ledger
-            .lookup(&lower.bot, &lower.id)
+        memory
+            .writes
+            .spent(&lower.bot, &lower.id)
             .await
             .expect("reads")
             .is_none(),

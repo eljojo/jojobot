@@ -96,20 +96,13 @@ mod tests {
                 .unwrap()
                 .written()
                 .unwrap();
-            boxes
-                .create_mailbox(&MailboxName(name.into()), &EntityId(owner.into()), None)
-                .await
-                .expect("a box");
         }
         let writer = world.writer();
         let nudges = Arc::new(Counted::default());
         let _nudge = NudgeOnPost::subscribe(&writer, nudges.clone());
 
         let reads = world.log().reads();
-        let landed = boxes
-            .post_message(new("person-ned-flanders"))
-            .await
-            .expect("the post is accepted");
+        let landed = boxes.leave(new("person-ned-flanders")).await;
         assert!(matches!(landed, Guarded::Written(_)), "{landed:?}");
         assert_eq!(
             nudges.0.load(Ordering::SeqCst),
@@ -122,10 +115,7 @@ mod tests {
             "the push wakes from what the writer published, not from the store"
         );
 
-        let to_a_bot = boxes
-            .post_message(new("epsilon"))
-            .await
-            .expect("the post is accepted");
+        let to_a_bot = boxes.leave(new("epsilon")).await;
         assert!(matches!(to_a_bot, Guarded::Written(_)), "{to_a_bot:?}");
         assert_eq!(
             nudges.0.load(Ordering::SeqCst),

@@ -9,7 +9,7 @@ use jojobot_domain::log::claims::import::live;
 use jojobot_domain::log::claims::{
     ClaimEvent, FieldValue, KeyId, KindId, ObjectBody, Reads, State,
 };
-use jojobot_domain::log::mail::{BoxId, Imported, ImportedState, MailEvent, Posted, Sender};
+use jojobot_domain::log::mail::{Imported, ImportedState, MailEvent, Posted, Sender};
 use jojobot_domain::log::projection::{self, FamilyLender, FamilyView, Member};
 use jojobot_domain::log::sessions::{SessionEvent, Started};
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId, SessionCardId};
@@ -147,26 +147,15 @@ fn state_of(docs: &[DocScan]) -> State {
     State::replay(&events)
 }
 
-/// **The events a board of these messages stands for.** A box is opened for a bot of its own
-/// name, and a sender is the object whose id is the text the message names it by.
+/// **The events a board of these messages stands for.** Whom one is for and who sent it are the
+/// objects whose ids are the names the message carries.
 fn mail_events(board: &[Message]) -> Vec<MailEvent> {
-    let owner = |message: &Message| ObjectId(format!("bot:{}", message.mailbox));
-    let boxes: std::collections::BTreeMap<_, _> = board
-        .iter()
-        .map(|message| (message.mailbox.to_string(), message))
-        .collect();
-    let opened = boxes.values().map(|message| MailEvent::MailboxCreated {
-        box_id: BoxId(message.mailbox.to_string()),
-        name: message.mailbox.clone(),
-        owner: owner(message),
-    });
     let told = board.iter().map(|message| {
         MailEvent::MessageImported(Box::new(Imported {
             posted: Posted {
                 message: message.id.clone(),
-                box_id: BoxId(message.mailbox.to_string()),
                 sender: Sender::Object(ObjectId(message.sender.clone())),
-                recipient: owner(message),
+                recipient: ObjectId(message.to.to_string()),
                 subject: message.subject.clone(),
                 body: message.body.clone(),
                 in_reply_to: None,
@@ -187,7 +176,7 @@ fn mail_events(board: &[Message]) -> Vec<MailEvent> {
             history: Vec::new(),
         }))
     });
-    opened.chain(told).collect()
+    told.collect()
 }
 
 /// A run as a case states it: its bot's handle, its focus and its beats, each with its id.
@@ -319,8 +308,11 @@ impl IndexOver {
     }
 
     fn board_is(&self, board: &[Message]) {
-        self.state.0.lock().expect("the State").mail =
-            jojobot_domain::log::mail::State::replay(&mail_events(board)).expect("a board");
+        let mut mail = jojobot_domain::log::mail::State::default();
+        for event in mail_events(board) {
+            mail.apply_in_run(&event, None).expect("a board");
+        }
+        self.state.0.lock().expect("the State").mail = mail;
     }
 
     /// These runs and no other have been worked, and the index reads the whole of them.

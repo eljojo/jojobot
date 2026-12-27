@@ -69,8 +69,7 @@ async fn serve_counting(
     let addr = listener.local_addr().unwrap();
     let log = InMemoryLog::default();
     let opened = log_stack::LogStack::open(Clock::default(), Some(log.clone())).await;
-    let mailboxes = opened.harness.mail.clone();
-    let stack = opened.start(Clock::default(), &mailboxes).await;
+    let stack = opened.start(Clock::default()).await;
     let validator = auth_on.then(|| {
         Arc::new(jojobot::auth::Validator::from_keys(
             "https://issuer.example",
@@ -78,7 +77,7 @@ async fn serve_counting(
             std::collections::HashMap::new(),
         ))
     });
-    let mut state = stack.app_state(addr, mailboxes, Clock::default());
+    let mut state = stack.app_state(addr, Clock::default());
     state.issuer = auth_on.then(|| "https://issuer.example".to_string());
     state.validator = validator;
     state.apps = Apps::new(apps);
@@ -111,7 +110,6 @@ async fn serve_counting(
                 jojobot::metrics::Ports {
                     clock: jojobot_domain::clock::Clock::default(),
                     sessions: state.session_log.clone(),
-                    mailboxes: state.mailboxes.clone(),
                 },
             );
             tokio::spawn(async move { axum::serve(scraping, router).await.unwrap() });

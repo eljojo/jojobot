@@ -1159,11 +1159,10 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
         }
         async fn submit(
             &self,
-            receipt: Option<(jojobot_domain::request::Reservation, String)>,
             members: Vec<jojobot_domain::log::projection::Member>,
             at: jiff::Timestamp,
         ) -> Result<(), jojobot_domain::log::LogError> {
-            self.inner.submit(receipt, members, at).await?;
+            self.inner.submit(members, at).await?;
             self.landed.store(true, Ordering::SeqCst);
             Ok(())
         }

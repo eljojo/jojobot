@@ -39,7 +39,7 @@ pub fn handle_on(reads: Reads, search: std::sync::Arc<dyn Search>, clock: Clock)
                 &kinds,
                 &args,
                 asker.bot().cloned(),
-                Default::default(),
+                jojobot_domain::mailbox::visibility::MailReader::Nobody,
                 None,
                 None,
             )
