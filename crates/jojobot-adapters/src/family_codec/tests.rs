@@ -5,8 +5,8 @@
 use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{
-    BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
-    RawCell, Sender, To, Transition, Unreadable,
+    Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, RawCell, Sender, Step, To,
+    Transition, Unreadable,
 };
 use jojobot_domain::mailbox::{MessageId, MessageState, TakenBy};
 
@@ -19,7 +19,6 @@ fn at() -> Timestamp {
 fn posted() -> Posted {
     Posted {
         message: MessageId("m1".into()),
-        box_id: BoxId("box-alpha".into()),
         sender: Sender::Object(ObjectId("obj-beta".into())),
         recipient: ObjectId("obj-alpha".into()),
         subject: Some("a subject".into()),
@@ -53,45 +52,40 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
     vec![
         (
             MailEvent::MailboxCreated {
-                box_id: BoxId("box-alpha".into()),
-                name: EntityId("bot:alpha".into()),
+                box_id: "box-alpha".into(),
                 owner: ObjectId("obj-alpha".into()),
             },
-            r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-alpha"}}}"#,
+            r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","owner":"obj-alpha"}}}"#,
         ),
         (
             MailEvent::MailboxRepointed {
-                box_id: BoxId("box-alpha".into()),
                 from_owner: ObjectId("obj-alpha".into()),
                 to_owner: ObjectId("obj-gamma".into()),
-                name_after: EntityId("bot:gamma".into()),
             },
-            r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"box_id":"box-alpha","from_owner":"obj-alpha","to_owner":"obj-gamma","name_after":"gamma"}}}"#,
+            r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"from_owner":"obj-alpha","to_owner":"obj-gamma"}}}"#,
         ),
         (
             MailEvent::MessagePosted(Box::new(posted())),
-            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
+            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
         ),
         (
             MailEvent::MessageTransitioned(Transition {
                 message: MessageId("m1".into()),
                 from: MessageState::New,
                 to: To::Read,
-                by_box: Some(BoxId("box-alpha".into())),
                 taker: Some(TakenBy::Posting),
                 notes: None,
                 reason: None,
                 at: at(),
-                cause: Cause::Explicit,
             }),
-            r#"{"event_kind":"MailMessageTransitioned","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageTransitioned":{"message":"m1","from":"new","to":"Read","by_box":"box-alpha","taker":"posting","notes":null,"reason":null,"at":"2023-11-14T22:13:20Z","cause":"Explicit"}}}"#,
+            r#"{"event_kind":"MailMessageTransitioned","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageTransitioned":{"message":"m1","from":"new","to":"Read","taker":"posting","notes":null,"reason":null,"at":"2023-11-14T22:13:20Z"}}}"#,
         ),
         (
             MailEvent::PushQueued {
                 message: MessageId("m1".into()),
                 due_at: at(),
             },
-            r#"{"event_kind":"MailPushQueued","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushQueued":{"message":"m1","due_at":"2023-11-14T22:13:20Z"}}}"#,
+            r#"{"event_kind":"MailPushQueued","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushQueued":{"message":"m1","due_at":"2023-11-14T22:13:20Z"}}}"#,
         ),
         (
             MailEvent::PushAttempted {
@@ -101,7 +95,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 at: at(),
                 next_due: Some(at()),
             },
-            r#"{"event_kind":"MailPushAttempted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushAttempted":{"message":"m1","attempt":1,"outcome":"Failed","at":"2023-11-14T22:13:20Z","next_due":"2023-11-14T22:13:20Z"}}}"#,
+            r#"{"event_kind":"MailPushAttempted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushAttempted":{"message":"m1","attempt":1,"outcome":"Failed","at":"2023-11-14T22:13:20Z","next_due":"2023-11-14T22:13:20Z"}}}"#,
         ),
         (
             MailEvent::PushFinished {
@@ -109,7 +103,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 outcome: PushEnd::Withdrawn,
                 at: at(),
             },
-            r#"{"event_kind":"MailPushFinished","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushFinished":{"message":"m1","outcome":"Withdrawn","at":"2023-11-14T22:13:20Z"}}}"#,
+            r#"{"event_kind":"MailPushFinished","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushFinished":{"message":"m1","outcome":"Withdrawn","at":"2023-11-14T22:13:20Z"}}}"#,
         ),
         (
             MailEvent::MessageImported(Box::new(Imported {
@@ -121,18 +115,16 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 },
                 taken_by: Some(TakenBy::Reading),
                 notes: Some("a note".into()),
-                history: vec![ImportedStep {
-                    ordinal: 1,
+                history: vec![Step {
                     from: Some(MessageState::New),
                     to: To::Read,
-                    by_box: Some("alpha".into()),
                     notes: None,
                     reason: None,
                     session: Some("run-one".into()),
                     at: at(),
                 }],
             })),
-            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
+            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"from":"new","to":"Read","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
         ),
         (
             MailEvent::UnreadableImported(Box::new(Unreadable {
@@ -144,11 +136,11 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 }],
                 why: "no body".into(),
             })),
-            r#"{"event_kind":"MailUnreadableImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"UnreadableImported":{"card":"u1","box_id":null,"raw":[{"column":"body","value":null}],"why":"no body"}}}"#,
+            r#"{"event_kind":"MailUnreadableImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"UnreadableImported":{"card":"u1","box_id":null,"raw":[{"column":"body","value":null}],"why":"no body"}}}"#,
         ),
         (
             MailEvent::MailImportCompleted,
-            r#"{"event_kind":"MailMailImportCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":"MailImportCompleted"}"#,
+            r#"{"event_kind":"MailMailImportCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":"MailImportCompleted"}"#,
         ),
     ]
 }
@@ -160,6 +152,20 @@ fn the_bytes_of_every_kind_are_pinned() {
         let bytes = encode(&event).expect("an event encodes");
         let text = String::from_utf8(bytes).expect("the bytes are text");
         assert_eq!(text, golden, "the bytes of {}", event.payload.kind());
+    }
+}
+
+/// **What the build before this one stored still reads.** It wrote more about a message than this
+/// one keeps, and a box was a thing with a name. Each of its events reads as the event of the
+/// same kind here.
+#[test]
+fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
+    assert_eq!(STORED_BEFORE.len(), every_kind().len());
+    for (stored, (event, _)) in STORED_BEFORE.iter().zip(every_kind()) {
+        let back = decode_own::<MailEvent>(stored.as_bytes())
+            .expect("a stored event decodes")
+            .expect("it is a mail event");
+        assert_eq!(back.payload, event, "{stored}");
     }
 }
 
@@ -186,7 +192,6 @@ fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
         run: Some(RunId("run-one".into())),
         session_card: Some(SessionCardId("alpha".into())),
         request: Some(RequestId("beta".into())),
-        part: Some("gamma".into()),
         occurred_at: Some(at() - jiff::SignedDuration::from_secs(1)),
         written_at: Some(at()),
         imported_source_time: Some(at() - jiff::SignedDuration::from_secs(2)),
@@ -194,12 +199,10 @@ fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
             message: MessageId("m1".into()),
             from: MessageState::New,
             to: To::Read,
-            by_box: Some(BoxId("box-alpha".into())),
             taker: Some(TakenBy::Reading),
             notes: None,
             reason: None,
             at: at(),
-            cause: Cause::Explicit,
         }),
     };
     let bytes = encode(&written).expect("the stored envelope encodes");
@@ -214,24 +217,21 @@ fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
 
     let mut state = jojobot_domain::log::mail::State::default();
     state
-        .apply(&every_kind().remove(0).0)
-        .expect("the box exists");
-    state
-        .apply(&MailEvent::MessagePosted(Box::new(posted())))
+        .apply_in_run(&MailEvent::MessagePosted(Box::new(posted())), None)
         .expect("the message exists");
     state
         .apply_in_run(
             &decoded.payload,
             decoded.run.as_ref().map(|run| run.0.as_str()),
-            jojobot_domain::log::Position(0),
         )
         .expect("the decoded transition applies");
-    let history = jojobot_domain::log::mail::message_history(&state, &MessageId("m1".into()))
-        .expect("the message's history reads");
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].by_session.as_deref(), Some("run-one"));
-    assert_eq!(history[0].prior_state, MessageState::New);
-    assert_eq!(history[0].at, at());
+    let letter = state
+        .letter(&MessageId("m1".into()))
+        .expect("the message is held");
+    assert_eq!(letter.steps.len(), 1);
+    assert_eq!(letter.steps[0].session.as_deref(), Some("run-one"));
+    assert_eq!(letter.steps[0].from, Some(MessageState::New));
+    assert_eq!(letter.steps[0].at, at());
 }
 
 #[test]
@@ -259,73 +259,15 @@ fn another_familys_kind_is_not_this_familys_and_an_unknown_mail_kind_is_an_error
 }
 
 #[test]
-fn a_system_sender_reads_through_the_mail_codec_and_state() {
-    use jojobot_domain::log::mail::{Handles, State, message_by_id, sent_by};
-    use jojobot_domain::memory::EntityId;
-
-    struct NoNames;
-    impl Handles for NoNames {
-        fn handle_of(&self, _: &ObjectId) -> Option<EntityId> {
-            None
-        }
-        fn own_handle_of(&self, _: &ObjectId) -> Option<EntityId> {
-            None
-        }
-        fn id_of(&self, _: &str) -> Option<ObjectId> {
-            None
-        }
-    }
-
-    let (_, golden) = every_kind()
-        .into_iter()
-        .find(|(event, _)| matches!(event, MailEvent::MessagePosted(_)))
-        .unwrap();
-    let mut stored: serde_json::Value = serde_json::from_str(golden).unwrap();
-    stored["payload"]["MessagePosted"]["sender"] = serde_json::json!("Jojobot");
-    let bytes = serde_json::to_vec(&stored).unwrap();
-    let decoded = decode_own::<MailEvent>(&bytes).unwrap().unwrap();
-    let mut state = State::default();
-    state.apply(&every_kind().remove(0).0).unwrap();
-    state.apply(&decoded.payload).unwrap();
-    let read = message_by_id(&state, &NoNames, &MessageId("m1".into())).unwrap();
-    assert_eq!(read.sender, "jojobot");
-    assert_eq!(
-        sent_by(&state, &NoNames, &["jojobot"]),
-        std::slice::from_ref(&read)
-    );
-    assert!(sent_by(&state, &NoNames, &["bot:beta"]).is_empty());
-    let encoded: serde_json::Value = serde_json::from_slice(&encode(&decoded).unwrap()).unwrap();
-    assert_eq!(encoded["payload"]["MessagePosted"]["sender"], "Jojobot");
-    let snapshot = serde_json::to_vec(&state).unwrap();
-    let restored: State = serde_json::from_slice(&snapshot).unwrap();
-    assert_eq!(restored, state);
-    assert_eq!(sent_by(&restored, &NoNames, &["jojobot"]), [read]);
-}
-
-#[test]
-fn app_mail_keeps_its_typed_sender_through_codec_reads_indexes_and_snapshot() {
-    use jojobot_domain::log::mail::{Handles, State, message_by_id, sent_by};
-    use jojobot_domain::memory::EntityId;
-
-    struct Names;
-    impl Handles for Names {
-        fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
-            (id.0 == "obj-beta").then(|| EntityId("bot:beta".into()))
-        }
-        fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
-            self.handle_of(id)
-        }
-        fn id_of(&self, handle: &str) -> Option<ObjectId> {
-            (handle == "bot:beta").then(|| ObjectId("obj-beta".into()))
-        }
-    }
+fn every_typed_sender_is_kept_through_the_codec_the_index_and_a_snapshot() {
+    use jojobot_domain::log::mail::State;
 
     let (_, golden) = every_kind()
         .into_iter()
         .find(|(event, _)| matches!(event, MailEvent::MessagePosted(_)))
         .unwrap();
     let mut state = State::default();
-    state.apply(&every_kind().remove(0).0).unwrap();
+    let mut senders = Vec::new();
     for (id, sender) in [
         ("m1", serde_json::json!({"App":"springfield-ci"})),
         ("m2", serde_json::json!({"App":"springfield-watch"})),
@@ -341,30 +283,22 @@ fn app_mail_keeps_its_typed_sender_through_codec_reads_indexes_and_snapshot() {
         let event = decode_own::<MailEvent>(&bytes)
             .expect("a typed sender decodes")
             .unwrap();
-        state.apply(&event.payload).unwrap();
+        state.apply_in_run(&event.payload, None).unwrap();
         let encoded: serde_json::Value = serde_json::from_slice(&encode(&event).unwrap()).unwrap();
         assert_eq!(encoded["payload"]["MessagePosted"]["sender"], sender);
-    }
-    let first = message_by_id(&state, &Names, &MessageId("m1".into())).unwrap();
-    assert_eq!(first.sender, "app/springfield-ci");
-    for (sender, id) in [
-        ("app/springfield-ci", "m1"),
-        ("app/springfield-watch", "m2"),
-        ("bot:beta", "m3"),
-        ("jojobot", "m4"),
-    ] {
-        let found = sent_by(&state, &Names, &[sender]);
-        assert_eq!(
-            found
-                .iter()
-                .map(|message| message.id.as_str())
-                .collect::<Vec<_>>(),
-            [id]
-        );
+        let typed: Sender = serde_json::from_value(sender).unwrap();
+        senders.push((typed, id));
     }
     let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
     assert_eq!(restored, state);
-    assert_eq!(sent_by(&restored, &Names, &["app/springfield-ci"]), [first]);
+    for (sender, id) in &senders {
+        let found: Vec<_> = restored
+            .from([sender])
+            .into_iter()
+            .map(|letter| letter.posted.message.as_str())
+            .collect();
+        assert_eq!(found, [*id], "{sender:?}");
+    }
 }
 
 #[test]
@@ -395,3 +329,17 @@ fn session_import_codec_pins_the_completion_marker_and_meaning() {
     changed["event_kind"] = "SessionsUnknown".into();
     assert!(decode_own::<SessionEvent>(&serde_json::to_vec(&changed).unwrap()).is_err());
 }
+
+/// The events as the build before this one wrote them, in the order of [`every_kind`].
+const STORED_BEFORE: [&str; 10] = [
+    r#"{"event_kind":"MailMailboxCreated","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxCreated":{"box_id":"box-alpha","name":"alpha","owner":"obj-alpha"}}}"#,
+    r#"{"event_kind":"MailMailboxRepointed","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MailboxRepointed":{"box_id":"box-alpha","from_owner":"obj-alpha","to_owner":"obj-gamma","name_after":"gamma"}}}"#,
+    r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
+    r#"{"event_kind":"MailMessageTransitioned","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageTransitioned":{"message":"m1","from":"new","to":"Read","by_box":"box-alpha","taker":"posting","notes":null,"reason":null,"at":"2023-11-14T22:13:20Z","cause":"Explicit"}}}"#,
+    r#"{"event_kind":"MailPushQueued","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushQueued":{"message":"m1","due_at":"2023-11-14T22:13:20Z"}}}"#,
+    r#"{"event_kind":"MailPushAttempted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushAttempted":{"message":"m1","attempt":1,"outcome":"Failed","at":"2023-11-14T22:13:20Z","next_due":"2023-11-14T22:13:20Z"}}}"#,
+    r#"{"event_kind":"MailPushFinished","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"PushFinished":{"message":"m1","outcome":"Withdrawn","at":"2023-11-14T22:13:20Z"}}}"#,
+    r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
+    r#"{"event_kind":"MailUnreadableImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"UnreadableImported":{"card":"u1","box_id":null,"raw":[{"column":"body","value":null}],"why":"no body"}}}"#,
+    r#"{"event_kind":"MailMailImportCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":"MailImportCompleted"}"#,
+];

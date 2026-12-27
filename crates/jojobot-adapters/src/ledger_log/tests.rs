@@ -1,8 +1,7 @@
 use jiff::Timestamp;
 use jojobot_domain::log::{Event, ObjectId, RequestId};
-use jojobot_domain::request::Recorded;
 use jojobot_domain::request::events::{
-    AppAttempt, AppKey, Commit, LedgerEvent, LegacyRow, Part, Request, RequestKey,
+    AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
 
 use super::*;
@@ -45,19 +44,6 @@ fn commit(generation: u64) -> Commit {
     }
 }
 
-fn part(name: &str) -> Part {
-    Part {
-        request: request(1),
-        name: name.into(),
-        recorded: Recorded {
-            landed: name.into(),
-            note: Some("frozen-plan".into()),
-        },
-        written_at: at(0),
-        expires_at: at(10),
-    }
-}
-
 fn app() -> AppAttempt {
     AppAttempt {
         key: AppKey {
@@ -70,56 +56,15 @@ fn app() -> AppAttempt {
     }
 }
 
-/// Every event shape of the family, the three legacy rows among them.
+/// Every event shape of the family.
 fn every_event() -> Vec<LedgerEvent> {
     vec![
-        LedgerEvent::RequestPartCommitted(part("entity")),
         LedgerEvent::RequestCommitted(commit(1)),
         LedgerEvent::RequestReceiptRecorded {
             key: key(1),
             receipt: "receipt-one".into(),
         },
-        LedgerEvent::RequestCompleted {
-            commit: commit(2),
-            required_parts: vec!["entity".into(), "claim".into()],
-        },
-        LedgerEvent::RequestExpired { key: key(1) },
         LedgerEvent::AppAttemptCommitted(app()),
-        LedgerEvent::Imported {
-            row: LegacyRow::RequestReceipt {
-                bot_key: actor(),
-                request_id: id(),
-                verb: "capture".into(),
-                args_digest: "digest-alpha".into(),
-                landed: "{}".into(),
-                receipt: Some("receipt".into()),
-                written_at: at(1),
-            },
-            generation: 3,
-        },
-        LedgerEvent::Imported {
-            row: LegacyRow::RequestPart {
-                bot_key: actor(),
-                request_id: id(),
-                part: "entity".into(),
-                verb: "capture".into(),
-                args_digest: "digest-alpha".into(),
-                landed: "{}".into(),
-                note: None,
-                written_at: at(2),
-            },
-            generation: 3,
-        },
-        LedgerEvent::Imported {
-            row: LegacyRow::AppWrite {
-                app_id: "homer".into(),
-                event_key: "alpha".into(),
-                digest: "app-digest".into(),
-                landed: "app-result".into(),
-                written_at: at(3),
-            },
-            generation: 1,
-        },
     ]
 }
 
@@ -137,15 +82,9 @@ fn the_stored_spelling_is_pinned() {
         })
         .collect();
     for (stored, kind) in kinds.iter().zip([
-        "LedgerRequestPartCommitted",
         "LedgerRequestCommitted",
         "LedgerRequestReceiptRecorded",
-        "LedgerRequestCompleted",
-        "LedgerRequestExpired",
         "LedgerAppAttemptCommitted",
-        "LedgerImported",
-        "LedgerImported",
-        "LedgerImported",
     ]) {
         assert!(
             stored.contains(&format!("\"event_kind\":\"{kind}\"")),
@@ -154,7 +93,7 @@ fn the_stored_spelling_is_pinned() {
     }
 }
 
-/// **An event survives its stored encoding**, whichever of the nine shapes it is.
+/// **An event survives its stored encoding**, whichever of the three shapes it is.
 #[test]
 fn every_event_survives_its_encoding() {
     for event in every_event() {
@@ -203,117 +142,40 @@ fn an_unknown_own_kind_or_version_is_refused_and_a_foreign_kind_is_left_alone() 
     ));
 }
 
-/// **The stored payload spelling is pinned, key by key.** The keys of a payload,
-/// the `shape` tags of an imported row and the envelope's request, part and
-/// source time are stored, and nothing outside this process declares them. Encode
-/// then decode passes under any consistent rename, so each shape is asserted
-/// against a literal written out here, not one the codec made.
+/// **The stored payload spelling is pinned, key by key.** The keys of a payload and the
+/// envelope's request are stored, and nothing outside this process declares them. Encode then
+/// decode passes under any consistent rename, so each shape is asserted against a literal
+/// written out here, not one the codec made.
 #[test]
 fn the_stored_payload_spelling_is_pinned() {
     use serde_json::{Value, json};
-    let request = |generation: u64| {
-        json!({
-            "key": {"actor": "bot:homer", "id": "alpha", "generation": generation},
-            "verb": "capture",
-            "digest": "digest-alpha",
-        })
-    };
     let landed = "{\"address\":\"topic:alpha#f1\"}";
     let (t0, t10) = ("2023-11-14T22:13:20Z", "2023-11-14T22:13:30Z");
     let expected = [
         (
             Some("alpha"),
-            Some("entity"),
-            None,
             json!({
-                "request": request(1), "name": "entity", "landed": "entity",
-                "note": "frozen-plan", "written_at": t0, "expires_at": t10,
-            }),
-        ),
-        (
-            Some("alpha"),
-            None,
-            None,
-            json!({
-                "request": request(1), "landed": landed, "receipt": null,
+                "request": {
+                    "key": {"actor": "bot:homer", "id": "alpha", "generation": 1},
+                    "verb": "capture",
+                    "digest": "digest-alpha",
+                },
+                "landed": landed, "receipt": null,
                 "written_at": t0, "expires_at": t10,
             }),
         ),
         (
             Some("alpha"),
-            None,
-            None,
             json!({
                 "key": {"actor": "bot:homer", "id": "alpha", "generation": 1},
                 "receipt": "receipt-one",
             }),
         ),
         (
-            Some("alpha"),
-            None,
-            None,
-            json!({
-                "commit": {
-                    "request": request(2), "landed": landed, "receipt": null,
-                    "written_at": t0, "expires_at": t10,
-                },
-                "required_parts": ["entity", "claim"],
-            }),
-        ),
-        (
-            Some("alpha"),
-            None,
-            None,
-            json!({"key": {"actor": "bot:homer", "id": "alpha", "generation": 1}}),
-        ),
-        (
-            None,
-            None,
             None,
             json!({
                 "app_id": "homer", "event_key": "alpha", "digest": "app-digest",
                 "landed": "app-result", "written_at": t0,
-            }),
-        ),
-        (
-            None,
-            None,
-            Some("2023-11-14T22:13:21Z"),
-            json!({
-                "row": {
-                    "shape": "RequestReceipt", "bot_key": "bot:homer",
-                    "request_id": "alpha", "verb": "capture",
-                    "args_digest": "digest-alpha", "landed": "{}",
-                    "receipt": "receipt", "written_at": "2023-11-14T22:13:21Z",
-                },
-                "generation": 3,
-            }),
-        ),
-        (
-            None,
-            None,
-            Some("2023-11-14T22:13:22Z"),
-            json!({
-                "row": {
-                    "shape": "RequestPart", "bot_key": "bot:homer",
-                    "request_id": "alpha", "part": "entity", "verb": "capture",
-                    "args_digest": "digest-alpha", "landed": "{}", "note": null,
-                    "written_at": "2023-11-14T22:13:22Z",
-                },
-                "generation": 3,
-            }),
-        ),
-        (
-            None,
-            None,
-            Some("2023-11-14T22:13:23Z"),
-            json!({
-                "row": {
-                    "shape": "AppWrite", "app_id": "homer", "event_key": "alpha",
-                    "digest": "app-digest", "landed": "app-result",
-                    "written_at": "2023-11-14T22:13:23Z",
-                },
-                "generation": 1,
             }),
         ),
     ];
@@ -322,18 +184,16 @@ fn the_stored_payload_spelling_is_pinned() {
         expected.len(),
         "every shape needs its literal"
     );
-    for (event, (request, part, source, payload)) in every_event().iter().zip(expected) {
+    for (event, (request, payload)) in every_event().iter().zip(expected) {
         let stored: Value = serde_json::from_slice(&codec::encode(event)).unwrap();
         assert_eq!(stored["payload"], payload, "{event:?}");
         assert_eq!(stored["request"], json!(request), "{event:?}");
-        assert_eq!(stored["part"], json!(part), "{event:?}");
-        assert_eq!(stored["imported_source_time"], json!(source), "{event:?}");
     }
 }
 
 /// **The whole stored bytes of every event are pinned, byte for byte.** A stored event is read
 /// back by later builds, so its bytes may not move with a refactor of the code that writes
-/// them. Each literal is what the codec wrote for the event of the same place in
+/// them. Each literal is what the codec writes for the event of the same place in
 /// [`every_event`]. Reading a literal and writing it again gives the same bytes.
 #[test]
 fn the_stored_bytes_of_every_event_are_pinned_byte_for_byte() {
@@ -347,14 +207,58 @@ fn the_stored_bytes_of_every_event_are_pinned_byte_for_byte() {
     }
 }
 
-const STORED_BYTES: [&str; 9] = [
-    r##"{"event_kind":"LedgerRequestPartCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":"entity","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"entity","name":"entity","note":"frozen-plan","request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
-    r##"{"event_kind":"LedgerRequestCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
-    r##"{"event_kind":"LedgerRequestReceiptRecorded","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"},"receipt":"receipt-one"}}"##,
-    r##"{"event_kind":"LedgerRequestCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"commit":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":2,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"},"required_parts":["entity","claim"]}}"##,
-    r##"{"event_kind":"LedgerRequestExpired","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"}}}"##,
-    r##"{"event_kind":"LedgerAppAttemptCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","written_at":"2023-11-14T22:13:20Z"}}"##,
-    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:21Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","receipt":"receipt","request_id":"alpha","shape":"RequestReceipt","verb":"capture","written_at":"2023-11-14T22:13:21Z"}}}"##,
-    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:22Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","note":null,"part":"entity","request_id":"alpha","shape":"RequestPart","verb":"capture","written_at":"2023-11-14T22:13:22Z"}}}"##,
-    r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:23Z","payload":{"generation":1,"row":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","shape":"AppWrite","written_at":"2023-11-14T22:13:23Z"}}}"##,
+/// **What the build before this one stored still reads.** A write it saved in parts reads as a
+/// write that says it is not whole, the event that closed it reads as the whole write, and an
+/// imported row reads as the event of its shape.
+#[test]
+fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
+    let read = |pinned: &str| codec::decode(pinned.as_bytes()).expect("a stored event reads");
+    let unfinished = |event: LedgerEvent| {
+        let LedgerEvent::RequestCommitted(commit) = event else {
+            panic!("a commit, not {event:?}");
+        };
+        let landed: serde_json::Value = serde_json::from_str(&commit.landed).unwrap();
+        assert!(landed["unfinished"].is_string(), "{landed}");
+        assert_eq!(landed["part"], "entity", "{landed}");
+        (landed["landed"].clone(), commit)
+    };
+
+    let (landed, part) = unfinished(read(BEFORE_PART));
+    assert_eq!(landed, "entity");
+    assert_eq!(part.request, request(1));
+    assert_eq!(part.expires_at, at(10));
+
+    let completed = read(BEFORE_COMPLETED);
+    assert_eq!(completed, LedgerEvent::RequestCommitted(commit(2)));
+
+    let LedgerEvent::RequestCommitted(receipt) = read(BEFORE_IMPORTED_RECEIPT) else {
+        panic!("an imported receipt reads as a commit");
+    };
+    assert_eq!(receipt.request.key, key(3));
+    assert_eq!(receipt.landed, "{}");
+    assert_eq!(receipt.receipt.as_deref(), Some("receipt"));
+    assert_eq!(receipt.written_at, at(1));
+
+    let (landed, part) = unfinished(read(BEFORE_IMPORTED_PART));
+    assert_eq!(landed, "{}");
+    assert_eq!(part.request.key, key(3));
+    assert_eq!(part.written_at, at(2));
+
+    let LedgerEvent::AppAttemptCommitted(attempt) = read(BEFORE_IMPORTED_APP) else {
+        panic!("an imported app write reads as an app attempt");
+    };
+    assert_eq!(attempt.key, app().key);
+    assert_eq!(attempt.written_at, at(3));
+}
+
+const STORED_BYTES: [&str; 3] = [
+    r##"{"event_kind":"LedgerRequestCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
+    r##"{"event_kind":"LedgerRequestReceiptRecorded","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"},"receipt":"receipt-one"}}"##,
+    r##"{"event_kind":"LedgerAppAttemptCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","written_at":"2023-11-14T22:13:20Z"}}"##,
 ];
+
+const BEFORE_PART: &str = r##"{"event_kind":"LedgerRequestPartCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":"entity","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"entity","name":"entity","note":"frozen-plan","request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##;
+const BEFORE_COMPLETED: &str = r##"{"event_kind":"LedgerRequestCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"commit":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":2,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"},"required_parts":["entity","claim"]}}"##;
+const BEFORE_IMPORTED_RECEIPT: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:21Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","receipt":"receipt","request_id":"alpha","shape":"RequestReceipt","verb":"capture","written_at":"2023-11-14T22:13:21Z"}}}"##;
+const BEFORE_IMPORTED_PART: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:22Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","note":null,"part":"entity","request_id":"alpha","shape":"RequestPart","verb":"capture","written_at":"2023-11-14T22:13:22Z"}}}"##;
+const BEFORE_IMPORTED_APP: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:23Z","payload":{"generation":1,"row":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","shape":"AppWrite","written_at":"2023-11-14T22:13:23Z"}}}"##;
