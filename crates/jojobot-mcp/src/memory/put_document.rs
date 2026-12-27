@@ -373,6 +373,9 @@ impl Jojobot {
                 return Err(refused.into());
             }
         }
+        // The sections of one put are one write.
+        let together = words.iter().map(ToString::to_string).collect();
+        turn.holds_together(together);
         // The new sections meet the ones already there at both ends, and the existing bytes
         // are never touched.
         if let Some((old, next_lead)) = behind {

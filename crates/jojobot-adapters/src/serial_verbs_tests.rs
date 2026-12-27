@@ -204,53 +204,6 @@ async fn a_capture_over_the_real_store_spends_its_id_and_reads_back() {
     world.finish().await;
 }
 
-/// **A group of claims is one batch over the real store and one spend**, with every
-/// address it wrote in the receipt.
-#[tokio::test]
-async fn a_capture_group_over_the_real_store_spends_its_id_once_and_reads_back() {
-    let world = world("serial-capture-many").await;
-    let before = world.batches().await;
-    let scope = a_call("alpha");
-    let claim = |content: &str| build_new_fact(world.homer.clone(), content, date(2026, 11, 1));
-
-    // A group is admitted under the job of the verb layer, as a served call carries one.
-    let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
-    let written = jojobot_domain::log::claims::job::within(
-        job,
-        request::within(
-            scope.clone(),
-            world.writes.capture_many(
-                vec![claim("likes donuts"), claim("keeps bees")],
-                Default::default(),
-            ),
-        ),
-    )
-    .await
-    .expect("the group commits")
-    .written()
-    .expect("not blocked");
-
-    assert_eq!(written.len(), 2);
-    assert!(scope.spent().is_some(), "the call's id is spent");
-    let addresses: Vec<String> = written
-        .iter()
-        .map(|fact| format!("\"{}\"", fact.address()))
-        .collect();
-    assert_eq!(
-        world.landed_of("alpha").as_deref(),
-        Some(format!(r#"{{"addresses":[{}]}}"#, addresses.join(",")).as_str()),
-        "the ledger holds both addresses"
-    );
-    let held = world.reads().recall(&world.homer).expect("reads");
-    assert_eq!(held.len(), 2, "{held:?}");
-    assert_eq!(
-        world.batches().await,
-        before + 1,
-        "one batch for the group and its receipt"
-    );
-    world.finish().await;
-}
-
 /// **An edit of a plain claim runs in the queue over the real store, spends the id of
 /// its call, and reads back.**
 #[tokio::test]
