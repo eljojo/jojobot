@@ -3841,12 +3841,19 @@ async fn walk_past(
                 scanned.push(DocScan::shell(entity));
             }
         }
-        // A write since the sample may link from a thing left out, so a read at
-        // another revision is followed by a second sample and the reads of what
-        // it adds. A sample that cannot answer is followed by the reads of all
-        // the others.
+        // A write since the sample may join a thing left out, so a read at another
+        // revision is followed by more reads. **A walk in takes a second sample
+        // and reads what it adds:** it reaches a thing only through that thing's
+        // own claims, so a thing left unread is never reached. A walk out reaches
+        // what the claims already read name, which a later sample may have lost,
+        // so it reads all the others. So does a walk in whose second sample
+        // cannot answer.
         if near.is_some_and(|(at, _)| reading.revisions.values().any(|read| *read != at)) {
-            let linked = linked_now();
+            let inbound = query
+                .follow
+                .as_ref()
+                .is_some_and(|follow| follow.direction() == Direction::In);
+            let linked = inbound.then(linked_now).flatten();
             for doc in &mut scanned {
                 let left = doc.entity.as_ref().filter(|e| {
                     !wanted.contains(&e.id)
