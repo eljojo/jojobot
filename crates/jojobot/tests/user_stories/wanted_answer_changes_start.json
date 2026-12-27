@@ -121,5 +121,15 @@
     "story": "numbered_mentions::a_posted_number_nobody_holds_keeps_its_spelling_through_a_merge",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_written_alone_links_the_longer_spelling_too",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

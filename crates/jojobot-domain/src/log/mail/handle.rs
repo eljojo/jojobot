@@ -337,11 +337,12 @@ impl Mail {
                 .chain(message.subject.as_deref())
                 .collect();
             refuse_forged(&texts)?;
-            message.body = resolved(view.claims, &message.body)?;
-            message.subject = message
-                .subject
+            // The body and the subject are one write.
+            let (body, subject) = (message.body.clone(), message.subject.clone());
+            message.body = resolved_beside(view.claims, &body, subject.as_deref())?;
+            message.subject = subject
                 .as_deref()
-                .map(|text| resolved(view.claims, text))
+                .map(|text| resolved_beside(view.claims, text, Some(&body)))
                 .transpose()?;
             let mut prepared = super::prepare_post(
                 view.mail,
@@ -842,8 +843,21 @@ fn sender(claims: &Claims, spelling: &str) -> Result<Sender, MailboxError> {
 }
 
 fn resolved(claims: &Claims, text: &str) -> Result<String, MailboxError> {
-    mention::resolved(&claims.kind_set(), text, &Written(claims))
-        .map_err(|_| MailboxError::KindsNeverLoaded)
+    resolved_beside(claims, text, None)
+}
+
+fn resolved_beside(
+    claims: &Claims,
+    text: &str,
+    beside: Option<&str>,
+) -> Result<String, MailboxError> {
+    mention::resolved_beside(
+        &claims.kind_set(),
+        text,
+        beside.as_slice(),
+        &Written(claims),
+    )
+    .map_err(|_| MailboxError::KindsNeverLoaded)
 }
 
 fn refuse_forged(texts: &[&str]) -> Result<(), MailboxError> {

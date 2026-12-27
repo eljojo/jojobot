@@ -619,3 +619,51 @@ async fn a_page_links_the_handle_before_digits_that_are_no_number() {
     }
     assert!(page.contains(">@thing:kettle/2</a> today"), "{page}");
 }
+
+/// **A number after a member that numbers nothing is no address of its own.** A
+/// message whose only text is `@collection/2/3` keeps that text, and a rename of
+/// the member does not reach into it.
+#[tokio::test]
+async fn a_posted_number_under_a_member_that_numbers_nothing_stays_as_written() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    let nested = format!("@{COLLECTION}/2/3");
+
+    s.post("otto", "a note to self", &nested).await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.call("read_mailbox", json!({}))
+        .await
+        .says(&format!("@{COLLECTION}/2 (no such handle)/3"))
+        .never_says("decision:contract-ordinance-story-curfew/3");
+}
+
+/// **The same number written alone beside it links both.** With `@collection/2`
+/// in the subject, the body's `@collection/2/3` links its prefix to the member,
+/// so both follow the member through a rename.
+#[tokio::test]
+async fn a_posted_number_written_alone_links_the_longer_spelling_too() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+
+    s.post(
+        "otto",
+        &format!("on @{COLLECTION}/2"),
+        &format!("@{COLLECTION}/2/3"),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.call("read_mailbox", json!({}))
+        .await
+        .says("@decision:contract-ordinance-story-curfew/3")
+        .never_says(&format!("{COLLECTION}/2"));
+}

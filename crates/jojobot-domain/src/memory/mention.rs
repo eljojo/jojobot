@@ -156,7 +156,59 @@ pub fn resolved<N: Binds + ?Sized>(
     if any_unknowable(kinds, &[text]) {
         return Err(KindsUnloaded);
     }
-    Ok(bind(kinds, text, &code_ranges(text), 0..text.len(), known).0)
+    Ok(bind(kinds, text, &code_ranges(text), 0..text.len(), None, known).0)
+}
+
+/// [`resolved`] for one text of a message, with the message's other text. A
+/// shorter numbered address cut out of a longer spelling links only when the
+/// message also has it on its own.
+pub fn resolved_beside<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    text: &str,
+    beside: &[&str],
+    known: &N,
+) -> Result<String, KindsUnloaded> {
+    if any_unknowable(kinds, &[text]) {
+        return Err(KindsUnloaded);
+    }
+    Ok(bind(
+        kinds,
+        text,
+        &code_ranges(text),
+        0..text.len(),
+        Some(beside),
+        known,
+    )
+    .0)
+}
+
+/// **A shorter address cut out of a longer spelling links only when the write
+/// also has it on its own.** `@collection/2/3`, where the member at 2 numbers
+/// nothing, stays the words that were typed unless `@collection/2` stands alone
+/// in this text or in another text of the same write.
+fn cut_and_not_written_alone<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    text: &str,
+    at: usize,
+    handle: &EntityId,
+    beside: &[&str],
+    known: &N,
+) -> bool {
+    // As written: every number read as part of the address.
+    let cut = crate::memory::numbered::numbered_handle(handle).is_some()
+        && matches!(
+            roster::mention_among(kinds, text, at, &|_| true),
+            Attempt::Mention(written, _) if written != *handle
+        );
+    cut && known.holds(handle)
+        && !std::iter::once(&text).chain(beside).any(|words| {
+            outside_code(words).into_iter().any(|at| {
+                matches!(
+                    roster::mention_among(kinds, words, at, &|_| true),
+                    Attempt::Mention(written, _) if written == *handle
+                )
+            })
+        })
 }
 
 /// A handle a write wrote that no mark stands for.
@@ -176,6 +228,7 @@ fn bind<N: Binds + ?Sized>(
     text: &str,
     code: &[std::ops::Range<usize>],
     window: std::ops::Range<usize>,
+    message: Option<&[&str]>,
     known: &N,
 ) -> (String, Option<Unbound>) {
     let mut first = None;
@@ -186,6 +239,11 @@ fn bind<N: Binds + ?Sized>(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
+        if message.is_some_and(|beside| {
+            cut_and_not_written_alone(kinds, text, at, &handle, beside, known)
+        }) {
+            return None;
+        }
         let past_window = end > window.end;
         if !past_window && let Some(badge) = known.badge_of(&handle) {
             return Some((mark(&badge), end));
@@ -240,7 +298,7 @@ fn bind_words<N: Binds + ?Sized>(
     }
     let mut missed = None;
     let (content, details) = as_words(content, details, |text| {
-        let (stored, first) = bind(kinds, text, &code_ranges(text), 0..text.len(), known);
+        let (stored, first) = bind(kinds, text, &code_ranges(text), 0..text.len(), None, known);
         missed = missed.take().or(first.map(|unbound| unbound.handle));
         stored
     });
@@ -461,7 +519,14 @@ pub fn edited_stored<N: Binds + ?Sized>(
     // text the reader will see decides what is code, and a handle that runs past
     // its end is a link this edit would half write.
     let put = found.start..found.start + edit.replace.len();
-    let (bound, unbound) = bind(kinds, &after, &beside.code_in(&after), put.clone(), known);
+    let (bound, unbound) = bind(
+        kinds,
+        &after,
+        &beside.code_in(&after),
+        put.clone(),
+        None,
+        known,
+    );
     if let Some(Unbound {
         handle,
         past_window,
