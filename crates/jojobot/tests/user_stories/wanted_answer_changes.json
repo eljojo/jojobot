@@ -830,5 +830,10 @@
     "story": "mail_still_owed::the_first_post_to_the_operator_teaches_quoting_once",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "container_decisions::a_replaced_decision_in_a_list_says_what_replaced_it",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
