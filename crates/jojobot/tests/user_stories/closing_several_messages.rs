@@ -75,7 +75,7 @@ async fn a_batch_that_is_refused_closes_none_of_its_messages() {
 
     let gamma = story.as_bot("bot:gamma").await;
     let delta = story.as_bot("bot:delta").await;
-    let too_many: Vec<String> = (0..201).map(|n| format!("{mine}{n}")).collect();
+    let too_many: Vec<String> = (0..201).map(|n| format!("absent{n:010}")).collect();
     for args in [
         json!({"message_ids": [&mine, &theirs]}),
         json!({"message_ids": [&mine, "abcdefgh23456789"]}),
