@@ -41,7 +41,13 @@ struct Plan {
     released: Notify,
     native: Option<Arc<NativeGate>>,
     refuse_event: AtomicBool,
+    /// Armed by a case: the connection opened after the next page read is slow.
+    slow_after_page: AtomicBool,
+    slow_connect: AtomicBool,
 }
+
+/// Longer than the log waits for a connection.
+const SLOW_CONNECT: std::time::Duration = std::time::Duration::from_secs(6);
 
 struct NativeGate {
     observer: sqlx::MySqlPool,
@@ -70,6 +76,9 @@ async fn serve(
     plan: Arc<Plan>,
 ) -> std::io::Result<()> {
     use crate::dolt_log::tests::packet;
+    if plan.slow_connect.swap(false, Ordering::SeqCst) {
+        tokio::time::sleep(SLOW_CONNECT).await;
+    }
     let upstream = tokio::net::TcpStream::connect(("127.0.0.1", upstream)).await?;
     let (mut from_client, to_client) = client.into_split();
     let (mut from_server, mut to_server) = upstream.into_split();
@@ -153,6 +162,12 @@ async fn serve(
                 .write_all(&error_packet("refused event"))
                 .await?;
             continue;
+        }
+        if command == 0x16
+            && text.contains("last_position > ?")
+            && plan.slow_after_page.swap(false, Ordering::SeqCst)
+        {
+            plan.slow_connect.store(true, Ordering::SeqCst);
         }
         if command == 0x16 && text.starts_with("KILL CONNECTION") {
             plan.kills.fetch_add(1, Ordering::SeqCst);
@@ -683,6 +698,71 @@ async fn a_lost_standalone_ledger_commit_fences_the_old_connection() {
     assert!(
         fenced.is_ok(),
         "the lost commit sent no KILL CONNECTION: the old connection was never fenced"
+    );
+    proxy.abort();
+    server.stop().await;
+}
+
+/// **A start reads a page of the log again when the store is slow to answer it, one time.**
+/// A loaded host can take longer than the log waits, in the middle of a long replay. The
+/// start must not end there.
+#[tokio::test]
+async fn a_start_reads_a_log_page_again_when_the_store_is_slow_to_answer() {
+    let scratch = Scratch::new("writer-log-slow-page");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    let plan = Arc::new(Plan::default());
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upstream = store.connect_options().get_port();
+    let proxy = tokio::spawn({
+        let plan = plan.clone();
+        async move {
+            while let Ok((client, _)) = listener.accept().await {
+                tokio::spawn(serve(client, upstream, plan.clone()));
+            }
+        }
+    });
+    let pool = || {
+        crate::writer::sql::Pool::from(
+            MySqlPoolOptions::new()
+                .connect_lazy_with((*store.connect_options()).clone().port(port)),
+        )
+    };
+    let at = jiff::Timestamp::now();
+    // A log with one batch, which the next start has to replay.
+    {
+        let (writer, pool) = (Writer::default(), pool());
+        let opener = writer.clone();
+        writer
+            .run(async move {
+                let seam = opener.ensure_seam(&pool).await?;
+                seam.append_event_batch(&pool, vec![committed("alpha")], at)
+                    .await
+                    .map(|_| ())
+            })
+            .await
+            .expect("the first start writes one batch");
+    }
+
+    plan.slow_after_page.store(true, Ordering::SeqCst);
+    let (writer, pool) = (Writer::default(), pool());
+    let opener = writer.clone();
+    let began = std::time::Instant::now();
+    let opened = writer
+        .run(async move { opener.ensure_seam(&pool).await.map(|seam| seam.applied()) })
+        .await;
+    assert!(
+        !plan.slow_after_page.load(Ordering::SeqCst) && !plan.slow_connect.load(Ordering::SeqCst),
+        "the slow connection was not used, so the case asked nothing"
+    );
+    let applied = opened.expect("the start ends well");
+    assert!(began.elapsed() >= std::time::Duration::from_secs(5));
+    assert!(
+        applied.is_some_and(|position| position.0 > 0),
+        "the start replayed the batch: {applied:?}"
     );
     proxy.abort();
     server.stop().await;

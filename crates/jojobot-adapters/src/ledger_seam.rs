@@ -474,6 +474,7 @@ impl Seam {
         let settled = log.settle(&mut tx).await;
         let _ = tx.rollback().await;
         settled.map_err(refused)?;
+        let _starting = log.starting();
         let seam = Box::pin(Self::booted(log, pool)).await?;
         seam.catch_up().await?;
         crate::claims_log::report_replay(&seam.lock("boot_report").0.projection.claims);

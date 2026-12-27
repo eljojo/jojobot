@@ -9,6 +9,7 @@
 use jojobot_domain::log::*;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, MySqlConnection, MySqlPool, Row};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{sync::Arc, time::Duration};
 
 use crate::writer::{Writer, sql};
@@ -43,6 +44,8 @@ struct Inner {
     /// Read from the store once, when first needed and again after a fence;
     /// moved only after a COMMIT is acknowledged. A write never reads the tail.
     head: std::sync::Mutex<Option<u64>>,
+    /// True while the ledgers open. See [`DoltLog::starting`].
+    starting: AtomicBool,
     #[cfg(test)]
     tail_reads: std::sync::atomic::AtomicU64,
 }
@@ -50,6 +53,21 @@ struct Inner {
 fn failed(error: impl std::fmt::Display) -> LogError {
     LogError::Store(error.to_string())
 }
+/// What a wait that ran out says.
+const NO_ANSWER: &str = "the store did not answer within 5 seconds";
+
+/// How many waits a read at a start takes before the start ends.
+const START_TRIES: u32 = 12;
+
+/// **The log opens its ledgers while this is held.** See [`DoltLog::starting`].
+pub(crate) struct Starting(Arc<Inner>);
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        self.0.starting.store(false, Ordering::SeqCst);
+    }
+}
+
 /// **A wait that ran out is a store error.** The wait wraps the opening of a
 /// connection, before any statement is sent, so nothing is unknown about what it
 /// wrote: the caller tries again.
@@ -58,7 +76,7 @@ async fn within<T>(
 ) -> Result<T, LogError> {
     tokio::time::timeout(Duration::from_secs(5), work)
         .await
-        .map_err(|_| failed("the store did not answer within 5 seconds"))?
+        .map_err(|_| failed(NO_ANSWER))?
         .map_err(failed)
 }
 
@@ -190,6 +208,7 @@ impl DoltLog {
             inner: Arc::new(Inner {
                 pool: pool.into(),
                 head: std::sync::Mutex::new(None),
+                starting: AtomicBool::new(false),
                 #[cfg(test)]
                 tail_reads: std::sync::atomic::AtomicU64::new(0),
             }),
@@ -267,9 +286,30 @@ impl DoltLog {
         *self.inner.head.lock().expect("the head is not poisoned") = None;
     }
 
+    /// **A start waits again for a store that is slow to answer.** A start reads many pages,
+    /// and one slow answer must not end it. A read that nobody is waiting on can take the
+    /// time. After the start, the first wait that runs out is the answer.
+    pub(crate) fn starting(&self) -> Starting {
+        self.inner.starting.store(true, Ordering::SeqCst);
+        Starting(self.inner.clone())
+    }
+
     /// The connection a read runs on.
     async fn reader(&self) -> Result<MySqlConnection, LogError> {
-        Self::fresh(&self.inner.pool).await
+        let mut tries = 1;
+        loop {
+            match Self::fresh(&self.inner.pool).await {
+                Err(LogError::Store(why))
+                    if why == NO_ANSWER
+                        && tries < START_TRIES
+                        && self.inner.starting.load(Ordering::SeqCst) =>
+                {
+                    tracing::warn!(tries, "{why}; the start waits again");
+                    tries += 1;
+                }
+                answer => return answer,
+            }
+        }
     }
 
     async fn fresh(pool: &MySqlPool) -> Result<MySqlConnection, LogError> {
