@@ -21,10 +21,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::AtomicBool;
 
 use jojobot_bar::bundle::{self, Exe, Manifest};
 use jojobot_bar::changes::{checked_changed_paths, git_stdout, pushed_paths};
-use jojobot_bar::deadline::Clock;
+use jojobot_bar::deadline::{Clock, StopOnSignal};
 use jojobot_bar::dev;
 use jojobot_bar::verdict;
 use jojobot_bar::{
@@ -416,6 +417,45 @@ fn run_phase(
     Ok((status.success(), phase_text))
 }
 
+/// [`run_phase`] for a phase that runs tests: each test binary has the deadline
+/// the full jobs give it, and `stop` ends the command with what it started.
+fn run_test_phase(
+    log_path: &Path,
+    header: &str,
+    program: &str,
+    args: &[&str],
+    stop: &AtomicBool,
+) -> std::io::Result<(bool, String)> {
+    {
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)?;
+        writeln!(f, "\n$ {header}")?;
+    }
+    let start = fs::metadata(log_path)?.len();
+    let out = OpenOptions::new().append(true).open(log_path)?;
+    let note = out.try_clone()?;
+    let err = out.try_clone()?;
+    let started = std::time::Instant::now();
+    let ran = jojobot_bar::deadline::run_job(
+        in_the_run_root(&mut Command::new(program))
+            .args(args)
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err)),
+        Some(stop),
+        log_path,
+        &note,
+        header,
+        Clock::PerExecutable,
+    )?;
+    let success = ran.unwrap_or(false);
+    jojobot_bar::metrics::phase(args, success, started.elapsed());
+    let bytes = fs::read(log_path)?;
+    let phase_text = String::from_utf8_lossy(&bytes[start as usize..]).into_owned();
+    Ok((success, phase_text))
+}
+
 /// **The jobs line of a verdict**: how many test binaries ran side by side, at
 /// which limit, and the wall time of all of them together when it was measured.
 fn jobs_detail(limit: usize, wall: Option<std::time::Duration>) -> String {
@@ -578,7 +618,7 @@ fn run_test_jobs(
     fail_fast: bool,
 ) -> std::io::Result<(bool, String, JobWalls, usize)> {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let dir = log_path.with_extension("jobs");
     fs::create_dir_all(&dir)?;
@@ -2244,12 +2284,19 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
             test_args.extend(["--skip", name]);
         }
     }
-    let (ok, text) = run_phase(
+    let stop = StopOnSignal::hold();
+    let (ok, text) = run_test_phase(
         &log_path,
         "cargo test -p <crate> [filter]",
         &cargo,
         &test_args,
+        stop.flag(),
     )?;
+    // A stopped run has no verdict and starts no lint.
+    if let Some(signal) = stop.signal() {
+        return Ok(ExitCode::from(128 + signal as u8));
+    }
+    drop(stop);
     let verdict = summarize_test_output(&text);
     summary.test_phase(ok, &verdict, known);
     // **A narrow run leaves the same machine verdict a test job does**, so a CI

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 /// **How long one test binary may run.** The slowest binary of a recent green run
@@ -62,10 +62,12 @@ struct Watch {
 }
 
 impl Watch {
-    fn new(path: &Path) -> std::io::Result<Watch> {
+    /// Reads what is written from `position` on. A log that earlier phases wrote
+    /// to holds their `Running` lines, which start nothing here.
+    fn new(path: &Path, position: u64) -> std::io::Result<Watch> {
         Ok(Watch {
             file: File::open(path)?,
-            position: 0,
+            position,
             partial: String::new(),
         })
     }
@@ -205,8 +207,9 @@ pub fn run_job_for(
     clock: Clock,
 ) -> std::io::Result<Option<bool>> {
     use std::os::unix::process::CommandExt;
+    let from = std::fs::metadata(output)?.len();
     let mut watch = (clock == Clock::PerExecutable)
-        .then(|| Watch::new(output))
+        .then(|| Watch::new(output, from))
         .transpose()?;
     let mut child = command.process_group(0).spawn()?;
     let mut since = (clock == Clock::FromSpawn).then(Instant::now);
@@ -284,6 +287,11 @@ pub fn run_job_for(
                 format!("{label} ({running})")
             };
             writeln!(&*note, "\n{}", timed_out_line(&what, limit.as_secs_f64()))?;
+            let printed = std::fs::read(output)?;
+            let printed = String::from_utf8_lossy(&printed[from as usize..]);
+            for test in unfinished(&printed) {
+                writeln!(&*note, "{MARKER} test {test} had not finished")?;
+            }
             return Ok(Some(false));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -295,6 +303,79 @@ pub fn run_job_for(
 /// build their text from it, so a case cannot hold a spelling the bar never prints.
 pub(crate) fn timed_out_line(what: &str, seconds: f64) -> String {
     format!("{MARKER} {what} was still running after {seconds}s and was killed")
+}
+
+/// **The tests a killed binary had not finished**: libtest names each test that
+/// runs long, and a test that ends prints its result line.
+fn unfinished(printed: &str) -> Vec<&str> {
+    printed
+        .lines()
+        .filter_map(|line| {
+            let (name, _) = line
+                .strip_prefix("test ")?
+                .split_once(" has been running for over ")?;
+            let ended = format!("test {name} ");
+            let finished = printed
+                .lines()
+                .any(|line| line.starts_with(&ended) && line.contains(" ... "));
+            (!finished).then_some(name)
+        })
+        .collect()
+}
+
+/// The signal that told this run to stop, or 0.
+static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);
+static STOP_ASKED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn ask_to_stop(signal: libc::c_int) {
+    STOP_SIGNAL.store(signal, Ordering::SeqCst);
+    STOP_ASKED.store(true, Ordering::SeqCst);
+}
+
+/// **A hold on the signals that end a run.** A command [`run_job`] started leads a
+/// group of its own, which a signal to the bar or to its group does not reach.
+/// While this is held, such a signal sets [`StopOnSignal::flag`] instead, so the
+/// run kills the command's group before it ends. Dropping it puts the earlier
+/// handlers back. A signal the parent ignored stays ignored.
+pub struct StopOnSignal {
+    earlier: Vec<(libc::c_int, libc::sighandler_t)>,
+}
+
+impl StopOnSignal {
+    pub fn hold() -> StopOnSignal {
+        let handler = ask_to_stop as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        let earlier = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP]
+            .into_iter()
+            .map(|signal| {
+                // SAFETY: the handler only stores to two atomics.
+                let was = unsafe { libc::signal(signal, handler) };
+                if was == libc::SIG_IGN {
+                    // SAFETY: puts back the disposition just read.
+                    unsafe { libc::signal(signal, was) };
+                }
+                (signal, was)
+            })
+            .collect();
+        StopOnSignal { earlier }
+    }
+
+    pub fn flag(&self) -> &'static AtomicBool {
+        &STOP_ASKED
+    }
+
+    /// The signal that arrived, if one did.
+    pub fn signal(&self) -> Option<i32> {
+        Some(STOP_SIGNAL.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
+    }
+}
+
+impl Drop for StopOnSignal {
+    fn drop(&mut self) {
+        for (signal, was) in &self.earlier {
+            // SAFETY: puts back the disposition `hold` read.
+            unsafe { libc::signal(*signal, *was) };
+        }
+    }
 }
 
 /// **The binaries that timed out**, one verdict line each, read from the text the
