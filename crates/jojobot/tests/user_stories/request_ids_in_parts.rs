@@ -1086,20 +1086,20 @@ async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_ag
 #[tokio::test]
 async fn another_bot_reusing_an_id_leaves_a_half_written_call_to_its_owner() {
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    for bot in ["bot:delta", "bot:krusty", "bot:moe"] {
+    for bot in ["bot:delta", "bot:patty", "bot:moe"] {
         gamma.add(bot, bot).await;
     }
     let delta = story.as_bot("bot:delta").await;
     let args = |bot: &str| json!({ "bot": bot, "prose": CHARTER, "request_id": "shared-1" });
 
     story.fails_the_next_commit_of("charter_change");
-    gamma.refused("set_charter", args("bot:krusty")).await;
+    gamma.refused("set_charter", args("bot:patty")).await;
 
     let other = delta.call("set_charter", args("bot:moe")).await.json();
     assert!(other.get("repeat").is_none(), "{other}");
     assert!(other.get("parts_already_written").is_none(), "{other}");
 
-    let finished = gamma.call("set_charter", args("bot:krusty")).await.json();
+    let finished = gamma.call("set_charter", args("bot:patty")).await.json();
     assert_eq!(
         finished["parts_already_written"],
         json!(["charter"]),

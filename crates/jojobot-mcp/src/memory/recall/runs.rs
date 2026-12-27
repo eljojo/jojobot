@@ -102,6 +102,9 @@ impl Show<'_> {
             };
             let row = self.run_row(doc)?;
             let mut parts = self.alone(Vec::new(), Left::default(), row);
+            parts
+                .core
+                .extend(self.values_in_use(&|key| Vec::from_iter(doc.fields.get(key).cloned())));
             parts.layers.extend(self.said_to_nobody(asker, noun));
             return Ok(parts);
         }
@@ -140,7 +143,11 @@ impl Show<'_> {
             .fields
             .iter()
             .any(|field| field.scope == graph::Scope::Record);
-        docs.retain(|doc| !of_records && near(doc) && tree.holds(&doc.fields));
+        // A run owes nothing, is no work to start and waits for no review.
+        let passes = self.passes;
+        let none =
+            of_records || passes.owed_on.is_some() || passes.ready.is_some() || passes.unreviewed;
+        docs.retain(|doc| !none && near(doc) && tree.holds(&doc.fields));
         let mut picked = Picked::default();
         if let Some(order) = &select.order {
             let (kinds, kind) = (self.now.kind_set(), select.kind.map(|kind| kind.as_token()));
@@ -178,7 +185,6 @@ impl Show<'_> {
                         }),
                     )
                 },
-                value: &|at, key| docs[at].fields.get(key).cloned(),
                 also_left_out,
             },
         )?;
@@ -188,6 +194,11 @@ impl Show<'_> {
                 .push(Layer::core("own_runs_excluded", own.into()));
         }
         parts.core.insert("withheld".into(), withheld.into());
+        parts.core.extend(self.values_in_use(&|key| {
+            docs.iter()
+                .filter_map(|doc| doc.fields.get(key).cloned())
+                .collect()
+        }));
         parts.layers.extend(self.said_to_nobody(asker, noun));
         // What the session holds is counted by the memory of things, and these are not in it.
         parts.shown.clear();

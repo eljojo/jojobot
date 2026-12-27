@@ -1356,11 +1356,6 @@ impl Jojobot {
         if known.is_ok() && of_runs.is_some_and(EntityKind::is_projected) {
             return self.recall_runs(&show, displaced, caller.as_ref());
         }
-        if let (Some(name), Ok(()), None, false) =
-            (&select.subject, &known, passes.owed_on, passes.unreviewed)
-        {
-            return self.recall_one(&show, name, displaced).await;
-        }
         let held = caller.as_ref().filter(|_| args.reship != Some(true));
         let held = held
             .map(|caller| self.registry.held_by(caller.sid.as_str()))
@@ -1375,6 +1370,9 @@ impl Jojobot {
         });
         match picked.and_then(|picked| show.kept(picked, &holds.collect())) {
             Ok(mut parts) => {
+                if show.named.is_some() && !parts.shown.is_empty() {
+                    self.put_related(&mut parts).await;
+                }
                 parts.layers.extend(displaced);
                 Ok(self.answered(&show, parts))
             }

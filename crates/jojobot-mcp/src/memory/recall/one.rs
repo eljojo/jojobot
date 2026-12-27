@@ -9,24 +9,9 @@ use super::*;
 use crate::answer::compose::{ConditionalNote, Kind, Layer, Page, PageItem, Tier};
 
 impl Jojobot {
-    /// The answer to a read that names one thing, and nothing that asks for others.
-    pub(super) async fn recall_one(
-        &self,
-        show: &Show<'_>,
-        name: &EntityId,
-        more: Vec<Layer>,
-    ) -> Result<Answer, McpError> {
-        let mut parts = match show.one(name) {
-            Ok(parts) => parts,
-            Err(damage) => {
-                return match damaged_things_unreadable(&damage) {
-                    Some(answer) => Ok(answer),
-                    None => memory_declined("recall", damage),
-                };
-            }
-        };
-        parts.layers.extend(more);
-        // A hint never refuses an answer the memory can give.
+    /// **What the word search calls near the named thing.** A hint never refuses an answer the
+    /// memory can give.
+    pub(super) async fn put_related(&self, parts: &mut Parts) {
         match self.search.related(&parts.shown[0]).await {
             Ok(related) if !related.is_empty() => {
                 let related: Vec<_> = related
@@ -38,7 +23,6 @@ impl Jojobot {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "related is left out of a recall"),
         }
-        Ok(self.answered(show, parts))
     }
 
     /// An answer whose things are credited as this moment showed them.
@@ -84,7 +68,7 @@ pub(super) struct Parts {
 
 impl Show<'_> {
     /// The thing the call names, behind the decisions that stand in front of it.
-    fn one(&self, name: &EntityId) -> Result<Parts, MemoryError> {
+    pub(super) fn one(&self, name: &EntityId) -> Result<Parts, MemoryError> {
         let thing = self.now.thing(name)?;
         let near = self.near_day(&thing.claims()?);
         let (mut left, mut leads, mut unreadable) = (Left::default(), Vec::new(), Damaged::new());
@@ -92,11 +76,17 @@ impl Show<'_> {
             .decisions()
             .into_iter()
             .partition(|decision| decision.row.archived.is_none());
+        // A decision comes whole: what the call asks of the thread says nothing about it.
+        let (select, passes) = (graph::Selection::default(), Passes::default());
+        let include = graph::Include {
+            facts: true,
+            ..graph::Include::default()
+        };
         let whole = Show {
-            include: graph::Include {
-                facts: true,
-                ..self.include
-            },
+            select: &select,
+            passes: &passes,
+            include,
+            follow: None,
             trace: None,
             ..*self
         };

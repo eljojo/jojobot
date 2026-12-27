@@ -16,17 +16,17 @@ use crate::answer::compose::{Kind, Layer, Page, PageItem, Tier};
 /// The least room a first thing leaves for the rest of the answer when it is served uncut.
 pub(super) const BESIDE_ONE: usize = 4_000;
 
-/// **How a thing of a page is read**: its row, the value of one key it holds, and what an
-/// empty answer adds to what it looked through.
+/// **How a thing of a page is read**: its row, and what an empty answer adds to what it
+/// looked through.
 pub(super) struct Source<'s> {
     pub row: &'s dyn Fn(usize) -> (EntityId, Result<Row, MemoryError>),
-    pub value: &'s dyn Fn(usize, &str) -> Option<String>,
     pub also_left_out: Vec<String>,
 }
 
 impl Show<'_> {
     /// The things a question keeps, after the questions that need more of a thing than its
-    /// values: what is owed, what can be started, what waits for a review.
+    /// values: what is owed, what can be started, what waits for a review. The one the call
+    /// names is served as that thing, and as an empty answer when a question drops it.
     pub(super) fn kept(
         &self,
         mut picked: Picked,
@@ -38,20 +38,24 @@ impl Show<'_> {
             Ok(thing) => (thing.row.id.clone(), self.show(thing)),
             Err(error) => (EntityId(picked.things[at].0.clone()), Err(error)),
         };
-        let value = |at: usize, key: &str| {
-            self.now
-                .shown_value(&picked.things[at], key)
-                .map(|value| value.into_owned())
+        let mut parts = match &self.select.subject {
+            Some(name) if !picked.things.is_empty() => self.one(name)?,
+            _ => self.many(
+                &picked,
+                holds,
+                &Source {
+                    row: &row,
+                    also_left_out: Vec::new(),
+                },
+            )?,
         };
-        let mut parts = self.many(
-            &picked,
-            holds,
-            &Source {
-                row: &row,
-                value: &value,
-                also_left_out: Vec::new(),
-            },
-        )?;
+        parts.core.extend(self.values_in_use(&|key| {
+            let held = picked
+                .things
+                .iter()
+                .filter_map(|thing| self.now.shown_value(thing, key));
+            held.map(|value| value.into_owned()).collect()
+        }));
         let because = left_out::overdue_excluded_because(&dropped.owes_nothing);
         let excluded = dropped
             .owes_nothing
@@ -86,6 +90,22 @@ impl Show<'_> {
         Ok(parts)
     }
 
+    /// The values in use under the key the call names, among those its things hold.
+    pub(super) fn values_in_use(
+        &self,
+        held: &dyn Fn(&str) -> Vec<String>,
+    ) -> Option<(String, Value)> {
+        let key = self.args.values.as_deref()?;
+        let most = self
+            .args
+            .values_most
+            .map_or(graph::WRITES_SHOWN, |most| most as usize);
+        Some((
+            "values".into(),
+            values_json(&graph::values_in_use(held(key)), key, most),
+        ))
+    }
+
     /// **A page of the things picked.** What the session already holds is served as its handle,
     /// so it costs the page no more than that.
     pub(super) fn many(
@@ -99,7 +119,6 @@ impl Show<'_> {
         let (mut rows, mut lefts, mut shown) = (Vec::new(), Vec::new(), Vec::new());
         let mut unreadable = picked.unreadable.clone();
         let mut room = text::ANSWER_CEILING;
-        let most = self.part();
         for at in (offset..picked.things.len()).take(limit) {
             let (id, mut row) = match (source.row)(at) {
                 (id, Ok(row)) => (id, row),
@@ -108,18 +127,7 @@ impl Show<'_> {
                     continue;
                 }
             };
-            if let Some((_, mut writes)) = super::trail::take_writes(&mut row.out) {
-                let older = writes.len().saturating_sub(most);
-                writes.truncate(most);
-                super::trail::put_writes(
-                    &mut row.out,
-                    writes,
-                    (older > 0).then(|| {
-                        let again = format!("recall subject: {id} with the same history and");
-                        super::trail::older(older, most, &again)
-                    }),
-                );
-            }
+            self.newest_writes(&id, &mut row);
             let (held, row, left) = (
                 holds.contains(id.as_str()),
                 Value::Object(row.out),
@@ -198,17 +206,6 @@ impl Show<'_> {
             ("merged_excluded".into(), picked.merged.into()),
             ("withheld".into(), 0.into()),
         ]);
-        if let Some(key) = &self.args.values {
-            let most = self
-                .args
-                .values_most
-                .map_or(graph::WRITES_SHOWN, |most| most as usize);
-            let held = (0..picked.things.len()).filter_map(|at| (source.value)(at, key));
-            core.insert(
-                "values".into(),
-                values_json(&graph::values_in_use(held), key, most),
-            );
-        }
         if let Some(graph::Trace::Record(address)) = self.trace {
             let home = self.now.found(&address.home)?.map(|home| home.object);
             if !picked
@@ -294,6 +291,7 @@ impl Show<'_> {
         let (args, select) = (self.args, self.select);
         let mut by = Vec::new();
         by.extend(args.view.iter().map(|view| format!("the view {view}")));
+        by.extend(args.subject.iter().map(|name| format!("subject {name}")));
         by.extend(args.kind.iter().map(|kind| format!("kind {kind}")));
         by.extend(
             args.answers_type

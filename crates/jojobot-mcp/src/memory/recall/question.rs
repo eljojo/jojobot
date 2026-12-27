@@ -212,12 +212,6 @@ impl Jojobot {
                  reads nothing — leave it out to read whatever fits"
             )));
         }
-        // **A charter IS the page**, so asking for one asks the walk for prose
-        // whether or not the caller wanted it under that name. What the caller
-        // asked for is what is SHIPPED: the charter replaces the page rather
-        // than arriving beside it, because a reader who did not ask for the
-        // page would otherwise be sent the same text twice.
-        let prose = args.prose == Some(true) || args.charter == Some(true);
         // **Which keys of each object's fields come back**, when the call or
         // the view it named said. Kept as sent: matching is by key name.
         let keys_from_view = !caller_named_keys && args.keys.is_some();
@@ -225,7 +219,7 @@ impl Jojobot {
         let record_keys = args.record_keys.as_deref();
         let include = graph::Include {
             facts: args.facts.unwrap_or(false) || record_keys.is_some(),
-            prose,
+            prose: args.prose == Some(true),
             stood_for: args.stood_for.unwrap_or(false),
             counted: args.counted.unwrap_or(false),
             status: wanted_status,

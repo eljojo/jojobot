@@ -179,8 +179,9 @@ impl<'s> Show<'s> {
             out,
             left: Left::default(),
         };
-        if hops == 0 {
-            self.trail(&thing, &mut row)?;
+        self.trail(&thing, &mut row)?;
+        if hops > 0 {
+            self.newest_writes(&thing.row.id, &mut row);
         }
         if let Some(survivor) = &thing.row.merged_into {
             row.put("status", "merged");
@@ -455,7 +456,7 @@ impl<'s> Show<'s> {
     fn page(&self, known: &Known<'_>, row: &mut Row) -> Read {
         let (bot, has) = (known.thing.is(EntityKind::BOT), known.thing.has_prose());
         let charter = bot && self.args.charter == Some(true);
-        let page = if charter || self.args.prose == Some(true) {
+        let page = if charter || self.include.prose {
             known.thing.prose()?
         } else {
             String::new()
@@ -473,9 +474,9 @@ impl<'s> Show<'s> {
                                      charter: true to read it",
             );
         }
-        match self.args.prose {
-            Some(true) => row.put("prose", page),
-            _ => row.left.account.prose += usize::from(has && !bot),
+        match self.include.prose {
+            true => row.put("prose", page),
+            false => row.left.account.prose += usize::from(has && !bot),
         }
         Ok(())
     }

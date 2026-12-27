@@ -146,6 +146,24 @@ impl Show<'_> {
     }
 }
 
+impl Show<'_> {
+    /// Keeps the newest writes of a thing that comes beside others, and names the call that
+    /// reads the rest.
+    pub(super) fn newest_writes(&self, id: &EntityId, row: &mut Row) {
+        let Some((_, mut writes)) = take_writes(&mut row.out) else {
+            return;
+        };
+        let (most, all) = (self.part(), writes.len());
+        writes.truncate(most);
+        let again = format!("recall subject: {id} with the same history and");
+        put_writes(
+            &mut row.out,
+            writes,
+            (all > most).then(|| older(all - most, most, &again)),
+        );
+    }
+}
+
 /// The block that names the writes a history left out, and the call that reads them.
 pub(super) fn older(count: usize, offset: usize, again: &str) -> Value {
     json!({

@@ -252,7 +252,7 @@ fn two_faults_are_told_in_the_order() {
             name: "a malformed write before a missing subject",
             request: CaptureRequest {
                 sets: BTreeSet::from(["absent".to_string()]),
-                ..request("nobody")
+                ..request("no-such-bike")
             },
             refused: MemoryError::InvalidFact(
                 "'absent' is named as a setting but carries no value: a setting is a key with a \
@@ -264,9 +264,9 @@ fn two_faults_are_told_in_the_order() {
             name: "a missing subject before a missing edge object",
             request: CaptureRequest {
                 edge: Some((EdgeShape::About, "thing:omega".into())),
-                ..request("nobody")
+                ..request("no-such-bike")
             },
-            refused: unknown("nobody".into(), Vec::new()),
+            refused: unknown("no-such-bike".into(), Vec::new()),
         },
         Row {
             name: "a missing edge object before a missing ref",
@@ -290,22 +290,22 @@ fn two_faults_are_told_in_the_order() {
             name: "a missing source before a missing reference field object",
             request: CaptureRequest {
                 fields: BTreeMap::from([("ref-key".into(), "person:moe".into())]),
-                derived_from: Some("nobody#f1".into()),
+                derived_from: Some("no-such-bike#f1".into()),
                 ..request("alpha")
             },
             refused: MemoryError::UnknownEntity {
-                attempted: "thing:nobody".into(),
+                attempted: "thing:no-such-bike".into(),
                 nearest: Vec::new(),
             },
         },
         Row {
             name: "a source whose home is unknown",
             request: CaptureRequest {
-                derived_from: Some("nobody#f1".into()),
+                derived_from: Some("no-such-bike#f1".into()),
                 ..request("alpha")
             },
             refused: MemoryError::UnknownEntity {
-                attempted: "thing:nobody".into(),
+                attempted: "thing:no-such-bike".into(),
                 nearest: Vec::new(),
             },
         },
@@ -483,20 +483,20 @@ fn own_fields_stay_while_settings_and_computed_keys_reach() {
     assert_eq!(held["computed_key"], "c");
 }
 
-/// A container `coll` numbering by `num`, with a live member holding 1, an
+/// A container `piano` numbering by `num`, with a live member holding 1, an
 /// archived member holding 2, and a member `m3` holding nothing yet.
 fn numbered_world() -> (State, Vec<DeclaredType>) {
     numbered_world_holding("1")
 }
 
-/// The numbered world with `first` as the number the live member m1 holds.
+/// The numbered world with `first` as the number the live member kettle holds.
 fn numbered_world_holding(first: &str) -> (State, Vec<DeclaredType>) {
     let member = |id: &str, archived: bool| {
         vec![
             ClaimEvent::ObjectCreated {
                 object: object(id),
                 body: ObjectBody {
-                    parent: Some(object("coll")),
+                    parent: Some(object("piano")),
                     archived,
                     ..body("thing", id)
                 },
@@ -514,10 +514,10 @@ fn numbered_world_holding(first: &str) -> (State, Vec<DeclaredType>) {
         ]
     };
     let events = [
-        thing("coll"),
-        holds("c1", "coll", NUMBERS_BY, "num"),
-        member("m1", false),
-        holds("n1", "m1", "num", first),
+        thing("piano"),
+        holds("c1", "piano", NUMBERS_BY, "num"),
+        member("kettle", false),
+        holds("n1", "kettle", "num", first),
         member("m2", true),
         holds("n2", "m2", "num", "2"),
         member("m3", false),
@@ -541,7 +541,7 @@ fn a_member_cannot_take_a_number_another_member_holds() {
     let (state, declared) = numbered_world();
     let held = |number: u64, holder: &str| {
         Err(MemoryError::NumberTaken {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             number,
             holder: handled(holder),
@@ -550,7 +550,7 @@ fn a_member_cannot_take_a_number_another_member_holds() {
     };
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", "1")),
-        held(1, "m1"),
+        held(1, "kettle"),
         "a live member's number"
     );
     assert_eq!(
@@ -563,7 +563,7 @@ fn a_member_cannot_take_a_number_another_member_holds() {
         "a number nobody holds"
     );
     assert!(
-        prepare(&state, &declared, &numbering("m1", "1")).is_ok(),
+        prepare(&state, &declared, &numbering("kettle", "1")).is_ok(),
         "a member keeps writing the number it holds"
     );
 }
@@ -594,7 +594,7 @@ fn a_linked_value_refused_as_a_number_keeps_the_input_spelling() {
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", input)),
         Err(MemoryError::NotANumber {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             value: input.to_string(),
         })
@@ -723,13 +723,13 @@ fn a_counter_member_is_judged_on_the_total_of_its_writes() {
     let (state, _) = numbered_world();
     let declared = vec![DeclaredType::new("a-counter", vec![Field::summing("num")])];
     assert!(
-        prepare(&state, &declared, &numbering("m1", "0")).is_ok(),
+        prepare(&state, &declared, &numbering("kettle", "0")).is_ok(),
         "the member keeps the total it holds"
     );
     assert_eq!(
-        prepare(&state, &declared, &numbering("m1", "-1")),
+        prepare(&state, &declared, &numbering("kettle", "-1")),
         Err(MemoryError::NotANumber {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             value: "0".into(),
         }),
@@ -742,13 +742,13 @@ fn a_counter_member_is_judged_on_the_total_of_its_writes() {
 fn a_missing_source_is_told_before_a_held_number() {
     let (state, declared) = numbered_world();
     let request = CaptureRequest {
-        derived_from: Some("nobody#f1".into()),
+        derived_from: Some("no-such-bike#f1".into()),
         ..numbering("m3", "1")
     };
     assert_eq!(
         prepare(&state, &declared, &request),
         Err(MemoryError::UnknownEntity {
-            attempted: "thing:nobody".into(),
+            attempted: "thing:no-such-bike".into(),
             nearest: Vec::new()
         })
     );
@@ -767,7 +767,7 @@ fn a_member_cannot_take_a_number_a_taken_back_claim_held() {
     );
     apply(&mut state, &archived("t1", "f1", "m3"));
     let retired = Err(MemoryError::NumberRetired {
-        collection: "thing:coll".into(),
+        collection: "thing:piano".into(),
         key: "num".into(),
         number: 4,
         next: 5,
@@ -778,7 +778,7 @@ fn a_member_cannot_take_a_number_a_taken_back_claim_held() {
         "the member that held it"
     );
     assert_eq!(
-        prepare(&state, &declared, &numbering("m1", "4")),
+        prepare(&state, &declared, &numbering("kettle", "4")),
         retired,
         "another member"
     );
@@ -812,7 +812,7 @@ fn a_number_stays_retired_after_its_container_is_merged() {
         &mut state,
         &ClaimEvent::ObjectsMerged {
             folded: object("old"),
-            survivor: object("coll"),
+            survivor: object("piano"),
             records: Vec::new(),
             writes: Vec::new(),
         },
@@ -820,7 +820,7 @@ fn a_number_stays_retired_after_its_container_is_merged() {
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", "5")),
         Err(MemoryError::NumberRetired {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             number: 5,
             next: 6,
@@ -1318,7 +1318,7 @@ fn server_written_keys_are_reserved_except_for_engine_or_derived_writes() {
 #[test]
 fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
     let (state, declared) = numbered_world();
-    for member in ["m1", "m3"] {
+    for member in ["kettle", "m3"] {
         for bad in ["two", "0", "-1", "2.5", "04", ""] {
             assert!(
                 matches!(
@@ -1329,9 +1329,9 @@ fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
             );
         }
     }
-    // m1 holds 1; giving it 3 would free 1.
+    // kettle holds 1; giving it 3 would free 1.
     assert!(matches!(
-        prepare(&state, &declared, &numbering("m1", "3")),
+        prepare(&state, &declared, &numbering("kettle", "3")),
         Err(crate::memory::MemoryError::NumberFreed { number: 1, .. })
     ));
 }
@@ -1347,10 +1347,10 @@ fn the_highest_number_a_member_can_hold_still_leaves_a_next() {
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", &highest)),
         Err(MemoryError::NumberTaken {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             number: u64::MAX - 1,
-            holder: "thing:m1".into(),
+            holder: "thing:kettle".into(),
             next: u64::MAX,
         }),
         "a held number is refused and the next one does not overflow"
@@ -1789,7 +1789,7 @@ fn padded_capture_key_keeps_its_targets_and_setting_class() {
 fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
     let (state, declared) = world();
     let draft = |change: &dyn Fn(&mut Draft)| {
-        let mut base = request("nobody");
+        let mut base = request("no-such-bike");
         change(&mut base.draft);
         base
     };
@@ -1827,7 +1827,7 @@ fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
     assert!(matches!(
         invalid(CaptureRequest {
             fields: BTreeMap::from([("k".into(), "@#x".into())]),
-            ..request("nobody")
+            ..request("no-such-bike")
         }),
         MemoryError::InvalidFact(_)
     ));
@@ -2467,25 +2467,25 @@ fn a_number_written_before_it_was_numbered_is_not_issued() {
         ]
     };
     let events = [
-        thing("coll"),
+        thing("piano"),
         // before the collection numbers anything
-        member("m1", Some("coll")),
-        taken_back("n1", "m1", "5"),
+        member("kettle", Some("piano")),
+        taken_back("n1", "kettle", "5"),
         // before the member joins
         member("m2", None),
         taken_back("n2", "m2", "6"),
         vec![
-            created("c1", claim("f1", "coll", "c", 1)),
-            write("c1", "coll", NUMBERS_BY, 1, "num"),
+            created("c1", claim("f1", "piano", "c", 1)),
+            write("c1", "piano", NUMBERS_BY, 1, "num"),
         ],
         vec![ClaimEvent::ObjectRevised {
             object: object("m2"),
             body: ObjectBody {
-                parent: Some(object("coll")),
+                parent: Some(object("piano")),
                 ..body("thing", "m2")
             },
         }],
-        member("m3", Some("coll")),
+        member("m3", Some("piano")),
         // after: a taken-back number is retired for good
         taken_back("n3", "m3", "7"),
     ]
@@ -3238,9 +3238,9 @@ fn a_stored_thoughts_first_run_identifies_its_writer() {
 fn a_refusal_is_answered_from_the_state_that_refused() {
     let (state, declared) = world();
     assert_eq!(
-        prepare(&state, &declared, &request("nobody")).unwrap_err(),
+        prepare(&state, &declared, &request("no-such-bike")).unwrap_err(),
         MemoryError::Blocked {
-            attempted: crate::memory::EntityId("thing:nobody".into()),
+            attempted: crate::memory::EntityId("thing:no-such-bike".into()),
             candidates: Vec::new(),
         }
     );
@@ -3256,10 +3256,10 @@ fn a_refusal_is_answered_from_the_state_that_refused() {
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", "1")).unwrap_err(),
         MemoryError::NumberTaken {
-            collection: "thing:coll".into(),
+            collection: "thing:piano".into(),
             key: "num".into(),
             number: 1,
-            holder: "thing:m1".into(),
+            holder: "thing:kettle".into(),
             next: 3,
         }
     );
