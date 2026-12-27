@@ -1066,11 +1066,6 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-nested-survivor",
     "thing:contract-nested-object",
     "thing:contract-nested-own",
-    "bot:krusty",
-    "promise:call-back",
-    "thing:coll",
-    "thing:m1",
-    "thing:nobody",
 ];
 
 pub const ORDINANCES: &[&str] = &[
