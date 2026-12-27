@@ -46,7 +46,9 @@ mod tests {
         mut args: serde_json::Value,
     ) -> serde_json::Value {
         use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
-        args["sid"] = TEST_SID.into();
+        if args["sid"].is_null() {
+            args["sid"] = TEST_SID.into();
+        }
         let request = serde_json::from_value(serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": verb, "arguments": args}
