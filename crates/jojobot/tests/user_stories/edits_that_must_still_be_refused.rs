@@ -128,3 +128,27 @@ async fn an_edit_to_a_schedule_read_off_nothing_lands_as_an_inference() {
         .json();
     assert_eq!(edited["derived"]["provenance"], "inference", "{edited}");
 }
+
+/// A single tick is told as a tick when `ticks` is sent as null beside it.
+#[tokio::test]
+async fn a_tick_beside_null_ticks_answers_as_a_tick() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "Alpha").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "user-named",
+               "parent": "project:alpha", "sets": {"tick": "sink"}}),
+    )
+    .await;
+    let tent = written(&s, "list:packing", "tent", json!({})).await;
+
+    let ticked = s
+        .call(
+            "capture",
+            json!({"subject": "list:packing", "content": "packed", "ticks": null,
+                   "tick": {"entry": tent, "act": "done"}}),
+        )
+        .await
+        .json();
+    assert!(ticked["ticked"].is_object(), "{ticked}");
+}
