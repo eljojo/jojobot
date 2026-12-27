@@ -5,7 +5,7 @@
 
 use super::claim_room::RecordRoom;
 use super::declined::TokenSlot;
-use super::documents::{live_sections, run_of};
+use super::documents::{document_receipt, keys_behind, live_sections, run_of};
 use super::writing::{Halt, Writing};
 use super::written::{Refused, scan};
 use super::*;
@@ -13,7 +13,7 @@ use crate::changed::Changed;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
 use jojobot_domain::memory::document::{self, Section};
-use jojobot_domain::memory::{mention, numbered, order};
+use jojobot_domain::memory::{mention, numbered};
 
 /// **The widest order key a section can be minted.** The size check measures a
 /// section's record with a key this long, so a key that is shorter once minted
@@ -201,15 +201,14 @@ impl Jojobot {
         if put.cut_for_size > 0 {
             body["cut_for_size"] = put.cut_for_size.into();
         }
-        let mut layers = put.changed.layers();
-        layers.extend(crate::answer::postcondition_layers(format!(
+        let holds = format!(
             "{} written on {}, in order, at the `addresses` listed. read_document returns the \
              file; update_fact on a section's address edits that section alone, and with \
              `after` moves it.",
             crate::answer::counted(put.addresses.len(), "section", "sections"),
             put.subject
-        )));
-        Ok(call.receipt(body, layers))
+        );
+        Ok(document_receipt(call, body, put.changed, holds))
     }
 
     /// The decision of a put: see [`Self::put_markdown`].
@@ -220,8 +219,9 @@ impl Jojobot {
         // What the new sections sit behind and before: the order keys, and the edges whose
         // seams the put joins.
         let mut behind: Option<(document::Edges, Option<String>)> = None;
-        let (lower, upper) = match &asked.after {
-            None if live.is_empty() => (None, None),
+        // Which section they follow, `None` for a document that holds none.
+        let follows = match &asked.after {
+            None if live.is_empty() => None,
             None => {
                 return Err(MemoryError::InvalidFact(format!(
                     "{} already has {} live sections, and putting a file onto it with no \
@@ -258,10 +258,7 @@ impl Jojobot {
                     live.get(end + 1)
                         .map(|next| next.section.edges.lead.clone()),
                 ));
-                (
-                    Some(live[end].order.clone()),
-                    live.get(end + 1).map(|h| h.order.clone()),
-                )
+                Some(end)
             }
         };
 
@@ -324,7 +321,7 @@ impl Jojobot {
             chunks.extend(pieces);
         }
         let orders =
-            order::spread(lower.as_deref(), upper.as_deref(), chunks.len()).map_err(|e| {
+            keys_behind(&live.iter().collect::<Vec<_>>(), follows, chunks.len()).map_err(|e| {
                 MemoryError::InvalidFact(format!(
                     "no room is left to place the new sections there: {e}"
                 ))

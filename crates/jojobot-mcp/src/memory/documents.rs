@@ -648,14 +648,13 @@ impl Jojobot {
                 "archived": restored.archived,
             },
         });
-        let mut layers = restored.changed.layers();
-        layers.extend(crate::answer::postcondition_layers(format!(
+        let holds = format!(
             "{} was put back as it stood at {moment}: {}. read_document returns it, \
              and the history of every section still holds every version.",
             restored.subject,
             crate::answer::counted(changed_count, "write", "writes")
-        )));
-        Ok(call.receipt(body, layers))
+        );
+        Ok(document_receipt(call, body, restored.changed, holds))
     }
 
     /// [`facts_as_of_in`], over the State as it stands.
@@ -667,6 +666,34 @@ impl Jojobot {
         self.reads
             .at(|state| facts_as_of_in(state, subject, moment))?
     }
+}
+
+/// **The order keys of `count` sections placed right behind `sections[behind]`**, or of the
+/// first sections of a document that holds none. A put and a move both mint their keys here.
+/// A restore mints none: it gives each section back the key it held.
+pub(super) fn keys_behind(
+    sections: &[&Held<'_>],
+    behind: Option<usize>,
+    count: usize,
+) -> Result<Vec<String>, order::OrderError> {
+    let lower = behind.map(|at| sections[at].order.as_str());
+    let upper = behind
+        .and_then(|at| sections.get(at + 1))
+        .map(|next| next.order.as_str());
+    order::spread(lower, upper, count)
+}
+
+/// **The receipt of a call that wrote a whole document**, a put or a restore: what the call
+/// did, what changed on the document, and one sentence that says what holds now.
+pub(super) fn document_receipt(
+    call: &Writing<'_>,
+    body: serde_json::Value,
+    changed: Changed,
+    holds: String,
+) -> Answer {
+    let mut layers = changed.layers();
+    layers.extend(crate::answer::postcondition_layers(holds));
+    call.receipt(body, layers)
 }
 
 /// **Plan the move of the section at `address` behind the section `after`
@@ -734,12 +761,8 @@ pub(crate) fn plan_move(
         .iter()
         .position(|held| is(held, &live[target_end].fact.address()))
         .expect("the target's last chunk is among the sections that stay");
-    let orders = order::spread(
-        Some(&remaining[behind].order),
-        remaining.get(behind + 1).map(|held| held.order.as_str()),
-        run.len(),
-    )
-    .map_err(|e| refused(format!("No room is left to place it there: {e}")))?;
+    let orders = keys_behind(&remaining, Some(behind), run.len())
+        .map_err(|e| refused(format!("No room is left to place it there: {e}")))?;
     let mut orders = orders.into_iter();
     let head_order = orders.next().expect("one order for the section itself");
     // The chunks in the order they read now, which after a move that
