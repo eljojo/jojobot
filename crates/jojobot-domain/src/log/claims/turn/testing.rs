@@ -202,39 +202,37 @@ pub fn prepare(
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
     let (sent, draft) = (request.clone(), request.draft.clone());
     let (drop, drop_because) = sent.drop.map(|(victim, why)| (at(&victim), why)).unzip();
-    let fact = NewFact {
-        details: draft.details,
-        provenance: draft.provenance,
-        standing: Some(draft.standing),
-        status: draft.status,
-        attributes: draft.attributes,
-        receipt: draft.receipt,
-        app_stamp: draft.app,
-        edge: sent.edge.map(|(shape, object)| Edge {
-            shape,
-            object: EntityId(handled(&object)),
-        }),
-        refs: sent
-            .refs
-            .iter()
-            .map(|name| EntityId(handled(name)))
-            .collect(),
-        fields: sent.fields,
-        sets: sent.sets,
-        derived: sent.derived,
-        verb_labels: sent.verb_labels,
-        derived_from: sent.derived_from.map(|source| at(&source)),
-        borrow: sent.borrow,
-        drop,
-        drop_because,
-        needs_override: sent.needs_override,
-        aged_before: sent.door.aged_before,
-        ..NewFact::about(
-            EntityId(handled(&sent.subject)),
-            draft.content,
-            draft.recorded_at,
-        )
-    };
+    let mut fact = crate::testing::build_new_fact(
+        EntityId(handled(&sent.subject)),
+        draft.content,
+        draft.recorded_at,
+    );
+    fact.details = draft.details;
+    fact.provenance = draft.provenance;
+    fact.standing = Some(draft.standing);
+    fact.status = draft.status;
+    fact.attributes = draft.attributes;
+    fact.receipt = draft.receipt;
+    fact.app_stamp = draft.app;
+    fact.edge = sent.edge.map(|(shape, object)| Edge {
+        shape,
+        object: EntityId(handled(&object)),
+    });
+    fact.refs = sent
+        .refs
+        .iter()
+        .map(|name| EntityId(handled(name)))
+        .collect();
+    fact.fields = sent.fields;
+    fact.sets = sent.sets;
+    fact.derived = sent.derived;
+    fact.verb_labels = sent.verb_labels;
+    fact.derived_from = sent.derived_from.map(|source| at(&source));
+    fact.borrow = sent.borrow;
+    fact.drop = drop;
+    fact.drop_because = drop_because;
+    fact.needs_override = sent.needs_override;
+    fact.aged_before = sent.door.aged_before;
     let by_caller = sent.route == Route::Verb;
     memory::validate_new_fact_in(&state.kind_set(), &fact)?;
     let mut laid = Laid::new(state, declared, sent.record, fact, by_caller)?;
