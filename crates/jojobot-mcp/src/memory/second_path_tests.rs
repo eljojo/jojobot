@@ -251,7 +251,7 @@ async fn c2_an_apps_creation_with_only_a_label_is_refused_over_the_real_store() 
     an_apps_creation_with_only_a_label_is_refused(real_store("second-path-app").await).await;
 }
 
-async fn an_old_bot_creation_sent_again_gets_its_box(world: World) {
+async fn an_old_bot_creation_sent_again_is_refused(world: World) {
     ensure(&world.jojobot, "bot:otto").await;
     let sid = writing_as(&world.jojobot);
     let arguments = json!({"kind": "bot", "handle": "sigma", "name": "Sigma",
@@ -274,26 +274,20 @@ async fn an_old_bot_creation_sent_again_gets_its_box(world: World) {
     assert!(landed.is_ok(), "{landed:?}");
 
     let again = world.under_id("add_entity", arguments).await;
-    let posted = world
-        .say(
-            "post_message",
-            json!({"to": "bot:sigma", "body": "the box is there", "sid": sid}),
-        )
-        .await;
-    assert_ne!(posted["status"], "blocked", "{again} then {posted}");
+    assert_eq!(again["status"], "blocked", "{again}");
 }
 
 #[tokio::test]
-async fn c3_an_old_bot_creation_sent_again_gets_its_box() {
-    an_old_bot_creation_sent_again_gets_its_box(in_memory()).await;
+async fn c3_an_old_bot_creation_sent_again_is_refused() {
+    an_old_bot_creation_sent_again_is_refused(in_memory()).await;
 }
 
 #[tokio::test]
-async fn c3_an_old_bot_creation_sent_again_gets_its_box_over_the_real_store() {
-    an_old_bot_creation_sent_again_gets_its_box(real_store("second-path-box").await).await;
+async fn c3_an_old_bot_creation_sent_again_is_refused_over_the_real_store() {
+    an_old_bot_creation_sent_again_is_refused(real_store("second-path-box").await).await;
 }
 
-async fn an_old_cut_list_is_finished_by_the_same_call(world: World) {
+async fn an_old_cut_list_sent_again_is_refused(world: World) {
     for thing in ["bot:otto", "bot:defrag", "thing:alpha", "thing:beta"] {
         ensure(&world.jojobot, thing).await;
     }
@@ -319,21 +313,22 @@ async fn an_old_cut_list_is_finished_by_the_same_call(world: World) {
     let alpha = world.claims("thing:alpha");
 
     let again = world.under_id("update_entity", arguments).await;
+    assert_eq!(again["status"], "blocked", "{again}");
     assert!(
-        world.held("thing:beta").contains_key("defragged_at"),
-        "the rest is marked: {again}"
+        !world.held("thing:beta").contains_key("defragged_at"),
+        "nothing more is marked: {again}"
     );
     assert_eq!(world.claims("thing:alpha"), alpha, "marked once: {again}");
 }
 
 #[tokio::test]
-async fn c5_an_old_cut_list_is_finished_by_the_same_call() {
-    an_old_cut_list_is_finished_by_the_same_call(in_memory()).await;
+async fn c5_an_old_cut_list_sent_again_is_refused() {
+    an_old_cut_list_sent_again_is_refused(in_memory()).await;
 }
 
 #[tokio::test]
-async fn c5_an_old_cut_list_is_finished_by_the_same_call_over_the_real_store() {
-    an_old_cut_list_is_finished_by_the_same_call(real_store("second-path-list").await).await;
+async fn c5_an_old_cut_list_sent_again_is_refused_over_the_real_store() {
+    an_old_cut_list_sent_again_is_refused(real_store("second-path-list").await).await;
 }
 
 #[tokio::test]

@@ -159,14 +159,6 @@ impl Jojobot {
             )
             .into());
         }
-        // **The former writer stored a bot and its box as two parts.** One it left after the
-        // first gets its box from the same call, and nothing is made twice.
-        if args.kind.trim() == EntityKind::BOT.as_token()
-            && jojobot_domain::request::skip("entity").is_some()
-        {
-            let bot = entity_id(&self.reads.kind_set(), &args.kind, &args.handle)?;
-            return self.finish_a_bot(bot, &call).await;
-        }
         let (at_the_root, insists) = (args.root == Some(true), args.override_token.is_some());
         let mut asked = Asked::made(&self.reads.kind_set(), &mut args, call.day(None).await?)?;
         let mut floors = None;
@@ -194,35 +186,6 @@ impl Jojobot {
         let mut layers = self.taught_of_a_new_thing(&left, insists, &call).await;
         layers.extend(self.beside_what_was_shown(&left.entity, &call));
         Ok(self.receipt_of_a_thing(left, layers, &call, &sent).await)
-    }
-
-    /// **A stored bot gets the box it lacks**, under the id the former writer began with.
-    async fn finish_a_bot(&self, bot: EntityId, call: &Writing<'_>) -> Result<Answer, Halt> {
-        let held =
-            self.mailboxes.list_mailboxes().await.map_err(|unread| {
-                Halt::declined(call.verb, MemoryError::Store(unread.to_string()))
-            })?;
-        let held = held.into_iter().find(|held| held.owner == bot);
-        let held = held.map(|held| held.name.0);
-        let (id, run) = (bot.clone(), Some(call.caller.sid.as_str().to_string()));
-        let actor = Actor::Bot(call.caller.bot.clone());
-        let decide = move |turn: &mut Turn<'_>| {
-            let entity = turn.thing(&id)?;
-            let name = match held {
-                Some(name) => name,
-                None => turn.open_box(&entity.id)?.0,
-            };
-            let landed = json!({ "handle": entity.id.as_str() }).to_string();
-            Ok(((entity.id, name), landed))
-        };
-        let done = self
-            .in_a_turn_by(actor, run, call.reads.clone(), decide)
-            .await;
-        let (id, name) = done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
-        jojobot_domain::request::finished();
-        call.beat(id.as_str()).await;
-        let body = json!({ "success": true, "id": id.as_str(), "mailbox": name });
-        Ok(call.receipt(body, crate::request::resumed_layers()))
     }
 
     pub(crate) async fn rename_or_set(
@@ -573,17 +536,10 @@ impl Jojobot {
                 super::capture::BATCH_CAP
             )));
         }
-        // **The former writer marked a list one part at a time.** The same call marks the rest.
-        let unmarked: Vec<EntityId> = handles
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| jojobot_domain::request::skip(&format!("mark-{at}")).is_none())
-            .map(|(_, handle)| EntityId::person(handle))
-            .collect();
-        let already = handles.len() - unmarked.len();
         let decide = move |turn: &mut Turn<'_>| {
             let mut changed = Changed::default();
-            for handle in &unmarked {
+            for named in &handles {
+                let handle = &EntityId::person(named);
                 if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(handle) {
                     return Err(refused.into());
                 }
@@ -593,28 +549,15 @@ impl Jojobot {
                 let after = scan(&turn.now, &thing)?;
                 changed = changed.and(Changed::of_thing(before.as_ref(), after.as_ref()));
             }
-            let marked: Vec<&str> = unmarked.iter().map(EntityId::as_str).collect();
-            let landed = json!({ "reviewed": marked }).to_string();
-            Ok((changed, landed))
+            let landed = json!({ "reviewed": handles }).to_string();
+            Ok(((handles, changed), landed))
         };
-        let done = match already {
-            0 => self.in_a_turn(call, decide).await,
-            _ => {
-                let actor = Actor::Bot(call.caller.bot.clone());
-                let run = Some(call.caller.sid.as_str().to_string());
-                self.in_a_turn_by(actor, run, call.reads.clone(), decide)
-                    .await
-            }
-        };
-        let changed = done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
-        jojobot_domain::request::finished();
+        let done = self.in_a_turn(call, decide).await;
+        let (handles, changed) =
+            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
         call.beat(EntityId::person(&handles[0]).as_str()).await;
         let count = handles.len();
-        let mut body = json!({ "reviewed": { "count": count, "handles": handles } });
-        if already > 0 {
-            body["finished_a_cut_list"] =
-                json!({ "already_marked": already, "marked_now": count - already });
-        }
+        let body = json!({ "reviewed": { "count": count, "handles": handles } });
         let mut layers = changed.layers();
         layers.extend(crate::answer::postcondition_layers(format!(
             "{count} things are marked reviewed, each with its own review mark."
