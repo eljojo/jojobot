@@ -584,7 +584,8 @@ impl<'s> Show<'s> {
             .collect();
         self.block(row, "entries", shown);
         if let Some(period) = period {
-            let browsed = self.named.is_none() && self.keys.is_none();
+            // Only a browse of a kind answers with the pointer. A read by parent works each out.
+            let browsed = self.select.kind.is_some() && self.named.is_none() && self.keys.is_none();
             let plan = match self.wants("plan") {
                 true if browsed => json!({
                     "how_to_read": "recall this list by subject, or name plan in keys",
