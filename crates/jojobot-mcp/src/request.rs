@@ -379,11 +379,13 @@ fn drop_key(body: &mut Value) -> bool {
 }
 
 /// The verbs that still write in parts, which the same call sent again finishes. A capture of many
-/// claims is one of them by the name of its part.
-const IN_PARTS: [&str; 3] = ["post_message", "put_document", "set_charter"];
+/// claims is one of them by the name of its part. A put names its parts the same way and is one
+/// save, so its parts are never finished.
+const IN_PARTS: [&str; 2] = ["post_message", "set_charter"];
 
 fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
-    IN_PARTS.contains(&verb) || written.iter().all(|row| row.part.starts_with("chunk-"))
+    let chunks = written.iter().all(|row| row.part.starts_with("chunk-"));
+    IN_PARTS.contains(&verb) || (verb != "put_document" && chunks)
 }
 
 /// **The answer to a call whose id holds parts a former build left.** What was written in parts is

@@ -167,16 +167,6 @@ impl Jojobot {
         args: &PutDocumentArgs,
         markdown: &str,
     ) -> Result<Answer, Halt> {
-        // A call an earlier build began wrote one part for each section.
-        if jojobot_domain::request::recorded("chunk-0").is_some() {
-            return Err(crate::caller::handle_declined(
-                call.verb,
-                crate::answer::WayForward::person(
-                    "This request_id holds sections from the former per-section writer. Read the document and send only its missing sections under a new request_id.",
-                ),
-            )
-            .into());
-        }
         let provenance = parse_provenance(args.provenance.as_deref())?;
         let mut read_fields = std::collections::BTreeMap::new();
         for (key, sent) in [
