@@ -27,6 +27,12 @@ pub(in crate::log::claims) fn unknown_claim(state: &State, address: &str) -> Mem
     if let Some(moved) = state.already_merged(home) {
         return moved;
     }
+    no_such_claim(state, address)
+}
+
+/// [`unknown_claim`] for a source, which lists the addresses that exist on a folded thing too.
+pub(in crate::log::claims) fn no_such_claim(state: &State, address: &str) -> MemoryError {
+    let home = address.rsplit_once('#').map_or(address, |(home, _)| home);
     let Some(object) = state.resolve(home) else {
         return MemoryError::UnknownEntity {
             attempted: home.to_string(),

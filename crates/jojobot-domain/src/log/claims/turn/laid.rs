@@ -81,7 +81,13 @@ impl Laid {
             .iter()
             .map(|name| prepare::named(state, name.as_str()));
         let refs = refs.collect::<Result<_, _>>()?;
-        let source = |source: &FactAddress| located(state, &source.to_string());
+        let source = |source: &FactAddress| {
+            let spelled = source.to_string();
+            located(state, &spelled).map_err(|refused| match refused {
+                MemoryError::AlreadyMerged { .. } => prepare::patch::no_such_claim(state, &spelled),
+                refused => refused,
+            })
+        };
         let derived_from = fact.derived_from.as_ref().map(source).transpose()?;
         let content = memory::normalize_content(&fact.content);
         let details = memory::normalize_details(fact.details.as_deref());

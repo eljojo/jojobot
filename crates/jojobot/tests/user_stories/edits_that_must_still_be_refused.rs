@@ -152,3 +152,24 @@ async fn a_tick_beside_null_ticks_answers_as_a_tick() {
         .json();
     assert!(ticked["ticked"].is_object(), "{ticked}");
 }
+
+/// A source address that names no claim on a folded thing is refused with the addresses that
+/// exist.
+#[tokio::test]
+async fn a_source_that_never_existed_on_a_folded_thing_lists_the_addresses() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("topic:gamma", "Gamma").await;
+    s.add("topic:delta", "Delta").await;
+    s.add("thing:alpha", "Alpha").await;
+    let kept = written(&s, "topic:delta", "is the one kept", json!({})).await;
+    s.merge_entities("topic:gamma", "topic:delta", "entered twice", None)
+        .await;
+
+    s.refused(
+        "capture",
+        json!({"subject": "thing:alpha", "content": "comes from there",
+               "derived_from": "topic:gamma#f9"}),
+    )
+    .await
+    .says(&kept);
+}

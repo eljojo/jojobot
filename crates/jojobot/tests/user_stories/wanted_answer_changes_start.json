@@ -291,5 +291,10 @@
     "story": "edits_that_must_still_be_refused::a_tick_beside_null_ticks_answers_as_a_tick",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::a_source_that_never_existed_on_a_folded_thing_lists_the_addresses",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
