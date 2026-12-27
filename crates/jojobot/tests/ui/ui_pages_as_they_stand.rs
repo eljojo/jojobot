@@ -370,8 +370,9 @@ async fn an_archived_things_page_carries_no_mark_and_it_stays_around_its_neighbo
 }
 
 /// "Around" lists six neighbours by handle, each once, and counts the rest. A
-/// neighbour whose first claim was taken back says so, although a second claim
-/// still links it.
+/// link that a second claim still draws is not marked as taken back. A neighbour
+/// linked in two ways is judged on the first: a taken-back edge marks it while a
+/// standing mention still links it.
 #[tokio::test]
 async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back() {
     let board = seeded_log_board().await;
@@ -392,34 +393,47 @@ async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back
         ));
         fact
     };
-    let mut first_of_beta = None;
+    let mut first_claims = Vec::new();
     for handle in handles {
         add(&board, handle, &handle["topic:".len()..]).await;
-        let address = claim(&board, pointing(handle, "stands in the town")).await;
-        first_of_beta.get_or_insert(address);
+        first_claims.push(claim(&board, pointing(handle, "stands in the town")).await);
     }
     claim(&board, pointing("topic:beta", "and was seen there again")).await;
-    board
-        .stack
-        .harness
-        .writes
-        .retract(
-            &first_of_beta.expect("beta has a claim"),
-            Some("it never happened"),
-            Date::constant(2026, 3, 9),
-            &EntityId("topic:beta".into()),
-            None,
-        )
-        .await
-        .expect("the claim is taken back");
+    claim(
+        &board,
+        build_new_fact(
+            EntityId("topic:epsilon".into()),
+            "spoke of @place:shelbyville",
+            Date::constant(2026, 3, 6),
+        ),
+    )
+    .await;
+    for (handle, address) in handles.iter().zip(&first_claims).take(2) {
+        board
+            .stack
+            .harness
+            .writes
+            .retract(
+                address,
+                Some("it never happened"),
+                Date::constant(2026, 3, 9),
+                &EntityId((*handle).into()),
+                None,
+            )
+            .await
+            .expect("the claim is taken back");
+    }
 
     let page = page_over_the_log(&board, "/place:shelbyville/").await;
 
     let around = section(&page, "around");
-    assert_eq!(around.matches(">topic:beta</a>").count(), 1, "{around}");
-    assert!(around.contains(">topic:beta</a> (taken back)"), "{around}");
+    for handle in ["topic:beta", "topic:epsilon"] {
+        let listed = around.matches(&format!(">{handle}</a>")).count();
+        assert_eq!(listed, 1, "{handle}: {around}");
+    }
+    assert!(!around.contains(">topic:beta</a> (taken back)"), "{around}");
     assert!(
-        !around.contains(">topic:epsilon</a> (taken back)"),
+        around.contains(">topic:epsilon</a> (taken back)"),
         "{around}"
     );
     assert!(
