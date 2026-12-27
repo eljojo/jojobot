@@ -471,3 +471,81 @@ fn a_saved_expression_reads_with_its_inputs_as_values() {
     );
     assert!(placeholders("status != done").is_empty());
 }
+
+#[test]
+fn a_saved_key_or_bound_value_counts_only_in_a_complete_expression() {
+    let bad = &[("label", Some("un\"safe"))];
+    let text = "$field = $label";
+    assert_eq!(placeholders_in_key_position(text), ["field"]);
+    assert!(with_inputs(text, &bound(bad)).is_err());
+    for tail in [" &&", ")", " || key ==", " || key in ()", " || \""] {
+        let broken = format!("{text}{tail}");
+        assert!(placeholders_in_key_position(&broken).is_empty());
+        assert_eq!(filled(&broken, bad), Some(broken));
+    }
+    // The first omitted value ends the term. A later quote in that term is harmless.
+    let some = bound(&[("skip", None), ("label", Some("a\"b"))]);
+    assert_eq!(with_inputs("k in ($skip, $label)", &some).unwrap(), None);
+    assert!(with_inputs("k in ($label, $skip)", &some).is_err());
+}
+
+#[test]
+fn templates_check_shape_before_a_bound_comparison_is_read() {
+    let omitted = &[("label", None)];
+    for operand in ["today+bad", "\"$label\"", "word"] {
+        let line = format!("price < {operand} && owner=$label");
+        assert_eq!(filled(&line, omitted), Some(format!("price < {operand}")));
+        assert!(parse(&line, day("2026-10-09")).is_err());
+    }
+    let at_limit = "!".repeat(MAX_DEPTH);
+    let leaf = format!("{at_limit}$key = $label");
+    assert!(parse(&leaf, day("2026-10-09")).is_ok());
+    assert!(placeholders_in_key_position(&leaf).is_empty());
+    assert_eq!(filled(&leaf, omitted), Some(leaf));
+    assert_eq!(
+        filled(&format!("{at_limit}owner=$label")[1..], omitted),
+        None
+    );
+}
+
+#[test]
+fn saved_values_keep_character_offsets_through_placeholder_and_quote() {
+    let line = "text = 日 && age > $years && tag in ($x, \"$x\", bot:alpha)";
+    let words = saved_value_words(line).unwrap();
+    let chars: Vec<_> = line.chars().collect();
+    let spans: Vec<_> = words
+        .iter()
+        .map(|v| chars[v.start..v.end].iter().collect::<String>())
+        .collect();
+    assert_eq!(spans, ["日", "$x", "$x", "bot:alpha"]);
+    assert_eq!(words[1].text, "00");
+    assert_eq!(words[2].text, "$x");
+}
+
+/// **The first mistake in the line is the one reported**: a bad relative date
+/// wins over a syntax error after it.
+#[test]
+fn a_bad_date_is_reported_before_a_later_syntax_error() {
+    for (line, position) in [
+        ("a = today+3m && )", "position 5"),
+        ("k in (today+3m, )", "position 7"),
+    ] {
+        let words = refusal(line);
+        assert!(words.contains("today+3m"), "{line}: {words}");
+        assert!(words.contains(position), "{line}: {words}");
+    }
+}
+
+/// **A template counts the term itself as one level**, so it binds one `(` fewer
+/// than a query accepts, and past that it reads nothing from the line.
+#[test]
+fn a_template_counts_its_term_as_one_level_of_parentheses() {
+    let nested = |n: usize| format!("{}$key = done{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(
+        placeholders_in_key_position(&nested(MAX_DEPTH - 1)),
+        ["key"]
+    );
+    let past = nested(MAX_DEPTH);
+    assert!(parse(&past, day("2026-10-09")).is_ok());
+    assert!(placeholders_in_key_position(&past).is_empty());
+}

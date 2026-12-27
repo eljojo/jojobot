@@ -24,7 +24,7 @@
 
 use jiff::civil::Date;
 
-use super::{Filter, Op};
+use super::{Filter, Op, Test};
 use crate::memory::MemoryError;
 use crate::memory::types::ValueType;
 
@@ -42,7 +42,7 @@ pub const MAX_DEPTH: usize = 32;
 /// Read an expression into a filter tree. `today` is the asker's day, which a
 /// relative date is resolved against.
 pub fn parse(text: &str, today: Date) -> Result<Filter, MemoryError> {
-    read(text, today).map(|(tree, _)| tree)
+    read(text, today, false).map(|(tree, _)| tree)
 }
 
 /// **The values an expression compares keys against**, in the order written, or
@@ -50,17 +50,14 @@ pub fn parse(text: &str, today: Date) -> Result<Filter, MemoryError> {
 /// word: it names no thing.
 pub fn value_words(text: &str) -> Result<Vec<ValueWord>, MemoryError> {
     // Whether it reads does not depend on the day, so a fixed one is read.
-    read(text, Date::constant(2000, 1, 1)).map(|(_, values)| values)
+    read(text, Date::constant(2000, 1, 1), false).map(|(_, values)| values)
 }
 
 /// **A day as a caller spells it, resolved**: a date written out, or `today` with
 /// days or weeks added, against the day it is handed. The one place a day a call
 /// sends is read, so it means what the same word means in an expression.
 pub fn date_word(word: &str, today: Date) -> Result<String, MemoryError> {
-    let reader = Reader {
-        tokens: Vec::new(),
-        at: 0,
-        depth: 0,
+    let reader = Query {
         today,
         values: Vec::new(),
     };
@@ -87,44 +84,16 @@ pub fn is_a_number(text: &str) -> bool {
 
 /// **The inputs a saved expression names where a key goes.** An input stands for a
 /// value, so a name there is never filled; a write that finds one refuses it.
+/// Key positions are recorded only if the *whole* template reads.
 pub fn placeholders_in_key_position(text: &str) -> Vec<String> {
-    fn walk(node: &Node, found: &mut Vec<String>) {
-        match node {
-            Node::Term(words) => {
-                if let Some(Token {
-                    kind: Kind::Word(word),
-                    ..
-                }) = words.first()
-                    && let Some(name) = word
-                        .strip_prefix('$')
-                        .filter(|name| crate::memory::view_inputs::is_a_name(name))
-                {
-                    found.push(name.to_string());
-                }
-            }
-            Node::Not(inner) | Node::Group(inner) => walk(inner, found),
-            Node::All(parts) | Node::Any(parts) => {
-                for part in parts {
-                    walk(part, found);
-                }
-            }
-        }
-    }
-    let Ok(tokens) = lex(text) else {
-        return Vec::new();
-    };
-    let mut shape = Shape {
-        tokens,
-        at: 0,
-        depth: 0,
-    };
     let mut found = Vec::new();
-    if let Some(tree) = shape.any()
-        && shape.at == shape.tokens.len()
-    {
-        walk(&tree, &mut found);
-    }
-    found
+    let parsed = template(text, |words| {
+        if let Some(name) = words[0].placeholder() {
+            found.push(name.to_string());
+        }
+        Ok(None)
+    });
+    parsed.map(|_| found).unwrap_or_default()
 }
 
 /// **The inputs a saved expression names**, as `$name` words, in the order
@@ -135,40 +104,9 @@ pub fn placeholders(text: &str) -> Vec<String> {
     };
     tokens
         .iter()
-        .filter_map(|token| match &token.kind {
-            Kind::Word(word) => word
-                .strip_prefix('$')
-                .filter(|name| crate::memory::view_inputs::is_a_name(name))
-                .map(str::to_string),
-            _ => None,
-        })
+        .filter_map(Token::placeholder)
+        .map(str::to_string)
         .collect()
-}
-
-/// **A saved expression with each `$name` standing for a value**, the same length
-/// as the name so every other place in the line stays where it was.
-fn standing(text: &str) -> String {
-    let Ok(tokens) = lex(text) else {
-        return text.to_string();
-    };
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut cut = 0;
-    for token in &tokens {
-        let Kind::Word(word) = &token.kind else {
-            continue;
-        };
-        if word
-            .strip_prefix('$')
-            .is_some_and(crate::memory::view_inputs::is_a_name)
-        {
-            out.extend(&chars[cut..token.position - 1]);
-            out.extend(std::iter::repeat_n('0', word.chars().count()));
-            cut = token.end - 1;
-        }
-    }
-    out.extend(&chars[cut..]);
-    out
 }
 
 /// **Whether a saved expression reads, with each `$name` standing for a value.**
@@ -177,13 +115,13 @@ fn standing(text: &str) -> String {
 /// is the line the reader would take. Which value a name is bound to, and
 /// whether it is the right type for the key, is a call's question.
 pub fn reads_saved(text: &str) -> Result<(), MemoryError> {
-    read(&standing(text), Date::constant(2000, 1, 1)).map(|_| ())
+    saved_value_words(text).map(|_| ())
 }
 
 /// [`value_words`] of a saved expression, with each `$name` standing for a value.
 /// A name is not a handle, so the places returned for it bind nothing.
 pub fn saved_value_words(text: &str) -> Result<Vec<ValueWord>, MemoryError> {
-    value_words(&standing(text))
+    read(text, Date::constant(2000, 1, 1), true).map(|(_, values)| values)
 }
 
 /// **A saved expression with its inputs filled in.** A `$name` the view declared
@@ -201,159 +139,7 @@ pub fn with_inputs(
     if bound.is_empty() || text.chars().count() > MAX_LENGTH {
         return Ok(Some(text.to_string()));
     }
-    let Ok(tokens) = lex(text) else {
-        return Ok(Some(text.to_string()));
-    };
-    let mut shape = Shape {
-        tokens,
-        at: 0,
-        depth: 0,
-    };
-    let Some(tree) = shape.any() else {
-        return Ok(Some(text.to_string()));
-    };
-    if shape.at != shape.tokens.len() {
-        return Ok(Some(text.to_string()));
-    }
-    filled(&tree, bound)
-}
-
-/// An expression's shape: its terms and what combines them, with the words of each
-/// term kept as they were written.
-enum Node {
-    Term(Vec<Token>),
-    Not(Box<Node>),
-    Group(Box<Node>),
-    All(Vec<Node>),
-    Any(Vec<Node>),
-}
-
-struct Shape {
-    tokens: Vec<Token>,
-    at: usize,
-    depth: usize,
-}
-
-impl Shape {
-    fn peek(&self) -> Option<&Kind> {
-        self.tokens.get(self.at).map(|t| &t.kind)
-    }
-
-    fn take(&mut self) -> Option<Token> {
-        let token = self.tokens.get(self.at).cloned();
-        self.at += token.is_some() as usize;
-        token
-    }
-
-    fn any(&mut self) -> Option<Node> {
-        let mut branches = vec![self.all()?];
-        while self.peek() == Some(&Kind::Or) {
-            self.at += 1;
-            branches.push(self.all()?);
-        }
-        Some(match branches.len() {
-            1 => branches.remove(0),
-            _ => Node::Any(branches),
-        })
-    }
-
-    fn all(&mut self) -> Option<Node> {
-        let mut parts = vec![self.unary()?];
-        while self.peek() == Some(&Kind::And) {
-            self.at += 1;
-            parts.push(self.unary()?);
-        }
-        Some(match parts.len() {
-            1 => parts.remove(0),
-            _ => Node::All(parts),
-        })
-    }
-
-    fn unary(&mut self) -> Option<Node> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return None;
-        }
-        let token = self.take()?;
-        let node = match token.kind {
-            Kind::Not => Node::Not(Box::new(self.unary()?)),
-            Kind::Open => {
-                let inner = self.any()?;
-                (self.take()?.kind == Kind::Close).then_some(())?;
-                Node::Group(Box::new(inner))
-            }
-            Kind::Word(_) => self.term(token)?,
-            _ => return None,
-        };
-        self.depth -= 1;
-        Some(node)
-    }
-
-    /// A key and what is asked of it, as the tokens it is written in.
-    fn term(&mut self, key: Token) -> Option<Node> {
-        let mut words = vec![key];
-        let value = |shape: &mut Shape, words: &mut Vec<Token>| {
-            let token = shape.take()?;
-            matches!(token.kind, Kind::Word(_) | Kind::Quoted(_)).then(|| words.push(token))
-        };
-        match self.peek() {
-            None | Some(Kind::And | Kind::Or | Kind::Close) => {}
-            Some(
-                Kind::Equals
-                | Kind::NotEquals
-                | Kind::Less
-                | Kind::LessOrEqual
-                | Kind::Greater
-                | Kind::GreaterOrEqual,
-            ) => {
-                words.push(self.take()?);
-                value(self, &mut words)?;
-            }
-            Some(Kind::Word(word)) if word == "contains" => {
-                words.push(self.take()?);
-                value(self, &mut words)?;
-            }
-            Some(Kind::Word(word)) if word == "in" => {
-                words.push(self.take()?);
-                (self.peek() == Some(&Kind::Open)).then_some(())?;
-                words.push(self.take()?);
-                value(self, &mut words)?;
-                while self.peek() == Some(&Kind::Comma) {
-                    words.push(self.take()?);
-                    value(self, &mut words)?;
-                }
-                (self.peek() == Some(&Kind::Close)).then_some(())?;
-                words.push(self.take()?);
-            }
-            Some(_) => return None,
-        }
-        Some(Node::Term(words))
-    }
-}
-
-/// The line a node stands for with the call's inputs in it, or nothing when every
-/// term in it was dropped.
-fn filled(
-    node: &Node,
-    bound: &crate::memory::view_inputs::Bound,
-) -> Result<Option<String>, MemoryError> {
-    match node {
-        Node::Term(words) => filled_term(words, bound),
-        Node::Not(inner) => Ok(filled(inner, bound)?.map(|line| format!("!{line}"))),
-        Node::Group(inner) => Ok(filled(inner, bound)?.map(|line| format!("({line})"))),
-        Node::All(parts) | Node::Any(parts) => {
-            let mut kept = Vec::new();
-            for part in parts {
-                kept.extend(filled(part, bound)?);
-            }
-            let glue = if matches!(node, Node::All(_)) {
-                " && "
-            } else {
-                " || "
-            };
-            Ok((!kept.is_empty()).then(|| kept.join(glue)))
-        }
-    }
+    template(text, |words| filled_term(words, bound)).unwrap_or_else(|| Ok(Some(text.to_string())))
 }
 
 /// One term, with each `$name` in it replaced; nothing when it uses an input that
@@ -365,12 +151,7 @@ fn filled_term(
     let mut line = String::new();
     let mut previous: Option<&Kind> = None;
     for (at, word) in words.iter().enumerate() {
-        let name = match &word.kind {
-            Kind::Word(w) if at > 0 => w
-                .strip_prefix('$')
-                .filter(|name| crate::memory::view_inputs::is_a_name(name)),
-            _ => None,
-        };
+        let name = word.placeholder().filter(|_| at != 0);
         let spelled = match name.and_then(|name| bound.get(name)) {
             // Declared and left out: the term goes.
             Some(None) => return Ok(None),
@@ -403,7 +184,7 @@ fn as_a_value(text: &str) -> Result<String, MemoryError> {
     Ok(text.to_string())
 }
 
-fn read(text: &str, today: Date) -> Result<(Filter, Vec<ValueWord>), MemoryError> {
+fn read(text: &str, today: Date, saved: bool) -> Result<(Filter, Vec<ValueWord>), MemoryError> {
     // **Checked before anything is read**, so text a caller makes huge costs
     // one count and no tokens.
     if text.chars().count() > MAX_LENGTH {
@@ -413,7 +194,16 @@ fn read(text: &str, today: Date) -> Result<(Filter, Vec<ValueWord>), MemoryError
             MAX_LENGTH + 1
         )));
     }
-    let tokens = lex(text)?;
+    let mut tokens = lex(text)?;
+    // Stand in for a declared value without moving the character offsets that
+    // mentions bind to. A quoted dollar word stays literal.
+    if saved {
+        for token in &mut tokens {
+            if token.placeholder().is_some() {
+                token.kind = Kind::Word("0".repeat(token.end - token.position));
+            }
+        }
+    }
     if tokens.is_empty() {
         return Err(refused(
             "the expression is empty. Write what the things must hold, for example \
@@ -421,17 +211,15 @@ fn read(text: &str, today: Date) -> Result<(Filter, Vec<ValueWord>), MemoryError
         ));
     }
     let mut reader = Reader {
-        tokens,
+        tokens: &tokens,
         at: 0,
         depth: 0,
-        today,
-        values: Vec::new(),
+        output: Query {
+            today,
+            values: Vec::new(),
+        },
     };
-    let tree = reader.or()?;
-    match reader.peek() {
-        None => Ok((tree, reader.values)),
-        Some(token) => Err(reader.unexpected(&token, "&&, ||, ')' or the end")),
-    }
+    Ok((reader.complete()?, reader.output.values))
 }
 
 fn refused(words: impl Into<String>) -> MemoryError {
@@ -468,6 +256,14 @@ enum Kind {
 }
 
 impl Token {
+    fn placeholder(&self) -> Option<&str> {
+        let Kind::Word(word) = &self.kind else {
+            return None;
+        };
+        word.strip_prefix('$')
+            .filter(|name| crate::memory::view_inputs::is_a_name(name))
+    }
+
     /// The token as the caller wrote it, for a refusal to quote.
     fn spelled(&self) -> String {
         match &self.kind {
@@ -559,15 +355,159 @@ fn lex(text: &str) -> Result<Vec<Token>, MemoryError> {
     Ok(tokens)
 }
 
-struct Reader {
-    tokens: Vec<Token>,
-    at: usize,
-    /// How many `(` and `!` the term being read stands inside. See [`MAX_DEPTH`].
-    depth: usize,
+/// Only an ordinary read interprets days and records the positions of values.
+/// A template binds the original tokens, even for a comparison whose operand
+/// won't be a day or a number until the caller supplies it.
+trait ReadAs {
+    type Part;
+    type Value;
+    fn join(parts: Vec<Self::Part>, all: bool) -> Self::Part;
+    fn wrap(inner: Self::Part, negated: bool) -> Self::Part;
+    fn value(&mut self, token: &Token) -> Result<Self::Value, MemoryError>;
+    fn term(
+        &mut self,
+        words: &[Token],
+        test: Predicate<'_, Self::Value>,
+    ) -> Result<Self::Part, MemoryError>;
+}
+
+// A single term. Queries resolve each value as soon as the reader reaches
+// it (including inside a list), so the earliest bad date still wins. Templates
+// only need its boundaries and use () for each value, without copying text.
+enum Predicate<'a, V> {
+    Exists,
+    Equals(V),
+    NotEquals(V),
+    In(Vec<V>),
+    Contains(V),
+    Order(Op, &'a Token),
+}
+
+struct Query {
     today: Date,
     /// The values the expression compares against with `=`, `!=`, `in` and
     /// `contains`, where they sit.
     values: Vec<ValueWord>,
+}
+
+impl ReadAs for Query {
+    type Part = Filter;
+    type Value = String;
+
+    fn join(mut parts: Vec<Filter>, all: bool) -> Filter {
+        if parts.len() == 1 {
+            parts.remove(0)
+        } else if all {
+            Filter::All(parts)
+        } else {
+            Filter::Any(parts)
+        }
+    }
+
+    fn wrap(inner: Filter, negated: bool) -> Filter {
+        if negated {
+            Filter::negated(inner)
+        } else {
+            inner
+        }
+    }
+
+    fn value(&mut self, token: &Token) -> Result<String, MemoryError> {
+        let (text, quote) = match &token.kind {
+            Kind::Word(word) => (word, 0),
+            Kind::Quoted(word) => (word, 1),
+            _ => unreachable!("the grammar requires a value"),
+        };
+        self.values.push(ValueWord {
+            start: token.position - 1 + quote,
+            end: token.end - 1 - quote,
+            text: text.clone(),
+        });
+        if quote == 1 {
+            return Ok(text.trim().to_string());
+        }
+        match self.read(text, token)? {
+            Operand::Text(text) | Operand::Day(text) => Ok(text),
+        }
+    }
+
+    fn term(
+        &mut self,
+        words: &[Token],
+        test: Predicate<'_, Self::Value>,
+    ) -> Result<Filter, MemoryError> {
+        let test = match test {
+            Predicate::Exists => Test::Exists,
+            Predicate::Equals(v) => Test::Equals(v),
+            Predicate::NotEquals(v) => Test::NotEquals(v),
+            Predicate::In(v) => Test::In(v),
+            Predicate::Contains(v) => Test::Contains(v),
+            Predicate::Order(op, token) => self.operand(op, token)?,
+        };
+        let Kind::Word(key) = &words[0].kind else {
+            unreachable!("a term starts with its key")
+        };
+        Ok(Filter::leaf(Some(key), test))
+    }
+}
+
+type Line = Result<Option<String>, MemoryError>;
+
+// A binding error waits for the complete grammar. If a later term is broken,
+// the caller needs the original line for the refusal, just as with no inputs.
+struct Template<F>(F);
+
+impl<F: FnMut(&[Token]) -> Line> ReadAs for Template<F> {
+    type Part = Line;
+    type Value = ();
+
+    fn join(mut parts: Vec<Line>, all: bool) -> Line {
+        if parts.len() == 1 {
+            return parts.remove(0);
+        }
+        let mut kept = Vec::new();
+        for part in parts {
+            kept.extend(part?);
+        }
+        Ok((!kept.is_empty()).then(|| kept.join(if all { " && " } else { " || " })))
+    }
+
+    fn wrap(inner: Line, negated: bool) -> Line {
+        Ok(inner?.map(|s| {
+            if negated {
+                format!("!{s}")
+            } else {
+                format!("({s})")
+            }
+        }))
+    }
+
+    fn value(&mut self, _: &Token) -> Result<(), MemoryError> {
+        Ok(())
+    }
+
+    fn term(&mut self, words: &[Token], _: Predicate<'_, ()>) -> Result<Line, MemoryError> {
+        Ok((self.0)(words))
+    }
+}
+
+fn template(text: &str, term: impl FnMut(&[Token]) -> Line) -> Option<Line> {
+    // Template depth includes the leaf. Query depth counts only '(' and '!'.
+    let mut reader = Reader {
+        tokens: &lex(text).ok()?,
+        at: 0,
+        depth: 1,
+        output: Template(term),
+    };
+    reader.complete().ok()
+}
+
+struct Reader<'a, B> {
+    tokens: &'a [Token],
+    at: usize,
+    /// How many `(` and `!` the term being read stands inside. See [`MAX_DEPTH`].
+    depth: usize,
+    output: B,
 }
 
 /// **A value an expression compares a key against, and where it sits.** What a
@@ -591,12 +531,20 @@ enum Operand {
     Day(String),
 }
 
-impl Reader {
-    fn peek(&self) -> Option<Token> {
-        self.tokens.get(self.at).cloned()
+impl<'a, B: ReadAs> Reader<'a, B> {
+    fn complete(&mut self) -> Result<B::Part, MemoryError> {
+        let result = self.or()?;
+        match self.peek() {
+            None => Ok(result),
+            Some(token) => Err(self.unexpected(token, "&&, ||, ')' or the end")),
+        }
     }
 
-    fn take(&mut self) -> Option<Token> {
+    fn peek(&self) -> Option<&'a Token> {
+        self.tokens.get(self.at)
+    }
+
+    fn take(&mut self) -> Option<&'a Token> {
         let token = self.peek();
         if token.is_some() {
             self.at += 1;
@@ -638,115 +586,95 @@ impl Reader {
         Ok(())
     }
 
-    fn or(&mut self) -> Result<Filter, MemoryError> {
+    fn or(&mut self) -> Result<B::Part, MemoryError> {
         let mut branches = vec![self.and()?];
         while self.peek().is_some_and(|t| t.kind == Kind::Or) {
             self.at += 1;
             branches.push(self.and()?);
         }
-        Ok(one_or(branches, Filter::Any))
+        Ok(B::join(branches, false))
     }
 
-    fn and(&mut self) -> Result<Filter, MemoryError> {
+    fn and(&mut self) -> Result<B::Part, MemoryError> {
         let mut parts = vec![self.unary()?];
         while self.peek().is_some_and(|t| t.kind == Kind::And) {
             self.at += 1;
             parts.push(self.unary()?);
         }
-        Ok(one_or(parts, Filter::All))
+        Ok(B::join(parts, true))
     }
 
-    fn unary(&mut self) -> Result<Filter, MemoryError> {
+    fn unary(&mut self) -> Result<B::Part, MemoryError> {
         let start = "a key, '!' or '('";
         let Some(token) = self.take() else {
             return Err(self.ended(start));
         };
         match &token.kind {
             Kind::Not => {
-                self.enter(&token)?;
+                self.enter(token)?;
                 let inner = self.unary()?;
                 self.depth -= 1;
-                Ok(Filter::negated(inner))
+                Ok(B::wrap(inner, true))
             }
             Kind::Open => {
-                self.enter(&token)?;
+                self.enter(token)?;
                 let inner = self.or()?;
                 self.depth -= 1;
                 match self.take() {
                     Some(Token {
                         kind: Kind::Close, ..
-                    }) => Ok(inner),
-                    Some(other) => Err(self.unexpected(&other, "&&, || or ')'")),
+                    }) => Ok(B::wrap(inner, false)),
+                    Some(other) => Err(self.unexpected(other, "&&, || or ')'")),
                     None => Err(self.ended("')' to close the '(' that opened the group")),
                 }
             }
-            Kind::Word(key) => self.term(key),
-            _ => Err(self.unexpected(&token, start)),
+            Kind::Word(_) => {
+                let start = self.at - 1;
+                let test = self.test()?;
+                self.output.term(&self.tokens[start..self.at], test)
+            }
+            _ => Err(self.unexpected(token, start)),
         }
     }
 
-    /// A key and what is asked of it.
-    fn term(&mut self, key: &str) -> Result<Filter, MemoryError> {
+    fn test(&mut self) -> Result<Predicate<'a, B::Value>, MemoryError> {
         let after_a_key = "=, !=, <, <=, >, >=, in, contains, &&, ||, ')' or the end";
         let Some(token) = self.peek() else {
-            return Ok(Filter::exists(key));
+            return Ok(Predicate::Exists);
         };
+        if matches!(token.kind, Kind::And | Kind::Or | Kind::Close) {
+            return Ok(Predicate::Exists);
+        }
+        self.at += 1;
         let op = match &token.kind {
-            Kind::And | Kind::Or | Kind::Close => return Ok(Filter::exists(key)),
-            Kind::Equals => {
-                self.at += 1;
-                return Ok(Filter::equals(key, &self.value()?));
-            }
-            Kind::NotEquals => {
-                self.at += 1;
-                return Ok(Filter::not_equals(key, &self.value()?));
-            }
-            Kind::Word(word) if word == "in" => {
-                self.at += 1;
-                let items = self.list()?;
-                let items: Vec<&str> = items.iter().map(String::as_str).collect();
-                return Ok(Filter::is_in(key, &items));
-            }
+            Kind::Equals => return Ok(Predicate::Equals(self.value()?)),
+            Kind::NotEquals => return Ok(Predicate::NotEquals(self.value()?)),
+            Kind::Word(word) if word == "in" => return Ok(Predicate::In(self.list()?)),
             Kind::Word(word) if word == "contains" => {
-                self.at += 1;
-                return Ok(Filter::contains(key, &self.value()?));
+                return Ok(Predicate::Contains(self.value()?));
             }
             Kind::Less => Op::Less,
             Kind::LessOrEqual => Op::LessOrEqual,
             Kind::Greater => Op::Greater,
             Kind::GreaterOrEqual => Op::GreaterOrEqual,
-            _ => return Err(self.unexpected(&token, after_a_key)),
+            _ => return Err(self.unexpected(token, after_a_key)),
         };
-        self.at += 1;
-        let (holds, wanted) = self.operand(&token)?;
-        Ok(Filter::ordering(key, op, holds, &wanted))
+        let accepted = "a date, a number, or today with days or weeks added";
+        let operand = self.take().ok_or_else(|| self.ended(accepted))?;
+        match operand.kind {
+            Kind::Word(_) | Kind::Quoted(_) => Ok(Predicate::Order(op, operand)),
+            _ => Err(self.unexpected(operand, accepted)),
+        }
     }
 
     /// A value for an equality, an any-of or a `contains`.
-    fn value(&mut self) -> Result<String, MemoryError> {
+    fn value(&mut self) -> Result<B::Value, MemoryError> {
         let accepted = "a value: a word, or words in double quotes";
         let Some(token) = self.take() else {
             return Err(self.ended(accepted));
         };
         match &token.kind {
-            Kind::Word(word) => {
-                self.values.push(ValueWord {
-                    start: token.position - 1,
-                    end: token.end - 1,
-                    text: word.clone(),
-                });
-                Ok(match self.read(word, &token)? {
-                    Operand::Text(text) | Operand::Day(text) => text,
-                })
-            }
-            Kind::Quoted(word) => {
-                self.values.push(ValueWord {
-                    start: token.position,
-                    end: token.end - 2,
-                    text: word.clone(),
-                });
-                Ok(word.trim().to_string())
-            }
+            Kind::Word(_) | Kind::Quoted(_) => self.output.value(token),
             // **A second `=` is the usual slip**: the word for equality in other
             // languages is `==`, and here it is one `=`.
             Kind::Equals => Err(refused(format!(
@@ -754,17 +682,17 @@ impl Reader {
                  equality is written with one: status = done, not status == done",
                 token.position,
             ))),
-            _ => Err(self.unexpected(&token, accepted)),
+            _ => Err(self.unexpected(token, accepted)),
         }
     }
 
     /// The `(a, b, c)` after `in`.
-    fn list(&mut self) -> Result<Vec<String>, MemoryError> {
+    fn list(&mut self) -> Result<Vec<B::Value>, MemoryError> {
         match self.take() {
             Some(Token {
                 kind: Kind::Open, ..
             }) => {}
-            Some(other) => return Err(self.unexpected(&other, "'(' to open the list")),
+            Some(other) => return Err(self.unexpected(other, "'(' to open the list")),
             None => return Err(self.ended("'(' to open the list")),
         }
         let mut items = vec![self.value()?];
@@ -776,18 +704,17 @@ impl Reader {
                 Some(Token {
                     kind: Kind::Close, ..
                 }) => return Ok(items),
-                Some(other) => return Err(self.unexpected(&other, "',' or ')'")),
+                Some(other) => return Err(self.unexpected(other, "',' or ')'")),
                 None => return Err(self.ended("',' or ')' to close the list")),
             }
         }
     }
+}
 
+impl Query {
     /// The operand of an ordering, and whether it is a date or a number.
-    fn operand(&mut self, op: &Token) -> Result<(ValueType, String), MemoryError> {
+    fn operand(&self, op: Op, token: &Token) -> Result<Test, MemoryError> {
         let accepted = "a date, a number, or today with days or weeks added";
-        let Some(token) = self.take() else {
-            return Err(self.ended(accepted));
-        };
         // **A value in quotes is literal text**, so an ordering cannot read it as a
         // date or a number, `today` included. Said apart from the generic refusal
         // because the quotes are what the caller meant as a safety.
@@ -800,16 +727,20 @@ impl Reader {
             )));
         }
         let Kind::Word(word) = &token.kind else {
-            return Err(self.unexpected(&token, accepted));
+            unreachable!("the grammar requires a word or a quoted value");
         };
-        match self.read(word, &token)? {
-            Operand::Day(day) => Ok((ValueType::Date, day)),
-            Operand::Text(text) if text.parse::<Date>().is_ok() => Ok((ValueType::Date, text)),
-            Operand::Text(text) if is_a_number(&text) => Ok((ValueType::Number, text)),
+        match self.read(word, token)? {
+            Operand::Day(day) => Ok(Test::Order(op, ValueType::Date, day)),
+            Operand::Text(text) if text.parse::<Date>().is_ok() => {
+                Ok(Test::Order(op, ValueType::Date, text))
+            }
+            Operand::Text(text) if is_a_number(&text) => {
+                Ok(Test::Order(op, ValueType::Number, text))
+            }
             Operand::Text(_) => Err(refused(format!(
                 "the expression does not parse: '{}' compares dates and numbers, and '{word}' \
                  at position {} is neither. Accepted: {accepted}",
-                op.spelled(),
+                op.symbol(),
                 token.position,
             ))),
         }
@@ -856,15 +787,5 @@ impl Reader {
         }
     }
 }
-
-/// One branch stands for itself; more are combined.
-fn one_or(mut parts: Vec<Filter>, combine: fn(Vec<Filter>) -> Filter) -> Filter {
-    if parts.len() == 1 {
-        parts.remove(0)
-    } else {
-        combine(parts)
-    }
-}
-
 #[cfg(test)]
 mod tests;
