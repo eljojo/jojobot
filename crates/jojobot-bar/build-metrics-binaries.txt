@@ -9,6 +9,7 @@ lib-jojobot-ports
 lib-jojobot-query-api
 lib-jojobot-roster
 lib-jojobot-ui
+test-a_role_renewal_survives_a_restart
 test-adoption_frozen
 test-adoption_room
 test-agency_room
