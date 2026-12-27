@@ -31,7 +31,12 @@ impl Jojobot {
         }
         let job = crate::memory::capture_job::engine_capture_job(self.clock());
         let decide = |turn: &mut Turn<'_>| Ok::<_, Refused>((turn.start(start)?, String::new()));
-        let decided = self.decided(job, None, decide).await;
+        // Only a compaction report keeps its answer under a request id: a start's answer
+        // holds a session key, and nothing stores that.
+        let decided = match asked.compacted {
+            true => self.decided(job, None, decide).await,
+            false => self.decided_without_id(job, None, decide).await,
+        };
         let mut block = match decided.and_then(std::convert::identity) {
             Ok(Door::Begun(begun)) => self.begun_block(&asked, *begun, sid, answering).await,
             Ok(Door::Choice(board)) => {

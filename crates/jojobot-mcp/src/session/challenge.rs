@@ -89,10 +89,15 @@ impl Jojobot {
             }
             Err(e) => return Ok(self.ask_failed(bot, &e)),
         }
+        // A code goes only where a post to the operator would go.
+        let mailbox = match self.operator_box_destination(&operator).await {
+            Ok((mailbox, _)) => mailbox,
+            Err(refused) => return Ok(refused),
+        };
         let code = jojobot_domain::handle::draw(CODE_LEN);
         let minutes = WINDOW.as_secs() / 60;
         let message = NewMessage {
-            mailbox: MailboxName::named_for(&operator),
+            mailbox,
             body: String::new(),
             subject: Some(format!("A code to start a session as {bot}")),
             sender: bot.to_string(),
@@ -118,7 +123,7 @@ impl Jojobot {
             ))
         };
         let job = crate::memory::capture_job::engine_capture_job(self.clock());
-        match self.decided(job, None, ask).await {
+        match self.decided_without_id(job, None, ask).await {
             Ok(Asked::Sent(challenge)) => Ok(crate::answer::compose::Answer::new(
                 serde_json::json!({}),
                 Self::challenge_layers(&challenge, bot, minutes),

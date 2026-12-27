@@ -47,11 +47,21 @@ impl Jojobot {
         run: Option<RunId>,
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
     ) -> Result<T, E> {
+        let decided = self.decided_without_id(job, run, decide);
+        Box::pin(jojobot_domain::request::armed(decided)).await
+    }
+
+    /// [`Self::decided`] for a save whose answer is not kept under a request id.
+    pub(crate) async fn decided_without_id<T: Send + 'static, E: Refuses>(
+        &self,
+        job: CaptureJob,
+        run: Option<RunId>,
+        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
+    ) -> Result<T, E> {
         let writes = self
             .writes
             .decide(job.actor.clone(), run.map(|run| run.0), decide);
-        let writes = claims::job::within(job, Box::pin(writes));
-        Box::pin(jojobot_domain::request::armed(writes)).await
+        Box::pin(claims::job::within(job, Box::pin(writes))).await
     }
 
     /// The job of the captures one call makes, written by `actor`.
