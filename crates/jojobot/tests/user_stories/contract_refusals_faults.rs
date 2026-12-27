@@ -351,3 +351,36 @@ async fn a_run_out_window_is_closed_without_a_write() {
     .await;
     carries(&answer, Some(json!(reopened.run())), &[]);
 }
+
+#[tokio::test]
+async fn a_start_whose_save_fails_says_the_claim_is_unavailable() {
+    let story = Story::begin("bot:gamma").await;
+    story.stops_the_log(Stopped::Store);
+    let (booted, _) = story
+        .call(
+            "start_here",
+            json!({"bot": "gamma", "claim": "dev-dispatch"}),
+        )
+        .await;
+    let booted = booted.json();
+    let claim = &booted["session"]["claim"];
+    assert_eq!(claim["status"], "unavailable", "{booted}");
+    assert_eq!(claim["fix_by"], "retry", "{booted}");
+    let how = claim["how_to_proceed"].as_str().unwrap_or_default();
+    assert!(how.contains("dev-dispatch"), "{booted}");
+}
+
+#[tokio::test]
+async fn a_journal_whose_save_is_unknown_says_to_read_before_writing_again() {
+    let (story, one) = Story::begin_with_session("bot:gamma").await;
+    one.journal("opened the run").await;
+    story.stops_the_log(Stopped::Indeterminate);
+    let answer = one
+        .refusal_body("journal", json!({"entry": "found the cause"}))
+        .await;
+    assert_eq!(answer["refusal_code"], "Indeterminate", "{answer}");
+    assert!(
+        answer.to_string().contains("read before writing again"),
+        "{answer}"
+    );
+}
