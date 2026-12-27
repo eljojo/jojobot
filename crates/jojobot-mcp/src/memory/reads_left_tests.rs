@@ -779,5 +779,8 @@ async fn a_batch_whose_receipt_cannot_list_things_names_the_subject_note() {
         Some(json_of(&answered))
     })
     .await;
-    assert_eq!(told["reads_left"]["not_worked_out"][0]["read"], "list_entities", "{told}");
+    assert_eq!(
+        told["reads_left"]["not_worked_out"][0]["read"], "list_entities",
+        "{told}"
+    );
 }
