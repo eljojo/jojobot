@@ -6,7 +6,12 @@
 
 pub(crate) mod descriptions;
 
+use super::declined::TokenSlot;
+use super::thing::member;
+use super::written::scan;
 use super::*;
+use crate::changed::Changed;
+use jojobot_domain::log::claims::turn::Turn;
 
 /// Arguments to `archive_entity`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -52,55 +57,62 @@ impl Jojobot {
         Halt::settle(self.archive_entity_call(args).await)
     }
 
-    async fn archive_entity_call(&self, args: ArchiveEntityArgs) -> Result<Answer, Halt> {
-        let mut call = self.writing("archive_entity", args.sid.as_deref()).await?;
-        let handle = self
-            .row_handle(&EntityId::person(&args.handle))
-            .await
-            .map_err(|e| call.declined(e))?;
-        // **A voucher is voided by the engine**, never archived or restored by a
-        // caller. Judged on the handle's kind, ahead of the restore branch.
-        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
-            return Err(call.declined(refused));
-        }
+    async fn archive_entity_call(&self, mut args: ArchiveEntityArgs) -> Result<Answer, Halt> {
+        let sid = args.sid.take();
+        let call = self.writing("archive_entity", sid.as_deref()).await?;
         if args.restore.unwrap_or(false) {
-            if let Some(refused) = self
-                .refuse_a_stranger_the_role_object(
-                    &call.caller.bot,
-                    &handle,
-                    "archive or restore it",
-                )
-                .await
-            {
+            return self.restore_call(call, args).await;
+        }
+        let (sent, reason) = (args.handle.clone(), args.reason);
+        let decide = move |turn: &mut Turn<'_>| {
+            let handle = member(&turn.now, &EntityId::person(&args.handle))?;
+            // **A voucher is voided by the engine**, never archived or restored by a caller.
+            if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
                 return Err(refused.into());
             }
-            return self.restore(call, &handle, args.reason).await;
-        }
-        call.watch(&handle).await;
-        let job = self.capture_job(
-            &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
-            std::sync::Arc::clone(&call.reads),
-        );
-        let entity = jojobot_domain::log::claims::job::within(
-            job,
-            jojobot_domain::request::armed(self.writes.archive_entity(
-                &handle,
-                &args.reason,
-                Some(call.caller.sid.as_str()),
-            )),
-        )
-        .await
-        .map_err(|e| call.declined(e))?;
+            let before = scan(&turn.now, &handle)?;
+            let entity = turn.archive(&handle, &reason)?;
+            let after = scan(&turn.now, &entity.id)?;
+            let changed = Changed::of_thing(before.as_ref(), after.as_ref());
+            let landed = serde_json::json!({"handle": entity.id.as_str()}).to_string();
+            Ok(((entity, changed), landed))
+        };
+        let done = self.in_a_turn(&call, decide).await;
+        let (entity, changed) =
+            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        call.beat(entity.id.as_str()).await;
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
         let mut layers = crate::answer::delta_layers(crate::answer::Difference::between(
             "handle",
-            Some(&args.handle),
+            Some(&sent),
             entity.id.as_str(),
         ));
-        layers.extend(call.landed(entity.id.as_str(), &[&entity.id]).await);
+        layers.extend(changed.layers());
         Ok(call.receipt(entity_json(&entity), layers))
+    }
+
+    async fn restore_call(
+        &self,
+        call: super::writing::Writing<'_>,
+        args: ArchiveEntityArgs,
+    ) -> Result<Answer, Halt> {
+        let handle = self
+            .row_handle(&EntityId::person(&args.handle))
+            .await
+            .map_err(|e| call.declined(e))?;
+        // Judged on the handle's kind, ahead of the role gate.
+        if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
+            return Err(call.declined(refused));
+        }
+        if let Some(refused) = self
+            .refuse_a_stranger_the_role_object(&call.caller.bot, &handle, "archive or restore it")
+            .await
+        {
+            return Err(refused.into());
+        }
+        self.restore(call, &handle, args.reason).await
     }
 }
 

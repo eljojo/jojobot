@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::log::claims::entity_write::{
-    entity_named, prepare_add_entity, prepare_overlay_edit, prepare_update_entity, written_about,
+    ArchiveRequest, entity_named, prepare_add_entity, prepare_archive, prepare_overlay_edit,
+    prepare_update_entity, written_about,
 };
+use crate::log::claims::writes_handle::handle_of_revision;
 use crate::log::claims::{RenameRequest, prepare_rename};
 use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
 use crate::mailbox::{self, Mailbox, MailboxName, OwnerLookup};
@@ -70,6 +72,26 @@ impl Turn<'_> {
         };
         self.fits(&was, &entity.id)?;
         Ok(entity)
+    }
+
+    /// **A thing put away**: every claim on it stays, and it leaves the listings. Answers the
+    /// thing as a reader is served it.
+    pub fn archive(&mut self, id: &EntityId, reason: &str) -> Result<Entity, MemoryError> {
+        memory::validate_write_subject_in(&self.now.kind_set(), id)?;
+        let reason = mention::prepared_reason(&self.now, Some(reason), false)?;
+        let request = ArchiveRequest {
+            handle: id.to_string(),
+            reason: reason.unwrap_or_default(),
+            actor: self.by.clone(),
+        };
+        let events = prepare_archive(&self.now, &request, self.at)?;
+        let handle = handle_of_revision(&self.now, &events)?;
+        self.admit(events);
+        let mut archived = entity_named(&self.now, handle.as_str())?;
+        if let Some(held) = &mut archived.archived {
+            held.reason = mention::rendered_reason_in(&self.now, &held.reason)?;
+        }
+        Ok(archived)
     }
 
     /// The thing that wears `handle`, for a write about it.

@@ -4,6 +4,22 @@ use super::*;
 use crate::memory::EntityPatch;
 
 impl Writes {
+    /// A thing put away.
+    pub async fn archive_entity(
+        &self,
+        id: &EntityId,
+        reason: &str,
+        session: Option<&str>,
+    ) -> Result<Entity, MemoryError> {
+        let (id, reason) = (id.clone(), reason.to_string());
+        self.decide(by(None), session.map(str::to_string), move |turn| {
+            let archived = turn.archive(&id, &reason)?;
+            let landed = landed(Some(&archived.id), None);
+            Ok((archived, landed))
+        })
+        .await
+    }
+
     /// A thing's metadata edited.
     pub async fn update_entity(
         &self,

@@ -13,9 +13,7 @@ use jiff::{Timestamp, civil::Date};
 
 use super::after_append::touched_by;
 use super::capture_write::{Lent, jobless_actor, jobless_job};
-use super::entity_write::{
-    ArchiveRequest, ProseRequest, entity_named, prepare_archive, prepare_restore, prepare_set_prose,
-};
+use super::entity_write::{ProseRequest, entity_named, prepare_restore, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
@@ -120,7 +118,10 @@ impl Refuses for MemoryError {
 }
 
 /// The handle the object an admitted decision revised wears now.
-fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Result<EntityId, MemoryError> {
+pub(in crate::log::claims) fn handle_of_revision(
+    state: &State,
+    events: &[ClaimEvent],
+) -> Result<EntityId, MemoryError> {
     events
         .iter()
         .find_map(|event| match event {
@@ -408,34 +409,6 @@ impl Writes {
             Ok((entity, landed))
         });
         answered(renamed.await)
-    }
-
-    /// **A thing put away**: every claim on it stays, and it leaves the listings.
-    pub async fn archive_entity(
-        &self,
-        id: &EntityId,
-        reason: &str,
-        session: Option<&str>,
-    ) -> Result<Entity, MemoryError> {
-        let (id, reason) = (id.clone(), reason.to_string());
-        self.decide(by(None), session.map(str::to_string), move |turn| {
-            memory::validate_write_subject_in(&turn.now.kind_set(), &id)?;
-            let reason = mention::prepared_reason(&turn.now, Some(&reason), false)?;
-            let request = ArchiveRequest {
-                handle: id.to_string(),
-                reason: reason.unwrap_or_default(),
-                actor: turn.by.clone(),
-            };
-            let events = prepare_archive(&turn.now, &request, turn.at)?;
-            let handle = handle_of_revision(&turn.now, &events)?;
-            turn.admit(events);
-            let mut archived = entity_named(&turn.now, handle.as_str())?;
-            if let Some(held) = &mut archived.archived {
-                held.reason = mention::rendered_reason_in(&turn.now, &held.reason)?;
-            }
-            Ok((archived, landed(Some(&handle), None)))
-        })
-        .await
     }
 
     /// **A thing brought back**, with a dated claim of what it was put away for when `history`
