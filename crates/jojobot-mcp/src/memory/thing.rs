@@ -8,7 +8,7 @@ use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
-use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types};
+use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types, validate_form};
 use serde_json::{Map, Value, json};
 
 use super::add_entity::AddEntityArgs;
@@ -264,7 +264,14 @@ impl Jojobot {
         } = asked;
         let thing = match &act {
             Act::Make { new, .. } => new.id.clone(),
-            Act::Edit(handle, _) => member(&was, handle)?,
+            Act::Edit(handle, _) => {
+                let thing = member(&was, handle)?;
+                // Text that is no handle names nothing anybody could make.
+                if was.resolved_entity(&thing).is_none() {
+                    validate_form(&thing)?;
+                }
+                thing
+            }
         };
         if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&thing) {
             return Err(refused.into());

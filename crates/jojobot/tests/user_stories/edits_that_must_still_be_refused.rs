@@ -280,3 +280,19 @@ async fn an_edit_of_an_archived_thing_says_it_is_archived() {
         "{receipt}"
     );
 }
+
+/// An edit that names no handle in form is told the form, and not to make the thing.
+#[tokio::test]
+async fn an_edit_of_text_that_is_no_handle_shows_the_form() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    let refused = s
+        .refused(
+            "update_entity",
+            json!({"handle": "Thing:Crate", "name": "Crate"}),
+        )
+        .await;
+    refused.says("kind:slug");
+    let body = refused.json().to_string();
+    assert!(!body.contains("add_entity"), "{body}");
+}

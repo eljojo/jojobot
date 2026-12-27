@@ -316,5 +316,10 @@
     "story": "edits_that_must_still_be_refused::an_edit_of_an_archived_thing_says_it_is_archived",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::an_edit_of_text_that_is_no_handle_shows_the_form",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
