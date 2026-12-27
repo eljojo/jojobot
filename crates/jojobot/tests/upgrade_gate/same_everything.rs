@@ -217,6 +217,26 @@ fn without_the_write_day(before: &mut Value, after: &mut Value) {
     }
 }
 
+/// **A folded thing's write history trades its empty `held` block for the writes of its row**
+/// (path 4, line 24). Both are taken off only when the thing says it was merged and only the two
+/// moved.
+fn without_the_row_writes(before: &mut Value, after: &mut Value) {
+    let (was, now) = (&before["objects"][0], &after["objects"][0]);
+    let traded = was["status"] == "merged"
+        && was["held"]["count"] == 0
+        && was.get("entity_history").is_none()
+        && now.get("held").is_none()
+        && now.get("entity_history").is_some();
+    if !traded {
+        return;
+    }
+    for (answer, block) in [(before, "held"), (after, "entity_history")] {
+        if let Some(thing) = answer["objects"][0].as_object_mut() {
+            thing.remove(block);
+        }
+    }
+}
+
 /// Every difference, one line each. Empty means the two sides hold the same.
 pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
     let added = added(old, new);
@@ -227,6 +247,9 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
             Some(after) => {
                 let (mut before, mut after) = (before.clone(), after.clone());
                 without_the_new_mail(&mut before, &mut after, !added.notes.is_empty());
+                if key.starts_with("thing-history/") {
+                    without_the_row_writes(&mut before, &mut after);
+                }
                 if records(old).any(|record| record == key) {
                     without_the_new_note(&before, &mut after);
                 }
@@ -346,4 +369,38 @@ fn a_record_may_list_each_new_note_that_this_build_ships() {
     ] {
         assert_eq!(differences(&was, &record(&told)).len(), 1, "{told}");
     }
+}
+
+/// **The write history of a folded thing serves the writes of its row and no empty `held`
+/// block** (path 4, line 24). Only that is allowed: a thing that was not folded keeps both, and a
+/// history that lost its writes is a difference.
+#[test]
+fn a_folded_things_history_may_trade_an_empty_held_block_for_its_row_writes() {
+    let history = |object: Value| {
+        Answers::from([(
+            "thing-history/thing:alpha".into(),
+            json!({"count": 1, "objects": [object]}),
+        )])
+    };
+    let held = json!({"count": 0, "items": []});
+    let writes = json!({"count": 2});
+    let folded = |block: &str, value: &Value| {
+        history(json!({"id": "thing:alpha", "status": "merged", block: value}))
+    };
+    let was = folded("held", &held);
+    assert_eq!(
+        differences(&was, &folded("entity_history", &writes)),
+        Vec::<String>::new()
+    );
+    // The writes were there and are gone.
+    let lost = differences(&folded("entity_history", &writes), &was);
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    // The thing is not folded.
+    let live = |block: &str, value: &Value| history(json!({"id": "thing:alpha", block: value}));
+    let found = differences(&live("held", &held), &live("entity_history", &writes));
+    assert_eq!(found.len(), 1, "{found:?}");
+    // The block held something.
+    let full = json!({"count": 1, "items": ["thing:beta"]});
+    let found = differences(&folded("held", &full), &folded("entity_history", &writes));
+    assert_eq!(found.len(), 1, "{found:?}");
 }
