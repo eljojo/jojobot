@@ -24,9 +24,6 @@ use crate::caller::handle_declined;
 /// The argument that carries the id.
 pub(crate) const ARGUMENT: &str = "request_id";
 
-pub(crate) const LEGACY_RECEIPT_REPAIR: &str = "its original identity was not kept; ask the operator \
-    to repair this request's receipt with the original identity before retrying";
-
 /// What the dispatch does with a call, once it has looked at its id.
 pub(crate) enum Begun {
     /// The call carries no id, and runs as it always did.
