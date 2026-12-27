@@ -1,15 +1,19 @@
-//! A consumer can submit the shared question through the handle.
+//! A consumer reads a moment through the handle and finds things in it.
 //!
 //! ```
-//! use jojobot_domain::actor::Actor;
-//! use jojobot_query_api::{QueryHandle, Question};
-//! fn ask(handle: &QueryHandle, question: Question) {
-//!     drop(handle.ask(&Actor::Operator, question));
+//! use jojobot_query_api::{EntityId, MemoryError, QueryHandle};
+//! fn is_there(handle: &QueryHandle, name: &EntityId) -> Result<bool, MemoryError> {
+//!     Ok(handle.moment()?.found(name)?.is_some())
 //! }
 //! ```
 //!
-//! The same consumer cannot name a store port through this boundary.
+//! The same consumer cannot name what writes through this boundary, nor what the moments
+//! are read from.
 //!
 //! ```compile_fail,E0432
-//! use jojobot_query_api::Memory;
+//! use jojobot_query_api::Writes;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use jojobot_query_api::Reads;
 //! ```
