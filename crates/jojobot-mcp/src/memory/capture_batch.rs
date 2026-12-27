@@ -393,9 +393,10 @@ mod tests {
         assert_eq!(written["sections"], 3, "{written}");
         // The call also saves the run's own account, so the batches that hold a
         // section are counted and not every batch.
+        let pool = store.pool();
         let holding = |filter: &'static str| async move {
             sqlx::query_scalar::<_, i64>(filter)
-                .fetch_one(store.pool())
+                .fetch_one(pool)
                 .await
                 .unwrap()
         };
