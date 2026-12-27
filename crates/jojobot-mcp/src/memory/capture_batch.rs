@@ -325,7 +325,17 @@ mod tests {
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );
-        crate::harness::writing_as(&jojobot);
+        // This world has its own log, so the key the cases send is noted in it.
+        jojobot
+            .session_log
+            .stage_key(
+                jojobot_domain::log::RunId(crate::harness::TEST_RUN.into()),
+                EntityId("bot:gamma".into()),
+                crate::harness::TEST_SID,
+                jiff::Timestamp::now(),
+            )
+            .await
+            .unwrap();
         ensure(&jojobot, "document:alpha").await;
         ensure(&jojobot, "document:beta").await;
         capture_ok(
