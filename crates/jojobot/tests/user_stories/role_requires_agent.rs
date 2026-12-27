@@ -20,11 +20,11 @@ fn marking(bot: &str, value: &str) -> serde_json::Value {
     })
 }
 
-/// **The start does not follow a rename, and its agent gate does.** A former
-/// handle is refused as no bot, but the gate reads the renamed bot's mark
-/// first.
+/// **The start does not follow a rename, and it asks the name first.** A former
+/// handle is refused as no bot, also after the renamed bot is marked as needing
+/// an agent.
 #[tokio::test]
-async fn a_former_handle_is_unknown_at_the_start_after_the_agent_gate_read_the_renamed_bot() {
+async fn a_former_handle_is_unknown_at_the_start_before_the_renamed_bots_agent_gate() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     s.call(
@@ -47,13 +47,11 @@ async fn a_former_handle_is_unknown_at_the_start_after_the_agent_gate_read_the_r
     );
 
     s.call("capture", marking("bot:epsilon", "true")).await;
-    let (gated, handed) = story.call("start_here", former).await;
-    let gated = gated.json();
-    assert!(handed.is_none(), "{gated}");
-    assert_eq!(gated["session"]["claim"]["status"], "refused", "{gated}");
-    assert!(gated.get("bots").is_none(), "{gated}");
+    let marked = story.refused_at_the_door("start_here", former).await.json();
+    assert_eq!(marked["attempted"], "bot:marge", "{marked}");
+    assert!(marked["bots"].is_array(), "{marked}");
 
-    // With an agent the gate passes, and the name is refused as no bot again.
+    // An agent changes nothing: the name is refused as no bot again.
     let passed = story
         .refused_at_the_door(
             "start_here",

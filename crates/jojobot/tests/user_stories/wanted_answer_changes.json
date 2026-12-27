@@ -757,7 +757,7 @@
     "reason": "Deploy-9.3.6.1 has no such story."
   },
   {
-    "story": "role_requires_agent::a_former_handle_is_unknown_at_the_start_after_the_agent_gate_read_the_renamed_bot",
+    "story": "role_requires_agent::a_former_handle_is_unknown_at_the_start_before_the_renamed_bots_agent_gate",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
   },
@@ -772,7 +772,7 @@
     "reason": "Deploy-9.3.6.1 has no such story."
   },
   {
-    "story": "compaction::a_compaction_report_under_a_name_that_is_no_bot_gets_no_roster",
+    "story": "compaction::a_compaction_report_under_a_name_that_is_no_bot_gets_the_roster",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
   },

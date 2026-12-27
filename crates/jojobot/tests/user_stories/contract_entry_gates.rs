@@ -115,10 +115,11 @@ async fn a_dead_key_beside_another_fault_is_answered_for_the_other_fault() {
     assert_eq!(claim_count(&other).await, 0, "nothing was written");
 }
 
-/// **A batch is checked for its form and its subject before its caller.** With no
-/// session, a bad batch is answered for the batch and a good one for the session.
+/// **A batch is checked for its caller before its form and its subject.** With no
+/// session, a bad batch and a good one are answered for the session. With one, a
+/// bad batch is answered for the batch.
 #[tokio::test]
-async fn a_batch_is_judged_on_its_shape_before_its_caller() {
+async fn a_batch_is_judged_on_its_caller_before_its_shape() {
     let (_story, s) = two_topics().await;
     s.add("list:kappa", "Kappa").await;
     let mut failed = Vec::new();
@@ -144,9 +145,16 @@ async fn a_batch_is_judged_on_its_shape_before_its_caller() {
             "SessionUnbound",
         ),
     ] {
-        let answer = s.attempt("capture", with(args, "sid", Value::Null)).await;
-        if answer["refusal_code"] != code {
+        let nobody = with(args.clone(), "sid", Value::Null);
+        let answer = s.attempt("capture", nobody).await;
+        if answer["refusal_code"] != "SessionUnbound" {
             failed.push(format!("{why}: {answer}"));
+        }
+        if code != "SessionUnbound" {
+            let answer = s.attempt("capture", args).await;
+            if answer["refusal_code"] != code {
+                failed.push(format!("{why}, with a session: {answer}"));
+            }
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));

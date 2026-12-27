@@ -283,10 +283,10 @@ async fn declarations_of_folded_work_stand_on_the_survivors_page() {
         .never_says("id=\"working-on-past\"");
 }
 
-/// **A folded bot's declaration stands under the survivor with no session**,
-/// while the other bot's row keeps its link.
+/// **A folded bot's declaration stands under the survivor with its run**, which
+/// is the survivor's from the merge. The other bot's row keeps its link.
 #[tokio::test]
-async fn a_folded_bots_declaration_stands_under_the_survivor_without_a_session() {
+async fn a_folded_bots_declaration_stands_under_the_survivor_with_its_run() {
     let (story, reader) = marge_then_otto_declared_sigma().await;
     reader.add("bot:lisa", "Lisa").await;
     reader
@@ -306,7 +306,7 @@ async fn a_folded_bots_declaration_stands_under_the_survivor_without_a_session()
             .to_string()
     };
     assert!(
-        row("bot:lisa/").contains("<td></td></tr>"),
+        row("bot:lisa/").contains("/bot:lisa/#session-"),
         "{}",
         row("bot:lisa/")
     );

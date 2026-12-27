@@ -156,11 +156,11 @@ async fn a_resend_of_a_spent_id_with_a_fault_is_refused_for_the_fault_and_not_re
     assert_eq!(claims(&s).await.len(), 1);
 }
 
-/// **A receipt counts a key sent as null as a key the caller sent.** A capture
-/// names under `derived` each label the caller did not send. A null one is
-/// stored as its default and is not named.
+/// **A receipt counts a key sent as null as a key the caller did not send.** A
+/// capture names under `derived` each label the caller did not send. A null one
+/// is stored as its default and is named.
 #[tokio::test]
-async fn a_capture_receipt_does_not_name_a_label_the_caller_sent_as_null() {
+async fn a_capture_receipt_names_a_label_the_caller_sent_as_null() {
     let (_story, s) = a_topic().await;
 
     let absent = s.attempt("capture", capture("one")).await;
@@ -174,7 +174,10 @@ async fn a_capture_receipt_does_not_name_a_label_the_caller_sent_as_null() {
     let null = s.attempt("capture", sent).await;
     assert_eq!(null["success"], true, "{null}");
     for key in ["provenance", "standing", "recorded_at"] {
-        assert!(null["derived"].get(key).is_none(), "{key}: {null}");
+        assert_eq!(
+            null["derived"][key], absent["derived"][key],
+            "{key}: {null}"
+        );
     }
 
     let stored = claims(&s).await;
@@ -184,11 +187,10 @@ async fn a_capture_receipt_does_not_name_a_label_the_caller_sent_as_null() {
     }
 }
 
-/// **A batch is told by the name `entries` or `ticks`, not by its value.** A
-/// single capture that sends either as null gets the claim's record back and no
-/// single-write receipt.
+/// **A batch is told by the value of `entries` or `ticks`, not by the name.** A
+/// single capture that sends either as null gets the single-write receipt.
 #[tokio::test]
-async fn a_capture_that_sends_entries_as_null_gets_no_single_write_receipt() {
+async fn a_capture_that_sends_entries_as_null_gets_the_single_write_receipt() {
     let (_story, s) = a_topic().await;
     for name in ["entries", "ticks"] {
         let single = s
@@ -202,9 +204,9 @@ async fn a_capture_that_sends_entries_as_null_gets_no_single_write_receipt() {
                 with(capture(&format!("{name} null")), name, Value::Null),
             )
             .await;
-        assert!(null.get("success").is_none(), "{name}: {null}");
-        assert!(null.get("derived").is_none(), "{name}: {null}");
-        assert!(null["content_head"].is_string(), "{name}: {null}");
+        assert_eq!(null["success"], true, "{name}: {null}");
+        assert!(null["derived"].is_object(), "{name}: {null}");
+        assert!(null.get("content_head").is_none(), "{name}: {null}");
     }
     assert_eq!(claims(&s).await.len(), 4);
 }

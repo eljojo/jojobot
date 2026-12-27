@@ -823,8 +823,8 @@ async fn a_wrap_code_reopening_takes_no_code_and_spends_none() {
     s.list("voucher").await.number("/count", 1);
 }
 
-/// **The code is judged before the name is looked up.** A name that is no bot
-/// gets the challenge's refusal, not the roster, and the wrong code is not
+/// **The name is looked up before the code is judged.** A name that is no bot
+/// gets the roster, not the challenge's refusal, and the wrong code is not
 /// counted. Under the owner of the challenge it is counted once.
 #[tokio::test]
 async fn a_wrong_code_under_a_name_that_is_no_bot_is_refused_and_not_counted() {
@@ -839,8 +839,8 @@ async fn a_wrong_code_under_a_name_that_is_no_bot_is_refused_and_not_counted() {
             json!({"bot": "krusty", "challenge": challenge, "code": "00000000"}),
         )
         .await;
-    nobody.says(&challenge);
-    assert!(nobody.json().get("bots").is_none(), "{}", nobody.raw());
+    nobody.never_says(&challenge);
+    assert!(nobody.json()["bots"].is_array(), "{}", nobody.raw());
     s.call("recall", json!({"subject": challenge}))
         .await
         .says("\"wrong_tries\":\"0\"");

@@ -115,8 +115,8 @@ async fn a_run_that_never_wrote_answers_the_same_after_a_restart() {
     .await;
 }
 
-/// **Every key a run was moved off is told why while the server runs**, and a
-/// wrap ends every one of them as wrapped. A restart keeps the newest of them.
+/// **Every key a run was moved off is told why**, with the moment the last one
+/// went. A wrap ends every one of them as wrapped, and a restart keeps that.
 #[tokio::test]
 async fn a_run_taken_over_twice_tells_both_earlier_keys_why() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -142,9 +142,9 @@ async fn a_run_taken_over_twice_tells_both_earlier_keys_why() {
         moments.push(moment);
         assert_eq!(standing(&probe, old.sid()).await, "gone");
     }
-    assert!(
-        moments[0] < moments[1],
-        "each key has its own moment: {moments:?}"
+    assert_eq!(
+        moments[0], moments[1],
+        "an older key is told when the last one went"
     );
     assert_eq!(standing(&probe, third.sid()).await, "held");
 
@@ -156,8 +156,8 @@ async fn a_run_taken_over_twice_tells_both_earlier_keys_why() {
     let again = story.restarted().await;
     let probe = again.as_bot("bot:otto").await;
     assert_eq!(standing(&probe, third.sid()).await, "wrapped");
-    for forgotten in [&first, &second] {
-        assert_eq!(standing(&probe, forgotten.sid()).await, "gone");
+    for older in [&first, &second] {
+        assert_eq!(standing(&probe, older.sid()).await, "wrapped");
     }
 }
 
@@ -203,9 +203,9 @@ async fn a_run_closed_twice_reads_the_same_after_a_restart() {
     let reader = again.as_bot("bot:gamma").await;
     assert_eq!(run_record(&reader, run.run(), None).await, record);
     assert_eq!(run_record(&reader, run.run(), Some("key")).await, keys);
-    // The newest key that ended is the one a restart keeps.
+    // A restart keeps every key that ended, not the newest only.
     assert_eq!(standing(&reader, reopened.sid()).await, "wrapped");
-    assert_eq!(standing(&reader, run.sid()).await, "gone");
+    assert_eq!(standing(&reader, run.sid()).await, "wrapped");
 }
 
 /// **An entry corrected twice keeps each wording and its place**, the same after
@@ -302,10 +302,10 @@ async fn the_weeks_of_a_bot_read_the_same_after_a_restart() {
     assert_eq!(weeks(&again).await, read);
 }
 
-/// **A run that lost its role cannot journal, and its memory writes and its mail
-/// still land.** The write check asks only whether a run is quiet or wrapped.
+/// **A run that lost its role cannot journal, and it writes no memory and no
+/// mail.** A run that is over takes no write of any kind.
 #[tokio::test]
-async fn a_run_that_lost_its_role_still_writes_memory_and_mail() {
+async fn a_run_that_lost_its_role_writes_no_memory_and_no_mail() {
     let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
     an_instance_with_an_operator(&s).await;
@@ -329,27 +329,29 @@ async fn a_run_that_lost_its_role_still_writes_memory_and_mail() {
         .await
         .says(taker.run());
     holder
-        .call(
+        .refused(
             "capture",
-            json!({"subject": "topic:widgets", "content": "written after losing the role"}),
+            json!({"subject": "topic:widgets", "content": "zeppelin"}),
         )
-        .await;
+        .await
+        .says(taker.run());
     holder
-        .call(
+        .refused(
             "post_message",
-            json!({"to": "bot:delta", "body": "sent after losing the role"}),
+            json!({"to": "bot:delta", "body": "marmalade"}),
         )
-        .await;
+        .await
+        .says(taker.run());
 
     s.call("recall", json!({"subject": "topic:widgets", "facts": true}))
         .await
-        .says("written after losing the role");
+        .never_says("zeppelin");
     story
         .as_bot("bot:delta")
         .await
         .call("read_mailbox", json!({}))
         .await
-        .says("sent after losing the role");
+        .never_says("marmalade");
 }
 
 /// The run names one list of runs holds.
@@ -362,9 +364,10 @@ fn names(listed: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// **A folded bot's runs stay its own.** The survivor's list and board leave them
-/// out and its weeks count them. The calls of a run that is still going are not
-/// counted, and the number of runs another bot is shown is one bot's, not the sum.
+/// **A folded bot's runs are the survivor's from the merge.** The survivor's
+/// list and board leave them out and its weeks count them. The calls of a run
+/// that is still going are not counted, and the number of runs another bot is
+/// shown is the sum of both.
 #[tokio::test]
 async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
@@ -427,14 +430,13 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
         .await
         .json();
     let shown = browsed["withheld"].as_u64();
-    assert!(shown == Some(2) || shown == Some(3), "{browsed}");
+    assert_eq!(shown, Some(5), "{browsed}");
 }
 
-/// **The wanted difference, first half: a run of a folded bot answers under the
-/// folded name until a restart.** Card 9 makes it the present name at once, so
-/// the first assertion changes there and the second does not.
+/// **A run of a folded bot answers as the survivor from the merge**, the same
+/// after a restart.
 #[tokio::test]
-async fn a_run_of_a_folded_bot_keeps_the_folded_name_until_a_restart() {
+async fn a_run_of_a_folded_bot_answers_as_the_survivor_at_once() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:lisa", "Lisa").await;
     s.add("bot:marge", "Marge").await;
@@ -446,7 +448,7 @@ async fn a_run_of_a_folded_bot_keeps_the_folded_name_until_a_restart() {
     let post = json!({"to": "bot:delta", "body": "from the folded run"});
 
     let live = run.call("post_message", post.clone()).await.json();
-    assert_eq!(live["sender"], "bot:lisa", "{live}");
+    assert_eq!(live["sender"], "bot:marge", "{live}");
 
     let again = story.restarted().await;
     let run = again.session_carried_from(&run).await;
@@ -454,12 +456,10 @@ async fn a_run_of_a_folded_bot_keeps_the_folded_name_until_a_restart() {
     assert_eq!(restarted["sender"], "bot:marge", "{restarted}");
 }
 
-/// **The wanted difference, second half: a replaced key names the old handle
-/// after a rename, until a restart.** The old handle names no bot, so the
-/// refusal lists no runs in flight either. Card 9 names the present handle at
-/// once.
+/// **A replaced key names the present handle after a rename**, and its refusal
+/// lists the runs in flight, the same after a restart.
 #[tokio::test]
-async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
+async fn a_replaced_key_names_the_present_handle_after_a_rename() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let first = story.as_bot("bot:gamma").await;
@@ -474,8 +474,13 @@ async fn a_replaced_key_names_the_old_handle_after_a_rename_until_a_restart() {
 
     let other = story.as_bot("bot:otto").await;
     let live = other.refused("recall", ask.clone()).await;
-    live.says("as bot:gamma");
-    assert!(live.json()["in_flight"].is_null(), "{}", live.raw());
+    live.says("as bot:epsilon");
+    assert_eq!(
+        live.json()["in_flight"]["bot"],
+        "bot:epsilon",
+        "{}",
+        live.raw()
+    );
 
     let again = story.restarted().await;
     let probe = again.as_bot("bot:otto").await;
@@ -578,9 +583,8 @@ async fn a_bot_that_takes_an_old_handle_reads_none_of_its_runs() {
         .never_says("a private errand");
 }
 
-/// **A restart keeps a displaced run displaced.** The refusal of its journal
-/// names the run that took its role, and its memory writes and its mail still
-/// land. The taker wraps first: a refusal also lists the runs in flight, so a
+/// **A restart keeps a displaced run displaced.** The refusal of each of its
+/// writes names the run that took its role. The taker wraps first: a refusal also lists the runs in flight, so a
 /// running taker is named there whatever the refusal says of it.
 #[tokio::test]
 async fn a_displaced_run_still_names_its_successor_after_a_restart() {
@@ -614,30 +618,32 @@ async fn a_displaced_run_still_names_its_successor_after_a_restart() {
         .await
         .says(&successor);
     holder
-        .call(
+        .refused(
             "capture",
-            json!({"subject": "topic:widgets", "content": "written after the restart"}),
+            json!({"subject": "topic:widgets", "content": "zeppelin"}),
         )
-        .await;
+        .await
+        .says(&successor);
     holder
-        .call(
+        .refused(
             "post_message",
-            json!({"to": "bot:delta", "body": "sent after the restart"}),
+            json!({"to": "bot:delta", "body": "marmalade"}),
         )
-        .await;
+        .await
+        .says(&successor);
 
     again
         .as_bot("bot:otto")
         .await
         .call("recall", json!({"subject": "topic:widgets", "facts": true}))
         .await
-        .says("written after the restart");
+        .never_says("zeppelin");
     again
         .as_bot("bot:delta")
         .await
         .call("read_mailbox", json!({}))
         .await
-        .says("sent after the restart");
+        .never_says("marmalade");
 }
 
 /// **A fold stays scoped to the folded bot's own runs across a restart.** The
@@ -672,11 +678,10 @@ async fn a_folded_bots_runs_stay_out_of_the_survivors_list_after_a_restart() {
     assert_eq!(weeks["objects"][0]["fields"]["runs"], "2", "{weeks}");
 }
 
-/// **The server keeps 1,024 replaced keys and forgets the oldest.** One run is
-/// picked up 1,025 times. At 1,024 replaced keys the first is still told why.
-/// At 1,025 it is told nothing and the second is told why.
+/// **The server forgets no replaced key.** One run is picked up 1,025 times. At
+/// 1,024 replaced keys and at 1,025 the first is still told why.
 #[tokio::test]
-async fn the_1025th_replaced_key_drops_the_oldest_one() {
+async fn the_1025th_replaced_key_drops_none() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
     let first = story.as_bot("bot:gamma").await;
@@ -693,8 +698,8 @@ async fn the_1025th_replaced_key_drops_the_oldest_one() {
     assert!(kept.json()["in_flight"].is_object(), "{}", kept.raw());
 
     story.session_resuming("bot:gamma", &latest).await;
-    let dropped = probe.refused("recall", ask(&first)).await;
-    assert!(dropped.json()["in_flight"].is_null(), "{}", dropped.raw());
+    let oldest = probe.refused("recall", ask(&first)).await;
+    assert!(oldest.json()["in_flight"].is_object(), "{}", oldest.raw());
     let next = probe.refused("recall", ask(&second)).await;
     assert!(next.json()["in_flight"].is_object(), "{}", next.raw());
 }

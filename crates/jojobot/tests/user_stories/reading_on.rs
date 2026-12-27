@@ -102,7 +102,8 @@ async fn a_claim_history_read_in_part_reaches_older_writes_and_their_details() {
     assert_eq!(history["count"], 3, "{part}");
     assert_eq!(history["shown"], 1, "{part}");
     assert_eq!(writes(history)[0]["content"], "third", "{part}");
-    assert!(history["older"].is_string(), "{part}");
+    assert_eq!(history["not_shown"]["count"], 2, "{part}");
+    assert_eq!(history["not_shown"]["offset"], 1, "{part}");
     assert!(writes(history)[0].get("details").is_none(), "{part}");
     assert_eq!(part["details_left_out"]["count"], 1, "{part}");
 
@@ -115,7 +116,7 @@ async fn a_claim_history_read_in_part_reaches_older_writes_and_their_details() {
         .map(|write| write["content"].as_str().expect("content"))
         .collect();
     assert_eq!(contents, ["first", "second", "third"], "{whole}");
-    assert!(history.get("older").is_none(), "{whole}");
+    assert!(history.get("not_shown").is_none(), "{whole}");
     assert_eq!(writes(history)[0]["details"], "zebrafish", "{whole}");
 }
 
