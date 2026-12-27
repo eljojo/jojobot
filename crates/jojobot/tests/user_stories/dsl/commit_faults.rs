@@ -71,6 +71,11 @@ fn store() -> LogError {
 }
 
 impl CommitFaults {
+    /// The hold the served writes pass through.
+    pub fn held_write(&self) -> Arc<HeldWrite> {
+        self.held_write.clone()
+    }
+
     /// Every batch of session counts fails from now on, or is taken again.
     pub fn refuse_session_counts(&self, refuse: bool) {
         self.refusing_counts.store(refuse, Ordering::SeqCst);
