@@ -300,7 +300,11 @@ impl Writes {
         let receipt = crate::request::take().map(|reservation| (reservation, landed));
         let claims = change.events.iter().cloned().map(Member::Claims);
         let ledger = change.ledger.into_iter().map(Member::Ledger);
-        let members = ledger.chain(claims).chain(change.beside).collect();
+        let members: Vec<_> = ledger.chain(claims).chain(change.beside).collect();
+        // A change that states nothing is appended only to spend the id of its call.
+        if members.is_empty() && receipt.is_none() {
+            return Ok(());
+        }
         self.log.port.submit(receipt, members, at).await?;
         if let Some(home) = &self.lease_home {
             after_append(
