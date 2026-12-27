@@ -898,3 +898,95 @@ fn first_browse_row_finds_the_cut_across_entries_and_facts() {
     assert_eq!(kept["facts_not_shown"]["count"], 97);
     assert!(probes.get() <= 16, "measured {} times", probes.get());
 }
+
+/// **What a walk's neighbours take from the first part is read on by offset.** A
+/// very large answer under a walk shows fewer of the subject's own records
+/// first, names how many are left, and serves each of them once further on.
+#[tokio::test]
+async fn a_very_large_walk_reads_every_record_of_its_subject_by_offset() {
+    use jojobot_domain::memory::{Edge, EdgeShape};
+    let held = 40;
+    let memory = shared_memory();
+    let app = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let target = EntityId::new(EntityKind::THING, spread_slug(0));
+    for n in 0..=48 {
+        let slug = spread_slug(n);
+        let id = EntityId::new(EntityKind::THING, &slug);
+        memory
+            .writes
+            .add_entity(NewEntity::new(id.clone(), &slug, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        if n != 0 {
+            let mut fact = build_new_fact(id, "a short link", "2026-10-01".parse().unwrap());
+            fact.edge = Some(Edge::new(EdgeShape::About, target.clone()));
+            memory
+                .writes
+                .capture(fact)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+    }
+    for n in 0..held {
+        let fact = build_new_fact(
+            target.clone(),
+            format!("{n:02} {}", "x".repeat(900)),
+            "2026-10-01".parse().unwrap(),
+        );
+        memory
+            .writes
+            .capture(fact)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let walked = json!({"follow": {"direction": "in", "shape": "about"}});
+    let records = |page: &serde_json::Value| -> Vec<String> {
+        page["objects"][0]["facts"]
+            .as_array()
+            .expect("facts")
+            .iter()
+            .map(|fact| fact["address"].as_str().expect("an address").to_string())
+            .collect()
+    };
+
+    let plain = recall_json(&app, recall_args(target.as_str())).await;
+    let first = recall_json(
+        &app,
+        with_args(recall_args(target.as_str()), walked.clone()),
+    )
+    .await;
+    assert!(
+        first["objects"][0]["connected_left_out"].is_string(),
+        "{first}"
+    );
+    assert!(
+        records(&first).len() < records(&plain).len(),
+        "the walk takes no room from the subject: {first}"
+    );
+
+    let mut seen = records(&first);
+    let mut page = first;
+    while page["not_shown"].is_object() {
+        assert_eq!(page["not_shown"]["offset"], seen.len(), "{page}");
+        assert_eq!(page["not_shown"]["count"], held - seen.len(), "{page}");
+        page = recall_json(
+            &app,
+            with_args(
+                with_args(recall_args(target.as_str()), walked.clone()),
+                json!({"offset": seen.len()}),
+            ),
+        )
+        .await;
+        assert!(!records(&page).is_empty(), "a part serves nothing: {page}");
+        seen.extend(records(&page));
+    }
+    assert_eq!(seen.len(), held, "{seen:?}");
+    let once: std::collections::BTreeSet<&String> = seen.iter().collect();
+    assert_eq!(once.len(), held, "a record is served twice: {seen:?}");
+}
