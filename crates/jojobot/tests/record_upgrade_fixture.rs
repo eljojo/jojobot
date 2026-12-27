@@ -36,10 +36,23 @@ mod store;
 struct RecordingSurface {
     surface: Surface,
     handles: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Whether each boot states today. A run that states no day is judged by the
+    /// clock, so one day after the recording it reads as abandoned in the gate.
+    states_the_day: bool,
 }
 
 impl RecordingSurface {
-    async fn call(&self, verb: &str, args: serde_json::Value) -> String {
+    async fn call(&self, verb: &str, mut args: serde_json::Value) -> String {
+        if self.states_the_day
+            && verb == "start_here"
+            && args.get("bot").is_some()
+            && args.get("today").is_none()
+        {
+            let today = jiff::Timestamp::now()
+                .to_zoned(jiff::tz::TimeZone::UTC)
+                .date();
+            args["today"] = today.to_string().into();
+        }
         let text = self.surface.call(verb, args.clone()).await;
         let body: serde_json::Value = serde_json::from_str(&text).expect("a seed answer is JSON");
         if body["status"] != "blocked" && body["transport_error"].is_null() {
@@ -197,6 +210,7 @@ async fn begin_the_run_to_be_taken(
             .await
             .expect("connecting to the old binary"),
         handles: Default::default(),
+        states_the_day: false,
     };
     let helper = surface
         .must("start_here", json!({"bot": "assistant", "brief": true}))
@@ -323,6 +337,7 @@ async fn record_the_upgrade_fixture() {
     let surface = RecordingSurface {
         surface,
         handles: std::sync::Mutex::new(taken_handles),
+        states_the_day: true,
     };
     let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
     let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
@@ -515,6 +530,7 @@ async fn list_the_run(
             .await
             .expect("connecting to the old binary"),
         handles: Default::default(),
+        states_the_day: true,
     };
     let booted = surface
         .must(

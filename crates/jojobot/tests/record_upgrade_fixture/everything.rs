@@ -38,6 +38,7 @@ async fn serve(
         RecordingSurface {
             surface,
             handles: Default::default(),
+            states_the_day: true,
         },
     )
 }
