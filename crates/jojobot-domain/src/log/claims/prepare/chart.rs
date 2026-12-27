@@ -165,7 +165,7 @@ impl<'a> Chart<'a> {
                 // **An archived bot writes nothing**, so its thought makes no writer.
                 let stands = self
                     .state
-                    .object(&self.state.survivor(&claim.home))
+                    .object(self.state.survivor(&claim.home))
                     .is_some_and(|body| !body.archived);
                 if points_at_it
                     && by_itself
