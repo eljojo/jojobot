@@ -181,7 +181,9 @@ async fn a_declaration_that_changed_nothing_still_spends_its_request_id() {
 
     let again = s.call("declare_type", under_an_id).await.json();
     assert_eq!(again["repeat"], true, "{again}");
-    s.call("search", fitting).await.never_says("person:milhouse");
+    s.call("search", fitting)
+        .await
+        .never_says("person:milhouse");
 }
 
 /// **A merge that would put a record ceiling on a thing is refused to a bot that
