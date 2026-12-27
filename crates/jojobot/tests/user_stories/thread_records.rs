@@ -495,3 +495,46 @@ async fn a_bot_known_only_by_its_run_does_not_set_the_ceilings_of_the_thread_it_
         assert_eq!(holds(&s, key).await.as_deref(), Some("50"));
     }
 }
+
+/// **An archived bot writes nothing, so its old thought holds no one back.**
+/// Homer's thought makes Homer a writer of the thread, and Marge, who is not
+/// above Homer, may not set its number. Once Homer is archived the thread has no
+/// writer, and Marge sets it.
+#[tokio::test]
+async fn the_thought_of_an_archived_bot_does_not_hold_the_number_of_a_thread() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:homer", "Homer").await;
+    s.add("bot:marge", "Marge").await;
+    s.add(THREAD, "Milhouse moves").await;
+    let homer = story.as_bot("bot:homer").await;
+    homer
+        .call(
+            "capture",
+            json!({
+                "subject": "bot:homer", "content": "the move needs a van",
+                "shape": "connection", "object": THREAD,
+            }),
+        )
+        .await;
+    let marge = story.as_bot("bot:marge").await;
+    let number = json!({
+        "subject": THREAD, "content": "how many notes the move holds",
+        "sets": {"record_capacity": "5"},
+    });
+
+    marge
+        .refused("capture", number.clone())
+        .await
+        .says("record_capacity");
+
+    s.call(
+        "archive_entity",
+        json!({"handle": "bot:homer", "reason": "the bot is retired"}),
+    )
+    .await;
+
+    marge.call("capture", number).await;
+    s.call("recall", json!({"subject": THREAD}))
+        .await
+        .says("\"record_capacity\":\"5\"");
+}
