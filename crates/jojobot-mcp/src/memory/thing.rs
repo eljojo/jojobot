@@ -616,6 +616,10 @@ impl Jojobot {
         let address = fact.as_ref().map(|fact| fact.address().to_string());
         let changed = changed.receipt();
         let mut body = opens(&entity.id, address, &changed, derived, body, &dropped, sent);
+        // An edit of an archived thing says so, with why, when and how it comes back.
+        if entity.archived.is_some() {
+            body["archived"] = super::wire::entity_json(&entity)["archived"].clone();
+        }
         layers.extend(revised);
         layers.extend(changes_left_out(&changed, &mut body));
         layers.extend(self.view_narrows_nothing_layers(&entity.id).await);

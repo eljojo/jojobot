@@ -254,3 +254,29 @@ async fn half_an_edge_beside_ticks_is_refused() {
         s.refused("capture", args).await.says("\"wrote\":false");
     }
 }
+
+/// An edit of an archived thing says that it is archived, why, and how to restore it.
+#[tokio::test]
+async fn an_edit_of_an_archived_thing_says_it_is_archived() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:alpha", "Alpha").await;
+    s.call(
+        "archive_entity",
+        json!({"handle": "thing:alpha", "reason": "cracked"}),
+    )
+    .await;
+
+    let receipt = s
+        .call(
+            "update_entity",
+            json!({"handle": "thing:alpha", "name": "Alpha of the shed"}),
+        )
+        .await
+        .json();
+    assert_eq!(receipt["archived"]["reason"], "cracked", "{receipt}");
+    assert!(receipt["archived"]["at"].is_string(), "{receipt}");
+    assert!(
+        receipt["archived"]["how_to_restore"].is_string(),
+        "{receipt}"
+    );
+}
