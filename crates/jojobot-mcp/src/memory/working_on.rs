@@ -95,10 +95,10 @@ mod tests {
     async fn an_old_declaration_takes_its_run_from_its_claim() {
         for carded in [true, false] {
             let (jojobot, served) = handler_staged();
-            make_bot(&jojobot, "otto").await;
+            make_bot(&jojobot, "gamma").await;
             ensure(&jojobot, "work:sigma").await;
             // A run has a card from its first write.
-            let key = booted(&jojobot, "otto").await;
+            let key = booted(&jojobot, "gamma").await;
             let entry = json!({"entry": "working", "sid": key.clone()});
             jojobot.call("journal", entry).await.expect("journalled");
             let name = match carded {
@@ -108,7 +108,7 @@ mod tests {
 
             let mut events = staged_fields_events(
                 served.beneath(),
-                "bot:otto",
+                "bot:gamma",
                 &[(kinds::WORKING_ON, "work:sigma")],
             );
             events[0].run = Some(RunId(name.clone()));
@@ -124,7 +124,7 @@ mod tests {
 
             assert!(unread.is_empty(), "{unread:?}");
             assert_eq!(found.len(), 1, "carded {carded}: {found:?}");
-            assert_eq!(found[0].bot, EntityId("bot:otto".into()), "{found:?}");
+            assert_eq!(found[0].bot, EntityId("bot:gamma".into()), "{found:?}");
             assert_eq!(found[0].on, EntityId("work:sigma".into()), "{found:?}");
             assert_eq!(found[0].run, carded.then_some(name), "{found:?}");
         }
