@@ -1,5 +1,5 @@
-//! **A contract, not a story: what `put_document`, `declare_type`, `journal`
-//! and `amend_journal` refuse writes nothing.**
+//! **A contract, not a story: what `put_document`, `set_charter`,
+//! `declare_type`, `journal` and `amend_journal` refuse writes nothing.**
 //!
 //! Each case makes the call after the run has written once, and holds that the
 //! log gains no event and the thing reads as before.
@@ -86,6 +86,22 @@ async fn a_put_that_is_refused_writes_nothing() {
     )
     .await;
     assert!(missing.to_string().contains("add_entity"), "{missing}");
+}
+
+#[tokio::test]
+async fn a_charter_that_is_refused_writes_nothing() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    s.add("document:homer", "Fryer manual").await;
+    s.journal("about to write charters").await;
+    for bot in ["bot:sigma", "document:homer"] {
+        writes_nothing(
+            &story,
+            &s,
+            "set_charter",
+            json!({"bot": bot, "prose": "Holds the plan."}),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
