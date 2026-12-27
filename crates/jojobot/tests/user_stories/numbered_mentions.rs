@@ -667,3 +667,185 @@ async fn a_posted_number_written_alone_links_the_longer_spelling_too() {
         .says("@decision:contract-ordinance-story-curfew/3")
         .never_says(&format!("{COLLECTION}/2"));
 }
+
+/// **A claim that holds only the longer spelling names nothing.** It is refused
+/// with nothing written, as a claim that names any unknown thing is.
+#[tokio::test]
+async fn a_claim_naming_a_number_under_a_member_that_numbers_nothing_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    s.add("thing:kettle", "Kettle").await;
+    s.refused(
+        "capture",
+        json!({"subject": "thing:kettle", "provenance": "testimony",
+               "content": format!("@{COLLECTION}/2/3")}),
+    )
+    .await
+    .says("UnknownEntity")
+    .says(&format!("{COLLECTION}/2"));
+    s.recall("thing:kettle")
+        .await
+        .never_says(&format!("{COLLECTION}/2"));
+}
+
+/// **The number written alone in the details links both.**
+#[tokio::test]
+async fn a_claim_naming_the_number_alone_in_its_details_links_the_longer_spelling() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    s.add("thing:kettle", "Kettle").await;
+    s.call(
+        "capture",
+        json!({"subject": "thing:kettle", "provenance": "testimony",
+               "content": format!("@{COLLECTION}/2/3"), "details": format!("@{COLLECTION}/2")}),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.recall("thing:kettle")
+        .await
+        .says("@decision:contract-ordinance-story-curfew/3");
+}
+
+/// **A journal entry keeps the longer spelling as it is typed**, and a rename of
+/// the member does not reach into it.
+#[tokio::test]
+async fn a_journal_entry_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    s.journal(&format!("@{COLLECTION}/2/3")).await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.call("recall", json!({"kind": "session", "prose": true}))
+        .await
+        .says(&format!("@{COLLECTION}/2 (no such handle)/3"))
+        .never_says("decision:contract-ordinance-story-curfew/3");
+}
+
+/// **The sections of one put are one write.** A section that names `@collection/2`
+/// alone links the longer spelling in another section.
+#[tokio::test]
+async fn a_section_naming_a_number_alone_links_the_longer_spelling_in_another() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    s.add("document:homer", "Fryer manual").await;
+    s.call(
+        "put_document",
+        json!({"document": "document:homer",
+               "markdown": format!("# One\n\nSee @{COLLECTION}/2/3 first.\n\n# Two\n\nThen @{COLLECTION}/2 again.\n")}),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.call("read_document", json!({"document": "document:homer"}))
+        .await
+        .says("@decision:contract-ordinance-story-curfew/3 first")
+        .never_says(&format!("{COLLECTION}/2"));
+}
+
+/// Make the claim an edit changes, with what its details hold.
+async fn a_claim_to_edit(s: &Session, details: Option<String>) {
+    s.add("thing:kettle", "Kettle").await;
+    let mut claim = json!({"subject": "thing:kettle", "provenance": "testimony",
+                           "content": "edit here"});
+    if let Some(details) = details {
+        claim["details"] = json!(details);
+    }
+    s.call("capture", claim).await;
+}
+
+/// **An edit follows the same rule as a capture**, for whole content and for
+/// replaced words. The number the claim already holds is not sent by the edit, so
+/// it does not link the longer spelling.
+#[tokio::test]
+async fn an_edit_that_sends_only_the_longer_spelling_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    a_claim_to_edit(&s, Some(format!("@{COLLECTION}/2"))).await;
+    for edit in [
+        json!({"address": "thing:kettle#f1", "content": format!("@{COLLECTION}/2/3")}),
+        json!({"address": "thing:kettle#f1", "field": "content", "find": "here",
+               "replace": format!("@{COLLECTION}/2/3")}),
+    ] {
+        s.refused("update_fact", edit)
+            .await
+            .says("UnknownEntity")
+            .says(&format!("{COLLECTION}/2"));
+    }
+    s.recall("thing:kettle").await.says("edit here");
+}
+
+/// **An edit that also sends the number alone links both.**
+#[tokio::test]
+async fn an_edit_that_sends_the_number_alone_links_the_longer_spelling() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    a_claim_to_edit(&s, None).await;
+    s.call(
+        "update_fact",
+        json!({"address": "thing:kettle#f1", "content": format!("@{COLLECTION}/2/3"),
+               "details": format!("@{COLLECTION}/2")}),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    s.recall("thing:kettle")
+        .await
+        .says("@decision:contract-ordinance-story-curfew/3");
+}
+
+/// Close a message with `close`, rename the member and read the message back.
+async fn closed_and_read(close: serde_json::Value) -> (Story, Session, String) {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    ordinances(&s).await;
+    let id = s.post("otto", "a note to self", "plain words").await;
+    s.drain().await;
+    let mut close = close;
+    close["message_id"] = json!(id);
+    s.call("mark_processed", close).await;
+    s.call(
+        "rename_entity",
+        json!({"handle": PARKING, "to": "decision:contract-ordinance-story-curfew"}),
+    )
+    .await
+    .never_says("blocked");
+    (story, s, id)
+}
+
+/// **The notes of a closed message keep the longer spelling.**
+#[tokio::test]
+async fn processing_notes_naming_a_number_under_a_member_that_numbers_nothing_stay_as_written() {
+    let (_story, s, id) = closed_and_read(json!({"notes": format!("@{COLLECTION}/2/3")})).await;
+    s.call("read_message", json!({"message_id": id}))
+        .await
+        .says(&format!("@{COLLECTION}/2 (no such handle)/3"))
+        .never_says("decision:contract-ordinance-story-curfew/3");
+}
+
+/// **So does the reason a message is quarantined for.**
+#[tokio::test]
+async fn a_quarantine_reason_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written()
+{
+    let (_story, s, id) =
+        closed_and_read(json!({"quarantine": format!("@{COLLECTION}/2/3")})).await;
+    s.refused("read_message", json!({"message_id": id}))
+        .await
+        .says(&format!("@{COLLECTION}/2 (no such handle)/3"))
+        .never_says("decision:contract-ordinance-story-curfew/3");
+}

@@ -131,5 +131,45 @@
     "story": "numbered_mentions::a_posted_number_written_alone_links_the_longer_spelling_too",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_claim_naming_a_number_under_a_member_that_numbers_nothing_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_claim_naming_the_number_alone_in_its_details_links_the_longer_spelling",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_journal_entry_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_section_naming_a_number_alone_links_the_longer_spelling_in_another",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::an_edit_that_sends_only_the_longer_spelling_is_refused",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::an_edit_that_sends_the_number_alone_links_the_longer_spelling",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::processing_notes_naming_a_number_under_a_member_that_numbers_nothing_stay_as_written",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "numbered_mentions::a_quarantine_reason_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

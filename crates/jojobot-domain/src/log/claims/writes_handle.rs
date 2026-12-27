@@ -527,7 +527,7 @@ impl Writes {
     ) -> Result<CompanionOutcome, MemoryError> {
         memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         let admitted = self
-            .decide_capture(&batch.working, &self.kinds()?, fact, batch.at)
+            .decide_capture(&batch.working, &self.kinds()?, fact, &[], batch.at)
             .await?;
         batch.stage(admitted.events);
         Ok(CompanionOutcome::Written(Box::new(
@@ -650,10 +650,12 @@ impl Writes {
         view: &(impl StateView + Sync),
         kinds: &memory::kinds::KindSet,
         fact: NewFact,
+        beside: &[&str],
         at: jiff::Timestamp,
     ) -> Result<Admission, MemoryError> {
         memory::validate_new_fact_in(kinds, &fact)?;
-        let fact = unblocked(view.view(|state| mention::prepare_fact(state, fact))??)?;
+        let fact =
+            unblocked(view.view(|state| mention::prepare_fact_beside(state, fact, beside))??)?;
         let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
         let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await?;
         if let Some(home) = &self.lease_home {
@@ -672,7 +674,9 @@ impl Writes {
         self.settled().await?;
         let at = self.clock().now();
         let kinds = self.kinds()?;
-        let admitted = self.decide_capture(&self.lent(), &kinds, fact, at).await?;
+        let admitted = self
+            .decide_capture(&self.lent(), &kinds, fact, &[], at)
+            .await?;
         let mut batch = self.begin(Vec::new(), at, None)?;
         batch.stage(admitted.events);
         let mut stored = batch.fact(&admitted.record)?;
@@ -1319,7 +1323,7 @@ impl Writes {
         memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         let (kinds, at) = (self.kinds()?, self.clock().now());
         let decided = self
-            .decide_capture(&self.lent(), &kinds, fact, at)
+            .decide_capture(&self.lent(), &kinds, fact, &[], at)
             .await
             .and_then(|admitted| {
                 self.check_boot(&admitted.events, at)?;
@@ -1351,6 +1355,13 @@ impl Writes {
             let (kinds, at) = (me.kinds()?, me.clock().now());
             let mut batch = me.begin(Vec::new(), at, None)?;
             let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
+            // The sections of one group are one write.
+            let words: Vec<String> = facts
+                .iter()
+                .flat_map(|fact| std::iter::once(&fact.content).chain(fact.details.as_ref()))
+                .cloned()
+                .collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
             for (index, mut fact) in facts.into_iter().enumerate() {
                 if let Some(heading) = continuation_of.get(&index) {
                     let heading = written.get(*heading).ok_or_else(|| {
@@ -1361,7 +1372,7 @@ impl Writes {
                         heading.id.0.clone(),
                     );
                 }
-                let decided = me.decide_capture(&batch.working, &kinds, fact, at);
+                let decided = me.decide_capture(&batch.working, &kinds, fact, &words, at);
                 let admitted = Box::pin(decided).await?;
                 batch.stage(admitted.events);
                 written.push(batch.fact(&admitted.record)?);

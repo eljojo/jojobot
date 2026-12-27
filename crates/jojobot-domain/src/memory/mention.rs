@@ -153,15 +153,11 @@ pub fn resolved<N: Binds + ?Sized>(
     text: &str,
     known: &N,
 ) -> Result<String, KindsUnloaded> {
-    if any_unknowable(kinds, &[text]) {
-        return Err(KindsUnloaded);
-    }
-    Ok(bind(kinds, text, &code_ranges(text), 0..text.len(), None, known).0)
+    resolved_beside(kinds, text, &[], known)
 }
 
-/// [`resolved`] for one text of a message, with the message's other text. A
-/// shorter numbered address cut out of a longer spelling links only when the
-/// message also has it on its own.
+/// [`resolved`] for one text of a write that has others, such as a message's
+/// body beside its subject.
 pub fn resolved_beside<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     text: &str,
@@ -176,7 +172,7 @@ pub fn resolved_beside<N: Binds + ?Sized>(
         text,
         &code_ranges(text),
         0..text.len(),
-        Some(beside),
+        beside,
         known,
     )
     .0)
@@ -228,7 +224,7 @@ fn bind<N: Binds + ?Sized>(
     text: &str,
     code: &[std::ops::Range<usize>],
     window: std::ops::Range<usize>,
-    message: Option<&[&str]>,
+    beside: &[&str],
     known: &N,
 ) -> (String, Option<Unbound>) {
     let mut first = None;
@@ -239,9 +235,13 @@ fn bind<N: Binds + ?Sized>(
         let Attempt::Mention(handle, end) = mention_at(kinds, text, at, known) else {
             return None;
         };
-        if message.is_some_and(|beside| {
-            cut_and_not_written_alone(kinds, text, at, &handle, beside, known)
-        }) {
+        // Such a handle names nothing: a write that screens refuses it, and one
+        // that does not keeps the typed words.
+        if cut_and_not_written_alone(kinds, text, at, &handle, beside, known) {
+            first.get_or_insert(Unbound {
+                handle,
+                past_window: false,
+            });
             return None;
         }
         let past_window = end > window.end;
@@ -287,6 +287,17 @@ fn bind_words<N: Binds + ?Sized>(
     details: Option<&str>,
     known: &N,
 ) -> Result<(String, Option<String>, Option<EntityId>), KindsUnloaded> {
+    bind_words_beside(kinds, content, details, &[], known)
+}
+
+/// [`bind_words`] for a claim that is one of several texts of a write.
+fn bind_words_beside<N: Binds + ?Sized>(
+    kinds: &kinds::KindSet,
+    content: &str,
+    details: Option<&str>,
+    beside: &[&str],
+    known: &N,
+) -> Result<(String, Option<String>, Option<EntityId>), KindsUnloaded> {
     // Asked of the joined text, so a fence the content opened still covers the details.
     let joined = words_joined(content, details);
     let parts: Vec<&str> = match &joined {
@@ -298,7 +309,14 @@ fn bind_words<N: Binds + ?Sized>(
     }
     let mut missed = None;
     let (content, details) = as_words(content, details, |text| {
-        let (stored, first) = bind(kinds, text, &code_ranges(text), 0..text.len(), None, known);
+        let (stored, first) = bind(
+            kinds,
+            text,
+            &code_ranges(text),
+            0..text.len(),
+            beside,
+            known,
+        );
         missed = missed.take().or(first.map(|unbound| unbound.handle));
         stored
     });
@@ -484,6 +502,7 @@ pub fn edited_stored<N: Binds + ?Sized>(
     stored: &str,
     beside: Beside<'_>,
     edit: &TextEdit,
+    words: &[&str],
     known: &N,
 ) -> Result<Result<String, EntityId>, super::MemoryError> {
     refuse_forged(&[&edit.replace], known)?;
@@ -524,7 +543,7 @@ pub fn edited_stored<N: Binds + ?Sized>(
         &after,
         &beside.code_in(&after),
         put.clone(),
-        None,
+        words,
         known,
     );
     if let Some(Unbound {
@@ -1095,6 +1114,16 @@ pub fn prepare_fact(
     state: &crate::log::claims::State,
     fact: super::NewFact,
 ) -> Result<super::Guarded<super::NewFact>, super::MemoryError> {
+    prepare_fact_beside(state, fact, &[])
+}
+
+/// [`prepare_fact`] for one claim of a write that has others, such as one
+/// section of a document that is put whole.
+pub fn prepare_fact_beside(
+    state: &crate::log::claims::State,
+    fact: super::NewFact,
+    beside: &[&str],
+) -> Result<super::Guarded<super::NewFact>, super::MemoryError> {
     let (kinds, known) = (state.kind_set(), Written(state));
     let said = [
         fact.content.as_str(),
@@ -1102,8 +1131,14 @@ pub fn prepare_fact(
         fact.drop_because.as_deref().unwrap_or(""),
     ];
     refuse_forged(&said, &known)?;
-    let (content, details, missed) =
-        bind_words(&kinds, &fact.content, fact.details.as_deref(), &known).map_err(unloaded)?;
+    let (content, details, missed) = bind_words_beside(
+        &kinds,
+        &fact.content,
+        fact.details.as_deref(),
+        beside,
+        &known,
+    )
+    .map_err(unloaded)?;
     if let Some(handle) = missed {
         return Ok(blocked(handle, &known));
     }
@@ -1268,8 +1303,13 @@ pub fn prepare_edit(
         (None, None) => None,
     };
     refuse_forged(&screened, &known)?;
+    // Every text this edit sends, the replacement included.
+    let replacement = patch.text_edit.as_ref().map(|edit| edit.replace.as_str());
+    let sent_words: Vec<&str> = screened.into_iter().chain(replacement).collect();
     let bound = match &words {
-        Some((c, d)) => Some(bind_words(&kinds, c, d.as_deref(), &known).map_err(unloaded)?),
+        Some((c, d)) => Some(
+            bind_words_beside(&kinds, c, d.as_deref(), &sent_words, &known).map_err(unloaded)?,
+        ),
         None => None,
     };
     if let Some(handle) = bound.as_ref().and_then(|(_, _, missed)| missed.clone()) {
@@ -1317,7 +1357,8 @@ pub fn prepare_edit(
                 Beside::Before(newest.content.as_str()),
             ),
         };
-        let text = match edited_stored(&kinds, address, current, beside, edit, &known)? {
+        let text = match edited_stored(&kinds, address, current, beside, edit, &sent_words, &known)?
+        {
             Ok(text) => text,
             Err(handle) => return Ok(blocked(handle, &known)),
         };
