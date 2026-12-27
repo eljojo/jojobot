@@ -329,11 +329,7 @@ impl Jojobot {
             };
             let one = one.map_err(|refused| match form {
                 None => refused,
-                Some(_) => bad(format!(
-                    "item {} of {count} ({label}) is refused, so nothing was written: {}",
-                    at + 1,
-                    refused.why("capture")
-                )),
+                Some(_) => of_an_item(refused, at, count, &label),
             })?;
             written.push(Written {
                 own_sent: own_sent.clone(),
@@ -585,6 +581,26 @@ fn joined(held: &mut Value, more: Value) {
     }
 }
 
+/// **What refuses a batch when one of its items is refused**: the item by its position, and why.
+fn of_an_item(refused: Refused, at: usize, count: usize, label: &str) -> Refused {
+    let numbered = |why: &str| {
+        format!(
+            "item {} of {count} ({label}) is refused, so nothing was written: {why}",
+            at + 1
+        )
+    };
+    match refused {
+        Refused::By(MemoryError::Store(why)) => Refused::By(MemoryError::Store(numbered(&why))),
+        // A failure of ours stays one, so the caller is not told to change its call.
+        Refused::By(ours)
+            if crate::answer::LaneError::fix_by(&ours) != Some(crate::answer::FixBy::Change) =>
+        {
+            Refused::By(ours)
+        }
+        refused => bad(numbered(&refused.why("capture"))),
+    }
+}
+
 const A_BLANK_ENTRY: &str = "content is empty. A claim on a list is an entry: send `content` for one \
     entry, `entries` for several, `tick` to tick one or `ticks` to tick several";
 
@@ -774,5 +790,33 @@ fn ticked(
     match entries::refuse_tick(setting, stands, act) {
         Some(why) => Err(bad(why)),
         None => Ok(((*entry).clone(), act.as_token())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A failure of ours inside one item of a batch stays a failure of ours**, so the caller
+    /// is told to send it again or to ask a person, and not to change its call. No fault a
+    /// served world can raise falls inside one item, so the case asks the wrapping itself.
+    #[test]
+    fn a_failure_of_ours_in_an_item_is_not_told_as_the_callers_mistake() {
+        for (ours, code) in [
+            (MemoryError::Store("the store is out".into()), "Store"),
+            (
+                MemoryError::StoredDamage {
+                    what: "a loop".into(),
+                    things: Vec::new(),
+                },
+                "StoredDamage",
+            ),
+        ] {
+            let told = of_an_item(Refused::By(ours), 1, 3, "beta");
+            let Refused::By(told) = told else {
+                panic!("an error is told");
+            };
+            assert_eq!(crate::answer::LaneError::refusal_code(&told), code);
+        }
     }
 }
