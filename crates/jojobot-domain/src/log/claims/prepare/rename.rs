@@ -28,18 +28,6 @@ pub struct RenameInputs {
     pub mailboxes: Option<Result<Vec<crate::mailbox::Mailbox>, crate::mailbox::MailboxError>>,
 }
 
-tokio::task_local! { static RENAME_INPUTS: RenameInputs; }
-
-impl RenameInputs {
-    pub fn current() -> Self {
-        RENAME_INPUTS.try_with(Clone::clone).unwrap_or_default()
-    }
-
-    pub async fn within<F: std::future::Future>(self, work: F) -> F::Output {
-        RENAME_INPUTS.scope(self, work).await
-    }
-}
-
 /// **One rename, as the caller asks it.** Every name is a spelling the caller
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]

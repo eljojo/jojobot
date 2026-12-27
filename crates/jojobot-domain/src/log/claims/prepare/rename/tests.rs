@@ -802,30 +802,6 @@ fn a_survivor_is_renamed_without_an_override_and_never_near_misses_its_folded_si
     assert_eq!(forwarded, Some(id("person:contract-survives-ordinal")));
 }
 
-#[tokio::test]
-async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
-    let wanted = super::RenameInputs {
-        caller: Some(id("bot:alpha")),
-        mailboxes: Some(Ok(vec![mailbox("bot:alpha")])),
-    };
-    let context = wanted
-        .clone()
-        .within(async { crate::request::context::Context::capture() })
-        .await;
-    assert_eq!(
-        super::RenameInputs::current(),
-        super::RenameInputs::default()
-    );
-    let actual = tokio::spawn(context.run(async { super::RenameInputs::current() }))
-        .await
-        .unwrap();
-    assert_eq!(actual, wanted);
-    assert_eq!(
-        super::RenameInputs::current(),
-        super::RenameInputs::default()
-    );
-}
-
 /// **A move is held to the numbers the thing carries.** A thing that holds a
 /// number the collection holds cannot move in, a member cannot move out and
 /// take its number with it, and a thing holding a free number moves in.

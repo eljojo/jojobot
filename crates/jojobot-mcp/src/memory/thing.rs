@@ -756,7 +756,7 @@ const AN_APP_SETS_A_KEY: &str = "A creation by an app sets at least one key, bec
 
 /// **The thing an edit is about**: a number names the member that holds it, and every other name
 /// is kept as sent, so a former handle is refused.
-fn member(state: &State, handle: &EntityId) -> Result<EntityId, MemoryError> {
+pub(super) fn member(state: &State, handle: &EntityId) -> Result<EntityId, MemoryError> {
     if jojobot_domain::memory::numbered::numbered_handle(handle).is_none() {
         return Ok(handle.clone());
     }

@@ -102,16 +102,16 @@ async fn a_restore_whose_claim_was_refused_leaves_the_entity_archived() {
 }
 
 #[tokio::test]
-async fn a_rename_whose_box_was_refused_is_told_to_change() {
+async fn a_rename_of_a_bot_that_a_rule_refuses_is_told_to_change() {
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let args = json!({ "handle": "bot:delta", "to": "bot:epsilon", "request_id": "rename-9" });
 
-    story.refuses_every_commit_of("box", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&gamma.refused("rename_entity", args.clone()).await);
-    gamma.recall("bot:epsilon").await.says("Delta");
+    // The positive the negative rests on: the thing is there, under the handle it had.
+    gamma.recall("bot:delta").await.says("Delta");
     change_naming_the_rule(&gamma.refused("rename_entity", args).await);
-    story.assert_failed_mail_commits(&["MailboxRepointed", "MailboxRepointed"]);
 }
 
 #[tokio::test]
@@ -132,7 +132,7 @@ async fn a_rename_whose_reason_was_refused_is_told_to_change() {
         "request_id": "rename-8",
     });
 
-    story.refuses_every_commit_of("rename", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&s.refused("rename_entity", args.clone()).await);
     // The positive the negative rests on: the thing is there, under the handle it had.
     s.recall("place:gorge-spot").await.says("back room");

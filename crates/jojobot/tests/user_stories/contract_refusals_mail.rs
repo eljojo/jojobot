@@ -244,13 +244,22 @@ async fn a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken() {
     let (story, one) = Story::begin_with_session("bot:otto").await;
     an_operator(&story, &one).await;
     one.add("bot:marge", "Marge").await;
-    story.fails_the_next_commit_of("box");
-    one.attempt(
-        "rename_entity",
-        json!({"handle": "bot:marge", "to": format!("bot:{AS_A_PERSONS_BOX}"),
-               "request_id": "rename-1"}),
-    )
-    .await;
+    // A former build moved the thing in one save and its box in another. The
+    // writer's rename moves the thing alone, which is that half-done state.
+    story
+        .writes()
+        .rename_entity(
+            &jojobot_domain::memory::EntityId("bot:marge".into()),
+            &jojobot_domain::memory::EntityId(format!("bot:{AS_A_PERSONS_BOX}")),
+            None,
+            jiff::civil::date(2026, 6, 6),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename is admitted")
+        .written()
+        .expect("the rename lands");
     one.call("post_message", to_the_operator()).await;
     let before = story.log_events().await;
     let booted = one

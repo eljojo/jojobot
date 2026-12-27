@@ -206,7 +206,7 @@ async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sen
 }
 
 #[tokio::test]
-async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
+async fn a_rename_of_a_bot_whose_save_failed_moves_nothing_and_is_sent_again() {
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     gamma
@@ -214,30 +214,19 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
         .await;
     let args = json!({ "handle": "bot:delta", "to": "bot:epsilon", "request_id": "rename-1" });
 
-    // ── the handle moves, and the box does not ──────────────────────────────
-    story.fails_the_next_commit_of("box");
+    // ── the save fails, and neither the handle nor the box moves ────────────
+    story.fails_the_next_whole_commit();
     let first = gamma.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
-    story.assert_failed_mail_commits(&["MailboxRepointed"]);
-    // The positive the negative rests on: the first part is there.
-    gamma.recall("bot:epsilon").await.says("Delta");
-    assert_eq!(
-        story.mail_held_by("bot:epsilon").await,
-        (1, 0, 0),
-        "the box keeps its owner identity through the rename"
-    );
+    gamma.recall("bot:delta").await.says("Delta");
+    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
     assert!(has_a_box(&story, "delta").await);
     assert!(!has_a_box(&story, "epsilon").await);
 
-    // ── the same call again moves the box, and renames nothing twice ────────
-    let finished = gamma.call("rename_entity", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["rename"]),
-        "{finished}"
-    );
-    assert_eq!(finished["mailbox"], "epsilon", "{finished}");
+    // ── the same call again moves both, once ────────────────────────────────
+    let made = gamma.call("rename_entity", args.clone()).await.json();
+    assert!(made.get("repeat").is_none(), "{made}");
+    assert_eq!(made["mailbox"], "epsilon", "{made}");
     assert!(has_a_box(&story, "epsilon").await);
     assert!(!has_a_box(&story, "delta").await);
     assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
@@ -250,12 +239,11 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
     // ── a third send answers from the finished write ────────────────────────
     let third = gamma.call("rename_entity", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-    story.assert_failed_mail_commits(&["MailboxRepointed"]);
+    assert_eq!(third["mailbox"], "epsilon", "{third}");
 }
 
 #[tokio::test]
-async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
+async fn a_numbered_rename_moves_the_thing_and_its_box_in_one_save() {
     let story = Story::begin("bot:gamma").await;
     let gamma = story.session().await.asking_whole();
     gamma
@@ -277,21 +265,14 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
         .await;
     let args = json!({"handle": "topic:alpha/2", "to": "bot:epsilon", "request_id": "rename-1"});
 
-    story.fails_the_next_commit_of("box");
+    story.fails_the_next_whole_commit();
     let first = gamma.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
-    story.assert_failed_mail_commits(&["MailboxRepointed"]);
-    let renamed = gamma
-        .call("recall", json!({"subject": "topic:alpha/2"}))
-        .await
-        .json();
-    assert_eq!(renamed["objects"][0]["id"], "bot:epsilon", "{renamed}");
-    assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
     assert!(has_a_box(&story, "delta").await);
     assert!(!has_a_box(&story, "epsilon").await);
 
     let finished = gamma.call("rename_entity", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
+    assert_eq!(finished["id"], "bot:epsilon", "{finished}");
     assert_eq!(finished["mailbox"], "epsilon", "{finished}");
     let epsilon = story.as_bot("bot:epsilon").await;
     let moved = epsilon
@@ -304,14 +285,12 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
 
     let third = gamma.call("rename_entity", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
     for key in ["id", "mailbox", "changed"] {
         assert_eq!(
             third[key], finished[key],
             "receipt changed at {key}: {third}"
         );
     }
-    story.assert_failed_mail_commits(&["MailboxRepointed"]);
 }
 
 #[tokio::test]
@@ -333,7 +312,7 @@ async fn a_rename_whose_commit_failed_shows_neither_half_and_is_finished_by_send
     });
 
     // ── the commit fails: the rename and the reason that let it through are one act ──
-    story.fails_the_next_commit_of("rename");
+    story.fails_the_next_whole_commit();
     let first = s.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
     // The positive the negative rests on: the thing is there, under the handle it had.

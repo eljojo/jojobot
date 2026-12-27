@@ -5,75 +5,28 @@
 
 pub(crate) mod descriptions;
 
+use jojobot_domain::log::claims::turn::Turn;
+use jojobot_domain::log::claims::{RenameInputs, RenameRequest};
+use serde_json::{Map, Value, json};
+
+use super::declined::TokenSlot;
+use super::thing::member;
+use super::writing::{Halt, Writing};
+use super::written::*;
 use super::*;
+use crate::changed::Changed;
 
 mod args;
-mod resume;
 pub use args::RenameEntityArgs;
 
-impl Jojobot {
-    /// **The mail world's half of a rename**, called after the entity
-    /// world's own write has already landed.
-    ///
-    /// Not gated on the entity's new kind: what decides whether there is
-    /// anything to do is whether the renamed object owns a box, which
-    /// `repoint_owner` itself answers — a bot renamed, reslugged or even
-    /// retyped away from `bot` all reach here the same way, and only the
-    /// first two have a box to find.
-    async fn repoint_mailbox(
-        &self,
-        to: &EntityId,
-    ) -> (
-        Vec<(&'static str, serde_json::Value)>,
-        Option<crate::stopped::Stopped>,
-    ) {
-        use jojobot_domain::request::{Part, part};
-        // Mail keeps the owner's object identity through the claims rename. The old
-        // spelling no longer resolves; the remaining write changes the box's name.
-        match part("box", None, self.mailboxes.repoint_owner(to, to)).await {
-            Part::Ran(Ok(Some(mailbox))) => (vec![("mailbox", mailbox.name.as_str().into())], None),
-            Part::Ran(Ok(None)) => (Vec::new(), None),
-            // An earlier call moved the box, and said where in `landed`.
-            Part::Recorded(recorded) => {
-                let named = serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                    .ok()
-                    .and_then(|landed| {
-                        landed
-                            .get("mailbox")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .or_else(|| {
-                                let owner = landed.get("owner")?.as_str()?;
-                                Some(mailbox::MailboxName::named_for(&EntityId(owner.into())).0)
-                            })
-                    });
-                (
-                    named
-                        .map(|name| vec![("mailbox", name.into())])
-                        .unwrap_or_default(),
-                    None,
-                )
-            }
-            // **Named rather than silent, for the reason `open_box_with`'s
-            // own failure branch is.** The entity moved and there is no verb
-            // that moves it back, so this cannot be rolled into a clean
-            // refusal — the honest answer is the write that happened plus
-            // the part that did not.
-            Part::Ran(Err(err)) => (
-                vec![(
-                    "mailbox_note",
-                    format!(
-                        "THIS RENAME IS INCOMPLETE: the entity moved to '{to}', but its mailbox \
-                         could not be repointed, so mail addressed to it may not be found on \
-                         the next boot. Tell the operator — repairing it takes a person. The \
-                         mailbox world said: {err}"
-                    )
-                    .into(),
-                )],
-                Some(crate::stopped::Stopped::of_lane(&err)),
-            ),
-        }
-    }
+/// What a rename left.
+struct Renamed {
+    /// The handle the thing wore.
+    from: EntityId,
+    entity: Entity,
+    /// The box that followed it.
+    mailbox: Option<mailbox::MailboxName>,
+    changed: Changed,
 }
 
 impl Jojobot {
@@ -91,198 +44,54 @@ impl Jojobot {
     }
 
     async fn rename_entity_call(&self, args: RenameEntityArgs) -> Result<Answer, Halt> {
-        let mut call = self.writing("rename_entity", args.sid.as_deref()).await?;
-        let resumed = jojobot_domain::request::skip("rename");
-        let from = match resumed.as_ref() {
-            Some(recorded) => resume::source(&args.handle, recorded)?,
-            None => self
-                .row_handle(&EntityId::person(&args.handle))
-                .await
-                .map_err(|e| call.declined(e))?,
+        let call = self.writing("rename_entity", args.sid.as_deref()).await?;
+        let day = call.day(args.recorded_at.as_deref()).await?;
+        let slot = TokenSlot::from(&args);
+        let request = RenameRequest {
+            inputs: RenameInputs {
+                caller: Some(call.caller.bot.clone()),
+                mailboxes: None,
+            },
+            from: EntityId::person(&args.handle),
+            // **Always fully qualified — no bare-slug convenience here.** A
+            // capture's subject reads a bare slug as `person:` because that is
+            // the ordinary case; a rename's destination has no ordinary case, so
+            // guessing a kind would be guessing the caller's intent about the
+            // one thing this call exists to let them state.
+            to: EntityId(args.to.trim().to_string()),
+            parent: args.parent.as_deref().map(EntityId::person),
+            day,
+            token: args.override_token.clone(),
+            reason: args.override_reason.clone(),
         };
-        // **A call that finds its rename already written under this id is
-        // finishing it.** The checks below judge the old handle and the old box,
-        // which the first call moved, so they would refuse the finish; they
-        // ran, and passed, before the rename landed.
-        if resumed.is_some() {
-            let to = EntityId(args.to.trim().to_string());
-            let Some(entity) = self
-                .reads
-                .list_entities(None)
-                .ok()
-                .and_then(|all| all.into_iter().find(|entity| entity.id == to))
-            else {
-                return Ok(crate::caller::handle_declined(
-                    "rename_entity",
-                    crate::answer::WayForward::person(
-                        "The rename was written under this request_id, but the thing cannot \
-                         be read under its new name, so the rest cannot be finished.",
-                    ),
-                ));
-            };
-            return self.renamed(call, &from, entity).await;
-        }
-        // **Always fully qualified — no bare-slug convenience here.** A
-        // capture's subject reads a bare slug as `person:` because that is
-        // the ordinary case; a rename's destination has no ordinary case, so
-        // guessing a kind would be guessing the caller's intent about the
-        // one thing this call exists to let them state.
-        let to = EntityId(args.to.trim().to_string());
-        let rename_inputs = jojobot_domain::log::claims::RenameInputs {
-            caller: Some(call.caller.bot.clone()),
-            mailboxes: Some(self.mailboxes.list_mailboxes().await),
-        };
-        let parent = args.parent.as_deref().map(EntityId::person);
-        let date = call.day(args.recorded_at.as_deref()).await?;
-        call.watch(&from).await;
-        // **The rename is the first of up to two parts**, each written once under a
-        // `request_id`: the entity with the reason it was let through, in one act, and
-        // the box that follows it.
-        let renamed = match jojobot_domain::request::part(
-            "rename",
-            Some(from.to_string()),
-            jojobot_domain::log::claims::job::within(
-                self.capture_job(
-                    &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
-                    std::sync::Arc::clone(&call.reads),
-                ),
-                rename_inputs.within(self.writes.rename_entity(
-                    &from,
-                    &to,
-                    parent,
-                    date,
-                    jojobot_domain::memory::Override::new(
-                        args.override_token.as_deref(),
-                        args.override_reason.as_deref(),
-                    ),
-                    Some(call.caller.sid.as_str()),
-                )),
-            ),
-        )
-        .await
-        {
-            jojobot_domain::request::Part::Ran(Ok(renamed)) => renamed,
-            jojobot_domain::request::Part::Ran(Err(e)) => {
-                return Err(call.declined(e));
-            }
-            // The checks above ran with `rename` unwritten, so a call that gets
-            // here wrote it in this call.
-            jojobot_domain::request::Part::Recorded(_) => {
-                return Ok(crate::caller::handle_declined(
-                    "rename_entity",
-                    crate::answer::WayForward::retry(
-                        "The rename was written under this request_id while this call ran. \
-                         Send the same call again.",
-                    ),
-                ));
-            }
-        };
-        match renamed {
-            Guarded::Written(entity) => self.renamed(call, &from, entity).await,
-            // **A parent refusal is not a near miss, and saying it is offers
-            // a way forward that leads back to the same wall.** Neither of
-            // these is overridable: a parent must already exist, because
-            // nothing is created as a side effect of renaming something
-            // else, and nothing is its own parent. The near-miss sentence
-            // tells a caller to re-call with a token, and a caller who does
-            // is refused again and minted another. Rule 68 is about a way
-            // FORWARD. Mirrors `add_entity`'s own two arms below.
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .any(|c| c.reason == guard::MatchReason::SelfParent) =>
-            {
-                Ok(blocked_body(
-                    "RenameEntity",
-                    &attempted,
-                    &candidates,
-                    format!(
-                        "Nothing was renamed. '{attempted}' names itself as its parent, and \
-                         nothing is its own parent. No override_token lifts this. Name the \
-                         entity this one sits under, or leave parent off to leave the current \
-                         parent alone."
-                    ),
-                ))
-            }
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } if attempted != to => Ok(blocked_body(
-                "RenameEntity",
-                &attempted,
-                &candidates,
-                format!(
-                    "Nothing was renamed. '{attempted}' is the parent this call named, and it \
-                     is not an entity jojobot knows. No override_token lifts this: nothing is \
-                     created as a side effect of renaming something else. Create '{attempted}' \
-                     with its own add_entity call first, then re-call this one — or drop the \
-                     parent to leave '{from}' under its current parent."
-                ),
-            )),
-            Guarded::Blocked {
-                attempted,
-                candidates,
-            } => {
-                // **Each candidate carries what tells it apart**, when anyone said.
-                let near = candidates.clone();
-                let candidates = self
-                    .reads
-                    .at(|state| told_apart(state, candidates))
-                    .unwrap_or(near);
-                Ok(blocked_result(
-                    &attempted,
-                    &candidates,
-                    Blocked::Renaming(TokenSlot::from(&args)),
-                ))
-            }
-        }
+        let renamed = self
+            .in_a_turn(&call, move |turn| renamed_thing(turn, request, slot))
+            .await;
+        let renamed = renamed.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        Ok(self.receipt_of_a_rename(renamed, &call).await)
     }
-}
 
-impl Jojobot {
-    /// **The part of a rename that follows the entity**, written once under a
-    /// `request_id`: the box that follows its owner. A call that is
-    /// finishing a rename an earlier call wrote watched nothing.
-    async fn renamed(
-        &self,
-        call: super::writing::Writing<'_>,
-        from: &EntityId,
-        entity: Entity,
-    ) -> Result<Answer, Halt> {
+    async fn receipt_of_a_rename(&self, renamed: Renamed, call: &Writing<'_>) -> Answer {
+        let Renamed {
+            from,
+            entity,
+            mailbox,
+            changed,
+        } = renamed;
         call.beat(entity.id.as_str()).await;
-        // **The other half of a rename**, beside the mailbox: every
-        // handle THIS PROCESS already holds for `from` has to move
-        // too, or it keeps attributing everything it does to the
-        // identity that just stopped answering to that name.
-        // Nothing on the write path knows this registry exists, so
-        // it is not something `Memory::rename_entity` could have
-        // done for us.
-        self.registry.rebind_bot(from, &entity.id);
+        // **Every handle THIS PROCESS already holds for `from` has to move
+        // too**, or it keeps attributing everything it does to the identity that
+        // just stopped answering to that name. Nothing on the write path knows
+        // this registry exists.
+        self.registry.rebind_bot(&from, &entity.id);
         let mut body = entity_json(&entity);
-        let (box_answer, box_stopped) = self.repoint_mailbox(&entity.id).await;
-        if let Some(cause) = &box_stopped
-            && jojobot_domain::request::carries_an_id()
-        {
-            return Ok(crate::caller::handle_declined(
-                "rename_entity",
-                cause.unfinished(
-                    "The rename was written, and the box that follows it was not moved.",
-                    "Send the same call again with the same request_id and it moves the box \
-                     and renames nothing twice.",
-                ),
-            ));
-        }
-        jojobot_domain::request::finished();
         if let Some(obj) = body.as_object_mut() {
-            for (key, value) in box_answer {
-                obj.insert(key.into(), value);
+            if let Some(mailbox) = mailbox {
+                obj.insert("mailbox".into(), mailbox.as_str().into());
             }
-            // **A rename moves the handle and never the display name**,
-            // so a reslug leaves the old words on the thing. Said only
-            // when the name does not already spell the new slug: then
-            // nothing was left behind.
+            // **A rename moves the handle and never the display name**, so a
+            // reslug leaves the old words on the thing. Said only when the name
+            // does not already spell the new slug: then nothing was left behind.
             if from.slug() != entity.id.slug()
                 && jojobot_domain::memory::guard::slugify(&entity.name) != entity.id.slug()
             {
@@ -297,9 +106,90 @@ impl Jojobot {
                 );
             }
         }
-        let layers = call.changes(&[&entity.id]).await;
-        Ok(call.receipt(body, layers))
+        call.receipt(body, changed.layers())
     }
+}
+
+/// **The whole rename, over one State**: the handle, the reason it was let through and the box.
+fn renamed_thing(
+    turn: &mut Turn<'_>,
+    mut request: RenameRequest,
+    slot: TokenSlot,
+) -> Result<(Renamed, String), Refused> {
+    let was = turn.now.clone();
+    // A number names the member that holds it, and every other name is kept as sent.
+    let from = member(&was, &request.from)?;
+    // A thing that cannot be read is renamed all the same, and the receipt says
+    // what moved on it was not read.
+    let before = scan(&was, &from).ok();
+    request.from = from.clone();
+    request.inputs.mailboxes = Some(Ok(turn.boxes()));
+    let entity = turn
+        .rename(&request)
+        .map_err(|refused| not_renamed(&was, refused, &request, slot))?;
+    let mailbox = turn.move_box(&entity.id)?;
+    let changed = match (before, scan(&turn.now, &entity.id)) {
+        (Some(before), Ok(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
+        _ => Changed::not_read(),
+    };
+    let mut landed: Map<String, Value> = [("handle".to_string(), json!(entity.id.as_str()))]
+        .into_iter()
+        .collect();
+    if let Some(mailbox) = &mailbox {
+        landed.insert("mailbox".into(), mailbox.as_str().into());
+    }
+    let renamed = Renamed {
+        from,
+        entity,
+        mailbox,
+        changed,
+    };
+    Ok((renamed, Value::Object(landed).to_string()))
+}
+
+/// **Why a thing was not renamed**: what the new name resembles, or the parent it named.
+fn not_renamed(
+    state: &jojobot_domain::log::claims::State,
+    refused: MemoryError,
+    request: &RenameRequest,
+    slot: TokenSlot,
+) -> Refused {
+    let MemoryError::Blocked {
+        attempted,
+        candidates,
+    } = refused
+    else {
+        return refused.into();
+    };
+    // **A parent refusal is not a near miss, and saying it is offers a way
+    // forward that leads back to the same wall.** Neither of these two is
+    // overridable: a parent must already exist, because nothing is created as a
+    // side effect of renaming something else, and nothing is its own parent.
+    // Rule 68 is about a way FORWARD.
+    let why = if candidates
+        .iter()
+        .any(|near| near.reason == guard::MatchReason::SelfParent)
+    {
+        format!(
+            "Nothing was renamed. '{attempted}' names itself as its parent, and nothing is its \
+             own parent. No override_token lifts this. Name the entity this one sits under, or \
+             leave parent off to leave the current parent alone."
+        )
+    } else if attempted != request.to {
+        let from = &request.from;
+        format!(
+            "Nothing was renamed. '{attempted}' is the parent this call named, and it is not an \
+             entity jojobot knows. No override_token lifts this: nothing is created as a side \
+             effect of renaming something else. Create '{attempted}' with its own add_entity \
+             call first, then re-call this one — or drop the parent to leave '{from}' under its \
+             current parent."
+        )
+    } else {
+        // **Each candidate carries what tells it apart**, when anyone said.
+        let near = told_apart(state, candidates);
+        return Refused::Said(blocked_result(&attempted, &near, Blocked::Renaming(slot)));
+    };
+    Refused::Said(blocked_body("RenameEntity", &attempted, &candidates, why))
 }
 
 #[cfg(test)]
