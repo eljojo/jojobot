@@ -841,5 +841,70 @@
     "call": "46",
     "tied": "project:jojobot-server#f3, thing:commit-omicron#f2",
     "reason": "The earlier build serves claims of two things in an order it draws per instance. This build serves them oldest first."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_nobody_holds_follows_its_collection_through_a_rename",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_nobody_holds_keeps_its_spelling_through_a_merge",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_journal_number_a_member_takes_later_reads_without_a_warning",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_posted_number_written_alone_links_the_longer_spelling_too",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_claim_naming_a_number_under_a_member_that_numbers_nothing_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_claim_naming_the_number_alone_in_its_details_links_the_longer_spelling",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_journal_entry_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_section_naming_a_number_alone_links_the_longer_spelling_in_another",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story. It also pins an accepted difference: 9.3.6.1 refuses a put that names the number alone in one section and the longer spelling in another. This build links the member."
+  },
+  {
+    "story": "numbered_mentions::an_edit_that_sends_only_the_longer_spelling_is_refused",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::an_edit_that_sends_the_number_alone_links_the_longer_spelling",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::processing_notes_naming_a_number_under_a_member_that_numbers_nothing_stay_as_written",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "numbered_mentions::a_quarantine_reason_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
   }
 ]
