@@ -76,3 +76,53 @@ pub(crate) fn hidden_note(bots: &BTreeSet<EntityId>) -> String {
             .join(", ")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::memory::{EntityId, kinds};
+
+    use crate::harness::*;
+    use crate::memory::testing::ensure;
+
+    /// **A write kept without a run takes the run from its claim, and a run with
+    /// no card is listed with none.** An older build kept the run on the claim
+    /// and not on the write of the key. Each case builds that State by hand.
+    #[tokio::test]
+    async fn an_old_declaration_takes_its_run_from_its_claim() {
+        for carded in [true, false] {
+            let (jojobot, served) = handler_staged();
+            make_bot(&jojobot, "otto").await;
+            ensure(&jojobot, "work:sigma").await;
+            let key = key_of_a_run(&jojobot, "bot:otto");
+            let name = match carded {
+                true => run_name(&jojobot, &key),
+                false => "run-without-a-card".to_string(),
+            };
+
+            let mut events = staged_fields_events(
+                served.beneath(),
+                "bot:otto",
+                &[(kinds::WORKING_ON, "work:sigma")],
+            );
+            events[0].run = Some(RunId(name.clone()));
+            served.submit_events(events).await;
+
+            let now = jojobot
+                .reads
+                .moment(jiff::Timestamp::now(), None)
+                .expect("a moment");
+            let work = now.resolve("work:sigma").cloned().expect("the work");
+            let (found, unread) =
+                jojobot_query_api::declarations(&now, &BTreeSet::from([work])).expect("read");
+
+            assert!(unread.is_empty(), "{unread:?}");
+            assert_eq!(found.len(), 1, "carded {carded}: {found:?}");
+            assert_eq!(found[0].bot, EntityId("bot:otto".into()), "{found:?}");
+            assert_eq!(found[0].on, EntityId("work:sigma".into()), "{found:?}");
+            assert_eq!(found[0].run, carded.then_some(name), "{found:?}");
+        }
+    }
+}

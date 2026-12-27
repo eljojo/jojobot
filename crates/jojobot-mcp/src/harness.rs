@@ -652,7 +652,7 @@ impl Served {
 
 /// **The events that stage keys on a thing**: one claim of the thing with a write of each
 /// key, the way the fake store staged them.
-fn staged_fields_events(
+pub(crate) fn staged_fields_events(
     harness: &jojobot_adapters::testing::log_harness::LogHarness,
     handle: &str,
     fields: &[(&str, &str)],
