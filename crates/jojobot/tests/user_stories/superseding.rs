@@ -177,3 +177,29 @@ async fn a_sender_corrects_a_message_before_it_is_read_and_after() {
 
     s.wrap("corrected two messages").await;
 }
+
+#[tokio::test]
+async fn a_sender_cannot_replace_a_message_that_another_bot_sent() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("bot:gamma", "Gamma").await;
+    otto.add("bot:delta", "Delta").await;
+    let original = otto
+        .post("gamma", "Deploy day", "The deploy is on friday.")
+        .await;
+
+    let delta = story.as_bot("bot:delta").await;
+    let refused = delta
+        .refusal_body(
+            "post_message",
+            json!({"to": "gamma", "body": "The deploy is off.", "supersedes": &original}),
+        )
+        .await;
+    assert_eq!(refused["status"], "blocked", "{refused}");
+    assert_eq!(refused["wrote"], false, "{refused}");
+
+    let gamma = story.as_bot("bot:gamma").await;
+    let delivery = gamma.drain().await;
+    delivery.says("The deploy is on friday.");
+    delivery.never_says("The deploy is off.");
+    assert_eq!(delivery.json()["count"], 1, "{}", delivery.json());
+}

@@ -139,3 +139,53 @@ async fn reading_a_history_takes_no_delivery_and_a_plain_read_still_does() {
     assert_eq!(after.json()["history"]["events"][0]["kind"], "read");
     g.wrap("looked").await;
 }
+
+#[tokio::test]
+async fn a_sender_reading_up_the_chart_is_not_told_what_the_manager_noted() {
+    let story = Story::begin("bot:otto").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    for (slug, name) in [("theta", "Theta"), ("gamma", "Gamma")] {
+        assistant
+            .call(
+                "add_entity",
+                json!({"kind": "bot", "handle": slug, "name": name,
+                       "source": "user-named", "root": true}),
+            )
+            .await;
+    }
+    assistant
+        .call(
+            "capture",
+            json!({"subject": "bot:gamma", "content": "it is so",
+                   "sets": {"reports_to": "bot:theta"}}),
+        )
+        .await;
+
+    let gamma = story.as_bot("bot:gamma").await;
+    let id = gamma.post("theta", "Flue", "sweep the flue").await;
+    let theta = story.as_bot("bot:theta").await;
+    theta
+        .call(
+            "mark_processed",
+            json!({"message_id": &id, "notes": "the sweep is a slowpoke"}),
+        )
+        .await;
+
+    let own = theta.call("read_message", json!({"message_id": &id})).await;
+    own.says("slowpoke");
+    let up = gamma.call("read_message", json!({"message_id": &id})).await;
+    up.says("sweep the flue");
+    up.says("notes_withheld");
+    up.never_says("slowpoke");
+    // The history carries no body, and it carries no notes either.
+    let past = gamma
+        .call("read_message", json!({"message_id": &id, "history": true}))
+        .await;
+    past.says("notes_withheld");
+    past.never_says("slowpoke");
+    // Nor does the list of what it sent.
+    let sent = gamma.call("list_sent", json!({})).await;
+    sent.says(&id);
+    sent.says("notes_withheld");
+    sent.never_says("slowpoke");
+}
