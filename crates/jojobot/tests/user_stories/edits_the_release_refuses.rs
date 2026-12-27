@@ -202,3 +202,27 @@ async fn an_entry_goes_after_one_named_by_a_list_number() {
         ["tent", "map", "stove"]
     );
 }
+
+/// The receipt of an edit of a claim an app wrote still says the app wrote it.
+#[tokio::test]
+async fn an_archive_of_an_app_claim_says_the_app_wrote_it() {
+    let (story, token) =
+        Story::begin_with_an_app("bot:marge", "alpha-deployer", "thread:alpha", &["host"]).await;
+    let s = story.session().await;
+    s.add("thread:alpha", "Deploys of the alpha service").await;
+    let body = json!({"attempt_id": "attempt-1", "fields": {"host": "springfield-ci"}});
+    let (status, landed) = story.app_posts(&token, body).await;
+    assert_eq!(status, 201, "{landed}");
+
+    let archived = s
+        .call(
+            "update_fact",
+            json!({"address": landed["address"], "status": "archived"}),
+        )
+        .await
+        .json();
+    assert_eq!(
+        archived["recorded_by"]["app"], "alpha-deployer",
+        "{archived}"
+    );
+}

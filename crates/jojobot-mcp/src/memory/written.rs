@@ -526,6 +526,10 @@ impl Jojobot {
             done.warnings
                 .extend(self.full_rooms(&done.fact, call).await);
         }
+        // Who an app is, is part of what its claim says, so every receipt of that claim says it.
+        if let Some(stamp) = &fact.app_stamp {
+            body["recorded_by"] = super::wire::recorded_by_json(stamp);
+        }
         if !done.warnings.is_empty() {
             body["warnings"] = std::mem::take(&mut done.warnings).into();
         }
