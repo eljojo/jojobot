@@ -34,6 +34,10 @@ impl Asked {
     fn of(args: &mut UpdateFactArgs, today: jiff::civil::Date) -> Result<Self, Halt> {
         let address = |raw: &String| FactAddress::parse(raw).map_err(crate::answer::lane_error);
         let edge = parse_edge(args.shape.as_deref(), args.object.as_deref())??;
+        let bags = [args.sets.as_ref(), args.fields.as_ref()];
+        if let Some(why) = super::capture::sent_padded_twice(bags) {
+            return Err(Halt::declined("update_fact", why));
+        }
         let patch = FactPatch {
             content: args.content.take(),
             details: args.details.take(),

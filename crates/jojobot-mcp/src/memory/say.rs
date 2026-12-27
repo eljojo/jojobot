@@ -155,6 +155,10 @@ impl Asked {
             )
             .into());
         }
+        let bags = [args.sets.as_ref(), args.fields.as_ref()];
+        if let Some(why) = super::capture::sent_padded_twice(bags) {
+            return Err(Halt::declined("capture", why));
+        }
         let new = NewFact {
             provenance: parse_provenance(args.provenance.as_deref())?,
             standing: args.standing.as_deref().map(parse_standing).transpose()?,

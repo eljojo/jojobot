@@ -226,3 +226,23 @@ async fn an_archive_of_an_app_claim_says_the_app_wrote_it() {
         "{archived}"
     );
 }
+
+/// Two spellings of one key that differ only in space are refused, not merged into one.
+#[tokio::test]
+async fn a_key_sent_twice_with_and_without_space_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:alpha", "Alpha").await;
+
+    s.refused(
+        "capture",
+        json!({"subject": "thing:alpha", "content": "painted",
+               "sets": {"color": "red", "color ": "blue"}}),
+    )
+    .await;
+    let held = written(&s, "thing:alpha", "kept", json!({})).await;
+    s.refused(
+        "update_fact",
+        json!({"address": held, "sets": {"color": "red", "color ": "blue"}}),
+    )
+    .await;
+}

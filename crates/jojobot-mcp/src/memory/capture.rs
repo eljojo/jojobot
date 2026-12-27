@@ -73,6 +73,23 @@ pub(crate) fn named_in_both(
     )))
 }
 
+/// **The refusal for a key sent in two spellings that differ only in the space around them.**
+/// It reads the keys as sent: after they are trimmed, one of the two values is gone.
+pub(crate) fn sent_padded_twice(
+    bags: [Option<&BTreeMap<String, String>>; 2],
+) -> Option<MemoryError> {
+    let mut seen = BTreeMap::new();
+    let key = (bags.into_iter().flatten().flat_map(BTreeMap::keys)).find(|key| {
+        seen.insert(key.trim(), *key)
+            .is_some_and(|sent| sent != *key)
+    })?;
+    Some(MemoryError::InvalidFact(format!(
+        "'{}' is sent twice, with and without space around it. A key is its name without that \
+         space: send it once",
+        key.trim()
+    )))
+}
+
 /// Arguments to `capture`.
 #[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct CaptureArgs {
