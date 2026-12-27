@@ -1073,7 +1073,7 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
     )
     .await;
     assert!(failed.is_err(), "the commit cannot reach the ledger");
-    assert!(!scope.spent().is_some());
+    assert!(scope.spent().is_none());
 
     sqlx::query("RENAME TABLE event_log_away TO event_log")
         .execute(&pool)

@@ -552,7 +552,7 @@ async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
     assert!(
@@ -1279,7 +1279,7 @@ async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
     assert!(
@@ -1330,7 +1330,7 @@ async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
 
@@ -1382,7 +1382,7 @@ async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
 

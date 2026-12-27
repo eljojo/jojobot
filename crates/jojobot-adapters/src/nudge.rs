@@ -121,7 +121,7 @@ mod tests {
             "a bot's box nudges nothing"
         );
 
-        let to_nobody = boxes.try_leave(new("bot:nobody-here")).await;
+        let to_nobody = boxes.try_leave(new("bot:nobody")).await;
         assert!(
             to_nobody.is_err(),
             "{:?}",

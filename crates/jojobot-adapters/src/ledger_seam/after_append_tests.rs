@@ -320,7 +320,7 @@ async fn a_write_that_changes_nothing_spends_no_request_id() {
     )
     .await
     .expect("a write that changes nothing answers");
-    assert!(!scope.spent().is_some(), "nothing was written under the id");
+    assert!(scope.spent().is_none(), "nothing was written under the id");
 }
 
 /// **A call that is refused is counted as a refusal**, though nothing landed.

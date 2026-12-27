@@ -92,7 +92,7 @@ async fn resent<'a>(
     let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
     assert!(
@@ -126,7 +126,7 @@ async fn lost_once<'a>(
     let lost = request::within(scope.clone(), first).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(
-        !scope.spent().is_some(),
+        scope.spent().is_none(),
         "the id stays unspent for this call"
     );
     assert!(

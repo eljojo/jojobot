@@ -180,7 +180,7 @@ async fn a_write_refused_behind_a_damaged_claim_spends_no_id_and_the_ledgers_go_
     .await;
 
     assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
-    assert!(!scope.spent().is_some());
+    assert!(scope.spent().is_none());
     assert_eq!(landed_under_alpha(&seam), None);
     assert_eq!(head(&log).await, end, "the refused write appended");
 

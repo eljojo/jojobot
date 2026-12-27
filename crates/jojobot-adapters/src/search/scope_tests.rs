@@ -50,7 +50,7 @@ fn mail_in(owners: &[&str], per_owner: usize) -> Vec<Message> {
         .collect()
 }
 
-const THREE_BOTS: [&str; 3] = ["bot:lambda", "bot:kappa", "bot:beside"];
+const THREE_BOTS: [&str; 3] = ["bot:lambda", "bot:kappa", "bot:gamma"];
 
 /// How many terms the query for this search holds.
 fn terms_in_query(index: &FullTextIndex, query: &SearchQuery) -> usize {
@@ -86,7 +86,7 @@ fn the_query_for_mail_does_not_grow_with_the_messages() {
 fn the_readable_mail_is_found_and_the_unreadable_is_not_in_the_same_read() {
     let index = index_of(vec![]);
     let mut mail = mail_in(&THREE_BOTS, 1);
-    mail.push(left("authored", "bot:beside", "bot:alpha"));
+    mail.push(left("authored", "bot:gamma", "bot:alpha"));
     index.mail(&mail).expect("ingest");
     assert_eq!(
         found_by(&index, &alpha_asking("scopeneedle")),
