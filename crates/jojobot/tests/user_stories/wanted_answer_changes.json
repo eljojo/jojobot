@@ -790,5 +790,45 @@
     "story": "rule_seats::a_boot_one_character_over_the_ceiling_says_it_is_over_by_one",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "closing_a_thread::a_reply_closes_what_it_answers_and_the_senders_older_read_mail_on_the_thread",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "closing_a_thread::a_reply_to_a_message_set_aside_says_why_it_stays_open",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "closing_a_thread::a_blank_reply_or_replacement_id_is_read_as_none",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "mail_still_owed::a_pile_of_read_mail_is_counted_and_names_its_five_oldest",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "mail_still_owed::a_post_into_your_own_box_hands_nothing_back",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "mail_still_owed::a_replacement_of_a_finished_message_says_it_was_processed",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "mail_still_owed::mail_from_another_run_says_whether_that_run_has_ended",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "mail_still_owed::the_first_post_to_the_operator_teaches_quoting_once",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
   }
 ]
