@@ -2469,3 +2469,52 @@ fn a_whole_page_that_fits_is_not_cut_for_the_pointer_it_would_not_carry() {
     let composed = paged(page_layer(items(), 0, 2, 2), ceiling);
     assert_eq!(composed.served["entities"], json!(expected));
 }
+
+#[test]
+fn a_prefix_of_smaller_forms_is_tried_when_no_first_item_fits_and_is_then_enriched() {
+    let item = |id: &str, extra: usize| {
+        PageItem::new(json!({"id": id, "body": "x".repeat(extra)})).degrade(json!({"id": id}))
+    };
+    // Both items fit only as the complete page, which names nothing left out.
+    let expected = json!([{"id": "alpha"}, {"id": "beta", "body": "y".repeat(20)}]);
+    let beta = PageItem::new(expected[1].clone()).degrade(json!({"id": "beta"}));
+    let ceiling = crate::answer::served_len(&json!({"id": "thing:kettle", "entities": expected}));
+    let composed = paged(page_layer(vec![item("alpha", 400), beta], 0, 2, 2), ceiling);
+    assert_eq!(composed.served["entities"], expected);
+    assert!(
+        composed.served.get("not_shown").is_none(),
+        "{}",
+        composed.served
+    );
+    assert_eq!(composed.over_budget, None);
+}
+
+#[test]
+fn a_note_that_does_not_fit_joins_the_account_in_the_richest_form_that_holds_it() {
+    let names = ["first_note", "second_note"];
+    let omitted = names.map(omission);
+    let grouped = json!({
+        "id": "thing:kettle",
+        "entities": ["alpha"],
+        "left_out": crate::answer::compose::account(&omitted, Form::Grouped),
+    });
+    let ceiling = crate::answer::served_len(&grouped);
+    let notes = names
+        .map(|name| teaching_note(name, Tier::Medium, &"note ".repeat(60)).when_page(|_| true));
+    let answer = Answer::new(
+        core(),
+        vec![page_layer(vec![PageItem::new(json!("alpha"))], 0, 1, 1)],
+    )
+    .with_notes(notes.to_vec());
+    let composed = compose(
+        &answer,
+        Budget {
+            layers: 1_000,
+            ceiling,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(composed.form, Form::Grouped, "{}", composed.served);
+    assert_eq!(composed.served, grouped);
+    assert_eq!(composed.over_budget, None);
+}

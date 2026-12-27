@@ -589,6 +589,56 @@ mod tests {
         assert!(warnings[0].contains("tool=\"recall\""), "{}", warnings[0]);
     }
 
+    /// **With no threshold named, a call warns after sixty seconds and not
+    /// before.**
+    #[tokio::test(start_paused = true)]
+    async fn the_default_threshold_warns_after_sixty_seconds_and_not_before() {
+        for (held, expected) in [(59, 0), (61, 1)] {
+            let (kept, _guard) = capture();
+            let (registry, key, _run) = registry_with_a_run();
+            let router = app(
+                RequestLog::new(registry),
+                post(move || async move {
+                    tokio::time::sleep(Duration::from_secs(held)).await;
+                    "late"
+                }),
+            );
+
+            let response = router
+                .oneshot(tool_call("recall", &key))
+                .await
+                .expect("served");
+            let _ = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .expect("the answer ends");
+
+            let warnings = kept.lines().iter().filter(|l| l.contains("WARN")).count();
+            assert_eq!(warnings, expected, "{held}s: {:?}", kept.lines());
+        }
+    }
+
+    /// **An answer that is no 500 passes through after the cut as the handler
+    /// wrote it.**
+    #[tokio::test]
+    async fn an_answer_that_is_not_a_500_is_left_alone_after_the_cut() {
+        let (registry, key, _run) = registry_with_a_run();
+        let cut = tokio_util::sync::CancellationToken::new();
+        cut.cancel();
+        let router = app(
+            RequestLog::new(registry).cut_by(cut),
+            post(|| async { "landed" }),
+        );
+        let response = router
+            .oneshot(tool_call("update_fact", &key))
+            .await
+            .expect("served");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("the answer ends");
+        assert_eq!(&body[..], b"landed");
+    }
+
     /// **A client's GET stream dropped mid-way logs at INFO as a stream, with no
     /// ERROR.**
     #[tokio::test]

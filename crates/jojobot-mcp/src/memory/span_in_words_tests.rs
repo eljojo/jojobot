@@ -146,3 +146,30 @@ fn the_reader_takes_the_ways_a_span_is_written() {
         assert!(!names_a_span(no), "{no}");
     }
 }
+
+#[test]
+fn the_reader_takes_may_only_capitalised_and_other_months_in_any_case() {
+    for (text, span) in [
+        ("May 6 to 10 November", true),
+        ("6 May thru 10 November", true),
+        ("6 may to 10 November", false),
+        ("MAY 6 to 10 November", false),
+        ("6 OCTOBER To 10 NOVEMBER", true),
+        ("Sept 6 to Sept 10", false),
+    ] {
+        assert_eq!(names_a_span(text), span, "{text}");
+    }
+}
+
+#[test]
+fn the_reader_reads_past_repeated_punctuation_and_wider_characters() {
+    for text in [
+        "6 October -- 10 November",
+        "6 October \u{2014} 10 November",
+        "6 October,, to... 10 November",
+        "Caf\u{e9} \u{754c}: 6 October until 10 November",
+        "\u{754c} 6 October to 10 November",
+    ] {
+        assert!(names_a_span(text), "{text}");
+    }
+}
