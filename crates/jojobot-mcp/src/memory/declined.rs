@@ -3644,17 +3644,25 @@ pub(crate) mod tests {
         }
     }
 
-    /// **A run is found by a read.** A write that names a run by its sid is
-    /// refused, and the refusal names `recall`, not the verb that was refused.
+    /// **A run is found by a read.** A write that names a run that is not
+    /// there is refused, and the refusal names `recall`, not the verb that was
+    /// refused.
     #[tokio::test]
     async fn a_refused_session_handle_sends_the_caller_to_recall() {
-        let jojobot = handler_shipped();
+        let jojobot = handler();
         let sid = writing_as(&jojobot);
+        jojobot
+            .call("add_entity", add_args("person", "person:alpha", "Alpha"))
+            .await
+            .expect("add ok");
 
         let refused = jojobot
             .call(
                 "capture",
-                json!({"subject": "session:alpha","content": "a claim","provenance": "testimony","sid": sid}),
+                with_args(
+                    capture_args("person:alpha", "a claim"),
+                    json!({"shape": "about", "object": "session:alpha", "sid": sid}),
+                ),
             )
             .await
             .expect("an unknown run is an answer");
