@@ -316,3 +316,43 @@ async fn a_folded_bots_declaration_stands_under_the_survivor_without_a_session()
         row("bot:otto/")
     );
 }
+
+/// **A cleared declaration leaves nobody on the work now.** The declaration
+/// before it stays in the past list, and the clear adds no row.
+#[tokio::test]
+async fn a_cleared_declaration_leaves_one_past_row_and_nobody_now() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("project:atlas", "Atlas").await;
+    otto.add_under("project:atlas", "work:sigma", "Sigma").await;
+    for (entry, on) in [("picked up sigma", "work:sigma"), ("put it down", "")] {
+        otto.call("journal", json!({"entry": entry, "working_on": on}))
+            .await;
+    }
+
+    let page = story.page("project:atlas/work:sigma").await;
+    page.says("id=\"working-on-none\"")
+        .never_says("id=\"working-on-now\"");
+    let past = page.section("working-on-past");
+    past.says("bot:otto");
+    assert_eq!(past.raw().matches("<tr><td>").count(), 1, "{}", past.raw());
+}
+
+/// **Archived work still counts under "Working on"** on its project's page.
+#[tokio::test]
+async fn archived_work_stays_in_its_projects_working_on_list() {
+    let (story, reader) = marge_then_otto_declared_sigma().await;
+    reader
+        .call(
+            "archive_entity",
+            json!({"handle": "work:sigma", "reason": "a mistaken filing"}),
+        )
+        .await;
+
+    story
+        .page("project:atlas")
+        .await
+        .section("working-on-past")
+        .says("work:sigma")
+        .says("bot:otto")
+        .says("bot:marge");
+}

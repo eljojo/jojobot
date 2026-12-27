@@ -4,10 +4,10 @@
 
 use crate::html_assertions::{element, place, section};
 use crate::support::ui_board::*;
-use crate::support::{browser, location};
+use crate::support::{self, browser, location, log_in, spawn_idp};
 use jiff::civil::Date;
 use jojobot_domain::mailbox::MailboxName;
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use jojobot_domain::testing::*;
 
 const WIDGETS: &str = "/person:alpha/topic:widgets/";
@@ -334,4 +334,330 @@ async fn a_views_form_offers_archived_and_folded_things() {
             "{handle}: {page}"
         );
     }
+}
+
+/// Capture one claim through the writes of the board, and give its address.
+async fn claim(board: &LogBoard, fact: NewFact) -> jojobot_domain::memory::FactAddress {
+    board
+        .stack
+        .harness
+        .writes
+        .capture(fact)
+        .await
+        .expect("the claim lands")
+        .written()
+        .expect("the claim is admitted")
+        .address()
+}
+
+/// An archived thing's page does not say it is archived, and a thing that points
+/// at it still lists it under "Around".
+#[tokio::test]
+async fn an_archived_things_page_carries_no_mark_and_it_stays_around_its_neighbour() {
+    let board = seeded_log_board().await;
+    archive(&board, "place:shelbyville").await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+
+    let archived = read_text(&client, addr, "/place:shelbyville/", &cookie).await;
+    assert!(!archived.contains("archived"), "{archived}");
+    assert!(!archived.contains("mistaken"), "{archived}");
+    let neighbour = read_text(&client, addr, WIDGETS, &cookie).await;
+    assert!(
+        section(&neighbour, "around").contains("href=\"/place:shelbyville/\""),
+        "{neighbour}"
+    );
+    ct.cancel();
+}
+
+/// "Around" lists six neighbours by handle, each once, and counts the rest. A
+/// neighbour whose first claim was taken back says so, although a second claim
+/// still links it.
+#[tokio::test]
+async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back() {
+    let board = seeded_log_board().await;
+    let handles = [
+        "topic:beta",
+        "topic:delta",
+        "topic:epsilon",
+        "topic:gamma",
+        "topic:kappa",
+        "topic:lambda",
+        "topic:omega",
+    ];
+    let pointing = |handle: &str, said: &str| {
+        let mut fact = build_new_fact(EntityId(handle.into()), said, Date::constant(2026, 3, 5));
+        fact.edge = Some(Edge::new(
+            EdgeShape::Location,
+            EntityId("place:shelbyville".into()),
+        ));
+        fact
+    };
+    let mut first_of_beta = None;
+    for handle in handles {
+        add(&board, handle, &handle["topic:".len()..]).await;
+        let address = claim(&board, pointing(handle, "stands in the town")).await;
+        first_of_beta.get_or_insert(address);
+    }
+    claim(&board, pointing("topic:beta", "and was seen there again")).await;
+    board
+        .stack
+        .harness
+        .writes
+        .retract(
+            &first_of_beta.expect("beta has a claim"),
+            Some("it never happened"),
+            Date::constant(2026, 3, 9),
+            &EntityId("topic:beta".into()),
+            None,
+        )
+        .await
+        .expect("the claim is taken back");
+
+    let page = page_over_the_log(&board, "/place:shelbyville/").await;
+
+    let around = section(&page, "around");
+    assert_eq!(around.matches(">topic:beta</a>").count(), 1, "{around}");
+    assert!(around.contains(">topic:beta</a> (taken back)"), "{around}");
+    assert!(
+        !around.contains(">topic:delta</a> (taken back)"),
+        "{around}"
+    );
+    assert!(
+        around.contains(">topic:lambda</a> · 2 more</td>"),
+        "{around}"
+    );
+    assert!(!around.contains(">topic:omega</a>"), "{around}");
+}
+
+/// The search page cuts a claim at 160 characters and escapes what is left, so
+/// an escape is never cut in half.
+#[tokio::test]
+async fn the_search_page_cuts_a_claim_before_it_escapes_it() {
+    let board = seeded_log_board().await;
+    let kept = format!("quoin {}", "a".repeat(153));
+    claim(
+        &board,
+        build_new_fact(
+            EntityId("topic:widgets".into()),
+            format!("{kept}<tail"),
+            Date::constant(2026, 3, 9),
+        ),
+    )
+    .await;
+
+    let page = page_over_the_log(&board, "/ui/search?q=quoin").await;
+
+    assert!(page.contains(&format!("<td>{kept}&lt;</td>")), "{page}");
+}
+
+/// While the instance's record cannot be read, every person's page says the
+/// mailbox could not be read, and a page of another kind does not.
+#[tokio::test]
+async fn an_unreadable_instance_record_shows_on_every_persons_page_and_no_other() {
+    let board = seeded_log_board().await;
+    with_an_operators_mail_over_the_log(&board).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let notice = "id=\"unreadable-the-instance-s-record\"";
+    let before = read_text(&client, addr, "/person:alpha/", &cookie).await;
+    assert!(!before.contains(notice), "{before}");
+
+    board
+        .damage_the_merge_chain_of(&EntityId("topic:instance".into()))
+        .await;
+
+    for path in ["/person:alpha/", "/person:milhouse/", "/person:lisa/"] {
+        let page = read_text(&client, addr, path, &cookie).await;
+        assert!(page.contains(notice), "{path}: {page}");
+    }
+    let topic = read_text(&client, addr, WIDGETS, &cookie).await;
+    assert!(!topic.contains(notice), "{topic}");
+    ct.cancel();
+}
+
+/// The front page dates a write in the instance's zone. It dates it in UTC when
+/// the zone is unknown, and when the instance's record cannot be read.
+#[tokio::test]
+async fn an_unknown_zone_or_an_unreadable_record_dates_the_front_page_in_utc() {
+    let clock = jojobot_domain::clock::Clock::default();
+    let utc = clock.today_in(&jiff::tz::TimeZone::UTC);
+    let (zone, there) = ["Etc/GMT+12", "Pacific/Kiritimati"]
+        .into_iter()
+        .map(|zone| {
+            let tz = jiff::tz::TimeZone::get(zone).expect("a zone");
+            (zone, clock.today_in(&tz))
+        })
+        .find(|(_, there)| *there != utc)
+        .expect("one of the widest zones is on another day than UTC");
+    let board = seeded_log_board().await;
+    add(&board, "topic:instance", "This instance").await;
+    let zoned = |zone: &str| {
+        let mut fact = build_new_fact(
+            EntityId("topic:instance".into()),
+            "where the operator lives",
+            Date::constant(2026, 3, 5),
+        );
+        fact.fields.insert("timezone".into(), zone.into());
+        set_on(fact)
+    };
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let row = async || {
+        let front = read_text(&client, addr, "/", &cookie).await;
+        element(&front, "roots", "table")
+            .split("<tr>")
+            .find(|row| row.contains("href=\"/person:alpha/\""))
+            .expect("person:alpha is a root")
+            .to_string()
+    };
+
+    claim(&board, zoned(zone)).await;
+    let dated = row().await;
+    assert!(dated.contains(&format!(">{there}<")), "{zone}: {dated}");
+
+    claim(&board, zoned("Nowhere/Nothing")).await;
+    let unknown = row().await;
+    assert!(unknown.contains(&format!(">{utc}<")), "{unknown}");
+
+    claim(&board, zoned(zone)).await;
+    board
+        .damage_the_merge_chain_of(&EntityId("topic:instance".into()))
+        .await;
+    let unread = row().await;
+    assert!(unread.contains(&format!(">{utc}<")), "{unread}");
+    ct.cancel();
+}
+
+/// While the instance's record cannot be read, a project's page shows no board.
+#[tokio::test]
+async fn an_unreadable_instance_record_closes_a_projects_board() {
+    let board = crate::ui_views::memory_with_a_board().await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let before = read_text(&client, addr, "/project:atlas/", &cookie).await;
+    assert!(before.contains("class=\"board\""), "{before}");
+
+    board
+        .damage_the_merge_chain_of(&EntityId("topic:instance".into()))
+        .await;
+
+    let after = read_text(&client, addr, "/project:atlas/", &cookie).await;
+    assert!(!after.contains("class=\"board\""), "{after}");
+    assert!(after.contains("id=\"unreadable-"), "{after}");
+    ct.cancel();
+}
+
+/// A card on a board names its owner as text. The work's own page links it.
+#[tokio::test]
+async fn a_board_card_names_its_owner_without_a_link() {
+    let board = crate::ui_views::memory_with_a_board().await;
+
+    let page = page_over_the_log(&board, "/project:atlas/").await;
+
+    let columns = element(&page, "board", "section");
+    assert!(columns.contains(">bot:marge</span>"), "{columns}");
+    assert!(!columns.contains("href=\"/bot:marge/\""), "{columns}");
+}
+
+/// A mention in a claim is a link. The same text in a field value, in a run's
+/// journal and in a message is shown as text.
+#[tokio::test]
+async fn a_mention_in_a_field_a_journal_or_a_message_is_not_a_link() {
+    let board = seeded_log_board().await;
+    let mut noted = build_new_fact(
+        EntityId("topic:widgets".into()),
+        "claimed by @person:alpha",
+        Date::constant(2026, 3, 9),
+    );
+    noted
+        .fields
+        .insert("note".into(), "field of @person:alpha".into());
+    claim(&board, set_on(noted)).await;
+    add(&board, "bot:marge", "Marge").await;
+    seed_log_run(
+        &board.stack.harness.sessions,
+        "bot:marge",
+        "rn1234",
+        "working",
+        FIXED_INSTANT,
+        &[("journal of @person:alpha", FIXED_INSTANT)],
+    )
+    .await;
+    board
+        .mailboxes
+        .create_mailbox(
+            &MailboxName("marge".to_string()),
+            &EntityId("bot:marge".into()),
+            None,
+        )
+        .await
+        .expect("the box opens");
+    board
+        .mailboxes
+        .post_message(build_new_message(
+            MailboxName("marge".to_string()),
+            "message of @person:alpha".to_string(),
+            "bot:otto".to_string(),
+            FIXED_INSTANT,
+        ))
+        .await
+        .expect("posted")
+        .written()
+        .expect("the post landed");
+    let linked = "<a href=\"/person:alpha/\">@person:alpha</a>";
+
+    let thing = page_over_the_log(&board, WIDGETS).await;
+    assert!(thing.contains(&format!("claimed by {linked}")), "{thing}");
+    assert!(thing.contains("field of @person:alpha"), "{thing}");
+    assert!(!thing.contains(&format!("field of {linked}")), "{thing}");
+
+    let bot = page_over_the_log(&board, "/bot:marge/").await;
+    for said in ["journal of ", "message of "] {
+        assert!(
+            bot.contains(&format!("{said}@person:alpha")),
+            "{said}: {bot}"
+        );
+    }
+}
+
+/// An action that is wrong in two ways is refused for the first: no session, then
+/// a form that does not parse, then a withheld box, then the other origin, then
+/// whose message it is.
+#[tokio::test]
+async fn an_action_wrong_in_two_ways_is_refused_for_the_first() {
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let own = format!("http://{addr}");
+    let other = "http://elsewhere.test";
+    let post = async |cookie: Option<&str>, id: Option<&str>, origin: &str| {
+        let mut request = browser()
+            .post(format!("http://{addr}/ui/mail/open"))
+            .header(reqwest::header::ORIGIN, origin);
+        if let Some(cookie) = cookie {
+            request = request.header(reqwest::header::COOKIE, cookie);
+        }
+        let form: Vec<(&str, &str)> = id.map(|id| ("id", id)).into_iter().collect();
+        request.form(&form).send().await.unwrap().status()
+    };
+    let bots = mail.to_a_bot.as_str();
+
+    assert_eq!(
+        post(None, None, other).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(Some(&cookie), None, other).await,
+        reqwest::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        post(Some(&cookie), Some(bots), other).await,
+        reqwest::StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(Some(&cookie), Some(bots), &own).await,
+        reqwest::StatusCode::NOT_FOUND
+    );
+    ct.cancel();
 }
