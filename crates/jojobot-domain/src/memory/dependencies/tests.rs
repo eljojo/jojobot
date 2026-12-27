@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::filter::Subject;
+use crate::memory::filter::{Lookup, Subject};
 use crate::memory::readiness::Why;
 use std::collections::BTreeMap;
 
@@ -49,6 +49,40 @@ impl Lookup for Board {
     fn instance(&self) -> &BTreeMap<String, String> {
         &self.instance
     }
+}
+
+fn picture(root: &str, board: &Board, bound: usize) -> Picture {
+    super::picture(
+        root,
+        &mut |key| {
+            Ok(board
+                .thing(key)
+                .map(|s| Rc::new(Work::of(s, board.instance()))))
+        },
+        bound,
+    )
+    .unwrap()
+    .unwrap()
+}
+
+fn unblocks(
+    root: &str,
+    board: &Board,
+    reverse: &dyn Fn(&str) -> Vec<String>,
+    bound: usize,
+) -> Unblocks {
+    super::unblocks(
+        root,
+        &mut |key| {
+            Ok(board
+                .thing(key)
+                .map(|s| Rc::new(Work::of(s, board.instance()))))
+        },
+        reverse,
+        bound,
+    )
+    .unwrap()
+    .unwrap()
 }
 
 fn handles(picture: &Picture) -> Vec<&str> {
@@ -268,7 +302,7 @@ fn finished_work_unblocks_nothing_and_is_not_unblocked() {
             .work("work:alpha", "done", &[])
             .work("work:beta", "now", &["work:alpha"]);
     assert!(
-        super::unblocks("work:alpha", &finished, &needed_by(&finished), 100)
+        self::unblocks("work:alpha", &finished, &needed_by(&finished), 100)
             .nodes
             .is_empty()
     );

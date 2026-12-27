@@ -6,12 +6,10 @@
 //! words, and every piece of work is asked against that one picture. Nothing
 //! here is read for a call that did not ask the `ready` question.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::done_gate::NeedsRead;
-use jojobot_domain::memory::filter::Subject;
+pub use jojobot_domain::memory::filter::Subject as Asked;
 use jojobot_domain::memory::readiness::{self, Blocker, Why};
 use jojobot_domain::memory::types::list_items;
 
@@ -27,54 +25,31 @@ use crate::orientation::instance_zone::instance_fields_of;
 /// further when the rest of the answer leaves less.
 pub const BLOCKED_BY_ROOM: usize = 3_000;
 
-/// **A piece of work as the question sees it.**
-pub struct Asked<'a> {
-    /// The kind token.
-    pub kind: &'a str,
-    /// The folded fields.
-    pub fields: &'a BTreeMap<String, String>,
-    /// Whether it is archived.
-    pub archived: bool,
-}
-
 pub use jojobot_query_api::Verdict;
 
 /// **The verdict on each piece of work, in the order they were given.**
 pub async fn verdicts_of(reads: &Reads, asked: &[Asked<'_>]) -> Result<Vec<Verdict>, MemoryError> {
-    let wanted: BTreeSet<&str> = asked
+    let wanted = asked
         .iter()
-        .filter_map(|work| work.fields.get(readiness::DEPENDS_ON))
+        .filter_map(|s| s.fields.get(readiness::DEPENDS_ON))
         .flat_map(|held| list_items(held))
         .collect();
-    let mut named = BTreeMap::new();
-    if !wanted.is_empty() {
-        for entity in reads.list_entities(None)? {
-            if wanted.contains(entity.id.as_str()) {
-                let fields = reads.fields(&entity.id)?;
-                named.insert(
-                    entity.id.to_string(),
-                    (
-                        entity.kind.as_token().to_string(),
-                        fields,
-                        entity.archived.is_some(),
-                    ),
-                );
-            }
+    // Sorted field errors precede the instance read. Keep the batch's
+    // inputs until the status words that interpret them have been read.
+    let mut referents = NeedsRead::default();
+    for (id, archived) in reads.dependency_rows(wanted)? {
+        if let Some(kind) = id.kind() {
+            let fields = reads.fields(&id)?;
+            referents
+                .named
+                .insert(id.0, (kind.as_token().into(), fields, archived));
         }
     }
-    let referents = NeedsRead {
-        named,
-        instance: instance_fields_of(reads).await?,
-    };
+    referents.instance = instance_fields_of(reads).await?;
     Ok(asked
         .iter()
-        .map(|work| {
-            let subject = Subject {
-                kind: work.kind,
-                fields: work.fields,
-                archived: work.archived,
-            };
-            let blockers = readiness::blocked_by(&subject, &referents);
+        .map(|s| {
+            let blockers = readiness::blocked_by(s, &referents);
             Verdict {
                 ready: blockers.is_empty(),
                 blockers,

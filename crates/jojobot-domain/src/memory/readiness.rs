@@ -12,8 +12,9 @@
 
 use super::EntityId;
 use super::completion::{Completion, completion};
-use super::filter::{Filter, Lookup, Subject};
+use super::filter::{Lookup, Subject};
 use super::types::list_items;
+use std::collections::BTreeMap;
 
 /// The key a piece of work holds the things it needs finished first under.
 pub const DEPENDS_ON: &str = "depends_on";
@@ -112,37 +113,69 @@ pub enum Blocker {
 /// it is finished, then the dependencies, then what it waits on. Empty exactly
 /// when the work can be started.
 pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
-    let fields = subject.fields;
-    let mut blockers = Vec::new();
-    if subject.archived {
-        blockers.push(Blocker::Archived);
-    }
-    if Filter::Finished.holds_in(subject, lookup) {
-        blockers.push(Blocker::Finished);
-    }
-    let held = fields.get(DEPENDS_ON).map_or("", String::as_str);
-    for handle in list_items(held) {
-        let why = match lookup.thing(handle) {
-            None => Some(Why::Dangling),
-            Some(named) if named.archived => Some(Why::Archived),
-            Some(named) => match completion(named.kind, named.fields, lookup.instance()) {
-                Completion::Met => None,
-                Completion::Open => Some(Why::Unfinished),
-                Completion::UnmappedStatus(_) => Some(Why::UnmappedStatus),
-                Completion::Never => Some(Why::Never),
-            },
+    let instance = lookup.instance();
+    Work::of(*subject, instance)
+        .blockers::<std::convert::Infallible>(|handle| {
+            Ok(lookup
+                .thing(handle)
+                .map_or(Some(Why::Dangling), |s| Work::of(s, instance).why))
+        })
+        .expect("an in-memory lookup cannot return a read error")
+}
+
+/// The answer at one end of an edge. An archived thing can have a finished
+/// status. It still blocks a dependant, but the walk stops there.
+pub struct Work {
+    pub(super) why: Option<Why>,
+    pub(super) finished: bool,
+    pub(super) status: Option<String>,
+    pub(super) waiting: Option<String>,
+    pub(super) needs: String,
+}
+
+impl Work {
+    pub fn of(subject: Subject<'_>, instance: &BTreeMap<String, String>) -> Self {
+        let fields = subject.fields;
+        let result = completion(subject.kind, fields, instance);
+        let why = match result {
+            _ if subject.archived => Some(Why::Archived),
+            Completion::Met => None,
+            Completion::Open => Some(Why::Unfinished),
+            Completion::UnmappedStatus(_) => Some(Why::UnmappedStatus),
+            Completion::Never => Some(Why::Never),
         };
-        if let Some(why) = why {
-            blockers.push(Blocker::Dependency {
-                handle: handle.to_string(),
-                why,
-            });
+        Self {
+            why,
+            finished: result == Completion::Met,
+            status: fields.get(super::kinds::STATUS).cloned(),
+            waiting: fields.get(WAITING_ON).cloned(),
+            needs: fields.get(DEPENDS_ON).cloned().unwrap_or_default(),
         }
     }
-    if let Some(waiting) = fields.get(WAITING_ON) {
-        blockers.push(Blocker::WaitingOn(waiting.clone()));
+
+    pub(super) fn blockers<E>(
+        &self,
+        mut check: impl FnMut(&str) -> Result<Option<Why>, E>,
+    ) -> Result<Vec<Blocker>, E> {
+        let mut blockers = Vec::new();
+        if self.why == Some(Why::Archived) {
+            blockers.push(Blocker::Archived);
+        } else if self.finished {
+            blockers.push(Blocker::Finished);
+        }
+        for handle in list_items(&self.needs) {
+            if let Some(why) = check(handle)? {
+                blockers.push(Blocker::Dependency {
+                    handle: handle.to_string(),
+                    why,
+                });
+            }
+        }
+        if let Some(waiting) = &self.waiting {
+            blockers.push(Blocker::WaitingOn(waiting.clone()));
+        }
+        Ok(blockers)
     }
-    blockers
 }
 
 /// **The loop a write of needs would close**, or none. `forward` answers what

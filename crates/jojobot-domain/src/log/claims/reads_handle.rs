@@ -19,7 +19,7 @@ mod faults;
 mod held;
 use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::memory::{
     self as memory, ClaimWrite, Entity, EntityId, EntityVersion, Fact, FactAddress, FactId,
@@ -477,6 +477,46 @@ impl Reads {
         }
         mention::serve_read(state, [&mut doc]);
         Ok(Some(doc))
+    }
+
+    /// An absent instance carries no settings. Building near misses here
+    /// would list every thing for suggestions no caller can see.
+    pub fn instance_fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
+        let id = EntityId(memory::INSTANCE_RECORD.into());
+        self.named("fields")?;
+        self.named_of("fields", id.as_str())?;
+        self.at(|state| {
+            let Some(object) = state.resolved_object(&id) else {
+                return Ok(BTreeMap::new());
+            };
+            served_object(state, object, &id)?;
+            fields_in(state, object, &state.declared_types_shared())
+        })?
+    }
+
+    /// The archive flag belongs to the spelling's own row, even when a
+    /// merge makes its fields come from the survivor. Aliases have no row.
+    pub fn dependency_rows(
+        &self,
+        wanted: BTreeSet<&str>,
+    ) -> Result<Vec<(EntityId, bool)>, MemoryError> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.named("list_entities")?;
+        self.named_of("list_entities", "")?;
+        self.at(|state| {
+            wanted
+                .into_iter()
+                .filter_map(|key| {
+                    let object = state.addresses.get(key)?;
+                    if state.own_handle_str(object)? != key {
+                        return None;
+                    }
+                    Some((EntityId(key.into()), state.objects.get(object)?.archived))
+                })
+                .collect()
+        })
     }
 
     /// **A thing's fields, as `fields` serves them**: an expression unbound.

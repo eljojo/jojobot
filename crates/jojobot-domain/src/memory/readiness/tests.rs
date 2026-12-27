@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::filter::Quantifier;
+use crate::memory::filter::{Filter, Quantifier};
 use std::collections::BTreeMap;
 
 /// **The tree for "can be started"**, the cases' independent statement of the rule.

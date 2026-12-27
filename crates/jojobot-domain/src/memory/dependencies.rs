@@ -5,12 +5,10 @@
 //! would let start (`frees`) and the loops among them. It reads the same `depends_on` and the
 //! same readiness predicate as [`super::readiness`]; nothing here has a second idea of ready.
 
-use super::completion::{Completion, completion};
-use super::filter::Lookup;
-use super::kinds::STATUS;
-use super::readiness::{Blocker, DEPENDS_ON, WAITING_ON, Why, blocked_by};
-use super::types::list_items;
+use super::MemoryError;
+use super::readiness::{Blocker, Why, Work};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 
 /// **One unfinished piece of work in the picture.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,47 +40,50 @@ pub struct Picture {
     pub unread: Vec<String>,
 }
 
-/// **Walk the dependencies of `root` and answer the picture**, entering at most `bound` nodes.
-///
-/// The walk is breadth first over `depends_on` and reads each node once, so the cost is the
-/// nodes and the edges between them, never a read per question. A dependency that is finished is
-/// not a node; one that names nothing is no node either, and the dependant's blockers say so.
-pub fn picture(root: &str, lookup: &dyn Lookup, bound: usize) -> Picture {
+/// One read per reached thing, including a join under two parents.
+/// Keep only what answers the walk. A dangling handle is not a read failure.
+type Read<'a> = dyn FnMut(&str) -> Result<Option<Rc<Work>>, MemoryError> + 'a;
+
+/// **Walk the dependencies breadth first.** A finished or missing dependency
+/// is not a node. It can still block the work that names it.
+pub fn picture(
+    root: &str,
+    read: &mut Read<'_>,
+    bound: usize,
+) -> Result<Option<Picture>, MemoryError> {
+    let Some(top) = read(root)? else {
+        return Ok(None);
+    };
     let mut picture = Picture {
         root: root.to_string(),
         ..Picture::default()
     };
     let mut seen: BTreeSet<String> = BTreeSet::from([root.to_string()]);
-    let mut queue: VecDeque<String> = VecDeque::from([root.to_string()]);
-    while let Some(handle) = queue.pop_front() {
-        let Some(subject) = lookup.thing(&handle) else {
-            continue;
-        };
+    let mut queue = VecDeque::from([(root.to_string(), top)]);
+    while let Some((handle, subject)) = queue.pop_front() {
         if picture.nodes.len() >= bound {
             picture.unread.push(handle);
             continue;
         }
         let mut needs = Vec::new();
-        let held = subject.fields.get(DEPENDS_ON).map_or("", String::as_str);
-        for dependency in list_items(held) {
-            let Some(named) = lookup.thing(dependency) else {
-                continue;
+        let blockers = subject.blockers::<MemoryError>(|dependency| {
+            let Some(named) = read(dependency)? else {
+                return Ok(Some(Why::Dangling));
             };
-            if completion(named.kind, named.fields, lookup.instance()) == Completion::Met {
-                continue;
+            if !named.finished {
+                needs.push(dependency.to_string());
+                if seen.insert(dependency.to_string()) {
+                    queue.push_back((dependency.to_string(), named.clone()));
+                }
             }
-            needs.push(dependency.to_string());
-            if seen.insert(dependency.to_string()) {
-                queue.push_back(dependency.to_string());
-            }
-        }
-        let blockers = blocked_by(&subject, lookup);
+            Ok(named.why)
+        })?;
         picture.nodes.push(Node {
             handle,
             ready: blockers.is_empty(),
             blockers,
-            status: subject.fields.get(STATUS).cloned(),
-            waiting_on: subject.fields.get(WAITING_ON).cloned(),
+            status: subject.status.clone(),
+            waiting_on: subject.waiting.clone(),
             needs,
             frees: 0,
         });
@@ -96,12 +97,12 @@ pub fn picture(root: &str, lookup: &dyn Lookup, bound: usize) -> Picture {
         node.frees = freed;
     }
     picture.cycles = cycles(&picture.nodes);
-    picture
+    Ok(Some(picture))
 }
 
 /// **How many nodes would be ready if `handle` were finished now**: those that need it and are
 /// stopped by nothing else. One predicate with readiness: the node's own blockers, as
-/// [`blocked_by`] answers them, are exactly that dependency and no other.
+/// [`super::readiness::blocked_by`] answers them, are exactly that dependency and no other.
 fn frees(nodes: &[Node], handle: &str) -> usize {
     nodes
         .iter()
@@ -212,23 +213,23 @@ pub struct Unblocks {
 
 /// **Walk up from `root` over the things that need it**, entering at most `bound` of them.
 /// `needed_by` answers who depends on a handle. A dependant is `freed` when it is one step from
-/// the root and the root is the only thing holding it: its blockers, as [`blocked_by`] answers
+/// the root and the root is the only thing holding it: its blockers, as [`super::readiness::blocked_by`] answers
 /// them, are exactly that dependency.
 pub fn unblocks(
     root: &str,
-    lookup: &dyn Lookup,
+    read: &mut Read<'_>,
     needed_by: &dyn Fn(&str) -> Vec<String>,
     bound: usize,
-) -> Unblocks {
+) -> Result<Option<Unblocks>, MemoryError> {
     let mut found = Unblocks {
         root: root.to_string(),
         ..Unblocks::default()
     };
-    let Some(top) = lookup.thing(root) else {
-        return found;
+    let Some(top) = read(root)? else {
+        return Ok(None);
     };
-    if completion(top.kind, top.fields, lookup.instance()) == Completion::Met {
-        return found;
+    if top.finished {
+        return Ok(Some(found));
     }
     let mut seen: BTreeSet<String> = BTreeSet::from([root.to_string()]);
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(root.to_string(), 0)]);
@@ -237,18 +238,22 @@ pub fn unblocks(
             if !seen.insert(dependant.clone()) {
                 continue;
             }
-            let Some(subject) = lookup.thing(&dependant) else {
+            let Some(subject) = read(&dependant)? else {
                 continue;
             };
-            if completion(subject.kind, subject.fields, lookup.instance()) == Completion::Met {
+            if subject.finished {
                 continue;
             }
             if found.nodes.len() >= bound {
                 found.unread.push(dependant);
                 continue;
             }
+            // Side inputs of indirect dependants can fail too. Only a direct
+            // dependant can be freed, but every entered node owes this check.
+            let blockers = subject.blockers::<MemoryError>(|key| {
+                Ok(read(key)?.map_or(Some(Why::Dangling), |w| w.why))
+            })?;
             let freed = depth == 0 && {
-                let blockers = blocked_by(&subject, lookup);
                 !blockers.is_empty() && blockers.iter().all(|blocker| {
                     matches!(
                         blocker,
@@ -264,7 +269,7 @@ pub fn unblocks(
             queue.push_back((dependant, depth + 1));
         }
     }
-    found
+    Ok(Some(found))
 }
 
 #[cfg(test)]

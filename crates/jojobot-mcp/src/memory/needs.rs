@@ -1,19 +1,15 @@
 //! **The dependency picture of one piece of work, read from the State and shaped as an answer.**
 //!
-//! The picture itself is the domain's ([`jojobot_domain::memory::dependencies`]); what this adds
-//! is the lookup it walks over. The walk reads each thing it reaches once, from the claims State,
-//! in the order the domain enters them, so a release of N pieces of work costs about N reads and
-//! never one per question asked of a node.
+//! Read as the domain enters each edge. A shared input has one answer
+//! throughout a walk, even when two parents name it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use jojobot_domain::log::claims::Reads;
-use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
-use jojobot_domain::memory::done_gate::NeedsRead;
-use jojobot_domain::memory::filter::Lookup;
-use jojobot_domain::memory::readiness::DEPENDS_ON;
-use jojobot_domain::memory::types::list_items;
+use jojobot_domain::memory::filter::Subject;
+use jojobot_domain::memory::readiness::Work;
 use jojobot_domain::memory::{EntityId, MemoryError};
 
 use crate::orientation::instance_zone::instance_fields_of;
@@ -22,33 +18,34 @@ use crate::orientation::instance_zone::instance_fields_of;
 /// `unread`, with the call that reads on.
 pub const BOUND: usize = 40;
 
-/// **Read what the domain's walk will ask for**: the root, and every dependency of each piece of
-/// work the walk will enter. Finished work is read to learn that it is finished and is not walked
-/// through. The expansion stops where the domain's does, at `bound` pieces of work.
-async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<NeedsRead, MemoryError> {
-    let mut loaded = NeedsRead {
-        named: BTreeMap::new(),
-        instance: instance_fields_of(reads).await?,
-    };
-    let mut seen = BTreeSet::from([root.0.clone()]);
-    let mut queue = VecDeque::from([root.0.clone()]);
-    let mut entered = 0usize;
-    while let Some(handle) = queue.pop_front() {
-        let Some(finished) = ensure(reads, &mut loaded, &handle).await? else {
-            continue;
+/// Keep only the answers a join may need again. The document matters here.
+/// A folded row is served as a stub and has none of the survivor's needs.
+fn reader<'a>(
+    reads: &'a Reads,
+    instance: &'a BTreeMap<String, String>,
+) -> impl FnMut(&str) -> Result<Option<Rc<Work>>, MemoryError> + 'a {
+    let mut seen = BTreeMap::<String, Rc<Work>>::new();
+    move |handle| {
+        if let Some(known) = seen.get(handle) {
+            return Ok(Some(known.clone()));
+        }
+        let Some(scan) = reads.scan_entity(&EntityId(handle.to_string()))? else {
+            return Ok(None);
         };
-        if (finished && handle != root.0) || entered >= bound {
-            continue;
-        }
-        entered += 1;
-        let held = loaded.named[&handle].1.get(DEPENDS_ON);
-        for dependency in held.into_iter().flat_map(|held| list_items(held)) {
-            if seen.insert(dependency.to_string()) {
-                queue.push_back(dependency.to_string());
-            }
-        }
+        let Some(entity) = scan.entity else {
+            return Ok(None);
+        };
+        let work = Rc::new(Work::of(
+            Subject {
+                kind: entity.kind.as_token(),
+                fields: &scan.fields,
+                archived: entity.archived.is_some(),
+            },
+            instance,
+        ));
+        seen.insert(handle.to_string(), work.clone());
+        Ok(Some(work))
     }
-    Ok(loaded)
 }
 
 /// **The picture of one piece of work**, or `None` when the handle names nothing.
@@ -57,11 +54,8 @@ pub async fn picture_of(
     root: &EntityId,
     bound: usize,
 ) -> Result<Option<Picture>, MemoryError> {
-    let loaded = load(reads, root, bound).await?;
-    if loaded.thing(&root.0).is_none() {
-        return Ok(None);
-    }
-    Ok(Some(dependencies::picture(&root.0, &loaded, bound)))
+    let instance = instance_fields_of(reads).await?;
+    dependencies::picture(&root.0, &mut reader(reads, &instance), bound)
 }
 
 /// How a caller reads on past the nodes of a picture the bound or the room left out.
@@ -125,33 +119,6 @@ pub fn render(picture: &Picture) -> serde_json::Value {
     block
 }
 
-/// **Read a thing once**: put it in `loaded` unless it is there, and say whether it is finished.
-/// `None` when the handle names nothing.
-async fn ensure(
-    reads: &Reads,
-    loaded: &mut NeedsRead,
-    handle: &str,
-) -> Result<Option<bool>, MemoryError> {
-    if let Some((kind, fields, _)) = loaded.named.get(handle) {
-        return Ok(Some(
-            completion(kind, fields, &loaded.instance) == Completion::Met,
-        ));
-    }
-    let Some(scan) = reads.scan_entity(&EntityId(handle.to_string()))? else {
-        return Ok(None);
-    };
-    let Some(entity) = scan.entity else {
-        return Ok(None);
-    };
-    let kind = entity.kind.as_token().to_string();
-    let finished = completion(&kind, &scan.fields, &loaded.instance) == Completion::Met;
-    loaded.named.insert(
-        handle.to_string(),
-        (kind, scan.fields, entity.archived.is_some()),
-    );
-    Ok(Some(finished))
-}
-
 /// **What finishing one piece of work lets start**, or `None` when the handle names nothing.
 ///
 /// The walk goes up from the root through the State's reverse index (one read per piece of work
@@ -163,64 +130,19 @@ pub async fn unblocks_of(
     root: &EntityId,
     bound: usize,
 ) -> Result<Option<Unblocks>, MemoryError> {
-    let mut loaded = NeedsRead {
-        named: BTreeMap::new(),
-        instance: instance_fields_of(reads).await?,
-    };
-    match ensure(reads, &mut loaded, &root.0).await? {
-        None => return Ok(None),
-        // Finishing finished work lets nothing start, so its dependants are not read.
-        Some(true) => {
-            return Ok(Some(dependencies::unblocks(
-                &root.0,
-                &loaded,
-                &|_| Vec::new(),
-                bound,
-            )));
-        }
-        Some(false) => {}
-    }
-    let mut needed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.0.clone()]);
-    let mut queue = VecDeque::from([root.0.clone()]);
-    let mut entered = 0usize;
-    while let Some(handle) = queue.pop_front() {
-        let dependants: Vec<String> = reads
-            .needed_by(&EntityId(handle.clone()))
-            .into_iter()
-            .map(|id| id.0)
-            .collect();
-        for dependant in &dependants {
-            if !seen.insert(dependant.clone()) {
-                continue;
-            }
-            match ensure(reads, &mut loaded, dependant).await? {
-                None | Some(true) => continue,
-                Some(false) => {}
-            }
-            if entered >= bound {
-                continue;
-            }
-            entered += 1;
-            let held = loaded
-                .named
-                .get(dependant)
-                .and_then(|(_, fields, _)| fields.get(DEPENDS_ON))
-                .cloned()
-                .unwrap_or_default();
-            for dependency in list_items(&held) {
-                ensure(reads, &mut loaded, dependency).await?;
-            }
-            queue.push_back(dependant.clone());
-        }
-        needed.insert(handle, dependants);
-    }
-    Ok(Some(dependencies::unblocks(
+    let instance = instance_fields_of(reads).await?;
+    dependencies::unblocks(
         &root.0,
-        &loaded,
-        &|handle| needed.get(handle).cloned().unwrap_or_default(),
+        &mut reader(reads, &instance),
+        &|handle| {
+            reads
+                .needed_by(&EntityId(handle.into()))
+                .into_iter()
+                .map(|id| id.0)
+                .collect()
+        },
         bound,
-    )))
+    )
 }
 
 /// **What finishing the root lets start, as an answer carries it**: each dependant with its
