@@ -11,11 +11,47 @@ impl Story {
         content: &str,
         fields: &[(&str, &str)],
     ) -> String {
+        self.claim_planted(
+            None,
+            jojobot_domain::memory::WriteClass::Stays,
+            handle,
+            content,
+            fields,
+        )
+        .await
+    }
+
+    /// **A claim as an old store holds it**: the write that made it names `run`,
+    /// each field write names none and was made before the store kept what class
+    /// of write it was, so the fields reach the thing.
+    pub async fn old_claim_of_run(
+        &self,
+        run: &str,
+        handle: &str,
+        content: &str,
+        fields: &[(&str, &str)],
+    ) -> String {
+        self.claim_planted(
+            Some(run),
+            jojobot_domain::memory::WriteClass::Legacy,
+            handle,
+            content,
+            fields,
+        )
+        .await
+    }
+
+    async fn claim_planted(
+        &self,
+        run: Option<&str>,
+        class: jojobot_domain::memory::WriteClass,
+        handle: &str,
+        content: &str,
+        fields: &[(&str, &str)],
+    ) -> String {
         use jojobot_domain::log::RecordId;
         use jojobot_domain::log::claims::import::live;
         use jojobot_domain::log::claims::{ClaimEvent, FieldValue, KeyId};
-        use jojobot_domain::memory::WriteClass;
-
         let harness = &self
             .stack
             .as_ref()
@@ -51,7 +87,7 @@ impl Story {
                 .with_inserted_at(Some(at)),
             },
             at,
-            None,
+            run.map(str::to_string),
         )];
         for ((key, value), held) in fields.iter().zip(held) {
             events.push(live(
@@ -60,7 +96,7 @@ impl Story {
                     subject: home.clone(),
                     key: KeyId((*key).to_string()),
                     ordinal: held as u64 + 1,
-                    class: WriteClass::Stays,
+                    class,
                     write: FieldValue::Set((*value).to_string()),
                     targets: Vec::new(),
                 },
@@ -110,6 +146,40 @@ impl Story {
                 fold(first.clone(), second.clone()),
                 fold(second, first),
             ])
+            .await;
+    }
+
+    /// **A merge that lists none of the claims of the thing it folds**: `folded`
+    /// now leads to `survivor`, and no event says where its claims went.
+    pub async fn merge_listing_no_claims(&self, folded: &str, survivor: &str) {
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::claims::import::live;
+
+        let harness = &self
+            .stack
+            .as_ref()
+            .expect("a story over the log stages its claims")
+            .harness;
+        let (folded, survivor) = harness.read_claims(|state| {
+            let of = |handle: &str| {
+                state
+                    .resolve(handle)
+                    .unwrap_or_else(|| panic!("the thing to fold is there: {handle}"))
+                    .clone()
+            };
+            (of(folded), of(survivor))
+        });
+        harness
+            .submit_events(vec![live(
+                ClaimEvent::ObjectsMerged {
+                    folded,
+                    survivor,
+                    records: Vec::new(),
+                    writes: Vec::new(),
+                },
+                jiff::Timestamp::now(),
+                None,
+            )])
             .await;
     }
 

@@ -906,5 +906,25 @@
     "story": "numbered_mentions::a_quarantine_reason_naming_a_number_under_a_member_that_numbers_nothing_stays_as_written",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_old_and_damaged_records::a_damaged_record_of_the_status_words_leaves_other_reads_answered",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_old_and_damaged_records::a_damaged_record_of_the_status_words_is_named_by_every_status_question",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_old_and_damaged_records::a_claim_that_no_merge_lists_is_named",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "story": "contract_old_and_damaged_records::an_old_working_on_without_a_run_takes_the_run_of_its_claim",
+    "allow": "ignored",
+    "reason": "Deploy-9.3.6.1 has no such story."
   }
 ]
