@@ -102,7 +102,7 @@ impl Jojobot {
             let after = scan(&turn.now, &home)?;
             let facts = [turn.fact(&retracted)?, turn.fact(&record)?];
             let built_on = Reads::built_on_from(&turn.now, &facts[0].address())?;
-            let landed = json!({"address": named.to_string()}).to_string();
+            let landed = json!({"address": facts[0].address().to_string()}).to_string();
             Ok(((facts, before, after, built_on), landed))
         };
         let slot = super::declined::TokenSlot::default();

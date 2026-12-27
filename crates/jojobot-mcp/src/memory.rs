@@ -51,6 +51,8 @@ pub mod list_move;
 pub mod list_plan;
 pub mod list_ticks;
 #[cfg(test)]
+mod lost_rule_cases;
+#[cfg(test)]
 mod merge_ceiling_cases;
 pub mod merge_entities;
 pub mod needs;
