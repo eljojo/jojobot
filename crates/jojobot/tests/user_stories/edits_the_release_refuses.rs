@@ -80,7 +80,7 @@ async fn an_archive_that_uncovers_done_over_an_open_entry_is_refused() {
 /// A bot does not write its own ceiling, not even with the value it already has, nor clear it.
 #[tokio::test]
 async fn a_bot_does_not_send_its_own_ceiling_even_unchanged() {
-    for key in ["rule_seats", "thought_capacity"] {
+    for key in ["rule_seats", "thought_capacity", "record_capacity"] {
         let (story, s) = Story::begin_with_session("bot:otto").await;
         s.add("bot:delta", "Delta").await;
         let mut ceiling = json!({});
@@ -173,6 +173,27 @@ async fn a_numbered_name_is_taken_off_a_list_key() {
         !fields.to_string().contains("springfield-12"),
         "the need is off: {fields}"
     );
+
+    s.add("work:beta", "Beta").await;
+    written(
+        &s,
+        "work:beta",
+        "waits",
+        json!({"sets": {"depends_on": "decision:springfield-12"}}),
+    )
+    .await;
+    written(
+        &s,
+        "work:beta",
+        "waits no more",
+        json!({"sets_remove": {"depends_on": "topic:rules-springfield/12"}}),
+    )
+    .await;
+    let fields = held(&s, "work:beta").await;
+    assert!(
+        !fields.to_string().contains("springfield-12"),
+        "the need is off: {fields}"
+    );
 }
 
 /// An entry goes after one named by the number of its list.
@@ -245,4 +266,23 @@ async fn a_key_sent_twice_with_and_without_space_is_refused() {
         json!({"address": held, "sets": {"color": "red", "color ": "blue"}}),
     )
     .await;
+}
+
+/// Only a bot above the writers of a thing sets how many records it takes.
+#[tokio::test]
+async fn a_bot_does_not_set_the_record_ceiling_of_a_bot_that_wrote_on_itself() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:nelson", "Nelson").await;
+    s.add("bot:gamma", "Gamma").await;
+    let nelson = story.as_bot("bot:nelson").await;
+    written(&nelson, "bot:nelson", "a note of its own", json!({})).await;
+    let gamma = story.as_bot("bot:gamma").await;
+
+    gamma
+        .refused(
+            "capture",
+            json!({"subject": "bot:nelson", "content": "takes three",
+                   "sets": {"record_capacity": "3"}}),
+        )
+        .await;
 }
