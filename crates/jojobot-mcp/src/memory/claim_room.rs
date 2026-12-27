@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
+use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{Fact, FactStatus, NewFact, Provenance, Standing};
 
 /// The room a record has in one answer beside the rest of it and the pointer to what is left.
@@ -41,6 +42,14 @@ fn last_day() -> jiff::civil::Date {
 pub(crate) struct RecordRoom {
     entity: Entity,
     folded: Fold,
+}
+
+impl RecordRoom {
+    /// The room beside a thing as it was scanned.
+    pub(crate) fn of(scanned: DocScan) -> Option<Self> {
+        let folded = scanned.fields;
+        scanned.entity.map(|entity| Self { entity, folded })
+    }
 }
 
 /// **A record's size as a read serves it, and the room one part has for it.**
@@ -88,21 +97,6 @@ impl Jojobot {
         })
     }
 
-    /// **A thing read once, so that many records can be asked whether they pass.**
-    /// `Ok(None)` when the thing is nobody's or its read is one the State does not
-    /// serve: a thing this cannot measure is not known to be over, so every record
-    /// passes it, as in [`Jojobot::refuses_a_claim_too_big_to_read`]. `Err` is a read
-    /// that failed (an outage or stored damage), which the caller refuses with.
-    pub(crate) async fn room_for_records(
-        &self,
-        subject: &EntityId,
-    ) -> Result<Option<RecordRoom>, MemoryError> {
-        Ok(self
-            .thing_as_read(subject)
-            .await?
-            .map(|(entity, folded)| RecordRoom { entity, folded }))
-    }
-
     /// **Whether a record about to be created passes the write guard** beside
     /// the thing in `room`, given that the thing holds `held` records once the
     /// whole write has landed. The arithmetic is the guard's own, not a copy:
@@ -137,46 +131,6 @@ impl Jojobot {
             ..fact.clone()
         };
         measure_record(&served, entity, folded, self.clock().now())
-    }
-
-    /// **The thing as a read serves it: its row and its folded fields**, in one
-    /// targeted read for a current handle. Only a miss resolves a former handle;
-    /// listing every entity on the ordinary path would make every write cost the
-    /// size of the store.
-    ///
-    /// `Ok(None)` is a thing nobody holds. `Err` is a read that failed: an outage,
-    /// stored damage or a thing the State does not serve.
-    async fn thing_as_read(&self, id: &EntityId) -> Result<Option<(Entity, Fold)>, MemoryError> {
-        let missed = |e: MemoryError| {
-            if refuses_on(&e) {
-                Err(e)
-            } else {
-                passes_unmeasured(id, &e);
-                Ok(None)
-            }
-        };
-        // A member's number is measured as the member, never as a thing nobody
-        // holds, which no measure would refuse.
-        let id = match self.row_handle(id).await {
-            Ok(id) => id,
-            Err(e) => return missed(e),
-        };
-        let scanned = match self.reads.scan_entity(&id) {
-            Ok(Some(scanned)) => scanned,
-            Ok(None) => {
-                let current = match self.current_handle(&id).await {
-                    Ok(current) => current,
-                    Err(e) => return missed(e),
-                };
-                match self.reads.scan_entity(&current) {
-                    Ok(Some(scanned)) => scanned,
-                    Ok(None) => return Ok(None),
-                    Err(e) => return missed(e),
-                }
-            }
-            Err(e) => return missed(e),
-        };
-        Ok(scanned.entity.map(|entity| (entity, scanned.fields)))
     }
 }
 
@@ -353,18 +307,6 @@ pub(crate) fn refuses_on(error: &MemoryError) -> bool {
         error,
         MemoryError::Store(_) | MemoryError::StoredDamage { .. }
     )
-}
-
-/// **A read that did not refuse and did not find the thing is logged**, unless the
-/// thing is simply nobody's.
-fn passes_unmeasured(thing: &EntityId, error: &MemoryError) {
-    if !matches!(error, MemoryError::UnknownEntity { .. }) {
-        tracing::warn!(
-            error = %error,
-            %thing,
-            "a size guard could not measure a thing and let the write pass",
-        );
-    }
 }
 
 #[cfg(test)]

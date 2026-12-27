@@ -296,6 +296,22 @@ fn claim_rows() -> Vec<Row> {
             ),
             None,
         ),
+        // A badly formed `after` is an error of the call, as a badly formed address is for an
+        // edit, and not a blocked write.
+        row(
+            "InvalidAddress",
+            vec![first(
+                "add_entity",
+                json!({"kind": "document", "handle": "lambda", "name": "Lambda",
+                       "source": "user-named", "root": true}),
+            )],
+            first(
+                "put_document",
+                json!({"document": "document:lambda", "markdown": "# Kiln\n\nCold.\n",
+                       "after": "lambda"}),
+            ),
+            None,
+        ),
         row(
             "UnknownFact",
             vec![gamma(), a_claim()],

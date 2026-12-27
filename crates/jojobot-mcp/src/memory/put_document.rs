@@ -3,8 +3,15 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+use super::claim_room::RecordRoom;
+use super::declined::TokenSlot;
 use super::documents::{live_sections, run_of};
+use super::writing::{Halt, Writing};
+use super::written::{Refused, scan};
 use super::*;
+use crate::changed::Changed;
+use jojobot_domain::log::RecordId;
+use jojobot_domain::log::claims::{Reads, turn::Turn};
 use jojobot_domain::memory::document::{self, Section};
 use jojobot_domain::memory::order;
 
@@ -120,134 +127,166 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<PutDocumentArgs>,
     ) -> Result<Answer, McpError> {
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
-        // **Resolved before the kind is judged**: a document that is a member of a
-        // numbered collection is written by its number, as it is read.
-        let subject = match self.current_handle(&EntityId::person(&args.document)).await {
-            Ok(subject) => subject,
-            Err(e) => return memory_declined("put_document", e),
-        };
-        if subject.kind() != Some(EntityKind::DOCUMENT) {
-            return memory_declined(
-                "put_document",
-                MemoryError::InvalidFact(format!(
-                    "'{}' is not a document: put_document writes onto a `document:homer` thing, \
-                     made with add_entity (kind document)",
-                    args.document
-                )),
-            );
-        }
-        let markdown = match (args.markdown.as_deref(), args.restore_to.as_deref()) {
-            (Some(_), Some(_)) | (None, None) => {
-                return memory_declined(
-                    "put_document",
-                    MemoryError::InvalidFact(
+        Halt::settle(self.put_document_call(args).await)
+    }
+
+    async fn put_document_call(&self, args: PutDocumentArgs) -> Result<Answer, Halt> {
+        let call = self.writing("put_document", args.sid.as_deref()).await?;
+        match (args.markdown.as_deref(), args.restore_to.as_deref()) {
+            (Some(markdown), None) => self.put_markdown(&call, &args, markdown).await,
+            (_, restore_to) => {
+                let subject = match self.current_handle(&EntityId::person(&args.document)).await {
+                    Ok(subject) => subject,
+                    Err(e) => return Err(call.declined(e)),
+                };
+                if subject.kind() != Some(EntityKind::DOCUMENT) {
+                    return Err(call.declined(not_a_document(&args.document)));
+                }
+                let (None, Some(asked)) = (&args.markdown, restore_to) else {
+                    return Err(call.declined(MemoryError::InvalidFact(
                         "put_document writes a markdown file onto a document, or puts the \
                          document back as it stood with `restore_to`: send `markdown` or \
                          `restore_to`, not both and not neither"
                             .into(),
-                    ),
-                );
+                    )));
+                };
+                let day = call.day(args.recorded_at.as_deref()).await?;
+                let confirmed = args.confirmed_by_user.unwrap_or(false);
+                Ok(self
+                    .restore_document(&subject, asked, confirmed, day, &call.caller)
+                    .await?)
             }
-            (None, Some(asked)) => {
-                let recorded_at = self
-                    .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-                    .await?;
-                return self
-                    .restore_document(
-                        &subject,
-                        asked,
-                        args.confirmed_by_user.unwrap_or(false),
-                        recorded_at,
-                        &caller,
-                    )
-                    .await;
-            }
-            (Some(markdown), None) => markdown,
-        };
+        }
+    }
+
+    /// **A file put onto a document**, decided and saved in one turn: where the new sections
+    /// go, what each is cut to, and every record they become.
+    async fn put_markdown(
+        &self,
+        call: &Writing<'_>,
+        args: &PutDocumentArgs,
+        markdown: &str,
+    ) -> Result<Answer, Halt> {
+        // A call an earlier build began wrote one part for each section.
         if jojobot_domain::request::recorded("chunk-0").is_some() {
-            return Ok(crate::caller::handle_declined(
-                "put_document",
+            return Err(crate::caller::handle_declined(
+                call.verb,
                 crate::answer::WayForward::person(
                     "This request_id holds sections from the former per-section writer. Read the document and send only its missing sections under a new request_id.",
                 ),
-            ));
+            )
+            .into());
         }
         let provenance = parse_provenance(args.provenance.as_deref())?;
-        let recorded_at = self
-            .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-            .await?;
         let mut read_fields = std::collections::BTreeMap::new();
-        if let Some(read_from) = args.source.as_deref().filter(|v| !v.trim().is_empty()) {
-            read_fields.insert(
-                jojobot_domain::memory::READ_FROM.to_string(),
-                read_from.into(),
-            );
+        for (key, sent) in [
+            (jojobot_domain::memory::READ_FROM, args.source.as_deref()),
+            (jojobot_domain::memory::READ_REF, args.source_ref.as_deref()),
+        ] {
+            if let Some(value) = sent.filter(|v| !v.trim().is_empty()) {
+                read_fields.insert(key.to_string(), value.to_string());
+            }
         }
-        if let Some(read_ref) = args.source_ref.as_deref().filter(|v| !v.trim().is_empty()) {
-            read_fields.insert(
-                jojobot_domain::memory::READ_REF.to_string(),
-                read_ref.into(),
-            );
-        }
-        // **Held from the read of the neighbours to the last write**: the keys are
-        // minted from that read, and a second put on the same document that read
-        // before this one wrote would mint the same keys. **The lock is on the
-        // thing the handle resolves to**, so a handle it used to wear shares it.
-        let _placing = match self.hold_placing(&subject).await {
+        // A badly formed address is an error of the call, not a blocked write.
+        let after = match args.after.as_deref() {
+            None => None,
+            Some(named) => Some((
+                named.to_string(),
+                FactAddress::parse(named).map_err(crate::answer::lane_error)?,
+            )),
+        };
+        let asked = Asked {
+            document: args.document.clone(),
+            markdown: markdown.to_string(),
+            after,
+            provenance,
+            read_fields,
+            recorded_at: call.day(args.recorded_at.as_deref()).await?,
+            session: call.caller.sid.as_str().to_string(),
+        };
+        // **A move still reads the places of a document before its own turn**, so a put holds
+        // the lock the move holds.
+        let _placing = match self.hold_placing(&EntityId::person(&args.document)).await {
             Ok(guard) => guard,
-            Err(e) => return memory_declined("put_document", e),
+            Err(e) => return Err(call.declined(e)),
         };
-        let held = match self.reads.recall(&subject) {
-            Ok(held) => held,
-            Err(e) => return memory_declined("put_document", e),
-        };
+        let me = self.clone();
+        let put = self
+            .in_a_turn(call, move |turn| me.sections_put(turn, asked))
+            .await;
+        let put = put.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        call.beat(put.subject.as_str()).await;
+        let mut body = serde_json::json!({
+            "document": put.subject.as_str(),
+            "sections": put.addresses.len(),
+            "first": put.addresses.first(),
+            "last": put.addresses.last(),
+            "addresses": &put.addresses,
+            "bytes": markdown.len(),
+        });
+        if put.cut_for_size > 0 {
+            body["cut_for_size"] = put.cut_for_size.into();
+        }
+        let mut layers = put.changed.layers();
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{} written on {}, in order, at the `addresses` listed. read_document returns the \
+             file; update_fact on a section's address edits that section alone, and with \
+             `after` moves it.",
+            crate::answer::counted(put.addresses.len(), "section", "sections"),
+            put.subject
+        )));
+        Ok(call.receipt(body, layers))
+    }
+
+    /// The decision of a put: see [`Self::put_markdown`].
+    fn sections_put(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Put, String), Refused> {
+        let sent = EntityId::person(&asked.document);
+        // A member's number names the member that holds it.
+        let subject = match jojobot_domain::memory::numbered::numbered_handle(&sent) {
+            Some(_) => turn.now.resolved_entity(&sent).map(|held| held.id),
+            None => turn.now.canonical_handle(sent.as_str()),
+        }
+        .unwrap_or(sent);
+        if subject.kind() != Some(EntityKind::DOCUMENT) {
+            return Err(not_a_document(&asked.document).into());
+        }
+        let held = Reads::recall_from(&turn.now, &subject)?;
         let live = live_sections(&held);
-        // **The section a put goes behind.** Its trailing separator, with the new
-        // section's lead, is what the new heading needs to start on a line of its
-        // own.
+        // What the new sections sit behind and before: the order keys, and the edges whose
+        // seams the put joins.
         let mut behind: Option<(document::Edges, Option<String>)> = None;
-        let (lower, upper) = match args.after.as_deref() {
+        let (lower, upper) = match &asked.after {
             None if live.is_empty() => (None, None),
             None => {
-                return memory_declined(
-                    "put_document",
-                    MemoryError::InvalidFact(format!(
-                        "{} already has {} live sections, and putting a file onto it with no \
-                         `after` would write its text a second time. Two ways forward: name \
-                         `after`, the address of the section the new ones follow (`after` adds \
-                         and replaces nothing; read_document lists the addresses), or edit a \
-                         section that is there with update_fact on its address",
-                        args.document,
-                        live.len()
-                    )),
-                );
+                return Err(MemoryError::InvalidFact(format!(
+                    "{} already has {} live sections, and putting a file onto it with no \
+                     `after` would write its text a second time. Two ways forward: name \
+                     `after`, the address of the section the new ones follow (`after` adds \
+                     and replaces nothing; read_document lists the addresses), or edit a \
+                     section that is there with update_fact on its address",
+                    asked.document,
+                    live.len()
+                ))
+                .into());
             }
-            Some(named) => {
-                let address = FactAddress::parse(named).map_err(crate::answer::lane_error)?;
+            Some((named, address)) => {
                 let Some(at) = live
                     .iter()
                     .position(|h| h.fact.home == address.home && h.fact.id == address.local)
                 else {
-                    return memory_declined(
-                        "put_document",
-                        MemoryError::InvalidFact(format!(
-                            "'{named}' is not a live section of {}: `after` names the address \
-                             of one of its sections. {}",
-                            args.document,
-                            if live.is_empty() {
-                                "It has none yet, so leave `after` off".to_string()
-                            } else {
-                                format!("Its sections start at {}", live[0].fact.address())
-                            }
-                        )),
-                    );
+                    return Err(MemoryError::InvalidFact(format!(
+                        "'{named}' is not a live section of {}: `after` names the address \
+                         of one of its sections. {}",
+                        asked.document,
+                        if live.is_empty() {
+                            "It has none yet, so leave `after` off".to_string()
+                        } else {
+                            format!("Its sections start at {}", live[0].fact.address())
+                        }
+                    ))
+                    .into());
                 };
-                // The new text goes after the section and after every chunk that
-                // carries it on, never between the two halves of one section.
+                // Behind the whole section `after` names: its chunks stay with it.
                 let end = *run_of(&live, at).last().expect("a run holds its section");
                 behind = Some((
                     live[end].section.edges.clone(),
@@ -261,40 +300,36 @@ impl Jojobot {
             }
         };
 
-        let sections = match document::split(markdown) {
-            Ok(sections) if sections.is_empty() => {
-                return memory_declined(
-                    "put_document",
-                    MemoryError::InvalidFact(
-                        "the markdown is empty: there is nothing to put".into(),
-                    ),
-                );
-            }
-            Ok(sections) => sections,
-            Err(e) => {
-                return memory_declined("put_document", MemoryError::InvalidFact(e.to_string()));
-            }
-        };
+        let sections = document::split(&asked.markdown)
+            .map_err(|e| MemoryError::InvalidFact(e.to_string()))?;
+        if sections.is_empty() {
+            return Err(MemoryError::InvalidFact(
+                "the markdown is empty: there is nothing to put".into(),
+            )
+            .into());
+        }
 
-        let room = match self.room_for_records(&subject).await {
-            Ok(room) => room,
-            Err(failed) => return memory_declined("put_document", failed),
-        };
-        let ordinal = held.len() + markdown.len().min(99_999);
+        // **Each section is cut to what one claim on this document can carry**, measured by
+        // the write guard's own arithmetic, before any of them is written.
+        let room = scan(&turn.now, &subject)?.and_then(RecordRoom::of);
+        let ordinal = held.len() + asked.markdown.len().min(99_999);
         let widest = "z".repeat(WIDEST_ORDER_KEY);
         let record_of = |section: &Section, order: &str| {
-            let mut new = NewFact::about(subject.clone(), section.first_line.clone(), recorded_at);
+            let mut new = NewFact::about(
+                subject.clone(),
+                section.first_line.clone(),
+                asked.recorded_at,
+            );
             new.details = (!section.body.is_empty()).then(|| section.body.clone());
-            new.provenance = provenance;
+            new.provenance = asked.provenance;
             new.fields = document::record_fields(section, order);
-            // The link to the heading's record is that record's id, which is not
-            // known until it is written; the widest id stands in for it here.
             if section.continues {
+                // The longest id a heading's own record could wear.
                 new.fields
                     .insert(document::CONTINUES.to_string(), "f99999".to_string());
             }
-            new.fields.extend(read_fields.clone());
-            new.session = Some(caller.sid.as_str().to_string());
+            new.fields.extend(asked.read_fields.clone());
+            new.session = Some(asked.session.clone());
             new
         };
         let mut chunks: Vec<Section> = Vec::new();
@@ -306,82 +341,53 @@ impl Jojobot {
                 }),
                 None => Ok(vec![section.clone()]),
             };
-            let pieces = match pieces {
-                Ok(pieces) => pieces,
-                Err(too_big) => {
-                    // Only a store that measured a room can have refused a piece.
-                    let (size, room) = room
-                        .as_ref()
-                        .map(|room| {
-                            self.record_size_and_room(
-                                room,
-                                &record_of(&too_big.unit, &widest),
-                                ordinal,
-                            )
-                        })
-                        .unwrap_or_default();
-                    return memory_declined(
-                        "put_document",
-                        section_too_big(
-                            &args.document,
-                            (at + 1, sections_in_all),
-                            &section.first_line,
-                            &too_big,
-                            (size, room),
-                        ),
-                    );
-                }
-            };
+            let pieces = pieces.map_err(|too_big| {
+                let sizes = room
+                    .as_ref()
+                    .map(|room| {
+                        self.record_size_and_room(room, &record_of(&too_big.unit, &widest), ordinal)
+                    })
+                    .unwrap_or_default();
+                section_too_big(
+                    &asked.document,
+                    (at + 1, sections_in_all),
+                    &section.first_line,
+                    &too_big,
+                    sizes,
+                )
+            })?;
             chunks.extend(pieces);
         }
-        let cut_for_size = chunks.iter().filter(|c| c.continues).count();
-        let orders = order::spread(lower.as_deref(), upper.as_deref(), chunks.len());
-        let orders = match orders {
-            Ok(orders) => orders,
-            Err(e) => {
-                return memory_declined(
-                    "put_document",
-                    MemoryError::InvalidFact(format!(
-                        "no room is left to place the new sections there: {e}"
-                    )),
-                );
-            }
-        };
+        let orders =
+            order::spread(lower.as_deref(), upper.as_deref(), chunks.len()).map_err(|e| {
+                MemoryError::InvalidFact(format!(
+                    "no room is left to place the new sections there: {e}"
+                ))
+            })?;
         let mut facts: Vec<NewFact> = chunks
             .iter()
             .zip(&orders)
             .map(|(chunk, order)| record_of(chunk, order))
             .collect();
-        // **Every section's words are screened before the first is written**, the
-        // way a capture screens them: a handle that names nothing, or the stored
-        // mark, refuses the whole put with nothing landed.
-        // The sections of one put are one write.
+        // Every mention in the whole file is checked before a word is written.
         let words: Vec<&str> = facts
             .iter()
             .flat_map(|new| std::iter::once(&new.content).chain(new.details.as_ref()))
             .map(String::as_str)
             .collect();
-        match self.reads.at(|state| {
-            facts.iter().find_map(|new| {
-                jojobot_domain::memory::mention::refusal_for_words(
-                    &state.kind_set(),
-                    &new.content,
-                    new.details.as_deref(),
-                    &words,
-                    &jojobot_domain::log::claims::Written(state),
-                )
-            })
-        }) {
-            Ok(Some(refused)) | Err(refused) => return memory_declined("put_document", refused),
-            Ok(None) => {}
+        for new in &facts {
+            if let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(
+                &turn.now.kind_set(),
+                &new.content,
+                new.details.as_deref(),
+                &words,
+                &jojobot_domain::log::claims::Written(&turn.now),
+            ) {
+                return Err(refused.into());
+            }
         }
-        // **A put behind a section is joined to both neighbours by the one seam
-        // function** ([`document::lead_behind`], [`document::tail_before`]): its
-        // first section starts on a line of its own after a blank line, and its
-        // last section ends so the section after it does too. The seams are written
-        // on the new sections only, the lead of the first and the tail of the last,
-        // so the section behind it and the section after it keep the edges their
-        // writers gave them and read back the same.
+        // The new sections meet the ones already there at both ends, and the existing bytes
+        // are never touched.
         if let Some((old, next_lead)) = behind {
             let edges_of = |new: &NewFact| {
                 new.fields
@@ -402,79 +408,66 @@ impl Jojobot {
                     .insert(document::EDGES.to_string(), edges.encode());
             }
         }
-        // **The document as it stands before the first section is written**,
-        // for the receipt's account of which sections the write added.
-        let before = self.as_it_stands(&subject).await;
-        let mut continuation_of = std::collections::BTreeMap::new();
-        let mut heading = 0;
-        for (at, chunk) in chunks.iter().enumerate() {
-            if chunk.continues {
-                continuation_of.insert(at, heading);
-            } else {
-                heading = at;
-            }
-        }
-        let job = self.capture_job(
-            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-            std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
-        );
-        let written = jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-            job,
-            self.writes.capture_many(facts, continuation_of),
-        ))
-        .await;
-        let facts = match written {
-            Ok(Guarded::Written(facts)) => facts,
-            Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(blocked_result(
-                    &attempted,
-                    &candidates,
-                    Blocked::MustExist("put_document"),
-                ));
-            }
-            Err(error) => return memory_declined("put_document", error),
-        };
-        let landed: Vec<FactAddress> = facts.iter().map(|fact| fact.address()).collect();
 
-        self.beat("put_document", subject.as_str(), args.sid.as_deref())
-            .await;
-        let mut layers = Vec::new();
-        let mut body = serde_json::json!({
-            "document": subject.as_str(),
-            "sections": landed.len(),
-            "first": landed.first().map(ToString::to_string),
-            "last": landed.last().map(ToString::to_string),
-            "addresses": landed.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "bytes": markdown.len(),
-        });
-        if cut_for_size > 0 {
-            body["cut_for_size"] = cut_for_size.into();
+        let before = scan(&turn.now, &subject)?;
+        let mut addresses = Vec::with_capacity(facts.len());
+        let mut heading = None;
+        for (mut new, chunk) in facts.into_iter().zip(&chunks) {
+            if chunk.continues {
+                let heading: &RecordId = heading.as_ref().ok_or_else(|| {
+                    MemoryError::InvalidFact("a continuation must follow its heading".into())
+                })?;
+                let heading = turn.fact(heading)?.id.0;
+                new.fields.insert(document::CONTINUES.to_string(), heading);
+            }
+            let record = turn.capture(new)?;
+            addresses.push(turn.fact(&record)?.address().to_string());
+            if !chunk.continues {
+                heading = Some(record);
+            }
         }
-        let changed = self.changed_on(&before, &subject).await;
-        layers.extend(changed.layers());
-        layers.extend(crate::answer::postcondition_layers(format!(
-            "{} written on {}, in order, at the `addresses` listed. read_document returns the \
-                 file; update_fact on a section's address edits that section alone, and with \
-                 `after` moves it.",
-            crate::answer::counted(landed.len(), "section", "sections"),
-            subject
-        )));
-        Ok(super::receipt::composed_receipt(body, layers))
+        let changed = Changed::of_thing(before.as_ref(), scan(&turn.now, &subject)?.as_ref());
+        let landed = serde_json::json!({ "addresses": &addresses }).to_string();
+        let cut_for_size = chunks.iter().filter(|c| c.continues).count();
+        Ok((
+            Put {
+                subject,
+                addresses,
+                cut_for_size,
+                changed,
+            },
+            landed,
+        ))
     }
 }
 
-/// **The refusal for a section no cut gets under a record**, built here for every
-/// path that reaches [`document::TooBig`]. It names the section by its place and
-/// its heading, says how big the piece in the way is against what one record on the
-/// document can carry, and gives the two ways through. The cause is told apart: a
-/// fenced block is never cut, while a piece with no room even for its first
-/// character means the document's own name, aliases and keys take the room.
-///
-/// `at` is the section's place, counted from 1, and the number of sections in
-/// the put; `sizes` is the piece as a record reads it and the room for one.
+/// What a put asks, in the types the decision reads.
+struct Asked {
+    document: String,
+    markdown: String,
+    /// The address as sent, and what it parses to.
+    after: Option<(String, FactAddress)>,
+    provenance: Provenance,
+    read_fields: std::collections::BTreeMap<String, String>,
+    recorded_at: jiff::civil::Date,
+    session: String,
+}
+
+/// What a put wrote.
+struct Put {
+    subject: EntityId,
+    addresses: Vec<String>,
+    cut_for_size: usize,
+    changed: Changed,
+}
+
+fn not_a_document(sent: &str) -> MemoryError {
+    MemoryError::InvalidFact(format!(
+        "'{sent}' is not a document: put_document writes onto a `document:homer` thing, \
+         made with add_entity (kind document)"
+    ))
+}
+
 fn section_too_big(
     document: &str,
     at: (usize, usize),

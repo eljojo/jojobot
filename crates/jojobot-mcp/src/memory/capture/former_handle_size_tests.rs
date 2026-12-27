@@ -181,29 +181,3 @@ async fn a_merge_of_an_already_folded_duplicate_answers_the_merges_own_refusal()
     assert_eq!(again["status"], "blocked", "{again}");
     assert_eq!(again["attempted"], "person:nelson", "{again}");
 }
-
-/// **The room of a thing a document is put on follows the same two answers**: an
-/// outage is the error the put refuses with, and a read the State does not serve
-/// leaves the sections unsplit, as before.
-#[tokio::test]
-async fn the_room_for_a_documents_sections_refuses_over_an_outage_and_passes_an_unserved_read() {
-    let jojobot = handler();
-    ensure(&jojobot, "document:homer").await;
-    let id = EntityId("document:homer".into());
-    let reads_over = |error: MemoryError| {
-        jojobot
-            .clone()
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                jojobot
-                    .reads
-                    .claims_lender()
-                    .expect("the fake lends a State"),
-                std::sync::Arc::new(move || Err(error.clone())),
-            ))
-    };
-    let down = reads_over(MemoryError::Store("the rail is uncertain".into()));
-    assert!(
-        matches!(down.room_for_records(&id).await, Err(MemoryError::Store(_))),
-        "an outage left the room unmeasured"
-    );
-}
