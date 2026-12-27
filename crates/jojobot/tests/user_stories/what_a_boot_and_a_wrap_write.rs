@@ -193,3 +193,40 @@ async fn a_box_a_boot_opened_is_not_repaired_again_and_takes_mail() {
         .await
         .says("the spokes are counted");
 }
+
+/// **A wrapped run is not picked up by its name.** The refusal writes nothing,
+/// and the code its wrap handed back still reopens the run.
+#[tokio::test]
+async fn a_wrapped_run_refused_by_its_name_is_left_as_it_was() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    s.add("bot:gamma", "Gamma").await;
+    let run = story.as_bot("bot:gamma").await;
+    run.journal("working").await;
+    let name = run.run().to_string();
+    let code = run
+        .call("wrap_session", json!({"story": "counted the spokes"}))
+        .await
+        .json()["wrap_code"]
+        .as_str()
+        .expect("a code")
+        .to_string();
+    let written = story.log_events().await;
+
+    s.refused(
+        "start_here",
+        json!({"bot": "gamma", "resume": name, "sid": null}),
+    )
+    .await
+    .says("\"wrote\":false");
+    assert_eq!(
+        story.log_events().await,
+        written,
+        "a refusal writes nothing"
+    );
+
+    let (_, reopened) = story
+        .call("start_here", json!({"bot": "gamma", "resume": code}))
+        .await;
+    assert_eq!(reopened.expect("the code hands back a key").run(), name);
+}
