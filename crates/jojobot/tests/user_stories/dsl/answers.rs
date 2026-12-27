@@ -1030,6 +1030,31 @@ mod tests {
         assert_eq!(found, Vec::<String>::new());
     }
 
+    /// **The claims built on one claim tie in the release**, which serves those of
+    /// two things in any order. A named pair is compared in one order.
+    #[test]
+    fn named_built_on_claims_are_equal_in_any_order() {
+        let list = json!([{
+            "story": "alpha::beta",
+            "call": "1",
+            "tied": "thing:alpha#f1, thing:beta#f1",
+            "reason": "they tie",
+        }])
+        .to_string();
+        let claims = |order: [&str; 2]| {
+            served(json!({"built_on": {"claims":
+                order.map(|name| json!({"address": format!("thing:{name}#f1")}))}}))
+        };
+        assert_eq!(
+            compared(&list, claims(["alpha", "beta"]), claims(["beta", "alpha"])),
+            None
+        );
+        assert!(
+            compared(&list, claims(["alpha", "beta"]), claims(["beta", "gamma"])).is_some(),
+            "another claim is a difference"
+        );
+    }
+
     /// A hit on a thing carries its handle as `id`, and is named by it in a tie.
     #[test]
     fn tied_hits_on_things_are_named_by_their_handle() {
