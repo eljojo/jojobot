@@ -105,7 +105,8 @@ async fn a_claim_history_read_in_part_reaches_older_writes_and_their_details() {
     assert_eq!(history["not_shown"]["count"], 2, "{part}");
     assert_eq!(history["not_shown"]["offset"], 1, "{part}");
     assert!(writes(history)[0].get("details").is_none(), "{part}");
-    assert_eq!(part["details_left_out"]["count"], 1, "{part}");
+    // The count speaks of everything the thing holds, not of this page alone.
+    assert_eq!(part["details_left_out"]["count"], 3, "{part}");
 
     let whole = read(json!({"history_record": address, "history_most": 3,
                             "details": true, "reship": true}))

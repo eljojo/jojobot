@@ -254,7 +254,8 @@ async fn a_compaction_report_forgets_what_the_run_was_shown() {
 }
 
 /// **A name that is no bot is refused before the report is read.** It gets the
-/// words and the roster of a plain start, with another bot's handle too.
+/// words and the roster of a plain start. With another bot's handle the answer
+/// names that bot.
 #[tokio::test]
 async fn a_compaction_report_under_a_name_that_is_no_bot_gets_the_roster() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -273,5 +274,5 @@ async fn a_compaction_report_under_a_name_that_is_no_bot_gets_the_roster() {
         .refused("start_here", json!({"compacted": true, "bot": "epsilon"}))
         .await;
     others.says("bot:gamma");
-    assert_eq!(others.json()["bots"], plain["bots"], "{}", others.raw());
+    assert!(others.json().get("bots").is_none(), "{}", others.raw());
 }
