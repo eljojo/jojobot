@@ -307,20 +307,6 @@ pub(crate) enum Down {
     Nothing,
 }
 
-/// **The Reads handle over the State `jojobot` holds, with its gate closed**: every
-/// read through it is the error of a State that cannot answer. A case that swaps it in
-/// with `with_reads` fails every read a verb makes through the handle, which a port
-/// double cannot do once the verb reads the State.
-pub(crate) fn blind_reads(jojobot: &Jojobot) -> jojobot_domain::log::claims::Reads {
-    jojobot_domain::log::claims::Reads::new(
-        jojobot
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-    )
-}
-
 /// **Two handlers over ONE store, the second with `down` failing.** They share
 /// the store, the mail, the sessions and the registry, so a record the first
 /// writes is the record the second is asked to take back — and a write the blind

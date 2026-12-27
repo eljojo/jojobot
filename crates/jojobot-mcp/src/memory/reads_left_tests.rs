@@ -295,48 +295,6 @@ async fn an_eighth_star_lands_on_a_bot_that_holds_twenty_seats() {
     assert!(eighth.get("address").is_some(), "the star lands: {eighth}");
 }
 
-/// A bot with a room of one and a thought in it, in a store whose State stops
-/// answering from the `from`th read of the second handler on. Returns the handler
-/// that holds the failure and the one that does not, and the borrowing thought.
-async fn a_full_room(from: usize) -> (Jojobot, Jojobot, serde_json::Value) {
-    let (healthy, blind, _) = healthy_and_failing_reads(move |read| read >= from);
-    make_bot(&healthy, "gamma").await;
-    capture_ok(
-        &healthy,
-        with_args(
-            capture_args("bot:gamma", "capacity is one"),
-            json!({"sets": {"thought_capacity": "1"}}),
-        ),
-    )
-    .await;
-    for handle in ["thing:jukebox", "thing:battery"] {
-        ensure(&healthy, handle).await;
-    }
-    let thought = |object: &str, content: &str, sid: String, borrow: bool| {
-        with_args(
-            capture_args("bot:gamma", content),
-            json!({"sid": sid,"shape": "connection","object": object,"borrow": borrow}),
-        )
-    };
-    capture_ok(
-        &healthy,
-        thought(
-            "thing:jukebox",
-            "the jukebox needs a needle",
-            writing_as_bot(&healthy, "bot:gamma"),
-            false,
-        ),
-    )
-    .await;
-    let borrowing = thought(
-        "thing:battery",
-        "the battery needs replacing",
-        writing_as_bot(&healthy, "bot:gamma"),
-        true,
-    );
-    (healthy, blind, borrowing)
-}
-
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds
 /// a pair once within a collector, and `note` joins the entries of a second
 /// collector onto a block the first already put there.
@@ -368,27 +326,6 @@ fn two_collectors_naming_one_pair_put_it_on_the_receipt_once() {
             (reads_left::SEAT_COUNT, "the fields of bot:gamma"),
         ]
     );
-}
-
-/// **The receipt of the first count of reads at which the write lands and the receipt
-/// alone cannot work `wanted` out.** Each count is tried over a store of its own; a
-/// write that is refused for a failed guard read is not the case.
-async fn receipt_naming<F, Fut>(wanted: &str, attempt: F) -> serde_json::Value
-where
-    F: Fn(Jojobot, Jojobot) -> Fut,
-    Fut: std::future::Future<Output = Option<serde_json::Value>>,
-{
-    for reads in 0..64 {
-        let (healthy, blind) = healthy_and_blind_at(reads);
-        if let Some(told) = attempt(healthy, blind).await
-            && told["reads_left"]["not_worked_out"]
-                .as_array()
-                .is_some_and(|left| left.iter().any(|entry| entry["what"] == wanted))
-        {
-            return told;
-        }
-    }
-    panic!("no count of reads lands the write and leaves only {wanted} off the receipt");
 }
 
 /// A rhythm write that omits a policy names the default it applied.
