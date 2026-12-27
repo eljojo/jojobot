@@ -717,3 +717,18 @@ fn an_indented_line_is_not_code() {
         ["person:contract-zzz"],
     );
 }
+
+/// **With no kinds loaded, what is code is still decided over both texts.** The
+/// content opens a fence and the details close it, so the handle between them is
+/// code, and the words are bound as written.
+#[test]
+fn a_handle_inside_a_fence_the_content_opened_needs_no_loaded_kinds() {
+    let known: &[Entity] = &[];
+    let (content, details) = ("```text", "@person:milhouse\n```");
+    let bound = super::bind_words(&kinds::KindSet::default(), content, Some(details), known)
+        .expect("code holds no handle to judge");
+    assert_eq!(
+        bound,
+        (content.to_string(), Some(details.to_string()), None)
+    );
+}

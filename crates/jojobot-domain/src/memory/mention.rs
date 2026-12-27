@@ -229,7 +229,12 @@ fn bind_words<N: Binds + ?Sized>(
     details: Option<&str>,
     known: &N,
 ) -> Result<(String, Option<String>, Option<EntityId>), KindsUnloaded> {
-    let parts: Vec<&str> = std::iter::once(content).chain(details).collect();
+    // Asked of the joined text, so a fence the content opened still covers the details.
+    let joined = words_joined(content, details);
+    let parts: Vec<&str> = match &joined {
+        Some(text) => vec![text],
+        None => std::iter::once(content).chain(details).collect(),
+    };
     if any_unknowable(kinds, &parts) {
         return Err(KindsUnloaded);
     }

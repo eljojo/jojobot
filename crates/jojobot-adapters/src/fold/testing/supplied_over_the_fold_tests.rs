@@ -424,6 +424,14 @@ fn asked(reads: &Reads, handle: &EntityId) -> (bool, bool) {
     answer
 }
 
+/// The name of the record that answers at this handle.
+fn answers(reads: &Reads, handle: &EntityId) -> String {
+    reads
+        .at(|state| state.resolved_entity(handle).map(|found| found.name))
+        .expect("the State answers")
+        .expect("a record answers")
+}
+
 #[tokio::test]
 async fn a_supplied_record_is_held_without_a_listing() {
     let harness = LogHarness::boot(&shipped(), &[]).await;
@@ -442,6 +450,7 @@ async fn a_supplied_record_is_held_without_a_listing() {
         .written()
         .expect("not blocked");
     assert_eq!(asked(&stack.reads, &loops()), (true, false));
+    assert_eq!(answers(&stack.reads, &loops()), "The operator's board");
 
     // A row the store holds at the handle is the answer, and the shipped record is not.
     let historical = LogHarness::boot(&Provisions::default(), &[]).await;
@@ -455,6 +464,7 @@ async fn a_supplied_record_is_held_without_a_listing() {
     let supplied = LogHarness::boot_over(historical.log().clone(), &shipped(), &[]).await;
     let stack = Store::of(&supplied);
     assert_eq!(asked(&stack.reads, &loops()), (true, true));
+    assert_eq!(answers(&stack.reads, &loops()), "My rounds");
 
     // **A row renamed away leaves the handle to the build**, which wears no badge,
     // and the renamed row is held under its new handle.
@@ -473,6 +483,7 @@ async fn a_supplied_record_is_held_without_a_listing() {
         .expect("renamed");
     assert_eq!(asked(&stack.reads, &renamed), (true, true));
     assert_eq!(asked(&stack.reads, &loops()), (true, false));
+    assert_eq!(answers(&stack.reads, &renamed), "My rounds");
 }
 
 #[tokio::test]
