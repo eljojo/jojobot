@@ -183,6 +183,53 @@ impl Story {
             .await;
     }
 
+    /// **A claim of `handle` filed under `run`, as an old store holds it**, with
+    /// the bot the write recorded beside the run, or none where it recorded none.
+    pub async fn claim_filed_under_run(
+        &self,
+        handle: &str,
+        content: &str,
+        run: &str,
+        bot: Option<&str>,
+    ) {
+        use jojobot_domain::actor::Actor;
+        use jojobot_domain::log::RecordId;
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::claims::import::live;
+        use jojobot_domain::memory::EntityId;
+
+        let harness = &self
+            .stack
+            .as_ref()
+            .expect("a story over the log stages its claims")
+            .harness;
+        let at = jiff::Timestamp::now();
+        let (home, label, actor) = harness.read_claims(|state| {
+            let of = |handle: &str| {
+                state
+                    .resolve(handle)
+                    .unwrap_or_else(|| panic!("the thing is there: {handle}"))
+                    .clone()
+            };
+            let home = of(handle);
+            let label = format!("f{}", state.active_records(&home).len() + 1);
+            // A writer is filed under the id of the bot's own thing.
+            let actor = bot.map(|bot| Actor::Bot(EntityId(of(bot).0)));
+            (home, label, actor)
+        });
+        let mut event = live(
+            ClaimEvent::RecordCreated {
+                record: RecordId(format!("filed-{handle}-{}", at.as_nanosecond())),
+                claim: build_claim_body(label, home, content, jiff::civil::date(2026, 10, 20))
+                    .with_inserted_at(Some(at)),
+            },
+            at,
+            Some(run.to_string()),
+        );
+        event.actor = actor;
+        harness.submit_events(vec![event]).await;
+    }
+
     /// **The newest live run of `bot` holds counts that do not add up**: two
     /// resets that together pass the largest total. Every read of the run meets it.
     pub async fn damage_the_counts_of_the_run_of(&self, bot: &str) {

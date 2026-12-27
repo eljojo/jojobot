@@ -191,5 +191,40 @@
     "story": "contract_old_and_damaged_records::an_old_working_on_without_a_run_takes_the_run_of_its_claim",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::an_old_record_of_a_bots_run_counts_the_bot_as_a_writer",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::a_record_under_a_run_with_no_session_names_the_bot_that_filed_it",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::a_record_of_a_folded_bots_run_names_the_survivor",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::a_batch_sent_again_answers_every_outcome",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::a_section_moved_past_its_neighbour_keeps_both_edges",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::two_calls_at_once_keep_their_order_in_one_list",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "contract_fact_path_checks::a_displaced_record_is_not_rewritten_by_the_next_write_of_its_key",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
