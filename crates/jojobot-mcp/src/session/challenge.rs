@@ -22,7 +22,7 @@ use hmac::{Hmac, Mac};
 use jiff::civil::Date;
 use jojobot_domain::challenge::{CODE_LEN, WINDOW};
 use jojobot_domain::log::claims::turn::{Asked, Turn};
-use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::filter::Test;
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 use jojobot_domain::voucher;
