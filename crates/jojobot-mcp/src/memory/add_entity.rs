@@ -492,7 +492,7 @@ mod tests {
         };
         assert!(under("thing:brass-bell", "bot:marge"));
         assert!(!under("rhythm:descale", "bot:marge"));
-        assert!(!under("promise:call-back", "bot:marge"));
+        assert!(!under("promise:lambda", "bot:marge"));
         assert!(!under("thing:brass-bell", "bot:assistant"));
         assert!(
             !under("thing:brass-bell", "bot:nobody"),

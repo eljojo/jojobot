@@ -66,7 +66,7 @@ async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
     for owner in [
         "bot:assistant",
         "bot:defrag",
-        "bot:quartzite",
+        "bot:upsilon",
         "person:milhouse",
     ] {
         world
@@ -122,7 +122,7 @@ async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
     .await;
 
     assert!(
-        !text.contains("quartzite"),
+        !text.contains("upsilon"),
         "the name of a bot a caller made must not become a label"
     );
     for mailbox in ["assistant", "defrag", "operator"] {
@@ -208,7 +208,7 @@ async fn observed_calls() -> String {
     let teachings = jojobot_adapters::teaching_log::LoggedTeachings::on_writer(memory.writer())
         .watched_by(observation.clone());
     let sid = Sid("hmr1".into());
-    assert!(!teachings.has_contact(&sid, "quartzite").await.unwrap());
+    assert!(!teachings.has_contact(&sid, "upsilon").await.unwrap());
     use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
     let log = InMemoryLog::default();
     let failed = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(log.clone()))
@@ -217,14 +217,14 @@ async fn observed_calls() -> String {
     log.inject(Fault::DelayedCommit).await;
     assert!(
         failed
-            .first_contact(&sid, "quartzite", jiff::Timestamp::UNIX_EPOCH)
+            .first_contact(&sid, "upsilon", jiff::Timestamp::UNIX_EPOCH)
             .await
             .is_err()
     );
     assert!(
         failed
             .watched_by(observation.clone())
-            .has_contact(&sid, "quartzite")
+            .has_contact(&sid, "upsilon")
             .await
             .is_err()
     );
@@ -436,7 +436,7 @@ async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
     for expected in [true, false] {
         assert_eq!(
             ledger
-                .first_contact(&sid, "quartzite", jiff::Timestamp::UNIX_EPOCH)
+                .first_contact(&sid, "upsilon", jiff::Timestamp::UNIX_EPOCH)
                 .await
                 .unwrap(),
             expected
@@ -448,7 +448,7 @@ async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
         [Some(2.0), None, None]
     );
     assert_eq!(timed(&text, "teachings", "has_contact"), [None, None, None]);
-    assert!(ledger.has_contact(&sid, "quartzite").await.unwrap());
+    assert!(ledger.has_contact(&sid, "upsilon").await.unwrap());
     let text = scrape(metrics, ports().await).await;
     assert_eq!(
         timed(&text, "teachings", "has_contact"),
@@ -670,7 +670,7 @@ async fn metrics_store_observer_labels_are_closed_and_carry_no_record_data() {
                         "marge",
                         "hmr1",
                         "marble",
-                        "quartzite",
+                        "upsilon",
                         "localhost"
                     ]
                     .iter()

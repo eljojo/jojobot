@@ -599,7 +599,7 @@ pub(crate) mod tests {
         assert_fix_by(
             "mailbox_blocked",
             &mailbox_blocked(
-                &EntityId("bot:nowhere".into()),
+                &EntityId("bot:omicron".into()),
                 &[],
                 BlockedBox::MustExist("post_message"),
             ),
@@ -616,7 +616,7 @@ pub(crate) mod tests {
         let said = format!(
             "{:?}",
             mailbox_blocked(
-                &EntityId("bot:nowhere".into()),
+                &EntityId("bot:omicron".into()),
                 &[],
                 BlockedBox::MustExist("post_message"),
             )

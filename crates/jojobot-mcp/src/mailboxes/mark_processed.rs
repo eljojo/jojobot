@@ -347,12 +347,12 @@ mod tests {
     #[tokio::test]
     async fn processing_receipts_without_shipping_the_body_back() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed at dawn").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed at dawn").await;
 
         let body = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": posted["id"].as_str().expect("an id").to_string(),"notes": "filed under shipments","sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": posted["id"].as_str().expect("an id").to_string(),"notes": "filed under shipments","sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -382,8 +382,8 @@ mod tests {
     #[tokio::test]
     async fn retiring_a_message_names_the_state_and_the_notes() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let sid = as_bot(&jojobot, "inbox");
+        make_box(&jojobot, "kappa").await;
+        let sid = as_bot(&jojobot, "kappa");
         let process = |id: String, notes: Option<&str>| {
             let (jojobot, sid) = (&jojobot, sid.clone());
             let notes = notes.map(str::to_string);
@@ -400,7 +400,7 @@ mod tests {
             }
         };
 
-        let first = send(&jojobot, "inbox", "epsilon", "the first crate").await;
+        let first = send(&jojobot, "kappa", "epsilon", "the first crate").await;
         let id = first["id"].as_str().expect("an id").to_string();
         let done = process(id.clone(), Some("filed under crates")).await;
         let changed = done["changed"]
@@ -424,7 +424,7 @@ mod tests {
         let again = process(id.clone(), Some("filed under crates")).await;
         assert_eq!(again["changed"], "nothing", "{again}");
 
-        let second = send(&jojobot, "inbox", "epsilon", "the second crate").await;
+        let second = send(&jojobot, "kappa", "epsilon", "the second crate").await;
         let id = second["id"].as_str().expect("an id").to_string();
         jojobot
             .call(
@@ -448,9 +448,9 @@ mod tests {
     #[tokio::test]
     async fn a_note_with_a_backtick_is_refused_and_the_message_stays_waiting() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let sid = as_bot(&jojobot, "inbox");
-        let sent = send(&jojobot, "inbox", "epsilon", "the first crate").await;
+        make_box(&jojobot, "kappa").await;
+        let sid = as_bot(&jojobot, "kappa");
+        let sent = send(&jojobot, "kappa", "epsilon", "the first crate").await;
         let id = sent["id"].as_str().expect("an id").to_string();
         let process = |notes: &str| {
             let args =
@@ -468,13 +468,13 @@ mod tests {
         let refused = process("filed under `crates`").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");
-        let waiting = counts(&jojobot, "inbox").await;
+        let waiting = counts(&jojobot, "kappa").await;
         assert_eq!(waiting["counts"]["new"], 1, "{waiting}");
         assert_eq!(waiting["counts"]["processed"], 0, "{waiting}");
 
         let plain = process("filed under crates").await;
         assert_ne!(plain["status"], "blocked", "{plain}");
-        let done = counts(&jojobot, "inbox").await;
+        let done = counts(&jojobot, "kappa").await;
         assert_eq!(done["counts"]["processed"], 1, "{done}");
     }
 
@@ -485,14 +485,14 @@ mod tests {
     #[tokio::test]
     async fn a_quarantine_with_a_reason_past_the_ceiling_is_served_over_budget() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let sid = as_bot(&jojobot, "inbox");
+        make_box(&jojobot, "kappa").await;
+        let sid = as_bot(&jojobot, "kappa");
         let short = "the count cannot be trusted".to_string();
         let long = "x".repeat(jojobot_domain::text::ANSWER_CEILING + 1_000);
 
         let mut receipts = Vec::new();
         for reason in [&short, &long] {
-            let target = send(&jojobot, "inbox", "epsilon", "a crate").await;
+            let target = send(&jojobot, "kappa", "epsilon", "a crate").await;
             let id = target["id"].as_str().expect("an id").to_string();
             let receipt = json_of(
                 &jojobot
@@ -512,7 +512,7 @@ mod tests {
             "a receipt past the ceiling says how big it is: {}",
             over["over_budget"]
         );
-        let counted = counts(&jojobot, "inbox").await;
+        let counted = counts(&jojobot, "kappa").await;
         assert!(
             counted["quarantined"]["ids"]
                 .as_array()
@@ -526,13 +526,13 @@ mod tests {
     #[tokio::test]
     async fn a_quarantine_names_the_state_it_left() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let target = send(&jojobot, "inbox", "epsilon", "the third crate").await;
+        make_box(&jojobot, "kappa").await;
+        let target = send(&jojobot, "kappa", "epsilon", "the third crate").await;
         let id = target["id"].as_str().expect("an id").to_string();
 
         let receipt = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": id.clone(),"sid": as_bot(&jojobot, "inbox"),"quarantine": "the count cannot be trusted"}))
+                .call("mark_processed", json!({"message_id": id.clone(),"sid": as_bot(&jojobot, "kappa"),"quarantine": "the count cannot be trusted"}))
                 .await
                 .expect("quarantining is an answer"),
         );
@@ -557,10 +557,10 @@ mod tests {
     #[tokio::test]
     async fn retiring_a_message_does_not_restate_its_subject_or_its_opening_line() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         let posted = send_titled(
             &jojobot,
-            "inbox",
+            "kappa",
             "epsilon",
             Some("the shipment"),
             "it landed at dawn",
@@ -570,7 +570,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": id.clone(),"notes": "filed","sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": id.clone(),"notes": "filed","sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -588,7 +588,7 @@ mod tests {
             &jojobot
                 .call(
                     "read_message",
-                    json!({"message_id": id,"sid": as_bot(&jojobot, "inbox")}),
+                    json!({"message_id": id,"sid": as_bot(&jojobot, "kappa")}),
                 )
                 .await
                 .expect("read_message ok"),
@@ -617,13 +617,13 @@ mod tests {
     #[tokio::test]
     async fn retiring_a_message_says_it_is_archived_and_not_gone() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed at dawn").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed at dawn").await;
         let id = posted["id"].as_str().expect("an id").to_string();
 
         let retired = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": id.clone(),"notes": "filed under shipments","sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": id.clone(),"notes": "filed under shipments","sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -642,10 +642,10 @@ mod tests {
 
         // The pairing: nothing was sent, so the line does not say an outcome
         // was recorded. A constant sentence says it either way.
-        let second = send(&jojobot, "inbox", "epsilon", "and the second crate too").await;
+        let second = send(&jojobot, "kappa", "epsilon", "and the second crate too").await;
         let bare = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": second["id"].as_str().expect("an id").to_string(),"sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": second["id"].as_str().expect("an id").to_string(),"sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -666,14 +666,14 @@ mod tests {
     #[tokio::test]
     async fn a_long_outcome_record_is_cut_and_says_so_rather_than_failing() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
         let id = posted["id"].as_str().expect("an id").to_string();
 
         let long = "counted the crates and reconciled them against the manifest ".repeat(200);
         let body = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": id.clone(),"notes": long.clone(),"sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": id.clone(),"notes": long.clone(),"sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("a long note must not fail the terminal verb"),
         );
@@ -703,8 +703,8 @@ mod tests {
     #[tokio::test]
     async fn a_cut_outcome_record_carries_the_callers_text_once() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
         let id = posted["id"].as_str().expect("an id").to_string();
 
         let long = format!(
@@ -715,7 +715,7 @@ mod tests {
             &jojobot
                 .call(
                     "mark_processed",
-                    json!({"message_id": id,"notes": long,"sid": as_bot(&jojobot, "inbox")}),
+                    json!({"message_id": id,"notes": long,"sid": as_bot(&jojobot, "kappa")}),
                 )
                 .await
                 .expect("a long note must not fail the terminal verb"),
@@ -752,8 +752,8 @@ mod tests {
     #[tokio::test]
     async fn processing_again_without_notes_reports_no_cut() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
         let id = posted["id"].as_str().expect("an id").to_string();
 
         let processed = |notes: Option<String>| {
@@ -762,7 +762,7 @@ mod tests {
             async move {
                 json_of(
                     &jojobot
-                        .call("mark_processed", json!({"message_id": id,"notes": notes,"sid": as_bot(jojobot, "inbox")}))
+                        .call("mark_processed", json!({"message_id": id,"notes": notes,"sid": as_bot(jojobot, "kappa")}))
                         .await
                         .expect("mark_processed ok"),
                 )
@@ -793,11 +793,11 @@ mod tests {
     #[tokio::test]
     async fn an_outcome_record_that_fits_reports_no_cut() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
+        make_box(&jojobot, "kappa").await;
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
         let body = json_of(
             &jojobot
-                .call("mark_processed", json!({"message_id": posted["id"].as_str().expect("an id").to_string(),"notes": "filed under shipments","sid": as_bot(&jojobot, "inbox")}))
+                .call("mark_processed", json!({"message_id": posted["id"].as_str().expect("an id").to_string(),"notes": "filed under shipments","sid": as_bot(&jojobot, "kappa")}))
                 .await
                 .expect("mark_processed ok"),
         );
@@ -811,11 +811,11 @@ mod tests {
     #[tokio::test]
     async fn processing_an_unknown_message_is_blocked_not_an_error() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         let result = jojobot
             .call(
                 "mark_processed",
-                json!({"message_id": "999999","sid": as_bot(&jojobot, "inbox")}),
+                json!({"message_id": "999999","sid": as_bot(&jojobot, "kappa")}),
             )
             .await
             .expect("an id that names nothing is an answer, not a protocol failure");
@@ -839,7 +839,7 @@ mod tests {
     #[tokio::test]
     async fn a_retire_with_no_sid_is_refused_as_a_retire_and_not_as_a_read() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         let result = jojobot
             .call("mark_processed", json!({"message_id": "999999"}))
             .await
@@ -862,9 +862,9 @@ mod tests {
     #[tokio::test]
     async fn processing_a_quarantined_card_is_blocked_without_the_stores_words() {
         let (jojobot, store) = mailbox_world();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         store.unreadable_mail(
-            &EntityId("bot:inbox".into()),
+            &EntityId("bot:kappa".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -872,7 +872,7 @@ mod tests {
         let result = jojobot
             .call(
                 "mark_processed",
-                json!({"message_id": "4212","notes": "filed","sid": as_bot(&jojobot, "inbox")}),
+                json!({"message_id": "4212","notes": "filed","sid": as_bot(&jojobot, "kappa")}),
             )
             .await
             .expect("a quarantined card is a structured answer, not a protocol error");
@@ -915,7 +915,7 @@ mod tests {
             &jojobot
                 .call(
                     "mark_processed",
-                    json!({"message_id": "999999","sid": as_bot(&jojobot, "inbox")}),
+                    json!({"message_id": "999999","sid": as_bot(&jojobot, "kappa")}),
                 )
                 .await
                 .expect("an id nothing answers to is still an answer"),
@@ -940,22 +940,22 @@ mod tests {
     #[tokio::test]
     async fn quarantining_a_message_names_who_and_why_and_stops_serving_it() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         let target = send(
             &jojobot,
-            "inbox",
+            "kappa",
             "epsilon",
             "the shipment is short a crate",
         )
         .await;
         let neighbor = send(
             &jojobot,
-            "inbox",
+            "kappa",
             "epsilon",
             "the second crate arrived whole",
         )
         .await;
-        let sid = as_bot(&jojobot, "inbox");
+        let sid = as_bot(&jojobot, "kappa");
 
         let receipt = json_of(
             &jojobot
@@ -964,7 +964,7 @@ mod tests {
                 .expect("quarantining is an answer, not a protocol failure"),
         );
         assert_eq!(receipt["state"], "quarantined");
-        assert_eq!(receipt["quarantined_by"], "inbox");
+        assert_eq!(receipt["quarantined_by"], "kappa");
         assert_eq!(
             receipt["quarantine_reason"],
             "the count on this one cannot be trusted"
@@ -985,7 +985,7 @@ mod tests {
                 .await
                 .expect("a quarantined id is a structured answer"),
         );
-        assert_eq!(read["quarantined_by"], "inbox");
+        assert_eq!(read["quarantined_by"], "kappa");
         assert_eq!(
             read["quarantine_reason"],
             "the count on this one cannot be trusted"
@@ -1026,10 +1026,10 @@ mod tests {
     #[tokio::test]
     async fn a_bot_cannot_quarantine_another_boxs_message() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        make_box(&jojobot, "dev").await;
-        let theirs = send(&jojobot, "dev", "epsilon", "dev's own shipment").await;
-        let mine = as_bot(&jojobot, "inbox");
+        make_box(&jojobot, "kappa").await;
+        make_box(&jojobot, "theta").await;
+        let theirs = send(&jojobot, "theta", "epsilon", "dev's own shipment").await;
+        let mine = as_bot(&jojobot, "kappa");
 
         let refused = blocked(
             &jojobot
@@ -1037,7 +1037,7 @@ mod tests {
                 .await
                 .expect("reaching another box's mail is an answer, not a protocol failure"),
         );
-        assert_eq!(refused["mailbox"], "dev");
+        assert_eq!(refused["mailbox"], "theta");
         let advice = refused["how_to_proceed"].as_str().expect("advice");
         assert!(
             advice.contains("post_message"),
@@ -1045,7 +1045,7 @@ mod tests {
         );
 
         // Nothing was written: dev can still read its own message.
-        let dev_sid = as_bot(&jojobot, "dev");
+        let dev_sid = as_bot(&jojobot, "theta");
         let read = json_of(
             &jojobot
                 .call("read_message", json!({"message_id": theirs["id"].as_str().expect("an id").to_string(),"sid": dev_sid}))

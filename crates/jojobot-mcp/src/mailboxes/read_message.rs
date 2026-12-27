@@ -214,10 +214,10 @@ mod tests {
     #[tokio::test]
     async fn a_subject_is_carried_by_every_verb_that_renders_a_message() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "inbox").await;
+        let reader = owning(&jojobot, "kappa").await;
         let posted = send_titled(
             &jojobot,
-            "inbox",
+            "kappa",
             "alpha",
             Some("the shipment"),
             "it landed at dawn; the crates are by the north door",
@@ -270,9 +270,9 @@ mod tests {
         let jojobot = mailbox_handler();
         // The box's own drainer, because taking delivery is something only it
         // can do — see `a_message_in_somebody_elses_box_is_not_delivered_by_id`.
-        let reader = owning(&jojobot, "inbox").await;
-        let wanted = send(&jojobot, "inbox", "epsilon", "the one worth reading").await;
-        send(&jojobot, "inbox", "sigma", "the rest of the box").await;
+        let reader = owning(&jojobot, "kappa").await;
+        let wanted = send(&jojobot, "kappa", "epsilon", "the one worth reading").await;
+        send(&jojobot, "kappa", "sigma", "the rest of the box").await;
         let id = wanted["id"].as_str().expect("an id").to_string();
 
         let delivered = json_of(
@@ -292,7 +292,7 @@ mod tests {
         );
         assert_eq!(delivered["seen_before"], false);
 
-        let counted = counts(&jojobot, "inbox").await;
+        let counted = counts(&jojobot, "kappa").await;
         assert_eq!(counted["counts"]["read"], 1);
         assert_eq!(
             counted["counts"]["new"], 1,
@@ -467,7 +467,7 @@ mod tests {
     #[tokio::test]
     async fn reading_an_unknown_message_is_blocked_not_an_error() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
 
         let result = jojobot
             .call("read_message", json!({"message_id": "999999"}))
@@ -491,14 +491,14 @@ mod tests {
     #[tokio::test]
     async fn a_message_past_the_read_ceiling_is_served_over_budget() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
         let mut ids = Vec::new();
         for body in ["short", &"x".repeat(40_000)] {
             let posted = jojobot
                 .mailboxes
                 .leave(build_new_message(
-                    EntityId("bot:dev".into()),
+                    EntityId("bot:theta".into()),
                     body.to_string(),
                     "bot:epsilon",
                     jiff::Timestamp::now(),
@@ -535,10 +535,10 @@ mod tests {
     #[tokio::test]
     async fn reading_a_quarantined_card_is_blocked_without_the_stores_words() {
         let (jojobot, store) = mailbox_world();
-        make_box(&jojobot, "inbox").await;
+        make_box(&jojobot, "kappa").await;
         let id = "4212".to_string();
         store.unreadable_mail(
-            &EntityId("bot:inbox".into()),
+            &EntityId("bot:kappa".into()),
             &MessageId(id.clone()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;

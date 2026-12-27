@@ -1228,12 +1228,12 @@ mod tests {
     #[tokio::test]
     async fn the_post_receipt_does_not_explain_how_the_server_checks_its_own_write() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
 
         let posted = json_of(
             &jojobot
-                .call("post_message", json!({"to": "pm","sid": as_bot(&jojobot, "otto"),"body": "the kiln reached temperature"}))
+                .call("post_message", json!({"to": "lambda","sid": as_bot(&jojobot, "otto"),"body": "the kiln reached temperature"}))
                 .await
                 .expect("post ok"),
         );
@@ -1346,19 +1346,19 @@ mod tests {
     #[tokio::test]
     async fn a_post_is_receipted_without_shipping_the_body_back() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let long = "counted the crates and reconciled them against the manifest. ".repeat(60);
 
         let posted = json_of(
             &jojobot
-                .call("post_message", json!({"to": "pm","sid": as_bot(&jojobot, "otto"),"body": long.clone(),"subject": "the crate count"}))
+                .call("post_message", json!({"to": "lambda","sid": as_bot(&jojobot, "otto"),"body": long.clone(),"subject": "the crate count"}))
                 .await
                 .expect("post ok"),
         );
         // Everything a caller cannot derive is still here.
         assert!(posted["id"].as_str().is_some());
-        assert_eq!(posted["mailbox"], "pm");
+        assert_eq!(posted["mailbox"], "lambda");
         assert_eq!(posted["state"], "new");
         assert_eq!(posted["subject"], "the crate count");
         assert!(posted["sent_at"].is_string());
@@ -1397,9 +1397,9 @@ mod tests {
     #[tokio::test]
     async fn a_reply_carries_the_message_it_answers_and_a_dangling_link_is_blocked() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
-        let original = send(&jojobot, "pm", "delta", "build the kiln slice").await;
+        let original = send(&jojobot, "lambda", "delta", "build the kiln slice").await;
         let original_id = original["id"].as_str().expect("an id").to_string();
         assert!(
             original["in_reply_to"].is_null(),
@@ -1408,7 +1408,7 @@ mod tests {
 
         let reply = json_of(
             &jojobot
-                .call("post_message", json!({"to": "pm","sid": as_bot(&jojobot, "otto"),"body": "the kiln slice is done","in_reply_to": original_id.clone()}))
+                .call("post_message", json!({"to": "lambda","sid": as_bot(&jojobot, "otto"),"body": "the kiln slice is done","in_reply_to": original_id.clone()}))
                 .await
                 .expect("post ok"),
         );
@@ -1421,7 +1421,7 @@ mod tests {
                     "read_message",
                     json!({"message_id": reply["id"].as_str().expect("an id").to_string(),// Read by the box's own drainer: taking delivery is the
 // owner's move now, and this reply landed in pm's box.
-"sid": as_bot(&jojobot, "pm")}),
+"sid": as_bot(&jojobot, "lambda")}),
                 )
                 .await
                 .expect("read_message ok"),
@@ -1432,7 +1432,7 @@ mod tests {
         // never a stored message.
         let dangling = json_of(
             &jojobot
-                .call("post_message", json!({"to": "pm","sid": as_bot(&jojobot, "otto"),"body": "answering something nobody said","in_reply_to": "9999"}))
+                .call("post_message", json!({"to": "lambda","sid": as_bot(&jojobot, "otto"),"body": "answering something nobody said","in_reply_to": "9999"}))
                 .await
                 .expect("a bad reference is an answer, not an error"),
         );
@@ -1445,7 +1445,7 @@ mod tests {
         // as answering nothing — which is what it says.
         let unlinked = json_of(
             &jojobot
-                .call("post_message", json!({"to": "pm","sid": as_bot(&jojobot, "otto"),"body": "answering nothing in particular","in_reply_to": "   "}))
+                .call("post_message", json!({"to": "lambda","sid": as_bot(&jojobot, "otto"),"body": "answering nothing in particular","in_reply_to": "   "}))
                 .await
                 .expect("a blank link is not a malformed call"),
         );
@@ -1493,8 +1493,8 @@ mod tests {
                 .contains("include_bodies"),
             "{first}"
         );
-        make_box(&jojobot, "pm").await;
-        let to_a_bot = send(&jojobot, "pm", "epsilon", "an ordinary report").await;
+        make_box(&jojobot, "lambda").await;
+        let to_a_bot = send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
         assert!(
             to_a_bot["how_to_read"]
                 .as_str()

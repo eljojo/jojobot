@@ -362,8 +362,6 @@ pub const ORDINARY: &[&str] = &[
     "bot:mcp-thought-borrow",
     "bot:nobody",
     "bot:otto-prime",
-    "bot:worker-1",
-    "bot:worker-2",
     "event:birthday-party",
     "event:chain-and-pads",
     "event:contract-krusty-fest",

@@ -1706,7 +1706,7 @@ mod tests {
         let spy = Arc::new(SpySearch::answering(vec![Hit::Message {
             message: build_message(
                 MessageId("42".into()),
-                EntityId("bot:pm".into()),
+                EntityId("bot:lambda".into()),
                 "The kiln rebuild landed; the damper is still hand-cut.",
                 "bot:gamma",
                 jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
@@ -1719,7 +1719,7 @@ mod tests {
 
         let jojobot = handler_with(spy.clone());
         let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
-        crate::mailboxes::testing::owning(&jojobot, "pm").await;
+        crate::mailboxes::testing::owning(&jojobot, "lambda").await;
         let body = json_of(
             &jojobot
                 .call(
@@ -1743,16 +1743,16 @@ mod tests {
         assert_eq!(
             query
                 .mail_visibility
-                .message(&EntityId("bot:pm".into()), Some("bot:gamma")),
+                .message(&EntityId("bot:lambda".into()), Some("bot:gamma")),
             mailbox::visibility::MessageVisibility::Readable,
             "the real visibility rule must serve this author's hit",
         );
         assert!(
             !query
                 .mail_visibility
-                .reads_inside(&EntityId("bot:pm".into()))
+                .reads_inside(&EntityId("bot:lambda".into()))
         );
-        assert_eq!(hit["mailbox"], "pm");
+        assert_eq!(hit["mailbox"], "lambda");
         assert_eq!(hit["state"], "processed", "an archive reads as one");
         assert_eq!(hit["sender"], "bot:gamma");
         assert_eq!(hit["subject"], "the kiln slice");
@@ -1857,7 +1857,7 @@ mod tests {
             vec![Hit::Message {
                 message: build_message(
                     MessageId("42".into()),
-                    EntityId("bot:pm".into()),
+                    EntityId("bot:lambda".into()),
                     "the damper is still hand-cut",
                     "dev",
                     jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),

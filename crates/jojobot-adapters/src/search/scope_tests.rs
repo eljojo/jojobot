@@ -18,10 +18,10 @@ use super::*;
 /// not on alpha's chart.
 fn alpha_asking(text: &str) -> SearchQuery {
     let caller = EntityId("bot:alpha".into());
-    let chart = ["pm", "inbox"]
+    let chart = ["lambda", "kappa"]
         .map(|name| (EntityId::new(EntityKind::BOT, name), caller.to_string()))
         .into();
-    let board = ["pm", "inbox", "beside"].map(|name| Mailbox {
+    let board = ["lambda", "kappa", "beside"].map(|name| Mailbox {
         name: MailboxName(name.into()),
         owner: EntityId::new(EntityKind::BOT, name),
         counts: Default::default(),
@@ -65,10 +65,10 @@ fn terms_in_query(index: &FullTextIndex, query: &SearchQuery) -> usize {
 #[test]
 fn the_query_for_mail_does_not_grow_with_the_messages() {
     let few = index_of(vec![]);
-    few.mail(&mail_in(&["pm", "inbox", "beside"], 2))
+    few.mail(&mail_in(&["lambda", "kappa", "beside"], 2))
         .expect("ingest");
     let many = index_of(vec![]);
-    many.mail(&mail_in(&["pm", "inbox", "beside"], 667))
+    many.mail(&mail_in(&["lambda", "kappa", "beside"], 667))
         .expect("ingest");
     let query = alpha_asking("scopeneedle");
     assert!(
@@ -87,7 +87,7 @@ fn the_query_for_mail_does_not_grow_with_the_messages() {
 #[test]
 fn the_readable_mail_is_found_and_the_unreadable_is_not_in_the_same_read() {
     let index = index_of(vec![]);
-    let mut mail = mail_in(&["pm", "inbox", "beside"], 1);
+    let mut mail = mail_in(&["lambda", "kappa", "beside"], 1);
     mail.push(message(
         "authored",
         "beside",
@@ -120,7 +120,7 @@ fn found_by(index: &FullTextIndex, query: &SearchQuery) -> BTreeSet<String> {
 fn pm_and_a_persons_box() -> Vec<Mailbox> {
     vec![
         Mailbox {
-            name: EntityId("bot:pm".into()),
+            name: EntityId("bot:lambda".into()),
             owner: EntityId("bot:homer".into()),
             counts: Default::default(),
             quarantined: Vec::new(),
@@ -142,7 +142,7 @@ fn pm_and_a_persons_box() -> Vec<Mailbox> {
 fn the_grader_scope_finds_a_bots_mail_and_leaves_out_a_persons() {
     let index = index_of(vec![]);
     index
-        .mail(&mail_in(&["pm", "person-milhouse"], 1))
+        .mail(&mail_in(&["lambda", "person-milhouse"], 1))
         .expect("ingest");
     let grader = SearchQuery {
         include_mail: true,
@@ -159,10 +159,10 @@ fn the_grader_scope_finds_a_bots_mail_and_leaves_out_a_persons() {
 #[test]
 fn a_caller_who_reads_no_box_finds_no_mail_where_the_grader_finds_it() {
     let index = index_of(vec![]);
-    let mut mail = mail_in(&["pm"], 1);
+    let mut mail = mail_in(&["lambda"], 1);
     mail.push(message(
         "alphas",
-        "pm",
+        "lambda",
         "bot:alpha",
         None,
         "scopeneedle",

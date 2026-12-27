@@ -138,7 +138,7 @@ mod tests {
     #[tokio::test]
     async fn a_poll_past_the_ceiling_is_served_over_budget_and_takes_no_delivery() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
         let acting = jojobot_domain::mailbox::Acting {
             session: None,
@@ -146,7 +146,7 @@ mod tests {
         };
         let post = |body: String| {
             jojobot.mailboxes.post_message(build_new_message(
-                EntityId("bot:dev".into()),
+                EntityId("bot:theta".into()),
                 body,
                 "bot:epsilon",
                 jiff::Timestamp::now(),
@@ -160,7 +160,12 @@ mod tests {
             };
             jojobot
                 .mailboxes
-                .quarantine(&posted.id, &EntityId("bot:dev".into()), "set aside", acting)
+                .quarantine(
+                    &posted.id,
+                    &EntityId("bot:theta".into()),
+                    "set aside",
+                    acting,
+                )
                 .await
                 .expect("quarantine ok");
         }
@@ -202,13 +207,13 @@ mod tests {
     #[tokio::test]
     async fn a_delivery_that_fits_carries_every_body_whole() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         let bodies: Vec<String> = ["a", "b", "c"]
             .iter()
             .map(|letter| letter.repeat(8_500))
             .collect();
         for body in &bodies {
-            send(&jojobot, "dev", "epsilon", body).await;
+            send(&jojobot, "theta", "epsilon", body).await;
         }
         let delivery = json_of(
             &jojobot
@@ -308,8 +313,8 @@ mod tests {
     #[tokio::test]
     async fn counting_names_read_mail_still_owed() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
-        send(&jojobot, "dev", "epsilon", "the shipment landed").await;
+        let reader = owning(&jojobot, "theta").await;
+        send(&jojobot, "theta", "epsilon", "the shipment landed").await;
         jojobot
             .call("read_mailbox", json!({"sid": reader.clone()}))
             .await
@@ -340,11 +345,11 @@ mod tests {
     #[tokio::test]
     async fn counting_reports_what_jojobot_cannot_read_on_your_own_box() {
         let (jojobot, boxes) = mailbox_world();
-        let reader = owning(&jojobot, "dev").await;
-        send(&jojobot, "dev", "epsilon", "the shipment landed").await;
+        let reader = owning(&jojobot, "theta").await;
+        send(&jojobot, "theta", "epsilon", "the shipment landed").await;
         boxes
             .unreadable_mail(
-                &EntityId("bot:dev".into()),
+                &EntityId("bot:theta".into()),
                 &MessageId("4212".into()),
                 "its row cannot be read — a state or a sender has been edited past parsing",
             )
@@ -391,13 +396,13 @@ mod tests {
         let jojobot = mailbox_handler();
         // The box's owner IS its reader: a box belongs to the bot it is named
         // for, so there is no third party to hand the draining to.
-        let reader = as_bot(&jojobot, "inbox");
-        let created = make_box(&jojobot, "inbox").await;
-        assert_eq!(created["name"], "inbox");
+        let reader = as_bot(&jojobot, "kappa");
+        let created = make_box(&jojobot, "kappa").await;
+        assert_eq!(created["name"], "kappa");
         assert_eq!(created["counts"]["new"], 0);
 
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
-        assert_eq!(posted["mailbox"], "inbox");
+        let posted = send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
+        assert_eq!(posted["mailbox"], "kappa");
         assert_eq!(posted["sender"], "bot:epsilon");
         assert_eq!(posted["state"], "new");
         // The author's own body is not shipped back to them — see
@@ -413,8 +418,8 @@ mod tests {
             .expect("a message carries its id")
             .to_string();
 
-        let counted = counts(&jojobot, "inbox").await;
-        assert_eq!(counted["mailbox"], "inbox");
+        let counted = counts(&jojobot, "kappa").await;
+        assert_eq!(counted["mailbox"], "kappa");
         assert_eq!(counted["counts"]["new"], 1);
 
         let delivery = json_of(
@@ -423,7 +428,7 @@ mod tests {
                 .await
                 .expect("read ok"),
         );
-        assert_eq!(delivery["mailbox"], "inbox");
+        assert_eq!(delivery["mailbox"], "kappa");
         assert_eq!(delivery["count"], 1);
         assert_eq!(delivery["messages"][0]["id"], id);
         assert_eq!(
@@ -465,8 +470,8 @@ mod tests {
     #[tokio::test]
     async fn a_redelivered_message_says_it_was_seen_before() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "inbox").await;
-        send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
+        let reader = owning(&jojobot, "kappa").await;
+        send(&jojobot, "kappa", "epsilon", "the shipment landed").await;
         jojobot
             .call("read_mailbox", json!({"sid": reader.clone()}))
             .await
@@ -688,14 +693,14 @@ mod tests {
     #[tokio::test]
     async fn a_read_that_asks_for_nothing_still_hands_over_every_leftover() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "delta").await;
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
                 .call(
                     "post_message",
-                    json!({"to": "dev","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
+                    json!({"to": "theta","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
                 )
                 .await
                 .expect("post ok"),
@@ -709,7 +714,7 @@ mod tests {
                 .await
                 .expect("read ok"),
         );
-        send(&jojobot, "dev", "delta", "and here is the next batch").await;
+        send(&jojobot, "theta", "delta", "and here is the next batch").await;
 
         // The plain read — no argument, no opinion.
         let plain = json_of(
@@ -779,14 +784,14 @@ mod tests {
     #[tokio::test]
     async fn new_only_elides_a_leftover_s_body_and_never_its_existence() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "delta").await;
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
                 .call(
                     "post_message",
-                    json!({"to": "dev","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
+                    json!({"to": "theta","sid": as_bot(&jojobot, "delta"),"body": held_body.clone()}),
                 )
                 .await
                 .expect("post ok"),
@@ -807,7 +812,7 @@ mod tests {
         );
 
         // Fresh mail arrives, and the poll asks for news only.
-        send(&jojobot, "dev", "delta", "and here is the next batch").await;
+        send(&jojobot, "theta", "delta", "and here is the next batch").await;
         let poll = json_of(
             &jojobot
                 .call(
@@ -864,8 +869,8 @@ mod tests {
     #[tokio::test]
     async fn taking_delivery_still_hands_over_the_whole_body() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "inbox").await;
-        send(&jojobot, "inbox", "epsilon", "the shipment landed at dawn").await;
+        let reader = owning(&jojobot, "kappa").await;
+        send(&jojobot, "kappa", "epsilon", "the shipment landed at dawn").await;
 
         let delivery = json_of(
             &jojobot
@@ -900,12 +905,12 @@ mod tests {
     #[tokio::test]
     async fn a_message_names_the_run_that_posted_it_when_it_differs_from_the_readers_own() {
         let jojobot = mailbox_handler();
-        make_bot(&jojobot, "dev").await;
+        make_bot(&jojobot, "theta").await;
 
         // Run A: dev's first write (a journal entry) materializes its card,
         // so the post right after it carries a real stamp rather than
         // "unknown".
-        let run_a = as_bot(&jojobot, "dev");
+        let run_a = as_bot(&jojobot, "theta");
         jojobot
             .call(
                 "journal",
@@ -917,7 +922,7 @@ mod tests {
             &jojobot
                 .call(
                     "post_message",
-                    json!({"to": "dev","sid": run_a.clone(),"body": "leaving myself a note"}),
+                    json!({"to": "theta","sid": run_a.clone(),"body": "leaving myself a note"}),
                 )
                 .await
                 .expect("post ok"),
@@ -948,7 +953,7 @@ mod tests {
 
         // A fresh run of the SAME identity — a different session, no card
         // of its own yet.
-        let run_b = as_bot(&jojobot, "dev");
+        let run_b = as_bot(&jojobot, "theta");
         // The message was handed to run A already, so a default read names it and
         // does not ship it; the recovery read ships it, with the run marked.
         let cross_run = json_of(
@@ -1014,8 +1019,8 @@ mod tests {
     #[tokio::test]
     async fn a_message_from_a_run_that_has_wrapped_says_the_run_ended() {
         let jojobot = mailbox_handler();
-        make_bot(&jojobot, "dev").await;
-        let run_a = as_bot(&jojobot, "dev");
+        make_bot(&jojobot, "theta").await;
+        let run_a = as_bot(&jojobot, "theta");
         jojobot
             .call(
                 "journal",
@@ -1026,7 +1031,7 @@ mod tests {
         jojobot
             .call(
                 "post_message",
-                json!({"to": "dev","sid": run_a.clone(),"body": "leaving myself a note"}),
+                json!({"to": "theta","sid": run_a.clone(),"body": "leaving myself a note"}),
             )
             .await
             .expect("post ok");
@@ -1043,7 +1048,7 @@ mod tests {
 
         let read = json_of(
             &jojobot
-                .call("read_mailbox", json!({"sid": as_bot(&jojobot, "dev")}))
+                .call("read_mailbox", json!({"sid": as_bot(&jojobot, "theta")}))
                 .await
                 .expect("read ok"),
         );
@@ -1059,7 +1064,7 @@ mod tests {
     #[tokio::test]
     async fn an_unstamped_message_reads_as_unknown_never_as_the_readers_own_run() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
+        let reader = owning(&jojobot, "theta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
         // Posted straight through the store, bypassing the edge that
         // stamps a run — the shape a row written before this column
@@ -1067,7 +1072,7 @@ mod tests {
         jojobot
             .mailboxes
             .leave(build_new_message(
-                EntityId("bot:dev".into()),
+                EntityId("bot:theta".into()),
                 "a message with no run recorded",
                 "bot:epsilon",
                 jiff::Timestamp::now(),
@@ -1230,8 +1235,8 @@ mod tests {
     #[tokio::test]
     async fn an_empty_delivery_names_the_box_and_the_archive_it_left_out() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
-        let sent = send(&jojobot, "dev", "epsilon", "the shipment landed").await;
+        let reader = owning(&jojobot, "theta").await;
+        let sent = send(&jojobot, "theta", "epsilon", "the shipment landed").await;
         jojobot
             .call("mark_processed", json!({"message_id": sent["id"].as_str().expect("a message id").to_string(),"sid": reader.clone()}))
             .await
@@ -1249,7 +1254,7 @@ mod tests {
             .as_str()
             .expect("an empty delivery names its population");
         assert!(!line.contains('\n'), "one line: {line}");
-        assert!(line.contains("dev"), "names the box: {line}");
+        assert!(line.contains("theta"), "names the box: {line}");
         assert!(
             line.contains("processed"),
             "names the archive it left out: {line}"
@@ -1260,7 +1265,7 @@ mod tests {
         );
 
         // The positive: fresh mail is delivered and the answer carries no line.
-        send(&jojobot, "dev", "epsilon", "a second shipment").await;
+        send(&jojobot, "theta", "epsilon", "a second shipment").await;
         let full = json_of(
             &jojobot
                 .call("read_mailbox", deliver())
@@ -1281,8 +1286,8 @@ mod tests {
     #[tokio::test]
     async fn an_empty_delivery_counts_unreadable_mail_as_messages() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "dev").await;
-        let sent = send(&jojobot, "dev", "epsilon", "a count nobody can trust").await;
+        let reader = owning(&jojobot, "theta").await;
+        let sent = send(&jojobot, "theta", "epsilon", "a count nobody can trust").await;
         jojobot
             .call("mark_processed", json!({"message_id": sent["id"].as_str().expect("a message id").to_string(),"sid": reader.clone(),"quarantine": "the count on this one cannot be trusted"}))
             .await
@@ -1358,9 +1363,9 @@ mod tests {
     #[tokio::test]
     async fn a_default_read_names_leftovers_by_id_and_ships_only_the_fresh_envelope() {
         let jojobot = mailbox_handler();
-        let reader = owning(&jojobot, "inbox").await;
-        let first = send(&jojobot, "inbox", "epsilon", "the first shipment").await;
-        let second = send(&jojobot, "inbox", "epsilon", "the second shipment").await;
+        let reader = owning(&jojobot, "kappa").await;
+        let first = send(&jojobot, "kappa", "epsilon", "the first shipment").await;
+        let second = send(&jojobot, "kappa", "epsilon", "the second shipment").await;
         let read = |new_only: Option<bool>| {
             let reader = reader.clone();
             let jojobot = &jojobot;
@@ -1380,7 +1385,7 @@ mod tests {
             "nothing was left over yet: {taken}"
         );
 
-        let third = send(&jojobot, "inbox", "epsilon", "the third shipment").await;
+        let third = send(&jojobot, "kappa", "epsilon", "the third shipment").await;
         let again = read(None).await;
         assert_eq!(
             again["count"], 1,
@@ -1453,9 +1458,9 @@ mod tests {
     async fn a_delivery_counts_the_keys_it_adds_when_it_cuts_at_every_size_of_box() {
         for body_len in (800..=1_300).step_by(20) {
             let jojobot = mailbox_handler();
-            let sid = owning(&jojobot, "dev").await;
+            let sid = owning(&jojobot, "theta").await;
             for _ in 0..25 {
-                send(&jojobot, "dev", "epsilon", &"x".repeat(body_len)).await;
+                send(&jojobot, "theta", "epsilon", &"x".repeat(body_len)).await;
             }
             let delivery = served_delivery(&jojobot, &sid).await;
             assert_eq!(
@@ -1491,9 +1496,9 @@ mod tests {
         let mut cut_at = 0;
         for body_len in (800..=1_300).step_by(10) {
             let jojobot = mailbox_handler();
-            let sid = owning(&jojobot, "dev").await;
+            let sid = owning(&jojobot, "theta").await;
             for _ in 0..25 {
-                send(&jojobot, "dev", "epsilon", &"x".repeat(body_len)).await;
+                send(&jojobot, "theta", "epsilon", &"x".repeat(body_len)).await;
             }
             let mut delivery = served_delivery(&jojobot, &sid).await;
             assert_eq!(
@@ -1545,17 +1550,17 @@ mod tests {
     #[tokio::test]
     async fn a_delivery_counts_its_own_envelope_against_the_ceiling() {
         let probe = mailbox_handler();
-        let sid = owning(&probe, "dev").await;
-        send(&probe, "dev", "epsilon", &"x".repeat(500)).await;
+        let sid = owning(&probe, "theta").await;
+        send(&probe, "theta", "epsilon", &"x".repeat(500)).await;
         let delivery = served_delivery(&probe, &sid).await;
         let probed = delivery["messages"][0].to_string().chars().count() + 1;
 
         let one = 1_376usize;
         let body = "x".repeat(500 + one - probed);
         let jojobot = mailbox_handler();
-        let sid = owning(&jojobot, "dev").await;
+        let sid = owning(&jojobot, "theta").await;
         for _ in 0..25 {
-            send(&jojobot, "dev", "epsilon", &body).await;
+            send(&jojobot, "theta", "epsilon", &body).await;
         }
         let delivery = served_delivery(&jojobot, &sid).await;
         let size = crate::answer::served_len(&delivery);
@@ -1571,7 +1576,7 @@ mod tests {
         let carried = delivery["messages"].as_array().expect("messages").len();
         let named = delivery["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
         assert_eq!(carried + named, 25, "every message is carried or named");
-        let counts = counts(&jojobot, "dev").await;
+        let counts = counts(&jojobot, "theta").await;
         assert_eq!(counts["counts"]["read"], 25, "all taken: {counts}");
         assert_eq!(counts["counts"]["new"], 0, "{counts}");
     }

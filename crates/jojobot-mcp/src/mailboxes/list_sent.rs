@@ -320,9 +320,9 @@ mod tests {
     async fn listed_at(bodies: bool, body_len: usize) {
         let sent = 200;
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         for _ in 0..sent {
-            send(&jojobot, "pm", "otto", &"x".repeat(body_len)).await;
+            send(&jojobot, "lambda", "otto", &"x".repeat(body_len)).await;
         }
         let args = json!({
             "limit": 1_000, "sender": "bot:otto", "include_bodies": bodies,
@@ -352,9 +352,9 @@ mod tests {
     #[tokio::test]
     async fn a_page_of_sent_mail_builds_only_the_messages_it_shows() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         for n in 0..10 {
-            send(&jojobot, "pm", "otto", &format!("report {n}")).await;
+            send(&jojobot, "lambda", "otto", &format!("report {n}")).await;
         }
         let sid = Some(as_bot(&jojobot, "otto"));
         take_messages_built();
@@ -389,12 +389,12 @@ mod tests {
     async fn a_message_set_aside_while_mail_is_listed_leaves_the_total_with_it() {
         let (jojobot, store) = quarantining_handler();
         let writer = owning(&jojobot, "epsilon").await;
-        make_box(&jojobot, "pm").await;
-        send(&jojobot, "pm", "epsilon", "the older report").await;
-        let newer = send(&jojobot, "pm", "epsilon", "the newer report").await;
+        make_box(&jojobot, "lambda").await;
+        send(&jojobot, "lambda", "epsilon", "the older report").await;
+        let newer = send(&jojobot, "lambda", "epsilon", "the newer report").await;
 
         // The verb reads the ids, then the board, then the page.
-        store.arm(2, newer["id"].as_str().expect("an id"), "pm");
+        store.arm(2, newer["id"].as_str().expect("an id"), "lambda");
         let body = json_of(
             &jojobot
                 .list_sent(Parameters(ListSentArgs {
@@ -424,9 +424,9 @@ mod tests {
         use crate::settings::{CALL_BUDGET, TokenSaving};
 
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         for n in 0..3 {
-            send(&jojobot, "pm", "otto", &format!("kiln report {n}")).await;
+            send(&jojobot, "lambda", "otto", &format!("kiln report {n}")).await;
         }
         let mut seen = Vec::new();
         for offset in 0..3u32 {
@@ -486,9 +486,9 @@ mod tests {
     async fn a_page_of_sent_mail_is_full_to_within_one_message_as_the_answer_is_served() {
         for body_len in 1..=120 {
             let jojobot = mailbox_handler();
-            make_box(&jojobot, "pm").await;
+            make_box(&jojobot, "lambda").await;
             for _ in 0..300 {
-                send(&jojobot, "pm", "otto", &"x".repeat(body_len)).await;
+                send(&jojobot, "lambda", "otto", &"x".repeat(body_len)).await;
             }
             let mut page = receipts_from(&jojobot, 0).await;
             let shown = page["messages"].as_array().expect("messages").len();
@@ -528,11 +528,11 @@ mod tests {
     #[tokio::test]
     async fn a_sender_sees_where_their_mail_got_to_without_moving_any_of_it() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
-        make_box(&jojobot, "inbox").await;
-        send(&jojobot, "pm", "otto", "the kiln slice is done").await;
-        send(&jojobot, "inbox", "otto", "a note for somebody else").await;
-        let theirs = send(&jojobot, "pm", "delta", "not yours to see").await;
+        make_box(&jojobot, "lambda").await;
+        make_box(&jojobot, "kappa").await;
+        send(&jojobot, "lambda", "otto", "the kiln slice is done").await;
+        send(&jojobot, "kappa", "otto", "a note for somebody else").await;
+        let theirs = send(&jojobot, "lambda", "delta", "not yours to see").await;
 
         let sent = json_of(
             &jojobot
@@ -582,7 +582,7 @@ mod tests {
         // itself: its body is built from a snapshot taken before it returns, so
         // a version that took delivery afterwards would still report `new`. The
         // counts come from the other side of the store.
-        let pm = counts(&jojobot, "pm").await;
+        let pm = counts(&jojobot, "lambda").await;
         assert_eq!(
             pm["counts"]["read"], 0,
             "looking at your own outbox is not a delivery: {pm}"
@@ -599,7 +599,7 @@ mod tests {
                         json!({"message_id": theirs["id"].as_str().expect("an id").to_string(),// Asked of the box's OWN drainer, which is the only
 // caller that can take delivery — and the only one whose
 // `seen_before` answers the question being put here.
-"sid": as_bot(&jojobot, "pm")})
+"sid": as_bot(&jojobot, "lambda")})
                     )
                     .await
                     .expect("read ok")
@@ -616,10 +616,10 @@ mod tests {
     #[tokio::test]
     async fn taken_by_is_null_for_mail_processed_straight_from_new() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "inbox").await;
-        let sid = as_bot(&jojobot, "inbox");
-        let straight = send(&jojobot, "inbox", "otto", "retired unread").await;
-        let opened = send(&jojobot, "inbox", "otto", "opened by id").await;
+        make_box(&jojobot, "kappa").await;
+        let sid = as_bot(&jojobot, "kappa");
+        let straight = send(&jojobot, "kappa", "otto", "retired unread").await;
+        let opened = send(&jojobot, "kappa", "otto", "opened by id").await;
         let straight_id = straight["id"].as_str().expect("an id").to_string();
         let opened_id = opened["id"].as_str().expect("an id").to_string();
         jojobot
@@ -746,9 +746,9 @@ mod tests {
     #[tokio::test]
     async fn list_sent_surfaces_what_it_cannot_read_rather_than_answering_no() {
         let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         boxes.unreadable_mail(
-            &EntityId("bot:pm".into()),
+            &EntityId("bot:lambda".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
@@ -757,14 +757,14 @@ mod tests {
             &jojobot
                 .call(
                     "list_sent",
-                    json!({"sender": "dev (implementer)","sid": as_bot(&jojobot, "pm")}),
+                    json!({"sender": "dev (implementer)","sid": as_bot(&jojobot, "lambda")}),
                 )
                 .await
                 .expect("list_sent ok"),
         );
         assert_eq!(body["count"], 0, "nothing readable is theirs");
         assert_eq!(
-            body["unreadable"][0]["mailbox"], "pm",
+            body["unreadable"][0]["mailbox"], "lambda",
             "…but what cannot be read is not silence: {body}"
         );
         assert_eq!(body["unreadable"][0]["ids"][0], "4212");
@@ -783,9 +783,9 @@ mod tests {
     #[tokio::test]
     async fn list_sent_lists_no_damage_in_a_box_the_caller_cannot_see() {
         let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         make_box(&jojobot, "marge").await;
-        for (name, id) in [("pm", "4212"), ("marge", "4213")] {
+        for (name, id) in [("lambda", "4212"), ("marge", "4213")] {
             boxes.unreadable_mail(
                 &MailboxName(name.into()),
                 &MessageId(id.into()),
@@ -795,7 +795,7 @@ mod tests {
 
         let body = json_of(
             &jojobot
-                .call("list_sent", json!({"sid": as_bot(&jojobot, "pm")}))
+                .call("list_sent", json!({"sid": as_bot(&jojobot, "lambda")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -805,7 +805,10 @@ mod tests {
             .iter()
             .filter_map(|entry| entry["mailbox"].as_str())
             .collect();
-        assert!(listed.contains(&"pm"), "the caller's own damage: {body}");
+        assert!(
+            listed.contains(&"lambda"),
+            "the caller's own damage: {body}"
+        );
         assert!(
             !listed.contains(&"marge"),
             "a box beside the caller is not named: {body}"
@@ -828,16 +831,16 @@ mod tests {
     #[tokio::test]
     async fn list_sent_counts_no_damage_out_of_sight_when_there_is_none() {
         let (jojobot, boxes) = mailbox_world();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         make_box(&jojobot, "marge").await;
         boxes.unreadable_mail(
-            &EntityId("bot:pm".into()),
+            &EntityId("bot:lambda".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
         ).await;
         let body = json_of(
             &jojobot
-                .call("list_sent", json!({"sid": as_bot(&jojobot, "pm")}))
+                .call("list_sent", json!({"sid": as_bot(&jojobot, "lambda")}))
                 .await
                 .expect("list_sent ok"),
         );
@@ -854,7 +857,7 @@ mod tests {
     #[tokio::test]
     async fn naming_a_box_never_says_that_box_is_damaged() {
         let (jojobot, boxes) = mailbox_world();
-        for name in ["pm", "marge", "bart"] {
+        for name in ["lambda", "marge", "bart"] {
             make_box(&jojobot, name).await;
         }
         boxes.unreadable_mail(
@@ -867,7 +870,7 @@ mod tests {
                 &jojobot
                     .call(
                         "list_sent",
-                        json!({"to": to.map(str::to_string),"sid": as_bot(&jojobot, "pm")}),
+                        json!({"to": to.map(str::to_string),"sid": as_bot(&jojobot, "lambda")}),
                     )
                     .await
                     .expect("list_sent ok"),
@@ -896,7 +899,7 @@ mod tests {
     #[tokio::test]
     async fn list_sent_breaks_a_tie_on_the_board_order_in_reverse() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         owning(&jojobot, "gamma").await;
         let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let boxes = (*jojobot.mailboxes).clone().drawing(Arc::new(move || {
@@ -910,7 +913,7 @@ mod tests {
         for n in 1..=2 {
             boxes
                 .leave(build_new_message(
-                    EntityId("bot:pm".into()),
+                    EntityId("bot:lambda".into()),
                     format!("report {n}"),
                     "bot:gamma",
                     at,
@@ -921,7 +924,7 @@ mod tests {
             &jojobot
                 .call(
                     "list_sent",
-                    json!({"sender": "bot:gamma","sid": as_bot(&jojobot, "pm")}),
+                    json!({"sender": "bot:gamma","sid": as_bot(&jojobot, "lambda")}),
                 )
                 .await
                 .unwrap(),
@@ -947,9 +950,9 @@ mod tests {
     #[tokio::test]
     async fn a_limit_cuts_the_list_and_names_what_it_left_out() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         for n in 0..4 {
-            send(&jojobot, "pm", "otto", &format!("report {n}")).await;
+            send(&jojobot, "lambda", "otto", &format!("report {n}")).await;
         }
 
         let sent = json_of(
@@ -1008,8 +1011,8 @@ mod tests {
     #[tokio::test]
     async fn a_sender_can_ask_for_the_bodies_of_their_own_mail() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
-        send(&jojobot, "pm", "otto", "the kiln slice is done").await;
+        make_box(&jojobot, "lambda").await;
+        send(&jojobot, "lambda", "otto", "the kiln slice is done").await;
 
         let sent = json_of(
             &jojobot
@@ -1074,7 +1077,7 @@ mod tests {
         let jojobot = mailbox_handler();
         let writer = owning(&jojobot, "epsilon").await;
         let held = a_persons_box(&jojobot, "milhouse").await;
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         let other = owning(&jojobot, "sigma").await;
         let private = send_titled(
             &jojobot,
@@ -1084,7 +1087,7 @@ mod tests {
             "the secret figure is upsilon",
         )
         .await;
-        send(&jojobot, "pm", "epsilon", "an ordinary report").await;
+        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
         assert_eq!(
             store_counts(&jojobot, &held).await,
             (1, 0, 0),
@@ -1160,7 +1163,7 @@ mod tests {
                     .iter()
                     .find(|m| m["id"] != private["id"])
                     .expect("the ordinary message");
-                assert_eq!(ordinary["mailbox"], "pm", "{ordinary}");
+                assert_eq!(ordinary["mailbox"], "lambda", "{ordinary}");
                 assert!(
                     ordinary.to_string().contains("ordinary report"),
                     "{ordinary}"
@@ -1246,7 +1249,7 @@ mod tests {
         let (jojobot, store) = renaming_handler();
         let writer = owning(&jojobot, "epsilon").await;
         a_persons_box(&jojobot, "milhouse").await;
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         let private = send_titled(
             &jojobot,
             "person:milhouse",
@@ -1255,7 +1258,7 @@ mod tests {
             "the secret figure is upsilon",
         )
         .await;
-        send(&jojobot, "pm", "epsilon", "an ordinary report").await;
+        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
         let list = || async {
             json_of(
                 &jojobot
@@ -1326,7 +1329,7 @@ mod tests {
         let jojobot = mailbox_handler();
         let writer = owning(&jojobot, "epsilon").await;
         a_persons_box(&jojobot, "milhouse").await;
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         let list = || async {
             json_of(
                 &jojobot
@@ -1362,7 +1365,7 @@ mod tests {
             "{only_private}"
         );
 
-        send(&jojobot, "pm", "epsilon", "an ordinary report").await;
+        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
         let both = list().await;
         assert_eq!(both["count"], 2, "{both}");
         let note = pointer(&both);
@@ -1375,9 +1378,9 @@ mod tests {
     #[tokio::test]
     async fn the_pointer_beside_a_list_of_bot_mail_offers_bodies_and_names_nothing_private() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         let writer = owning(&jojobot, "epsilon").await;
-        send(&jojobot, "pm", "epsilon", "an ordinary report").await;
+        send(&jojobot, "lambda", "epsilon", "an ordinary report").await;
         let listed = json_of(
             &jojobot
                 .call("list_sent", json!({"sid": writer}))
@@ -1412,19 +1415,19 @@ mod tests {
         };
         // How much one message of a known body costs in a list.
         let probe = mailbox_handler();
-        make_box(&probe, "pm").await;
+        make_box(&probe, "lambda").await;
         let sid = owning(&probe, "otto").await;
-        send(&probe, "pm", "otto", &"x".repeat(500)).await;
+        send(&probe, "lambda", "otto", &"x".repeat(500)).await;
         let listed = bodies(&probe, &sid).await;
         let probed = listed["messages"][0].to_string().chars().count() + 1;
 
         let one = 1_395usize;
         let body = "x".repeat(500 + one - probed);
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         let sid = owning(&jojobot, "otto").await;
         for _ in 0..25 {
-            send(&jojobot, "pm", "otto", &body).await;
+            send(&jojobot, "lambda", "otto", &body).await;
         }
         let page = bodies(&jojobot, &sid).await;
         let size = crate::answer::served_len(&page);
@@ -1462,8 +1465,8 @@ mod tests {
     #[tokio::test]
     async fn a_limit_of_zero_is_refused_with_a_way_forward() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
-        send(&jojobot, "pm", "otto", "report 0").await;
+        make_box(&jojobot, "lambda").await;
+        send(&jojobot, "lambda", "otto", "report 0").await;
         let sid = as_bot(&jojobot, "otto");
 
         let refused = page_of(&jojobot, &sid, Some(0), None).await;
@@ -1482,9 +1485,9 @@ mod tests {
     #[tokio::test]
     async fn an_offset_past_the_last_message_says_it_is_past_the_end() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "pm").await;
+        make_box(&jojobot, "lambda").await;
         for n in 0..2 {
-            send(&jojobot, "pm", "otto", &format!("report {n}")).await;
+            send(&jojobot, "lambda", "otto", &format!("report {n}")).await;
         }
         let sid = as_bot(&jojobot, "otto");
 
