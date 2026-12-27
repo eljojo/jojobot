@@ -3765,7 +3765,7 @@ async fn walk_past(
         let replacers = replacement_chain(store, &entities, &replaced).await?;
         // **A walk from one thing reads what a link can join to it and nothing
         // else.** Every other thing stands as its shell.
-        let near = match (&resolved_subject, &query.follow) {
+        let linked_now = || match (&resolved_subject, &query.follow) {
             (Some(root), Some(follow))
                 if follow.keeping.iter().all(|f| f.tree.is_none())
                     && select.candidates.is_none()
@@ -3777,6 +3777,7 @@ async fn walk_past(
             }
             _ => None,
         };
+        let near = linked_now();
         let wanted: HashSet<&EntityId> = entities
             .iter()
             .filter(|e| {
@@ -3841,10 +3842,16 @@ async fn walk_past(
             }
         }
         // A write since the sample may link from a thing left out, so a read at
-        // another revision is followed by the reads of all the others.
+        // another revision is followed by a second sample and the reads of what
+        // it adds. A sample that cannot answer is followed by the reads of all
+        // the others.
         if near.is_some_and(|(at, _)| reading.revisions.values().any(|read| *read != at)) {
+            let linked = linked_now();
             for doc in &mut scanned {
-                let left = doc.entity.as_ref().filter(|e| !wanted.contains(&e.id));
+                let left = doc.entity.as_ref().filter(|e| {
+                    !wanted.contains(&e.id)
+                        && linked.as_ref().is_none_or(|(_, near)| near.contains(&e.id))
+                });
                 if let Some(entity) = left.cloned() {
                     *doc = read_doc(store, &entity, query, &mut reading).await?;
                 }
