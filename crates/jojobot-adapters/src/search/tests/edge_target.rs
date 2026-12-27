@@ -2,7 +2,6 @@
 //! a fold of that thing. The claim sits on another thing and names the target in
 //! no word and no field.
 
-use jojobot_domain::memory::NewFact;
 use jojobot_domain::testing::*;
 
 use super::*;
@@ -31,11 +30,10 @@ async fn a_claim_about_a_pet(
             .written()
             .expect("lands");
     }
+    let mut drawn = build_new_fact(holder, "zeppelin diet noted", date(2026, 7, 1));
+    drawn.edge = Some(Edge::new(EdgeShape::About, target.clone()));
     let claim = store
-        .capture(NewFact {
-            edge: Some(Edge::new(EdgeShape::About, target.clone())),
-            ..build_new_fact(holder, "zeppelin diet noted", date(2026, 7, 1))
-        })
+        .capture(drawn)
         .await
         .expect("captures")
         .written()
