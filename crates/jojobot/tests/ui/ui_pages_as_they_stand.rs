@@ -382,7 +382,7 @@ async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back
         "topic:kappa",
         "topic:lambda",
         "topic:omicron",
-        "topic:upsilon",
+        "topic:tarps",
     ];
     let pointing = |handle: &str, said: &str| {
         let mut fact = build_new_fact(EntityId(handle.into()), said, Date::constant(2026, 3, 5));
@@ -426,7 +426,7 @@ async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back
         around.contains(">topic:omicron</a> · 2 more</td>"),
         "{around}"
     );
-    assert!(!around.contains(">topic:upsilon</a>"), "{around}");
+    assert!(!around.contains(">topic:tarps</a>"), "{around}");
 }
 
 /// The search page cuts a claim at 160 characters and escapes what is left, so
