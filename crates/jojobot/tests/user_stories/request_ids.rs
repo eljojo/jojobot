@@ -218,6 +218,30 @@ async fn an_id_needs_a_session_and_a_good_shape() {
     assert_eq!(claims(&s).await, 0);
 }
 
+/// A message that is already processed changes nothing, so the id stays free for
+/// the message that is still open.
+#[tokio::test]
+async fn an_id_on_a_mark_that_changes_nothing_stays_free() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:otto", "Otto").await;
+    let otto = story.as_bot("bot:otto").await;
+    let first = otto
+        .post("gamma", "First dispatch", "Check one entry.")
+        .await;
+    let second = otto
+        .post("gamma", "Second dispatch", "Check the rule.")
+        .await;
+    gamma.drain().await;
+    gamma.processed(&first, "checked the entry").await;
+
+    let mark = |message: &str| json!({ "message_id": message, "notes": "checked the entry", "request_id": "m1" });
+    gamma.call("mark_processed", mark(&first)).await;
+    let closed = gamma.call("mark_processed", mark(&second)).await.json();
+    assert!(closed.get("repeat").is_none(), "{closed}");
+    assert_eq!(closed["id"], second.as_str(), "{closed}");
+    assert_eq!(closed["state"], "processed", "{closed}");
+}
+
 /// A write sent twice under one id leaves one write behind, and the second
 /// answer is the first one's receipt.
 fn is_a_repeat(answer: &Value) {

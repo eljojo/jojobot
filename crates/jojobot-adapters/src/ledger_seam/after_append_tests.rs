@@ -297,6 +297,32 @@ async fn an_answered_call_is_counted_ok_and_a_block_is_an_answer() {
     assert_eq!(counted.taken(), vec![End::Ok, End::Ok]);
 }
 
+/// **A write that changes nothing leaves its request id free**, so the same id can carry
+/// the next write.
+#[tokio::test]
+async fn a_write_that_changes_nothing_spends_no_request_id() {
+    use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
+
+    let (writes, _counted, _log) = counted().await;
+    let scope = Scope::new(Request {
+        bot: id("bot:homer"),
+        id: RequestId::parse("nothing-1").expect("a good id"),
+        verb: "update_entity".into(),
+        digest: digest_of("{}"),
+    });
+    within(
+        scope.clone(),
+        armed(writes.decide(
+            jojobot_domain::actor::Actor::Bot(id("bot:homer")),
+            None,
+            |_turn| Ok::<_, MemoryError>(((), "{}".to_string())),
+        )),
+    )
+    .await
+    .expect("a write that changes nothing answers");
+    assert!(!scope.was_spent(), "nothing was written under the id");
+}
+
 /// **A call that is refused is counted as a refusal**, though nothing landed.
 #[tokio::test]
 async fn a_refused_call_is_counted_as_a_refusal() {

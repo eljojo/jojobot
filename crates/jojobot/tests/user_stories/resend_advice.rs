@@ -258,6 +258,32 @@ async fn sealed_batch_story_a_refused_document_group_is_change_and_keeps_the_pag
     assert_eq!(still_empty["markdown"], "", "{still_empty}");
 }
 
+#[tokio::test]
+async fn a_beat_whose_focus_was_refused_is_told_to_change() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    s.journal("opened the run").await;
+    let args = json!({
+        "entry": "found the cause", "focus": "writing the fix", "request_id": "beat-9",
+    });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&s.refused("journal", args.clone()).await);
+    change_naming_the_rule(&s.refused("journal", args).await);
+}
+
+#[tokio::test]
+async fn a_beat_whose_working_on_was_refused_is_told_to_change() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("work:sigma", "Sigma").await;
+    let args = json!({
+        "entry": "picked up sigma", "working_on": "work:sigma", "request_id": "beat-8",
+    });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&otto.refused("journal", args.clone()).await);
+    change_naming_the_rule(&otto.refused("journal", args).await);
+}
+
 /// A paragraph long enough that a section of sixty of them is cut into pieces.
 fn paragraph() -> String {
     format!("{}\n\n", "word ".repeat(200).trim_end())
