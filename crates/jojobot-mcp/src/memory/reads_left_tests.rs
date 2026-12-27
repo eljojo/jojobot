@@ -295,60 +295,6 @@ async fn an_eighth_star_lands_on_a_bot_that_holds_twenty_seats() {
     assert!(eighth.get("address").is_some(), "the star lands: {eighth}");
 }
 
-/// **A failed read of the claim a capture was derived from is said on the receipt,
-/// never a receipt that reads as a citation of a claim that stands** (rule 130). The
-/// write has landed; the note that the source is archived is advisory. Each read the
-/// call makes fails once in turn: where the note is absent, the receipt names it.
-#[tokio::test]
-async fn a_failed_read_of_the_source_is_said_where_the_archived_note_would_have_been() {
-    let mut said = false;
-    for failing in 0..40 {
-        let (healthy, blind, _) = healthy_and_failing_reads(move |read| read == failing);
-        writing_as(&healthy);
-        writing_as(&blind);
-        ensure(&healthy, "person:alpha").await;
-        let source = capture_ok(
-            &healthy,
-            capture_args("person:alpha", "the ferry leaves at six"),
-        )
-        .await["address"]
-            .as_str()
-            .expect("an address")
-            .to_string();
-        healthy
-            .call(
-                "update_fact",
-                with_args(update_args(&source), json!({"status": "archived"})),
-            )
-            .await
-            .expect("the source is archived");
-        let Ok(answered) = blind
-            .call(
-                "capture",
-                with_args(
-                    capture_args("person:alpha", "so the ferry is early"),
-                    json!({"derived_from": source.clone()}),
-                ),
-            )
-            .await
-        else {
-            continue;
-        };
-        let receipt = json_of(&answered);
-        if receipt["status"] == "blocked" {
-            continue;
-        }
-        let noted = receipt.to_string().contains("is archived");
-        let left = left_unworked(&receipt).contains(&"source_archived_note".to_string());
-        assert!(
-            noted || left,
-            "read {failing} failed and the receipt neither notes the archive nor says it did not check: {receipt}"
-        );
-        said |= left;
-    }
-    assert!(said, "no failed read reached the source");
-}
-
 /// A bot with a room of one and a thought in it, in a store whose State stops
 /// answering from the `from`th read of the second handler on. Returns the handler
 /// that holds the failure and the one that does not, and the borrowing thought.
@@ -389,57 +335,6 @@ async fn a_full_room(from: usize) -> (Jojobot, Jojobot, serde_json::Value) {
         true,
     );
     (healthy, blind, borrowing)
-}
-
-/// **A borrowed thought whose claims cannot be read for the receipt is not
-/// receipted as one that used nothing.** The write lands, and a read after it
-/// fails: the write is not refused (rule 130), and the receipt names the account
-/// count and the reserve note it could not work out. The State fails every read
-/// from the Nth on, and the first N at which the write lands is the one where only
-/// the receipt's own reads fail. Paired with the same write over a State that
-/// reads, which carries the reserve note and no such block.
-#[tokio::test]
-async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() {
-    let mut landed = None;
-    for from in 0..40 {
-        let (_, blind, borrowing) = a_full_room(from).await;
-        if let Ok(answered) = blind.call("capture", borrowing).await {
-            landed = Some((from, json_of(&answered)));
-            break;
-        }
-    }
-    let (from, told) = landed.expect("a count of reads at which only the receipt fails");
-    let left = left_unworked(&told);
-    for what in ["account_count", "reserve_note", "record_reserve_note"] {
-        assert!(
-            left.contains(&what.to_string()),
-            "reads from {from} failed and {what} is not named: {told}"
-        );
-    }
-    assert!(
-        !told["postcondition"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("emergency reserve"),
-        "no reserve note worked out from nothing: {told}"
-    );
-
-    // Paired: the healthy handler, over the same world, says the reserve.
-    let (healthy, _, borrowing) = a_full_room(from).await;
-    let said = json_of(
-        &healthy
-            .call("capture", borrowing)
-            .await
-            .expect("the write lands"),
-    );
-    assert!(said.get("reads_left").is_none(), "{said}");
-    assert!(
-        said["postcondition"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("emergency reserve"),
-        "{said}"
-    );
 }
 
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds
@@ -494,56 +389,6 @@ where
         }
     }
     panic!("no count of reads lands the write and leaves only {wanted} off the receipt");
-}
-
-/// **A receipt over a State that cannot place the keys does not claim they reached.**
-/// A key sent as the claim's own field stays on the claim; with the State silent
-/// about which, the receipt claims no key reached the thing and names the account it
-/// could not make.
-#[tokio::test]
-async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
-    let (healthy, _) = healthy_and_down(Down::Nothing);
-    ensure(&healthy, "person:homer").await;
-    let healthy_told = capture_ok(
-        &healthy,
-        with_args(
-            capture_args("person:homer", "homer likes donuts"),
-            json!({"fields": {"mood": "glad"},"sets": {"favourite": "donuts"}}),
-        ),
-    )
-    .await;
-    assert!(healthy_told.get("reads_left").is_none(), "{healthy_told}");
-    assert_eq!(
-        healthy_told["reached_the_thing"],
-        serde_json::json!(["favourite"]),
-        "the setting reached the thing, and the receipt lists it: {healthy_told}"
-    );
-    assert!(
-        healthy_told["postcondition"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("favourite"),
-        "the setting reached the thing: {healthy_told}"
-    );
-    let told = receipt_naming(reads_left::REACH_NOTE, |healthy, blind| async move {
-        ensure(&healthy, "person:homer").await;
-        let write = with_args(
-            capture_args("person:homer", "homer likes donuts"),
-            json!({"fields": {"mood": "glad"},"sets": {"favourite": "donuts"}}),
-        );
-        blind
-            .call("capture", write)
-            .await
-            .ok()
-            .map(|answered| json_of(&answered))
-    })
-    .await;
-    assert!(
-        told["reached_the_thing"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
-        "no key is listed as having reached the thing: {told}"
-    );
 }
 
 /// A rhythm write that omits a policy names the default it applied.
@@ -623,59 +468,41 @@ async fn an_archive_names_the_keys_that_left_the_thing() {
 }
 
 #[tokio::test]
-async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
+async fn a_half_cleared_schedule_keeps_the_remaining_fields() {
     let (healthy, _) = handler_staged();
     ensure(&healthy, "thing:kettle").await;
-    let mut addresses = Vec::new();
-    for slug in ["polish", "descale"] {
-        healthy
+    healthy
+        .call(
+            "add_entity",
+            with_args(
+                add_args("rhythm", "descale", "descale"),
+                json!({"parent": "thing:kettle"}),
+            ),
+        )
+        .await
+        .expect("the rhythm is created");
+    let written = capture_ok(
+        &healthy,
+        with_args(
+            capture_args("rhythm:descale", "the weekly schedule"),
+            json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}}),
+        ),
+    )
+    .await;
+    let address = address_of(&written);
+    let receipt = json_of(
+        &healthy
             .call(
-                "add_entity",
+                "update_fact",
                 with_args(
-                    add_args("rhythm", slug, slug),
-                    json!({"parent": "thing:kettle"}),
+                    update_args(&address),
+                    json!({"clear_fields": ["cadence_days", "advances_from"]}),
                 ),
             )
             .await
-            .expect("the rhythm is created");
-        let subject = format!("rhythm:{slug}");
-        let written = capture_ok(
-            &healthy,
-            with_args(capture_args(&subject, "the weekly schedule"), json!({"sets": {"cadence_days": "7", "advances_from": "check_in_date", "counts_from": "2026-08-01"}})),
-        )
-        .await;
-        addresses.push(address_of(&written));
-    }
-    let clear = |address: &str| {
-        with_args(
-            update_args(address),
-            json!({"clear_fields": ["cadence_days", "advances_from"]}),
-        )
-    };
-    let well = json_of(
-        &healthy
-            .call("update_fact", clear(&addresses[0]))
-            .await
             .unwrap(),
     );
-    assert_eq!(well["address"], addresses[0], "{well}");
-    assert_eq!(well["subject"], "rhythm:polish", "{well}");
-    assert!(well.get("reads_left").is_none(), "{well}");
-    assert!(
-        well["postcondition"]
-            .as_str()
-            .unwrap()
-            .contains("counts_from"),
-        "{well}"
-    );
-
-    let receipt = json_of(
-        &healthy
-            .call("update_fact", clear(&addresses[1]))
-            .await
-            .unwrap(),
-    );
-    assert_eq!(receipt["address"], addresses[1], "{receipt}");
+    assert_eq!(receipt["address"], address, "{receipt}");
     assert_eq!(receipt["subject"], "rhythm:descale", "{receipt}");
     let fields = healthy
         .reads

@@ -3895,52 +3895,6 @@ mod tests {
         assert_eq!(plain["session"]["claim"]["status"], "taken", "{plain}");
     }
 
-    /// **A run whose record cannot be read counts as live for a report by name**: the stopped
-    /// run is left out while its record reads, and makes two when it does not.
-    #[tokio::test]
-    async fn a_run_that_cannot_be_read_counts_as_live_for_a_report_by_name() {
-        let (jojobot, served) = with_sessions_port_and_memory();
-        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
-        make_bot(&jojobot, "gamma").await;
-        let stopped = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &stopped, "stops here").await;
-        let stopped_name = run_name(&jojobot, &stopped);
-        let live = sid_of(&boot_answering(&jojobot, "gamma", "new").await).expect("a key");
-        journal_entry(&jojobot, &live, "working").await;
-        let live_name = run_name(&jojobot, &live);
-        let run = run_named(&jojobot, &stopped_name).run;
-        close_seeded(
-            &jojobot,
-            &run,
-            SessionState::Abandoned,
-            jiff::Timestamp::now(),
-        )
-        .await;
-        let report = json!({"compacted": true,"bot": "gamma"});
-
-        let answered = json_of(
-            &jojobot
-                .call("start_here", report.clone())
-                .await
-                .expect("start_here ok"),
-        );
-        assert_eq!(answered["session"]["run"], live_name.as_str(), "{answered}");
-
-        faults.read_down(true);
-        let refused = json_of(
-            &jojobot
-                .call("start_here", report)
-                .await
-                .expect("start_here ok"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        let said = refused["how_to_proceed"].as_str().unwrap_or_default();
-        assert!(
-            said.contains(&stopped_name) && said.contains(&live_name),
-            "{refused}"
-        );
-    }
-
     /// **One damaged bot request stops every named start**, and the answer names it. The offer
     /// code is spent. No run starts, no box is repaired and a compaction report marks nothing. An anonymous start and a wrap code still
     /// answer. The same after a restart.

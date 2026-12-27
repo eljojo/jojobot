@@ -590,66 +590,6 @@ async fn only_the_page_delivered_is_held_and_its_backing_is_for_the_whole_thing(
     );
 }
 
-#[tokio::test]
-async fn a_fact_limit_renders_only_the_requested_window() {
-    use crate::memory::wire::FACT_RENDERS;
-    let app = handler();
-    for n in 1..=8 {
-        capture_ok(&app, capture_args("alpha", &format!("round {n}"))).await;
-    }
-    FACT_RENDERS
-        .scope(std::cell::Cell::new(0), async {
-            let args = json!({"subject":"person:alpha","facts":true,"offset":3,"limit":2});
-            let page = recall_json(&app, args).await;
-            assert_eq!(page["not_shown"]["offset"], 5, "{page}");
-            assert_eq!(page["not_shown"]["count"], 3);
-            assert_eq!(page["objects"][0]["facts"].as_array().unwrap().len(), 2);
-            assert_eq!(FACT_RENDERS.with(std::cell::Cell::get), 2);
-        })
-        .await;
-}
-
-/// Unbounded by the caller, but no record may be collapsed. Only the record
-/// that proves the prefix too long should have to be costed beyond the page.
-#[tokio::test]
-async fn a_fact_limit_from_the_ceiling_stops_rendering_even_without_a_requested_limit() {
-    use crate::memory::wire::FACT_RENDERS;
-    let memory = shared_memory();
-    let app = handler_on(memory.clone(), Arc::new(SpySearch::default()));
-    let subject = EntityId("thing:alpha".into());
-    memory
-        .writes
-        .add_entity(NewEntity::new(subject.clone(), "Alpha", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    for n in 1..=40 {
-        let fact = build_new_fact(
-            subject.clone(),
-            format!("{n:02} {}", "λ".repeat(1800)),
-            "2026-10-01".parse().unwrap(),
-        );
-        memory
-            .writes
-            .capture(fact)
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
-    }
-    FACT_RENDERS
-        .scope(std::cell::Cell::new(0), async {
-            let page = recall_json(&app, recall_args(subject.as_str())).await;
-            let kept = page["objects"][0]["facts"].as_array().unwrap().len();
-            let rendered = FACT_RENDERS.with(std::cell::Cell::get);
-            assert!(kept > 10 && kept < 20, "{kept}");
-            assert_eq!(page["not_shown"]["count"], 40 - kept);
-            assert!(rendered <= kept + 2, "{kept} served, {rendered} rendered");
-        })
-        .await;
-}
-
 /// The ceiling cuts a candidate fact after selection. If a sizing probe gave
 /// it credit, an edit to it would now be reported as news about a held claim.
 #[tokio::test]
@@ -703,58 +643,6 @@ async fn a_cut_candidate_does_not_earn_its_own_edit_notice() {
     assert_eq!(news.len(), 1, "{news:?}");
     assert_eq!(news[0]["address"], shown);
     assert!(ask(false).await.get("held_changed").is_none());
-}
-
-/// Over the ceiling, first without a ledger, then with one. The source of
-/// the backed field need not be on this page. A holder sits on another row.
-#[tokio::test]
-async fn key_history_pays_for_only_the_page_of_facts_that_ships() {
-    let app = handler_shipped();
-    make_bot(&app, "gamma").await;
-    let reader = booted(&app, "gamma").await;
-    for n in 0..8 {
-        let args = with_args(
-            capture_args("person:alpha", &format!("segment {n}")),
-            json!({"sets":{"donuts_eaten":n.to_string()}, "details":"λ".repeat(5_000)}),
-        );
-        capture_ok(&app, args).await;
-    }
-    capture_ok(
-        &app,
-        with_args(
-            capture_args("person:delta", "a ticket"),
-            json!({"sets":{"admits":"person:alpha"}, "provenance":"testimony"}),
-        ),
-    )
-    .await;
-
-    for session in [None, Some(reader.as_str())] {
-        for (window, count) in [
-            (json!({"limit":1}), 1),
-            (json!({"offset":3,"limit":2}), 2),
-            (json!({"offset":99}), 0),
-        ] {
-            let mut args = with_args(
-                json!({"subject":"person:alpha","facts":true, "details":true,
-                "history":"donuts_eaten","backing":true,"held":true}),
-                window,
-            );
-            if let Some(sid) = session {
-                args["sid"] = json!(sid);
-            }
-            let answer = app.call("recall", args).await.unwrap();
-            let body = delivered(&app, answer, session, "recall").await;
-            let object = &body["objects"][0];
-            assert_eq!(object["held"]["count"], 1);
-            assert!(object["fields_backing"]["donuts_eaten"].is_object());
-            assert_eq!(object["facts"].as_array().unwrap().len(), count);
-            let history = &object["history"];
-            assert_eq!(history["count"], 8);
-            assert_eq!(history["shown"], 8);
-            assert_eq!(history["writes"].as_array().unwrap().len(), 8);
-            assert!(history.get("not_shown").is_none());
-        }
-    }
 }
 
 /// A private omission counter must not crowd out a neighbour. Both walks

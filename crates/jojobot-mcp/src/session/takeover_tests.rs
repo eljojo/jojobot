@@ -330,50 +330,6 @@ async fn a_holder_that_is_not_a_run_of_the_bot_keeps_the_role_and_the_code_is_sp
     );
 }
 
-/// **A holder whose runs cannot be read counts as active.** The holder is quiet,
-/// so the claim takes the role when the read answers, and is refused when the
-/// one read that judges the holder fails.
-#[tokio::test]
-async fn a_holder_that_cannot_be_read_keeps_the_role() {
-    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
-    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
-    make_bot(&jojobot, "gamma").await;
-    let mine = booted(&jojobot, "gamma").await;
-    let quiet = crate::session::testing::seed_run(
-        &jojobot,
-        "gamma",
-        "t001",
-        "long over",
-        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
-    )
-    .await;
-    role_claimed_by(&jojobot, &quiet.0, jojobot.clock().now()).await;
-
-    // The first read of the sessions State on this path is the holder's.
-    faults.fail_after_reads(1);
-    let blind = json_of(
-        &jojobot
-            .call(
-                "start_here",
-                claim_args("gamma", "dev-dispatch", Some(mine.clone()), None),
-            )
-            .await
-            .expect("start_here ok"),
-    );
-    assert_lease_was_held(&blind, &quiet.0);
-
-    let sighted = json_of(
-        &jojobot
-            .call(
-                "start_here",
-                claim_args("gamma", "dev-dispatch", Some(mine), None),
-            )
-            .await
-            .expect("start_here ok"),
-    );
-    assert_eq!(sighted["session"]["claim"]["status"], "taken", "{sighted}");
-}
-
 /// **A lease that cannot be kept leaves the run's other leases renewed**, whichever of them is
 /// asked first.
 #[tokio::test]

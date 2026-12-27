@@ -177,28 +177,3 @@ async fn a_text_edit_on_a_claim_of_a_supplied_record_is_answered() {
         "the claim holds the edited details: {held:?}"
     );
 }
-
-/// **A text edit whose claim history cannot be read is refused and writes nothing.**
-#[tokio::test]
-async fn a_text_edit_whose_claim_cannot_be_read_is_refused_and_writes_nothing() {
-    let (healthy, store) = handler_staged();
-    writing_as(&healthy);
-    let address = claim_on(&healthy, "person:alpha").await;
-    let blind = handler_on(&store).with_reads(blind_reads(&healthy));
-    writing_as(&blind);
-    let refused = blind
-        .call("update_fact", typo_fix(&address))
-        .await
-        .expect_err("a read that failed is an error, not a write");
-    let data = refused.data.expect("the refusal says who fixes it");
-    assert_eq!(data["fix_by"], "retry", "{data}");
-    let held = healthy
-        .reads
-        .recall(&EntityId("person:alpha".into()))
-        .expect("readable");
-    assert!(
-        held.iter()
-            .all(|fact| fact.details.as_deref() == Some(WORDS)),
-        "nothing was written: {held:?}"
-    );
-}

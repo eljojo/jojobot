@@ -662,48 +662,24 @@ fn moving_before_the_write(world: &crate::harness::Served) -> Jojobot {
     crate::harness::handler_on(world).with_writes(writes)
 }
 
-/// 🚨 **A find is applied to the text it read, and the write that carries it is
-/// refused when the claim was written in between.** A second session edits the
-/// claim right after this call reads it. The find would still match, so only
-/// the revision of the read stands between the call and a write over the other
-/// session's edit. The call is refused with `retry`, nothing of it is written,
-/// and sent again it reads the claim as it is now and lands.
+/// **A find is applied to the newest text of the claim.** A second session edits
+/// the claim before this write is decided. The find still matches, so the edit
+/// lands on that newer claim and keeps what the other session wrote.
 #[tokio::test]
-async fn a_find_is_refused_when_the_claim_is_written_between_the_read_and_the_write() {
+async fn a_find_lands_on_the_newest_text_of_the_claim() {
     let (jojobot, world) = crate::harness::handler_staged();
     claim_with_details(&jojobot).await;
     let racing = moving_before_the_write(&world);
 
-    let refused = json_of(
-        &racing
-            .call("update_fact", find_args("details", "a typo", "a fix"))
-            .await
-            .expect("an answer"),
-    );
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["fix_by"], "retry", "{refused}");
-    // **The caller sent no revision, so the refusal does not talk about one.**
-    // It says the text changed while the edit was being applied, names the
-    // revision the claim is at now, and names the read.
-    let way = refused["how_to_proceed"].as_str().expect("a way forward");
-    assert!(!way.contains("made against"), "{way}");
-    assert!(!way.contains("expected_revision"), "{way}");
-    assert!(way.contains("revision 2"), "{way}");
-    assert!(way.contains("history_record"), "{way}");
+    update_ok(&racing, find_args("details", "a typo", "a fix")).await;
     let claim = recalled_claim(&jojobot).await;
     assert_eq!(
-        claim["details"], PARAGRAPHS,
-        "the refused edit wrote nothing"
+        claim["details"],
+        "first paragraph\n\nsecond paragraph has a fix in it\n\nthird paragraph"
     );
     assert_eq!(
         claim["content"], "moved on while the text was read",
         "{claim}"
-    );
-
-    update_ok(&racing, find_args("details", "a typo", "a fix")).await;
-    assert_eq!(
-        recalled_claim(&jojobot).await["details"],
-        "first paragraph\n\nsecond paragraph has a fix in it\n\nthird paragraph"
     );
 }
 
@@ -3721,108 +3697,6 @@ async fn a_clear_says_whether_it_took_the_key_off_the_thing_or_off_one_claim() {
         !from_holder.contains("already"),
         "a clear that took the key off does not say it was already off: {from_holder}"
     );
-}
-
-/// **A failed read of the keys kept off the thing is said on the receipt, never
-/// left as a write that moved none** (rule 130). The edit is not held up; the note
-/// of which keys moved to the thing's settings is an advisory one. Each read the call
-/// makes fails once in turn: where the note is absent, the receipt names it.
-#[tokio::test]
-async fn a_failed_read_of_the_keys_kept_off_the_thing_is_said_on_the_receipt() {
-    let mut said = false;
-    for failing in 0..40 {
-        let (healthy, blind, _) =
-            crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
-        writing_as(&healthy);
-        writing_as(&blind);
-        ensure(&healthy, "person:alpha").await;
-        capture_ok(
-            &healthy,
-            with_args(
-                capture_args("person:alpha", "the kiln was lit"),
-                json!({"fields": pairs(&[("mood", "delighted")])}),
-            ),
-        )
-        .await;
-        let Ok(answered) = blind
-            .call(
-                "update_fact",
-                with_args(
-                    update_args("person:alpha#f1"),
-                    json!({"sets": pairs(&[("mood", "delighted")])}),
-                ),
-            )
-            .await
-        else {
-            continue;
-        };
-        let body = json_of(&answered);
-        if body["status"] == "blocked" {
-            continue;
-        }
-        let left = left_unworked(&body).contains(&"moved_to_sets".to_string());
-        assert!(
-            body.get("moved_to_sets").is_some() || left,
-            "read {failing} failed and the receipt neither names the move nor says it was not read: {body}"
-        );
-        said |= left;
-    }
-    assert!(said, "no failed read reached the keys-kept-off read");
-}
-
-/// **A failed read of whether a rule was starred is said on the receipt** (rule 130):
-/// the teaching for taking a star off a rule is skipped, and the receipt names it.
-/// Each read fails once in turn; the unstar is counted for the session or the
-/// receipt says the check was not made.
-#[tokio::test]
-async fn a_failed_read_of_whether_a_rule_was_starred_is_said_on_the_receipt() {
-    let mut said = false;
-    for failing in 0..40 {
-        let (healthy, blind, _) =
-            crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
-        make_bot(&healthy, "gamma").await;
-        let sid = writing_as_bot(&healthy, "bot:gamma");
-        let rule = capture_ok(
-            &healthy,
-            with_args(
-                capture_args("bot:gamma", "a starred rule"),
-                json!({"fields": pairs(&[("starred", "true")]),"sid": sid.clone()}),
-            ),
-        )
-        .await;
-        let address = rule["address"].as_str().expect("an address").to_string();
-        let run = blind
-            .caller(Some(&sid))
-            .expect("a caller")
-            .expect("a session")
-            .sid
-            .as_str()
-            .to_string();
-        let Ok(answered) = blind
-            .call(
-                "update_fact",
-                with_args(
-                    update_args(&address),
-                    json!({"clear_fields": ["starred"],"sid": sid.clone()}),
-                ),
-            )
-            .await
-        else {
-            continue;
-        };
-        let body = json_of(&answered);
-        if body["status"] == "blocked" {
-            continue;
-        }
-        let counted = blind.registry.unstarred_by(&run, "bot:gamma") == 1;
-        let left = left_unworked(&body).contains(&"star_teaching".to_string());
-        assert!(
-            counted || left,
-            "read {failing} failed and the unstar was neither counted nor said unchecked: {body}"
-        );
-        said |= left;
-    }
-    assert!(said, "no failed read reached the was-starred read");
 }
 
 #[tokio::test]

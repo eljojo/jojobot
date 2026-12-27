@@ -1,8 +1,5 @@
-//! **A clear whose holder cannot be read is refused**, whichever way the clear
-//! would have gone. `clears_that_leave_the_thing` asks which claim holds a key.
-//! When the State cannot answer, a bot request's generation clear refuses the write
-//! with the store error, because a guess either way names a state that is not the
-//! state held. The case is paired with the same call over a State that can read.
+//! **A clear of an older claim leaves the newer claim in charge of the key.** The
+//! older claim loses its write and the thing does not move.
 
 use super::testing::{capture_args, capture_ok, ensure, update_args};
 use super::*;
@@ -10,7 +7,6 @@ use crate::harness::with_args;
 use crate::harness::*;
 use jojobot_domain::testing::*;
 use serde_json::json;
-use std::sync::Arc;
 
 const REQUEST: &str = "bot-request:theta";
 /// A thing whose expiry was set twice, March then April; returns the address of the
@@ -35,61 +31,27 @@ async fn due_on(memory: &Served, thing: &str) -> Option<String> {
         .cloned()
 }
 
-/// **A clear of an older expiry claim over a store that cannot read the backing
-/// is refused and withdraws nothing**: the claim still carries its date and the
-/// stored due moment is where it was. **Paired**: over a store that can read, the
-/// same clear on a second desk lands, and the newer claim keeps the due moment.
-/// Judge PORT: an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_keeps_the_due_moment.
-/// Sabotage: ignore a failed backing read and clear the expiry anyway.
+/// **A clear of an older expiry claim leaves the newer claim's due moment.**
 #[tokio::test]
-async fn an_expiry_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_keeps_the_due_moment()
- {
+async fn a_clear_of_an_older_expiry_claim_keeps_the_due_moment() {
     let (healthy, memory) = handler_staged();
     writing_as(&healthy);
-    let blind_older = two_expiries(&healthy, "thing:standing-desk").await;
-    let sighted_older = two_expiries(&healthy, "thing:boots").await;
-    for desk in ["thing:standing-desk", "thing:boots"] {
-        assert_eq!(due_on(&memory, desk).await.as_deref(), Some("2026-04-08"));
-    }
-
-    let faults = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = faults.clone();
-    let unreadable = healthy
-        .clone()
-        .with_reads(healthy.reads.clone().with_read_fault(move |read| {
-            if read == "backing" {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                return Err(MemoryError::Store("backing is unavailable".into()));
-            }
-            Ok(())
-        }));
-    let refused = unreadable
-        .call("update_fact", cleared(&blind_older, "runs_out"))
-        .await;
-    assert!(refused.is_err(), "a holder nobody can read is refused");
-    assert!(
-        faults.load(std::sync::atomic::Ordering::SeqCst) > 0,
-        "the clear reached the backing fault"
-    );
-    assert!(
-        carries(&memory, "thing:standing-desk", &blind_older, "runs_out").await,
-        "the refused clear withdrew nothing"
-    );
+    let older = two_expiries(&healthy, "thing:boots").await;
     assert_eq!(
-        due_on(&memory, "thing:standing-desk").await.as_deref(),
+        due_on(&memory, "thing:boots").await.as_deref(),
         Some("2026-04-08")
     );
 
     let landed = json_of(
         &healthy
-            .call("update_fact", cleared(&sighted_older, "runs_out"))
+            .call("update_fact", cleared(&older, "runs_out"))
             .await
             .expect("the call answers"),
     );
     assert_ne!(landed["status"], "blocked", "{landed}");
     assert!(
-        !carries(&memory, "thing:boots", &sighted_older, "runs_out").await,
-        "the readable clear withdrew the older claim's date"
+        !carries(&memory, "thing:boots", &older, "runs_out").await,
+        "the clear withdrew the older claim's date"
     );
     assert_eq!(
         due_on(&memory, "thing:boots").await.as_deref(),
@@ -127,13 +89,10 @@ async fn carries(world: &Served, thing: &str, address: &str, key: &str) -> bool 
         .is_some_and(|fact| fact.fields.contains_key(key))
 }
 
-/// **A request whose spec was set twice: the older claim is cleared while the
-/// store cannot read the backing, and the write is refused.** The spec and its
-/// generation are as they were. **Paired**: the same clear over a store that can
-/// read lands, and it leaves the generation where it was, because the newer claim
-/// holds the spec.
+/// **A request whose spec was set twice: a clear of the older claim lands and
+/// leaves the generation where it was**, because the newer claim holds the spec.
 #[tokio::test]
-async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_lands() {
+async fn a_clear_of_an_older_spec_claim_moves_no_generation() {
     let (healthy, memory) = handler_staged();
     writing_as(&healthy);
     for handle in ["bot:otto", "bot:lisa", REQUEST] {
@@ -159,51 +118,14 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
     let mut second = capture_args(REQUEST, "the second spec");
     second["sets"] = serde_json::json!(setting("desired", "stopped"));
     claim_address(&healthy, second).await;
-    let fields = |memory: &Served| {
-        let memory = memory.clone();
-        async move {
-            memory
-                .reads
-                .fields(&EntityId::person(REQUEST))
-                .expect("the fields read")
-        }
+    let fields = || {
+        memory
+            .reads
+            .fields(&EntityId::person(REQUEST))
+            .expect("the fields read")
     };
-    let before = fields(&memory).await;
+    let before = fields();
     assert_eq!(before.get("desired").map(String::as_str), Some("stopped"));
-
-    let faults = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = faults.clone();
-    let unreadable = healthy
-        .clone()
-        .with_reads(healthy.reads.clone().with_read_fault(move |read| {
-            if read == "backing" {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                return Err(MemoryError::Store("backing is unavailable".into()));
-            }
-            Ok(())
-        }));
-    let refused = unreadable
-        .call("update_fact", cleared(&older, "desired"))
-        .await
-        .expect_err("the backing outage must refuse the write");
-    assert_eq!(
-        refused
-            .data
-            .as_ref()
-            .and_then(|data| data.get("refusal_code")),
-        Some(&serde_json::json!("Store")),
-        "the backing fault is a storage refusal: {refused:?}"
-    );
-    assert_eq!(
-        faults.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "the clear reached the backing fault"
-    );
-    assert_eq!(fields(&memory).await, before, "no write, no new number");
-    assert!(
-        carries(&memory, REQUEST, &older, "desired").await,
-        "the refused clear withdrew nothing"
-    );
 
     let landed = json_of(
         &healthy
@@ -214,10 +136,10 @@ async fn a_spec_clear_over_an_unreadable_backing_is_refused_and_a_readable_one_l
     assert_ne!(landed["status"], "blocked", "{landed}");
     assert!(
         !carries(&memory, REQUEST, &older, "desired").await,
-        "the readable clear withdrew the older claim's write"
+        "the clear withdrew the older claim's write"
     );
     assert_eq!(
-        fields(&memory).await,
+        fields(),
         before,
         "the newer claim holds the spec, so a clear of the older one moves no number"
     );

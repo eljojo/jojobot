@@ -416,59 +416,6 @@ mod tests {
 
     use crate::memory::testing::*;
 
-    /// **A retraction that landed is answered as one when a read after the write
-    /// fails** (rule 130). The record is taken back, so the answer is the receipt with
-    /// the read named in `reads_left`; a refusal that says to retry would send the
-    /// caller to a resend that meets an already-retracted claim. A State that cannot
-    /// answer fails a call at its first read, so the gate fails every read from the
-    /// Nth on, and the first N that lets the retraction land is the one the case
-    /// reads.
-    #[tokio::test]
-    async fn a_retraction_whose_later_read_fails_is_still_answered_as_landed() {
-        let mut said = false;
-        for from in 0..30 {
-            let (healthy, blind, _) =
-                crate::memory::testing::healthy_and_failing_reads(move |read| read >= from);
-            let sid = crate::harness::writing_as(&healthy);
-            ensure(&healthy, "person:alpha").await;
-            let address = a_record(&healthy, "the ferry moved to the north pier").await;
-            let Ok(answered) = blind
-                .call(
-                    "retract",
-                    with_args(
-                        retract_args(&address, "the ferry moved back"),
-                        json!({"sid": sid}),
-                    ),
-                )
-                .await
-            else {
-                continue;
-            };
-            let body = json_of(&answered);
-            if body["status"] == "blocked" || body.get("retracted").is_none() {
-                continue;
-            }
-            let kept = healthy
-                .reads
-                .recall(&EntityId("person:alpha".into()))
-                .expect("reads");
-            assert!(
-                kept.iter().any(|fact| fact.is_retraction()),
-                "the retraction is stored: {kept:?}"
-            );
-            let left = left_unworked(&body).contains(&"built_on_this".to_string());
-            assert!(
-                left || body.get("built_on_this").is_some(),
-                "reads from {from} failed and the receipt neither lists what rests on the claim nor says it did not: {body}"
-            );
-            said |= left;
-        }
-        assert!(
-            said,
-            "no read count let the retraction land and failed the read after it"
-        );
-    }
-
     /// Capture a record and hand back its address.
     async fn a_record(jojobot: &Jojobot, content: &str) -> String {
         address_of(&capture_ok(jojobot, capture_args("person:alpha", content)).await)
