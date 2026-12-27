@@ -316,7 +316,9 @@ impl Jojobot {
         let stands = before
             .get(attention::DUE_ON)
             .and_then(|day| day.trim().parse().ok());
-        let words = words_of(turn, thing, &[before, after])?;
+        // A word that is being replaced never refuses the write: only the new one has to be read.
+        let words =
+            words_of(turn, thing, &[before, after]).or_else(|_| words_of(turn, thing, &[after]))?;
         Ok(attention::moved_due_moment_as(
             kind, &carriers, stands, before, after, &words, today,
         ))

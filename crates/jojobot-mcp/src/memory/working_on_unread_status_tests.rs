@@ -138,3 +138,22 @@ async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
         "nothing was left unworked: {landed}"
     );
 }
+
+/// **A shipped word lands over an old word that the unread record explains**: a write is never
+/// refused for what a word it replaces meant.
+#[tokio::test]
+async fn a_shipped_word_lands_over_an_unread_old_word() {
+    let (healthy, world) = owned_work_in_status_map().await;
+    let as_otto = |word: &str| {
+        with_args(
+            capture_args("work:phi", "moved"),
+            json!({"sid": TEST_SID,"sets": {"status": word}}),
+        )
+    };
+    capture_ok(&healthy, as_otto("going")).await;
+
+    world.damage_the_merge_chain_of("topic:instance");
+    capture_ok(&healthy, as_otto("done")).await;
+
+    assert_eq!(fields_of(&healthy, "work:phi").await["status"], "done");
+}
