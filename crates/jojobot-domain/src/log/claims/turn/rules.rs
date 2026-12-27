@@ -130,22 +130,6 @@ impl Rules<'_> {
     fn licence(&self, before: &Fields, after: &Fields) -> Option<MemoryError> {
         let (laid, chart) = (self.laid, self.chart(self.was));
         let caller = &chart.canonical(self.by.bot()?);
-        // **A bot that names one of its own ceilings in an edit is refused by the name**, even
-        // with the value it holds or as the claim's own field, where nothing moves.
-        if laid.before.is_some() && *caller == laid.handle {
-            let named = |rule: &&memory::GuardedKey| {
-                let mut keys = laid.patch.fields.keys().chain(&laid.patch.clear_fields);
-                matches!(
-                    rule.may,
-                    MayWrite::DifferentIdentity | MayWrite::WritersSuperior
-                ) && keys.any(|key| key.trim() == rule.key)
-            };
-            let own: Vec<_> = GUARDED_KEYS.iter().filter(named).collect();
-            let refused = memory::refuses_unlicensed(&own, &laid.handle, caller, None);
-            if refused.is_some() {
-                return refused;
-            }
-        }
         let sent = memory::writes_of(&laid.patch, before);
         let sent: Fields = (sent.into_iter())
             .filter(|(key, _)| !laid.patch.derived.contains(key))

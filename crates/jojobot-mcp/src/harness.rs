@@ -1257,52 +1257,11 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     handler_over(&served, spy, seeded_registry())
 }
 
-/// **A tool called by its name with JSON.** A case here names the tool and the
-/// JSON a caller sends, and not the argument struct of the tool.
-///
-/// The argument gates of the dispatch run first, and the JSON is decoded as the
-/// router decodes it. A call that the gates or the decoding turn back holds
-/// something no caller can send, so it panics. The verb then answers as itself:
-/// it is not handed the raw input, so its receipt is not narrowed to it, and the
-/// layers the dispatch adds are not there. A case about those sends a whole request.
 impl Jojobot {
-    /// **The receipt a caller is served, with what the call wrote beside it as the store holds
-    /// it.** A caller reads it back with `recall`; a case asks both at once.
-    async fn with_what_it_wrote(
-        &self,
-        verb: &str,
-        arguments: serde_json::Value,
-    ) -> Result<Answer, McpError> {
-        use jojobot_domain::memory::{EntityId, FactAddress};
+    /// One of the four writes that narrow their receipt, answered as a caller gets it.
+    async fn served(&self, verb: &str, arguments: serde_json::Value) -> Result<Answer, McpError> {
         let sent = arguments.as_object().cloned().unwrap_or_default();
-        let answer = Box::pin(self.call_with_input(verb, arguments, sent)).await?;
-        let (body, mut beside) = (answer.core(), serde_json::json!({}));
-        let address = body["address"]
-            .as_str()
-            .and_then(|named| FactAddress::parse(named).ok());
-        let held = address.and_then(|named| {
-            let held = self.reads.recall(&named.home).ok()?;
-            held.into_iter().find(|fact| fact.id == named.local)
-        });
-        let today = self.clock().today_in(&jiff::tz::TimeZone::UTC);
-        let claim = held.map(|fact| stored_claim(&fact, today));
-        let part = match verb {
-            "add_entity" => Some("first_claim"),
-            "update_entity" => Some("claim"),
-            _ => None,
-        };
-        if let (Some(_), Some(id)) = (part, body["id"].as_str()) {
-            let held = self.reads.scan_entity(&EntityId(id.into())).ok().flatten();
-            if let Some(entity) = held.and_then(|held| held.entity) {
-                beside = crate::memory::wire::entity_json(&entity);
-            }
-        }
-        match (part, claim) {
-            (Some(part), Some(claim)) => beside[part] = claim,
-            (None, Some(claim)) => beside = claim,
-            _ => {}
-        }
-        Ok(answer.beside(beside))
+        Box::pin(self.call_with_input(verb, arguments, sent)).await
     }
 
     /// One of the four writes that narrow their receipt, with the raw input
@@ -1367,22 +1326,22 @@ impl Jojobot {
             "add_entity" if arguments["kind"] == "bot" => {
                 let handle = arguments["handle"].as_str().unwrap_or_default().trim();
                 let bot = EntityId::new(EntityKind::BOT, handle.trim_start_matches("bot:"));
-                let made = self.with_what_it_wrote(verb, arguments);
+                let made = self.served(verb, arguments);
                 match ran_before_it_was_made(self, &bot) {
                     true => made_by_its_handle(&bot, made).await,
                     false => made.await,
                 }
             }
-            "add_entity" => self.with_what_it_wrote(verb, arguments).await,
-            "capture" => self.with_what_it_wrote(verb, arguments).await,
+            "add_entity" => self.served(verb, arguments).await,
+            "capture" => self.served(verb, arguments).await,
             "recall" => Box::pin(self.recall(decoded("recall", arguments))).await,
             "search" => Box::pin(self.search(decoded("search", arguments))).await,
-            "update_fact" => self.with_what_it_wrote(verb, arguments).await,
+            "update_fact" => self.served(verb, arguments).await,
             "retract" => Box::pin(self.retract(decoded("retract", arguments))).await,
             "list_entities" => {
                 Box::pin(self.list_entities(decoded("list_entities", arguments))).await
             }
-            "update_entity" => self.with_what_it_wrote(verb, arguments).await,
+            "update_entity" => self.served(verb, arguments).await,
             "archive_entity" => {
                 Box::pin(self.archive_entity(decoded("archive_entity", arguments))).await
             }

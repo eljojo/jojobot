@@ -77,38 +77,6 @@ async fn an_archive_that_uncovers_done_over_an_open_entry_is_refused() {
     assert_eq!(held(&s, "project:alpha").await, before);
 }
 
-/// A bot does not write its own ceiling, not even with the value it already has, nor clear it.
-#[tokio::test]
-async fn a_bot_does_not_send_its_own_ceiling_even_unchanged() {
-    for key in ["rule_seats", "thought_capacity", "record_capacity"] {
-        let (story, s) = Story::begin_with_session("bot:otto").await;
-        s.add("bot:delta", "Delta").await;
-        let mut ceiling = json!({});
-        ceiling[key] = json!("3");
-        written(
-            &s,
-            "bot:delta",
-            "has room for three",
-            json!({"sets": ceiling}),
-        )
-        .await;
-        let delta = story.as_bot("bot:delta").await;
-        let own = written(&delta, "bot:delta", "a note of its own", json!({})).await;
-        let before = held(&delta, "bot:delta").await;
-
-        delta
-            .refused("update_fact", json!({"address": own, "sets": ceiling}))
-            .await;
-        delta
-            .refused(
-                "update_fact",
-                json!({"address": own, "clear_fields": [key]}),
-            )
-            .await;
-        assert_eq!(held(&delta, "bot:delta").await, before, "{key}");
-    }
-}
-
 /// Two marks made one at a time, then both in one call under one request id.
 #[tokio::test]
 async fn a_bulk_review_under_a_request_id_marks_every_thing() {
