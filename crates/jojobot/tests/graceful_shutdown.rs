@@ -813,3 +813,42 @@ fn a_start_whose_store_port_is_taken_is_made_on_the_next_port() {
 
     start_on(Scratch(state_dir), move || ports.next().expect("two ports")).stopped();
 }
+
+/// **The store's process, found as the child of the server** that runs `dolt`.
+#[cfg(target_os = "linux")]
+fn store_of(server: u32) -> u32 {
+    std::fs::read_dir("/proc")
+        .expect("the process table")
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .find(|pid| {
+            // `pid (name) state parent ...`: the name may hold spaces and
+            // parentheses, so the fields are counted from its last parenthesis.
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            stat.rsplit_once(')').is_some_and(|(head, rest)| {
+                head.ends_with("(dolt")
+                    && rest.split_whitespace().nth(1) == Some(server.to_string().as_str())
+            })
+        })
+        .expect("the server runs a store")
+}
+
+/// **A store that ends alone ends the server with a failure**, so the service
+/// manager starts both again. The server used to stay up over a dead store.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_store_that_ends_alone_ends_the_server_with_a_failure() {
+    let mut running = start("store-ends-alone");
+    let store = store_of(running.pid);
+    let sent = Command::new("kill")
+        .args(["-KILL", &store.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success(), "kill -KILL {store} failed");
+
+    let status = running.exit_within(STOP_PATIENCE);
+    assert!(
+        status.code().is_some_and(|code| code != 0),
+        "the server did not exit with a failure code ({status:?})"
+    );
+}
