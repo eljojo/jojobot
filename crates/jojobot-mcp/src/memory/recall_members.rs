@@ -11,7 +11,7 @@ use super::*;
 impl Jojobot {
     /// The filter a `where` line parses to, with each member's address in a value
     /// read as the member. A line naming no address parses as it was written.
-    pub(super) async fn parse_naming_members(
+    pub(super) fn parse_naming_members(
         &self,
         text: &str,
         today: Date,

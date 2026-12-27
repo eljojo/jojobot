@@ -12,6 +12,7 @@
 use super::*;
 use jojobot_domain::memory::Boot;
 use jojobot_domain::memory::kinds;
+use jojobot_domain::memory::{graph::Scope, types::Compare};
 
 /// Parse the `shape`/`object` pair into an edge. **Half an edge is an error, not
 /// a shrug:** a shape with no object has nothing to point at, and an object with
@@ -126,20 +127,25 @@ pub(crate) fn parse_shape(raw: &str) -> Result<EdgeShape, McpError> {
     })
 }
 
+pub(super) fn filter_word<T: Default>(
+    raw: Option<&str>,
+    parse: fn(&str) -> Option<T>,
+    expected: &str,
+) -> Result<T, McpError> {
+    let Some(word) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(T::default());
+    };
+    parsed_input(parse(word).ok_or_else(|| format!("{expected}, got '{word}'")))
+}
+
 /// **Parse the word a FILTER names a shape by**: either the token a caller
 /// writes or a schema.org name an older read served. Unknown words are refused
 /// with the writable vocabulary.
 pub(crate) fn parse_shape_filter(raw: &str) -> Result<EdgeShape, McpError> {
-    EdgeShape::from_word(raw).ok_or_else(|| {
+    parsed_input(EdgeShape::from_word(raw).ok_or_else(|| {
         let written: Vec<&str> = EdgeShape::ALL.iter().map(|s| s.as_token()).collect();
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("shape must be one of {}, got '{raw}'", written.join(", ")),
-            None,
-            "ProtocolError",
-            None,
-        )
-    })
+        format!("shape must be one of {}, got '{raw}'", written.join(", "))
+    }))
 }
 
 /// Parse a walk-direction token. **Omitted means `out`** — the edges an
@@ -148,60 +154,25 @@ pub(crate) fn parse_shape_filter(raw: &str) -> Result<EdgeShape, McpError> {
 /// because guessing which way a caller meant to walk answers a question they
 /// did not ask.
 pub(crate) fn parse_direction(raw: Option<&str>) -> Result<Direction, McpError> {
-    match raw.map(str::trim).filter(|d| !d.is_empty()) {
-        None => Ok(Direction::default()),
-        Some(token) => Direction::of_token(token).ok_or_else(|| {
-            crate::answer::protocol_error(
-                rmcp::model::ErrorCode::INVALID_PARAMS,
-                format!("direction must be out or in, got '{token}'"),
-                None,
-                "ProtocolError",
-                None,
-            )
-        }),
-    }
+    filter_word(raw, Direction::of_token, "direction must be out or in")
 }
 
 /// **What a key filter is asked of.** Absent is the thing, which is the
 /// question a caller asking about an object is asking; a token naming neither
 /// scope is refused rather than defaulted, because the two keep different
 /// things and picking one would answer a question nobody asked.
-pub(crate) fn parse_scope(
-    raw: Option<&str>,
-) -> Result<jojobot_domain::memory::graph::Scope, McpError> {
-    use jojobot_domain::memory::graph::Scope;
-    match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        None => Ok(Scope::default()),
-        Some(token) => Scope::of_token(token).ok_or_else(|| {
-            crate::answer::protocol_error(
-                rmcp::model::ErrorCode::INVALID_PARAMS,
-                format!("scope must be thing or record, got '{token}'"),
-                None,
-                "ProtocolError",
-                None,
-            )
-        }),
-    }
+pub(crate) fn parse_scope(raw: Option<&str>) -> Result<Scope, McpError> {
+    filter_word(raw, Scope::of_token, "scope must be thing or record")
 }
 
 /// The comparison a filter uses. Absent is equality, which is what a key with
 /// no declaration behind it has.
-pub(crate) fn parse_compare(
-    raw: Option<&str>,
-) -> Result<jojobot_domain::memory::types::Compare, McpError> {
-    use jojobot_domain::memory::types::Compare;
-    match raw.map(str::trim).filter(|c| !c.is_empty()) {
-        None => Ok(Compare::Equals),
-        Some(token) => Compare::of_token(token).ok_or_else(|| {
-            crate::answer::protocol_error(
-                rmcp::model::ErrorCode::INVALID_PARAMS,
-                format!("compare must be equals, before, after, less or greater, got '{token}'"),
-                None,
-                "ProtocolError",
-                None,
-            )
-        }),
-    }
+pub(crate) fn parse_compare(raw: Option<&str>) -> Result<Compare, McpError> {
+    filter_word(
+        raw,
+        Compare::of_token,
+        "compare must be equals, before, after, less or greater",
+    )
 }
 
 pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdge {

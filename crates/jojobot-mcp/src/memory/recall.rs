@@ -610,18 +610,16 @@ fn returns_an_active_claim(body: &serde_json::Value) -> bool {
 
 /// Which clock a neighbourhood read compares.
 fn parse_clock(raw: Option<&str>) -> Result<graph::Clock, McpError> {
-    match raw.map(str::trim) {
-        None | Some("") | Some("recorded_on") => Ok(graph::Clock::RecordedOn),
-        Some("taken_in") => Ok(graph::Clock::TakenIn),
-        Some("happened_at") => Ok(graph::Clock::HappenedAt),
-        Some(other) => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("clock must be recorded_on, taken_in or happened_at, got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    filter_word(
+        raw,
+        |word| match word {
+            "recorded_on" => Some(graph::Clock::RecordedOn),
+            "taken_in" => Some(graph::Clock::TakenIn),
+            "happened_at" => Some(graph::Clock::HappenedAt),
+            _ => None,
+        },
+        "clock must be recorded_on, taken_in or happened_at",
+    )
 }
 
 /// **The neighbourhood question of a `recall`** — what else was recorded
@@ -887,15 +885,9 @@ fn view_handle(named: &str) -> EntityId {
 /// something that was fine (rule 130).
 enum ViewStop {
     /// The refusal to hand back as the answer.
-    Said(Box<Answer>),
+    Said(Answer),
     /// A read the store could not serve.
     Outage(MemoryError),
-}
-
-impl ViewStop {
-    fn said(answer: Answer) -> Self {
-        Self::Said(Box::new(answer))
-    }
 }
 
 impl Jojobot {
@@ -913,10 +905,10 @@ impl Jojobot {
         named: &str,
         args: RecallArgs,
         today: jiff::civil::Date,
-    ) -> Result<ViewFilled, ViewStop> {
+    ) -> Result<(RecallArgs, ViewDefaults), ViewStop> {
         let handle = view_handle(named);
         let refused = |nearest: &[_], words: String| {
-            ViewStop::said(blocked_body("AskedByName", &handle, nearest, words))
+            ViewStop::Said(blocked_body("AskedByName", &handle, nearest, words))
         };
         let cannot_run = |why: String| {
             let view = handle.as_str();
@@ -934,9 +926,11 @@ impl Jojobot {
             // The candidates are the views that exist, which is what a caller who
             // guessed a name needs.
             Err(_) => {
-                let known = self.reads.list_entities(Some(EntityKind::VIEW));
-                let known = known.map_err(ViewStop::Outage)?;
-                return Err(ViewStop::said(no_such_view(&handle, &known)));
+                let known = self
+                    .reads
+                    .list_entities(Some(EntityKind::VIEW))
+                    .map_err(ViewStop::Outage)?;
+                return Err(ViewStop::Said(no_such_view(&handle, &known)));
             }
         };
         let given = inputs_as_text(args.inputs.as_ref()).map_err(|words| refused(&[], words))?;
@@ -959,26 +953,16 @@ impl Jojobot {
                 ))
             })?;
         }
-        let view_order = asked
+        // A broken saved order still refuses even when the caller supplies one.
+        let order = asked
             .ordering()
-            .map_err(|why| cannot_run(format!(". {why}")))?
-            .map(|order| OrderArgs {
-                direction: Some(
-                    match order.direction {
-                        filter::Direction::Ascending => "ascending",
-                        filter::Direction::Descending => "descending",
-                    }
-                    .to_string(),
-                ),
-                key: order.key,
-            });
+            .map_err(|why| cannot_run(format!(". {why}")))?;
         Ok((
             RecallArgs {
                 // **The caller's own `where`, `scope` and `order` win whole**,
                 // exactly as the arguments a view fills in always do.
                 expression: args.expression.or(asked.expression),
                 scope: args.scope.or(asked.scope),
-                order: args.order.or(view_order),
                 // **A readiness ask with no kind means the work kind**: a walk over every
                 // kind would count a person as ready. A named subject keeps its own kind.
                 kind: args.kind.or(asked.selects).or_else(|| {
@@ -989,13 +973,10 @@ impl Jojobot {
                 facts: args.facts.or(asked.facts.then_some(true)),
                 prose: args.prose.or(asked.prose.then_some(true)),
                 charter: args.charter.or(asked.charter.then_some(true)),
-                overdue: args.overdue.or_else(|| {
-                    asked.overdue.then(|| OverdueArgs {
-                        as_of: asked.as_of.clone(),
-                    })
-                }),
+                overdue: args
+                    .overdue
+                    .or(asked.overdue.then_some(OverdueArgs { as_of: asked.as_of })),
                 unreviewed: args.unreviewed.or(asked.unreviewed.then_some(true)),
-                roots: args.roots,
                 answers_type: args.answers_type.or(asked.answers_type),
                 keys: args.keys.or(asked.keys),
                 follow: args.follow.or_else(|| {
@@ -1012,21 +993,25 @@ impl Jojobot {
             },
             // Whether they apply is decided once, where the query is built: the
             // caller's own `fields` replace them there.
-            asked.filters,
-            asked.ready,
-            asked.overdue,
+            ViewDefaults {
+                filters: asked.filters,
+                order,
+                ready: asked.ready,
+                overdue: asked.overdue,
+            },
         ))
     }
 }
 
-/// **A view read into the call it was named in**: the call, the view's own
-/// filters, the readiness it asks and whether it asks what is overdue.
-type ViewFilled = (
-    RecallArgs,
-    Vec<graph::FieldFilter>,
-    Option<readiness::Ask>,
-    bool,
-);
+/// **A view read into the call it was named in** keeps its own filters, order,
+/// readiness and due flag beside the call. The order has already been parsed.
+#[derive(Default)]
+struct ViewDefaults {
+    filters: Vec<graph::FieldFilter>,
+    order: Option<filter::Order>,
+    ready: Option<readiness::Ask>,
+    overdue: bool,
+}
 
 /// **The values of a call's `inputs` as the text a view reads them as.** A string
 /// is itself and a number or a boolean is what it prints as; an object, a list
@@ -1037,9 +1022,8 @@ fn inputs_as_text(
     let mut text = std::collections::BTreeMap::new();
     for (name, value) in sent.into_iter().flatten() {
         let word = match value {
-            serde_json::Value::String(word) => word.clone(),
-            serde_json::Value::Number(number) => number.to_string(),
-            serde_json::Value::Bool(flag) => flag.to_string(),
+            Value::String(word) => word.clone(),
+            Value::Number(_) | Value::Bool(_) => value.to_string(),
             _ => {
                 return Err(format!(
                     "Nothing was read: the input '{name}' was sent as something other than text \
@@ -2051,45 +2035,42 @@ impl Jojobot {
         };
         let asked_by = caller.as_ref().map(|caller| caller.bot.clone());
         if let Some(addresses) = args.records.as_deref() {
-            return self.recall_records(&args, addresses).await;
+            return Halt::settle(self.recall_records(&args, addresses));
         }
         let question::Prepared {
             args,
             question,
             a_whole_read,
-            asked_answers,
-            asked_fits,
             type_displaced,
             today,
-            as_of,
             keys,
-            most_values,
             history_most,
-            want_charter,
-            asked_prose,
-            only_keys,
             keys_from_view,
-            wanted_status,
-            near,
             built_on_address,
             stale_working_on,
-            readiness_asked,
-            view_named,
             where_is_the_views,
-        } = match self.prepare_recall_question(args, asked_by).await? {
+        } = match Halt::split(self.prepare_recall_question(args, asked_by).await)? {
             Ok(prepared) => prepared,
-            Err(refused) => return Ok(refused),
+            Err(answer) => return Ok(answer),
         };
-        let view_run::Question {
-            view: _,
-            mut query,
-            asks: question_asks,
-            runs: _,
-        } = question;
+        let mut query = question.query;
+        let asks = question.asks;
         let include = query.include;
+        let wanted_status = include.status;
+        let near = query.select.near;
+        let as_of = asks.overdue;
+        let readiness_asked = asks.ready.as_ref().map(|r| r.ask);
+        let want_charter = args.charter.unwrap_or(false);
+        let asked_prose = args.prose.unwrap_or(false);
         let record_keys = args.record_keys.as_deref();
+        // The same window the writes behind a key get, for the same reason: a
+        // key with a thousand spellings would otherwise bury the caller who
+        // asked one narrow question.
+        let most_values = args
+            .values_most
+            .map_or(graph::WRITES_SHOWN, |most| most as usize);
         let through_view = |refused: MemoryError| -> MemoryError {
-            match (&view_named, refused) {
+            match (&args.view, refused) {
                 (Some(name), MemoryError::InvalidQuery(words))
                     if where_is_the_views && args.expression.is_some() =>
                 {
@@ -2350,7 +2331,7 @@ impl Jojobot {
                 .subject
                 .as_ref()
                 .is_some_and(|subject| subject.kind() == Some(EntityKind::SESSION));
-        let narrowing = only_keys.as_deref().map(|keys| KeyNarrowing {
+        let narrowing = args.keys.as_deref().map(|keys| KeyNarrowing {
             keys,
             by_view: keys_from_view,
         });
@@ -2401,7 +2382,8 @@ impl Jojobot {
             let (row, _) = listing.whole(unmarked.as_ref().unwrap_or(object));
             crate::answer::served_len(&row) + 1 + held_floor
         };
-        let board_requested = view_named
+        let board_requested = args
+            .view
             .as_deref()
             .is_some_and(|name| view_handle(name).as_str() == "view:board");
         // A named read pages records; its offset never cuts an object window.
@@ -2427,7 +2409,6 @@ impl Jojobot {
             } else {
                 (window, None)
             };
-        let asks = question_asks;
         let carriers = self.carriers();
         // **What the operator mapped their status words to**, read once and
         // only for an overdue question: a word mapped to `done` finishes a work
@@ -3033,7 +3014,7 @@ impl Jojobot {
         }
         let marks_asked: Vec<String> = {
             let describing = crate::seed::describing_keys();
-            only_keys
+            args.keys
                 .iter()
                 .flatten()
                 .filter(|key| describing.contains(key))
@@ -3664,7 +3645,7 @@ impl Jojobot {
         // numbers or dates owes the caller the line saying so**: ten sorts before
         // two as text, and nothing else in the answer would show the key was
         // never declared.
-        if let (Some(asked), Some(ordered)) = (args.order.as_ref(), ordered)
+        if let (Some(asked), Some(ordered)) = (query.select.order.as_ref(), ordered)
             && ordered.read_as_text_though_it_looks_otherwise
         {
             read_layers.push(note(
@@ -3730,10 +3711,18 @@ impl Jojobot {
             .iter()
             .chain(&uncut)
             .all(|object| object.connected.is_empty());
+        // **Kept for the answer.** Both resolved declarations live in the
+        // query, and an answer that selects nothing under them has to be
+        // able to say what they are.
+        let asked_answers = &query.select.answers_type;
+        let asked_fits = query
+            .follow
+            .as_ref()
+            .and_then(|walk| walk.fits_type.as_ref());
         let described: Vec<&DeclaredType> = asked_answers
             .iter()
             .filter(|_| nothing_selected)
-            .chain(asked_fits.iter().filter(|_| nothing_reached))
+            .chain(asked_fits.filter(|_| nothing_reached))
             .collect();
         if !described.is_empty() {
             read_layers.push(Layer::core(
@@ -4158,24 +4147,16 @@ impl Jojobot {
     /// here reads a second way, and none of the writes behind the newest ride
     /// along. An address that names nothing is named in its own place in the
     /// list and the others are served.
-    async fn recall_records(
-        &self,
-        args: &RecallArgs,
-        addresses: &[String],
-    ) -> Result<Answer, McpError> {
+    fn recall_records(&self, args: &RecallArgs, addresses: &[String]) -> Result<Answer, Halt> {
         let details_asked = args.details.unwrap_or(false) || args.record_keys.is_some();
         if let Some(refusal) = selection_beside_records(args, addresses) {
-            return memory_declined("recall", MemoryError::InvalidQuery(refusal));
+            return Err(refusal::invalid(refusal));
         }
         if addresses.is_empty() {
-            return memory_declined(
-                "recall",
-                MemoryError::InvalidQuery(
-                    "records names no address: send at least one, as kind:slug#fN, or leave \
-                     records off"
-                        .into(),
-                ),
-            );
+            return Err(refusal::invalid(
+                "records names no address: send at least one, as kind:slug#fN, or leave \
+                 records off",
+            ));
         }
         let mut answered = Vec::with_capacity(addresses.len());
         let mut omitted = vec![wire::Omissions::default(); addresses.len()];
@@ -4187,37 +4168,30 @@ impl Jojobot {
                     continue;
                 }
             };
-            match self.reads.claim_history(&address) {
+            let record = match self.reads.claim_history(&address) {
                 Ok(writes) => match writes.last() {
                     Some(newest) => {
-                        answered.push(record_json(
-                            &address,
-                            newest,
-                            writes.len(),
-                            details_asked,
-                            account,
-                        ));
+                        record_json(&address, newest, writes.len(), details_asked, account)
                     }
-                    None => answered.push(missing_record(asked, "the record holds no write")),
+                    None => missing_record(asked, "the record holds no write"),
                 },
                 Err(
                     miss @ (MemoryError::UnknownEntity { .. } | MemoryError::UnknownFact { .. }),
-                ) => answered.push(missing_record(asked, &miss.to_string())),
+                ) => missing_record(asked, &miss.to_string()),
                 // **A thing merged away that maps nothing at this address** is
                 // named where it was asked, with the survivor to read, like a
                 // thing that is not there. A looped chain is stored damage and
                 // still refuses the call.
-                Err(MemoryError::AlreadyMerged { attempted, into }) => {
-                    answered.push(missing_record(
-                        asked,
-                        &format!(
-                            "'{attempted}' was merged into '{into}', and the merge maps no \
-                             record to this address: read '{into}' for what it holds now"
-                        ),
-                    ));
-                }
-                Err(refused) => return memory_declined("recall", refused),
-            }
+                Err(MemoryError::AlreadyMerged { attempted, into }) => missing_record(
+                    asked,
+                    &format!(
+                        "'{attempted}' was merged into '{into}', and the merge maps no \
+                         record to this address: read '{into}' for what it holds now"
+                    ),
+                ),
+                Err(error) => return Err(refusal::query_error(error)),
+            };
+            answered.push(record);
         }
         if let Some(keys) = &args.record_keys {
             for (record, account) in answered.iter_mut().zip(&mut omitted) {

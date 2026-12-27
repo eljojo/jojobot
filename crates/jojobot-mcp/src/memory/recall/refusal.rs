@@ -1,5 +1,13 @@
 use super::*;
 
+pub(super) fn query_error(error: MemoryError) -> Halt {
+    Halt::declined("recall", error)
+}
+
+pub(super) fn invalid(words: impl Into<String>) -> Halt {
+    query_error(MemoryError::InvalidQuery(words.into()))
+}
+
 /// **The refusal for a name that is no view.** The views that exist ride in the
 /// sentence rather than as candidates: a candidate carries a reason the guard
 /// flagged it, and none of these was flagged, they are simply what there is.
