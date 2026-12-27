@@ -5,7 +5,9 @@ use crate::log::claims::entity_write::{
     ArchiveRequest, entity_named, prepare_add_entity, prepare_archive, prepare_overlay_edit,
     prepare_restore, prepare_update_entity, written_about,
 };
-use crate::memory::{Entity, EntityPatch, NewEntity, guard};
+use crate::log::claims::{RenameRequest, prepare_rename};
+use crate::log::mail::Post;
+use crate::memory::{self, Entity, EntityPatch, NewEntity, guard};
 
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
@@ -135,6 +137,34 @@ impl Turn<'_> {
                 "{thing} was there before this write, so the claim is captured like any other"
             ))),
         }
+    }
+
+    /// **A handle renamed**, with the claim that keeps the reason for a name that resembles
+    /// another. A rename that would change who may read a message is refused.
+    pub fn rename(&mut self, request: &RenameRequest) -> Result<Entity, MemoryError> {
+        let (from, to) = (&request.from, &request.to);
+        if Post::from(self.before).changes_readers(from, to) {
+            let (from, to) = (from.clone(), to.clone());
+            return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to });
+        }
+        let events = prepare_rename(&self.now, &self.now.declared_types(), request)?;
+        self.admit(events);
+        let lifted = memory::Override::new(request.token.as_deref(), request.reason.as_deref());
+        if let Some(reason) = lifted.kept_reason() {
+            let held = Reads::fields_from(&self.now, to)?;
+            let held = held.get(guard::TOLD_APART_BY).map(String::as_str);
+            let name = entity_named(&self.now, to.as_str())?.name;
+            let run = self.run.as_ref().map(|run| run.0.as_str());
+            let kept = memory::rename_reason::claim(to, &name, held, reason, request.day, run);
+            // A name in the reason is no name of the rename's own.
+            self.note(kept).map_err(|refused| match refused {
+                MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
+                    "the reason names '{attempted}', and nothing is known by that name"
+                )),
+                refused => refused,
+            })?;
+        }
+        entity_named(&self.now, to.as_str())
     }
 
     /// **A read can carry the thing's own row whole**, or the row is no bigger than it was.

@@ -10,9 +10,6 @@
 //! - `UnknownOwner`: the sender's and the addressee's things are read before the
 //!   box is made, and no verb removes a thing
 //!   (`jojobot-domain/src/log/mail/handle.rs`).
-//! - `OwnerHasMultipleBoxes`: a post to a bot is `NoSuchAddressee` first, a post
-//!   to the operator `OperatorsBox` and a read `NoBoxFor`, and a rename refuses it
-//!   as `InvalidEntity` (`move_box`, `jojobot-domain/src/log/claims/turn/thing.rs`).
 //! - `InvalidName`: a box is named from a handle, and no verb takes a box name
 //!   (`MailboxName::named_for`, `jojobot-domain/src/mailbox.rs`).
 //! - `RoleTaken`: a claim at the door answers `refused` in its claim block and

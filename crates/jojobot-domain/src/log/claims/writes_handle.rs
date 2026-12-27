@@ -18,7 +18,7 @@ use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, st
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{
-    ClaimEvent, MergeRequest, Reads, RenameRequest, State, job, prepare_merge, prepare_rename,
+    ClaimEvent, MergeRequest, Reads, RenameRequest, State, job, prepare_merge,
 };
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
@@ -534,36 +534,14 @@ impl Writes {
             reason: resemblance.reason.map(str::to_string),
         };
         let run = session.map(str::to_string);
-        let renamed = self.decide(by(None), run.clone(), move |turn| {
+        let renamed = self.decide(by(None), run, move |turn| {
             let request = RenameRequest {
                 caller: turn.bot().cloned(),
                 ..request
             };
-            let (from, to) = (&request.from, &request.to);
-            if Post::from(turn.before).changes_readers(from, to) {
-                let (from, to) = (from.clone(), to.clone());
-                return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to });
-            }
-            let events = prepare_rename(&turn.now, &turn.now.declared_types(), &request)?;
-            turn.admit(events);
-            if let Some(reason) = &kept_reason {
-                let held = Reads::fields_from(&turn.now, to)?;
-                let held = held.get(memory::guard::TOLD_APART_BY).map(String::as_str);
-                let name = entity_named(&turn.now, to.as_str())?.name;
-                let run = run.as_deref();
-                let kept = memory::rename_reason::claim(to, &name, held, reason, date, run);
-                // A name in the reason is no name of the rename's own.
-                turn.note(kept).map_err(|refused| match refused {
-                    MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
-                        "the reason names '{attempted}', and nothing is known by that name"
-                    )),
-                    refused => refused,
-                })?;
-            }
-            Ok((
-                entity_named(&turn.now, to.as_str())?,
-                landed(Some(to), None),
-            ))
+            let entity = turn.rename(&request)?;
+            let landed = landed(Some(&request.to), None);
+            Ok((entity, landed))
         });
         answered(renamed.await)
     }
