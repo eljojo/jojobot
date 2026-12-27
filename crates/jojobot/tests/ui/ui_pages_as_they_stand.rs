@@ -377,12 +377,12 @@ async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back
     let board = seeded_log_board().await;
     let handles = [
         "topic:beta",
-        "topic:delta",
         "topic:epsilon",
         "topic:gamma",
         "topic:kappa",
         "topic:lambda",
-        "topic:omega",
+        "topic:omicron",
+        "topic:upsilon",
     ];
     let pointing = |handle: &str, said: &str| {
         let mut fact = build_new_fact(EntityId(handle.into()), said, Date::constant(2026, 3, 5));
@@ -419,14 +419,14 @@ async fn around_lists_six_neighbours_once_each_and_marks_a_first_link_taken_back
     assert_eq!(around.matches(">topic:beta</a>").count(), 1, "{around}");
     assert!(around.contains(">topic:beta</a> (taken back)"), "{around}");
     assert!(
-        !around.contains(">topic:delta</a> (taken back)"),
+        !around.contains(">topic:epsilon</a> (taken back)"),
         "{around}"
     );
     assert!(
-        around.contains(">topic:lambda</a> · 2 more</td>"),
+        around.contains(">topic:omicron</a> · 2 more</td>"),
         "{around}"
     );
-    assert!(!around.contains(">topic:omega</a>"), "{around}");
+    assert!(!around.contains(">topic:upsilon</a>"), "{around}");
 }
 
 /// The search page cuts a claim at 160 characters and escapes what is left, so
@@ -489,7 +489,6 @@ async fn an_unknown_zone_or_an_unreadable_record_dates_the_front_page_in_utc() {
         .find(|(_, there)| *there != utc)
         .expect("one of the widest zones is on another day than UTC");
     let board = seeded_log_board().await;
-    add(&board, "topic:instance", "This instance").await;
     let zoned = |zone: &str| {
         let mut fact = build_new_fact(
             EntityId("topic:instance".into()),
