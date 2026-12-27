@@ -1145,3 +1145,41 @@ async fn a_status_filtered_parent_listing_names_its_unreadable_child() {
     assert_eq!(unreadable.len(), 1, "{after}");
     assert_eq!(unreadable[0]["handle"], "work:sigma", "{after}");
 }
+
+/// **A list of decisions serves the ones it can read when one is on a merge loop**
+/// (rule 130). What replaced a decision is looked up over every decision, and that
+/// lookup cannot answer beside a damaged one, whether it stands or is archived. The
+/// list is served, and it names a damaged one that it would have listed.
+#[tokio::test]
+async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
+    for archived in [false, true] {
+        let (jojobot, served) = crate::harness::handler_staged();
+        ensure(&jojobot, "decision:alpha").await;
+        ensure(&jojobot, "decision:gamma").await;
+        if archived {
+            served
+                .writes
+                .archive_entity(&EntityId("decision:gamma".into()), "struck out", None)
+                .await
+                .expect("the decision is archived");
+        }
+        served.damage_the_merge_chain_of("decision:gamma");
+
+        let answer = recall_json(
+            &jojobot,
+            with_args(of_nothing(), json!({"kind": "decision"})),
+        )
+        .await;
+
+        assert!(
+            listed(&answer).iter().any(|id| id == "decision:alpha"),
+            "archived {archived}: {answer}"
+        );
+        // An archived decision is not listed, so the list has no name to give.
+        assert_eq!(
+            answer["unreadable"].to_string().contains("decision:gamma"),
+            !archived,
+            "archived {archived}: {answer}"
+        );
+    }
+}

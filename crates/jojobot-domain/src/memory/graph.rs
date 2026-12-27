@@ -3328,7 +3328,12 @@ fn retired_replacers<'a>(
         .iter()
         .filter(|e| e.kind == super::EntityKind::DECISION && e.archived.is_some())
     {
-        if let Some(target) = store.fields(&retired.id)?.get("replaces") {
+        let fields = match store.fields(&retired.id) {
+            Ok(fields) => fields,
+            Err(MemoryError::StoredDamage { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        if let Some(target) = fields.get("replaces") {
             replaces_of
                 .entry(EntityId(target.trim().to_string()))
                 .or_default()
@@ -3933,7 +3938,15 @@ async fn walk_past(
                     };
                     let asked: Vec<&Entity> =
                         entities.iter().filter(|e| e.id == wanted.id).collect();
-                    for id in replacement_chain_among(store, retired, &asked)? {
+                    // **A damaged decision refuses the lookup over all of them**,
+                    // and the page is served without it (rule 130): the read of
+                    // the damaged thing names it.
+                    let chain = match replacement_chain_among(store, retired, &asked) {
+                        Ok(chain) => chain,
+                        Err(MemoryError::StoredDamage { .. }) => Vec::new(),
+                        Err(error) => return Err(error),
+                    };
+                    for id in chain {
                         if let Some(replacer) = entities.iter().find(|e| e.id == id) {
                             docs.push(read_doc(store, replacer, query, &mut reading).await?);
                         }
