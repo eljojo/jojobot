@@ -279,3 +279,54 @@ async fn a_boot_that_cannot_finish_a_box_rename_says_the_name_is_taken() {
         ["SessionsSessionKeyIssued"]
     );
 }
+
+/// **No bot reads the operator's box, whatever its handle spells.** An old
+/// rename moved the thing and not its box, so this bot's handle gives the name of
+/// the operator's box. The bot reaches its own mail and none of the operator's.
+#[tokio::test]
+async fn a_bot_whose_handle_spells_the_operators_box_name_reads_none_of_it() {
+    let (story, one) = Story::begin_with_session("bot:otto").await;
+    an_operator(&story, &one).await;
+    one.add("bot:marge", "Marge").await;
+    let own = one
+        .attempt("post_message", json!({"to": "marge", "body": "the teapot is full"}))
+        .await;
+    story
+        .writes()
+        .rename_entity(
+            &jojobot_domain::memory::EntityId("bot:marge".into()),
+            &jojobot_domain::memory::EntityId(format!("bot:{AS_A_PERSONS_BOX}")),
+            None,
+            jiff::civil::date(2026, 6, 6),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename is admitted")
+        .written()
+        .expect("the rename lands");
+    let operators = one.attempt("post_message", to_the_operator()).await;
+    let own = own["id"].as_str().expect("an id").to_string();
+    let operators = operators["id"].as_str().expect("an id").to_string();
+
+    let bot = story.as_bot(&format!("bot:{AS_A_PERSONS_BOX}")).await;
+    let read = bot.attempt("read_mailbox", json!({})).await.to_string();
+    assert!(read.contains(&own), "its own mail: {read}");
+    assert!(!read.contains(&operators), "{read}");
+    for (tool, args) in [
+        ("read_mailbox", json!({"new_only": false})),
+        ("search", json!({"query": "kiln", "include_mail": true})),
+        ("list_sent", json!({})),
+        ("read_message", json!({"message_id": operators})),
+        ("mark_processed", json!({"message_id": operators})),
+    ] {
+        let answer = bot.attempt(tool, args).await.to_string();
+        assert!(!answer.contains("cold"), "{tool}: {answer}");
+        if tool == "search" {
+            assert!(!answer.contains(&operators), "{tool}: {answer}");
+        }
+        if matches!(tool, "read_message" | "mark_processed") {
+            assert!(answer.contains("blocked"), "{tool}: {answer}");
+        }
+    }
+}
