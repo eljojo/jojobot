@@ -9,7 +9,6 @@
 use jojobot_domain::testing::*;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use jojobot::app_api::Apps;
 use jojobot::{AppState, build_app_operating};

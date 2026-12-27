@@ -91,7 +91,7 @@ async fn made_with(
         turn.make(&new)?;
         claims
             .into_iter()
-            .try_for_each(|claim| turn.first(claim).map(|_| ()))?;
+            .try_for_each(|claim| turn.first_of_the_made(claim).map(|_| ()))?;
         Ok::<_, MemoryError>(((), String::new()))
     };
     memory
