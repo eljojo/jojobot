@@ -168,6 +168,33 @@ mod tests {
         }
     }
 
+    /// The store takes the group and the answer is lost. The caller sends the call again.
+    #[tokio::test]
+    async fn a_batch_whose_outcome_is_unknown_is_written_once_by_its_resend() {
+        use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+
+        let log = InMemoryLog::default();
+        let jojobot =
+            crate::session::testing::handler_over_store(std::sync::Arc::new(log.clone())).await;
+        ensure(&jojobot, "bot:otto").await;
+        ensure(&jojobot, "list:alpha").await;
+        let mut args = capture_args("list:alpha", "");
+        args["entries"] = json!(["alpha", "beta", "gamma"]);
+        args["request_id"] = json!("list-alpha");
+
+        log.inject(Fault::LandedWithNoFence).await;
+        let lost = served(&jojobot, "capture", args.clone()).await;
+        assert!(lost["wrote"] != true, "the outcome is not known: {lost}");
+
+        let resent = served(&jojobot, "capture", args).await;
+        assert!(resent.get("error").is_none(), "{resent}");
+        let facts = jojobot
+            .reads
+            .recall(&EntityId("list:alpha".into()))
+            .unwrap();
+        assert_eq!(facts.len(), 3, "the group is written once: {resent}");
+    }
+
     /// A handler with the bot whose request ids it is sent.
     async fn handler_of_a_bot() -> Jojobot {
         let (jojobot, _) = crate::harness::handler_staged();
