@@ -236,6 +236,7 @@
               "--message-format"
               "json-render-diagnostics"
               "--workspace"
+              "--features=jojobot/testing"
               # Every failing test binary shows in one run, not only the first.
               "--no-fail-fast"
             ];

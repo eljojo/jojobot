@@ -233,10 +233,10 @@ narrow: ## The inner loop: one crate's tests and lint, plus the format check
 # silently and the bar never sees it: this is the boundary bar, so it asks
 # the same question the artifact it gates is built from.
 test: ## Every fast suite (no network)
-	$(CARGO_BUILD) test --workspace --no-fail-fast --locked
+	$(CARGO_BUILD) test --workspace --features=jojobot/testing --no-fail-fast --locked
 
 lint: ## Clippy, warnings fatal
-	$(CARGO_BUILD) clippy --workspace --all-targets --locked -- -D warnings -D clippy::large_futures
+	$(CARGO_BUILD) clippy --workspace --all-targets --features=jojobot/testing --locked -- -D warnings -D clippy::large_futures
 
 # `cargo fmt` follows `mod` lines, and no `mod` line names a story file.
 STORIES = $(wildcard crates/jojobot/tests/user_stories/*.rs)
