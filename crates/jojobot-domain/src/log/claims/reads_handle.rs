@@ -149,7 +149,8 @@ impl Reads {
         self.over(|view| words::lent(&self.words).page(view, query))?
     }
 
-    /// Read every word there is, so that the first question finds them read.
+    /// Read every word that was not read yet, so that the next question finds them read, and say
+    /// how many texts that was.
     pub fn read_words(&self) -> Result<usize, MemoryError> {
         self.over(|view| words::lent(&self.words).level(view))
     }

@@ -81,6 +81,7 @@ struct Read {
 
 impl Words {
     /// **Bring the index level with a moment**: what changed since the last one is read again.
+    /// The answer is how many texts that was.
     pub(crate) fn level(&mut self, view: FamilyView<'_>) -> usize {
         let empty = FamilyImage::default();
         let before = self.level.replace(view.to_owned()).unwrap_or(empty);
@@ -135,13 +136,15 @@ impl Words {
             let most = told(before).max(told(view));
             stale.extend((0..most).map(|at| Key::Beat(run.clone(), at)));
         }
+        let mut again = 0;
         for key in stale {
             self.take_out(&key);
             if let Some(read) = self.read(view, &key) {
                 self.put_in(key, read);
+                again += 1;
             }
         }
-        self.texts.len()
+        again
     }
 
     /// The claims that name a thing, by their words, their edge, their refs or a key.

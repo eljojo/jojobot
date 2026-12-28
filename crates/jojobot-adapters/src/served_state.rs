@@ -27,12 +27,15 @@ use crate::writer::publish::Change;
 #[derive(Clone)]
 pub struct ServedState {
     writer: Writer,
+    /// One handle, so one index of the words: every reader answers from the one the start fills.
+    reads: Reads,
 }
 
 impl ServedState {
     /// The state of `writer`'s own State, whichever ledgers it opens.
     pub fn over(writer: Writer) -> ServedState {
-        ServedState { writer }
+        let reads = Reads::new(Arc::new(writer.clone()), Arc::new(|| Ok(())));
+        ServedState { writer, reads }
     }
 
     /// **The handle the process writes memory through**: the verbs decide over the claims
@@ -54,7 +57,7 @@ impl ServedState {
 
     /// **The reads of the State.**
     pub fn reads(&self) -> Reads {
-        Reads::new(Arc::new(self.writer.clone()), Arc::new(|| Ok(())))
+        self.reads.clone()
     }
 
     /// **Lay the renewals `home` holds over the State**, in the writer's queue. The error
