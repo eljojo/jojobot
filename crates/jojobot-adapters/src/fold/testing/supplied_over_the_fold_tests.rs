@@ -301,9 +301,18 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     for text in &texts {
         // A render is held to the listing and the markers of the collections that
         // number, with no synthetic member.
+        // The State also follows a number under a name its collection gave up. A
+        // listing holds no former name.
+        let expected = if *text == format!("saw @{before}/1 again") {
+            format!("saw @{after}/1 again")
+        } else if *text == format!("saw @{before}/9 again") {
+            format!("saw @{after}/9 (no such handle) again")
+        } else {
+            rendered(&shipped_kinds, text, whole.as_slice())
+        };
         assert_eq!(
             served(&provisioned.reads, text),
-            rendered(&shipped_kinds, text, whole.as_slice()),
+            expected,
             "a render of {text:?}"
         );
         let reference = roster_for_whole(&provisioned.reads, &[text.as_str()])
