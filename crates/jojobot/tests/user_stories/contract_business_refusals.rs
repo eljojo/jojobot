@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::dsl::{Session, Story};
+use super::dsl::Story;
 
 /// **A call with two faults is answered for one of them**, and these are the
 /// ones that answer.

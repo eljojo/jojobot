@@ -743,7 +743,6 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let failed = Ports {
         clock: jojobot_domain::clock::Clock::default(),
         sessions: jojobot_domain::log::testing::unlent_sessions(),
-        ..ports.clone()
     };
     let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));
     let first_failed = scrape(metrics.clone(), failed.clone()).await;

@@ -5,7 +5,6 @@
 use serde_json::{Value, json};
 
 use super::contract_refusal_table::{Call, Row, check, first, marge};
-use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
 fn a_colleague() -> Call {

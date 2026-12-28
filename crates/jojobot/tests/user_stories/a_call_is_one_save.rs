@@ -4,9 +4,9 @@
 //! sent again under its `request_id` writes all of it, and a third send answers from the
 //! receipt of the second.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::dsl::{Answer, Story};
+use super::dsl::Story;
 
 /// How many versions the thing's own row has.
 async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
