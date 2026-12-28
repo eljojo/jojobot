@@ -152,18 +152,23 @@ impl Rules<'_> {
             .filter(|(key, _)| !laid.patch.derived.contains(key))
             .map(|(key, value)| (key, value.unwrap_or_default()))
             .collect();
+        // A new claim is judged by what it names itself, an edit by what the thing ends with.
+        let new = laid.before.is_none();
         let moved = |rule: &&memory::GuardedKey| {
             let (held, named) = (before.get(rule.key), sent.get(rule.key));
             match rule.may {
-                MayWrite::RequestGeneration => named.is_some(),
+                MayWrite::RequestGeneration => {
+                    let mut cleared = laid.patch.clear_fields.iter();
+                    named.is_some() || cleared.any(|key| key.trim() == rule.key)
+                }
                 _ => {
-                    held != after.get(rule.key)
-                        || named.is_some_and(|value| Some(value.trim()) != held.map(|v| v.trim()))
+                    let other = |value: &String| Some(value.trim()) != held.map(|v| v.trim());
+                    held != after.get(rule.key) || new && named.is_some_and(other)
                 }
             }
         };
         let moved: Vec<_> = GUARDED_KEYS.iter().filter(moved).collect();
-        let named = sent.into_iter().chain(after.clone()).collect();
+        let named = if new { sent } else { after.clone() };
         let lineage =
             memory::chart_wanted(&laid.handle, &moved, &named).map(|named| memory::Lineage {
                 creating: self.creating,
