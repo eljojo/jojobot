@@ -805,11 +805,20 @@ mod production_wait_tests {
 #[cfg(test)]
 mod old_build_tests {
     use super::*;
-    use crate::harness::{Served, TEST_SID, json_of, make_bot};
+    use crate::harness::{Served, TEST_SID, json_of};
     use crate::session::testing::connection;
     use jojobot_adapters::testing::log_harness::LogHarness;
     use jojobot_domain::log::testing::InMemoryLog;
     use jojobot_domain::log::{Append, BatchId, LogStore, Position, SealedBatch};
+
+    const CONTENT: &str = "the flue is cold";
+
+    fn capture_arguments() -> Value {
+        serde_json::json!({
+            "subject": "bot:otto", "content": CONTENT, "provenance": "inference",
+            "request_id": "alpha", "sid": TEST_SID,
+        })
+    }
 
     /// The log with one more batch of one event, as the build before this one appended it.
     async fn append_stored(log: &InMemoryLog, id: &str, event: Value) {
@@ -833,89 +842,71 @@ mod old_build_tests {
         assert!(matches!(appended, Append::Committed(_)), "{appended:?}");
     }
 
-    /// A start over what `log` holds, as a restart makes it.
-    async fn started_over(log: &InMemoryLog) -> Jojobot {
+    async fn booted_over(log: &InMemoryLog) -> LogHarness {
         let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
             .into_iter()
             .chain(crate::seed::shipped_types())
             .collect();
-        let harness = LogHarness::boot_over(log.clone(), &crate::provisions(), &shipped).await;
-        connection(Served::of(harness))
+        LogHarness::boot_over(log.clone(), &crate::provisions(), &shipped).await
     }
 
     /// The envelope the build before this one stored a ledger event in.
     fn stored_by_the_old_build(kind: &str, part: Option<&str>, payload: Value) -> Value {
         serde_json::json!({
             "event_kind": kind, "meaning_version": 1, "actor": null, "run": null,
-            "session_card": null, "request": "alpha", "part": part, "occurred_at": null,
+            "session_card": null, "request": "beta", "part": part, "occurred_at": null,
             "written_at": null, "imported_source_time": null, "payload": payload,
         })
     }
 
-    /// **A capture as the dispatch runs it**, with its request id: a spent id answers from the
-    /// ledger and the verb does not run.
-    async fn captured(jojobot: &Jojobot, id: &str) -> Value {
-        let arguments = serde_json::json!({
-            "subject": "bot:otto", "content": "the flue is cold", "provenance": "inference",
-            "request_id": id, "sid": TEST_SID,
-        });
-        let params = CallToolRequestParams::new("capture")
-            .with_arguments(arguments.as_object().expect("an object").clone());
-        let context = jojobot.call_context(Some(TEST_SID), "capture", false);
-        match jojobot.begin_request(&params, &context).await {
-            Begun::Repeat(receipt) => body_of(&receipt),
-            Begun::Fresh(scope, _flight) => {
-                let answer = jojobot_domain::request::within(
-                    scope.clone(),
-                    jojobot.call("capture", arguments),
-                )
-                .await
-                .expect("a capture answers");
-                let body = json_of(&answer);
-                let answered = CallToolResult::success(vec![ContentBlock::text(body.to_string())]);
-                jojobot
-                    .end_request(&scope, &CallToolResponse::Complete(answered))
-                    .await;
-                body
-            }
-            Begun::Absent | Begun::Refused(_) => panic!("the call has an id and takes its turn"),
-        }
-    }
-
-    fn body_of(result: &CallToolResult) -> Value {
-        serde_json::from_str(&result.content[0].as_text().expect("text").text).expect("json")
-    }
-
-    /// **A write the build before this one left half made is not made again.** That build saved a
-    /// write in parts, each under the request id, and one last event closed it. With no closing
-    /// event, the same call sent again writes nothing and says that the write may not be whole.
-    /// With it, the kept answer comes back as a repeat.
-    #[tokio::test]
-    async fn a_request_the_old_build_left_in_parts_is_answered_and_not_made_again() {
+    /// **A log the build before this one wrote**: a bot with one claim, and the events of a
+    /// write that build saved in parts under the id `alpha`. `answer` is the kept answer of the
+    /// event that closed the write; with none, the log has no such event.
+    async fn old_log(answer: Option<&Value>) -> InMemoryLog {
         let log = InMemoryLog::default();
-        let first = started_over(&log).await;
-        make_bot(&first, "otto").await;
-        let claims = |jojobot: Jojobot| async move {
-            let recalled = json_of(
-                &jojobot
-                    .call(
-                        "recall",
-                        serde_json::json!({"subject": "bot:otto", "facts": true, "sid": TEST_SID}),
-                    )
-                    .await
-                    .expect("recall answers"),
-            );
-            recalled.to_string().matches("the flue is cold").count()
-        };
+        let first = booted_over(&log).await;
+        let otto = EntityId("bot:otto".into());
+        first
+            .writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                otto.clone(),
+                "Otto".to_string(),
+                "the case",
+            ))
+            .await
+            .expect("the log takes the bot")
+            .written()
+            .expect("the bot is not blocked");
 
-        // The same write under another id gives the request as this build reads it.
-        let made = captured(&first, "seed").await;
+        // The claim is written under another id, which gives the request of this call as this
+        // build reads it.
+        let arguments = capture_arguments();
+        let seed = Request {
+            bot: otto.clone(),
+            id: RequestId::parse("seed").expect("an id"),
+            verb: "capture".to_string(),
+            digest: digest_of(&canonical_arguments(
+                arguments.as_object().expect("an object"),
+            )),
+        };
+        let claim = jojobot_domain::testing::build_new_fact(
+            otto.clone(),
+            CONTENT,
+            jiff::civil::date(2026, 10, 1),
+        );
+        let job = crate::memory::capture_job::engine_capture_job(
+            &jojobot_domain::clock::Clock::default(),
+        );
+        let writing =
+            jojobot_domain::request::within(Scope::new(seed), first.writes.capture(claim));
+        jojobot_domain::log::claims::job::within(job, writing)
+            .await
+            .expect("the claim is written")
+            .written()
+            .expect("the claim is not blocked");
         let seed = first
             .writes
-            .spent(
-                &EntityId("bot:otto".into()),
-                &RequestId::parse("seed").expect("an id"),
-            )
+            .spent(&otto, &RequestId::parse("seed").expect("an id"))
             .await
             .expect("the ledger reads")
             .expect("the seed spent its id");
@@ -935,33 +926,73 @@ mod old_build_tests {
             ),
         )
         .await;
-        let half = started_over(&log).await;
-        let repeated = captured(&half, "alpha").await;
-        assert_eq!(repeated["repeat"], true, "{repeated}");
-        assert_eq!(repeated["landed"]["part"], "entity", "{repeated}");
-        let told = repeated["landed"]["unfinished"]
-            .as_str()
-            .unwrap_or_else(|| panic!("it says the write may not be whole: {repeated}"));
-        assert!(!told.contains('\n') && !told.contains("  "), "{told}");
-        assert!(repeated.get("arguments_differed").is_none(), "{repeated}");
-        assert_eq!(claims(half).await, 1, "only the seed's claim");
+        if let Some(answer) = answer {
+            let kept = CallToolResult::success(vec![ContentBlock::text(answer.to_string())]);
+            let closed = Commit {
+                request,
+                receipt: Some(serde_json::to_string(&kept).expect("a receipt")),
+                ..seed
+            };
+            append_stored(
+                &log,
+                "old:completed",
+                stored_by_the_old_build(
+                    "LedgerRequestCompleted",
+                    None,
+                    serde_json::json!({"commit": closed, "required_parts": ["entity", "claim"]}),
+                ),
+            )
+            .await;
+        }
+        log
+    }
 
-        let closed = Commit { request, ..seed };
-        append_stored(
-            &log,
-            "old:completed",
-            stored_by_the_old_build(
-                "LedgerRequestCompleted",
-                None,
-                serde_json::json!({"commit": closed, "required_parts": ["entity", "claim"]}),
-            ),
-        )
-        .await;
-        let whole = started_over(&log).await;
-        let repeated = captured(&whole, "alpha").await;
-        assert_eq!(repeated["repeat"], true, "{repeated}");
-        assert_eq!(repeated["address"], made["address"], "{repeated}");
-        assert!(repeated.get("landed").is_none(), "{repeated}");
-        assert_eq!(claims(whole).await, 1, "only the seed's claim");
+    /// The call of id `alpha`, sent to a start over `log`: its answer, and how many claims the
+    /// bot holds with that content afterwards.
+    async fn sent_again(log: &InMemoryLog) -> (Value, usize) {
+        let jojobot = connection(Served::of(booted_over(log).await));
+        let arguments = capture_arguments();
+        let params = CallToolRequestParams::new("capture")
+            .with_arguments(arguments.as_object().expect("an object").clone());
+        let context = jojobot.call_context(Some(TEST_SID), "capture", false);
+        let Begun::Repeat(answer) = jojobot.begin_request(&params, &context).await else {
+            panic!("a spent id answers as a repeat");
+        };
+        let answer =
+            serde_json::from_str(&answer.content[0].as_text().expect("text").text).expect("json");
+        let recalled = json_of(
+            &jojobot
+                .call(
+                    "recall",
+                    serde_json::json!({"subject": "bot:otto", "facts": true, "sid": TEST_SID}),
+                )
+                .await
+                .expect("recall answers"),
+        );
+        (answer, recalled.to_string().matches(CONTENT).count())
+    }
+
+    /// **A write the build before this one left half made is not made again.** That build saved a
+    /// write in parts, each under the request id, and one last event closed it. With no closing
+    /// event, the same call sent again writes nothing and says that the write may not be whole.
+    /// With it, the kept answer comes back as a repeat.
+    #[tokio::test]
+    async fn a_request_the_old_build_left_in_parts_is_answered_and_not_made_again() {
+        let (half, claims) = sent_again(&old_log(None).await).await;
+        assert_eq!(half["repeat"], true, "{half}");
+        assert_eq!(half["landed"]["part"], "entity", "{half}");
+        let told = half["landed"]["unfinished"]
+            .as_str()
+            .unwrap_or_else(|| panic!("it says the write may not be whole: {half}"));
+        assert!(!told.contains('\n') && !told.contains("  "), "{told}");
+        assert!(half.get("arguments_differed").is_none(), "{half}");
+        assert_eq!(claims, 1, "only the claim the log held");
+
+        let kept = serde_json::json!({"address": "bot:otto#f1", "wrote": true});
+        let (whole, claims) = sent_again(&old_log(Some(&kept)).await).await;
+        assert_eq!(whole["repeat"], true, "{whole}");
+        assert_eq!(whole["address"], kept["address"], "{whole}");
+        assert!(whole.get("landed").is_none(), "{whole}");
+        assert_eq!(claims, 1, "only the claim the log held");
     }
 }
