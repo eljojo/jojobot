@@ -17,77 +17,6 @@ async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
         .expect("a count of versions")
 }
 
-<<<<<<< aaac18b7bf:crates/jojobot/tests/user_stories/a_call_is_one_save.rs
-||||||| edb7deb7bf:crates/jojobot/tests/user_stories/request_ids_in_parts.rs
-#[tokio::test]
-async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:milhouse", "Milhouse").await;
-    s.call(
-        "archive_entity",
-        json!({ "handle": "person:milhouse", "reason": "listed twice" }),
-    )
-    .await;
-    let args = json!({
-        "handle": "person:milhouse", "reason": "it was real", "restore": true,
-        "request_id": "restore-1",
-    });
-    let claims = |answer: &Answer| answer.json()["objects"][0]["facts"].clone();
-
-    // ── the commit fails: the restore and the claim that records it are one act ──
-    story.fails_the_next_commit_of("restore");
-    let first = s.refused("archive_entity", args.clone()).await;
-    first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the entity was archived to begin with.
-    let listed = s.list("person").await;
-    assert!(
-        !listed.raw().contains("person:milhouse"),
-        "the restore alone is visible: {}",
-        listed.raw()
-    );
-    let held = s
-        .shape(
-            "what Milhouse holds",
-            json!({ "subject": "person:milhouse", "facts": true }),
-        )
-        .await;
-    assert_eq!(
-        claims(&held).as_array().map_or(0, Vec::len),
-        0,
-        "{}",
-        held.raw()
-    );
-
-    // ── the same call again writes both, once, with the reason it was archived ──
-    let finished = s.call("archive_entity", args.clone()).await.json();
-    assert_eq!(finished["restored"], true, "{finished}");
-    assert!(
-        finished["recorded_as"]
-            .as_str()
-            .is_some_and(|address| address.starts_with("person:milhouse#")),
-        "{finished}"
-    );
-    s.list("person").await.says("person:milhouse");
-    let held = s
-        .shape(
-            "what Milhouse holds",
-            json!({ "subject": "person:milhouse", "facts": true }),
-        )
-        .await;
-    assert_eq!(
-        claims(&held).as_array().map_or(0, Vec::len),
-        1,
-        "{}",
-        held.raw()
-    );
-    held.says("listed twice").says("it was real");
-
-    // ── a third send answers from the finished write ────────────────────────
-    let third = s.call("archive_entity", args).await.json();
-    assert_eq!(third["repeat"], true, "{third}");
-    assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-=======
 #[tokio::test]
 async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -156,7 +85,7 @@ async fn a_restore_whose_commit_failed_shows_neither_half_and_is_finished_by_sen
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
 }
->>>>>>> 7fc296b069:crates/jojobot/tests/user_stories/request_ids_in_parts.rs
+
 /// Whether the board holds a box of this name.
 async fn has_a_box(story: &Story, name: &str) -> bool {
     use jojobot_domain::mailbox::box_name;
