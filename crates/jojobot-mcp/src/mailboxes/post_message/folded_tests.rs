@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::harness::{as_bot, json_of};
-use crate::mailboxes::testing::{counts, mail_of, mailbox_handler, owning, send};
+use crate::mailboxes::testing::{counts, mail_of, mailbox_handler, mailbox_world, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind};
 use serde_json::json;
@@ -291,4 +291,51 @@ async fn a_post_over_an_unreadable_bots_listing_is_refused_with_retry_and_writes
 
     let landed = send(&jojobot, "bot:lisa", "bart", "the damper is stuck").await;
     assert_eq!(landed["mailbox"], "delta", "{landed}");
+}
+
+/// **A bot folded into itself through others is damage**, and a post to it is
+/// refused with nothing written. No verb writes such a loop, so the second merge
+/// is planted in the log. The same post before the planting is the positive.
+#[tokio::test]
+async fn a_post_to_a_bot_folded_into_itself_through_others_is_refused_as_damage() {
+    let (jojobot, served) = mailbox_world();
+    for bot in ["lisa", "marge", "bart"] {
+        owning(&jojobot, bot).await;
+    }
+    let object = |handle: &str| {
+        served
+            .beneath()
+            .read_claims(|state| state.resolve(handle).expect("the bot is there").clone())
+    };
+    let (lisa, marge) = (object("bot:lisa"), object("bot:marge"));
+    fold(&jojobot, "bot:lisa", "bot:marge").await;
+    let landed = send(&jojobot, "bot:lisa", "bart", "before the loop").await;
+    assert_eq!(landed["mailbox"], "marge", "{landed}");
+
+    served
+        .beneath()
+        .submit_events(vec![jojobot_domain::log::claims::emit::merge(
+            marge,
+            lisa,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+        )])
+        .await;
+    let answer = jojobot
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "after the loop"}),
+        )
+        .await;
+    let fix_by = match &answer {
+        Ok(answer) => json_of(answer)["fix_by"].clone(),
+        Err(refused) => refused
+            .data
+            .as_ref()
+            .map(|data| data["fix_by"].clone())
+            .unwrap_or_default(),
+    };
+    assert_eq!(fix_by, "person", "{answer:?}");
+    assert_eq!(mail_of(&jojobot).all().len(), 1, "nothing more is written");
 }
