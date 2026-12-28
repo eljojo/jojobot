@@ -39,14 +39,9 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
         (Some(check), None) => Ok(Receipt::Check(check.clone())),
         (None, Some(confirmed)) => {
             let on = parse_date(Some(&confirmed.on))?.ok_or_else(|| {
-                crate::answer::protocol_error(
-                    rmcp::model::ErrorCode::INVALID_PARAMS,
+                crate::answer::malformed(
                     "a confirmed receipt needs the day the operator confirmed it, `on`, as \
-                     YYYY-MM-DD"
-                        .to_string(),
-                    None,
-                    "ProtocolError",
-                    None,
+                     YYYY-MM-DD",
                 )
             })?;
             Ok(Receipt::Confirmed {
@@ -54,22 +49,17 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
                 at: confirmed.at.clone(),
             })
         }
-        _ => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
+        _ => Err(crate::answer::malformed(
             "a receipt names exactly one of `check` (what was checked, written so another agent \
              can run it again) and `confirmed` (the operator confirmed it: `on` the day, `at` \
-             where, a message id or the session)"
-                .to_string(),
-            None,
-            "ProtocolError",
-            None,
+             where, a message id or the session)",
         )),
     }
 }
 
 /// Names share one optional layer; the ordinary omission account names its read.
 pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
+    use crate::answer::compose::{Layer, Weight};
     let fields = body.as_object_mut()?;
     let mut names = serde_json::Map::new();
     for key in ["alternateName", "foldedNames"] {
@@ -77,32 +67,11 @@ pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer:
             names.insert(key.into(), value);
         }
     }
-    (!names.is_empty())
-        .then(|| Layer::new("aliases", Kind::Detail, Tier::High, "recall", names.into()).at_root())
-}
-
-/// **Whether the receipt holds a hint**, in its body or its layers.
-pub(crate) fn holds_a_hint(
-    body: &serde_json::Value,
-    layers: &[crate::answer::compose::Layer],
-) -> bool {
-    body.get("hint").is_some() || layers.iter().any(|layer| layer.name == "hint")
-}
-
-/// **Add `more` to a receipt's layers. A receipt holds one hint**, so a hint in
-/// `more` takes the place of the one the receipt already holds.
-pub(crate) fn take_over_hint(
-    body: &mut serde_json::Value,
-    layers: &mut Vec<crate::answer::compose::Layer>,
-    more: Vec<crate::answer::compose::Layer>,
-) {
-    if more.iter().any(|layer| layer.name == "hint") {
-        layers.retain(|layer| layer.name != "hint");
-        if let Some(object) = body.as_object_mut() {
-            object.remove("hint");
-        }
-    }
-    layers.extend(more);
+    (!names.is_empty()).then(|| {
+        Layer::note("aliases", names)
+            .weighing(Weight::High)
+            .merged()
+    })
 }
 
 /// **A write's core always ships.** Its aliases and advisory parts share the
@@ -112,7 +81,10 @@ pub(crate) fn composed_receipt(
     mut layers: Vec<crate::answer::compose::Layer>,
 ) -> crate::Answer {
     layers.extend(alias_layer(&mut body));
-    crate::Answer::new(body, Vec::new()).with_layers(&layers)
+    // A receipt holds one hint, the first there is.
+    let mut hinted = false;
+    layers.retain(|layer| layer.name != "hint" || !std::mem::replace(&mut hinted, true));
+    crate::Answer::new(body, layers)
 }
 
 #[cfg(test)]
@@ -217,8 +189,8 @@ mod tests {
         owning(&handler, "gamma").await;
         send(&handler, "otto", "gamma", "the shipment landed").await;
         let layers = vec![
-            Layer::core("alpha_note", "a".into()),
-            Layer::core("beta_note", "b".into()),
+            Layer::core("alpha_note", "a"),
+            Layer::core("beta_note", "b"),
         ];
         let bar = handler
             .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())

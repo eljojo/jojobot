@@ -938,8 +938,9 @@ pub async fn plant_a_live_receipt(
 /// makes the batch's id, so one database can hold several planted members. The
 /// answer is the position the member took.
 pub async fn plant_foreign_member(pool: &sqlx::MySqlPool, name: &str) -> u64 {
-    use jojobot_domain::teaching::events::{RunId, TeachingEvent};
-    let member = crate::teaching_log::codec::encode(&TeachingEvent::Cleared {
+    use jojobot_domain::log::RunId;
+    use jojobot_domain::teaching::events::TeachingEvent;
+    let member = crate::teaching_log::encode(&TeachingEvent::Cleared {
         run: RunId("homer".into()),
     });
     plant_member(pool, name, member).await

@@ -6,6 +6,7 @@
 //! then A). A plain value never counts: a status word cycles the same way.
 //! Nothing is stored and the line is the receipt's `hint` (rules 456, 498).
 
+use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::memory::{Fact, FactStatus};
 
 use super::*;
@@ -16,29 +17,23 @@ const ROTATION_LINE: &str = "This key has come back to an earlier person, which 
     `back`, add one entry per turn, and tick each entry `done` when it is taken, so the \
     list says whose go is next.";
 
-impl Jojobot {
-    /// The rotation sentence for a claim just written, or none. None when the claim sets
-    /// no key to a person who held it before, or when the thing could not be read: the
-    /// write landed, so a sentence that cannot be worked out is left off and logged.
-    pub(crate) async fn rotation_line(&self, written: &Fact) -> Option<&'static str> {
-        // **Decided from the write alone first**: most captures set no person, and
-        // each would otherwise read every claim of its thing.
-        if !written.sets.iter().any(|key| sets_a_person(written, key)) {
-            return None;
-        }
-        let held = self
-            .reads
-            .recall(&written.subject)
-            .inspect_err(|error| {
-                tracing::warn!(%error, subject = %written.subject, "a receipt could not read the claims of its thing");
-            })
-            .ok()?;
-        written
-            .sets
-            .iter()
-            .any(|key| comes_back(&held, written, key))
-            .then_some(ROTATION_LINE)
+/// The rotation sentence for a claim just written, or none when it sets no key to a person who
+/// held it before.
+pub(super) fn rotation_line(
+    now: &State,
+    written: &Fact,
+) -> Result<Option<&'static str>, MemoryError> {
+    // **Decided from the write alone first**: most captures set no person, and each would
+    // otherwise read every claim of its thing.
+    if !written.sets.iter().any(|key| sets_a_person(written, key)) {
+        return Ok(None);
     }
+    let held = Reads::recall_from(now, &written.subject)?;
+    let back = written
+        .sets
+        .iter()
+        .any(|key| comes_back(&held, written, key));
+    Ok(back.then_some(ROTATION_LINE))
 }
 
 /// Whether `written` sets `key` to a person that an earlier claim on the same thing set it

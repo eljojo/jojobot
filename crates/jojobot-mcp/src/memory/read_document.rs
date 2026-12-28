@@ -5,7 +5,7 @@
 
 use super::documents::{live_sections, section_text};
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::answer::compose::{Answer, Rows};
 use jojobot_domain::memory::document;
 
 /// Arguments to `read_document`.
@@ -158,39 +158,23 @@ impl Jojobot {
             .iter()
             .map(|held| (held.fact.address().to_string(), section_text(held)))
             .collect();
-        let items: Vec<PageItem> = live[offset..]
+        let addresses = live[offset..]
             .iter()
-            .map(|held| PageItem::new(serde_json::Value::from(held.fact.address().to_string())))
-            .collect();
+            .map(|held| held.fact.address().to_string().into());
         let total = live.len();
-        let page = Layer::items(
-            "addresses",
-            Kind::Core,
-            Tier::High,
-            "read_document",
-            Page {
-                items,
-                what: "sections",
-                offset,
-                limit: usize::MAX,
-                total,
-                not_shown: "not_shown",
-                by_id: None,
-            },
-        )
-        .with_frame(move |fields, selected| {
-            let markdown: String = selected
-                .iter()
-                .map(|address| texts[address.as_str().expect("a section address")].as_str())
-                .collect();
-            fields.insert("markdown".into(), markdown.into());
-            let end = offset + selected.len();
-            if end < total {
-                fields.insert("next_offset".into(), end.into());
-            } else {
-                fields.remove("next_offset");
-            }
-        });
-        Ok(Answer::new(body, vec![page]))
+        let page = Rows::new("addresses", "sections", addresses)
+            .page(offset, usize::MAX, total)
+            .with_frame(move |fields, selected| {
+                let markdown: String = selected
+                    .iter()
+                    .map(|address| texts[address.as_str().expect("a section address")].as_str())
+                    .collect();
+                fields.insert("markdown".into(), markdown.into());
+                let end = offset + selected.len();
+                if end < total {
+                    fields.insert("next_offset".into(), end.into());
+                }
+            });
+        Ok(Answer::new(body, Vec::new()).with_rows(page))
     }
 }

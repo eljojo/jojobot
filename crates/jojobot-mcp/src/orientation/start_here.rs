@@ -6,6 +6,7 @@
 pub(crate) mod descriptions;
 
 use super::*;
+use crate::teaching::skill_read;
 use jojobot_domain::log::claims::turn::Word;
 
 /// Arguments to `start_here` — **the one door**, with or without an identity.
@@ -258,19 +259,20 @@ impl Jojobot {
                     // session that already has it. A fetch with no `sid`, or a
                     // key that opens nothing, records nothing and still answers.
                     let reader = self.caller(args.sid.as_deref()).ok().flatten();
-                    self.first_contact(
-                        &format!("{}{}", crate::teaching::SKILL_READ_PREFIX, skill.name),
-                        reader.as_ref(),
-                    )
-                    .await;
-                    json_result(&serde_json::json!({
-                    "skill": {
-                        "name": skill.name,
-                        "when_to_use": skill.when_to_use,
-                        "body": skill.body,
-                    },
-                    "carried_session": carried,
-                    }))
+                    if let Some(reader) = reader {
+                        self.tell(&reader, &[skill_read(skill.name)].into()).await;
+                    }
+                    Ok(crate::Answer::new(
+                        serde_json::json!({
+                        "skill": {
+                            "name": skill.name,
+                            "when_to_use": skill.when_to_use,
+                            "body": skill.body,
+                        },
+                        "carried_session": carried,
+                        }),
+                        Vec::new(),
+                    ))
                 }
                 None => Ok(handle_declined(
                     wanted,
@@ -320,13 +322,16 @@ impl Jojobot {
                     .map(|s| s.body)
             };
             return match body {
-                Some(body) => json_result(&serde_json::json!({
-                    "section": {
-                        "name": wanted,
-                        "body": body,
-                    },
-                    "carried_session": carried,
-                })),
+                Some(body) => Ok(crate::Answer::new(
+                    serde_json::json!({
+                        "section": {
+                            "name": wanted,
+                            "body": body,
+                        },
+                        "carried_session": carried,
+                    }),
+                    Vec::new(),
+                )),
                 None => Ok(handle_declined(
                     wanted,
                     format!(

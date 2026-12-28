@@ -49,14 +49,8 @@ pub(crate) fn teaching_layers(names: &[Name]) -> Vec<crate::answer::compose::Lay
     names
         .iter()
         .map(|&(verb, sent, canonical)| {
-            answer::teaching_layer(
-                sent,
-                crate::answer::compose::Tier::Medium,
-                "recall",
-                &teaching(verb, canonical),
-            )
-            .taught_once(format!("argument-name:{verb}:{sent}"))
-            .outside_the_budget()
+            let lesson = format!("argument-name:{verb}:{sent}");
+            crate::answer::compose::Layer::lesson(sent, lesson, teaching(verb, canonical))
         })
         .collect()
 }

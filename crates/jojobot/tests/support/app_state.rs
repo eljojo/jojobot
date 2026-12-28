@@ -26,7 +26,6 @@ pub fn app_state(addr: SocketAddr, reads: Reads, writes: Writes) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         writes,
-        teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),

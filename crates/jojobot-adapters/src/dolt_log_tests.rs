@@ -724,13 +724,12 @@ async fn one_slot_upgrade_boot() {
     use tracing::instrument::WithSubscriber;
     let _counting = crate::log_snapshot::FINGERPRINT_SKIPS.lock().await;
     let (_scratch, mut server, pool, log) = fixture().await;
-    let event = crate::teaching_log::codec::encode(
-        &jojobot_domain::teaching::events::TeachingEvent::Recorded {
-            run: jojobot_domain::teaching::events::RunId("homer".into()),
+    let event =
+        crate::teaching_log::encode(&jojobot_domain::teaching::events::TeachingEvent::Recorded {
+            run: jojobot_domain::log::RunId("homer".into()),
             domain: "claims".into(),
             taught_at: jiff::Timestamp::UNIX_EPOCH,
-        },
-    );
+        });
     let first = batch("alpha", 0, &[&event]);
     appended(&log, &pool, Position(0), &first).await;
     let writer = crate::writer::Writer::default();
@@ -757,23 +756,15 @@ async fn one_slot_upgrade_boot() {
             .with_max_level(tracing::Level::INFO)
             .finish();
         let (boot_pool, boot_writer) = (pool.clone(), writer.clone());
-        let (restored, _keeper) = writer
+        writer
             .run(async move {
-                crate::teaching_log::serving_kept(&boot_pool, boot_writer)
+                boot_writer
+                    .open_ledgers(&boot_pool)
                     .with_subscriber(subscriber)
                     .await
             })
             .await
             .unwrap();
-        assert!(
-            jojobot_domain::teaching::Teachings::has_contact(
-                &restored,
-                &jojobot_domain::session::Sid("homer".into()),
-                "claims",
-            )
-            .await
-            .unwrap()
-        );
         let said = captured.text();
         assert!(
             said.lines()
@@ -798,6 +789,8 @@ async fn one_slot_upgrade_boot() {
             .await
             .unwrap();
         assert_eq!(restored.replica.applied, expected_head);
+        let homer = jojobot_domain::log::RunId("homer".into());
+        assert!(restored.replica.projection.teaching.told(&homer, "claims"));
         assert!(
             captured.text().contains("from_snapshot=true"),
             "{}",

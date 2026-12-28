@@ -118,7 +118,7 @@ impl Jojobot {
         )
         .await
         .map_err(|e| call.declined(e))?;
-        self.registry.note_merged(done.folded.as_str());
+        self.registry.seen().forget(done.folded.as_str());
         let mut layers = call
             .landed(duplicate.as_str(), &[&done.folded, &done.survivor.id])
             .await;
@@ -148,7 +148,7 @@ impl Jojobot {
                 done.survivor.id.as_str(),
             ),
         });
-        layers.extend(call.claims_taught().await);
+        layers.push(call.claims_taught());
         Ok(call.receipt(body, layers))
     }
 }

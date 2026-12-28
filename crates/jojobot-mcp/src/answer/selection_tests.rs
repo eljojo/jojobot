@@ -150,13 +150,7 @@ fn s6_interface_keeps_an_earlier_floor_account() {
     let earlier = compose(
         &Answer::new(
             json!({"status": "ok"}),
-            vec![Layer::new(
-                "detail",
-                Kind::Detail,
-                Tier::Low,
-                "recall",
-                json!("x".repeat(200)),
-            )],
+            vec![Layer::note("detail", json!("x".repeat(200))).weighing(Weight::High)],
         ),
         Budget {
             layers: 0,
@@ -701,13 +695,7 @@ fn s6_an_earlier_floor_account_survives_final_selection() {
     let earlier = compose(
         &Answer::new(
             json!({"status": "ok"}),
-            vec![Layer::new(
-                "detail",
-                Kind::Detail,
-                Tier::Low,
-                "recall",
-                json!("x".repeat(200)),
-            )],
+            vec![Layer::note("detail", json!("x".repeat(200))).weighing(Weight::High)],
         ),
         Budget {
             layers: 0,

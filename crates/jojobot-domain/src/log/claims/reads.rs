@@ -8,8 +8,6 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 
-#[cfg(any(test, feature = "testing"))]
-use super::Retirement;
 use super::{
     ClaimBody, FieldValue, KeyId, ObjectBody, ObjectVersion, ObservedWrite, Record, Revision,
     State, Write,

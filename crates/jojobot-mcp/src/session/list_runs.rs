@@ -5,7 +5,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::answer::compose::{Answer, Rows};
 
 /// How many runs come back when the caller does not say — the same twenty
 /// `search` and `list_sent` answer with, and for the same reason: an answer
@@ -108,7 +108,7 @@ impl Jojobot {
         let limit = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
         let offset = args.offset.map_or(0, |o| o as usize);
         let page = runs.into_iter().skip(offset).take(limit);
-        let rendered: Vec<PageItem> = page.map(PageItem::new).collect();
+        let rendered: Vec<_> = page.collect();
 
         let core = serde_json::json!({
             "bot": caller.bot.as_str(),
@@ -123,18 +123,10 @@ impl Jojobot {
         // none, names what it left out under not_shown with the offset that
         // reads on, and says past_the_end for an offset past the last run. The
         // count is measured on the runs it kept.
-        let page = Page {
-            items: rendered,
-            what: "runs",
-            offset,
-            limit,
-            total: held,
-            not_shown: "not_shown",
-            by_id: None,
-        };
-        let runs =
-            Layer::items("runs", Kind::Core, Tier::High, "list_runs", page).with_count("count");
-        Ok(Answer::new(core, vec![runs]))
+        let runs = Rows::new("runs", "runs", rendered)
+            .page(offset, limit, held)
+            .counted();
+        Ok(Answer::new(core, Vec::new()).with_rows(runs))
     }
 }
 

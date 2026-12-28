@@ -64,7 +64,6 @@ async fn start(dir: &Path, ahead: u64, expected: u64) -> Served {
         writes: booted.writes,
         reads: booted.reads,
         counting: booted.counting.clone(),
-        teachings: booted.teachings,
         registry: booted.registry,
         ui: None,
         clock: booted.clock,

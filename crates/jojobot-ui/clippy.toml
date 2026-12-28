@@ -9,9 +9,7 @@ future-size-threshold = 16384
 # to every public trait the domain exports, so a new port fails until it is
 # listed here or named there as no store.
 disallowed-types = [
-    { path = "jojobot_domain::memory::search::Search", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::usage::Counter", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
-    { path = "jojobot_domain::teaching::Teachings", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::log::LogStore", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::log::projection::FamilyLender", reason = "it lends the writer State; a page reads through jojobot_query_api::QueryHandle" },
     { path = "jojobot_domain::log::projection::FamilyPort", reason = "it reads and writes the event families; a page reads through jojobot_query_api::QueryHandle" },

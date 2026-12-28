@@ -1,3 +1,4 @@
+use super::ServingSnapshots;
 use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database, start_unhurried};
 use crate::writer::Writer;
@@ -13,12 +14,11 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_snaps
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     let writer = Writer::default();
-    let (teachings, snapshots) = crate::teaching_log::serving_kept(&pool, writer.clone())
-        .await
-        .unwrap();
+    writer.open_ledgers(&pool).await.unwrap();
+    let snapshots = ServingSnapshots::of(&writer).expect("the log is open");
     let head = snapshots.seam.applied().expect("the log holds a head");
     snapshots.after_import().await;
-    drop((teachings, snapshots));
+    drop(snapshots);
     writer.drain().await;
     drop(writer);
 
@@ -30,9 +30,8 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_snaps
         .unwrap();
 
     let writer = Writer::default();
-    let (teachings, snapshots) = crate::teaching_log::serving_kept(&pool, writer.clone())
-        .await
-        .unwrap();
+    writer.open_ledgers(&pool).await.unwrap();
+    let snapshots = ServingSnapshots::of(&writer).expect("the log is open");
     let replayed = DoltLog::unread(pool.clone())
         .load_snapshot()
         .await
@@ -55,16 +54,15 @@ async fn a_refused_stored_snapshot_is_replaced_by_boot_and_credited_to_its_snaps
         .unwrap()
         .expect("the boot snapshot remains stored");
     assert_eq!(stored, replayed, "a quiet log publishes no second snapshot");
-    drop((teachings, snapshots));
+    drop(snapshots);
     writer.drain().await;
     drop(writer);
 
     let writer = Writer::default();
-    let (teachings, snapshots) = crate::teaching_log::serving_kept(&pool, writer.clone())
-        .await
-        .unwrap();
+    writer.open_ledgers(&pool).await.unwrap();
+    let snapshots = ServingSnapshots::of(&writer).expect("the log is open");
     assert_eq!(snapshots.covered(), head, "the next boot restores from it");
-    drop((teachings, snapshots));
+    drop(snapshots);
     writer.drain().await;
     server.stop().await;
 }

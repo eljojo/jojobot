@@ -1,293 +1,84 @@
-//! **Teaching served from the event log.** The marks live in the one State the
-//! writer's seam holds. A contact or a clear is decided over it, in the writer's
-//! queue, and commits as one batch through the seam (decision log 292).
-//!
-//! **Boot** finds the marks in the State the log's boot restored.
+//! **The stored form of a teaching event**: the log envelope with a typed payload,
+//! as bytes. `meaning_version` is fixed when an event is written; an unknown kind
+//! or version is an error, never skipped (design section 3). The domain keeps no
+//! wire format, so the encoding lives here.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use jojobot_domain::log::Event;
+use jojobot_domain::teaching::events::TeachingEvent;
+use serde::{Deserialize, Serialize};
 
-use jiff::Timestamp;
-use jojobot_domain::log::projection::Member;
-use jojobot_domain::log::watch::{End, Operation, Rail, Watched};
-use jojobot_domain::session::Sid;
-use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State};
-use jojobot_domain::teaching::{TeachingError, Teachings};
+const MEANING_VERSION: u32 = 1;
+/// What every kind of this family starts with.
+pub(crate) const FAMILY: &str = "Teaching";
+const RECORDED: &str = "TeachingRecorded";
+const CLEARED: &str = "TeachingCleared";
 
-use crate::ledger_log::LedgerError;
-use crate::ledger_seam::Seam;
-use crate::writer::Writer;
-
-pub mod codec;
-
-/// **The teaching ledger a boot serves.** It is served from the event log. The
-/// writer's connection holds the one-writer lock, so a second process cannot
-/// start beside this one. One function for the boot and for the case that boots it with no
-/// instance record.
-pub async fn serving(
-    pool: &sqlx::MySqlPool,
-    writer: Writer,
-) -> Result<LoggedTeachings, TeachingError> {
-    serving_kept(pool, writer).await.map(|(ledger, _)| ledger)
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Payload {
+    Recorded {
+        domain: String,
+        taught_at: jiff::Timestamp,
+    },
+    Cleared {},
 }
 
-/// **The same boot, and the snapshots of the log it serves from.** The caller runs their
-/// loop and stops it at shutdown.
-pub async fn serving_kept(
-    pool: &sqlx::MySqlPool,
-    writer: Writer,
-) -> Result<
-    (
-        LoggedTeachings,
-        Arc<crate::snapshot_keeper::ServingSnapshots>,
-    ),
-    TeachingError,
-> {
-    // **One boot serves every family**: opening the log opens the writer's seam, and the
-    // snapshots count coverage from that boot.
-    writer
-        .open_ledgers(pool)
-        .await
-        .map_err(|e| TeachingError::Store(format!("the event log is unavailable: {e}")))?;
-    let seam = writer
-        .seam()
-        .ok_or_else(|| TeachingError::Store("the event log is not open on this writer".into()))?;
-    let snapshots = Arc::new(crate::snapshot_keeper::ServingSnapshots::of(seam.clone()));
-    let ledger = LoggedTeachings::over(writer, seam);
-    Ok((ledger, snapshots))
+/// Why stored bytes are not a teaching event this build understands.
+#[derive(Debug, thiserror::Error)]
+pub enum DecodeError {
+    #[error("a teaching event could not be read: {0}")]
+    Unreadable(String),
+    #[error("a teaching event has a kind or meaning this build does not know: {0} v{1}")]
+    Unknown(String, u32),
+}
+
+pub fn encode(event: &TeachingEvent) -> Vec<u8> {
+    let (kind, run, payload, source) = match event {
+        TeachingEvent::Recorded {
+            run,
+            domain,
+            taught_at,
+        } => (
+            RECORDED,
+            run,
+            Payload::Recorded {
+                domain: domain.clone(),
+                taught_at: *taught_at,
+            },
+            Some(*taught_at),
+        ),
+        TeachingEvent::Cleared { run } => (CLEARED, run, Payload::Cleared {}, None),
+    };
+    let envelope = Event {
+        run: Some(run.clone()),
+        occurred_at: source,
+        ..Event::new(kind, MEANING_VERSION, None, payload)
+    };
+    serde_json::to_vec(&envelope).expect("a teaching event is plain data")
+}
+
+pub fn decode(bytes: &[u8]) -> Result<TeachingEvent, DecodeError> {
+    let envelope: Event<Payload> =
+        serde_json::from_slice(bytes).map_err(|e| DecodeError::Unreadable(e.to_string()))?;
+    let run = envelope
+        .run
+        .ok_or_else(|| DecodeError::Unreadable("no run".to_string()))?;
+    match (
+        envelope.event_kind.as_str(),
+        envelope.meaning_version,
+        envelope.payload,
+    ) {
+        (RECORDED, MEANING_VERSION, Payload::Recorded { domain, taught_at }) => {
+            Ok(TeachingEvent::Recorded {
+                run,
+                domain,
+                taught_at,
+            })
+        }
+        (CLEARED, MEANING_VERSION, Payload::Cleared {}) => Ok(TeachingEvent::Cleared { run }),
+        (kind, version, _) => Err(DecodeError::Unknown(kind.to_string(), version)),
+    }
 }
 
 #[cfg(test)]
 mod tests;
-
-/// The teaching ledger, answered from the State the writer's seam holds.
-#[derive(Clone)]
-pub struct LoggedTeachings {
-    writer: Writer,
-    seam: Arc<Seam>,
-    watched: Watched,
-}
-
-fn run(sid: &Sid) -> RunId {
-    RunId(sid.as_str().to_string())
-}
-
-fn refused(error: LedgerError) -> TeachingError {
-    match error {
-        LedgerError::Indeterminate => TeachingError::Indeterminate,
-        LedgerError::Conflict => TeachingError::Conflict,
-        other => TeachingError::Store(other.to_string()),
-    }
-}
-
-impl LoggedTeachings {
-    pub fn watched_by(mut self, watched: Watched) -> Self {
-        self.watched = watched;
-        self
-    }
-
-    async fn observed<T>(
-        &self,
-        operation: Operation,
-        future: impl std::future::Future<Output = Result<T, TeachingError>>,
-    ) -> Result<T, TeachingError> {
-        let started = std::time::Instant::now();
-        let result = future.await;
-        let end = match &result {
-            Ok(_) => End::Ok,
-            Err(TeachingError::Refused(_)) => End::Refused,
-            Err(_) => End::StoreError,
-        };
-        self.watched.ended(Rail::Teachings, operation, end, started);
-        result
-    }
-
-    /// The same State and queue as the case's other handles, as in production.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn on_writer(writer: Writer) -> Self {
-        let seam = writer.seam().expect("the writer's log is open");
-        Self {
-            writer,
-            seam,
-            watched: Watched::default(),
-        }
-    }
-
-    /// **Open over a log of its own**, for a case that has no writer's seam.
-    #[cfg(any(test, feature = "testing"))]
-    pub async fn open(log: Arc<dyn jojobot_domain::log::LogStore>) -> Result<Self, TeachingError> {
-        let seam = Seam::over(log).await.map_err(refused)?;
-        Ok(Self::over(Writer::default(), seam))
-    }
-
-    /// Queue the writes on `writer`, beside the other rails of a case.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn with_writer(mut self, writer: Writer) -> Self {
-        self.writer = writer;
-        self
-    }
-
-    /// Serve from `seam`.
-    fn over(writer: Writer, seam: Arc<Seam>) -> Self {
-        Self {
-            writer,
-            seam,
-            watched: Watched::default(),
-        }
-    }
-
-    async fn select(
-        &self,
-        sid: &Sid,
-        domains: &[String],
-        select: jojobot_domain::teaching::ContactSelection,
-        at: Timestamp,
-    ) -> Result<BTreeSet<String>, TeachingError> {
-        let (run, domains) = (run(sid), domains.to_vec());
-        let untaught: Option<BTreeSet<String>> = self.seam.read_teaching(|state| {
-            let untaught = domains.iter().filter(|d| !state.has_contact(&run, d));
-            untaught.cloned().collect()
-        });
-        let select = match untaught {
-            Some(untaught) => {
-                // **A selection that keeps nothing writes nothing**, so it does not wait
-                // behind an unrelated write on the shared writer.
-                let kept = select(&untaught);
-                if kept.is_empty() {
-                    return Ok(kept);
-                }
-                // Another call may teach a kept domain before the writer admits this one, so
-                // the choice stands only over the same candidates.
-                Box::new(move |current: &BTreeSet<String>| {
-                    if *current == untaught {
-                        kept.clone()
-                    } else {
-                        select(current)
-                    }
-                })
-            }
-            None => select,
-        };
-        self.write(Some(at), move |state| {
-            state.select_contacts(&run, &domains, select, at)
-        })
-        .await
-    }
-
-    /// **Decide over the State and append what was decided**, in the writer's queue. The
-    /// request id of the call stays with the call: teaching never spends it. A write with no
-    /// time of its own is dated by the last mark applied to the State it is decided over.
-    async fn write<T: Send + 'static>(
-        &self,
-        at: Option<Timestamp>,
-        prepare: impl FnOnce(&State) -> Result<Prepared<T>, Refused> + Send + 'static,
-    ) -> Result<T, TeachingError> {
-        let seam = self.seam.clone();
-        self.writer
-            .run(async move {
-                seam.settle().await.map_err(refused)?;
-                let (last, prepared) = seam
-                    .read_teaching(|state| {
-                        let last = state.history().last().map(|(_, _, at)| *at);
-                        (last, prepare(state))
-                    })
-                    .ok_or(TeachingError::Indeterminate)?;
-                let at = at.or(last).unwrap_or_default();
-                let prepared =
-                    prepared.map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
-                if !prepared.events.is_empty() {
-                    let members = prepared.events.into_iter().map(Member::Teaching).collect();
-                    seam.submit_members(members, at).await.map_err(refused)?;
-                }
-                Ok(prepared.answer)
-            })
-            .await
-    }
-}
-
-#[async_trait::async_trait]
-impl Teachings for LoggedTeachings {
-    async fn first_contact(
-        &self,
-        sid: &Sid,
-        domain: &str,
-        at: Timestamp,
-    ) -> Result<bool, TeachingError> {
-        self.observed(Operation::FirstContact, async {
-            // **A pair already held writes nothing**, so it does not wait behind an unrelated
-            // write on the shared writer.
-            if self
-                .seam
-                .read_teaching(|state| state.has_contact(&run(sid), domain))
-                == Some(true)
-            {
-                return Ok(false);
-            }
-            let (run, domain) = (run(sid), domain.to_string());
-            self.write(Some(at), move |state| {
-                state.first_contact(&run, &domain, at)
-            })
-            .await
-        })
-        .await
-    }
-
-    async fn first_contacts(
-        &self,
-        sid: &Sid,
-        domains: &[String],
-        at: Timestamp,
-    ) -> Result<BTreeSet<String>, TeachingError> {
-        self.observed(
-            Operation::FirstContacts,
-            self.select(sid, domains, Box::new(|untaught| untaught.clone()), at),
-        )
-        .await
-    }
-
-    async fn select_contacts(
-        &self,
-        sid: &Sid,
-        domains: &[String],
-        select: jojobot_domain::teaching::ContactSelection,
-        at: Timestamp,
-    ) -> Result<BTreeSet<String>, TeachingError> {
-        self.observed(
-            Operation::SelectContacts,
-            self.select(sid, domains, select, at),
-        )
-        .await
-    }
-
-    async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
-        self.observed(Operation::HasContact, async {
-            self.seam
-                .read_teaching(|state| state.has_contact(&run(sid), domain))
-                .ok_or(TeachingError::Indeterminate)
-        })
-        .await
-    }
-
-    async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
-        self.observed(Operation::Forget, async {
-            let run = run(sid);
-            self.write(None, move |state| Ok(state.forget(&run))).await
-        })
-        .await
-    }
-
-    async fn taught(&self) -> Result<Option<Vec<(Sid, String)>>, TeachingError> {
-        self.observed(Operation::Taught, async {
-            self.seam
-                .read_teaching(|state| {
-                    state
-                        .taught()
-                        .map(|(run, domain)| (Sid(run.0.clone()), domain.clone()))
-                        .collect()
-                })
-                .map(Some)
-                .ok_or(TeachingError::Indeterminate)
-        })
-        .await
-    }
-}

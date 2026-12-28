@@ -1,6 +1,7 @@
 //! What only the cases call.
 
 use super::*;
+use crate::replica::{Replica, StoredBatch};
 
 /// Replay durable claims for the one-time migration guard and offline inspection.
 /// Runtime startup restores the seam from its snapshot and tail.

@@ -6,19 +6,22 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::declined::TokenSlot;
+use super::list_carry::PLAN_CARRY_DOMAIN;
 use super::needs_override::lifting;
 use super::placement_gate::DroppedKeys;
-use super::possible_subject::PossibleSubject;
+use super::reads_left::{BOARD_WORD_NOTE, REACH_NOTE};
+use super::thing::Left;
 use super::writing::{Halt, Writing};
 use super::*;
-use crate::answer::compose::{Layer, TeachingNote, Tier};
+use crate::answer::any;
+use crate::answer::compose::Layer;
 use crate::changed::{Changed, ReceiptChanges};
 use crate::teaching::*;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::claims::{self, Reads, State, turn::Mark, turn::Turn};
+use jojobot_domain::log::claims::{self, Moment, Reads, State, turn::Mark, turn::Turn};
 use jojobot_domain::log::watch::End;
 use jojobot_domain::memory::done_gate::Override;
 use jojobot_domain::memory::search::DocScan;
@@ -26,20 +29,25 @@ use jojobot_domain::memory::{FactId, authorship, capacity, kinds, review};
 
 pub(super) type Fields = BTreeMap<String, String>;
 
+/// What became of the keys a call sent on one claim.
+#[derive(Clone, Default)]
+pub(super) struct SentKeys {
+    pub(super) dropped: DroppedKeys,
+    pub(super) own: Vec<String>,
+    pub(super) sets: Vec<String>,
+    /// The keys sent with the value the build supplies, which the thing served before the write.
+    pub(super) echoed: Vec<String>,
+}
+
 /// What a write left on one claim, and what its answer says besides.
 pub(super) struct Written {
     pub(super) fact: Fact,
-    pub(super) dropped: DroppedKeys,
-    pub(super) own_sent: Vec<String>,
-    pub(super) sets_sent: Vec<String>,
-    /// The keys sent with the value the build supplies, which the thing served before the write.
-    pub(super) echoed: Vec<String>,
+    pub(super) keys: SentKeys,
     /// What this verb adds to the answer, and to what jojobot worked out.
     pub(super) body: Map<String, Value>,
     pub(super) derived: Map<String, Value>,
     pub(super) warnings: Vec<Value>,
     pub(super) layers: Vec<Layer>,
-    pub(super) lessons: Vec<(&'static str, String, Tier)>,
     /// The thing a ticked entry points at.
     pub(super) links: Option<EntityId>,
     pub(super) new: bool,
@@ -51,15 +59,11 @@ impl Written {
     pub(super) fn of(fact: Fact) -> Self {
         Written {
             fact,
-            dropped: Default::default(),
-            own_sent: Vec::new(),
-            sets_sent: Vec::new(),
-            echoed: Vec::new(),
+            keys: SentKeys::default(),
             body: Map::new(),
             derived: Map::new(),
             warnings: Vec::new(),
             layers: Vec::new(),
-            lessons: Vec::new(),
             links: None,
             new: false,
             checked_in: false,
@@ -107,9 +111,7 @@ impl Refused {
             }
         }
     }
-}
 
-impl Refused {
     /// The reason alone, for a call that tells which of its items was refused.
     pub(super) fn why(self, verb: &'static str) -> String {
         let said = match self.halt(verb, &TokenSlot::default()) {
@@ -236,8 +238,8 @@ pub(super) fn changes_left_out(changed: &ReceiptChanges, body: &mut Value) -> Op
     }
     body["changed_left_out"] = json!({"count": changed.left_out});
     let how = json!({"how_to_read": crate::changed::CHANGES_HOW_TO_READ});
-    let note = crate::answer::receipt_note("changed_left_out", how);
-    Some(note.merged().taught_once("receipt-note:how_to_read"))
+    let note = crate::answer::receipt_note("how_to_read", how);
+    Some(note.merged().under_object("changed_left_out"))
 }
 
 /// **A key with space around it is the key.** It is trimmed before any guard reads it.
@@ -271,6 +273,31 @@ impl Jojobot {
         self.decided(job, run.map(RunId), decide).await
     }
 
+    /// [`Self::in_a_turn`], and the memory as the write left it.
+    pub(super) async fn landed<'a, T: Send + 'static>(
+        &self,
+        call: &'a Writing<'a>,
+        sent: &'a Map<String, Value>,
+        today: jiff::civil::Date,
+        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), Refused> + Send + 'static,
+    ) -> Result<(T, Landed<'a>), Refused> {
+        let decide = move |turn: &mut Turn<'_>| {
+            let (done, landed) = decide(turn)?;
+            Ok(((done, turn.held()), landed))
+        };
+        let (done, held) = self.in_a_turn(call, decide).await?;
+        let now = self.reads.moment_of(held, self.clock().now(), None);
+        Ok((
+            done,
+            Landed {
+                call,
+                sent,
+                now,
+                today,
+            },
+        ))
+    }
+
     /// **A key only jojobot writes** is refused with the way to what it holds.
     pub(super) fn refuses_a_key_of_ours(
         &self,
@@ -299,18 +326,9 @@ impl Jojobot {
         today: jiff::civil::Date,
     ) -> Result<attention::DueMove, MemoryError> {
         let (carriers, kind) = (self.carriers(), thing.kind_token());
-        let sets_a_day = |key: &str| {
-            (kinds::holds_columns(kind) && key == kinds::STATUS)
-                || carriers.iter().any(|carrier| {
-                    carrier
-                        .interface()
-                        .fields
-                        .iter()
-                        .any(|field| field.key == key)
-                        || carrier.also_reads().contains(&key)
-                })
-        };
-        if !named.iter().any(|key| sets_a_day(key.trim())) {
+        let mut read = attention::read_keys(&carriers);
+        read.extend(kinds::holds_columns(kind).then(|| kinds::STATUS.to_string()));
+        if !named.iter().any(|key| read.contains(key.trim())) {
             return Ok(attention::DueMove::Unchanged);
         }
         let stands = before
@@ -383,52 +401,6 @@ impl Jojobot {
     }
 }
 
-pub(super) const HOW_TO_READ: &str = "you wrote this claim. recall the subject to read it back, with its \
-    records and their addresses.";
-
-/// **What every receipt opens with**: what was written, what moved, and what jojobot stored that the
-/// caller did not send.
-pub(super) fn opens(
-    thing: &EntityId,
-    address: Option<String>,
-    changed: &ReceiptChanges,
-    derived: Map<String, Value>,
-    more: Map<String, Value>,
-    dropped: &DroppedKeys,
-    sent: &Map<String, Value>,
-) -> Value {
-    let said = |key: &str| {
-        let bag = |name: &str| sent.get(name).and_then(|bag| bag.get(key));
-        bag("sets")
-            .or_else(|| bag("fields"))
-            .or_else(|| sent.get(key))
-    };
-    // A total the caller did not send outlives the claim's echo of what it did.
-    let moved = changed
-        .values
-        .iter()
-        .filter(|(key, value)| said(key) != Some(value));
-    let mut all: Map<String, Value> = moved.cloned().collect();
-    all.extend(derived);
-    all.retain(|key, value| said(key) != Some(value) || sent.contains_key(key));
-    let mut body = json!({ "success": true, "id": thing.as_str(), "changed": changed.grouped() });
-    body.as_object_mut().expect("a receipt").extend(more);
-    if let Some(address) = address {
-        body["address"] = address.into();
-    }
-    dropped.write_into(&mut body);
-    for key in ["dropped_keys", "dropped_keys_note", "revision"] {
-        all.extend(body.get(key).map(|value| (key.to_string(), value.clone())));
-    }
-    if all.contains_key(attention::DUE_ON) {
-        body["falls_due"] = true.into();
-    }
-    if !all.is_empty() {
-        body["derived"] = all.into();
-    }
-    body
-}
-
 /// **Which revision of a claim an edit made**, and how the next edit is held to it.
 pub(super) fn tells_the_revision(
     turn: &Turn<'_>,
@@ -445,305 +417,303 @@ pub(super) fn tells_the_revision(
          that edit is refused if the claim has been written since",
         fact.address()
     );
-    crate::answer::receipt_note("revision_note", note.into())
+    crate::answer::receipt_note("revision_note", note)
 }
 
-/// What a caller that asked how its budget is spent is told.
-pub(super) fn explained() -> Vec<Layer> {
-    let told = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain_layers());
-    told.ok().into_iter().flatten().collect()
+const HOW_TO_READ: &str = "you wrote this claim. recall the subject to read it back, with its \
+    records and their addresses.";
+
+/// **A write that landed**: its call, what the call sent, and the memory as the write left it. Every
+/// line of a receipt is read from that memory, so none can miss the write or meet a later one.
+pub(super) struct Landed<'a> {
+    pub(super) call: &'a Writing<'a>,
+    pub(super) sent: &'a Map<String, Value>,
+    pub(super) now: Moment,
+    pub(super) today: jiff::civil::Date,
 }
 
-/// The answer.
-impl Jojobot {
+impl Landed<'_> {
+    /// What was read for a note, or nothing, and then the answer names the note as left out.
+    pub(super) fn or_left<T: Default>(
+        &self,
+        what: &'static str,
+        read: Result<T, MemoryError>,
+    ) -> T {
+        self.call.reads.or_left(what, read)
+    }
+
+    /// **What jojobot stored of a claim that the caller did not send**: who backs it, how sure, and
+    /// the things its words name. The first three are said of every new claim.
+    pub(super) fn stored_beside(&self, done: &Written) -> Map<String, Value> {
+        let (fact, new) = (&done.fact, done.new);
+        let mut all = done.derived.clone();
+        all.extend(self.names_in(fact));
+        all.extend(self.not_as_sent([
+            ("provenance", fact.provenance.as_token().into(), new),
+            ("standing", fact.standing.as_token().into(), new),
+            ("recorded_at", fact.recorded_at.to_string().into(), new),
+            ("status", fact.status.as_token().into(), false),
+            ("subject", fact.subject.as_str().into(), false),
+        ]));
+        all
+    }
+
+    /// The stored values that the call sent another way, and those to say of a key it did not send.
+    fn not_as_sent<const N: usize>(
+        &self,
+        stored: [(&str, Value, bool); N],
+    ) -> impl Iterator<Item = (String, Value)> {
+        let differs = |(key, stored, always): &(&str, Value, bool)| {
+            (self.sent.get(*key)).map_or(*always, |sent| sent != stored)
+        };
+        let stored = stored.into_iter().filter(differs);
+        stored.map(|(key, stored, _)| (key.to_string(), stored))
+    }
+
     /// The things the words of a claim name, as they are served.
     pub(super) fn names_in(&self, fact: &Fact) -> Option<(String, Value)> {
         let names = jojobot_domain::memory::mention::served_names(
-            &self.reads.kind_set(),
+            &self.now.kind_set(),
             &fact.content,
             fact.details.as_deref(),
         );
         (!names.is_empty()).then(|| ("mentions".to_string(), json!(names)))
     }
 
-    /// **What jojobot stored of a claim that the caller did not send**: who backs it, how sure, and
-    /// the things its words name. The first three are said of every new claim.
-    pub(super) fn stored_beside(
+    /// **What every receipt opens with**: what was written, what moved, and what jojobot stored
+    /// that the caller did not send.
+    pub(super) fn opens(
         &self,
-        done: &Written,
-        sent: &Map<String, Value>,
-    ) -> Map<String, Value> {
-        let fact = &done.fact;
-        let backing = [
-            ("provenance", fact.provenance.as_token().to_string()),
-            ("standing", fact.standing.as_token().to_string()),
-            ("recorded_at", fact.recorded_at.to_string()),
-            ("status", fact.status.as_token().to_string()),
-            ("subject", fact.subject.to_string()),
-        ];
-        let other = backing
-            .into_iter()
-            .enumerate()
-            .filter(|(at, (key, stored))| {
-                sent.get(*key)
-                    .map_or(done.new && *at < 3, |sent| sent != stored.as_str())
-            });
-        let mut all = done.derived.clone();
-        all.extend(self.names_in(fact));
-        all.extend(other.map(|(_, (key, stored))| (key.to_string(), stored.into())));
-        all
+        thing: &EntityId,
+        changed: &ReceiptChanges,
+        derived: Map<String, Value>,
+        dropped: &DroppedKeys,
+        more: Map<String, Value>,
+    ) -> Value {
+        let said = |key: &str| {
+            let bag = |name: &str| self.sent.get(name).and_then(|bag| bag.get(key));
+            bag("sets")
+                .or_else(|| bag("fields"))
+                .or_else(|| self.sent.get(key))
+        };
+        // A total the caller did not send outlives the claim's echo of what it did.
+        let moved = changed.values.iter();
+        let moved = moved.filter(|(key, value)| said(key) != Some(value));
+        let mut all: Map<String, Value> = moved.cloned().collect();
+        let derived = derived.into_iter();
+        all.extend(
+            derived.filter(|(key, value)| self.sent.contains_key(key) || said(key) != Some(value)),
+        );
+        let mut body = json!({ "success": true, "id": thing, "changed": changed.grouped() });
+        body.as_object_mut().expect("a receipt").extend(more);
+        dropped.write_into(&mut body);
+        for key in ["dropped_keys", "dropped_keys_note", "revision"] {
+            all.extend(body.get(key).map(|value| (key.to_string(), value.clone())));
+        }
+        let falls_due = all.contains_key(attention::DUE_ON);
+        body["falls_due"] = falls_due.then_some(true).into();
+        body["derived"] = any(all);
+        body
+    }
+
+    /// The receipt of `body`, with what a caller that asked how its budget is spent is told.
+    pub(super) fn close(&self, body: Value, mut layers: Vec<Layer>) -> Answer {
+        let told = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain_layers());
+        layers.extend(told.ok().into_iter().flatten());
+        self.call.receipt(body, layers)
     }
 
     /// **The receipt**: what moved, what jojobot worked out, and what a reader should know next.
-    pub(super) async fn receipt(
-        &self,
-        mut done: Written,
-        changed: Changed,
-        call: &Writing<'_>,
-        sent: &Map<String, Value>,
-    ) -> Answer {
-        let (fact, address) = (&done.fact, done.fact.address().to_string());
-        let changed = changed.receipt();
-        let derived = self.stored_beside(&done, sent);
+    pub(super) fn receipt(&self, mut done: Written, changed: Changed) -> Answer {
+        let (address, changed) = (done.fact.address().to_string(), changed.receipt());
+        let stored = self.stored_beside(&done);
+        let (fact, sent) = (&done.fact, self.sent);
         let more = std::mem::take(&mut done.body);
-        let named = Some(address.clone());
-        let mut body = opens(
-            &fact.home,
-            named,
-            &changed,
-            derived,
-            more,
-            &done.dropped,
-            sent,
-        );
+        let mut body = self.opens(&fact.home, &changed, stored, &done.keys.dropped, more);
         let restated = sent.contains_key("provenance") || sent.contains_key("standing");
         if !done.new && !restated && changed.rewords(&address) {
             body["provenance"] = fact.provenance.as_token().into();
             body["standing"] = fact.standing.as_token().into();
         }
-        if let Some(link) = &done.links {
-            self.tell_the_linked_work(link, &mut body["ticked"]).await;
+        body["address"] = address.into();
+        if let Some(work) = &done.links {
+            self.tell_the_linked_work(work, &mut body["ticked"]);
         }
         if done.new {
-            done.warnings
-                .extend(self.full_rooms(&done.fact, call).await);
+            let full = self.or_left("warnings", self.full_rooms(fact));
+            done.warnings.extend(full);
         }
         // Who an app is, is part of what its claim says, so every receipt of that claim says it.
-        if let Some(stamp) = &fact.app_stamp {
-            body["recorded_by"] = super::wire::recorded_by_json(stamp);
-        }
-        if !done.warnings.is_empty() {
-            body["warnings"] = std::mem::take(&mut done.warnings).into();
-        }
+        body["recorded_by"] = (fact.app_stamp.as_ref())
+            .map(super::wire::recorded_by_json)
+            .into();
+        body["warnings"] = any(std::mem::take(&mut done.warnings));
         let mut layers: Vec<Layer> = changes_left_out(&changed, &mut body).into_iter().collect();
-        layers.push(crate::answer::receipt_note(
-            "how_to_read",
-            HOW_TO_READ.into(),
-        ));
-        // The save has landed, so nothing below may answer that it did not.
-        if call
-            .day(None)
-            .await
-            .is_ok_and(|today| done.fact.is_stale(today))
-        {
+        layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+        if fact.is_stale(self.today) {
             body["stale"] = true.into();
-            layers.push(crate::answer::receipt_note(
-                "stale_note",
-                super::wire::STALE.into(),
-            ));
+            let note = crate::answer::receipt_note("stale_note", super::wire::STALE);
+            layers.push(note);
         }
         layers.append(&mut done.layers);
-        layers.extend(self.notes(&done, call, sent, &body, &layers).await);
-        let fact = &done.fact;
-        self.add_depends_on_read(fact, &call.caller, &mut body, &mut layers)
-            .await;
-        let possible = match done.new || sent.contains_key("content") {
-            true => self
-                .possible_subject_candidate(fact, &call.caller)
-                .await
-                .ok()
-                .flatten(),
-            false => None,
-        };
-        call.reads.note(&mut body);
-        layers.extend(explained());
-        let answer = super::receipt::composed_receipt(body, layers);
-        match possible {
-            Some(possible) => PossibleSubject::told(vec![possible], answer),
-            None => answer,
+        if done.new || sent.contains_key("content") {
+            layers.extend(self.possible_subject([fact]));
         }
+        layers.extend(self.depends_on(fact));
+        layers.extend(self.notes(&done));
+        self.close(body, layers)
+    }
+
+    /// **The receipt of a thing made or edited**: what moved, and what jojobot stored that the
+    /// caller did not send.
+    pub(super) fn receipt_of_a_thing(&self, left: Left, mut layers: Vec<Layer>) -> Answer {
+        let (entity, fact) = (&left.entity, left.fact.as_ref());
+        let parent = entity.parent.as_ref().map_or("", |parent| parent.as_str());
+        let mut derived = Map::from_iter(self.not_as_sent([
+            ("name", json!(entity.name), false),
+            ("aliases", json!(entity.aliases), false),
+            ("source", json!(entity.source), false),
+            ("crm", json!(entity.crm), false),
+            ("parent", json!(parent), left.placed),
+        ]));
+        let named = self.sent.get("handle").and_then(Value::as_str);
+        let named = named.filter(|_| self.call.verb == "update_entity");
+        if named.is_some_and(|named| !named.eq_ignore_ascii_case(entity.id.as_str())) {
+            derived.insert("handle".into(), json!(entity.id));
+        }
+        derived.extend(fact.and_then(|fact| self.names_in(fact)));
+        // A claim written over says again which values are the build's own defaults.
+        if let Some(fact) = fact.filter(|_| left.revised.is_some()) {
+            let mut named = fact.fields.clone();
+            let sets = self.sent.get("sets");
+            named.retain(|key, _| sets.is_some_and(|sets| sets.get(key).is_some()));
+            let echoed = self.now.echoed_defaults(fact.subject.as_str(), &named);
+            layers.extend(crate::answer::echoes_defaults(&echoed));
+        }
+        let changed = left.changed.receipt();
+        let mut body = self.opens(&entity.id, &changed, derived, &left.dropped, left.body);
+        body["address"] = fact.map(|fact| fact.address().to_string()).into();
+        // An edit of an archived thing says so, with why, when and how it comes back.
+        body["archived"] = super::wire::entity_json(entity)["archived"].take();
+        layers.extend(left.revised);
+        layers.extend(changes_left_out(&changed, &mut body));
+        layers.extend(self.view_narrows_nothing(&entity.id));
+        if let Some(fact) = fact {
+            layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+            layers.extend(self.or_left(BOARD_WORD_NOTE, self.status_word(fact)));
+            layers.extend(self.depends_on(fact));
+        }
+        self.close(body, layers)
     }
 
     /// **What a reader should know next about one claim**, and the lessons it can bring, each once
     /// for a session.
-    pub(super) async fn notes(
-        &self,
-        done: &Written,
-        call: &Writing<'_>,
-        sent: &Map<String, Value>,
-        body: &Value,
-        held: &[Layer],
-    ) -> Vec<Layer> {
-        let (fact, reads, caller) = (&done.fact, &call.reads, &call.caller);
-        let mut layers = crate::answer::echoes_defaults_layers(&done.echoed);
-        if sent.contains_key("recorded_at")
-            && let Some(stated) = caller.day.filter(|day| *day != fact.recorded_at)
-        {
-            layers.extend(crate::answer::recorded_at_mismatch_layers(
-                stated,
-                fact.recorded_at,
-            ));
+    pub(super) fn notes(&self, done: &Written) -> Vec<Layer> {
+        let (fact, sent) = (&done.fact, self.sent);
+        let (me, caller) = (self.call.server, &self.call.caller);
+        let mut layers = Vec::from_iter(crate::answer::echoes_defaults(&done.keys.echoed));
+        let stated = caller.day.filter(|day| *day != fact.recorded_at);
+        let stated = stated.filter(|_| sent.contains_key("recorded_at"));
+        layers.extend(stated.map(|day| crate::answer::recorded_at_mismatch(day, fact.recorded_at)));
+        layers.extend(self.or_left(REACH_NOTE, self.reach(fact, &done.keys)));
+        if done.new {
+            layers.extend(self.or_left("hint", self.hint(done)));
         }
-        layers.extend(
-            self.reach_and_hint_layers(fact, &done.own_sent, &done.sets_sent, reads)
-                .await,
-        );
-        let hints = |layers: &[Layer]| super::receipt::holds_a_hint(body, layers);
-        if done.new
-            && !hints(held)
-            && !hints(&layers)
-            && let Some((hint, once)) = self.hint(done, caller).await
-        {
-            let hint = crate::answer::hint_layers(hint, Tier::Medium, "recall").into_iter();
-            layers.extend(hint.map(|layer| match once {
-                Some(domain) => layer.taught_once(domain),
-                None => layer,
-            }));
-        }
-        layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
-        layers.extend(self.status_word_layers(fact, reads).await);
+        layers.extend(self.view_narrows_nothing(&fact.subject));
+        layers.extend(self.or_left(BOARD_WORD_NOTE, self.status_word(fact)));
         let sid = caller.sid.as_str();
         if done.unstarred {
-            self.registry.note_unstar(sid, fact.subject.as_str());
+            me.registry.note_unstar(sid, fact.subject.as_str());
         }
-        layers.extend(self.unstars_without_a_summary_layers(fact, done.unstarred, sid));
+        layers.extend(me.unstars_without_a_summary_layers(fact, done.unstarred, sid));
 
-        let mut lessons = done.lessons.clone();
-        lessons.extend([
-            (CLAIMS_DOMAIN, CLAIMS_TEACHING.into(), Tier::Low),
-            (
-                CLAIM_SUBJECT_DOMAIN,
-                CLAIM_SUBJECT_TEACHING.into(),
-                Tier::Medium,
-            ),
-        ]);
+        let lesson = |domain, text: &str| Layer::lesson(domain, domain, text);
         if sent.contains_key("shape") || (done.new && fact.edge.is_some()) {
-            lessons.push((
-                CLAIM_DIRECTION_DOMAIN,
-                CLAIM_DIRECTION_TEACHING.into(),
-                Tier::Medium,
-            ));
+            layers.push(lesson(CLAIM_DIRECTION_DOMAIN, CLAIM_DIRECTION_TEACHING));
         }
-        let keys: Vec<String> = done
-            .own_sent
-            .iter()
-            .chain(&done.sets_sent)
-            .cloned()
-            .collect();
-        let shadow = field_shadow_teaching_for(call.verb, fact.subject.kind(), &keys);
-        lessons.extend(shadow.map(|text| (FIELD_SHADOWS_ARGUMENT_DOMAIN, text, Tier::High)));
-        let mut notes = Vec::new();
-        for (domain, text, tier) in lessons {
-            if self.untaught(domain, caller).await {
-                notes.push(TeachingNote::new(domain, domain, text, tier));
-            }
+        let keys = [done.keys.own.as_slice(), &done.keys.sets].concat();
+        if let Some(text) = field_shadow_teaching_for(self.call.verb, fact.subject.kind(), &keys) {
+            layers.push(lesson(FIELD_SHADOWS_ARGUMENT_DOMAIN, &text));
         }
+        layers.push(lesson(CLAIM_SUBJECT_DOMAIN, CLAIM_SUBJECT_TEACHING));
         if done.new {
             use crate::orientation::skills::Act;
-            notes.extend(self.span_in_words_note(fact, caller).await);
+            layers.extend(super::span_in_words::span_in_words_note(fact));
             if is_project_work(fact.subject.kind()) {
-                self.skill_offer_notes(Act::ProjectWrite, caller, &mut notes)
-                    .await;
+                layers.extend(me.offered_skills(Act::ProjectWrite, caller));
             }
             if done.checked_in {
-                self.skill_offer_notes(Act::CheckIn, caller, &mut notes)
-                    .await;
+                layers.extend(me.offered_skills(Act::CheckIn, caller));
             }
         }
-        layers.extend(notes.into_iter().map(TeachingNote::into_layer));
+        layers.push(lesson(CLAIMS_DOMAIN, CLAIMS_TEACHING));
         layers
     }
 
-    /// The one hint a new claim brings, and the lesson it is when it is told once.
-    async fn hint(
-        &self,
-        done: &Written,
-        caller: &crate::caller::Caller,
-    ) -> Option<(String, Option<&'static str>)> {
+    /// The one hint a new claim brings.
+    fn hint(&self, done: &Written) -> Result<Option<Layer>, MemoryError> {
+        use crate::answer::hint;
         use jojobot_domain::memory::entries;
         let fact = &done.fact;
         if done.body.contains_key("ticked") || entries::is_tick(fact) {
-            let carry = self
-                .pending_carry_teaching_after_ticks(&fact.subject, caller)
-                .await;
-            return carry.map(|carry| (carry.into(), Some(super::list_carry::PLAN_CARRY_DOMAIN)));
+            let told = |carry: &str| hint(carry.into()).taught_once(PLAN_CARRY_DOMAIN);
+            return Ok(super::list_carry::carry_line(&self.now, &fact.subject)?.map(told));
         }
-        if let Some(rotation) = self.rotation_line(fact).await {
-            return Some((rotation.into(), None));
+        if let Some(rotation) = super::rotation::rotation_line(&self.now, fact)? {
+            return Ok(Some(hint(rotation.into())));
         }
         if fact.edge.is_none()
             && entries::is_entry(fact)
             && let entries::Named::Several(things) =
-                entries::named_in(&self.reads.kind_set(), &fact.content, &fact.subject)
+                entries::named_in(&self.now.kind_set(), &fact.content, &fact.subject)
         {
             let named: Vec<_> = things.iter().map(|thing| thing.as_str()).collect();
-            let hint = format!(
+            return Ok(Some(hint(format!(
                 "This entry names {} things, so it links none of them. Send `object` with the one \
                  it is about ({}) and the list shows its state.",
                 things.len(),
                 named.join(", ")
-            );
-            return Some((hint, None));
+            ))));
         }
         let heading = fact.subject.kind() == Some(EntityKind::DOCUMENT)
             && fact.content.trim_start().starts_with('#');
-        heading.then(|| (A_HEADING.into(), None))
+        Ok(heading.then(|| hint(A_HEADING.into())))
     }
 
     /// **A room the claim filled or took past its ceiling**: the thoughts of a bot, and the
     /// records of a thing.
-    async fn full_rooms(&self, fact: &Fact, call: &Writing<'_>) -> Option<Value> {
-        let (thing, writer) = (&fact.subject, &call.caller.bot);
-        let now = self.reads.moment(self.clock().now(), None).ok()?;
-        let held = now.thing(thing).ok()?;
-        let (fields, facts) = (held.fields().ok()?, held.claims().ok()?);
+    fn full_rooms(&self, fact: &Fact) -> Result<Option<Value>, MemoryError> {
+        let (thing, writer) = (&fact.subject, &self.call.caller.bot);
+        let held = self.now.thing(thing)?;
+        let (fields, claims) = (held.fields()?, held.claims()?);
         let mut rooms = Vec::new();
         if authorship::is_connection(fact.edge.as_ref())
             && !authorship::another_bots_claim(thing, Some(writer), |_| false)
-            && let Some(view) = super::room::room_of(&now, thing, &facts, &fields)
+            && let Some(view) = super::room::room_of(&self.now, thing, &claims, &fields)
         {
-            rooms.push((view.count.live.len(), view.count.capacity, THOUGHTS));
+            rooms.push(("thought", view.count.live.len(), view.count.capacity));
         }
         if let Some(ceiling) = capacity::ceiling_of(thing.kind(), &fields) {
-            rooms.push((capacity::live_records(&facts).len(), ceiling.limit, RECORDS));
+            let live = capacity::live_records(&claims).len();
+            rooms.push(("record", live, ceiling.limit));
         }
-        let told = rooms.into_iter().filter(|(live, room, _)| live >= room);
-        let told =
-            told.map(|(live, room, [full, holds, what, one])| {
-                match live == room {
-            true => format!("{thing}{full}: {live} of {room} {what}."),
+        let told = rooms.into_iter().filter(|(_, live, room)| live >= room);
+        let told = told.map(|(one, live, room)| match live == room {
+            true => format!("{thing} is at its {one} ceiling: {live} of {room} live {one}s."),
             false => format!(
-                "This used {thing}'s emergency reserve: {holds}, over its own ceiling. Bring it \
-                 back by archiving a live {one} with update_fact — the priority now is steering \
-                 back to a clean state, not borrowing again."
-            )
-            .replace("{live}", &live.to_string())
-            .replace("{room}", &room.to_string()),
-        }
-            });
-        let told: Vec<String> = told.collect();
-        (!told.is_empty()).then(|| told.join(" ").into())
+                "This used {thing}'s emergency reserve: it now holds {live} of {room} live {one}s, \
+                 over its own ceiling. Bring it back by archiving a live {one} with update_fact — \
+                 the priority now is steering back to a clean state, not borrowing again."
+            ),
+        });
+        let told = told.collect::<Vec<_>>().join(" ");
+        Ok((!told.is_empty()).then(|| told.into()))
     }
 
     /// The state of the work a ticked entry links.
-    async fn tell_the_linked_work(&self, work: &EntityId, ticked: &mut Value) {
-        let now = self.reads.moment(self.clock().now(), None);
-        match now.and_then(|now| super::list_linked::linked_in(&now, &[work.clone()].into())) {
-            Ok(known) => {
-                if let Some(work) = known.get(work) {
-                    ticked["linked"] = work.as_receipt();
-                }
-            }
+    fn tell_the_linked_work(&self, work: &EntityId, ticked: &mut Value) {
+        match super::list_linked::linked_in(&self.now, &[work.clone()].into()) {
+            Ok(known) => ticked["linked"] = known.get(work).map(|work| work.as_receipt()).into(),
             Err(error) => {
                 tracing::warn!(%error, %work, "a tick receipt could not read its linked work");
                 ticked["linked_unread"] = "the tick landed; the work it links could not be read. \
@@ -753,21 +723,6 @@ impl Jojobot {
         }
     }
 }
-
-/// How a full room is told: when it is full, what it holds past its ceiling, and the word for
-/// many and for one.
-const THOUGHTS: [&str; 4] = [
-    "'s thought room is at its ceiling",
-    "its room now holds {live} of {room}",
-    "live thoughts",
-    "thought",
-];
-const RECORDS: [&str; 4] = [
-    " is at its record ceiling",
-    "it now holds {live} live records of {room}",
-    "live records",
-    "record",
-];
 
 const A_HEADING: &str = "This is a claim about the document, not a section, so read_document does \
     not show it. put_document with `after` the last section adds a section.";

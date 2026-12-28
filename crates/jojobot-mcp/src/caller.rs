@@ -474,7 +474,7 @@ impl Jojobot {
             Some(Err(refused)) => memory_declined("journal", refused).ok(),
             None => Some(handle_declined(
                 caller.sid.as_str(),
-                WayForward::memory_store_failure(
+                WayForward::retry(
                     "Nothing was written: whether this run still takes writes could not be read. \
                      Send the same call again.",
                 ),
@@ -571,13 +571,7 @@ impl Jojobot {
         let body = raw
             .and_then(standing)
             .map_or(serde_json::Value::Null, Into::into);
-        crate::answer::compose::Layer::new(
-            "carried_session",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "ping",
-            body,
-        )
+        crate::answer::compose::Layer::core("carried_session", body)
     }
 
     /// The caller, required — for the verbs that write to a session.

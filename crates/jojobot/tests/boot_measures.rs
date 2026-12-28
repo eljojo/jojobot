@@ -31,8 +31,8 @@ use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
 use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_adapters::writer::Writer;
-use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
-use jojobot_domain::teaching::events::{RunId, TeachingEvent};
+use jojobot_domain::log::{BatchId, LogStore, Position, RunId, SealedBatch};
+use jojobot_domain::teaching::events::TeachingEvent;
 
 /// The release's boot promise, and the limit of a start from a snapshot. Such a start
 /// is far under it on a CI runner, so the load of the runner does not reach it.
@@ -1559,7 +1559,7 @@ fn batch(id: &str, head: Position, first: u64, count: u64) -> SealedBatch {
     let at = jiff::Timestamp::from_second(1_700_000_000).unwrap();
     let members = (first..first + count)
         .map(|n| {
-            jojobot_adapters::teaching_log::codec::encode(&TeachingEvent::Recorded {
+            jojobot_adapters::teaching_log::encode(&TeachingEvent::Recorded {
                 run: RunId(format!("r{n:06}")),
                 domain: "claims".into(),
                 taught_at: at,

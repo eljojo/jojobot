@@ -11,6 +11,7 @@ use std::time::Duration;
 use jojobot_domain::log::{LogError, Position};
 
 use crate::ledger_seam::Seam;
+use crate::writer::Writer;
 
 /// How many committed events past the newest snapshot make the next one due.
 pub const CADENCE: u64 = 10_000;
@@ -27,11 +28,16 @@ pub struct ServingSnapshots {
 }
 
 impl ServingSnapshots {
+    /// Those of the log `writer` writes, when it is open.
+    pub fn of(writer: &Writer) -> Option<Self> {
+        writer.seam().map(Self::over)
+    }
+
     /// Start from the position the boot's snapshot covered, as
     /// [`crate::log_snapshot::credited`] reads it off the boot: a restored snapshot
     /// or one successfully published from the boot's full replay earns coverage.
     /// A full replay whose snapshot publication failed earns zero coverage.
-    pub(crate) fn of(seam: Arc<Seam>) -> Self {
+    fn over(seam: Arc<Seam>) -> Self {
         let covered = Mutex::new(crate::log_snapshot::credited(seam.boot_report()));
         Self {
             seam,

@@ -98,7 +98,7 @@ impl Jojobot {
             let released = roles
                 .iter()
                 .map(|role| serde_json::json!({ "role": role.slug(), "released": true }));
-            layers.push(Layer::core("roles", released.collect()));
+            layers.push(Layer::core("roles", released.collect::<Vec<_>>()));
         }
         if vouchers_voided > 0 {
             let voided = serde_json::json!({ "vouchers_voided": vouchers_voided });
@@ -108,12 +108,12 @@ impl Jojobot {
         // the window the first one opened.
         if let Some(ends) = after.window_ends_at() {
             let window = self.window_sentence(&after, ends).await;
-            layers.push(Layer::core("wrap_code", code.into()));
+            layers.push(Layer::core("wrap_code", code));
             let reopen = format!(
                 "To reopen this run, call start_here with bot set to this bot and resume set to \
                  the wrap_code. {window}"
             );
-            layers.push(Layer::core("reopen", reopen.into()));
+            layers.push(Layer::core("reopen", reopen));
         }
         Ok(crate::memory::receipt::composed_receipt(receipt, layers))
     }

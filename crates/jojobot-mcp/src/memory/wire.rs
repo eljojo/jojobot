@@ -347,15 +347,10 @@ impl Omissions {
         ]
     }
 
-    /// Fitting may try a shorter prefix in the same frame.
+    /// Says each part that was left out in the frame of the rows.
     pub fn write(&self, frame: &mut serde_json::Map<String, serde_json::Value>) {
-        for (key, note) in self.notes() {
-            if let Some(value) = note {
-                frame.insert(key.into(), value);
-            } else {
-                frame.remove(key);
-            }
-        }
+        let said = self.notes().into_iter();
+        frame.extend(said.filter_map(|(key, note)| Some((key.into(), note?))));
     }
 }
 

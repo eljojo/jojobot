@@ -341,13 +341,7 @@ impl Answering {
 
 /// A mandatory identity field, measured under its served key.
 fn identity_layer(name: &'static str, body: serde_json::Value) -> crate::answer::compose::Layer {
-    crate::answer::compose::Layer::new(
-        name,
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "start_here",
-        body,
-    )
+    crate::answer::compose::Layer::core(name, body)
 }
 
 /// **What the identity a boot carries is built from.** See

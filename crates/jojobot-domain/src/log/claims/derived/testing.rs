@@ -1,6 +1,7 @@
 //! What only the cases call.
 
 use super::*;
+use crate::memory::EntityKind;
 
 impl State {
     /// **The things a browse offers whose handle names `token` as their kind**: not

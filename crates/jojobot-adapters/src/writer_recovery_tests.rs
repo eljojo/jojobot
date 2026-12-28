@@ -1,313 +1,65 @@
 //! Accepted writes finish publication even when their caller stops waiting.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use async_trait::async_trait;
 use jiff::Timestamp;
-use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::Sid;
-use jojobot_domain::teaching::Teachings;
-use jojobot_domain::teaching::testing::InMemoryTeachings;
-use jojobot_domain::testing::*;
-use tokio::sync::Notify;
-
-use crate::teaching_log::LoggedTeachings;
+use jojobot_domain::actor::Actor;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{
-    Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
-};
-use std::sync::atomic::AtomicBool;
+use jojobot_domain::mailbox::TakenBy;
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::*;
 
-#[derive(Default)]
-struct AfterCommit {
-    store: InMemoryTeachings,
-    log: InMemoryLog,
-    armed: AtomicBool,
-    committed: Notify,
-    release: Notify,
-    reads: AtomicUsize,
+use crate::fold_dropped_tests::HeldAfterCommit;
+use crate::testing::log_harness::LogHarness;
+
+/// A world with one bot in it, whose writer a lesson owns: its commit landed, and the store has
+/// not answered yet.
+struct Pending {
+    world: LogHarness,
+    store: Arc<HeldAfterCommit>,
+    lesson: tokio::task::JoinHandle<usize>,
+    /// How many jobs the writer had taken with the lesson's.
+    jobs: u64,
 }
 
-#[async_trait]
-impl LogStore for AfterCommit {
-    async fn validity(&self) -> Result<Validity, LogError> {
-        self.log.validity().await
-    }
-    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
-        let appended = self.log.append(head, batch).await?;
-        if self.armed.load(Ordering::SeqCst) {
-            self.committed.notify_one();
-            self.release.notified().await;
-        }
-        Ok(appended)
-    }
-    async fn read_from(
-        &self,
-        position: Position,
-        bound: usize,
-    ) -> Result<Vec<SealedBatch>, LogError> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        self.log.read_from(position, bound).await
-    }
-    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
-        self.log.load_snapshot().await
-    }
-    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
-        self.log.store_snapshot(snapshot).await
-    }
+fn alpha() -> EntityId {
+    EntityId("bot:alpha".into())
 }
 
-async fn after_commit_ledger(store: Arc<AfterCommit>) -> LoggedTeachings {
-    let ledger = LoggedTeachings::open(store.clone()).await.unwrap();
-    for (sid, domain) in store.store.taught().await.unwrap().unwrap() {
-        ledger
-            .first_contact(&sid, &domain, Timestamp::UNIX_EPOCH)
-            .await
-            .unwrap();
-    }
-    store.armed.store(true, Ordering::SeqCst);
-    ledger
+async fn pending() -> Pending {
+    let store = HeldAfterCommit::over(Arc::new(InMemoryLog::default()));
+    let world = LogHarness::bare_over_store(store.clone()).await;
+    pending_over(world, store).await
 }
 
-#[tokio::test]
-async fn writer_recovery_a_cancelled_caller_cannot_cut_publication_after_commit() {
-    let store = Arc::new(AfterCommit::default());
-    let folded = Arc::new(after_commit_ledger(store.clone()).await);
-    store.reads.store(0, Ordering::SeqCst);
-    let sid = Sid("alphaq".into());
-    let control = Sid("betaqq".into());
-    let caller = {
-        let folded = folded.clone();
-        let sid = sid.clone();
-        tokio::spawn(async move {
-            folded
-                .first_contact(&sid, "claims", Timestamp::UNIX_EPOCH)
-                .await
-        })
-    };
+async fn pending_over(world: LogHarness, store: Arc<HeldAfterCommit>) -> Pending {
+    let made = NewEntity::new(alpha(), "Alpha", "fixture");
+    let made = world.writes.add_entity(made).await.unwrap();
+    made.written().unwrap();
+    store.hold_the_next();
+    let lessons = world.lessons.clone();
+    let tell = async move { lessons.tell("homer", &["claims"]).await.unwrap().len() };
+    let lesson = tokio::spawn(tell);
     store.committed.notified().await;
-    caller.abort();
-    assert!(
-        caller
-            .await
-            .expect_err("caller was cancelled")
-            .is_cancelled()
-    );
-    store.release.notify_one();
-    // A subsequent write cannot pass publication of the accepted earlier one.
-    folded.forget(&control).await.expect("write fence");
-    assert!(folded.has_contact(&sid, "claims").await.expect("published"));
-    assert!(
-        !folded
-            .has_contact(&control, "claims")
-            .await
-            .expect("other run")
-    );
-    assert_eq!(
-        store.reads.load(Ordering::SeqCst),
-        0,
-        "neither the contact nor the write after it reads the tail"
-    );
-}
-
-/// A contact already in the ledger is a read. It must keep answering while an
-/// unrelated write owns the task, without submitting another write behind it.
-#[tokio::test]
-async fn writer_recovery_a_known_teaching_read_passes_a_pending_write() {
-    let store = Arc::new(AfterCommit::default());
-    let control = Sid("betaqq".into());
-    store
-        .store
-        .first_contact(&control, "claims", Timestamp::UNIX_EPOCH)
-        .await
-        .expect("seed control");
-    let folded = Arc::new(after_commit_ledger(store.clone()).await);
-    store.reads.store(0, Ordering::SeqCst);
-    let caller = {
-        let folded = folded.clone();
-        tokio::spawn(async move {
-            folded
-                .first_contact(&Sid("alphaq".into()), "claims", Timestamp::UNIX_EPOCH)
-                .await
-        })
-    };
-    store.committed.notified().await;
-    let read = folded.first_contact(&control, "claims", Timestamp::UNIX_EPOCH);
-    tokio::pin!(read);
-    std::future::poll_fn(|cx| {
-        assert!(
-            matches!(read.as_mut().poll(cx), std::task::Poll::Ready(Ok(false))),
-            "a known teaching read queued behind an unrelated write"
-        );
-        std::task::Poll::Ready(())
-    })
-    .await;
-    assert_eq!(
-        store.reads.load(Ordering::SeqCst),
-        0,
-        "a known contact read the log"
-    );
-    store.release.notify_one();
-    assert!(
-        caller
-            .await
-            .expect("caller finishes")
-            .expect("write finishes")
-    );
-}
-
-/// A log that counts its tail reads, so a case can tell a contact that reread the
-/// tail from one that did not.
-#[derive(Default)]
-struct ReadCountingLog {
-    log: jojobot_domain::log::testing::InMemoryLog,
-    tail_reads: AtomicUsize,
-}
-
-#[async_trait]
-impl jojobot_domain::log::LogStore for ReadCountingLog {
-    async fn validity(
-        &self,
-    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
-        self.log.validity().await
-    }
-
-    async fn append(
-        &self,
-        head: jojobot_domain::log::Position,
-        batch: &jojobot_domain::log::SealedBatch,
-    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
-        self.log.append(head, batch).await
-    }
-
-    async fn read_from(
-        &self,
-        position: jojobot_domain::log::Position,
-        bound: usize,
-    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
-        self.tail_reads.fetch_add(1, Ordering::SeqCst);
-        self.log.read_from(position, bound).await
-    }
-
-    async fn load_snapshot(
-        &self,
-    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
-        self.log.load_snapshot().await
-    }
-
-    async fn store_snapshot(
-        &self,
-        snapshot: &jojobot_domain::log::ValidatedSnapshot,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        self.log.store_snapshot(snapshot).await
+    let jobs = world.writer().submitted_jobs();
+    Pending {
+        world,
+        store,
+        lesson,
+        jobs,
     }
 }
 
-/// The same rule on the ledger boot serves. A pair the ledger holds is answered
-/// without the writer queue and without a tail read, while an unrelated write
-/// owns the writer. **Paired**: a pair not held waits behind that write and is
-/// recorded once it ends.
-#[tokio::test]
-async fn writer_recovery_a_known_teaching_read_passes_a_pending_write_on_the_served_ledger() {
-    let log = Arc::new(ReadCountingLog::default());
-    let writer = crate::writer::Writer::default();
-    let control = Sid("betaqq".into());
-    let ledger = LoggedTeachings::open(log.clone())
-        .await
-        .expect("the ledger opens")
-        .with_writer(writer.clone());
-    ledger
-        .first_contact(&control, "claims", Timestamp::UNIX_EPOCH)
-        .await
-        .expect("seed control");
-
-    // An unrelated write owns the writer until the case lets it go.
-    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let unrelated = {
-        let (writer, started, release) = (writer.clone(), started.clone(), release.clone());
-        tokio::spawn(async move {
-            writer
-                .run(async move {
-                    started.notify_one();
-                    release.notified().await;
-                })
-                .await
-        })
-    };
-    started.notified().await;
-
-    let (jobs, tail_reads) = (
-        writer.submitted_jobs(),
-        log.tail_reads.load(Ordering::SeqCst),
-    );
-    let known = ledger.first_contact(&control, "claims", Timestamp::UNIX_EPOCH);
-    tokio::pin!(known);
-    std::future::poll_fn(|cx| {
-        assert!(
-            matches!(known.as_mut().poll(cx), std::task::Poll::Ready(Ok(false))),
-            "a known teaching read queued behind an unrelated write"
-        );
-        std::task::Poll::Ready(())
-    })
-    .await;
-    assert_eq!(writer.submitted_jobs(), jobs, "a known contact took a turn");
-    assert_eq!(
-        log.tail_reads.load(Ordering::SeqCst),
-        tail_reads,
-        "a known contact reread the log"
-    );
-
-    // A pair the ledger does not hold waits for the writer.
-    let fresh = Sid("alphaq".into());
-    let new_pair = ledger.first_contact(&fresh, "claims", Timestamp::UNIX_EPOCH);
-    tokio::pin!(new_pair);
-    std::future::poll_fn(|cx| {
-        assert!(
-            new_pair.as_mut().poll(cx).is_pending(),
-            "a new teaching ran past the writer"
-        );
-        std::task::Poll::Ready(())
-    })
-    .await;
-    release.notify_one();
-    unrelated.await.expect("the unrelated write ends");
-    assert!(new_pair.await.expect("the new teaching is recorded"));
-}
-
-/// Opening a held box with no new messages moves nothing. The read keeps its
-/// fast path while a different rail's write is still awaiting its commit reply.
+/// Opening a held box with no new messages moves nothing. The read keeps its fast path while
+/// another write still awaits the answer of its commit.
 #[tokio::test]
 async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
-    use jojobot_domain::actor::Actor;
-    use jojobot_domain::mailbox::TakenBy;
-    use jojobot_domain::memory::NewEntity;
-    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let owner = EntityId("bot:alpha".into());
-    world
-        .writes
-        .add_entity(NewEntity::new(owner.clone(), "Alpha", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let writer = world.writer();
-    let mail = world.mail.clone();
-    let reloads = writer.submitted_jobs();
-    let store = Arc::new(AfterCommit::default());
-    let teachings = after_commit_ledger(store.clone())
-        .await
-        .with_writer(writer.clone());
-    let caller = tokio::spawn(async move {
-        teachings
-            .first_contact(&Sid("alphaq".into()), "claims", Timestamp::UNIX_EPOCH)
-            .await
-    });
-    store.committed.notified().await;
+    let pending = pending().await;
+    let mail = pending.world.mail.clone();
     let read = mail
         .writes
         .mail(Actor::System("jojobot".into()), None, move |post, at| {
-            post.read_all(&owner, TakenBy::Reading, at)
+            post.read_all(&alpha(), TakenBy::Reading, at)
         });
     tokio::pin!(read);
     std::future::poll_fn(|cx| {
@@ -316,114 +68,70 @@ async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
             "a held mailbox read queued behind an unrelated write"
         );
         std::task::Poll::Ready(())
-    }).await;
-    assert_eq!(
-        writer.submitted_jobs(),
-        reloads + 1,
-        "the read submitted a write"
-    );
-    store.release.notify_one();
-    assert!(
-        caller
-            .await
-            .expect("caller finishes")
-            .expect("write finishes")
-    );
+    })
+    .await;
+    let jobs = pending.world.writer().submitted_jobs();
+    assert_eq!(jobs, pending.jobs, "the read submitted a write");
+    pending.store.release.notify_one();
+    assert_eq!(pending.lesson.await.expect("the lesson is told"), 1);
 }
 
-/// A pending teaching commit owns the writer across rails, not just this rail's
-/// mutex. Polling once makes acceptance deterministic, without a timer or a
-/// scheduler race deciding whether the competing write got a turn.
-async fn behind_teaching<F, W>(write: F)
-where
-    F: FnOnce(crate::writer::Writer) -> W,
-    W: std::future::Future<Output = ()>,
-{
-    behind_teaching_on(crate::writer::Writer::default(), write).await;
+/// What a run was told is asked on every answer, so it is read from the memory and waits for no
+/// write. A lesson whose commit is not answered yet is not told.
+#[tokio::test]
+async fn writer_recovery_a_read_of_what_a_run_was_told_passes_a_pending_write() {
+    let store = HeldAfterCommit::over(Arc::new(InMemoryLog::default()));
+    let world = LogHarness::bare_over_store(store.clone()).await;
+    let lessons = world.lessons.clone();
+    lessons.tell("marge", &["claims"]).await.unwrap();
+    let pending = pending_over(world, store).await;
+
+    let told = |run| lessons.told(run, "claims").unwrap();
+    assert_eq!(["marge", "homer", "lisa"].map(told), [true, false, false]);
+
+    let jobs = pending.world.writer().submitted_jobs();
+    assert_eq!(jobs, pending.jobs, "the read submitted a write");
+    pending.store.release.notify_one();
+    assert_eq!(pending.lesson.await.expect("the lesson is told"), 1);
+    assert!(told("homer"), "its commit was answered");
 }
 
-async fn behind_teaching_on<F, W>(owner: crate::writer::Writer, write: F)
-where
-    F: FnOnce(crate::writer::Writer) -> W,
-    W: std::future::Future<Output = ()>,
-{
-    let before = owner.submitted_jobs();
-    let store = Arc::new(AfterCommit::default());
-    let teachings = after_commit_ledger(store.clone())
-        .await
-        .with_writer(owner.clone());
-    let first = tokio::spawn(async move {
-        teachings
-            .first_contact(&Sid("alphaq".into()), "claims", Timestamp::UNIX_EPOCH)
-            .await
-            .expect("first write finishes")
-    });
-    store.committed.notified().await;
-    let other = write(owner.clone());
-    tokio::pin!(other);
+/// **A write waits for the one before it to publish**, whichever family each writes. Polling
+/// once makes acceptance deterministic, without a timer or a scheduler race that decides whether
+/// the later write got a turn.
+async fn waits_behind<T>(pending: Pending, write: impl Future<Output = T>) -> T {
+    tokio::pin!(write);
     std::future::poll_fn(|cx| {
         assert!(
-            other.as_mut().poll(cx).is_pending(),
-            "another rail passed the writer that owns the commit"
+            write.as_mut().poll(cx).is_pending(),
+            "a write passed the writer that owns the commit"
         );
         std::task::Poll::Ready(())
     })
     .await;
-    assert_eq!(
-        owner.submitted_jobs(),
-        before + 2,
-        "the two rails submitted to different owners"
-    );
-    store.release.notify_one();
-    other.await;
-    assert!(first.await.expect("first caller finishes"));
-}
-
-/// The index no longer wraps the store: a write enters the memory State, which
-/// runs it in the process writer.
-#[tokio::test]
-async fn writer_recovery_rail_memory_waits_for_teaching_publication() {
-    use jojobot_domain::memory::NewEntity;
-    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    behind_teaching(move |writer| async move {
-        let memory = harness.writes.clone().serialised_by(writer.serial());
-        memory
-            .add_entity(NewEntity::new(
-                EntityId("person:alpha".into()),
-                "Writer Queue",
-                "user-named",
-            ))
-            .await
-            .expect("memory write")
-            .written()
-            .expect("not blocked");
-    })
-    .await;
+    let jobs = pending.world.writer().submitted_jobs();
+    assert_eq!(jobs, pending.jobs + 1, "the write took no turn");
+    pending.store.release.notify_one();
+    let written = write.await;
+    assert_eq!(pending.lesson.await.expect("the lesson is told"), 1);
+    written
 }
 
 #[tokio::test]
-async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
-    use jojobot_domain::memory::NewEntity;
-    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let owner = EntityId("bot:alpha".into());
-    world
-        .writes
-        .add_entity(NewEntity::new(owner.clone(), "Alpha", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let mail = world.mail.clone();
-    behind_teaching_on(world.writer(), move |_| async move {
-        mail.leave(build_new_message(
-            owner,
-            "a body",
-            "jojobot",
-            Timestamp::UNIX_EPOCH,
-        ))
-        .await;
-    })
-    .await;
+async fn writer_recovery_a_memory_write_waits_for_a_lesson() {
+    let pending = pending().await;
+    let writes = pending.world.writes.clone();
+    let kettle = NewEntity::new(EntityId("thing:kettle".into()), "Kettle", "fixture");
+    let made = waits_behind(pending, writes.add_entity(kettle)).await;
+    made.expect("memory write").written().expect("not blocked");
+}
+
+#[tokio::test]
+async fn writer_recovery_a_post_waits_for_a_lesson() {
+    let pending = pending().await;
+    let mail = pending.world.mail.clone();
+    let new = build_new_message(alpha(), "a body", "jojobot", Timestamp::UNIX_EPOCH);
+    waits_behind(pending, mail.leave(new)).await;
 }
 
 /// A write that panics fails its own caller and no other. The queue lives in one

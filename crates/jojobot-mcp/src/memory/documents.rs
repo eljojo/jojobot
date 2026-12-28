@@ -693,7 +693,7 @@ pub(super) fn document_receipt(
     holds: String,
 ) -> Answer {
     let mut layers = changed.layers();
-    layers.extend(crate::answer::postcondition_layers(holds));
+    layers.push(crate::answer::postcondition(holds));
     call.receipt(body, layers)
 }
 

@@ -273,13 +273,7 @@ impl Jojobot {
             let folds = match field.folds.as_deref().map(str::trim) {
                 None | Some("") => Fold::Newest,
                 Some(token) => Fold::of_token(token).ok_or_else(|| {
-                    crate::answer::protocol_error(
-                        rmcp::model::ErrorCode::INVALID_PARAMS,
-                        format!("'{token}' is no fold: use newest or sum"),
-                        None,
-                        "ProtocolError",
-                        None,
-                    )
+                    crate::answer::malformed(format!("'{token}' is no fold: use newest or sum"))
                 })?,
             };
             let declared = match field.holds.as_deref().map(str::trim) {
@@ -383,7 +377,7 @@ impl Jojobot {
         // **No reason given.** A trimmed value is what the argument means,
         // and both sides of a closed set compare trimmed — so this states a
         // conversion rather than warning of a consequence.
-        let trimmed: Vec<crate::answer::Difference> = declared
+        let trimmed: Vec<serde_json::Value> = declared
             .fields
             .iter()
             .filter_map(|field| {
@@ -392,11 +386,7 @@ impl Jojobot {
                     .iter()
                     .find(|(key, _)| key == &field.key)
                     .map(|(_, sent)| sent.as_str())?;
-                crate::answer::Difference::between(
-                    format!("one_of on '{}'", field.key),
-                    Some(sent),
-                    &stored,
-                )
+                crate::answer::difference(format!("one_of on '{}'", field.key), sent, &stored)
             })
             .collect();
         layers.extend(crate::answer::delta_layers(trimmed));
@@ -456,26 +446,14 @@ fn why_no_field(set: &kinds::KindSet, token: &str) -> McpError {
         && holds.trim() == ValueType::Reference.as_token()
         && let Err(why) = set.resolve(kind.trim())
     {
-        return crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("'{token}': {why}"),
-            None,
-            "ProtocolError",
-            None,
-        );
+        return crate::answer::malformed(format!("'{token}': {why}"));
     }
-    crate::answer::protocol_error(
-        rmcp::model::ErrorCode::INVALID_PARAMS,
-        format!(
-            "'{token}' is no value type: use text, number, date, date_range, period, boolean, \
+    crate::answer::malformed(format!(
+        "'{token}' is no value type: use text, number, date, date_range, period, boolean, \
              reference or expression — and a reference may name the kind it points at, as 'reference:place', \
              using one of the kinds add_entity takes. Put 'list:' in front of any of them for a \
              key holding zero or more, as 'list:reference:person'"
-        ),
-        None,
-        "ProtocolError",
-        None,
-    )
+    ))
 }
 
 #[cfg(test)]

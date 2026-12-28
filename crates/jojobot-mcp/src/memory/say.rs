@@ -11,7 +11,8 @@ use super::capture::{BATCH_CAP, CaptureArgs, EntryItem, TickArg};
 use super::writing::Halt;
 use super::written::*;
 use super::*;
-use crate::answer::compose::Tier;
+use crate::answer::any;
+use crate::answer::compose::Layer;
 use crate::teaching::*;
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
@@ -148,14 +149,7 @@ impl Asked {
             let words = attention::Outcome::ALL
                 .map(attention::Outcome::as_token)
                 .join(", ");
-            return Err(crate::answer::protocol_error(
-                rmcp::model::ErrorCode::INVALID_PARAMS,
-                format!("check_in takes one of: {words}"),
-                None,
-                "ProtocolError",
-                None,
-            )
-            .into());
+            return Err(crate::answer::malformed(format!("check_in takes one of: {words}")).into());
         }
         let bags = [args.sets.as_ref(), args.fields.as_ref()];
         if let Some(why) = super::capture::sent_padded_twice(bags) {
@@ -210,23 +204,16 @@ impl Jojobot {
         let sid = args.sid.take();
         let call = self.writing("capture", sid.as_deref()).await?;
         let slot = super::declined::TokenSlot::from(&args);
-        let asked = Asked::of(&mut args, call.day(None).await?)?;
-        let me = self.clone();
-        let form = asked.form;
-        let said = self
-            .in_a_turn(&call, move |turn| me.said(turn, asked))
-            .await;
-        let said = said.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let today = call.day(None).await?;
+        let asked = Asked::of(&mut args, today)?;
+        let (me, form) = (self.clone(), asked.form);
+        let said = self.landed(&call, &sent, today, move |turn| me.said(turn, asked));
+        let (mut said, landed) = (said.await).map_err(|refused| refused.halt(call.verb, &slot))?;
         call.beat(said.items[0].fact.subject.as_str()).await;
-        let Some(form) = form else {
-            let one = said
-                .items
-                .into_iter()
-                .next()
-                .expect("a call says one thing at least");
-            return Ok(self.receipt(one, said.changed, &call, &sent).await);
-        };
-        Ok(self.receipt_of_many(form, said, &call, &sent).await)
+        Ok(match form {
+            None => landed.receipt(said.items.remove(0), said.changed),
+            Some(form) => landed.receipt_of_many(form, said),
+        })
     }
 
     /// **What an app or a seed says**: the same decision, answered with its claims alone.
@@ -287,12 +274,16 @@ impl Jojobot {
         if let Some(refused) = super::capture::named_in_both(&sets, &new.fields) {
             return Err(refused.into());
         }
-        let own_sent: Vec<String> = new.fields.keys().cloned().collect();
-        let sets_sent: Vec<String> = sets.keys().cloned().collect();
+        let mut keys = SentKeys {
+            dropped,
+            own: new.fields.keys().cloned().collect(),
+            sets: sets.keys().cloned().collect(),
+            echoed: Vec::new(),
+        };
         new.sets = sets.keys().cloned().collect();
         new.fields.extend(sets);
         self.refuses_a_key_of_ours(&subject, &was, &new.fields, &[])?;
-        let echoed = was.echoed_defaults(subject.as_str(), &new.fields);
+        keys.echoed = was.echoed_defaults(subject.as_str(), &new.fields);
         let mut turned = asked
             .check_in
             .map(|outcome| turned(&was, &new, &outcome))
@@ -334,10 +325,7 @@ impl Jojobot {
                 Some(_) => of_an_item(refused, at, count, &label),
             })?;
             written.push(Written {
-                own_sent: own_sent.clone(),
-                sets_sent: sets_sent.clone(),
-                echoed: echoed.clone(),
-                dropped: dropped.clone(),
+                keys: keys.clone(),
                 ..one
             });
         }
@@ -477,77 +465,59 @@ impl Jojobot {
         }
         let happened = done.fact.attributes.happened_at;
         if turned.is_some() && happened.is_some_and(|day| day != done.fact.recorded_at) {
-            done.lessons.push((
-                RHYTHM_HISTORY_DOMAIN,
-                CHECK_IN_DATE_TEACHING.into(),
-                Tier::Medium,
-            ));
+            let (domain, text) = (RHYTHM_HISTORY_DOMAIN, CHECK_IN_DATE_TEACHING);
+            done.layers.push(Layer::lesson(domain, domain, text));
         }
         Ok(done)
     }
+}
 
+impl Landed<'_> {
     /// **The receipt of several items**: where each landed, and each note once.
-    async fn receipt_of_many(
-        &self,
-        form: &'static str,
-        said: Said,
-        call: &super::writing::Writing<'_>,
-        sent: &Map<String, Value>,
-    ) -> Answer {
-        let (list, count) = (said.items[0].fact.subject.clone(), said.items.len());
+    fn receipt_of_many(&self, form: &'static str, said: Said) -> Answer {
+        let (list, count) = (&said.items[0].fact.subject, said.items.len());
         // What jojobot stored for every item alike is said once, and the rest beside its item.
-        let mut stored: Vec<_> = said
-            .items
-            .iter()
-            .map(|one| self.stored_beside(one, sent))
-            .collect();
+        let stored = said.items.iter().map(|one| self.stored_beside(one));
+        let mut stored: Vec<_> = stored.collect();
         let mut shared = stored[0].clone();
         shared.retain(|key, value| stored.iter().all(|one| one.get(key) == Some(value)));
-        stored
-            .iter_mut()
-            .for_each(|one| one.retain(|key, _| !shared.contains_key(key)));
-        let listed = said
-            .items
-            .iter()
-            .zip(stored)
-            .enumerate()
-            .map(|(at, (one, stored))| {
-                let mut item = one.body.get("ticked").cloned().unwrap_or_else(|| json!({}));
-                let address = if item.get("act").is_some() {
-                    "record"
-                } else {
-                    "address"
-                };
-                item[address] = one.fact.address().to_string().into();
-                item["position"] = (at + 1).into();
-                if !stored.is_empty() {
-                    item["derived"] = stored.into();
-                }
-                if !one.warnings.is_empty() {
-                    item["warnings"] = one.warnings.clone().into();
-                }
-                item
-            });
-        let mut body = json!({"list": list.as_str(), "count": count});
-        body[form] = listed.collect::<Vec<_>>().into();
-        if !shared.is_empty() {
-            body["derived"] = shared.into();
-        }
-        body["postcondition"] =
-            format!("{count} {form} landed on {list}, each its own record, in the order sent.")
-                .into();
-        let mut layers = Vec::new();
+        let listed = said.items.iter().zip(&mut stored).enumerate();
+        let listed = listed.map(|(at, (one, stored))| {
+            stored.retain(|key, _| !shared.contains_key(key));
+            let ticked = one.body.get("ticked").cloned();
+            let address = if ticked.is_some() {
+                "record"
+            } else {
+                "address"
+            };
+            let mut item = ticked.unwrap_or_else(|| json!({}));
+            item[address] = one.fact.address().to_string().into();
+            item["position"] = (at + 1).into();
+            item["derived"] = any(std::mem::take(stored));
+            item["warnings"] = any(one.warnings.clone());
+            item
+        });
+        let listed = listed.collect::<Vec<_>>();
         let changed = said.changed.receipt();
-        body["changed"] = changed.changed.clone();
-        layers.extend(changes_left_out(&changed, &mut body));
-        said.items[0].dropped.write_into(&mut body);
-        let (mut told, mut possible) = (std::collections::BTreeSet::new(), Vec::new());
+        let mut body = json!({
+            "list": list,
+            "count": count,
+            form: listed,
+            "derived": any(shared),
+            "changed": changed.changed,
+            "postcondition": format!(
+                "{count} {form} landed on {list}, each its own record, in the order sent."
+            ),
+        });
+        let mut layers = Vec::from_iter(changes_left_out(&changed, &mut body));
+        said.items[0].keys.dropped.write_into(&mut body);
+        let mut told = std::collections::BTreeSet::new();
         for one in &said.items {
-            for layer in self.notes(one, call, sent, &body, &layers).await {
+            for layer in self.notes(one) {
                 let again = layer
-                    .domain
-                    .as_ref()
-                    .is_some_and(|domain| !told.insert(domain.clone()));
+                    .lessons
+                    .iter()
+                    .any(|lesson| !told.insert(lesson.clone()));
                 let of_one = ["reached_the_thing", "stayed_on_the_record"].contains(&layer.name);
                 match layers.iter_mut().find(|held| held.name == layer.name) {
                     _ if of_one || (again && layer.name != WHAT_ONE_ITEM_MISSED) => {}
@@ -555,13 +525,11 @@ impl Jojobot {
                     None => layers.push(layer),
                 }
             }
-            let named = self
-                .possible_subject_candidate(&one.fact, &call.caller)
-                .await;
-            possible.extend(named.ok().flatten());
         }
-        let answer = super::receipt::composed_receipt(body, layers);
-        super::possible_subject::PossibleSubject::told(possible, answer)
+        // It goes before a hint, and one suggestion ships.
+        let facts = said.items.iter().map(|one| &one.fact);
+        layers.splice(0..0, self.possible_subject(facts));
+        self.close(body, layers)
     }
 }
 

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::changed::{Changed, WORDS};
+use crate::teaching::session_id_layer;
 use jojobot_domain::log::claims::turn::{Refused, Told, Turn};
 
 /// Arguments to `amend_journal`.
@@ -79,7 +80,7 @@ impl Jojobot {
         let was = before.as_ref().map(|held| held.text.as_str());
         let changed = Changed::text(session, WORDS, Some(entry.id.as_str()), was, Some(said));
         let mut layers = changed.layers();
-        layers.extend(self.run_and_key(&caller, session).await);
+        layers.push(session_id_layer(caller.sid.as_str(), session));
         Ok(crate::memory::receipt::composed_receipt(body, layers))
     }
 }

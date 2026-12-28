@@ -2,6 +2,7 @@
 //! The cursor belongs to the harness, so reading it records nothing here.
 
 use super::*;
+use jojobot_domain::log::mail::Post;
 
 impl Jojobot {
     pub(crate) async fn harness_changes(&self, position: Value) -> Result<Value, String> {
@@ -11,44 +12,33 @@ impl Jojobot {
         } else {
             serde_json::from_value(position).map_err(|error| error.to_string())?
         };
-        let mut wanted: Vec<Held> = self
-            .reads
-            .list_entities(None)
-            .map_err(|error| error.to_string())?
+        let now = self.reads.moment(self.clock().now(), None);
+        let now = now.map_err(|error| error.to_string())?;
+        let things = Reads::list_entities_from(&now, None).map_err(|error| error.to_string())?;
+        let mut wanted: Vec<Held> = things
             .into_iter()
             .map(|entity| Held::Entity(entity.id.to_string()))
             .collect();
-        let mail: Vec<_> = self
-            .reads
-            .mail(|post| {
-                let state = |letter: &jojobot_domain::log::mail::Letter| {
-                    Some((letter.posted.message.0.clone(), post.mail.state_of(letter)?))
-                };
-                post.mail.all().into_iter().filter_map(state).collect()
-            })
-            .map_err(|error| error.to_string())?;
-        wanted.extend(mail.iter().map(|(id, _)| Held::Message(id.clone())));
+        let post = Post::from(now.view());
+        let mail = post.mail.all().into_iter();
+        wanted.extend(
+            mail.filter(|letter| post.mail.state_of(letter).is_some())
+                .map(|letter| Held::Message(letter.posted.message.0.clone())),
+        );
         for (what, _) in &previous {
             if !wanted.contains(what) {
                 wanted.push(what.clone());
             }
         }
-        let messages = HeldMessages(mail.into_iter().collect());
         let mut current = Vec::with_capacity(wanted.len());
         let mut notices = Vec::new();
         for what in wanted {
-            let now = self
-                .version_of(&what, None, &messages)
+            let stand = readable(&what, stands(&now, &what))
                 .ok_or_else(|| format!("the observed version of {what:?} could not be read"))?;
             match previous.iter().find(|(held, _)| held == &what) {
-                Some((_, was)) if was != &now => {
-                    match self.what_changed(&what, was, &now, "").await {
-                        Changed::Told(notice) => notices.push((what.clone(), notice)),
-                        Changed::Own => {}
-                        Changed::Unread | Changed::UnreadWithNotice(_) => {
-                            return Err(format!("the changes to {what:?} could not be read"));
-                        }
-                    }
+                Some((_, was)) if was != &stand => {
+                    let notice = readable(&what, news_of(&now, &what, was, &stand, ""));
+                    notices.extend(notice.map(|notice| (what.clone(), notice)));
                 }
                 None if !starting => {
                     let notice = match &what {
@@ -60,8 +50,10 @@ impl Jojobot {
                 }
                 _ => {}
             }
-            current.push((what, now));
+            current.push((what, stand));
         }
-        Ok(serde_json::json!({"position":current,"notices":notices_to_send(&notices)}))
+        Ok(
+            serde_json::json!({"position":current,"notices":notices_to_send(&notices.iter().map(|(what, notice)| (what, notice)).collect::<Vec<_>>())}),
+        )
     }
 }

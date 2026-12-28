@@ -16,7 +16,8 @@ use crate::writer::Writer;
 /// builds, which shares nothing with the seam.
 #[tokio::test]
 async fn opening_the_seam_replays_the_claims_members_of_the_log() {
-    use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
+    use jojobot_domain::log::RunId as TeachingRun;
+    use jojobot_domain::teaching::events::TeachingEvent;
     let scratch = Scratch::new("seam-claims");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
@@ -51,7 +52,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
         )
         .unwrap();
         log.append(head, &claims).await.unwrap();
-        let foreign = crate::teaching_log::codec::encode(&TeachingEvent::Cleared {
+        let foreign = crate::teaching_log::encode(&TeachingEvent::Cleared {
             run: TeachingRun("marge".into()),
         });
         let batch = SealedBatch::seal(
@@ -322,9 +323,9 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
         // **A member of another family sits before the claims members of the tail**, so a claims
         // event's index among the batch's members is not its index among the claims: the
         // position of each entry follows the batch, not a count of the claims.
-        let mut members = vec![crate::teaching_log::codec::encode(
+        let mut members = vec![crate::teaching_log::encode(
             &jojobot_domain::teaching::events::TeachingEvent::Cleared {
-                run: jojobot_domain::teaching::events::RunId("marge".into()),
+                run: jojobot_domain::log::RunId("marge".into()),
             },
         )];
         members.extend(encoded(&marge_events()));
@@ -410,12 +411,13 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
 /// applies its own and skips the rest.
 #[tokio::test]
 async fn a_member_of_another_family_on_each_side_leaves_the_seams_claims_equal() {
-    use jojobot_domain::teaching::events::{RunId as TeachingRun, TeachingEvent};
+    use jojobot_domain::log::RunId as TeachingRun;
+    use jojobot_domain::teaching::events::TeachingEvent;
     let scratch = Scratch::new("seam-claims-foreign");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
-    let foreign = crate::teaching_log::codec::encode(&TeachingEvent::Cleared {
+    let foreign = crate::teaching_log::encode(&TeachingEvent::Cleared {
         run: TeachingRun("marge".into()),
     });
     let mut members = vec![foreign.clone()];

@@ -10,27 +10,6 @@
 use super::*;
 use jojobot_domain::memory::{Declined, Shown};
 
-/// The codes of the refusals that say no word of their own.
-pub(crate) const KIND_CODES: &[&str] = &[
-    "Blocked",
-    "Conflict",
-    "Indeterminate",
-    "InvalidAddress",
-    "InvalidEdge",
-    "InvalidEntity",
-    "InvalidFact",
-    "InvalidQuery",
-    "InvalidSubject",
-    "InvalidType",
-    "KindsNeverLoaded",
-    "NotANumber",
-    "Refused",
-    "Store",
-    "StoredDamage",
-    "UnknownEntity",
-    "UnmetNeeds",
-];
-
 /// **Each refusal's code, the word that says who fixes it, and the side of the call a protocol
 /// error puts it on.** A kind with no row does not compile. No word means that the write landed,
 /// or that nobody can say whether it did.
@@ -487,7 +466,10 @@ impl Says {
             self.code,
             attempted,
             candidates,
-            text.into().classified(self.word),
+            WayForward {
+                fix_by: self.word,
+                ..text.into()
+            },
         )
     }
 }
@@ -515,12 +497,11 @@ fn declined_answer(verb: &str, declined: Declined) -> Answer {
                 .collect(),
         };
     }
-    let way = WayForward::from(format!(
-        "{}: {}.",
-        nothing_for(verb),
-        declined.say.trim_end_matches('.')
-    ));
-    let way = way.classified(Some(declined.fix_by));
+    let say = declined.say.trim_end_matches('.');
+    let way = WayForward::new(
+        Some(declined.fix_by),
+        format!("{}: {say}.", nothing_for(verb)),
+    );
     // A closed run's refusal is marked, so `finish` lists what is in flight beside it.
     let closed = body
         .get("state")

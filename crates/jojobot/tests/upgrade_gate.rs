@@ -2,7 +2,10 @@
 //! No SQL dump is committed; a cache miss records the deployed tag again.
 #![cfg(not(jojobot_sandbox))]
 use jojobot_adapters::dolt::Dolt;
+use jojobot_adapters::teaching_log;
 use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
+use jojobot_domain::log::RunId;
+use jojobot_domain::teaching::events::TeachingEvent;
 use jojobot_exercise::surface::Surface;
 use serde_json::json;
 use std::process::Stdio;
@@ -95,75 +98,20 @@ async fn the_restored_log_holds_a_batch(pool: &sqlx::MySqlPool) -> bool {
     batches > 0
 }
 
-/// **The log as the recorded store has it: before snapshots had a table.** The recording is
-/// older than the head's schema, and the head's boot is what migrates it, so this seeding must
-/// not read or write a snapshot table that the recording does not hold yet.
-struct BeforeSnapshots(jojobot_adapters::dolt_log::DoltLog);
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for BeforeSnapshots {
-    async fn validity(
-        &self,
-    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
-        self.0.validity().await
-    }
-
-    async fn append(
-        &self,
-        expected_head: jojobot_domain::log::Position,
-        batch: &jojobot_domain::log::SealedBatch,
-    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
-        self.0.append(expected_head, batch).await
-    }
-
-    async fn read_from(
-        &self,
-        position: jojobot_domain::log::Position,
-        bound: usize,
-    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
-        self.0.read_from(position, bound).await
-    }
-
-    async fn load_snapshot(
-        &self,
-    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
-        Ok(None)
-    }
-
-    async fn store_snapshot(
-        &self,
-        _snapshot: &jojobot_domain::log::ValidatedSnapshot,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        Ok(())
-    }
-}
-
 /// Seed the legacy rows explicitly beside the log, as the recorded release
 /// wrote them. The current ledger no longer keeps that retired representation.
-async fn seed_the_teaching_marks_through_the_log(
-    pool: &sqlx::MySqlPool,
-) -> jojobot_adapters::teaching_log::LoggedTeachings {
-    use jojobot_adapters::teaching_log::LoggedTeachings;
+async fn seed_the_teaching_marks_through_the_log(pool: &sqlx::MySqlPool) {
     use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
-    use jojobot_domain::teaching::Teachings;
-    let log = std::sync::Arc::new(BeforeSnapshots(
-        DoltLog::open(pool.clone(), Writer::default())
-            .await
-            .expect("the event log opens"),
-    ));
-    let ledger = LoggedTeachings::open(log)
+    let log = DoltLog::open(pool.clone(), Writer::default())
         .await
-        .expect("the teaching ledger opens over the recording");
+        .expect("the event log opens over the recording");
     for (sid, taught_at) in TEACHING_MARKS {
-        let landed = ledger
-            .first_contact(
-                &jojobot_domain::session::Sid(sid.to_string()),
-                "claims",
-                taught_at.parse().expect("a mark time parses"),
-            )
-            .await
-            .expect("the teaching mark lands through the log");
-        assert!(landed, "the recording already holds a mark for {sid}");
+        let mark = TeachingEvent::Recorded {
+            run: RunId(sid.into()),
+            domain: "claims".into(),
+            taught_at: taught_at.parse().expect("a mark time parses"),
+        };
+        append_to_the_log(&log, &mark).await;
         sqlx::query(
             "INSERT INTO session_teaching (sid, domain, taught_at) VALUES (?, 'claims', ?)",
         )
@@ -173,7 +121,27 @@ async fn seed_the_teaching_marks_through_the_log(
         .await
         .expect("seed the retired rows");
     }
-    ledger
+}
+
+/// One lesson event as the next batch of the log.
+async fn append_to_the_log(log: &jojobot_adapters::dolt_log::DoltLog, event: &TeachingEvent) {
+    use jojobot_domain::log::{Append, BatchId, LogStore, SealedBatch};
+    let head = log.head().expect("the log is settled");
+    let (id, at) = (BatchId(format!("mark:{}", head.0)), jiff::Timestamp::now());
+    let batch = SealedBatch::seal(id, head, at, 1, vec![teaching_log::encode(event)]);
+    let batch = batch.expect("a batch seals");
+    let appended = log.append(head, &batch).await.expect("the mark lands");
+    assert!(matches!(appended, Append::Committed(_)), "{appended:?}");
+}
+
+/// The lesson event a stored member is, or `None` for an event of another family.
+fn lesson_in(member: &[u8]) -> Option<TeachingEvent> {
+    let event: serde_json::Value = serde_json::from_slice(member).expect("an event is plain JSON");
+    let kind = event["event_kind"].as_str().expect("an event has a kind");
+    kind.starts_with("Teaching").then(|| {
+        teaching_log::decode(member)
+            .unwrap_or_else(|e| panic!("this build cannot decode an event of the log: {e}"))
+    })
 }
 
 struct Booted {
@@ -345,13 +313,11 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
     assert_eq!(read.written_at, at("2026-11-12T00:00:01Z"));
     assert_eq!(read.imported_source_time, Some(jiff::Timestamp::UNIX_EPOCH));
     assert_eq!(read.payload, event.payload);
-    let teaching = jojobot_adapters::teaching_log::codec::encode(
-        &jojobot_domain::teaching::events::TeachingEvent::Recorded {
-            run: jojobot_domain::teaching::events::RunId("r000001".into()),
-            domain: "claims".into(),
-            taught_at: "2026-11-12T06:00:00Z".parse().expect("a moment"),
-        },
-    );
+    let teaching = teaching_log::encode(&TeachingEvent::Recorded {
+        run: RunId("r000001".into()),
+        domain: "claims".into(),
+        taught_at: "2026-11-12T06:00:00Z".parse().expect("a moment"),
+    });
     assert!(
         aged_claim_member(&teaching, jiff::SignedDuration::from_hours(6)).is_none(),
         "an event of another family is not this function's"
@@ -368,10 +334,8 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
 /// stands, fails the restore and names it: a family that reaches the log
 /// cannot be left un-aged without notice.
 async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
-    use jojobot_adapters::teaching_log::codec;
     use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{Append, LogStore, Position, SealedBatch};
-    use jojobot_domain::teaching::events::TeachingEvent;
     let earlier = jiff::SignedDuration::from_hours(hours);
     let move_back = |moment: jiff::Timestamp| {
         moment
@@ -401,9 +365,7 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
             .members()
             .iter()
             .map(|member| {
-                let Some(event) = codec::decode_own(member).unwrap_or_else(|e| {
-                    panic!("the ageing cannot decode an event of the recording's log: {e}")
-                }) else {
+                let Some(event) = lesson_in(member) else {
                     // The claims family's events carry moments of their own, which
                     // move with the rest. The ledger family's events: opening the
                     // log imports the old ledger tables, whose moments the column
@@ -419,11 +381,11 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
                     .expect("a ledger event is text")
                     .replacen(r#""part":null,"#, "", 1);
                 assert_eq!(
-                    codec::encode(&event),
+                    teaching_log::encode(&event),
                     held.into_bytes(),
                     "the ageing would drop something an event of the recording's log carries"
                 );
-                codec::encode(&match event {
+                teaching_log::encode(&match event {
                     TeachingEvent::Recorded {
                         run,
                         domain,
@@ -1403,10 +1365,8 @@ async fn teaching_rows(pool: &sqlx::MySqlPool) -> Vec<Mark> {
 /// run's marks, a mark recorded again takes the newer time, and the result is
 /// ordered by key as the rows read.
 async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
-    use jojobot_adapters::teaching_log::codec;
     use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{LogStore, Position};
-    use jojobot_domain::teaching::events::TeachingEvent;
     // The served child loaded its own catalog. This process decodes the whole
     // log too, including claims declarations whose reference fields name kinds.
     let declared = jojobot_adapters::claims_log::testing::stored_state(pool)
@@ -1425,7 +1385,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
         .expect("the log reads")
     {
         for member in batch.members() {
-            let Some(event) = codec::decode_own(member).expect("every stored event reads") else {
+            let Some(event) = lesson_in(member) else {
                 continue;
             };
             match event {
@@ -1465,10 +1425,8 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
 /// This needs no recording, so it is the local witness of the ageing step.
 #[tokio::test]
 async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
-    use jojobot_adapters::teaching_log::codec;
     use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{LogStore, Position};
-    use jojobot_domain::teaching::{Teachings, events::TeachingEvent};
     let scratch = Scratch::new("gate-ageing-log");
     let server = Dolt::start(&scratch.0, free_port())
         .await
@@ -1485,11 +1443,12 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     .await
     .expect("the recorded marks table");
     {
-        let ledger = seed_the_teaching_marks_through_the_log(&pool).await;
-        ledger
-            .forget(&jojobot_domain::session::Sid("alpha".into()))
+        seed_the_teaching_marks_through_the_log(&pool).await;
+        let log = DoltLog::open(pool.clone(), Writer::default())
             .await
-            .expect("the first run is cleared through the log");
+            .expect("the log opens");
+        let run = RunId("alpha".into());
+        append_to_the_log(&log, &TeachingEvent::Cleared { run }).await;
         sqlx::query("DELETE FROM session_teaching WHERE sid = 'alpha'")
             .execute(&pool)
             .await
@@ -1507,7 +1466,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     let cleared = before.last().expect("the clear wrote its batch").members();
     assert_eq!(cleared.len(), 1);
     assert!(matches!(
-        codec::decode(&cleared[0]),
+        teaching_log::decode(&cleared[0]),
         Ok(TeachingEvent::Cleared { run }) if run.0 == "alpha"
     ));
     age_the_recording(&pool, 6).await;

@@ -10,7 +10,7 @@ use super::update_fact::{UpdateFactArgs, text_edit_of};
 use super::writing::Halt;
 use super::written::*;
 use super::*;
-use crate::answer::compose::Tier;
+use crate::answer::compose::Layer;
 use crate::teaching::*;
 use jojobot_domain::attention;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
@@ -96,14 +96,14 @@ impl Jojobot {
         let sid = args.sid.take();
         let call = self.writing("update_fact", sid.as_deref()).await?;
         let slot = super::declined::TokenSlot::from(&args);
-        let asked = Asked::of(&mut args, call.day(None).await?)?;
+        let today = call.day(None).await?;
+        let asked = Asked::of(&mut args, today)?;
         let me = self.clone();
-        let done = self
-            .in_a_turn(&call, move |turn| me.edited(turn, asked))
-            .await;
-        let (done, changed) = done.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let done = self.landed(&call, &sent, today, move |turn| me.edited(turn, asked));
+        let ((done, changed), landed) =
+            (done.await).map_err(|refused| refused.halt(call.verb, &slot))?;
         call.beat(&done.fact.address().to_string()).await;
-        Ok(self.receipt(done, changed, &call, &sent).await)
+        Ok(landed.receipt(done, changed))
     }
 
     /// **The whole decision**, over one State.
@@ -159,11 +159,15 @@ impl Jojobot {
         if let Some(refused) = super::capture::named_in_both(&sets, &patch.fields) {
             return Err(refused.into());
         }
-        let own_sent: Vec<String> = patch.fields.keys().cloned().collect();
-        let sets_sent: Vec<String> = sets.keys().cloned().collect();
+        let mut keys = SentKeys {
+            dropped,
+            own: patch.fields.keys().cloned().collect(),
+            sets: sets.keys().cloned().collect(),
+            echoed: Vec::new(),
+        };
         patch.sets = sets.keys().cloned().collect();
         patch.fields.extend(sets);
-        let echoed = was.echoed_defaults(home.as_str(), &patch.fields);
+        keys.echoed = was.echoed_defaults(home.as_str(), &patch.fields);
         patch.fields.extend(place);
         self.refuses_a_key_of_ours(home, &was, &patch.fields, &patch.clear_fields)?;
         let stamp = turn.bot().and_then(|bot| self.review_stamp(bot));
@@ -273,10 +277,7 @@ impl Jojobot {
         let (after, has) = (scan(&turn.now, home)?, Reads::fields_from(&turn.now, home)?);
         let changed = crate::changed::Changed::of_thing(before.as_ref(), after.as_ref());
         let mut done = Written {
-            dropped,
-            own_sent,
-            sets_sent,
-            echoed,
+            keys,
             unstarred: before.as_ref().is_some_and(|scan| {
                 let old = scan.facts.iter().find(|held| held.id == fact.id);
                 old.is_some_and(|old| seats::is_starred(&old.fields))
@@ -312,23 +313,15 @@ impl Jojobot {
         }
         done.layers.extend(
             text.iter()
-                .flat_map(|read| crate::answer::text_edit_layers(&read.edited)),
+                .map(|read| crate::answer::text_edit(&read.edited)),
         );
         if let Some(before) = before.filter(|_| archives) {
-            let gone = before
-                .fields
-                .into_keys()
-                .filter(|key| !has.contains_key(key))
-                .collect();
-            done.layers
-                .extend(crate::answer::left_the_thing_layers(gone));
+            let keys = before.fields.into_keys();
+            let gone: Vec<_> = keys.filter(|key| !has.contains_key(key)).collect();
+            done.layers.push(Layer::core("left_the_thing", gone));
             if home.kind() == Some(EntityKind::RHYTHM) && has.contains_key(attention::DUE_ON) {
-                let lesson = (
-                    RHYTHM_ARCHIVE_DOMAIN,
-                    RHYTHM_ARCHIVE_TEACHING.into(),
-                    Tier::Medium,
-                );
-                done.lessons.push(lesson);
+                let (domain, text) = (RHYTHM_ARCHIVE_DOMAIN, RHYTHM_ARCHIVE_TEACHING);
+                done.layers.push(Layer::lesson(domain, domain, text));
             }
         }
         // The record's own address, which is not the one sent after a rename or a merge.

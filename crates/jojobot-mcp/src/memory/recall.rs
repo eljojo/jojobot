@@ -12,7 +12,7 @@ pub(crate) mod descriptions;
 use jojobot_domain::attention;
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::answer::compose::{Answer, Layer, Rows, Weight};
 use crate::memory::left_out;
 use jojobot_domain::log::claims::{Passes, Reads};
 use jojobot_domain::memory::{entitlement, filter, graph, readiness};
@@ -593,20 +593,13 @@ const NEAR_WINDOW: u32 = 7;
 
 /// A line that gives way when the answer is full.
 fn note(name: &'static str, words: impl Into<String>) -> crate::answer::compose::Layer {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    Layer::new(
-        name,
-        Kind::Note,
-        Tier::Medium,
-        "recall",
-        words.into().into(),
-    )
+    crate::answer::compose::Layer::note(name, words.into())
 }
 
 /// **A mark asked for by `keys` is not on the thing, and the answer says where it is.** The
 /// describing keys stay on their claim, so a thing narrowed to one of them reads as holding
 /// no such key.
-fn keys_note(asked: &[String]) -> Option<crate::answer::compose::Layer> {
+fn keys_note(asked: &[String]) -> Option<Layer> {
     let describing = crate::seed::describing_keys();
     let marks: Vec<_> = asked
         .iter()
@@ -618,7 +611,7 @@ fn keys_note(asked: &[String]) -> Option<crate::answer::compose::Layer> {
         .collect::<Vec<_>>()
         .join(", ");
     (!marks.is_empty()).then(|| {
-        note("keys_note", format!(
+        Layer::core("keys_note", format!(
             "{named} describe their own claim and never fold onto the thing, so no object carries \
              them under fields. Their values live on the claim: recall again with facts: true to \
              read them there, or filter with a fields entry whose scope is record."
@@ -738,13 +731,13 @@ fn held_json(held: &[entitlement::Held<'_>], as_of: jiff::civil::Date) -> serde_
 /// keeps calls for it, and said once a session. A block with no record is read
 /// as the call made it: a call that walks leaves the mentions out by choice, so
 /// saying nothing points at the thing would be a claim nobody checked.
-fn held_notes(walked: bool) -> [crate::answer::compose::ConditionalNote; 3] {
+fn held_notes(walked: bool) -> [Layer; 3] {
     let note = |name: &'static str, words: &'static str| {
         let domain = crate::teaching::ledger_key(crate::teaching::HELD_NOTE_DOMAIN, words);
-        Layer::new(name, Kind::Note, Tier::Medium, "recall", words.into())
+        Layer::note(name, words)
             .in_slot("held_note")
             .taught_once(domain)
-            .outside_the_budget()
+            .weighing(Weight::Told)
     };
     let (empty_name, empty_words) = if walked {
         ("held_note_walk", crate::teaching::HELD_WALK_TEACHING)
@@ -752,17 +745,17 @@ fn held_notes(walked: bool) -> [crate::answer::compose::ConditionalNote; 3] {
         ("held_note_empty", crate::teaching::HELD_EMPTY_TEACHING)
     };
     [
-        note(empty_name, empty_words).when_page(|objects| {
-            objects
-                .iter()
-                .any(|object| object["held"]["count"].as_u64() == Some(0))
-        }),
         note("held_note_related", crate::teaching::HELD_RELATED_TEACHING).when_page(|objects| {
             objects.iter().any(|object| {
                 object["held"]["items"]
                     .as_array()
                     .is_some_and(|items| items.iter().any(|item| item["liveness"] == "related"))
             })
+        }),
+        note(empty_name, empty_words).when_page(|objects| {
+            objects
+                .iter()
+                .any(|object| object["held"]["count"].as_u64() == Some(0))
         }),
         note("held_note_cut", crate::teaching::HELD_CUT_TEACHING).when_page(|objects| {
             objects
@@ -1121,60 +1114,51 @@ fn ships_held(asked_held: Option<bool>, facts: bool, names_keys: bool) -> bool {
 /// **What a read that names keys left out, said once for the answer** instead of
 /// on every row. Each sentence is present only when it is true of the answer, and
 /// names the argument that returns what it left out.
-fn narrowed_note(
-    keys: &[String],
-    identity_left_out: &[&str],
-    left_out_keys: &std::collections::BTreeSet<String>,
-    records_left_out: bool,
-    held_left_out: bool,
-    backing_left_out: bool,
-) -> serde_json::Value {
-    let mut note = serde_json::json!({ "keys": keys });
-    if !identity_left_out.is_empty() {
-        note["envelope"] = format!(
+fn narrowed_note(keys: KeyNarrowing<'_>, left: &show::Left, held: bool) -> serde_json::Value {
+    let identity = IDENTITY.into_iter().filter(|key| !keys.wants(key));
+    let identity: Vec<_> = identity.collect();
+    // **A list's blocks are named** when one was left out: "ask again without
+    // keys" sent a caller back to the full read, and never said that `entries`
+    // is a key it could name.
+    let a_block = [
+        "entries",
+        "plan",
+        "progress",
+        "ticked",
+        "last_ticked",
+        "ticks",
+    ];
+    let or_name = match a_block.iter().any(|key| left.keys.contains(*key)) {
+        true => {
+            ", or name them in keys (a list's entries, plan, progress, ticked, last_ticked and \
+             ticks are keys)"
+        }
+        false => "",
+    };
+    serde_json::json!({
+        "keys": keys.keys,
+        "envelope": (!identity.is_empty()).then(|| format!(
             "not here: {}, and connected where nothing was reached — ask again without keys to \
              read them, or name them in keys",
-            identity_left_out.join(", ")
-        )
-        .into();
-    }
-    if !left_out_keys.is_empty() {
-        // **A list's blocks are named** when one was left out: "ask again without
-        // keys" sent a caller back to the full read, and never said that `entries`
-        // is a key it could name.
-        let a_list_block = left_out_keys.iter().any(|key| {
-            matches!(
-                key.as_str(),
-                "entries" | "plan" | "progress" | "ticked" | "last_ticked" | "ticks"
-            )
-        });
-        note["fields"] = match a_list_block {
-            true => "every object carries only these keys; its other keys are not here — \
-                     ask again without keys to read them all, or name them in keys (a list's \
-                     entries, plan, progress, ticked, last_ticked and ticks are keys)"
-                .into(),
-            false => "every object carries only these keys; its other keys are not here — \
-                      ask again without keys to read them all"
-                .into(),
-        };
-        note["left_out_keys"] = serde_json::json!(left_out_keys);
-    }
-    if records_left_out {
-        note["records"] = "the records behind each object are not here — ask again with facts: \
-                           true to read them, each with the address that edits it"
-            .into();
-    }
-    if held_left_out {
-        note["held"] =
-            "who holds each object is not here — ask again with held: true to read it".into();
-    }
-    if backing_left_out {
-        note["backing"] = "who backs each value is not in this answer: ask again with backing: \
-                           true and every key names the claim its value came from, with that \
-                           claim's provenance and standing"
-            .into();
-    }
-    note
+            identity.join(", ")
+        )),
+        "fields": (!left.keys.is_empty()).then(|| format!(
+            "every object carries only these keys; its other keys are not here — ask again \
+             without keys to read them all{or_name}"
+        )),
+        "left_out_keys": (!left.keys.is_empty()).then_some(&left.keys),
+        "records": left.claims.then_some(
+            "the records behind each object are not here — ask again with facts: true to read \
+             them, each with the address that edits it"
+        ),
+        "held": held.then_some(
+            "who holds each object is not here — ask again with held: true to read it"
+        ),
+        "backing": left.values.then_some(
+            "who backs each value is not in this answer: ask again with backing: true and every \
+             key names the claim its value came from, with that claim's provenance and standing"
+        ),
+    })
 }
 
 /// The key a standing decision carries in an answer, naming its thread.
@@ -1258,9 +1242,18 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        let asked_by = caller.as_ref().map(|caller| caller.bot.clone());
+        let reship = args.reship == Some(true);
         if let Some(addresses) = args.records.as_deref() {
-            return Halt::settle(self.recall_records(&args, addresses));
+            let day = caller.as_ref().and_then(|caller| caller.day);
+            let now = match self.reads.moment(self.clock().now(), day) {
+                Ok(now) => now,
+                Err(error) => return memory_declined("recall", error),
+            };
+            let shelf = caller.map(|caller| self.shelf(&caller, "recall", reship, now));
+            return Halt::settle(self.recall_records(&args, addresses).map(|mut answer| {
+                answer.shelf = shelf;
+                answer
+            }));
         }
         let question::Prepared {
             args,
@@ -1285,19 +1278,10 @@ impl Jojobot {
             None => self.unzoned_frame().await,
         };
         // Said after the data, so the budget ranks them.
-        let displaced: Vec<Layer> = type_displaced
-            .iter()
-            .enumerate()
-            .flat_map(|(at, (wanted, displaced))| {
-                crate::answer::type_displaced_layers(
-                    ["type_displaced_answers", "type_displaced_fits"][at.min(1)],
-                    wanted,
-                    displaced.as_ref(),
-                    Tier::Medium,
-                    "recall",
-                )
-            })
-            .collect();
+        let displaced = type_displaced.iter().filter_map(|(wanted, displaced)| {
+            Some(crate::answer::type_displaced(wanted, displaced.as_ref()?))
+        });
+        let displaced: Vec<Layer> = displaced.collect();
         // **The whole answer reads this one moment.**
         let now = self
             .reads
@@ -1308,13 +1292,13 @@ impl Jojobot {
         };
         let select = &query.select;
         let named = select.subject.as_ref().map(|name| now.thing(name));
-        let reader = caller.as_ref().filter(|_| args.reship != Some(true));
-        let handed = self.handed_len(reader.map(|caller| caller.sid.as_str()));
+        let shelf = caller
+            .as_ref()
+            .map(|caller| self.shelf(caller, "recall", reship, now.clone()));
         let show = show::Show {
-            handed: &handed,
+            shelf: shelf.as_ref(),
             now: &now,
             args: &args,
-            asker: asked_by.as_ref(),
             select,
             include: query.include,
             keys: args.keys.as_deref().map(|keys| KeyNarrowing {
@@ -1365,7 +1349,7 @@ impl Jojobot {
                     self.put_related(&mut parts).await;
                 }
                 parts.layers.extend(displaced);
-                Ok(self.answered(&show, parts))
+                Ok(self.shown(&show, parts))
             }
             Err(damage) => match (damaged_things_unreadable(&damage), &args.view, damage) {
                 (Some(answer), ..) => Ok(answer),
@@ -1606,30 +1590,19 @@ fn records_answer(
     offset: usize,
 ) -> crate::answer::compose::Answer {
     let total = answered.len();
-    let page = Page {
-        items: answered
-            .into_iter()
-            .skip(offset)
-            .map(PageItem::new)
-            .collect(),
-        what: "records",
-        offset,
-        limit: usize::MAX,
-        total,
-        not_shown: "not_shown",
-        by_id: None,
-    };
-    let records =
-        Layer::items("records", Kind::Core, Tier::High, "recall", page).with_count("count");
-    let records = records.with_frame(move |fields, rows| {
-        omitted
-            .iter()
-            .skip(offset)
-            .take(rows.len())
-            .sum::<wire::Omissions>()
-            .write(fields);
-    });
-    Answer::new(serde_json::json!({}), vec![records])
+    let rows = answered.into_iter().skip(offset);
+    let records = Rows::new("records", "records", rows)
+        .page(offset, usize::MAX, total)
+        .counted()
+        .with_frame(move |fields, rows| {
+            omitted
+                .iter()
+                .skip(offset)
+                .take(rows.len())
+                .sum::<wire::Omissions>()
+                .write(fields);
+        });
+    Answer::new(serde_json::json!({}), Vec::new()).with_rows(records)
 }
 
 mod refusal;

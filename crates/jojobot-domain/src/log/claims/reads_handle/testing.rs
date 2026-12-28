@@ -1,6 +1,7 @@
 //! What the cases ask of the reads and no served answer asks.
 
 use super::*;
+use crate::memory::FormerHandle;
 
 impl Reads {
     /// The claims of a thing that nothing maps yet.

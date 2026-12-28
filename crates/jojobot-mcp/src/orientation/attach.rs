@@ -84,8 +84,7 @@ impl Jojobot {
         } = begun;
         let (bot, name, key) = (&asked.bot, run.0.as_str(), asked.key.as_str());
         if asked.compacted || matches!(how, How::PickedUp { .. }) {
-            self.registry.forget_shown(name);
-            self.forgot_teachings(name);
+            self.registry.seen().forget_session(name);
         }
         let mut block = match (how, &record) {
             (How::Reopened, Some(run)) => {
@@ -100,9 +99,8 @@ impl Jojobot {
                 if asked.day.is_none() {
                     // **The day a resumed run is in is told only where the call moved none.**
                     let held = run.stated_day.or(run.started_on);
-                    for layer in crate::answer::resumed_day_layers(held) {
-                        block[layer.name] = layer.body;
-                    }
+                    let told = crate::answer::resumed_day(held);
+                    block[told.name] = told.body;
                 }
                 block
             }

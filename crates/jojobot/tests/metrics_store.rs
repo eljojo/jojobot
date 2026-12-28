@@ -9,7 +9,6 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use jojobot::metrics::{Metrics, router};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
-use jojobot_domain::session::Sid;
 use tower::ServiceExt;
 
 async fn scrape(metrics: Arc<Metrics>) -> String {
@@ -130,9 +129,9 @@ async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
 /// Each rail, and the operations the fixture makes on it: each once to its end and once
 /// over a store that cannot answer.
 const STORE_CALLS: &[(&str, &str)] = &[
-    ("teachings", "has_contact"),
     ("memory", "write"),
     ("mailboxes", "write"),
+    ("bookkeeping", "write"),
     ("requests", "lookup"),
     ("requests", "fill"),
 ];
@@ -153,37 +152,11 @@ fn a_spent(id: &jojobot_domain::request::RequestId) -> jojobot_domain::request::
 async fn observed_calls() -> String {
     use jojobot_domain::log::watch::Watched;
     use jojobot_domain::request::RequestId;
-    use jojobot_domain::teaching::Teachings;
 
     let metrics = Arc::new(Metrics::new());
     let observation = Watched::by(metrics.clone());
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    let teachings = jojobot_adapters::teaching_log::LoggedTeachings::on_writer(memory.writer())
-        .watched_by(observation.clone());
-    let sid = Sid("hmr1".into());
-    assert!(!teachings.has_contact(&sid, "upsilon").await.unwrap());
-    use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
-    let log = InMemoryLog::default();
-    let failed = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(log.clone()))
-        .await
-        .unwrap();
-    log.inject(Fault::DelayedCommit).await;
-    assert!(
-        failed
-            .first_contact(&sid, "upsilon", jiff::Timestamp::UNIX_EPOCH)
-            .await
-            .is_err()
-    );
-    assert!(
-        failed
-            .watched_by(observation.clone())
-            .has_contact(&sid, "upsilon")
-            .await
-            .is_err()
-    );
-    log.finish_delayed(false).await;
-
     let marge = EntityId("bot:marge".into());
     for (writes, answers) in [
         (memory.writes.clone(), true),
@@ -215,6 +188,13 @@ async fn observed_calls() -> String {
             jiff::Timestamp::UNIX_EPOCH,
         );
         assert_eq!(mail.try_leave(word).await.is_ok(), answers);
+    }
+    for (writes, answers) in [(memory.writes.clone(), true), (gone.clone(), false)] {
+        let lessons = jojobot_domain::teaching::testing::Lessons {
+            reads: memory.reads.clone(),
+            writes: writes.watched_by(observation.clone()),
+        };
+        assert_eq!(lessons.tell("hmr1", &["upsilon"]).await.is_ok(), answers);
     }
     let id = RequestId::parse("hmr1").unwrap();
     for (writes, answers) in [(memory.writes.clone(), true), (gone, false)] {
@@ -312,8 +292,8 @@ async fn each_operation_is_timed_once(rail: &str) {
 }
 
 #[tokio::test]
-async fn metrics_store_observer_times_the_teachings_rail() {
-    each_operation_is_timed_once("teachings").await;
+async fn metrics_store_observer_times_the_bookkeeping_rail() {
+    each_operation_is_timed_once("bookkeeping").await;
 }
 
 #[tokio::test]
@@ -360,40 +340,6 @@ async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
         )
     });
     assert_eq!(ends, [None, Some(1.0), None], "{text}");
-}
-
-#[tokio::test]
-async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
-    use jojobot_domain::teaching::Teachings;
-    let metrics = Arc::new(Metrics::new());
-    let ledger = jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-        jojobot_domain::log::testing::InMemoryLog::default(),
-    ))
-    .await
-    .unwrap();
-    let ledger = ledger.watched_by(jojobot_domain::log::watch::Watched::by(metrics.clone()));
-    let sid = Sid("hmr1".into());
-    for expected in [true, false] {
-        assert_eq!(
-            ledger
-                .first_contact(&sid, "upsilon", jiff::Timestamp::UNIX_EPOCH)
-                .await
-                .unwrap(),
-            expected
-        );
-    }
-    let text = scrape(metrics.clone()).await;
-    assert_eq!(
-        timed(&text, "teachings", "first_contact"),
-        [Some(2.0), None, None]
-    );
-    assert_eq!(timed(&text, "teachings", "has_contact"), [None, None, None]);
-    assert!(ledger.has_contact(&sid, "upsilon").await.unwrap());
-    let text = scrape(metrics).await;
-    assert_eq!(
-        timed(&text, "teachings", "has_contact"),
-        [Some(1.0), None, None]
-    );
 }
 
 /// How many operations of `rail` were timed at each end: ok, refused, store error.

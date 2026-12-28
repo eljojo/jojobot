@@ -170,10 +170,6 @@ pub struct Jojobot {
     /// State as claims.
     /// Where a call's count is queued.
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
-    /// The Teachings port — a fourth context: whether a session's handle has
-    /// already been taught how a domain behaves. See
-    /// [`jojobot_domain::teaching`].
-    teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
     /// **Told of every call the store counts**, when the process keeps numbers
     /// of its own for a scraper. `None` tells nobody. See [`observe`].
     observer: Option<Arc<dyn observe::CallObserver>>,
@@ -353,17 +349,8 @@ impl Jojobot {
         router
     }
 
-    pub fn new(
-        memory: MemoryPorts,
-        teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
-        registry: Arc<sid::SessionRegistry>,
-    ) -> Self {
-        Self::carrying(
-            memory,
-            teachings,
-            registry,
-            jojobot_domain::attention::shipped(),
-        )
+    pub fn new(memory: MemoryPorts, registry: Arc<sid::SessionRegistry>) -> Self {
+        Self::carrying(memory, registry, jojobot_domain::attention::shipped())
     }
 
     /// The same handler, told which carriers answer for a due moment.
@@ -373,7 +360,6 @@ impl Jojobot {
     /// never seen gets in front of it.
     pub fn carrying(
         memory: MemoryPorts,
-        teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
         carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
     ) -> Self {
@@ -386,7 +372,6 @@ impl Jojobot {
             reads: memory.reads,
             writes: memory.writes,
             counting: memory.counting,
-            teachings,
             observer: None,
             registry,
             carriers: Arc::new(carriers),
@@ -633,13 +618,7 @@ impl ServerHandler for Jojobot {
         #[cfg(test)]
         let setting = setting.with_composition_counter(self.compositions);
         let (result, counted) = settings::CALL_BUDGET
-            .scope(
-                setting,
-                teaching::CALL_TAUGHT.scope(
-                    Arc::new(teaching::CallTaught::default()),
-                    self.serve_call(request, context, &call),
-                ),
-            )
+            .scope(setting, self.serve_call(request, context, &call))
             .await;
         if counted {
             let caller = call.resolved.ok().flatten();
@@ -797,15 +776,7 @@ impl Jojobot {
             .map
             .get(name)
             .filter(|_| self.tool_router.has_route(name))
-            .ok_or_else(|| {
-                crate::answer::protocol_error(
-                    ErrorCode::INVALID_PARAMS,
-                    "tool not found",
-                    None,
-                    "ProtocolError",
-                    None,
-                )
-            })?;
+            .ok_or_else(|| crate::answer::malformed("tool not found"))?;
         (route.call)(call).await
     }
 
@@ -823,14 +794,14 @@ impl Jojobot {
         // it**, so no verb has to remember to, including the next one somebody
         // writes. The arguments are read once, here.
         if let Some(refused) = self.refuse_a_live_secret(request.arguments.as_ref()).await {
-            return (Ok(self.finish_answer(refused, call).await), true);
+            return (Ok(self.finish_answer(refused, call).await.into()), true);
         }
         let aliases = arguments::aliases::accept_names(&mut request);
         if let Some(refused) = self
             .unimplemented_arguments(&request)
             .or_else(|| self.missing_arguments(&request))
         {
-            return (Ok(self.finish_answer(refused, call).await), true);
+            return (Ok(self.finish_answer(refused, call).await.into()), true);
         }
         // **A call that carries a `request_id` is looked up before the verb runs**,
         // ahead of its beat, its teaching and its accounting. A spent id answers
@@ -838,10 +809,13 @@ impl Jojobot {
         let scope = match self.begin_request(&request, call).await {
             request::Begun::Absent => None,
             request::Begun::Refused(refused) => {
-                return (Ok(self.finish_answer(refused, call).await), true);
+                return (Ok(self.finish_answer(refused, call).await.into()), true);
             }
             request::Begun::Repeat(receipt) => {
-                return (Ok(answer::finish_replay(receipt, call.structured)), false);
+                return (
+                    Ok(answer::on_the_wire(receipt, call.structured).into()),
+                    false,
+                );
             }
             request::Begun::Fresh(scope, flight) => Some((scope, flight)),
         };
@@ -852,9 +826,6 @@ impl Jojobot {
         // reads nothing and stays answerable.
         if let Some(refused) = self.unready_refusal(&request.name) {
             return (Err(refused), true);
-        }
-        if call.caller().is_some() {
-            self.read_teaching_snapshot().await;
         }
         let routed = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never
@@ -869,10 +840,10 @@ impl Jojobot {
         };
         let ran = dispatch.await;
         let call = &self.after_the_verb(call);
-        let mut answered = match ran {
+        let answered = match ran {
             Ok(answer) => {
-                let answer = answer.with_layers(&arguments::aliases::teaching_layers(&aliases));
-                self.answer_call(answer, call).await
+                let answer = answer.with_layers(arguments::aliases::teaching_layers(&aliases));
+                self.answered(answer, call).await
             }
             Err(error)
                 if error.code == ErrorCode::INVALID_PARAMS
@@ -880,22 +851,28 @@ impl Jojobot {
                         .message
                         .starts_with("failed to deserialize parameters:") =>
             {
-                crate::answer::parameter_error(error.message)
+                if let Some(caller) = call.caller() {
+                    self.count_served(caller, error.message.chars().count());
+                }
+                return (Ok(crate::answer::parameter_error(error.message)), true);
             }
             Err(error) => return (Err(error), true),
         };
-        self.finish_unshaped(&mut answered, call.caller()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a
-        // repeat gives back the same words. Taken before the answer is shaped for
-        // the wire, which a repeat does again on its way out.
+        // repeat gives back the same words.
         if let Some((scope, _flight)) = &scope
             && let Some(receipt) = self.end_request(scope, &answered).await
         {
             // Another call spent the id while this one ran, and its receipt stands.
-            return (Ok(answer::finish_replay(receipt, call.structured)), false);
+            return (
+                Ok(answer::on_the_wire(receipt, call.structured).into()),
+                false,
+            );
         }
-        answer::shape(&mut answered, call.structured);
-        (Ok(answered), true)
+        (
+            Ok(answer::on_the_wire(answered, call.structured).into()),
+            true,
+        )
     }
 }
 

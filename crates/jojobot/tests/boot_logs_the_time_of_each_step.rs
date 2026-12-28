@@ -55,24 +55,13 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         .await
         .unwrap();
     let world = jojobot_adapters::testing::TestStore::open(prior.pool()).await;
+    let lessons = jojobot_domain::teaching::testing::Lessons {
+        reads: world.reads.clone(),
+        writes: world.writes.clone(),
+    };
+    lessons.tell("homer", &["claims"]).await.unwrap();
     world.writer().drain().await;
-    drop(world);
-    let writer = jojobot_adapters::writer::Writer::default();
-    let (teaching, keeper) =
-        jojobot_adapters::teaching_log::serving_kept(prior.pool(), writer.clone())
-            .await
-            .unwrap();
-    jojobot_domain::teaching::Teachings::first_contact(
-        &teaching,
-        &jojobot_domain::session::Sid("homer".into()),
-        "claims",
-        jiff::Timestamp::UNIX_EPOCH,
-    )
-    .await
-    .unwrap();
-    drop((teaching, keeper));
-    writer.drain().await;
-    drop(writer);
+    drop((lessons, world));
     prior.stop().await;
 
     let kept = Kept::default();

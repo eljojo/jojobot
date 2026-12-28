@@ -4,7 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Tier};
+use crate::answer::compose::{Answer, Layer};
 
 /// Arguments to `ping` — a probe, with or without a session behind it.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -62,15 +62,8 @@ impl Jojobot {
                 // **Which clock that time is on.** Absent means the real one. This
                 // is the call that says which server you are talking to, and one
                 // acting out a day is a different server from one that is not.
-                self.stated_clock().unwrap_or_else(|| {
-                    Layer::new(
-                        "clock",
-                        Kind::Core,
-                        Tier::High,
-                        "ping",
-                        serde_json::Value::Null,
-                    )
-                }),
+                self.stated_clock()
+                    .unwrap_or_else(|| Layer::core("clock", serde_json::Value::Null)),
                 // **The other half of the same question.** A session whose surface
                 // stopped looking right asks which server this is; what it does
                 // with the answer depends on whether the handle it is holding still

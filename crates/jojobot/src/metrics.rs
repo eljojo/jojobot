@@ -651,7 +651,7 @@ impl CallObserver for Metrics {
                 refusal_code: if end == CallEnd::Answered {
                     ""
                 } else {
-                    jojobot_mcp::observe::bounded_refusal_code(refusal_code)
+                    refusal_code
                 }
                 .to_string(),
             })
@@ -888,15 +888,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refusal_statistics_scrape_labels_the_reason_without_unbounded_values() {
+    async fn refusal_statistics_scrape_labels_the_reason() {
         let metrics = Metrics::new();
         metrics.call_answered("capture", CallEnd::Change, "InvalidFact", Duration::ZERO);
-        metrics.call_answered(
-            "capture",
-            CallEnd::Change,
-            "caller-chose-this",
-            Duration::ZERO,
-        );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let clock = jojobot_domain::clock::Clock::default();
         let text = metrics.scrape(clock).await;
@@ -913,17 +907,10 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("refusal_code=\"unlisted\"")),
-            "{text}"
-        );
-        assert!(
-            lines
-                .iter()
                 .any(|line| line.contains("outcome=\"answered\"")
                     && line.contains("refusal_code=\"\"")),
             "{text}"
         );
-        assert!(!text.contains("caller-chose-this"), "{text}");
     }
 
     /// **The call histogram has a bucket edge at exactly 0.1 s** (rule 767: 95% of

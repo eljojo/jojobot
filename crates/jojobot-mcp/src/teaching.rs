@@ -15,8 +15,11 @@
 //! own call: a search that matched nothing never touched claims; a search
 //! that surfaced a fact did.
 
+use std::collections::BTreeSet;
+
 use super::*;
-use crate::answer::compose::{TeachingNote, Tier};
+use crate::answer::compose::Layer;
+use crate::orientation::skills::{Act, Skill, is_listed_for};
 
 mod session_id;
 pub(crate) use session_id::session_id_layer;
@@ -149,14 +152,10 @@ pub const CLAIM_DIRECTION_TEACHING: &str = "A claim hangs on the thing it is ABO
     the claim should have been about never sees it, because that read returns what it was \
     asked for and an inbound edge grants the other party nothing.";
 
-/// **The ledger domain of a skill a session has read**, `skill-read:` and the
-/// skill's name. Written by the fetch that returns the skill.
-pub(crate) const SKILL_READ_PREFIX: &str = "skill-read:";
-
-/// **The ledger domain of a skill a session has been offered**, `skill-offered:`
-/// and the skill's name. Written by the act that offers it, so the offer is made
-/// once per session whatever happens next.
-pub(crate) const SKILL_OFFERED_PREFIX: &str = "skill-offered:";
+/// What a run is told by reading the skill `name`.
+pub(crate) fn skill_read(name: &str) -> String {
+    format!("skill-read:{name}")
+}
 
 /// **The one place that says which writes are about a project's work**: the
 /// kind of the thing written about, or created. `capture` and `add_entity` both
@@ -314,56 +313,16 @@ pub(crate) fn field_shadows_argument_teaching(key: &str, verb: &str) -> String {
     )
 }
 
-tokio::task_local! {
-    /// One read of the teaching family's State for this served call. A replay
-    /// returns before loading it; a boot loads it when it first has a caller.
-    pub(crate) static CALL_TAUGHT: std::sync::Arc<CallTaught>;
-}
+/// The widest key of a lesson, in characters.
+const KEY_WIDTH: usize = 64;
 
-type TaughtRows = std::collections::BTreeSet<(jojobot_domain::session::Sid, String)>;
-
-#[derive(Default)]
-pub(crate) struct CallTaught {
-    rows: tokio::sync::OnceCell<
-        Result<Option<std::sync::Mutex<TaughtRows>>, jojobot_domain::teaching::TeachingError>,
-    >,
-}
-
-impl CallTaught {
-    async fn rows(
-        &self,
-        teachings: &dyn jojobot_domain::teaching::Teachings,
-    ) -> &Result<Option<std::sync::Mutex<TaughtRows>>, jojobot_domain::teaching::TeachingError>
-    {
-        self.rows
-            .get_or_init(|| async {
-                teachings
-                    .taught()
-                    .await
-                    .map(|rows| rows.map(|rows| std::sync::Mutex::new(rows.into_iter().collect())))
-            })
-            .await
-    }
-
-    fn contacted(&self, sid: &jojobot_domain::session::Sid, domain: &str) {
-        if let Some(Ok(Some(rows))) = self.rows.get() {
-            rows.lock()
-                .expect("a call's teaching snapshot is poisoned")
-                .insert((sid.clone(), domain.to_string()));
-        }
-    }
-}
-
-/// **A ledger key made of a fixed prefix and a part a caller's words decide**, kept
-/// within the width of the store's `domain` column. A key that fits is the prefix and
-/// the part as they are, so a session already taught keeps its row. A longer one is the
-/// prefix and a short stable digest of the part, because the store refuses a domain over
-/// its width and [`Jojobot::first_contact`] answers `false` for a refusal, so a wide key
-/// would silently never teach. Every key built from a caller's words comes through here.
+/// **The key of a lesson about something**, a fixed prefix and a part that a caller's words
+/// decide: both as they are when they fit, so a run told already is not told again, and a short
+/// stable digest of the part otherwise.
 pub(crate) fn ledger_key(prefix: &str, part: &str) -> String {
     use sha2::{Digest, Sha256};
     let whole = format!("{prefix}{part}");
-    if whole.chars().count() <= jojobot_domain::teaching::DOMAIN_WIDTH {
+    if whole.chars().count() <= KEY_WIDTH {
         return whole;
     }
     let digest: String = Sha256::digest(part.as_bytes())
@@ -594,348 +553,46 @@ pub(crate) fn published_arguments(
     schema.get("properties")?.as_object().cloned()
 }
 
-pub(crate) fn empty_answers_type_layers(
-    declared: &DeclaredType,
-    told: bool,
-) -> Vec<crate::answer::compose::Layer> {
-    if !told || declared.origin != jojobot_domain::memory::types::Origin::Shipped {
-        return Vec::new();
-    }
-    vec![
-        crate::answer::teaching_layer(
-            "empty_type_note",
-            crate::answer::compose::Tier::High,
-            "recall",
-            &empty_shipped_type_teaching(&declared.name),
-        )
-        .taught_once(EMPTY_SHIPPED_TYPE_DOMAIN),
-    ]
+/// The lesson of an empty answer under a type the software ships.
+pub(crate) fn empty_type_note(declared: &DeclaredType) -> Option<Layer> {
+    let shipped = declared.origin == jojobot_domain::memory::types::Origin::Shipped;
+    let text = empty_shipped_type_teaching(&declared.name);
+    shipped.then(|| Layer::lesson("empty_type_note", EMPTY_SHIPPED_TYPE_DOMAIN, text))
 }
 
 impl Jojobot {
-    /// **The skill offers an act makes, as teaching notes**: one per skill, the
-    /// least urgent kind, each spent under its own domain only if served.
-    pub(crate) async fn skill_offer_notes(
-        &self,
-        act: crate::orientation::skills::Act,
-        caller: &Caller,
-        notes: &mut Vec<TeachingNote>,
-    ) {
-        for (skill, domain, line) in self.skill_offers_for(act, caller).await {
-            notes.push(TeachingNote::new(skill, domain, line, Tier::Low));
-        }
-    }
-
-    /// **Name the reads a dependency makes useful, on the first write in a
-    /// session that sets `depends_on`**, beside the hint about a dependency
-    /// that can never finish. Gated on the write setting the key on a
-    /// project's work, never on the verb: a write that sets other keys spends
-    /// nothing, and the four verbs that take `sets` share one ledger row.
-    pub(crate) async fn add_depends_on_read(
-        &self,
-        fact: &Fact,
-        caller: &Caller,
-        body: &mut serde_json::Value,
-        layers: &mut Vec<crate::answer::compose::Layer>,
-    ) {
-        let more = self.depends_on_read_layers(fact).await;
-        let more = self.teaching_candidates(Some(caller), more).await;
-        crate::memory::receipt::take_over_hint(body, layers, more);
-    }
-
-    pub(crate) async fn depends_on_read_layers(
-        &self,
-        fact: &Fact,
-    ) -> Vec<crate::answer::compose::Layer> {
-        let key = jojobot_domain::memory::readiness::DEPENDS_ON;
-        let sets_dependencies = fact.sets.contains(key)
-            && fact
-                .fields
-                .get(key)
-                .is_some_and(|held| !held.trim().is_empty());
-        let mut layers = if sets_dependencies {
-            self.dependencies_that_cannot_finish_layers(fact).await
-        } else {
-            Vec::new()
+    /// **Offer the skills that cover this act**, each once a run, to a session that has not read
+    /// them.
+    pub(crate) fn offered_skills(&self, act: Act, caller: &Caller) -> Vec<Layer> {
+        let offer = |skill: &Skill| {
+            let (_, line) = skill.covers.iter().find(|(covered, _)| *covered == act)?;
+            let unread = is_listed_for(skill, Some(&caller.bot))
+                && !self.told(caller, &skill_read(skill.name));
+            let offered = format!("skill-offered:{}", skill.name);
+            unread.then(|| Layer::lesson(skill.name, offered, *line))
         };
-        if is_project_work(fact.subject.kind()) && sets_dependencies {
-            layers.push(
-                crate::answer::teaching_layer(
-                    "depends_on_read_note",
-                    crate::answer::compose::Tier::High,
-                    "recall",
-                    DEPENDS_ON_READ_TEACHING,
-                )
-                .taught_once(DEPENDS_ON_READ_DOMAIN),
-            );
-        }
-        layers
+        self.skills.iter().filter_map(offer).collect()
     }
 
-    /// **Tell new work that needs nothing, and that nothing needs, how to join
-    /// the tree**, once a session. Gated on the work and on its needs: a write
-    /// that names a need says it already, and a project is not a piece of work to
-    /// finish. A read that fails says nothing (the teaching is a courtesy).
-    pub(crate) async fn needs_join_layers(
-        &self,
-        entity: &EntityId,
-        names_a_need: bool,
-    ) -> Vec<crate::answer::compose::Layer> {
-        if names_a_need || entity.kind() != Some(EntityKind::WORK) {
-            return Vec::new();
-        }
-        if !self.reads.needed_by(entity).is_empty() {
-            return Vec::new();
-        }
-        vec![
-            crate::answer::teaching_layer(
-                "needs_join_note",
-                crate::answer::compose::Tier::High,
-                "recall",
-                NEEDS_JOIN_TEACHING,
-            )
-            .taught_once(NEEDS_JOIN_DOMAIN),
-        ]
+    /// Whether the run was told `lesson`. One that cannot be looked up counts as told.
+    pub(crate) fn told(&self, caller: &Caller, lesson: &str) -> bool {
+        self.seen(|view| view.teaching.told(&caller.run, lesson))
+            .unwrap_or(true)
     }
 
-    /// **Name each dependency this write holds that can never finish.** The
-    /// stored value is kept: the work lands and stays blocked.
-    async fn dependencies_that_cannot_finish_layers(
-        &self,
-        fact: &Fact,
-    ) -> Vec<crate::answer::compose::Layer> {
-        use jojobot_domain::memory::completion::{Completion, completion};
-        let held = fact
-            .fields
-            .get(jojobot_domain::memory::readiness::DEPENDS_ON);
-        let Ok(instance) = crate::orientation::instance_zone::instance_fields_of(&self.reads).await
-        else {
-            return Vec::new();
-        };
-        let mut never = Vec::new();
-        for handle in jojobot_domain::memory::types::list_items(held.map_or("", String::as_str)) {
-            let id = EntityId(handle.to_string());
-            if let (Some(kind), Ok(fields)) = (id.kind(), self.reads.fields(&id))
-                && completion(kind.as_token(), &fields, &instance) == Completion::Never
-            {
-                never.push(handle);
-            }
-        }
-        if !never.is_empty() {
-            crate::answer::hint_layers(
-                format!(
-                    "{} can never finish, so this work is never ready on it. To wait on a \
-                     person, write their handle under `waiting_on`.",
-                    never.join(", ")
-                ),
-                crate::answer::compose::Tier::Medium,
-                "recall",
-            )
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// **Offer the skills that cover this act, to a session that has read none
-    /// of them and been offered none of them.** One line per skill, once per
-    /// session: the offer is written to the ledger before the answer carries it,
-    /// so it is never made twice whatever the session does next. The act is
-    /// never refused or delayed by this; a ledger that cannot answer offers
-    /// nothing.
-    pub(crate) async fn offered_skill_layers(
-        &self,
-        act: crate::orientation::skills::Act,
-        caller: &Caller,
-    ) -> Vec<crate::answer::compose::Layer> {
-        let layers = self
-            .skill_offers_for(act, caller)
-            .await
-            .into_iter()
-            .map(|(name, offered, line)| {
-                crate::answer::teaching_layer(
-                    name,
-                    crate::answer::compose::Tier::Low,
-                    "recall",
-                    line,
-                )
-                .taught_once(offered)
-            })
-            .collect();
-        self.teaching_candidates(Some(caller), layers).await
-    }
-
-    /// **The skill offers this act would make, none of them spent**: for each
-    /// skill that covers the act, its name, the ledger domain its offer is
-    /// spent under, and its line. A skill the session has read, or whose offer
-    /// it already holds, is not here. A caller that serves an offer only if a
-    /// later choice keeps it gives the domain to the final answer writer.
-    pub(crate) async fn skill_offers_for(
-        &self,
-        act: crate::orientation::skills::Act,
-        caller: &Caller,
-    ) -> Vec<(&'static str, String, &'static str)> {
-        let mut offers = Vec::new();
-        for (name, read, offered, line) in self.skill_offer_candidates(act, caller) {
-            match self.has_teaching(&caller.sid, &read).await {
-                Ok(false) => {}
-                Ok(true) => continue,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        skill = name,
-                        "whether a skill was read could not be asked — nothing was offered"
-                    );
-                    continue;
-                }
-            }
-            if self.untaught(&offered, caller).await {
-                offers.push((name, offered, line));
-            }
-        }
-        offers
-    }
-
-    fn skill_offer_candidates(
-        &self,
-        act: crate::orientation::skills::Act,
-        caller: &Caller,
-    ) -> Vec<(&'static str, String, String, &'static str)> {
-        let mut offers = Vec::new();
-        for skill in self.skills {
-            if !crate::orientation::skills::is_listed_for(skill, Some(&caller.bot)) {
-                continue;
-            }
-            let Some((_, line)) = skill.covers.iter().find(|(covered, _)| *covered == act) else {
-                continue;
-            };
-            let read = format!("{SKILL_READ_PREFIX}{}", skill.name);
-            offers.push((
-                skill.name,
-                read,
-                format!("{SKILL_OFFERED_PREFIX}{}", skill.name),
-                *line,
-            ));
-        }
-        offers
-    }
-
-    /// Candidate layers retain their domains until the call's final selection.
-    pub(crate) async fn teaching_candidates(
-        &self,
-        caller: Option<&Caller>,
-        layers: Vec<crate::answer::compose::Layer>,
-    ) -> Vec<crate::answer::compose::Layer> {
-        let mut candidates = Vec::new();
-        for mut layer in layers {
-            if let Some(domain) = layer.domain.as_deref() {
-                let Some(caller) = caller else { continue };
-                if !self.untaught(domain, caller).await {
-                    continue;
-                }
-                layer.outside_budget = true;
-            }
-            candidates.push(layer);
-        }
-        candidates
-    }
-
-    pub(crate) async fn read_teaching_snapshot(&self) {
-        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
-            let _ = snapshot.rows(self.teachings.as_ref()).await;
-        }
-    }
-
-    async fn has_teaching(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domain: &str,
-    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
-            match snapshot.rows(self.teachings.as_ref()).await {
-                Ok(Some(rows)) => {
-                    return Ok(rows
-                        .lock()
-                        .expect("a call's teaching snapshot is poisoned")
-                        .contains(&(sid.clone(), domain.to_string())));
-                }
-                Err(error) => return Err(error.clone()),
-                // A legacy port that cannot list its rows still answers its
-                // own reads. The served log port always supplies a snapshot.
-                Ok(None) => {}
-            }
-        }
-        self.teachings.has_contact(sid, domain).await
-    }
-
-    /// **A run forgot what it was taught**: the rest of this call teaches it as a fresh one.
-    pub(crate) fn forgot_teachings(&self, run: &str) {
-        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone)
-            && let Some(Ok(Some(rows))) = snapshot.rows.get()
-        {
-            rows.lock()
-                .expect("a call's teaching snapshot is poisoned")
-                .retain(|(known, _)| known.as_str() != run);
-        }
-    }
-
-    /// Whether this call is the first time `domain` has reached this
-    /// session's handle.
-    ///
-    /// `false` for an anonymous caller — there is no handle to remember it
-    /// against, so there is nobody to teach. A store failure is silent and
-    /// answers `false` too, for the reason [`Jojobot::beat`] is silent on
-    /// one: a teaching that could not be recorded must not fail the verb it
-    /// rides on, and answering `true` on a write that did not land would
-    /// teach nothing while believing it had.
-    pub(crate) async fn first_contact(&self, domain: &str, caller: Option<&Caller>) -> bool {
-        let Some(caller) = caller else {
-            return false;
-        };
-        if CALL_TAUGHT.try_with(|_| ()).is_ok()
-            && !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false))
-        {
-            return false;
-        }
-        match self
-            .teachings
-            .first_contact(&caller.sid, domain, self.clock().now())
-            .await
-        {
-            Ok(first) => {
-                let _ = CALL_TAUGHT.try_with(|snapshot| snapshot.contacted(&caller.sid, domain));
-                first
-            }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    domain,
-                    "a teaching could not be recorded — the verb it rides on still succeeded"
-                );
-                false
-            }
-        }
-    }
-
-    pub(crate) fn remember_teaching_selection(
+    /// **Keep that the run is told `lessons`, or none of them**, and answer the ones it was told
+    /// before: all of them when that could not be kept.
+    pub(crate) async fn tell(
         &self,
         caller: &Caller,
-        domains: &std::collections::BTreeSet<String>,
-    ) {
-        let _ = CALL_TAUGHT.try_with(|snapshot| {
-            for domain in domains {
-                snapshot.contacted(&caller.sid, domain);
-            }
-        });
-    }
-
-    /// Whether the ledger still owes this teaching, without spending it.
-    /// Candidates carry their domains to the final answer writer, which spends
-    /// only the domains of the selected layers.
-    pub(crate) async fn untaught(&self, domain: &str, caller: &Caller) -> bool {
-        if !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false)) {
-            return false;
+        lessons: &BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        if lessons.is_empty() {
+            return BTreeSet::new();
         }
-        true
+        let (run, sent) = (caller.run.clone(), lessons.clone());
+        let before = self.keep(caller, move |turn| Ok(Some(turn.tell(&run, &sent))));
+        before.await.unwrap_or_else(|| lessons.clone())
     }
 }
 

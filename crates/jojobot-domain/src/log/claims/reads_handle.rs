@@ -26,8 +26,6 @@ use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
 use std::collections::{BTreeMap, HashMap};
 
-#[cfg(any(test, feature = "testing"))]
-use crate::memory::FormerHandle;
 use crate::memory::{
     self as memory, ClaimWrite, Damaged, Entity, EntityId, EntityVersion, Fact, FactAddress,
     FactId, FieldAges, FieldWrite, KeyTrails, MemoryError, mention, search::DocScan,
@@ -717,7 +715,7 @@ impl Reads {
     /// **The versions of one thing's own row**, each page served rendered.
     pub fn entity_history(&self, entity: &EntityId) -> Result<Vec<EntityVersion>, MemoryError> {
         self.named("entity_history")?;
-        self.served(entity, |state, object, _| versions_in(state, object))
+        self.served(entity, |state, object, _| Ok(versions_in(state, object)))
     }
 }
 
@@ -733,13 +731,10 @@ pub(super) fn key_writes_in(
 }
 
 /// The versions of a thing's own row, each page rendered.
-pub(super) fn versions_in(
-    state: &State,
-    object: &ObjectId,
-) -> Result<Vec<EntityVersion>, MemoryError> {
+pub(super) fn versions_in(state: &State, object: &ObjectId) -> Vec<EntityVersion> {
     let mut versions = state.entity_versions_of(object);
     mention::serve_read(state, &mut versions);
-    Ok(versions)
+    versions
 }
 
 /// **Every wording of one claim, as the State stores it.** An address on a thing merged

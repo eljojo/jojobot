@@ -77,28 +77,12 @@ pub(crate) fn pickup_of(
     }
 }
 
-/// How a dead-key refusal says its key ended. Carried in the refusal's metadata as
-/// [`ENDED_KEY`] until the call owner reads it, and never shipped.
-pub(crate) const ENDED_KEY: &str = "ended_key";
-
 /// Mark a refusal as the answer to a key that stopped opening its run: `kind` is
 /// `retired` for a key a resume, a wrap or an exchange replaced, or the state a
 /// closed run reached.
 pub(crate) fn mark_ended_key(mut result: Answer, kind: &str) -> Answer {
+    result.ended_key = Some(kind.to_string());
     result
-        .meta
-        .get_or_insert_with(Default::default)
-        .0
-        .insert(ENDED_KEY.into(), kind.into());
-    result
-}
-
-fn take_ended_key(result: &mut Answer) -> Option<String> {
-    let ended = result.meta.as_mut()?.0.remove(ENDED_KEY);
-    if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
-        result.meta = None;
-    }
-    ended.and_then(|value| value.as_str().map(str::to_string))
 }
 
 impl Jojobot {
@@ -114,7 +98,7 @@ impl Jojobot {
         result: &mut Answer,
         sid: Option<&str>,
     ) -> Option<InFlight> {
-        let ended = take_ended_key(result)?;
+        let ended = result.ended_key.take()?;
         let (bot, wrapped) = self.bot_of_ended_key(sid?.trim(), &ended)?;
         let listed = self.in_flight_of(&bot, wrapped).await?;
         Some(InFlight { bot, listed })
@@ -200,7 +184,7 @@ pub(crate) struct InFlight {
 impl InFlight {
     /// The complete refusal, including the call that goes on and its cost.
     pub(crate) fn answer(&self, mut body: serde_json::Value) -> crate::answer::compose::Answer {
-        use crate::answer::compose::{Answer, Kind, Layer, Tier};
+        use crate::answer::compose::{Answer, Layer};
         let bot = &self.bot;
         let listed = &self.listed;
         let resume = listed["next_call"]["arguments"]["resume"]
@@ -228,22 +212,13 @@ impl InFlight {
         body.as_object_mut()
             .expect("a refusal")
             .remove("how_to_proceed");
-        Answer::from_selected(body).with_layers(&[
-            Layer::new(
-                "how_to_proceed",
-                Kind::Core,
-                Tier::High,
-                "start_here",
-                format!("{how} {sentence}").into(),
-            ),
-            Layer::new(
-                "in_flight",
-                Kind::Core,
-                Tier::High,
-                "start_here",
-                listed.clone(),
-            ),
-        ])
+        Answer::new(
+            body,
+            vec![
+                Layer::core("how_to_proceed", format!("{how} {sentence}")),
+                Layer::core("in_flight", listed.clone()),
+            ],
+        )
     }
 }
 

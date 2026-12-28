@@ -295,7 +295,6 @@ async fn a_retract_hit_answers_with_no_full_listing_and_both_misses_still_build_
         "expected UnknownFact, got {err:?}"
     );
 }
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "support/state_links.rs"]
 mod state_links;
@@ -304,9 +303,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::served_state::ServedState;
-use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
 use jojobot_adapters::writer::Writer;
@@ -317,7 +314,6 @@ use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, FactAddress, MemoryError, NewEntity, Provenance, Receipt, Standing,
 };
-use jojobot_domain::teaching::testing::contract as teachings;
 
 /// The contract bridge over the log handles a served store uses.
 fn log_contract(
@@ -1515,48 +1511,6 @@ async fn dolt_carries_a_claim_on_a_supplied_record_into_its_one_document() {
     )]);
     let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
     memory::a_claim_on_a_supplied_record_is_in_its_one_document(&log_contract(&served)).await;
-}
-
-/// The teaching contract's cases, each against a store of its own.
-#[tokio::test]
-async fn dolt_satisfies_the_teaching_contract() {
-    let scratch = Scratch::new("teaching");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-
-    const ROOM: usize = 8;
-    let mut prepared = Vec::with_capacity(ROOM);
-    for n in 0..ROOM {
-        let pool = migrated_database(&store, &format!("teach{n}"))
-            .await
-            .expect("a database of this case's own");
-        migrate::run(&pool).await.expect("the schema");
-        let log = DoltLog::open(pool, Writer::default())
-            .await
-            .expect("the writer log opens");
-        prepared.push(
-            LoggedTeachings::open(Arc::new(log))
-                .await
-                .expect("the teaching log opens"),
-        );
-    }
-
-    let handed = AtomicUsize::new(0);
-    teachings::run_all(|| {
-        let n = handed.fetch_add(1, Ordering::SeqCst);
-        let store = prepared.get(n).cloned().unwrap_or_else(|| {
-            panic!(
-                "the contract has more cases than this suite prepared stores for \
-                 ({ROOM}). Raise ROOM — never let two cases share one store, or one \
-                 case's rows start satisfying another's assertions."
-            )
-        });
-        async move { store }
-    })
-    .await;
-
-    store.stop().await;
 }
 
 /// 🚨 **The claim keeps the moment it was taken in, and an edit does not touch

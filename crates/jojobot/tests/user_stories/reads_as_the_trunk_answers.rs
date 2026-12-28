@@ -251,3 +251,57 @@ async fn the_ready_question_by_a_former_name_answers_as_by_the_name_worn_today()
     assert_eq!(former["dependencies"]["root"], "work:sigma", "{former}");
     assert_eq!(former["dependencies"], worn["dependencies"]);
 }
+
+/// A page behind the oldest write says so, and still counts the writes there are.
+#[tokio::test]
+async fn a_history_read_from_behind_its_oldest_write_says_nothing_is_left() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    painted(&s).await;
+
+    let read = asked(
+        &s,
+        json!({"subject": "thing:alpha", "history": "colour", "offset": 10}),
+    )
+    .await;
+
+    assert!(read["past_the_end"].is_string(), "{read}");
+    assert!(read.get("not_shown").is_none(), "{read}");
+    let history = &read["objects"][0]["history"];
+    assert_eq!(history["count"], 3, "{read}");
+    assert_eq!(history["shown"], 0, "{read}");
+    assert!(history.get("not_shown").is_none(), "{read}");
+}
+
+/// The walk stops where its room does, and the room is of what is served: a key that holds
+/// nothing takes none of it.
+#[tokio::test]
+async fn a_walk_serves_as_many_neighbours_as_its_room_holds() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "The shed").await;
+    for n in 10..50 {
+        s.call(
+            "add_entity",
+            json!({"kind": "thing", "handle": format!("thing:contract-series-{n}"), "name": format!("Plank {n}"),
+                   "source": "user-named",
+                   "sets": {"beside": "project:alpha", "words": "k".repeat(600)}}),
+        )
+        .await;
+    }
+
+    let read = asked(
+        &s,
+        json!({"subject": "project:alpha", "follow": {"direction": "in"}}),
+    )
+    .await;
+
+    let near = read["objects"][0]["connected"].as_array().expect("a walk");
+    let size = |thing: &Value| thing.to_string().chars().count();
+    let served: usize = near.iter().map(size).sum();
+    let room = jojobot_domain::text::CONNECTED_CONTEXT.room();
+    assert!(served <= room, "{served} characters");
+    assert!(
+        served + size(&near[0]) > room,
+        "{} neighbours take {served} of {room} characters, and one more fits",
+        near.len()
+    );
+}

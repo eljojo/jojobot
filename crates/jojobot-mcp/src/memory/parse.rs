@@ -36,24 +36,10 @@ pub(crate) type ParsedEdge = Result<Result<Option<Edge>, Answer>, McpError>;
 /// says so**, because a caller told "kind must be one of person, …, got
 /// 'person'" has been handed a contradiction and no way forward (rule 68).
 pub(crate) fn parse_kind(set: &kinds::KindSet, raw: &str) -> Result<EntityKind, McpError> {
-    let token = kinds::KindToken::parse(raw).map_err(|why| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("kind '{raw}': {why}"),
-            None,
-            "ProtocolError",
-            None,
-        )
-    })?;
-    set.resolve(token.as_str()).map_err(|why| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("kind '{raw}': {why}"),
-            None,
-            "ProtocolError",
-            None,
-        )
-    })
+    let token = kinds::KindToken::parse(raw)
+        .map_err(|why| crate::answer::malformed(format!("kind '{raw}': {why}")))?;
+    set.resolve(token.as_str())
+        .map_err(|why| crate::answer::malformed(format!("kind '{raw}': {why}")))
 }
 
 /// Build an entity id from a `kind` argument and a handle that may be a bare
@@ -68,13 +54,9 @@ pub(crate) fn entity_id(
     match handle.trim().split_once(':') {
         None => Ok(EntityId::new(kind, handle)),
         Some((k, slug)) if set.resolve(k).ok() == Some(kind) => Ok(EntityId::new(kind, slug)),
-        Some((k, _)) => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("handle '{handle}' says kind '{k}' but kind is '{kind}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
+        Some((k, _)) => Err(crate::answer::malformed(format!(
+            "handle '{handle}' says kind '{k}' but kind is '{kind}'"
+        ))),
     }
 }
 
@@ -99,16 +81,10 @@ pub(crate) fn bot_id(name: &str) -> Result<EntityId, McpError> {
     match name.split_once(':') {
         None => Ok(EntityId::new(EntityKind::BOT, name)),
         Some(("bot", slug)) => Ok(EntityId::new(EntityKind::BOT, slug)),
-        Some((kind, _)) => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!(
-                "'{name}' is a {kind}, and this verb takes a bot — pass a bare name, or a handle \
+        Some((kind, _)) => Err(crate::answer::malformed(format!(
+            "'{name}' is a {kind}, and this verb takes a bot — pass a bare name, or a handle \
                  with the bot kind on it"
-            ),
-            None,
-            "ProtocolError",
-            None,
-        )),
+        ))),
     }
 }
 
@@ -117,13 +93,10 @@ pub(crate) fn bot_id(name: &str) -> Result<EntityId, McpError> {
 pub(crate) fn parse_shape(raw: &str) -> Result<EdgeShape, McpError> {
     EdgeShape::from_token(raw).ok_or_else(|| {
         let shapes: Vec<&str> = EdgeShape::ALL.iter().map(|s| s.as_token()).collect();
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("shape must be one of {}, got '{raw}'", shapes.join(", ")),
-            None,
-            "ProtocolError",
-            None,
-        )
+        crate::answer::malformed(format!(
+            "shape must be one of {}, got '{raw}'",
+            shapes.join(", ")
+        ))
     })
 }
 
@@ -206,15 +179,7 @@ pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdg
 }
 
 fn parsed_input<T>(parsed: Result<T, String>) -> Result<T, McpError> {
-    parsed.map_err(|why| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            why,
-            None,
-            "ProtocolError",
-            None,
-        )
-    })
+    parsed.map_err(crate::answer::malformed)
 }
 
 /// Parse a lifecycle status; unknown values are a client error, never a silent
@@ -299,16 +264,10 @@ pub(crate) fn parse_day(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, 
         return Ok(None);
     };
     said.parse().map(Some).map_err(|_| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!(
-                "`today` is {said:?}, which is no day — send a calendar day as YYYY-MM-DD, or \
+        crate::answer::malformed(format!(
+            "`today` is {said:?}, which is no day — send a calendar day as YYYY-MM-DD, or \
                  leave it off and the clock decides"
-            ),
-            None,
-            "ProtocolError",
-            None,
-        )
+        ))
     })
 }
 
@@ -318,17 +277,11 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
         return Ok(jiff::tz::TimeZone::UTC);
     };
     jiff::tz::TimeZone::get(name).map_err(|e| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!(
-                "'{name}' is no timezone this build can resolve: {e}. Send an IANA name, like \
+        crate::answer::malformed(format!(
+            "'{name}' is no timezone this build can resolve: {e}. Send an IANA name, like \
                  'America/New_York' or 'Europe/Madrid', or send none and days are resolved in \
                  the instance's zone, or {FALLBACK_ZONE} when it has none."
-            ),
-            None,
-            "ProtocolError",
-            None,
-        )
+        ))
     })
 }
 
@@ -351,15 +304,7 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
 /// records with the day the run really executed, which is a date nobody
 /// uttered.
 pub(crate) fn parse_date(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, McpError> {
-    jojobot_query_api::parse_date(raw).map_err(|error| {
-        crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            error,
-            None,
-            "ProtocolError",
-            None,
-        )
-    })
+    jojobot_query_api::parse_date(raw).map_err(crate::answer::malformed)
 }
 
 #[cfg(test)]

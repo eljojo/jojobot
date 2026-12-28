@@ -4,12 +4,13 @@
 use super::dsl::Story;
 use serde_json::json;
 
+/// **The lessons of one answer are saved in one batch**, however many it tells.
 #[tokio::test]
-async fn a6b_each_served_call_reads_one_teaching_snapshot() {
+async fn a6b_each_served_call_saves_its_lessons_at_once() {
     use jojobot_domain::clock::Clock;
+    use jojobot_domain::log::{LogStore, Position};
     use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
     use serde_json::Value;
-    use std::sync::Arc;
 
     async fn call(handler: &jojobot_mcp::Jojobot, key: &str, verb: &str, mut args: Value) -> Value {
         args["sid"] = key.into();
@@ -40,16 +41,17 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
     }
 
     let stack = crate::support::log_stack::LogStack::boot(Clock::default()).await;
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(stack.harness.writer()),
-        ),
-    ));
+    let log = stack.harness.log().clone();
+    let saved = async || {
+        let batches = log.read_from(Position(0), 10_000).await.unwrap();
+        let of_lessons = |member: &Vec<u8>| {
+            let event: Value = serde_json::from_slice(member).expect("an event is JSON");
+            event["event_kind"] == "TeachingRecorded"
+        };
+        let batches = batches.iter().map(|batch| batch.members().iter());
+        let lessons = batches.map(|members| members.filter(|member| of_lessons(member)).count());
+        lessons.filter(|lessons| *lessons > 0).collect::<Vec<_>>()
+    };
     let key = "sk-alpha";
     let sessions = &stack.harness.sessions;
     sessions
@@ -61,7 +63,6 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
             writes: stack.harness.writes.clone(),
             counting: stack.harness.counting.clone(),
         },
-        teachings.clone(),
         stack.registry.clone(),
     );
     for (verb, args) in [
@@ -78,22 +79,13 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
             json!({"subject":"person:alpha", "content":"plays go"}),
         ),
     ] {
-        teachings.calls.reset();
+        let before = saved().await;
         let body = call(&handler, key, verb, args).await;
-        assert_eq!(
-            teachings.calls.reads(),
-            1,
-            "{verb}: {:?}; {body}",
-            teachings.calls.seen()
-        );
-        assert_eq!(teachings.calls.seen().get("taught"), Some(&1));
-        assert!(!teachings.calls.seen().contains_key("has_contact"));
-        assert!(
-            teachings.calls.writes() <= 1,
-            "{verb} spends only kept domains once: {:?}; {body}",
-            teachings.calls.seen()
-        );
+        let after = saved().await;
+        assert!(after.len() <= before.len() + 1, "{verb}: {after:?}; {body}");
     }
+    let saved = saved().await;
+    assert!(saved.iter().any(|lessons| *lessons > 1), "{saved:?}");
 }
 
 #[tokio::test]

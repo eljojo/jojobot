@@ -17,7 +17,8 @@ use serde_json::{Map, Value, json};
 
 use super::many::Source;
 use super::one::Parts;
-use super::show::{Left, Row, Show};
+use super::show::{Row, Show};
+use super::trail::Trail;
 use super::*;
 
 impl Jojobot {
@@ -31,7 +32,7 @@ impl Jojobot {
         match show.runs(asker.map(|asker| &asker.bot)) {
             Ok(mut parts) => {
                 parts.layers.extend(more);
-                Ok(self.answered(show, parts))
+                Ok(self.shown(show, parts))
             }
             Err(error) => memory_declined("recall", error),
         }
@@ -42,13 +43,21 @@ impl Show<'_> {
     fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, MemoryError> {
         let (select, name) = (self.select, self.select.subject.as_ref());
         let of_runs = name.and_then(EntityId::kind).or(select.kind) == Some(EntityKind::SESSION);
-        let noun = if of_runs { "run" } else { "week" };
-        let under = select
-            .parent
-            .as_ref()
-            .map(|parent| self.now.thing(parent))
-            .transpose()?;
-        let under = under.map(|parent| parent.row.id);
+        let (kind, noun, whose) = match of_runs {
+            true => (
+                EntityKind::SESSION,
+                "run",
+                "A session's chronology is its own bot's",
+            ),
+            false => (
+                EntityKind::USAGE,
+                "week",
+                "A week of usage is read by its own bot, by the bots above it on the chart, and by \
+                 the assistant",
+            ),
+        };
+        let under = select.parent.as_ref().map(|parent| self.now.thing(parent));
+        let under = under.transpose()?.map(|parent| parent.row.id);
         let asked_of = |bot: &EntityId| under.as_ref().is_none_or(|under| under == bot);
         let (mut docs, mut others) = match of_runs {
             true => self.runs_of(asker),
@@ -65,26 +74,14 @@ impl Show<'_> {
                     }
                     false => others.iter().any(|(_, week)| week.as_ref() == Some(name)),
                 };
-                let readable: Vec<_> = docs.iter().filter_map(|doc| doc.entity.clone()).collect();
                 let attempted = name.to_string();
-                return Err(match there {
-                    true => {
-                        let whose = match of_runs {
-                            true => "A session's chronology is its own bot's",
-                            false => {
-                                "A week of usage is read by its own bot, by the bots above \
-                                      it on the chart, and by the assistant"
-                            }
-                        };
-                        let say =
-                            format!("'{name}' is there, and it is not yours to read. {whose}");
-                        jojobot_domain::memory::decline("NotYours", attempted, say).into()
-                    }
-                    false => MemoryError::UnknownEntity {
-                        nearest: guard::screen(name, &[], &readable),
-                        attempted,
-                    },
-                });
+                if there {
+                    let say = format!("'{name}' is there, and it is not yours to read. {whose}");
+                    return Err(jojobot_domain::memory::decline("NotYours", attempted, say).into());
+                }
+                let readable: Vec<_> = docs.iter().filter_map(|doc| doc.entity.clone()).collect();
+                let nearest = guard::screen(name, &[], &readable);
+                return Err(MemoryError::UnknownEntity { nearest, attempted });
             }
             docs.retain(of_name);
             (own, others) = (0, Vec::new());
@@ -93,127 +90,83 @@ impl Show<'_> {
         let named = name.is_some();
         docs.retain(|doc| named || doc.owner.as_ref().is_some_and(asked_of));
         let withheld = others.iter().filter(|(bot, _)| asked_of(bot)).count();
-        let mut tests: Vec<_> = select
-            .fields
-            .iter()
-            .map(|field| field.as_filter())
-            .collect();
-        if let Some(declared) = &select.answers_type {
-            tests.push(filter::Filter::Any(
-                declared
-                    .fields
-                    .iter()
-                    .map(|field| filter::Filter::exists(&field.key))
-                    .collect(),
-            ));
-        }
-        let tree = filter::Filter::All(tests);
         if !named {
             self.now.know_the_question(select, &|| Among {
                 count: docs.len(),
                 holds: Box::new(|key, scope| {
-                    scope == graph::Scope::Thing
-                        && docs.iter().any(|doc| doc.fields.contains_key(key))
+                    let held = docs.iter().any(|doc| doc.fields.contains_key(key));
+                    held && scope == graph::Scope::Thing
                 }),
                 keys: Box::new(|| {
-                    docs.iter()
-                        .flat_map(|doc| doc.fields.keys().cloned())
-                        .collect()
+                    let keys = docs.iter().flat_map(|doc| doc.fields.keys());
+                    keys.cloned().collect()
                 }),
             })?;
         }
         // A run holds no claim for a clock to read, so it is placed on the day it began.
         let near = |doc: &DocScan| {
-            select.near.is_none_or(|near| {
-                let began = doc
-                    .fields
-                    .get(session::STARTED_ON)
-                    .and_then(|day| day.parse().ok());
-                began.is_some_and(|day| near.holds_day(day))
-            })
+            let began = doc.fields.get(session::STARTED_ON);
+            let began = began.and_then(|day| day.parse().ok());
+            let near = select.near.as_ref();
+            near.is_none_or(|near| began.is_some_and(|day| near.holds_day(day)))
         };
-        let of_records = select
-            .fields
-            .iter()
-            .any(|field| field.scope == graph::Scope::Record);
-        docs.retain(|doc| {
-            named || !of_records && !select.roots && near(doc) && tree.holds(&doc.fields)
-        });
+        let tree = select.asked_of_things();
+        let mut fields = select.fields.iter();
+        let nothing = select.roots || fields.any(|field| field.scope == graph::Scope::Record);
+        docs.retain(|doc| named || !nothing && near(doc) && tree.holds(&doc.fields));
         // A run owes nothing, is no work to start and waits for no review.
         let (passes, mut dropped) = (self.passes, Dropped::default());
         if passes.owed_on.is_some() && !docs.is_empty() {
-            let kind = if of_runs {
-                EntityKind::SESSION
-            } else {
-                EntityKind::USAGE
-            };
             let count = BTreeMap::from([(kind.as_token().to_string(), docs.len())]);
             dropped.owes_nothing.insert(LeftOut::NoSchedule, count);
             docs.clear();
         }
         if passes.ready.is_some() {
             dropped.not_ready = docs.len();
-            docs.clear();
         }
-        if passes.unreviewed {
+        if passes.ready.is_some() || passes.unreviewed {
             docs.clear();
         }
         let mut picked = Picked::default();
         if let Some(order) = &select.order {
             let (kinds, kind) = (self.now.kind_set(), select.kind.map(|kind| kind.as_token()));
             let declared = self.now.declared();
-            picked.ordered =
-                Some(order.sort(&mut docs, |doc| Some(&doc.fields), &kinds, declared, kind));
+            let ordered = order.sort(&mut docs, |doc| Some(&doc.fields), &kinds, declared, kind);
+            picked.ordered = Some(ordered);
         }
-        picked.things = docs
-            .iter()
-            .map(|doc| ObjectId(doc.doc_id.clone()))
-            .collect();
-        let mut also_left_out = Vec::new();
-        if withheld > 0 {
-            also_left_out.push(match asker {
-                Some(_) => format!("{withheld} owned by another identity"),
-                None => format!("{withheld} {noun}s, because no sid was passed"),
-            });
-        }
-        if own > 0 {
-            also_left_out.push(format!(
-                "{own} of your own runs, which the filters do not match"
-            ));
-        }
+        let things = docs.iter().map(|doc| ObjectId(doc.doc_id.clone()));
+        picked.things = things.collect();
+        let withheld_as = match asker {
+            Some(_) => format!("{withheld} owned by another identity"),
+            None => format!("{withheld} {noun}s, because no sid was passed"),
+        };
+        let own_as = format!("{own} of your own runs, which the filters do not match");
+        let also_left_out = [(withheld, withheld_as), (own, own_as)];
+        let also_left_out = also_left_out.into_iter().filter(|(count, _)| *count > 0);
         let mut parts = self.many(
             &picked,
             &Source {
                 row: &|at| {
                     let row = &docs[at].entity.as_ref().expect("a projected row").id;
-                    (row.clone(), self.run_row(&docs[at]))
+                    (row.clone(), Ok(self.run_row(&docs[at])))
                 },
-                also_left_out,
+                withheld,
+                also_left_out: also_left_out.map(|(_, said)| said).collect(),
             },
         )?;
-        if docs.is_empty() && own > 0 {
-            parts
-                .layers
-                .push(Layer::core("own_runs_excluded", own.into()));
-        }
-        parts.core.insert("withheld".into(), withheld.into());
-        parts.core.extend(self.said_of(&dropped));
-        parts.core.extend(self.values_in_use(&|key| {
-            docs.iter()
-                .filter_map(|doc| doc.fields.get(key).cloned())
-                .collect()
+        // A reader with no identity owns nothing, and the count is all it is told.
+        parts.say(json!({
+            "own_runs_excluded": (docs.is_empty() && own > 0).then_some(own),
+            "withheld_note": asker.is_none().then(|| no_sid_note(noun)),
         }));
-        parts.layers.extend(self.said_to_nobody(asker, noun));
+        parts.say(self.said_of(&dropped));
+        parts.say(self.values_in_use(&|key| {
+            let held = docs.iter().filter_map(|doc| doc.fields.get(key));
+            held.cloned().collect()
+        }));
         // What the session holds is counted by the memory of things, and these are not in it.
         parts.shown.clear();
         Ok(parts)
-    }
-
-    /// A reader with no identity owns nothing, and the count is all it is told.
-    fn said_to_nobody(&self, asker: Option<&EntityId>, noun: &str) -> Option<Layer> {
-        asker
-            .is_none()
-            .then(|| note("withheld_note", no_sid_note(noun)))
     }
 
     /// The runs of the bot that asks, newest first, and the bot of every other run. What a run
@@ -240,15 +193,13 @@ impl Show<'_> {
             let began = run
                 .started_on
                 .unwrap_or_else(|| self.frame.day(run.started_at));
-            doc.fields
-                .insert(session::STARTED_ON.into(), began.to_string());
+            let fields = &mut doc.fields;
+            fields.insert(session::STARTED_ON.into(), began.to_string());
             if named == Some(run.card.0.as_str()) {
                 let days = run.served_on.iter().filter(|(_, chars)| **chars > 0);
-                doc.fields.extend(session::served_on_keys(
-                    days.map(|(day, chars)| (*day, *chars)),
-                ));
-                doc.fields
-                    .extend(weeks::call_fields(&weeks::run_verbs(&run)));
+                let days = days.map(|(day, chars)| (*day, *chars));
+                fields.extend(session::served_on_keys(days));
+                fields.extend(weeks::call_fields(&weeks::run_verbs(&run)));
             }
             doc
         };
@@ -301,15 +252,9 @@ impl Show<'_> {
     }
 
     /// A run or a week as the answer carries it.
-    fn run_row(&self, doc: &DocScan) -> Result<Row, MemoryError> {
+    fn run_row(&self, doc: &DocScan) -> Row {
         let thing = doc.entity.as_ref().expect("a projected row");
-        let Value::Object(out) = entity_json(thing) else {
-            unreachable!("a thing is an object")
-        };
-        let mut row = Row {
-            out,
-            left: Left::default(),
-        };
+        let mut row = Row::of(thing);
         self.holds(&doc.fields, &mut row);
         self.answers(&doc.fields, &mut row);
         let wrote = doc.fields.get("beats").is_some_and(|beats| beats != "0");
@@ -318,13 +263,12 @@ impl Show<'_> {
                 Some(true) => row.put("prose", self.chronology(&thing.id)),
                 _ => row.left.account.prose += usize::from(wrote),
             }
-            self.run_trail(&thing.id, &mut row);
+            row.trail = self.run_trail(&thing.id);
         } else if let Some(graph::Trace::Key(key)) = self.trace {
-            row.put("history", json!({
-                "key": key, "count": 0, "shown": 0, "writes": [],
-                "note": "a usage record is computed when it is read and nobody writes it, so it \
-                         has no write history",
-            }));
+            let note = "a usage record is computed when it is read and nobody writes it, so it has \
+                        no write history";
+            let head = json!({ "key": key, "note": note });
+            row.trail = Some(Trail::new("history", "writes", head, Vec::new()));
         }
         if self.include.facts {
             row.put("facts", Vec::<Value>::new());
@@ -338,7 +282,7 @@ impl Show<'_> {
         }
         row.put("connected", Vec::<Value>::new());
         self.narrowed(&mut row);
-        Ok(row)
+        row
     }
 
     /// What a run did, beat by beat, oldest first.

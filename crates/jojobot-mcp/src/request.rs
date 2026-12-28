@@ -16,11 +16,12 @@ use std::sync::Arc;
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::request::events::Commit;
 use jojobot_domain::request::{Request, RequestId, Scope, digest_of, parts_left};
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock};
+use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Map, Value};
 
 use crate::Jojobot;
 use crate::answer::WayForward;
+use crate::answer::compose::{OVER_BUDGET_KEY, compose};
 use crate::caller::handle_declined;
 
 /// The argument that carries the id.
@@ -33,7 +34,7 @@ pub(crate) enum Begun {
     /// The call is refused before it runs, and the answer says why.
     Refused(crate::Answer),
     /// The id is spent: this is the stored receipt, marked as a repeat.
-    Repeat(CallToolResult),
+    Repeat(Value),
     /// The id is new: the verb runs inside this scope. **The flight is held
     /// until the call has left the verb**, so a resend waits for it.
     Fresh(Arc<Scope>, Flight),
@@ -241,11 +242,7 @@ impl Jojobot {
     /// the winner's receipt, so the caller ends with the truth one call later.
     /// Running this on the error path as well would need a dispatch test hook to
     /// prove, and the PM ruled against building one.
-    pub(crate) async fn end_request(
-        &self,
-        scope: &Scope,
-        answered: &CallToolResponse,
-    ) -> Option<CallToolResult> {
+    pub(crate) async fn end_request(&self, scope: &Scope, answered: &Value) -> Option<Value> {
         let request = scope.request();
         let Some(key) = scope.spent() else {
             let spent = self
@@ -256,14 +253,15 @@ impl Jojobot {
                 .flatten();
             return spent.map(|spent| replay(&spent, &request.verb, &request.digest));
         };
-        let CallToolResponse::Complete(result) = answered else {
-            return None;
-        };
-        // **The receipt holds no notice of what changed**: it is the answer to the write, replayed
-        // to a caller whose held things did not move at that moment.
-        let mut kept = result.clone();
-        crate::held::without_notice(&mut kept);
-        without_key(&mut kept);
+        // **The receipt holds no session key**, because it goes into the log and the snapshot,
+        // and no notice of what changed: it is replayed to a caller whose held things did not
+        // move at that moment.
+        let mut kept = answered.clone();
+        kept.as_object_mut()
+            .expect("an answer")
+            .remove(crate::held::HELD_CHANGED);
+        drop_key(&mut kept);
+        let kept = crate::answer::on_the_wire(kept, false);
         if let Ok(receipt) = serde_json::to_string(&kept)
             && let Err(error) = self.writes.keep_answer(key.clone(), receipt).await
         {
@@ -294,29 +292,11 @@ fn left_unfinished(verb: &str, first: &str, parts: &[(&str, &str)]) -> crate::An
     )
 }
 
-/// **A stored receipt holds no session key.** The answer to a compaction report
-/// hands the caller a key, and the receipt goes into the log and the snapshot.
-fn without_key(result: &mut CallToolResult) {
-    let Some(block) = result.content.first_mut() else {
-        return;
-    };
-    let Some(text) = block.as_text() else {
-        return;
-    };
-    let Ok(mut body) = serde_json::from_str::<Value>(&text.text) else {
-        return;
-    };
-    if drop_key(&mut body) {
-        *block = ContentBlock::text(body.to_string());
+/// Take the session key out of an answer's body.
+fn drop_key(body: &mut Value) {
+    if let Some(session) = body.get_mut("session").and_then(Value::as_object_mut) {
+        session.remove("sid");
     }
-}
-
-/// Take the session key out of an answer's body. Says whether it held one.
-fn drop_key(body: &mut Value) -> bool {
-    body.get_mut("session")
-        .and_then(Value::as_object_mut)
-        .and_then(|session| session.remove("sid"))
-        .is_some()
 }
 
 /// **The arguments of a call as one text, the same for the same arguments**: keys
@@ -369,53 +349,46 @@ fn write_canonical(value: &Value, out: &mut String) {
 /// When the receipt was not kept (the process stopped between the commit and the
 /// store of the receipt), the answer says that the write landed and gives what
 /// the write returned.
-fn replay(stored: &Commit, verb: &str, digest: &str) -> CallToolResult {
-    let kept = stored
-        .receipt
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<CallToolResult>(text).ok())
-        .and_then(|result| {
-            let body = result
-                .content
-                .first()
-                .and_then(|block| block.as_text())
-                .and_then(|text| serde_json::from_str::<Value>(&text.text).ok())?;
-            body.is_object().then_some((result, body))
-        });
-    let (mut result, mut body) = match kept {
-        Some(kept) => kept,
-        None => {
-            let landed = serde_json::from_str::<Value>(&stored.landed)
-                .unwrap_or_else(|_| Value::String(stored.landed.clone()));
-            let body = serde_json::json!({
-                "status": "landed",
-                "receipt_kept": false,
-                "landed": landed,
-            });
-            (CallToolResult::success(Vec::new()), body)
-        }
-    };
+fn replay(stored: &Commit, verb: &str, digest: &str) -> Value {
+    let kept = stored.receipt.as_deref().and_then(|text| {
+        let result = serde_json::from_str::<CallToolResult>(text).ok()?;
+        let body = &result.content.first()?.as_text()?.text;
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .filter(Value::is_object)
+    });
+    let mut body = kept.unwrap_or_else(|| {
+        let landed = serde_json::from_str::<Value>(&stored.landed)
+            .unwrap_or_else(|_| Value::String(stored.landed.clone()));
+        serde_json::json!({"status": "landed", "receipt_kept": false, "landed": landed})
+    });
     // **A repeat hands out no key**, whoever sends it: another run of the bot may
     // send the id, and an answer stored by an earlier build can still hold one.
     drop_key(&mut body);
     // The saved receipt is the core, and the marks are layers beside it.
-    let mut body =
-        crate::answer::compose::beside_saved(body, replay_marker_layers(stored, verb, digest));
+    let fields = body.as_object_mut().expect("a saved answer is an object");
+    let marks = replay_marker_layers(stored, verb, digest);
+    marks.iter().for_each(|mark| mark.write_into(fields));
     // Repeat marks can displace mail that fit beside the first receipt.
     if crate::answer::served_len(&body) > jojobot_domain::text::ANSWER_CEILING
         && let Some(mail) = body.get_mut("your_mail")
         && mail["messages"].is_array()
     {
         let mail = crate::mailboxes::wire::delivery_layer(mail).under_object("your_mail");
-        body = crate::answer::compose::compose(
-            &crate::Answer::from_selected(body).with_layers(&[mail]),
+        body.as_object_mut()
+            .expect("a receipt")
+            .remove(OVER_BUDGET_KEY);
+        let answer = crate::Answer::new(body, Vec::new()).with_rows(mail);
+        body = compose(
+            &answer,
             crate::settings::budget(),
             &Default::default(),
+            None,
         )
         .served;
     }
-    result.content = vec![ContentBlock::text(body.to_string())];
-    result
+    crate::answer::strip_nulls(&mut body);
+    body
 }
 
 pub(crate) fn replay_marker_layers(
@@ -423,14 +396,8 @@ pub(crate) fn replay_marker_layers(
     verb: &str,
     digest: &str,
 ) -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    let mut layers = vec![Layer::new(
-        "repeat",
-        Kind::Core,
-        Tier::High,
-        "recall",
-        true.into(),
-    )];
+    use crate::answer::compose::Layer;
+    let mut layers = vec![Layer::core("repeat", true)];
     let mut note = String::from(
         "This request id was spent by a write that landed. This is the receipt that call \
          returned, and nothing was written now.",
@@ -444,38 +411,20 @@ pub(crate) fn replay_marker_layers(
         );
     }
     if stored.request.verb != verb {
-        layers.push(Layer::new(
-            "first_verb",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            stored.request.verb.as_str().into(),
-        ));
+        layers.push(Layer::core("first_verb", stored.request.verb.as_str()));
         note.push_str(&format!(
             " The first call was a {}, not a {verb}.",
             stored.request.verb
         ));
     }
     if stored.request.digest != digest {
-        layers.push(Layer::new(
-            "arguments_differed",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            true.into(),
-        ));
+        layers.push(Layer::core("arguments_differed", true));
         note.push_str(
             " The arguments sent now differ from the arguments of the first call, and the first \
              call's write stands.",
         );
     }
-    layers.push(Layer::new(
-        "repeat_note",
-        Kind::Core,
-        Tier::High,
-        "recall",
-        note.into(),
-    ));
+    layers.push(Layer::core("repeat_note", note));
     layers
 }
 
@@ -493,21 +442,10 @@ mod tests {
                 Vec::new()
             } else {
                 vec![
-                    Layer::new(
-                        "alpha_note",
-                        Kind::Note,
-                        Tier::High,
-                        "recall",
-                        "alpha".into(),
-                    )
-                    .in_slot("teaching"),
-                    Layer::new(
-                        "beta_note",
-                        Kind::Note,
-                        Tier::Low,
-                        "recall",
-                        "y".repeat(3000).into(),
-                    ),
+                    Layer::note("alpha_note", "alpha")
+                        .weighing(Weight::High)
+                        .in_slot("teaching"),
+                    Layer::note("beta_note", "y".repeat(3000)).weighing(Weight::Low),
                 ]
             };
             let selected = compose(

@@ -7,8 +7,11 @@
 //! lands, and hands back what should happen to [`attention::DUE_ON`] — set
 //! to a new date, cleared, or left alone.
 
+use super::written::{Landed, SentKeys};
 use super::*;
+use crate::answer::compose::Layer;
 use jojobot_domain::attention;
+use jojobot_domain::log::claims::Reads;
 
 /// **Which keys make a thing fall due, in words**, built from the carriers so a
 /// carrier added later is named with no edit here.
@@ -135,95 +138,69 @@ pub(crate) fn what_describes_its_claim(keys: &[String]) -> String {
     )
 }
 
-/// **Where each key of one record went**: see [`Jojobot::reach_of`].
-#[derive(Debug, Default)]
-pub(crate) struct Reach {
-    /// Keys that describe their record and never fold onto the thing.
-    pub(crate) describing: Vec<String>,
-    /// Keys written as the record's own fields, which the store holds off the thing.
-    pub(crate) kept: Vec<String>,
-    /// Keys that reached the thing.
-    pub(crate) reached: Vec<String>,
-    /// Whether the store could not say which keys it holds off the thing. Then no
-    /// key is claimed to have reached it: the keys that are not a record's own
-    /// labels are in no group.
-    pub(crate) unread: bool,
-}
-
-impl Jojobot {
+impl Landed<'_> {
     /// **What a write's receipt says about reach.** The keys of the claim that
     /// reached the thing it is about, told apart from the ones that stayed on the
     /// record because they only describe it or were sent as its own fields; and,
-    /// for a key the caller sent as one of the claim's own fields that the store
-    /// held off the thing and that the thing's kind or a carrier reads off the
-    /// thing, a hint that it belongs in `sets`.
+    /// for a key the caller sent as one of the claim's own fields that the thing's
+    /// kind or a carrier reads off the thing, a hint that it belongs in `sets`.
     ///
-    /// `own_sent` is the keys this call sent as the claim's own fields, so a key
-    /// already in the setting bag, or one a call did not send, is never hinted. A
-    /// key the store let reach (a record from before own fields stayed) is not
-    /// hinted either: it reached.
-    pub(crate) async fn reach_and_hint_layers(
-        &self,
-        fact: &Fact,
-        own_sent: &[String],
-        sets_sent: &[String],
-        reads_left: &super::reads_left::ReadsLeft,
-    ) -> Vec<crate::answer::compose::Layer> {
-        let reach = self.reach_of(fact).await;
-        // **Keys the store could not place are said so, not claimed as moved**: the
-        // receipt names the account it could not make.
-        if reach.unread {
-            reads_left.left_for(super::reads_left::REACH_NOTE, &fact.subject);
-        }
-        let stayed: Vec<String> = reach
-            .describing
-            .iter()
-            .chain(&reach.kept)
-            .cloned()
-            .collect();
-        let read = self.keys_read_off_a_thing(&fact.subject);
-        // **No advice on a record that is not active**: `sets` would not reach
-        // the thing from it either.
+    /// The keys are read from what the store kept, never from a list of names. A
+    /// key a call did not send is never hinted, and neither is one the store let
+    /// reach (a record from before own fields stayed): it reached.
+    pub(super) fn reach(&self, fact: &Fact, sent: &SentKeys) -> Result<Vec<Layer>, MemoryError> {
+        use jojobot_domain::memory::entries;
+        let labels = crate::seed::describing_keys();
+        let off = Reads::keys_kept_off_in(&self.now, &fact.address());
+        // **A record that is not active is off the thing**, so a key written with an archive
+        // stays on the record whatever its class, and no advice is given on it: `sets` would not
+        // reach the thing from it either.
         let active = fact.status == FactStatus::Active;
-        let to_move: Vec<String> = own_sent
-            .iter()
-            .filter(|key| active && reach.kept.contains(*key) && read.contains(*key))
-            .cloned()
-            .collect();
-        // **Told first, for every key this call sent as an own field that stayed**
-        // — the keys that only label a claim are not in `kept`, and "send it in
-        // sets" would be wrong for them.
-        let told: Vec<&String> = own_sent
-            .iter()
-            .filter(|key| active && reach.kept.contains(*key))
-            .collect();
-        let mut layers = crate::answer::keys_stayed_off_the_thing_layers(&fact.subject, &told);
-        layers.extend(
-            self.keys_missed_layers(fact, sets_sent, &reach.reached, reads_left)
-                .await,
-        );
-        layers.extend(crate::answer::reach_layers(reach.reached, stayed));
-        if to_move.is_empty() {
-            return layers;
+        let places = entries::places_its_records(fact.home.kind());
+        let (mut describing, mut kept, mut reached) = (Vec::new(), Vec::new(), Vec::new());
+        // A key the server minted was not sent by the caller. Only a list or a document mints one;
+        // on any other kind the same spelling is the caller's own key.
+        for key in (fact.fields.keys()).filter(|key| !(places && entries::is_minted_key(key))) {
+            let group = match key {
+                key if labels.contains(key) => &mut describing,
+                key if off.contains(key) || !active => &mut kept,
+                _ => &mut reached,
+            };
+            group.push(key.clone());
         }
-        let named = to_move
-            .iter()
+        // **Told first, for every key this call sent as an own field that stayed**. The keys that
+        // only label a claim are not in `kept`: "send it in sets" would be wrong for them.
+        let told: Vec<&String> = (sent.own.iter())
+            .filter(|key| active && kept.contains(key))
+            .collect();
+        let read = self.call.server.keys_read_off_a_thing(&fact.subject);
+        let to_move: Vec<&str> = (told.iter())
+            .filter(|key| read.contains(**key))
             .map(|key| key.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        layers.extend(crate::answer::hint_layers(
-            format!(
-                "{named} sent as the claim's own fields, and the thing's kind or a carrier reads \
-                 {} off the thing. A claim's own fields stay on the claim, so {} did not reach \
-                 the thing: send {} in `sets` instead.",
-                if to_move.len() == 1 { "it" } else { "them" },
-                if to_move.len() == 1 { "it" } else { "they" },
-                if to_move.len() == 1 { "it" } else { "them" },
-            ),
-            crate::answer::compose::Tier::Medium,
-            "recall",
+            .collect();
+        let mut layers = Vec::from_iter(crate::answer::keys_stayed_off_the_thing(
+            &fact.subject,
+            &told,
         ));
-        layers
+        let missed = self.keys_missed(fact, &sent.sets, &reached);
+        layers.extend(self.or_left(super::reads_left::KEYS_MISSED_NOTE, missed));
+        layers.extend(crate::answer::reach_layers(
+            reached,
+            [describing, kept].concat(),
+        ));
+        if !to_move.is_empty() {
+            let (it, they) = match to_move.len() {
+                1 => ("it", "it"),
+                _ => ("them", "they"),
+            };
+            layers.push(crate::answer::hint(format!(
+                "{} sent as the claim's own fields, and the thing's kind or a carrier reads \
+                 {it} off the thing. A claim's own fields stay on the claim, so {they} did not \
+                 reach the thing: send {it} in `sets` instead.",
+                to_move.join(", "),
+            )));
+        }
+        Ok(layers)
     }
 
     /// **Says on the receipt that a view narrows nothing on its own.** A write
@@ -231,99 +208,30 @@ impl Jojobot {
     /// caller's own kind, subject or fields win beside a view, so a view that only
     /// shows or orders is a call a caller can make. Asked as it stands it is
     /// refused, and this tells the writer so while the keys can still be added.
-    /// The keys are the ones the refusal reads (`graph::Narrowing`). Nothing is
-    /// said about any other kind, nor when the store cannot answer.
-    pub(crate) async fn view_narrows_nothing_layers(
-        &self,
-        subject: &EntityId,
-    ) -> Vec<crate::answer::compose::Layer> {
+    /// The keys are the ones the refusal reads (`graph::Narrowing`).
+    pub(super) fn view_narrows_nothing(&self, subject: &EntityId) -> Option<Layer> {
         use jojobot_domain::memory::graph::{Narrowing, view_narrows};
-        if subject.kind() != Some(EntityKind::VIEW) {
-            return Vec::new();
-        }
-        let Ok(held) = self.reads.fields(subject) else {
-            return Vec::new();
-        };
-        if view_narrows(&held) {
-            return Vec::new();
-        }
-        vec![crate::answer::compose::Layer::core(
-            "narrows_nothing_note",
-            format!(
-                "{subject} holds none of the keys that narrow a view ({}), so asked as it is, \
-                 it is refused. A kind, subject, parent, answers_type or fields sent beside it \
-                 narrow it for that call.",
-                Narrowing::view_keys().join(", ")
-            )
-            .into(),
-        )]
+        let view = subject.kind() == Some(EntityKind::VIEW);
+        let held = view.then(|| Reads::fields_from(&self.now, subject).ok());
+        held.flatten().filter(|held| !view_narrows(held))?;
+        let note = format!(
+            "{subject} holds none of the keys that narrow a view ({}), so asked as it is, it is \
+             refused. A kind, subject, parent, answers_type or fields sent beside it narrow it for \
+             that call.",
+            Narrowing::view_keys().join(", ")
+        );
+        Some(Layer::core("narrows_nothing_note", note))
     }
+}
 
-    /// **Where each key of a record went**, from what the store kept rather than a
-    /// list of names: the keys that only describe the record, the keys the store
-    /// holds off the thing because they were written as its own fields, and the
-    /// keys that reached.
-    ///
-    /// A store that cannot answer leaves the second group empty and says so in the
-    /// log: the write has landed (rule 130), and a receipt that failed the call
-    /// would report a landed write as lost.
-    pub(crate) async fn reach_of(&self, fact: &Fact) -> Reach {
-        let describing = crate::seed::describing_keys();
-        let (kept_off, unread) = match self.reads.keys_kept_off_the_thing(&fact.address()) {
-            Ok(kept) => (kept, false),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    address = %fact.address(),
-                    "the keys held off the thing could not be read for a receipt",
-                );
-                (Default::default(), true)
-            }
-        };
-        let mut reach = Reach {
-            unread,
-            ..Reach::default()
-        };
-        for key in fact.fields.keys() {
-            // A key the server minted was not sent by the caller, so it is in no
-            // group the receipt reports. Only a list or a document mints one; on
-            // any other kind the same spelling is the caller's own key.
-            if jojobot_domain::memory::entries::places_its_records(fact.home.kind())
-                && jojobot_domain::memory::entries::is_minted_key(key)
-            {
-                continue;
-            }
-            // **A record that is not active is off the thing**, so a key written
-            // with an archive stays on the record whatever its class: the fold
-            // reads no archived record.
-            if describing.contains(key) {
-                reach.describing.push(key.clone());
-            } else if kept_off.contains(key) || fact.status != FactStatus::Active {
-                reach.kept.push(key.clone());
-            } else if !unread {
-                reach.reached.push(key.clone());
-            }
-        }
-        reach
-    }
-
+impl Jojobot {
     /// **The keys a thing of this subject's kind, or a carrier, reads off the
     /// thing**: the keys its kind declares, and the keys that make it fall due.
     fn keys_read_off_a_thing(&self, subject: &EntityId) -> std::collections::BTreeSet<String> {
-        let mut keys: std::collections::BTreeSet<String> = subject
-            .kind()
-            .map(|kind| {
-                jojobot_domain::memory::kinds::keys_of(kind.as_token())
-                    .into_iter()
-                    .map(|field| field.key)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let carriers = self.carriers();
-        keys.extend(attention::due_keys(&carriers));
-        for carrier in &carriers {
-            keys.extend(carrier.also_reads().iter().map(|key| key.to_string()));
-        }
+        let mut keys = attention::read_keys(&self.carriers());
+        let of_kind = subject.kind();
+        let of_kind = of_kind.map(|kind| jojobot_domain::memory::kinds::keys_of(kind.as_token()));
+        keys.extend(of_kind.into_iter().flatten().map(|field| field.key));
         keys
     }
 

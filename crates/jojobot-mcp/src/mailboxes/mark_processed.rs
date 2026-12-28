@@ -205,8 +205,9 @@ impl Jojobot {
         // **The notes told are the ones the store holds**, and one that was cut, or sent for a
         // message that was closed before, is announced as not kept.
         let held = kept.or_else(|| messages[0].notes.as_deref().filter(|_| !many));
-        let differs = crate::answer::Difference::between("notes", asked, held.unwrap_or_default());
-        let mut layers = crate::answer::delta_layers(differs);
+        let held = held.unwrap_or_default();
+        let differs = asked.and_then(|asked| crate::answer::difference("notes", asked, held));
+        let mut layers = crate::answer::delta_layers(differs.into_iter().collect());
         let (body, standing) = match many {
             false => (
                 one_closed_json(&messages[0]),
@@ -214,7 +215,7 @@ impl Jojobot {
             ),
             true => many_closed_json(&messages, &moved, kept),
         };
-        layers.extend(crate::answer::postcondition_layers(standing));
+        layers.push(crate::answer::postcondition(standing));
         let mut changed = crate::changed::Changed::default();
         for step in &moved {
             let id = step.message.as_str();

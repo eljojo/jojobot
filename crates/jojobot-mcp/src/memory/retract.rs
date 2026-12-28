@@ -129,11 +129,11 @@ impl Jojobot {
         let mut layers = change.changed.layers();
         let has = after.map(|scan| scan.fields).unwrap_or_default();
         let had = before.into_iter().flat_map(|scan| scan.fields.into_keys());
-        let gone = had.filter(|key| !has.contains_key(key)).collect();
-        layers.extend(crate::answer::left_the_thing_layers(gone));
+        let gone: Vec<_> = had.filter(|key| !has.contains_key(key)).collect();
+        layers.push(crate::answer::compose::Layer::core("left_the_thing", gone));
         let line = what_a_retraction_left_standing(&address, &built_on);
-        layers.extend(crate::answer::postcondition_layers(line));
-        layers.extend(call.claims_taught().await);
+        layers.push(crate::answer::postcondition(line));
+        layers.push(call.claims_taught());
         Ok(call.receipt(body, layers))
     }
 }

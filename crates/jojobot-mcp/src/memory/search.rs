@@ -145,13 +145,9 @@ fn parse_rank_clock(raw: Option<&str>) -> Result<RankClock, McpError> {
     match raw.map(str::trim) {
         None | Some("") | Some("recorded_on") => Ok(RankClock::RecordedAt),
         Some("happened_at") => Ok(RankClock::HappenedAt),
-        Some(other) => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("clock must be recorded_on or happened_at, got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
+        Some(other) => Err(crate::answer::malformed(format!(
+            "clock must be recorded_on or happened_at, got '{other}'"
+        ))),
     }
 }
 
@@ -167,12 +163,6 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<SearchArgs>,
     ) -> Result<Answer, McpError> {
-        self.search_inner(args)
-            .await
-            .map(crate::held::search_answer)
-    }
-
-    async fn search_inner(&self, args: SearchArgs) -> Result<Answer, McpError> {
         // Resolved before the query is built — see [`Jojobot::attributable`].
         // This verb publishes a `sid` and says it is what tells jojobot who is
         // asking, so a handle that addresses nothing is refused rather than
@@ -182,7 +172,7 @@ impl Jojobot {
             Err(refused) => return Ok(refused),
         };
         let saving = self.call_budget(asking.as_ref());
-        let mut teaching_notes = Vec::new();
+        let mut notes = Vec::new();
         // **The name is resolved to its declaration here, once.** Everything
         // below takes the keys rather than the name, so nothing deeper needs a
         // store to answer a type question — and a name nobody declared is
@@ -438,53 +428,28 @@ impl Jojobot {
                 && query.edge.is_none()
                 && query.fits_type.is_none();
             if only_narrowing && declared.origin == jojobot_domain::memory::types::Origin::Shipped {
-                teaching_notes.push(crate::answer::compose::TeachingNote::new(
-                    "empty_type_note",
-                    crate::teaching::EMPTY_SHIPPED_TYPE_DOMAIN,
-                    crate::teaching::empty_shipped_type_teaching(&declared.name),
-                    crate::answer::compose::Tier::High,
-                ));
+                notes.extend(crate::teaching::empty_type_note(declared));
             }
         }
         // Said as notes of the composed answer, so the budget ranks them.
-        let mut displaced_notes: Vec<crate::answer::compose::Layer> = type_displaced
-            .iter()
-            .enumerate()
-            .flat_map(|(at, (wanted, displaced))| {
-                // One name for each layer; `answers_type` and `fits_type` name two at most.
-                crate::answer::type_displaced_layers(
-                    ["type_displaced_answers", "type_displaced_fits"][at.min(1)],
-                    wanted,
-                    displaced.as_ref(),
-                    crate::answer::compose::Tier::Medium,
-                    notes::note_recovery(&saving),
-                )
-            })
-            .collect();
+        notes.extend(type_displaced.iter().filter_map(|(wanted, displaced)| {
+            let note = crate::answer::type_displaced(wanted, displaced.as_ref()?);
+            Some(note.returned_by(notes::note_recovery(&saving)))
+        }));
         // **Whether the claims this answer renders carry their details**: only
         // when the call asked.
-        displaced_notes.extend(saving.explain_layers());
+        notes.extend(saving.explain_layers());
         // Each list reaches a session once. An empty answer always carries it:
         // there it tells absent from not looked at.
         if hits.is_empty() {
             body["left_out"] = serde_json::json!(left_out);
         } else if !left_out.is_empty() {
-            let list = crate::answer::compose::Layer::new(
-                "default_exclusions",
-                crate::answer::compose::Kind::Note,
-                crate::answer::compose::Tier::High,
-                notes::note_recovery(&saving),
-                serde_json::json!(left_out),
-            );
-            let domain = crate::teaching::ledger_key(
-                crate::teaching::SEARCH_CAVEATS_DOMAIN,
-                &left_out.join("; "),
-            );
-            displaced_notes.push(
-                list.in_slot(crate::answer::compose::LEFT_OUT_KEY)
-                    .taught_once(domain)
-                    .outside_the_budget(),
-            );
+            use crate::answer::compose::{LEFT_OUT_KEY, Layer};
+            let caveats = crate::teaching::SEARCH_CAVEATS_DOMAIN;
+            let lesson = crate::teaching::ledger_key(caveats, &left_out.join("; "));
+            let list = Layer::lesson("default_exclusions", lesson, left_out)
+                .returned_by(notes::note_recovery(&saving));
+            notes.push(list.in_slot(LEFT_OUT_KEY));
         }
         let details_asked = args.details.unwrap_or(false);
         let (items, omitted): (Vec<_>, Vec<_>) = hits
@@ -521,26 +486,18 @@ impl Jojobot {
                 if let Hit::Fact { fact, .. } = hit {
                     missed.records(std::iter::once(&**fact), details_asked);
                 }
-                (crate::answer::compose::PageItem::new(json), missed)
+                (json, missed)
             })
             .unzip();
-        let page = crate::answer::compose::Page {
-            items,
-            what: "hits",
-            offset,
-            limit: page,
-            total: ranked_len,
-            not_shown: "not_shown",
-            by_id: None,
-        };
+        let page = crate::answer::compose::Rows::new("results", "hits", items)
+            .page(offset, page, ranked_len);
         let fallbacks: Vec<bool> = hits
             .iter()
             .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.attributes.happened_at.is_none()))
             .collect();
         Ok(notes::selection(
             body,
-            teaching_notes,
-            displaced_notes,
+            notes,
             notes::SearchPage {
                 page,
                 omitted,

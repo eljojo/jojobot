@@ -313,3 +313,77 @@ async fn a_lean_tick_receipt_still_teaches_the_carry_of_an_open_entry() {
         }
     }
 }
+
+/// **What an answer left out is said whatever the room for notes.** The setting's allowance is
+/// smaller than the note on the archived and merged things a browse leaves out, and no other call
+/// brings that note back.
+#[tokio::test]
+async fn a_lean_browse_still_says_what_it_left_out() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call("capture", json!({"subject":"bot:otto", "content":"Use lean receipts", "sets":{"setting_token_saving":"on"}})).await;
+    for (handle, name) in [
+        ("thing:kettle", "The Kettle"),
+        ("thing:brass-bell", "Brass bell"),
+        ("thing:red-bike", "Red bike"),
+        ("thing:teapot", "Teapot"),
+    ] {
+        s.add(handle, name).await;
+    }
+    s.call(
+        "archive_entity",
+        json!({"handle":"thing:teapot", "reason":"broken"}),
+    )
+    .await;
+    s.call(
+        "merge_entities",
+        json!({"duplicate":"thing:red-bike", "survivor":"thing:brass-bell", "reason":"filed twice"}),
+    )
+    .await;
+    let browse = s.call("recall", json!({"kind":"thing"})).await.json();
+    let note = browse["excluded_note"].as_str().unwrap_or_default();
+    assert!(
+        note.contains("archived") && note.contains("merged_into"),
+        "{browse}"
+    );
+}
+
+/// **What an answer would mislead without is there whatever the room**: that a key asked for is
+/// one no thing holds, that a bot's work was hidden, and what a search without hits looked
+/// through, in the same words as the search before it.
+#[tokio::test]
+async fn a_lean_read_keeps_the_notes_that_say_why_something_is_not_there() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("work:alpha", "Alpha").await;
+    s.call(
+        "journal",
+        json!({"entry": "on it", "working_on": "work:alpha"}),
+    )
+    .await;
+    s.call("wrap_session", json!({"story": "done for now"}))
+        .await;
+    let lean = story.as_bot("bot:gamma").await;
+    lean.call(
+        "capture",
+        json!({"subject": "bot:gamma", "content": "Use lean answers",
+               "sets": {"setting_token_saving": "on"}}),
+    )
+    .await;
+    lean.call("recall", json!({"subject": "bot:gamma"})).await;
+
+    let marked = lean
+        .call(
+            "recall",
+            json!({"subject": "bot:otto", "keys": ["starred", "working_on"], "reship": true}),
+        )
+        .await
+        .json();
+    assert!(marked["keys_note"].is_string(), "{marked}");
+    assert!(marked["working_on_note"].is_string(), "{marked}");
+
+    for words in ["zebrafish", "quicksand"] {
+        let none = lean.call("search", json!({"query": words})).await.json();
+        assert_eq!(none["total"], 0, "{none}");
+        assert!(none["searched"].is_string(), "{none}");
+    }
+}

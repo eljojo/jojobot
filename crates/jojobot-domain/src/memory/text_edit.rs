@@ -215,12 +215,10 @@ mod tests {
     #[test]
     fn a_find_that_matches_twice_is_refused_with_the_count() {
         let refused = apply_text_edit(&address(), "one two one", &edit("one", "1"));
-        {
-            assert!(
-                refused.says_no("TextEditMatches", &["occurs 2 times", "details"]),
-                "{refused:?}"
-            );
-        }
+        assert!(
+            refused.says_no("TextEditMatches", &["occurs 2 times", "details"]),
+            "{refused:?}"
+        );
     }
 
     /// **Occurrences that overlap count.** `aa` starts at two places in `aaa`.

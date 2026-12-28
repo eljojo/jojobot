@@ -10,91 +10,73 @@
 //! sentence about them once, under `keys_missed_note`.
 
 use super::possible_subject::{claim_text, points_at};
+use super::written::Landed;
 use super::*;
+use crate::answer::compose::Layer;
+use jojobot_domain::log::claims::Reads;
 
 /// **How many things one sentence names.**
 const NAMED_AT_MOST: usize = 3;
 
-impl Jojobot {
+impl Landed<'_> {
     /// **Say which named things received none of the keys the caller sent in
     /// `sets` that reached the subject.** `sent` is what the caller put in `sets`,
     /// so a key jojobot computed (a check-in's outcome and dates, the review
-    /// stamp, a due moment) is never reported as a landing. A read that fails adds
-    /// nothing: the write has landed either way.
-    pub(crate) async fn keys_missed_layers(
+    /// stamp, a due moment) is never reported as a landing.
+    pub(super) fn keys_missed(
         &self,
         fact: &Fact,
         sent: &[String],
         reached: &[String],
-        unread: &super::reads_left::ReadsLeft,
-    ) -> Vec<crate::answer::compose::Layer> {
+    ) -> Result<Vec<Layer>, MemoryError> {
         let landed: Vec<&String> = sent.iter().filter(|key| reached.contains(*key)).collect();
         if landed.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        // **A read that fails says the check was not made** (rule 130), so a receipt
-        // with no note is never one whose check found nothing.
-        let known = match self.reads.list_entities(None) {
-            Ok(known) => known,
-            Err(e) => {
-                unread.left(super::reads_left::KEYS_MISSED_NOTE, "list_entities", &e);
-                return Vec::new();
-            }
-        };
-        let parent = known
-            .iter()
-            .find(|entity| entity.id == fact.subject)
-            .and_then(|entity| entity.parent.as_ref());
-        let text = claim_text(fact);
-        let mut named: Vec<(&EntityId, &str)> = fact.refs.iter().map(|id| (id, "refs")).collect();
-        for entity in jojobot_domain::memory::words::named_in_full(&text, &known) {
-            // A thing the build supplies is part of the software and wears no
-            // permanent id; a claim's key never belonged on it.
-            if entity.badge.is_some() && !points_at(fact, parent, &text, &entity.id) {
-                named.push((&entity.id, "words"));
-            }
-        }
+        let (known, text) = (self.now.rows()?, claim_text(fact));
+        let subject = known.iter().find(|entity| entity.id == fact.subject);
+        let parent = subject.and_then(|entity| entity.parent.as_ref());
+        // **The named things, refs first**, in the order a reader sees them. A thing the build
+        // supplies has no badge: it is part of the software, never a thing the operator's keys
+        // belong on.
+        let in_words = jojobot_domain::memory::words::named_in_full(&text, &known);
+        let in_words = in_words
+            .into_iter()
+            .filter(|entity| entity.badge.is_some() && !points_at(fact, parent, &text, &entity.id));
+        let named = (fact.refs.iter().map(|id| (id, "refs")))
+            .chain(in_words.map(|entity| (&entity.id, "words")));
         let mut missed: Vec<(&EntityId, &str)> = Vec::new();
         for (id, how) in named {
-            if id == &fact.subject || missed.iter().any(|(seen, _)| *seen == id) {
-                continue;
-            }
-            let held = match self.reads.fields(id) {
-                Ok(held) => held,
-                Err(e) => {
-                    unread.left(super::reads_left::KEYS_MISSED_NOTE, "fields", &e);
-                    continue;
+            if missed.len() < NAMED_AT_MOST
+                && *id != fact.subject
+                && !missed.iter().any(|(seen, _)| *seen == id)
+            {
+                // One that cannot be read is left out alone, and the receipt says so.
+                let held = Reads::fields_from(&self.now, id).map(Some);
+                let held = self.or_left(super::reads_left::KEYS_MISSED_NOTE, held);
+                if held.is_some_and(|held| !landed.iter().any(|key| held.contains_key(*key))) {
+                    missed.push((id, how));
                 }
-            };
-            if landed.iter().any(|key| held.contains_key(*key)) {
-                continue;
-            }
-            missed.push((id, how));
-            if missed.len() == NAMED_AT_MOST {
-                break;
             }
         }
         if missed.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let keys = landed
-            .iter()
-            .map(|key| key.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let handles = missed.iter().map(|(id, _)| id.to_string()).collect();
-        let things = missed
-            .iter()
+        let keys: Vec<_> = landed.iter().map(|key| key.as_str()).collect();
+        let handles: Vec<_> = missed.iter().map(|(id, _)| id.to_string()).collect();
+        let things: Vec<_> = (missed.iter())
             .map(|(id, how)| format!("{id}, named in your {how},"))
-            .collect::<Vec<_>>()
-            .join(" and ");
-        let it = if landed.len() == 1 { "it" } else { "them" };
-        crate::answer::keys_missed_a_named_thing_layers(
-            format!(
-                "{keys} landed on {}; {things} did not receive {it}",
-                fact.subject
-            ),
-            handles,
-        )
+            .collect();
+        let said = format!(
+            "{} landed on {}; {} did not receive {}",
+            keys.join(", "),
+            fact.subject,
+            things.join(" and "),
+            if landed.len() == 1 { "it" } else { "them" },
+        );
+        Ok(vec![
+            Layer::core("a_named_thing_did_not_receive_them", handles),
+            crate::answer::receipt_note("keys_missed_note", said),
+        ])
     }
 }

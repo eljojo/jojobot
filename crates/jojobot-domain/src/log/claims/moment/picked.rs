@@ -48,22 +48,7 @@ impl Moment {
             self.keys_of(population().map(|(_, _, object, _)| object).collect())
         })?;
 
-        let mut tests: Vec<Filter> = select
-            .fields
-            .iter()
-            .filter(|f| f.scope == Scope::Thing)
-            .map(|f| f.as_filter())
-            .collect();
-        if let Some(declared) = &select.answers_type {
-            tests.push(Filter::Any(
-                declared
-                    .fields
-                    .iter()
-                    .map(|f| Filter::exists(&f.key))
-                    .collect(),
-            ));
-        }
-        let tree = Filter::All(tests);
+        let tree = select.asked_of_things();
         let mut asked: Vec<_> = match self.narrowed(&tree) {
             Some(named) => {
                 let named: BTreeSet<_> =

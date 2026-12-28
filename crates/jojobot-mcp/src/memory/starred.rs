@@ -37,7 +37,7 @@ impl Jojobot {
         vec![
             crate::answer::compose::Layer::core(
                 "unstars_without_a_summary",
-                UNSTARS_WITHOUT_A_SUMMARY.into(),
+                UNSTARS_WITHOUT_A_SUMMARY,
             )
             .in_slot("teaching"),
         ]

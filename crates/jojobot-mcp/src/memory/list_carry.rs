@@ -8,6 +8,7 @@
 //! from here (rule 498), so the two cannot teach it differently. Nothing is stored: the open state is read from the entries
 //! after the ticks landed.
 
+use jojobot_domain::log::claims::{Reads, State};
 use jojobot_domain::memory::entries::{self, Setting};
 
 use super::*;
@@ -21,34 +22,22 @@ pub(crate) const PLAN_CARRY_DOMAIN: &str = "plan-carry";
 const CARRY_LINE: &str = "To carry an open entry: if no next plan exists, add_entity kind list \
     with sets.covers, then capture it there, derived_from the old entry.";
 
-impl Jojobot {
-    /// Prepare the hint without spending it; final selection records its domain.
-    pub(crate) async fn pending_carry_teaching_after_ticks(
-        &self,
-        list: &EntityId,
-        caller: &Caller,
-    ) -> Option<&'static str> {
-        let carry = self.carry_line_after_ticks(list).await?;
-        self.untaught(PLAN_CARRY_DOMAIN, caller)
-            .await
-            .then_some(carry)
+/// **The carry sentence for a list just ticked, or none.** None when the list covers no day or
+/// week, and when no entry reads open after the ticks.
+pub(super) fn carry_line(
+    now: &State,
+    list: &EntityId,
+) -> Result<Option<&'static str>, MemoryError> {
+    let fields = Reads::fields_from(now, list)?;
+    let covers = fields.get("covers").map(|covers| covers.trim());
+    if covers
+        .and_then(jojobot_domain::memory::types::period_span)
+        .is_none()
+    {
+        return Ok(None);
     }
-
-    /// **The carry sentence for a list just ticked, or none.** None when the list
-    /// covers no day or week, when no entry reads open after the ticks, or when
-    /// the list could not be read: the tick landed, so a sentence that cannot be
-    /// worked out is left off and logged, never a failure of the write.
-    pub(crate) async fn carry_line_after_ticks(&self, list: &EntityId) -> Option<&'static str> {
-        let unread = |error: &MemoryError| {
-            tracing::warn!(%error, %list, "a tick receipt could not read its plan");
-        };
-        let fields = self.reads.fields(list).inspect_err(unread).ok()?;
-        jojobot_domain::memory::types::period_span(fields.get("covers")?.trim())?;
-        let held = self.reads.recall(list).inspect_err(unread).ok()?;
-        let seen = entries::view(&held, Setting::of(&fields));
-        seen.states
-            .values()
-            .any(|state| *state == entries::OPEN)
-            .then_some(CARRY_LINE)
-    }
+    let held = Reads::recall_from(now, list)?;
+    let seen = entries::view(&held, Setting::of(&fields));
+    let open = seen.states.values().any(|state| *state == entries::OPEN);
+    Ok(open.then_some(CARRY_LINE))
 }

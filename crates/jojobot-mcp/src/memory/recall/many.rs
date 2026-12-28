@@ -8,21 +8,17 @@ use jojobot_domain::memory::Damaged;
 use jojobot_query_api::Board;
 use serde_json::{Map, Value, json};
 
-use super::one::Parts;
+use super::one::{Parts, records_of};
 use super::show::{Left, Row, Show};
 use super::*;
-use crate::answer::compose::{Kind, Layer, Page, PageItem, Tier};
-
-/// The place of a write among the parts of a thing.
-const WRITES: &str = "writes";
-
-/// The least room a first thing leaves for the rest of the answer when it is served uncut.
-pub(super) const BESIDE_ONE: usize = 4_000;
+use crate::answer::compose::{Layer, Rows, Weight};
 
 /// **How a thing of a page is read**: its row, and what an empty answer adds to what it
 /// looked through.
 pub(super) struct Source<'s> {
     pub row: &'s dyn Fn(usize) -> (EntityId, Result<Row, MemoryError>),
+    /// How many the one who asks may not read.
+    pub withheld: usize,
     pub also_left_out: Vec<String>,
 }
 
@@ -31,151 +27,85 @@ impl Show<'_> {
     /// values: what is owed, what can be started, what waits for a review. The one the call
     /// names is served as that thing, and as an empty answer when a question drops it.
     pub(super) fn kept(&self, mut picked: Picked) -> Result<Parts, MemoryError> {
-        let passes = self.passes;
-        let dropped = self.now.pass(&mut picked, passes, self.named)?;
+        let dropped = self.now.pass(&mut picked, self.passes, self.named)?;
         let row = |at: usize| match self.now.one_of(&picked.things[at]) {
             Ok(thing) => (thing.row.id.clone(), self.show(thing)),
             Err(error) => (EntityId(picked.things[at].0.clone()), Err(error)),
         };
+        let (row, withheld, also_left_out) = (&row, 0, Vec::new());
         let mut parts = match &self.select.subject {
             Some(name) if !picked.things.is_empty() => self.one(name)?,
             _ => self.many(
                 &picked,
                 &Source {
-                    row: &row,
-                    also_left_out: Vec::new(),
+                    row,
+                    withheld,
+                    also_left_out,
                 },
             )?,
         };
-        parts.core.extend(self.values_in_use(&|key| {
-            // The decisions in front of a thread are in the answer too.
-            let shown = parts
-                .shown
-                .iter()
-                .filter_map(|id| self.now.resolve(id.as_str()));
-            let things: BTreeSet<_> = picked.things.iter().chain(shown).collect();
+        // The decisions in front of a thread are in the answer too.
+        let shown = parts.shown.iter();
+        let shown = shown.filter_map(|id| self.now.resolve(id.as_str()));
+        let things: BTreeSet<_> = picked.things.iter().chain(shown).collect();
+        let values = self.values_in_use(&|key| {
             let held = things
-                .into_iter()
+                .iter()
                 .filter_map(|thing| self.now.shown_value(thing, key));
             held.map(|value| value.into_owned()).collect()
-        }));
-        parts.core.extend(self.said_of(&dropped));
+        });
+        parts.say(values);
+        parts.say(self.said_of(&dropped));
         if self.finished {
             let board = Board::of(self.now, self.select.parent.as_ref(), &picked.things)?;
-            parts.layers.push(Layer::core(
-                "board",
-                serde_json::to_value(board).expect("a board"),
-            ));
+            parts.layers.push(Layer::core("board", json!(board)));
         }
         Ok(parts)
     }
 
     /// What the questions of the call dropped, and why.
-    pub(super) fn said_of(&self, dropped: &Dropped) -> Map<String, Value> {
-        let passes = self.passes;
-        let because = left_out::overdue_excluded_because(&dropped.owes_nothing);
-        let excluded = dropped
-            .owes_nothing
-            .values()
-            .flat_map(BTreeMap::values)
-            .sum::<usize>();
-        let said = [
-            (
-                "overdue_as_of",
-                passes.owed_on.map(|day| day.to_string().into()),
-            ),
-            ("overdue_excluded", passes.owed_on.map(|_| excluded.into())),
-            ("overdue_excluded_because", because),
-            (
-                "ready_note",
-                passes.ready.map(|ask| left_out::ready_note(ask).into()),
-            ),
-            (
-                "ready_left_out",
-                left_out::ready_left_out(dropped.not_ready, passes.ready),
-            ),
-        ];
-        said.into_iter()
-            .filter_map(|(key, said)| Some((key.to_string(), said?)))
-            .collect()
+    pub(super) fn said_of(&self, dropped: &Dropped) -> Value {
+        let (owed_on, ready) = (self.passes.owed_on, self.passes.ready);
+        let owes_nothing = dropped.owes_nothing.values().flat_map(BTreeMap::values);
+        let excluded: usize = owes_nothing.sum();
+        json!({
+            "overdue_as_of": owed_on.map(|day| day.to_string()),
+            "overdue_excluded": owed_on.map(|_| excluded),
+            "overdue_excluded_because": left_out::overdue_excluded_because(&dropped.owes_nothing),
+            "ready_note": ready.map(left_out::ready_note),
+            "ready_left_out": left_out::ready_left_out(dropped.not_ready, ready),
+        })
     }
 
     /// The values in use under the key the call names, among those its things hold.
-    pub(super) fn values_in_use(
-        &self,
-        held: &dyn Fn(&str) -> Vec<String>,
-    ) -> Option<(String, Value)> {
-        let key = self.args.values.as_deref()?.trim();
-        let most = self
-            .args
-            .values_most
-            .map_or(graph::WRITES_SHOWN, |most| most as usize);
-        Some((
-            "values".into(),
-            values_json(&graph::values_in_use(held(key)), key, most),
-        ))
+    pub(super) fn values_in_use(&self, held: &dyn Fn(&str) -> Vec<String>) -> Value {
+        let most = self.args.values_most;
+        let most = most.map_or(graph::WRITES_SHOWN, |most| most as usize);
+        let values = self.args.values.as_deref().map(|key| {
+            let key = key.trim();
+            values_json(&graph::values_in_use(held(key)), key, most)
+        });
+        json!({ "values": values })
     }
 
     /// **A page of the things picked.** What the session already holds is served as its handle,
     /// so it costs the page no more than that. One thing alone is read in parts, by its records.
     pub(super) fn many(&self, picked: &Picked, source: &Source<'_>) -> Result<Parts, MemoryError> {
-        let offset = self.args.offset.map_or(0, |offset| offset as usize);
-        let limit = self.args.limit.map_or(usize::MAX, |limit| limit as usize);
-        let (mut rows, mut lefts, mut shown) = (Vec::new(), Vec::new(), Vec::new());
-        // The length of the first thing, and its writes, newest first.
-        let mut first = (0, Vec::new());
+        let ((mut offset, limit), total) = (self.page_asked(), picked.things.len());
+        // The offset of a read of one thing counts its records.
+        let alone = total == 1
+            && (source.row)(0)
+                .1
+                .is_ok_and(|row| self.select.subject.is_some() || records_of(&row.out) > 0);
+        if alone {
+            offset = 0;
+        }
+        let (mut rows, mut shown) = (Vec::new(), Vec::new());
         let mut unreadable = picked.unreadable.clone();
         let mut lineage = Left::default();
         let built_on = self.built_on(&mut lineage)?;
-        let mut core = Map::from_iter([
-            ("archived_excluded".into(), picked.archived.into()),
-            ("merged_excluded".into(), picked.merged.into()),
-            ("withheld".into(), 0.into()),
-        ]);
-        core.extend(built_on.map(|built_on| ("built_on".into(), built_on)));
-        core.extend(self.near_day([]));
-        if self.select.near.is_some() {
-            core.insert("near_unplaced".into(), picked.unplaced.into());
-        }
-        let unreached = match self.trace {
-            Some(graph::Trace::Record(address)) => Some(format!(
-                "no writes of {address} are here: this call selected no object it is filed under. \
-                 Ask again with subject: {} to read them",
-                address.home
-            )),
-            _ => None,
-        };
-        let unreached = move |shown: &[&Value]| {
-            let reached = shown
-                .iter()
-                .any(|thing| thing.get("record_history").is_some());
-            let words = unreached.as_ref().filter(|_| !reached)?;
-            Some((
-                "record_history_unreached".to_string(),
-                Value::from(words.as_str()),
-            ))
-        };
-        let holds_records = |row: &Row| {
-            super::one::RECORDS.iter().any(|key| {
-                row.out
-                    .get(*key)
-                    .and_then(Value::as_array)
-                    .is_some_and(|records| !records.is_empty())
-            })
-        };
-        if picked.things.len() == 1
-            && let (_, Ok(row)) = (source.row)(0)
-            && (self.select.subject.is_some() || holds_records(&row))
-        {
-            unreadable.extend(row.left.damaged.clone());
-            core.extend(unreached(&[&json!(row.out)]));
-            let mut parts = self.alone(Vec::new(), lineage, row);
-            parts.core.extend(core);
-            parts.layers.extend(self.not_here(picked, &unreadable));
-            return Ok(parts);
-        }
         let mut room = text::ANSWER_CEILING;
-        for at in (offset..picked.things.len()).take(limit) {
+        for at in (offset..total).take(limit) {
             let (id, mut row) = match (source.row)(at) {
                 (id, Ok(row)) => (id, row),
                 (id, Err(damage)) => {
@@ -183,83 +113,90 @@ impl Show<'_> {
                     continue;
                 }
             };
-            let writes = self.newest_writes(&id, &mut row);
-            let (row, left) = (Value::Object(row.out), row.left);
-            let size = (self.handed)(&row);
-            if rows.is_empty() {
-                first = (size, writes);
-            }
+            self.beside(&mut row);
+            let out = json!(row.out);
+            let size = match self.shelf {
+                Some(shelf) => shelf.handed_len(&out),
+                None => crate::answer::served_len(&out),
+            };
             rows.push(row);
-            lefts.push(left);
             shown.push(id);
             match room.checked_sub(size) {
                 Some(left) => room = left,
                 None => break,
             }
         }
-        let unlicensed = picked.unlicensed.clone();
-        let all = lefts.iter().fold(
-            Left {
-                unlicensed,
-                ..Left::default()
-            },
-            Left::and,
-        );
-        let mut layers = self.said_once(&all, &rows);
-        unreadable.extend(all.damaged);
-        layers.extend(self.not_here(picked, &unreadable));
-        if picked.things.is_empty() {
-            layers.extend(self.nothing_found(picked, &source.also_left_out));
-        }
-        let broad = self.args.sid.is_some()
-            && crate::teaching::is_a_whole_read(self.args)
-            && rows.len() >= crate::teaching::WHERE_ON_A_BROAD_READ_MIN;
-        if let Some(kind) = self.args.kind.as_deref().filter(|_| broad)
-            && let Some((key, value)) = crate::teaching::where_example(&rows)
-        {
-            let words =
-                crate::teaching::where_on_a_broad_read_teaching(kind, rows.len(), &key, &value);
-            layers.push(
-                crate::answer::teaching_layer("where_note", Tier::Medium, "recall", &words)
-                    .taught_once(crate::teaching::where_on_a_broad_read_domain(kind)),
-            );
-        }
-        let total = picked.things.len();
-        if first.0 + BESIDE_ONE > text::ANSWER_CEILING {
-            let after = (offset + 1 < total)
-                .then(|| crate::answer::not_shown(total - offset - 1, offset + 1, "objects"));
-            let left = lineage.and(&lefts.swap_remove(0));
+        let (mut layers, rows) = if alone {
             let row = rows.swap_remove(0);
-            core.extend(unreached(&[&row]));
-            let before = self.before_the_writes(&shown[0], row.as_object().expect("a thing"));
-            layers.push(in_parts(row, first.1, before, left, after));
+            let left = lineage.and(&row.left);
+            unreadable.extend(left.damaged.clone());
+            self.in_parts(Vec::new(), left, row)
         } else {
-            let items = rows.into_iter().map(PageItem::new).collect();
-            let page = Page {
-                items,
-                what: "objects",
-                offset,
-                limit,
-                total,
-                not_shown: "not_shown",
-                by_id: None,
-            };
+            let first = rows.first().map(|row| self.beside_in_parts(row));
+            let (things, lefts): (Vec<_>, Vec<_>) = rows
+                .into_iter()
+                .map(|row| (Value::Object(row.out), row.left))
+                .unzip();
+            let unlicensed = picked.unlicensed.clone();
+            let all = lefts.iter().fold(
+                Left {
+                    unlicensed,
+                    ..lineage.clone()
+                },
+                Left::and,
+            );
+            let mut layers = self.said_once(&all, &things);
+            unreadable.extend(all.damaged);
+            layers.extend(self.a_narrower_read(&things));
             let frame = move |frame: &mut Map<String, Value>, shown: &[&Value]| {
                 let kept = lefts[..shown.len()].iter().fold(lineage.clone(), Left::and);
                 kept.account.write(frame);
-                frame.extend(unreached(shown));
             };
-            let page = Layer::items("objects", Kind::Core, Tier::High, "recall", page);
-            layers.push(page.with_count("count").with_frame(frame));
+            let rows = Rows::new("objects", "objects", things).page(offset, limit, total);
+            let mut rows = rows.counted().with_frame(frame);
+            if let Some((of, cut)) = first {
+                rows = rows.first_in_parts(of, move |room| cut(room).into());
+            }
+            (layers, rows)
+        };
+        layers.extend(self.not_here(picked, &unreadable));
+        if total == 0 {
+            layers.extend(self.nothing_found(picked, &source.also_left_out));
         }
-        let held = held_notes(self.args.follow.is_some()).into_iter();
-        let notes = held.chain(self.claims_note()).collect();
-        Ok(Parts {
+        // The writes of a claim come with the thing it is filed under.
+        if let Some(graph::Trace::Record(address)) = self.trace {
+            let unreached = format!(
+                "no writes of {address} are here: this call selected no object it is filed under. \
+                 Ask again with subject: {} to read them",
+                address.home
+            );
+            let traced = |thing: &Value| thing.get("record_history").is_some();
+            let unreached = Layer::core("record_history_unreached", unreached);
+            layers.push(unreached.when_page(move |things| !things.iter().any(traced)));
+        }
+        let core = Map::new();
+        let mut parts = Parts {
             core,
             layers,
-            notes,
+            rows,
             shown,
-        })
+        };
+        parts.say(self.counted(picked, source.withheld));
+        parts.say(json!({ "built_on": built_on }));
+        Ok(parts)
+    }
+
+    /// After a broad read, the expression that keeps some of these things.
+    fn a_narrower_read(&self, things: &[Value]) -> Option<Layer> {
+        let broad = self.args.sid.is_some()
+            && crate::teaching::is_a_whole_read(self.args)
+            && things.len() >= crate::teaching::WHERE_ON_A_BROAD_READ_MIN;
+        let kind = self.args.kind.as_deref().filter(|_| broad)?;
+        let (key, value) = crate::teaching::where_example(things)?;
+        let words =
+            crate::teaching::where_on_a_broad_read_teaching(kind, things.len(), &key, &value);
+        let lesson = crate::teaching::where_on_a_broad_read_domain(kind);
+        Some(Layer::lesson("where_note", lesson, words).weighing(Weight::Medium))
     }
 
     /// What matched and is not among the things picked, with the way to each.
@@ -283,19 +220,15 @@ impl Show<'_> {
                              merged_into names where it went",
             ),
         ];
-        let gone: Vec<_> = gone.iter().filter(|(count, _)| *count > 0).collect();
-        if !gone.is_empty() && !picked.things.is_empty() {
-            let words: Vec<_> = gone
-                .iter()
-                .map(|(count, how)| format!("{count} {how}"))
-                .collect();
-            layers.push(note("excluded_note", words.join("; ")));
+        let gone = gone
+            .iter()
+            .filter(|(count, _)| *count > 0 && !picked.things.is_empty());
+        let words: Vec<_> = gone.map(|(count, how)| format!("{count} {how}")).collect();
+        if !words.is_empty() {
+            layers.push(Layer::core("excluded_note", words.join("; ")));
         }
-        if let Some(order) = &self.select.order
-            && picked
-                .ordered
-                .as_ref()
-                .is_some_and(|ordered| ordered.read_as_text_though_it_looks_otherwise)
+        if let (Some(order), Some(ordered)) = (&self.select.order, &picked.ordered)
+            && ordered.read_as_text_though_it_looks_otherwise
         {
             layers.push(note("order_note", format!(
                 "'{}' was ordered as text, so 10 comes before 2: no type declares it a number or a \
@@ -310,40 +243,41 @@ impl Show<'_> {
     /// there read the same.
     fn nothing_found(&self, picked: &Picked, also_left_out: &[String]) -> Vec<Layer> {
         let (args, select) = (self.args, self.select);
-        let mut by = Vec::new();
-        by.extend(args.view.iter().map(|view| format!("the view {view}")));
-        by.extend(args.kind.iter().map(|kind| format!("kind {kind}")));
-        by.extend(
-            args.answers_type
-                .iter()
-                .map(|name| format!("things answering type {name}")),
-        );
-        by.extend(
-            args.fields
-                .iter()
-                .flatten()
-                .map(|filter| format!("key {}", filter.key.as_deref().unwrap_or("any"))),
-        );
-        by.extend(
-            self.passes
-                .owed_on
-                .iter()
-                .map(|day| format!("owed as of {day}")),
-        );
-        by.extend(select.near.iter().map(|near| format!("near {}", near.day)));
-        by.extend(args.subject.iter().map(|name| format!("subject {name}")));
-        by.extend(
-            args.expression
-                .iter()
-                .map(|_| "a where expression".to_string()),
-        );
-        by.extend(args.parent.iter().map(|parent| format!("parent {parent}")));
-        by.extend(args.follow.iter().map(|_| "a follow walk".to_string()));
-        let mut looked = format!("{} entities", self.now.offered_of(select.kind));
-        looked += &match by.is_empty() {
-            true => ", no filter".to_string(),
-            false => format!(", narrowed by {}", by.join(", ")),
+        let said = |word: &str, named: &Option<String>| {
+            named.as_ref().map(|named| format!("{word} {named}"))
         };
+        let filters = || args.fields.iter().flatten();
+        let keys =
+            filters().map(|filter| format!("key {}", filter.key.as_deref().unwrap_or("any")));
+        let first = [
+            said("the view", &args.view),
+            said("kind", &args.kind),
+            said("things answering type", &args.answers_type),
+        ];
+        let last = [
+            self.passes.owed_on.map(|day| format!("owed as of {day}")),
+            select
+                .near
+                .as_ref()
+                .map(|near| format!("near {}", near.day)),
+            said("subject", &args.subject),
+            args.expression
+                .as_ref()
+                .map(|_| "a where expression".into()),
+            said("parent", &args.parent),
+            args.follow.as_ref().map(|_| "a follow walk".into()),
+        ];
+        let by = first
+            .into_iter()
+            .flatten()
+            .chain(keys)
+            .chain(last.into_iter().flatten());
+        let by = by.collect::<Vec<_>>().join(", ");
+        let by = match by.is_empty() {
+            true => "no filter".to_string(),
+            false => format!("narrowed by {by}"),
+        };
+        let looked = format!("{} entities, {by}", self.now.offered_of(select.kind));
         let mut left_out = vec![format!("archived entities ({})", picked.archived)];
         if picked.merged > 0 {
             left_out.push(format!("{} merged into another entity", picked.merged));
@@ -351,98 +285,21 @@ impl Show<'_> {
         left_out.extend(also_left_out.iter().cloned());
         let widen = "drop a filter, or call search with the words a record would use";
         let searched = crate::answer::population_line(&looked, &left_out, widen);
-        let mut layers = vec![Layer::core("searched", searched.into())];
-        if args
-            .fields
-            .iter()
-            .flatten()
-            .any(|filter| filter.scope.as_deref() != Some("record"))
-        {
-            layers.push(note("scope_note",
+        let mut layers = vec![Layer::core("searched", searched)];
+        if filters().any(|filter| filter.scope.as_deref() != Some("record")) {
+            layers.push(Layer::core("scope_note",
                 "a key filter asks what the THING holds, and a key a claim holds as one of its own \
                  `fields` is held by no thing: to find a claim by it, ask again with `scope: record`"));
         }
-        if let Some(declared) = &select.answers_type {
-            let alone = select.kind.is_none() && select.parent.is_none();
-            if alone
-                && select.fields.is_empty()
-                && select.near.is_none()
-                && self.passes.owed_on.is_none()
-            {
-                layers.extend(crate::teaching::empty_answers_type_layers(
-                    declared,
-                    args.sid.is_some(),
-                ));
-            }
+        let by_type_alone = select.kind.is_none()
+            && select.parent.is_none()
+            && select.fields.is_empty()
+            && select.near.is_none()
+            && self.passes.owed_on.is_none();
+        if by_type_alone && args.sid.is_some() {
+            let declared = select.answers_type.as_ref();
+            layers.extend(declared.and_then(crate::teaching::empty_type_note));
         }
         layers
     }
-}
-
-/// **A thing too large to come whole beside others**, with as many of its entries, its claims
-/// and its writes as the answer takes, and the way to the rest of it and to the things after it.
-/// `before` is what a read of it alone counts before its writes.
-fn in_parts(
-    row: Value,
-    writes: Vec<Value>,
-    before: usize,
-    left: Left,
-    after: Option<Value>,
-) -> Layer {
-    let Value::Object(mut thing) = row else {
-        unreachable!("a thing is an object")
-    };
-    super::trail::put_newest(&mut thing, Vec::new(), before);
-    let writes = writes.into_iter().map(|write| (WRITES, write));
-    let (places, mut records): (Vec<_>, Vec<_>) = super::one::take_records(&mut thing)
-        .into_iter()
-        .chain(writes)
-        .unzip();
-    // A page never cuts a record and always serves its first. One too large to stand beside its
-    // thing is left for the read of that thing alone.
-    if records.first().is_some_and(|first| {
-        crate::answer::served_len(first) + crate::answer::served_len(&json!(thing)) + BESIDE_ONE
-            > text::ANSWER_CEILING
-    }) {
-        records.clear();
-    }
-    let page = Page {
-        total: records.len(),
-        items: records.into_iter().map(PageItem::new).collect(),
-        what: "facts",
-        offset: 0,
-        limit: usize::MAX,
-        not_shown: "not_shown",
-        by_id: None,
-    };
-    let frame = move |frame: &mut Map<String, Value>, kept: &[&Value]| {
-        let (mut thing, mut writes) = (thing.clone(), Vec::new());
-        for (record, place) in kept.iter().zip(&places) {
-            match *place {
-                WRITES => writes.push((*record).clone()),
-                place => thing[place]
-                    .as_array_mut()
-                    .expect("records")
-                    .push((*record).clone()),
-            }
-        }
-        super::trail::put_newest(&mut thing, writes, before);
-        for key in super::one::RECORDS {
-            let count = |places: &[&str]| places.iter().filter(|place| **place == key).count();
-            let (shown, of) = (count(&places[..kept.len()]), count(&places));
-            if shown < of {
-                let id = thing["id"].as_str().unwrap_or_default();
-                let rest = records_not_shown(id, key, of - shown, shown);
-                thing.insert(format!("{key}_not_shown"), rest);
-            }
-        }
-        frame.insert("objects".into(), json!([thing]));
-        frame.insert("count".into(), 1.into());
-        match &after {
-            Some(after) => drop(frame.insert("not_shown".into(), after.clone())),
-            None => drop(frame.remove("not_shown")),
-        }
-        left.account.write(frame);
-    };
-    Layer::items("objects", Kind::Core, Tier::High, "recall", page).with_frame(frame)
 }

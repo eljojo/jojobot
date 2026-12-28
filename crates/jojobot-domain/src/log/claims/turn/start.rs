@@ -2,6 +2,8 @@
 //! let it and the role it holds, decided at once over what every family holds and saved as one.
 //! A start that is refused leaves everything as it was.
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::challenge::Redemption;
 use crate::log::sessions::{Board, Change as Changed, Run, SessionEvent, Verifier, Window};
@@ -10,6 +12,7 @@ use crate::memory::bot_request::{self, RequestBinding, request_binding};
 use crate::memory::filter::Test;
 use crate::session::role_agent::claim_lacks_required_agent;
 use crate::session::{self, RetiredBy, SessionState};
+use crate::teaching::events::TeachingEvent;
 use crate::text::FRESH_FOCUS;
 use crate::voucher::Voucher;
 
@@ -441,13 +444,28 @@ impl Turn<'_> {
         Ok(run)
     }
 
-    /// What `run` was taught is taught again.
+    /// **Keep that `run` is told `lessons`, or none of them**: when it was told some before, those
+    /// are the answer and nothing is kept.
+    pub fn tell(&mut self, run: &RunId, lessons: &BTreeSet<String>) -> BTreeSet<String> {
+        let before = |lesson: &&String| self.before.teaching.told(run, lesson);
+        let before: BTreeSet<_> = lessons.iter().filter(before).cloned().collect();
+        if before.is_empty() {
+            let told = lessons.iter().map(|lesson| TeachingEvent::Recorded {
+                run: run.clone(),
+                domain: lesson.clone(),
+                taught_at: self.at,
+            });
+            self.change.beside.extend(told.map(Member::Teaching));
+        }
+        before
+    }
+
+    /// What `run` was told is told again.
     pub fn forget_teachings(&mut self, run: &RunId) {
-        let run = crate::teaching::events::RunId(run.0.clone());
-        let forgotten = self.before.teaching.forget(&run).events;
-        self.change
-            .beside
-            .extend(forgotten.into_iter().map(Member::Teaching));
+        if self.before.teaching.all().contains_key(run) {
+            let forgotten = TeachingEvent::Cleared { run: run.clone() };
+            self.change.beside.push(Member::Teaching(forgotten));
+        }
     }
 
     /// **A run lost its context, and stays the run it was**: it is taught anew, its chronology says

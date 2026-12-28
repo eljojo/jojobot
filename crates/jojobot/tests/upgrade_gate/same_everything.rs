@@ -270,6 +270,27 @@ fn without_the_cut_of_a_row_history(before: &mut Value, after: &mut Value) {
     }
 }
 
+/// **The words of a refused read moved to the rule that refuses it**, and every refusal says what
+/// it could offer instead, here nothing (the document refusals-in-the-domain-what-differs). Which
+/// refusal it is and who can fix it stay, and so does that it says how to proceed: each reads as
+/// a change when it does not. The refusal of private mail is held to its own words.
+fn without_the_words_of_a_refusal(before: &mut Value, after: &mut Value) {
+    let both = |key: &str, value: &str| before[key] == value && after[key] == value;
+    if !both("status", "blocked") || both("refusal_code", "PrivateBox") {
+        return;
+    }
+    let words = after["how_to_proceed"].as_str();
+    let advises = words.is_some_and(|words| !words.trim().is_empty());
+    for answer in [before, after] {
+        if let Some(refusal) = answer.as_object_mut() {
+            if advises {
+                refusal.remove("how_to_proceed");
+            }
+            refusal.retain(|key, held| key != "candidates" || *held != json!([]));
+        }
+    }
+}
+
 /// A private mail history refusal uses the common read envelope (mail without a box, line 36).
 /// The explanation after the opening and all other fields must still agree.
 fn without_the_private_mail_envelope_change(before: &Value, after: &mut Value) {
@@ -333,6 +354,7 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
             Some(after) => {
                 let (mut before, mut after) = (before.clone(), after.clone());
                 without_the_new_mail(&mut before, &mut after, !added.notes.is_empty());
+                without_the_words_of_a_refusal(&mut before, &mut after);
                 if key.starts_with("thing-history/") {
                     without_the_row_writes(&mut before, &mut after);
                     without_the_cut_of_a_row_history(&mut before, &mut after);
@@ -420,6 +442,31 @@ fn a_dropped_claim_a_changed_field_and_a_lost_message_are_each_a_difference() {
         let found = differences(&held(), &after);
         assert_eq!(found.len(), 1, "{key}: {found:?}");
         assert!(found[0].contains(key), "{found:?}");
+    }
+}
+
+#[test]
+fn a_refused_read_may_say_it_in_other_words_and_nothing_else() {
+    let refused = |refusal: Value| Answers::from([("message-history/delta".into(), refusal)]);
+    let was = refused(json!({"status": "blocked", "reason": "Kept", "how_to_proceed": "a"}));
+    let now = json!({
+        "status": "blocked", "reason": "Kept", "how_to_proceed": "b", "candidates": []
+    });
+    assert_eq!(
+        differences(&was, &refused(now.clone())),
+        Vec::<String>::new()
+    );
+    for (key, value) in [
+        ("reason", json!("Unknown")),
+        ("status", json!("success")),
+        ("candidates", json!(["thing:alpha"])),
+        ("how_to_proceed", json!("")),
+        ("how_to_proceed", Value::Null),
+    ] {
+        let mut other = now.clone();
+        other[key] = value;
+        let found = differences(&was, &refused(other));
+        assert_eq!(found.len(), 1, "{key}: {found:?}");
     }
 }
 

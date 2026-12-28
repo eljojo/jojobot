@@ -819,7 +819,6 @@ async fn serve(operator: &str) -> Served {
             stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
-        teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry: stack.registry.clone(),
         ui: Some(Arc::new(ui)),
         clock: jojobot_domain::clock::Clock::default(),

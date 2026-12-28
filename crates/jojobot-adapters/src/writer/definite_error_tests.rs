@@ -1,6 +1,6 @@
 //! What a failed statement inside a write says about whether it may have run.
 
-use jojobot_domain::teaching::TeachingError;
+use jojobot_domain::memory::MemoryError;
 use sqlx::{Connection, MySqlConnection};
 
 use super::{Writer, sql};
@@ -41,10 +41,10 @@ async fn writer_recovery_definite_class_server_error_is_definite_and_does_not_fe
                     failed.as_database_error().is_some(),
                     "the server named its error: {failed}"
                 );
-                let answered: TeachingError = sql::store_error(failed);
+                let answered: MemoryError = sql::store_error(failed);
                 (
                     before,
-                    matches!(answered, TeachingError::Indeterminate),
+                    matches!(answered, MemoryError::Indeterminate),
                     sql::phase() == sql::Phase::BeforeCommit,
                 )
             }
@@ -104,8 +104,8 @@ async fn writer_recovery_definite_class_lost_connection_stays_indeterminate() {
                 failed.as_database_error().is_none(),
                 "the server did not answer: {failed}"
             );
-            let answered: TeachingError = sql::store_error(failed);
-            matches!(answered, TeachingError::Indeterminate)
+            let answered: MemoryError = sql::store_error(failed);
+            matches!(answered, MemoryError::Indeterminate)
         })
         .await;
     assert!(
@@ -138,10 +138,10 @@ async fn writer_recovery_definite_class_acquired_connection_error_is_definite() 
                     .execute(&mut *conn)
                     .await
                     .expect_err("the server refuses a missing table");
-                let answered: TeachingError = sql::store_error(failed);
+                let answered: MemoryError = sql::store_error(failed);
                 (
                     before,
-                    matches!(answered, TeachingError::Indeterminate),
+                    matches!(answered, MemoryError::Indeterminate),
                     sql::phase() == sql::Phase::BeforeCommit,
                 )
             }

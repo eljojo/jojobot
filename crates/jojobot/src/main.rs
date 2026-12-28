@@ -226,7 +226,6 @@ async fn main() -> anyhow::Result<()> {
         writes: booted.writes,
         reads: booted.reads,
         counting: booted.counting.clone(),
-        teachings: booted.teachings,
         registry: booted.registry,
         ui,
         clock: booted.clock,

@@ -294,28 +294,23 @@ impl Jojobot {
             rendered["count"].as_u64().unwrap_or_default()
         });
         let mut layers = changed.layers();
-        layers.extend(crate::answer::postcondition_layers(left_standing(
-            collected,
-        )));
+        layers.push(crate::answer::postcondition(left_standing(collected)));
         // **Held in the core's teaching slot, and spent by the final writer**:
         // a core layer ships whole, ahead of the ordinary note layers.
-        if to_the_operator
-            && self
-                .untaught(crate::teaching::OPERATOR_QUOTE_DOMAIN, caller)
-                .await
-        {
+        if to_the_operator {
             layers.push(
                 crate::answer::compose::Layer::core(
                     "operator_quote",
-                    crate::teaching::OPERATOR_QUOTE_TEACHING.into(),
+                    crate::teaching::OPERATOR_QUOTE_TEACHING,
                 )
                 .in_slot("teaching")
                 .taught_once(crate::teaching::OPERATOR_QUOTE_DOMAIN),
             );
         }
+        let mut mail = None;
         if let Some((mut delivered, leftover_count)) = delivered {
             if delivered.get("messages").is_some() {
-                layers.push(delivery_layer(&mut delivered).under_object("your_mail"));
+                mail = Some(delivery_layer(&mut delivered).under_object("your_mail"));
             }
             body["your_mail"] = delivered;
             layers.extend(
@@ -324,7 +319,11 @@ impl Jojobot {
                     .map(|layer| layer.under_object("your_mail")),
             );
         }
-        Answer::new(body, layers)
+        let answer = Answer::new(body, layers);
+        match mail {
+            Some(mail) => answer.with_rows(mail),
+            None => answer,
+        }
     }
 }
 
@@ -418,7 +417,7 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
         }
         let fields = rendered.as_object_mut().expect("the probe's delivery");
         for layer in leftovers_layers(&leftovers) {
-            layer.write_scalar_into(fields);
+            layer.write_into(fields);
         }
         let messages = rendered["messages"]
             .as_array()

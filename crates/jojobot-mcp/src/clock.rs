@@ -35,11 +35,8 @@ impl Jojobot {
         clock: &jojobot_domain::clock::Clock,
     ) -> Option<crate::answer::compose::Layer> {
         let day = clock.stated()?;
-        Some(crate::answer::compose::Layer::new(
+        Some(crate::answer::compose::Layer::core(
             "clock",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "ping",
             serde_json::json!({
                 "stated_day": day.to_string(),
                 "note": format!(

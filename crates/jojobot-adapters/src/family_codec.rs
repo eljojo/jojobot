@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 
 use crate::claims_log::codec as claims;
 use crate::ledger_log::codec as ledger;
-use crate::teaching_log::codec as teaching;
+use crate::teaching_log as teaching;
 
 /// The meaning version every event of a family written today carries.
 pub const MEANING_VERSION: u32 = 1;

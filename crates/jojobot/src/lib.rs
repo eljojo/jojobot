@@ -53,10 +53,6 @@ pub struct AppState {
     pub reads: jojobot_domain::log::claims::Reads,
     /// The lane a call's count and served characters are queued on, written to the log as one batch.
     pub counting: Arc<dyn jojobot_domain::usage::Counter>,
-    /// The Teachings port — whether a session's handle has already been
-    /// taught how a domain behaves. Always the real adapter; no toy store
-    /// ships.
-    pub teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
     /// **Every session handle this process can address**, shared by every
     /// connection. Built and filled from the board before the server serves, so
     /// the first caller after a restart gets the same answer as the second.
@@ -162,7 +158,6 @@ fn build_app_with(
     let reads = state.reads.clone();
     let writes = state.writes.clone();
     let counting = state.counting.clone();
-    let teachings = state.teachings.clone();
     // **One registry per process, never per connection** — a session handle is
     // an address across connections, so a registry built per connect would
     // forget each one as it handed it out. Filled from the board before the
@@ -180,7 +175,6 @@ fn build_app_with(
                 writes: writes.clone(),
                 counting: counting.clone(),
             },
-            teachings.clone(),
             registry.clone(),
         )
         .on_clock(clock)

@@ -5,234 +5,219 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::log::claims::Thing;
-use jojobot_domain::memory::{ClaimWrite, EntityVersion, FieldWrite};
+use jojobot_domain::memory::{ClaimWrite, EntitySnapshot, EntityVersion, FieldWrite};
 use jojobot_domain::session::history::{ChangeKind, JOURNAL};
 use jojobot_domain::session::{mention, told_in_words};
 use serde_json::{Map, Value, json};
 
+use super::one::{first_records, records_of};
 use super::show::{Row, Show};
 use super::*;
 
-/// The blocks a history is served under, each with the key of its writes.
-const HISTORIES: [(&str, &str); 3] = [
-    ("history", "writes"),
-    ("record_history", "writes"),
-    ("entity_history", "versions"),
-];
+/// The list of a block that holds the wordings of a journal, each under its entry.
+const ENTRIES: &str = "entries";
 
-/// A history as a block, with every write there is, oldest first.
-fn block(about: &str, named: impl Into<Value>, list: &str, writes: Vec<Value>) -> Value {
-    json!({ about: named.into(), "count": writes.len(), "shown": writes.len(), list: writes })
+/// **The writes behind a thing**, the newest first, and the block they are served in.
+#[derive(Clone)]
+pub(super) struct Trail {
+    block: &'static str,
+    list: &'static str,
+    /// What the block says beside its writes.
+    head: Value,
+    pub writes: Vec<Value>,
+}
+
+impl Trail {
+    pub fn new(
+        block: &'static str,
+        list: &'static str,
+        head: Value,
+        mut writes: Vec<Value>,
+    ) -> Self {
+        writes.reverse();
+        Trail {
+            block,
+            list,
+            head,
+            writes,
+        }
+    }
+
+    /// **Puts a part of the writes in the thing**, oldest first. The writes from the one at
+    /// `next` on are older, and a read of the thing alone, which `again` asks for, counts
+    /// `before` other records in front of them all.
+    pub fn put(
+        &self,
+        thing: &mut Map<String, Value>,
+        part: Vec<Value>,
+        next: usize,
+        before: usize,
+        again: &str,
+    ) {
+        let next = next.min(self.writes.len());
+        let (left, offset) = (self.writes.len() - next, before + next);
+        let mut block = self.head.clone();
+        block["count"] = self.writes.len().into();
+        block["shown"] = part.len().into();
+        let part = part.into_iter().rev();
+        block[self.list] = match self.list {
+            ENTRIES => by_entry(part),
+            _ => part.collect(),
+        };
+        if left > 0 {
+            block["not_shown"] = json!({
+                "count": left,
+                "offset": offset,
+                "how_to_proceed": format!(
+                    "these are older than the ones above: repeat this call with {again}offset: \
+                     {offset} to read them"
+                ),
+            });
+        }
+        thing.insert(self.block.into(), block);
+    }
 }
 
 impl Show<'_> {
     /// The history the call asked of this thing. One claim's belongs to the thing it is filed on.
-    pub(super) fn trail(&self, thing: &Thing<'_>, row: &mut Row) -> Result<(), MemoryError> {
+    pub(super) fn trail(
+        &self,
+        thing: &Thing<'_>,
+        row: &mut Row,
+    ) -> Result<Option<Trail>, MemoryError> {
         let is = |name: &EntityId| {
-            Ok::<_, MemoryError>(
-                self.now
-                    .found(name)?
-                    .is_some_and(|named| named.object == thing.object),
-            )
+            let named = self.now.found(name)?;
+            Ok::<_, MemoryError>(named.is_some_and(|named| named.object == thing.object))
         };
-        match self.trace {
+        Ok(match self.trace {
             // One folded into another holds no key, and its survivor's are not its own.
             Some(graph::Trace::Key(key)) if thing.row.merged_into.is_none() => {
                 let writes = thing.key_writes(key)?;
                 let writes = writes.iter().map(key_write).collect();
-                row.put("history", block("key", key.as_str(), "writes", writes));
+                Some(Trail::new(
+                    "history",
+                    "writes",
+                    json!({ "key": key }),
+                    writes,
+                ))
             }
             Some(graph::Trace::Record(address)) if is(&address.home)? => {
                 let writes = Reads::claim_history_from(self.now, address)?;
                 let whole = self.args.details == Some(true);
-                let left = writes
-                    .iter()
-                    .filter(|write| write.details.is_some() && !whole)
-                    .count();
-                if left > 0 {
-                    row.left.account.details += left;
-                }
-                let writes = writes
-                    .iter()
-                    .map(|write| claim_write(write, whole))
-                    .collect();
-                row.put(
-                    "record_history",
-                    block("record", address.to_string(), "writes", writes),
-                );
+                let hidden = writes.iter().filter(|w| w.details.is_some() && !whole);
+                row.left.account.details += hidden.count();
+                let writes = writes.iter().map(|w| claim_write(w, whole)).collect();
+                let head = json!({ "record": address.to_string() });
+                Some(Trail::new("record_history", "writes", head, writes))
             }
             Some(graph::Trace::Entity(name)) if is(name)? => {
-                let versions = thing.versions()?;
+                let versions = thing.versions();
                 let folded_in = versions.iter().any(|version| version.thing != thing.row.id);
-                let unkept = versions
-                    .iter()
-                    .filter(|version| version.snapshot.is_none())
-                    .count();
-                let writes = versions
-                    .iter()
-                    .map(|version| row_version(version, folded_in))
-                    .collect();
-                let mut history = block("entity", thing.row.id.as_str(), "versions", writes);
-                if unkept > 0 {
-                    history["values_not_kept"] = format!(
+                let unkept = versions.iter().filter(|v| v.snapshot.is_none()).count();
+                let head = json!({
+                    "entity": thing.row.id.as_str(),
+                    "values_not_kept": (unkept > 0).then(|| format!(
                         "{unkept} versions were written before jojobot kept what the thing held, so \
                          they say that a write happened and when, and the earlier values are gone"
-                    ).into();
-                }
-                row.put("entity_history", history);
+                    )),
+                });
+                let versions = versions.iter().map(|v| row_version(v, folded_in)).collect();
+                Some(Trail::new("entity_history", "versions", head, versions))
             }
-            _ => {}
-        }
-        Ok(())
+            _ => None,
+        })
     }
 
     /// The history the call asked of a run: the changes of one field, or the wordings of the
     /// journal entries that were written more than once.
-    pub(super) fn run_trail(&self, run: &EntityId, row: &mut Row) {
+    pub(super) fn run_trail(&self, run: &EntityId) -> Option<Trail> {
         let Some(graph::Trace::Key(key)) = self.trace else {
-            return;
+            return None;
         };
+        let head = json!({ "key": key });
         let view = self.now.view();
         let run = view.sessions.run(run.slug()).expect("the run was selected");
-        let mut writes = Vec::new();
         if key == JOURNAL {
+            let mut writes = Vec::new();
             for entry in run.entries.iter().filter(|entry| !entry.before.is_empty()) {
-                let of = entry.before.len() + 1;
                 writes.extend(entry.wordings().map(|wording| {
-                    let mut said = json!({
+                    let said = json!({
                         "entry": entry.id.as_str(),
-                        "of": of,
+                        "of": entry.before.len() + 1,
                         "revision": wording.revision,
                         "text": mention::rendered_in(view.claims, &wording.text),
+                        "touched": wording.touched.map(|touched| touched.to_string()),
                         "written_at": wording.written_at.to_string(),
                     });
-                    if let Some(touched) = wording.touched {
-                        said["touched"] = touched.to_string().into();
-                    }
                     (wording.written_at, said)
                 }));
             }
             writes.sort_by_key(|(at, _)| *at);
-        } else {
-            let of_key = |kind: &ChangeKind| kind.field() == key;
-            for change in run
-                .changes
-                .iter()
-                .filter(|change| change.changed.as_ref().is_some_and(of_key))
-            {
-                let mut said = json!({
-                    "position": change.ordinal, "change": change.changed.map(ChangeKind::as_token),
-                });
-                match (&change.value, change.changed) {
-                    (Some(value), Some(ChangeKind::CharterTold)) => {
-                        said["value"] = told_in_words(value).into()
-                    }
-                    (Some(value), _) => said["value"] = value.as_str().into(),
-                    (None, Some(ChangeKind::Key)) => said["changed"] = true.into(),
-                    (None, _) => said["cleared"] = true.into(),
-                }
-                if let Some(at) = change.written_at {
-                    said["written_at"] = at.to_string().into();
-                }
-                writes.push((change.written_at.unwrap_or_default(), said));
-            }
+            let writes = writes.into_iter().map(|(_, said)| said).collect();
+            return Some(Trail::new("history", ENTRIES, head, writes));
         }
-        let writes = writes.into_iter().map(|(_, said)| said).collect();
-        row.put("history", block("key", key.as_str(), "writes", writes));
+        let changes = run.changes.iter().filter_map(|change| {
+            let kind = change.changed.filter(|kind| kind.field() == key)?;
+            let value = change.value.as_deref().map(|value| match kind {
+                ChangeKind::CharterTold => told_in_words(value),
+                _ => value.to_string(),
+            });
+            let (gone, is_key) = (value.is_none(), kind == ChangeKind::Key);
+            Some(json!({
+                "position": change.ordinal,
+                "change": kind.as_token(),
+                "value": value,
+                "changed": (gone && is_key).then_some(true),
+                "cleared": (gone && !is_key).then_some(true),
+                "written_at": change.written_at.map(|at| at.to_string()),
+            }))
+        });
+        Some(Trail::new("history", "writes", head, changes.collect()))
     }
-}
 
-impl Show<'_> {
-    /// Keeps the newest writes of a thing that comes beside others, names the call that reads
-    /// the rest, and answers with the ones kept, newest first.
-    pub(super) fn newest_writes(&self, id: &EntityId, row: &mut Row) -> Vec<Value> {
-        let Some((_, mut writes)) = take_writes(&mut row.out) else {
-            return Vec::new();
+    /// Puts the newest writes in a thing that comes beside others.
+    pub(super) fn beside(&self, row: &mut Row) {
+        if row.trail.is_some() {
+            let (of, cut) = self.beside_in_parts(row);
+            row.out = cut(of);
+        }
+    }
+
+    /// **The parts of a thing that comes beside others**: how many there are, its records and
+    /// then the newest writes behind it, and the thing with only the first so many of them.
+    pub(super) fn beside_in_parts(
+        &self,
+        row: &Row,
+    ) -> (usize, impl Fn(usize) -> Map<String, Value> + use<>) {
+        let (thing, trail, records) = (row.out.clone(), row.trail.clone(), records_of(&row.out));
+        let id = thing["id"].as_str().unwrap_or_default().to_string();
+        let writes = |trail: &Trail| trail.writes.len().min(self.part());
+        let of = records + trail.as_ref().map_or(0, writes);
+        let before = records + trail.as_ref().map_or(0, |_| self.leads(&id));
+        let cut = move |room: usize| {
+            let mut part = first_records(&thing, room);
+            if let Some(trail) = &trail {
+                let next = room.saturating_sub(records);
+                let writes = trail.writes.iter().take(next).cloned().collect();
+                let again = format!("subject: {id} and ");
+                trail.put(&mut part, writes, next, before, &again);
+            }
+            part
         };
-        writes.truncate(self.part());
-        let before = self.before_the_writes(id, &row.out);
-        put_newest(&mut row.out, writes.clone(), before);
-        writes
+        (of, cut)
     }
 
-    /// What a read of a thing alone counts before it comes to the writes: the decisions in front
-    /// of it, and the records its row carries.
-    pub(super) fn before_the_writes(&self, id: &EntityId, row: &Map<String, Value>) -> usize {
-        let thing = self.now.found(id).ok().flatten();
+    /// How many decisions a read of this thing alone puts in front of it.
+    pub(super) fn leads(&self, id: &str) -> usize {
+        let thing = self.now.found(&EntityId(id.into())).ok().flatten();
         let decisions = thing.iter().flat_map(|thing| thing.decisions());
-        let leads = decisions.filter(|lead| lead.row.archived.is_none() && lead.sound().is_ok());
-        let records = super::one::RECORDS
-            .iter()
-            .filter_map(|key| row.get(*key)?.as_array());
-        leads.count() + records.map(Vec::len).sum::<usize>()
-    }
-}
-
-/// Puts these writes in the row of a thing that comes beside others, and says how a read of it
-/// alone goes on after them.
-pub(super) fn put_newest(row: &mut Map<String, Value>, writes: Vec<Value>, before: usize) {
-    let all = HISTORIES
-        .iter()
-        .find_map(|(block, _)| row.get(*block)?["count"].as_u64());
-    let left = (all.unwrap_or_default() as usize).saturating_sub(writes.len());
-    let again = format!("subject: {} and ", row["id"].as_str().unwrap_or_default());
-    let offset = before + writes.len();
-    put_writes(row, writes, (left > 0).then(|| older(left, offset, &again)));
-}
-
-/// The block that names the writes a history left out, and the call that reads them.
-pub(super) fn older(count: usize, offset: usize, again: &str) -> Value {
-    json!({
-        "count": count,
-        "offset": offset,
-        "how_to_proceed": format!(
-            "these are older than the ones above: repeat this call with {again}offset: {offset} to read them"
-        ),
-    })
-}
-
-/// Takes the writes out of the history of a row, newest first, and says which block they fill.
-pub(super) fn take_writes(row: &mut Map<String, Value>) -> Option<(&'static str, Vec<Value>)> {
-    HISTORIES.into_iter().find_map(|(block, list)| {
-        let mut writes = std::mem::take(row.get_mut(block)?.get_mut(list)?.as_array_mut()?);
-        writes.reverse();
-        Some((block, writes))
-    })
-}
-
-/// Puts a part of the writes back, oldest first, with what is older and the way to it.
-pub(super) fn put_writes(
-    row: &mut Map<String, Value>,
-    newest_first: Vec<Value>,
-    older: Option<Value>,
-) {
-    let Some((block, list)) = HISTORIES
-        .into_iter()
-        .find(|(block, _)| row.contains_key(*block))
-    else {
-        return;
-    };
-    let Some(history) = row.get_mut(block).and_then(Value::as_object_mut) else {
-        return;
-    };
-    let writes: Vec<_> = newest_first.into_iter().rev().collect();
-    history.insert("shown".into(), writes.len().into());
-    if history.get("key").is_some_and(|key| key == JOURNAL)
-        && writes.iter().all(|w| w["of"].is_u64())
-    {
-        history.remove(list);
-        history.insert("entries".into(), by_entry(writes));
-    } else {
-        history.insert(list.into(), writes.into());
-    }
-    match older {
-        Some(older) => drop(history.insert("not_shown".into(), older)),
-        None => drop(history.remove("not_shown")),
+        let stands = |lead: &Thing<'_>| lead.row.archived.is_none() && lead.sound().is_ok();
+        decisions.filter(stands).count()
     }
 }
 
 /// The wordings of a journal under the entry each belongs to.
-fn by_entry(wordings: Vec<Value>) -> Value {
+fn by_entry(wordings: impl Iterator<Item = Value>) -> Value {
     let mut entries: Vec<Value> = Vec::new();
     let mut places = BTreeMap::new();
     for mut wording in wordings {
@@ -242,43 +227,34 @@ fn by_entry(wordings: Vec<Value>) -> Value {
             entries.push(json!({ "entry": entry, "count": of, "wordings": [] }));
             entries.len() - 1
         });
-        entries[place]["wordings"]
-            .as_array_mut()
-            .expect("wordings")
-            .push(wording);
+        let wordings = entries[place]["wordings"].as_array_mut();
+        wordings.expect("wordings").push(wording);
     }
     entries.into()
 }
 
 /// One write of a key: the value it left, or that it took the key off, and who made it.
 fn key_write(write: &FieldWrite) -> Value {
-    let mut said = json!({
+    let writer = write.writer.as_ref().and_then(|writer| writer.sender());
+    json!({
         "record": write.fact.to_string(),
         "recorded_at": write.recorded_at.to_string(),
         "status": write.status.as_token(),
         "provenance": write.provenance.as_token(),
         "standing": write.standing.as_token(),
-    });
-    match &write.value {
-        Some(value) => said["value"] = value.as_str().into(),
-        None => said["cleared"] = true.into(),
-    }
-    if let Some(stamp) = &write.recorded_by {
-        said["recorded_by"] = wire::recorded_by_json(stamp);
-    }
-    if let Some(writer) = write.writer.as_ref().and_then(|writer| writer.sender()) {
-        said["writer"] = writer.into();
-    }
-    if let Some(run) = &write.run {
-        said["run"] = run.as_str().into();
-    }
-    said
+        "value": write.value,
+        "cleared": write.value.is_none().then_some(true),
+        "recorded_by": write.recorded_by.as_ref().map(wire::recorded_by_json),
+        "writer": writer,
+        "run": write.run,
+    })
 }
 
 /// **One write of a claim: all the claim said then**, and when that write happened, which is not
 /// when the claim entered the store. A write kept before moments were kept says none. An empty
 /// list of `refs` is a write that recorded none; an absent one was kept before they were.
 fn claim_write(write: &ClaimWrite, whole: bool) -> Value {
+    let marked = write.stands_for.as_ref();
     let mut said = json!({
         "nth": write.ordinal,
         "written_at": write.written_at.map(|at| at.to_string()),
@@ -287,66 +263,24 @@ fn claim_write(write: &ClaimWrite, whole: bool) -> Value {
         "status": write.status.as_token(),
         "provenance": write.provenance.as_token(),
         "standing": write.standing.as_token(),
+        "run": write.session,
+        "details": write.details.as_ref().filter(|_| whole),
+        "edge": write.edge.as_ref().map(wire::edge_json),
+        "derived_from": write.derived_from.as_ref().map(ToString::to_string),
+        "receipt": write.receipt.as_ref().map(wire::settling_receipt_json),
+        "recorded_by": write.app_stamp.as_ref().map(wire::recorded_by_json),
+        "refs": write.refs,
+        "stands_for": marked.map(|of| of.iter().map(ToString::to_string).collect::<Vec<_>>()),
     });
-    wire::put_attributes(&mut said, &write.attributes, &["happened_at"]);
-    for (key, held) in [
-        ("run", write.session.as_ref().map(|run| run.as_str().into())),
-        (
-            "details",
-            write
-                .details
-                .as_ref()
-                .filter(|_| whole)
-                .map(|details| details.as_str().into()),
-        ),
-        ("edge", write.edge.as_ref().map(wire::edge_json)),
-        (
-            "derived_from",
-            write
-                .derived_from
-                .as_ref()
-                .map(|source| source.to_string().into()),
-        ),
-        (
-            "receipt",
-            write.receipt.as_ref().map(wire::settling_receipt_json),
-        ),
-        (
-            "recorded_by",
-            write.app_stamp.as_ref().map(wire::recorded_by_json),
-        ),
-        (
-            "refs",
-            write
-                .refs
-                .as_ref()
-                .map(|refs| refs.iter().map(|named| named.as_str()).collect()),
-        ),
-        (
-            "stands_for",
-            write
-                .stands_for
-                .as_ref()
-                .map(|marked| marked.iter().map(ToString::to_string).collect()),
-        ),
-    ] {
-        if let Some(held) = held {
-            said[key] = held;
-        }
-    }
+    wire::put_attributes(&mut said, &write.attributes, &[]);
     said
 }
 
 /// One version of a thing's own row: every key it held after that write, and the thing that
 /// wrote it when one folded into this one wrote some.
 fn row_version(version: &EntityVersion, folded_in: bool) -> Value {
-    let mut said = json!({
-        "nth": version.ordinal, "written_at": version.written_at.map(|at| at.to_string()),
-    });
-    if let Some(held) = &version.snapshot {
-        said = json!({
-            "nth": version.ordinal,
-            "written_at": version.written_at.map(|at| at.to_string()),
+    let held = |held: &EntitySnapshot| {
+        json!({
             "kind": held.kind,
             "name": held.name,
             "source": held.source,
@@ -354,17 +288,16 @@ fn row_version(version: &EntityVersion, folded_in: bool) -> Value {
             "aliases": held.aliases,
             "prose": held.prose,
             "crm": held.crm,
-            "parent": held.parent.as_ref().map(ToString::to_string),
+            "parent": held.parent,
             "archived_reason": held.archived_reason,
             "archived_at": held.archived_at,
-            "merged_into": held.merged_into.as_ref().map(ToString::to_string),
-        });
-    }
-    if let Some(run) = &version.session {
-        said["run"] = run.as_str().into();
-    }
-    if folded_in {
-        said["thing"] = version.thing.to_string().into();
-    }
+            "merged_into": held.merged_into,
+        })
+    };
+    let mut said = version.snapshot.as_ref().map_or(json!({}), held);
+    said["nth"] = version.ordinal.into();
+    said["written_at"] = json!(version.written_at.map(|at| at.to_string()));
+    said["run"] = json!(version.session);
+    said["thing"] = json!(folded_in.then(|| version.thing.as_str()));
     said
 }

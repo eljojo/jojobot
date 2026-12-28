@@ -711,17 +711,6 @@ impl Seam {
         }
     }
 
-    /// **Read the held teaching State**, or `None` while the seam may be behind the log: a
-    /// run whose commit is not settled would read as not taught. It needs no claims, so it
-    /// is lent before the claims import and while a claims member cannot be read.
-    pub(crate) fn read_teaching<T>(
-        &self,
-        read: impl FnOnce(&jojobot_domain::teaching::events::State) -> T,
-    ) -> Option<T> {
-        let (held, _hold) = self.lock("teaching_read");
-        (!held.behind).then(|| read(&held.projection.teaching))
-    }
-
     /// **The lock is held only to take the State's pointer**, so no write and no other read
     /// waits for the read that is lent it. A role's renewal writes into the State it is
     /// lent; it and every applied batch are jobs of the writer, so it lands on the State

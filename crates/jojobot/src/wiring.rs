@@ -21,10 +21,10 @@ use anyhow::Context;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::served_state::ServedState;
+use jojobot_adapters::snapshot_keeper::ServingSnapshots;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::teaching::Teachings;
 
 /// **The newest stamp the replayed families hold on `day` or after it**, which a stated
 /// clock continues from.
@@ -140,8 +140,6 @@ pub struct Booted {
     pub reads: jojobot_domain::log::claims::Reads,
     /// The counting lane over the sessions log, settled before the store stops.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
-    /// What `AppState.teachings` is.
-    pub teachings: Arc<dyn Teachings>,
     /// What `AppState.registry` is.
     pub registry: Arc<jojobot_mcp::sid::SessionRegistry>,
     /// **The clock this server stamps with**, which is what `AppState.clock` is.
@@ -152,7 +150,7 @@ pub struct Booted {
     pub writer: jojobot_adapters::writer::Writer,
     /// **The snapshots of the event log**: the caller runs their loop while it
     /// serves and ends it before the store stops, which takes the last snapshot.
-    pub snapshots: Arc<jojobot_adapters::snapshot_keeper::ServingSnapshots>,
+    pub snapshots: Arc<ServingSnapshots>,
 }
 
 /// **What the boot says when it cannot load the role renewals**, for the log and for the
@@ -412,14 +410,8 @@ pub async fn boot_store_observed(
     declare_the_kinds(&served, &clock).await?;
     tracing::info!("fold: the claims State answers every memory read");
     open_provisioned(&served.reads(), supplied.clone())?;
-    // **Teaching is served from the event log.** The log's connection holds the
-    // one-writer lock, so a second process cannot start beside this one.
-    let (logged_teachings, snapshots) =
-        jojobot_adapters::teaching_log::serving_kept(store.pool(), served.writer())
-            .await
-            .map_err(|e| anyhow::anyhow!("TEACHING LEDGER UNAVAILABLE — {e}"))?;
-    tracing::info!("teaching ledger: open over the event log");
-    let teachings: Arc<dyn Teachings> = Arc::new(logged_teachings.watched_by(observation.clone()));
+    let snapshots = ServingSnapshots::of(&served.writer()).context("the event log is not open")?;
+    let snapshots = Arc::new(snapshots);
 
     // **A log begun by this boot is covered before anything serves**, so a stop with no
     // orderly end does not leave the next boot to replay it.
@@ -481,7 +473,6 @@ pub async fn boot_store_observed(
         writes,
         reads: served.reads(),
         counting,
-        teachings,
         registry: Arc::default(),
         clock,
         writer: served.writer(),

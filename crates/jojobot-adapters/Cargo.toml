@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 # Anti-corruption layer: each store's quirks die here, invisible to the domain.
 # Today that is the Dolt store, which holds memory, mailboxes, sessions and
-# teachings, and the in-RAM search index over it.
+# lessons, and the in-RAM search index over it.
 [dependencies]
 jojobot-domain.workspace = true
 # The one arbiter for the ports the suites hand out. Optional, and only the

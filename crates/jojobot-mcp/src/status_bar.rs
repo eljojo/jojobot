@@ -37,6 +37,7 @@
 //! unreadable board where a caller actually asked.
 
 use super::*;
+use crate::answer::compose::Layer;
 
 /// The key the block rides under. One key, so a caller reads the answer it
 /// asked for and finds this beside it rather than folded into it.
@@ -50,36 +51,6 @@ const MAIL_PILE_AT: usize = 20;
 /// **The teaching domain of that pile**, told once per session and again after a
 /// compaction, which forgets what a run was taught.
 pub(crate) const MAIL_PILE_DOMAIN: &str = "mail-pile";
-
-#[derive(Clone, Default)]
-pub(crate) struct StatusBar(serde_json::Map<String, serde_json::Value>);
-
-impl StatusBar {
-    pub(crate) fn has_pile(&self) -> bool {
-        self.0.contains_key("mail_pile")
-    }
-
-    pub(crate) fn layers(
-        &self,
-        untaught: &std::collections::BTreeSet<String>,
-    ) -> Vec<crate::answer::compose::Layer> {
-        use crate::answer::compose::{Kind, Layer, Tier};
-        let mut bar = self.0.clone();
-        if !untaught.contains(MAIL_PILE_DOMAIN) {
-            bar.remove("mail_pile");
-        }
-        if bar.is_empty() {
-            return Vec::new();
-        }
-        vec![Layer::new(
-            STATUS_BAR,
-            Kind::Core,
-            Tier::High,
-            "read_mailbox",
-            serde_json::Value::Object(bar),
-        )]
-    }
-}
 
 fn charter_notice(by: &str, at: jiff::Timestamp, subject: &str) -> serde_json::Value {
     serde_json::json!({
@@ -125,29 +96,39 @@ pub(crate) fn widest_status_bar() -> usize {
         "charter_changed": charter_notice(&handle, at, &handle),
         "mail_pile": pile_notice(usize::MAX, Some(&handle)),
     });
-    crate::answer::under_key(STATUS_BAR, &bar)
+    crate::answer::served_len(&serde_json::json!({ STATUS_BAR: bar }))
 }
 
 impl Jojobot {
-    pub(crate) async fn status_bar_candidate(&self, caller: Option<&Caller>) -> StatusBar {
-        let mut bar = serde_json::Map::new();
-        let Some(asking) = caller else {
-            return StatusBar(bar);
+    /// The bar of one answer, and the pile beside it when there is one to tell of.
+    pub(crate) fn status_bar(&self, asking: &Caller) -> Vec<Layer> {
+        let part = |key: &str, held: serde_json::Value| {
+            Layer::core(STATUS_BAR, serde_json::json!({ key: held }))
+                .merged()
+                .under_object(STATUS_BAR)
         };
-        let counts = self.own_mail_counts(&asking.bot);
-        if let Some((waiting, _)) = counts.filter(|(waiting, _)| *waiting > 0) {
-            bar.insert("mail_waiting".into(), waiting.into());
+        let mut bar = Vec::new();
+        let (waiting, owed) = self.own_mail_counts(&asking.bot).unwrap_or_default();
+        if waiting > 0 {
+            bar.push(part("mail_waiting", waiting.into()));
         }
-        if let Some((_, owed)) = counts.filter(|(_, owed)| *owed >= MAIL_PILE_AT) {
-            bar.insert(
-                "mail_pile".into(),
-                self.mail_pile_candidate(asking, owed).await,
-            );
+        // **A pile of mail read and not closed is said once per session.** A bot that holds this
+        // many either has not closed what it acted on, which one call fixes, or has more work
+        // than it can get through, which its manager should know.
+        if owed >= MAIL_PILE_AT {
+            let fields = self.reads.fields(&asking.bot).unwrap_or_default();
+            let manager = fields.get(jojobot_domain::memory::REPORTS_TO);
+            let pile = pile_notice(owed, manager.map(String::as_str));
+            bar.push(part("mail_pile", pile).taught_once(MAIL_PILE_DOMAIN));
         }
-        if let Some(changed) = self.charter_changed(asking).await {
-            bar.insert("charter_changed".into(), changed);
-        }
-        StatusBar(bar)
+        let changed = self.charter_changed(asking);
+        // An answer that shows a charter is the read this asks for.
+        bar.extend(changed.map(|changed| {
+            let bot = asking.bot.clone();
+            let told = part("charter_changed", changed);
+            told.when_page(move |things| !crate::held::charter_is_shown(things, bot.as_str()))
+        }));
+        bar
     }
 
     /// **That the caller's charter was rewritten by another identity since the
@@ -157,7 +138,7 @@ impl Jojobot {
     /// read, and a store this could not read.
     ///
     /// Reading the charter is what ends it and nothing else does.
-    async fn charter_changed(&self, asking: &Caller) -> Option<serde_json::Value> {
+    fn charter_changed(&self, asking: &Caller) -> Option<serde_json::Value> {
         let (by, at) = self.seen(|view| {
             let own = view.claims.resolve(asking.bot.as_str())?;
             let (by, at) = view.sessions.charter_change(own)?;
@@ -185,19 +166,5 @@ impl Jojobot {
             .ok()
             .flatten()
             .map(|counts| (counts.new, counts.read))
-    }
-
-    /// **A pile of mail read and not closed, said once per session.** A bot that
-    /// holds this many read messages either has not closed what it acted on, which
-    /// one call fixes, or has more work than it can get through, which its manager
-    /// should know. Said on the first answer past the threshold and again after a
-    /// compaction, which forgets what a run was taught.
-    async fn mail_pile_candidate(&self, asking: &Caller, owed: usize) -> serde_json::Value {
-        let manager = self
-            .reads
-            .fields(&asking.bot)
-            .ok()
-            .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
-        pile_notice(owed, manager.as_deref())
     }
 }

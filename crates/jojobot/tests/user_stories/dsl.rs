@@ -984,9 +984,6 @@ impl Story {
             reads: reads.clone(),
             writes: writes.clone(),
             counting: counting.clone(),
-            teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
-                stack.harness.writer(),
-            )),
             registry,
             ui: Some(Arc::new(ui)),
             // The shape a story runs against is the one a fresh instance

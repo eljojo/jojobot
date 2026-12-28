@@ -694,3 +694,108 @@ async fn a_wider_history_window_of_an_unmoved_thing_is_served() {
     assert!(wider.get("held_collapsed").is_none(), "{wider}");
     assert!(wider.to_string().contains("mood-b"), "{wider}");
 }
+
+/// **A thing an empty search offers was not served, so its change is still told.** Otto holds
+/// Wonder Wharf and another session writes about it. A search that finds nothing names the wharf
+/// for a word it shares with the query, which hands Otto none of what the wharf holds. The next
+/// ordinary answer names the change.
+#[tokio::test]
+async fn a_thing_an_empty_search_offers_is_still_told_as_changed() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("person:lisa", "Lisa").await;
+    let other = story.as_bot("bot:assistant").await;
+    other.add("place:wonder-wharf", "Wonder Wharf").await;
+    otto.call("recall", json!({"subject": "place:wonder-wharf"}))
+        .await;
+    let added = other
+        .call(
+            "capture",
+            json!({"subject": "place:wonder-wharf", "content": "has a ferris wheel"}),
+        )
+        .await
+        .json()["address"]
+        .clone();
+
+    let empty = otto
+        .call("search", json!({"query": "commute bridge wharf road"}))
+        .await
+        .json();
+    assert_eq!(empty["count"], 0, "{empty}");
+    assert_eq!(
+        empty["shares_a_word"]["things"][0]["id"], "place:wonder-wharf",
+        "{empty}"
+    );
+
+    let next = some_other_read(&otto).await;
+    assert_eq!(
+        next["held_changed"][0]["handle"], "place:wonder-wharf",
+        "{next}"
+    );
+    assert_eq!(
+        next["held_changed"][0]["claims_new"],
+        json!([added]),
+        "{next}"
+    );
+}
+
+/// **A claim whose words moved with no write to it brings its thing back whole.** A claim on
+/// Homer names a topic in one of its own fields, or rests on a claim about Bart. Another session
+/// renames the topic, or archives the claim about Bart. Nobody wrote to Homer, so no notice
+/// names him, and an unrelated answer comes between. Homer read again is served whole: the
+/// answer Otto had before does not say what his claims say now.
+#[tokio::test]
+async fn a_claim_that_moved_with_no_write_to_it_is_served_again_with_its_thing() {
+    for renamed in [true, false] {
+        let (story, otto) = Story::begin_with_session("bot:otto").await;
+        let other = story.as_bot("bot:assistant").await;
+        for (handle, name) in [
+            ("person:homer", "Homer"),
+            ("person:bart", "Bart"),
+            ("topic:flea", "Flea market"),
+            ("person:maggie", "Maggie"),
+        ] {
+            other.add(handle, name).await;
+        }
+        let source = other
+            .call(
+                "capture",
+                json!({"subject": "person:bart", "content": "rides a skateboard"}),
+            )
+            .await
+            .json()["address"]
+            .clone();
+        let claim = match renamed {
+            true => json!({"subject": "person:homer", "content": "sells old records",
+                           "fields": {"sold_at": "topic:flea"}}),
+            false => json!({"subject": "person:homer", "content": "pays for a broken window",
+                            "derived_from": source}),
+        };
+        other.call("capture", claim).await;
+        let ask = json!({"subject": "person:homer", "facts": true});
+        otto.call("recall", ask.clone()).await;
+        let unmoved = otto.call("recall", ask.clone()).await.json();
+        assert_eq!(unmoved["held_collapsed"]["count"], 1, "{unmoved}");
+
+        match renamed {
+            true => {
+                let rename = json!({"handle": "topic:flea", "to": "topic:tarps"});
+                other.call("rename_entity", rename).await
+            }
+            false => {
+                let archive = json!({"address": source, "status": "archived",
+                                     "details": "it was a scooter"});
+                other.call("update_fact", archive).await
+            }
+        };
+        otto.call("recall", json!({"subject": "person:maggie"}))
+            .await;
+
+        let again = otto.call("recall", ask).await.json();
+        assert_eq!(again["objects"][0]["name"], "Homer", "{renamed} {again}");
+        assert!(again.get("held_collapsed").is_none(), "{renamed} {again}");
+        if renamed {
+            let says = again["objects"][0]["facts"].to_string();
+            assert!(says.contains("topic:tarps"), "{again}");
+        }
+    }
+}

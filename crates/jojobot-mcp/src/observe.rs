@@ -147,16 +147,7 @@ pub fn refusal_code(outcome: &CallOutcome) -> &str {
         CallOutcome::Refused { code: None, .. } => "",
         CallOutcome::Refused {
             code: Some(code), ..
-        } => bounded_refusal_code(code),
-    }
-}
-
-/// Only the served closed vocabulary can become a metric label.
-pub fn bounded_refusal_code(code: &str) -> &str {
-    if code.is_empty() || crate::answer::listed_refusal_code(code) {
-        code
-    } else {
-        "unlisted"
+        } => code,
     }
 }
 

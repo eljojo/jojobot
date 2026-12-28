@@ -162,3 +162,59 @@ async fn an_old_working_on_without_a_run_takes_the_run_of_its_claim() {
         .await;
     assert_eq!(working_on(&reader, "bot:otto").await, None);
 }
+
+/// **A thing that nobody can read leaves itself out of a receipt, and no other thing.** Its
+/// writes land, so a receipt that dropped the whole note would hide what it did find.
+#[tokio::test]
+async fn a_receipt_names_what_it_could_read_beside_a_thing_it_could_not() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("org:mr-plow", "Mr. Plow").await;
+    s.add("thing:gamma", "The bent wheel").await;
+    s.add("thing:theta", "The spare tarp").await;
+    s.add("thing:the-furnace", "The Furnace").await;
+    story.merge_loop("thing:gamma", "thing:theta").await;
+
+    let landed = s
+        .call(
+            "capture",
+            json!({"subject": "org:mr-plow", "provenance": "testimony",
+                   "content": "the plan for the bent wheel and the furnace lapses in March",
+                   "sets": {"runs_out": "2027-03-01"}}),
+        )
+        .await
+        .json();
+
+    assert_eq!(
+        landed["a_named_thing_did_not_receive_them"],
+        json!(["thing:the-furnace"]),
+        "{landed}"
+    );
+}
+
+#[tokio::test]
+async fn a_need_that_can_never_finish_is_named_beside_one_that_nobody_can_read() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("work:alpha", "Alpha").await;
+    s.add("work:gamma", "The bent wheel").await;
+    s.add("work:theta", "The spare tarp").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.call(
+        "capture",
+        json!({"subject": "work:alpha", "content": "it waits", "provenance": "testimony",
+               "sets": {"depends_on": "work:gamma"}}),
+    )
+    .await;
+    story.merge_loop("work:gamma", "work:theta").await;
+
+    let landed = s
+        .call(
+            "capture",
+            json!({"subject": "work:alpha", "content": "it waits on two", "provenance": "testimony",
+                   "sets_add": {"depends_on": "person:milhouse"}}),
+        )
+        .await
+        .json();
+
+    let hint = landed["hint"].to_string();
+    assert!(hint.contains("person:milhouse"), "{landed}");
+}

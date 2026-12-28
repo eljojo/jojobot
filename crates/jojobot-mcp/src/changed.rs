@@ -557,7 +557,7 @@ impl Changed {
         let parts = self.receipt();
         let mut layers = vec![Layer::core("changed", parts.changed)];
         if parts.unread {
-            layers.push(Layer::core("changed_note", CHANGE_NOT_READ.into()));
+            layers.push(Layer::core("changed_note", CHANGE_NOT_READ));
         }
         if parts.left_out > 0 {
             layers.push(Layer::core(

@@ -33,6 +33,7 @@ pub use work::{Dropped, LeftOut, Passes};
 
 /// The memory as it stood when the answer began, and what decides whether a run still
 /// counts as live in it: the clock, and the day the asking run stated.
+#[derive(Clone)]
 pub struct Moment {
     held: FamilyImage,
     declared: Arc<Vec<DeclaredType>>,
@@ -55,17 +56,21 @@ impl Reads {
     /// **The memory as it stands now.** What it holds is shared with the memory, so taking
     /// one copies nothing large.
     pub fn moment(&self, at: Timestamp, stated: Option<Date>) -> Result<Moment, MemoryError> {
-        let held = self.over(|view| view.to_owned())?;
+        Ok(self.moment_of(self.over(|view| view.to_owned())?, at, stated))
+    }
+
+    /// [`Self::moment`], of the memory as a write left it.
+    pub fn moment_of(&self, held: FamilyImage, at: Timestamp, stated: Option<Date>) -> Moment {
         held.claims.intern_every_kind();
         let declared = held.claims.declared_types_shared();
-        Ok(Moment {
+        Moment {
             held,
             declared,
             at,
             stated,
             index: self.words.clone(),
             words: OnceLock::new(),
-        })
+        }
     }
 }
 
@@ -290,7 +295,7 @@ impl<'m> Thing<'m> {
     }
 
     /// Every version of the thing's own row, oldest first, those of a thing folded into it too.
-    pub fn versions(&self) -> Result<Vec<EntityVersion>, MemoryError> {
+    pub fn versions(&self) -> Vec<EntityVersion> {
         versions_in(self.now, &self.object)
     }
 

@@ -9,8 +9,7 @@
 //! the words are only read to decide whether to say it.
 
 use super::*;
-use crate::answer::compose::TeachingNote;
-use crate::answer::compose::Tier;
+use crate::answer::compose::Layer;
 use crate::teaching::{SPAN_IN_WORDS_DOMAIN, SPAN_IN_WORDS_TEACHING};
 
 const MONTHS: [&str; 12] = [
@@ -157,32 +156,22 @@ pub(crate) fn names_a_span(text: &str) -> bool {
     })
 }
 
-impl Jojobot {
-    /// **The span teaching for a claim whose words give a span and that sent
-    /// neither key, as a candidate.** The domain is only peeked at: the receipt
-    /// owner spends it if the note ships, so a write that gave no span, or a
-    /// receipt that drops the note, never uses up the session's one line.
-    pub(crate) async fn span_in_words_note(
-        &self,
-        fact: &Fact,
-        caller: &Caller,
-    ) -> Option<TeachingNote> {
-        if fact.attributes.happened_at.is_some() || fact.attributes.happened_through.is_some() {
-            return None;
-        }
-        let mut text = fact.content.clone();
-        if let Some(details) = &fact.details {
-            text.push('\n');
-            text.push_str(details);
-        }
-        if !names_a_span(&text) || !self.untaught(SPAN_IN_WORDS_DOMAIN, caller).await {
-            return None;
-        }
-        Some(TeachingNote::new(
+/// **The span lesson for a claim whose words give a span and that sent neither key.**
+pub(super) fn span_in_words_note(fact: &Fact) -> Option<Layer> {
+    let mut text = fact.content.clone();
+    if let Some(details) = &fact.details {
+        text.push('\n');
+        text.push_str(details);
+    }
+    let dated = fact
+        .attributes
+        .happened_at
+        .or(fact.attributes.happened_through);
+    (dated.is_none() && names_a_span(&text)).then(|| {
+        Layer::lesson(
             "teaching:span_in_words",
             SPAN_IN_WORDS_DOMAIN,
             SPAN_IN_WORDS_TEACHING,
-            Tier::Medium,
-        ))
-    }
+        )
+    })
 }

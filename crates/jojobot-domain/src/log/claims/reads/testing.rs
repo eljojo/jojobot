@@ -1,6 +1,7 @@
 //! What only the cases call.
 
 use super::*;
+use crate::log::claims::Retirement;
 
 impl State {
     /// **The handles things no longer wear**, each with the badge of the thing that

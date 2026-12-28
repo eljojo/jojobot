@@ -402,6 +402,23 @@ impl Selection {
         !Narrowing::ALL.iter().any(|way| self.narrowed_by(*way))
     }
 
+    /// What it asks of the values a thing holds: every filter of that scope, and any key of the
+    /// type it names.
+    pub fn asked_of_things(&self) -> Filter {
+        let fields = self
+            .fields
+            .iter()
+            .filter(|field| field.scope == Scope::Thing);
+        let of_type = self.answers_type.iter().map(|declared| {
+            let keys = declared
+                .fields
+                .iter()
+                .map(|field| Filter::exists(&field.key));
+            Filter::Any(keys.collect())
+        });
+        Filter::All(fields.map(FieldFilter::as_filter).chain(of_type).collect())
+    }
+
     /// Does this selection narrow in this one way?
     fn narrowed_by(&self, way: Narrowing) -> bool {
         match way {

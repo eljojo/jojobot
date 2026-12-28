@@ -116,11 +116,8 @@ impl FamilyView<'_> {
             .max(self.sessions.newest_stamp_from(day))
             .max(
                 self.teaching
-                    .history()
-                    .iter()
-                    .map(|(_, _, at)| *at)
-                    .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
-                    .max(),
+                    .newest()
+                    .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day),
             )
     }
 
@@ -327,16 +324,15 @@ mod tests {
         let day = jiff::civil::date(2026, 6, 1);
         let late: jiff::Timestamp = "2026-06-02T00:00:00.5Z".parse().unwrap();
         let mut state = State::default();
-        let run = crate::teaching::events::RunId("abc123".into());
+        let run = crate::log::RunId("abc123".into());
         let teaching = Arc::make_mut(&mut state.teaching);
-        let decision = teaching.first_contact(&run, "alpha", late).unwrap();
-        for event in decision.events {
-            teaching.apply(&event);
-        }
-        for event in teaching.forget(&run).events {
-            teaching.apply(&event);
-        }
-        assert_eq!(teaching.taught().count(), 0);
+        teaching.apply(&TeachingEvent::Recorded {
+            run: run.clone(),
+            domain: "alpha".into(),
+            taught_at: late,
+        });
+        teaching.apply(&TeachingEvent::Cleared { run });
+        assert!(teaching.all().is_empty());
         assert_eq!(
             state
                 .family_view(super::super::Position(0))

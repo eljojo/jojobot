@@ -102,6 +102,7 @@ fn body(result: crate::Answer) -> Result<Value, String> {
         &result,
         crate::settings::budget(),
         &std::collections::BTreeSet::new(),
+        None,
     )
     .served)
 }

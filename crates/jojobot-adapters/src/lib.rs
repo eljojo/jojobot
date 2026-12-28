@@ -30,9 +30,6 @@ pub mod writer;
 // domain's fake and its contract do: test support that ships is test support
 // in the product.
 #[cfg(any(test, feature = "testing"))]
-pub mod counted_rails;
-
-#[cfg(any(test, feature = "testing"))]
 pub mod fold_agreement;
 
 #[cfg(any(test, feature = "testing"))]

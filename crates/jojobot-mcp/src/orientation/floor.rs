@@ -15,6 +15,7 @@ use super::*;
 use crate::memory::reads_left::{BOOT_FLOOR, ReadsLeft};
 use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
 use crate::orientation::orient::{InstanceLines, elided_rules, floor_len};
+use jojobot_domain::log::claims::Moment;
 pub(crate) use jojobot_domain::log::claims::{PURPOSE_FILING_MAX, widest_stamp};
 use jojobot_domain::memory::FactStatus;
 
@@ -109,11 +110,8 @@ pub(crate) fn over_the_ceiling(
         .first()
         .map(|(part, n)| format!("{part} ({n} characters)"))
         .unwrap_or_default();
-    crate::answer::compose::Layer::new(
+    crate::answer::compose::Layer::core(
         "over_the_ceiling",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "start_here",
         serde_json::json!({
             "floor": total,
             "budget": budget,
@@ -196,29 +194,20 @@ impl Jojobot {
         );
     }
 
-    pub(crate) async fn boot_floors_of_bots(&self, reads: &ReadsLeft) -> Vec<(EntityId, usize)> {
-        let index = match self.reads.list_entities(Some(EntityKind::BOT)) {
-            Ok(index) => index,
-            Err(e) => {
-                reads.left(BOOT_FLOOR, "the list of bots", &e);
-                return Vec::new();
-            }
+    pub(crate) fn boot_floors_of_bots(
+        &self,
+        now: &Moment,
+        reads: &ReadsLeft,
+    ) -> Vec<(EntityId, usize)> {
+        let measure = BootMeasure {
+            view: now.view(),
+            clock: *self.clock(),
+            skills: self.skills,
         };
         let mut floors = Vec::new();
-        for bot in index.iter().filter(|e| e.browsable()) {
-            match self
-                .reads
-                .over(|view| {
-                    BootMeasure {
-                        view,
-                        clock: *self.clock(),
-                        skills: self.skills,
-                    }
-                    .floor(&bot.id)
-                })
-                .ok()
-                .flatten()
-            {
+        let bots = now.all_of(EntityKind::BOT).into_iter().map(|bot| bot.row);
+        for bot in bots.filter(Entity::browsable) {
+            match measure.floor(&bot.id) {
                 Some(floor) => floors.push((bot.id.clone(), floor.total)),
                 None => Self::floor_unmeasured(&bot.id, reads),
             }

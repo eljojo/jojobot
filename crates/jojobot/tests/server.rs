@@ -26,20 +26,15 @@ use support::{event_stream_error, event_stream_result, open_with, request_meta};
 /// The cases that DO exercise these stores live in the adapter crate, against
 /// the real one.
 ///
-/// The three ports a served app needs, as the transport/auth tests want them.
+/// The two ports a served app needs, as the transport/auth tests want them.
 type TestPorts = (
     jojobot_domain::log::claims::Reads,
     jojobot_domain::log::claims::Writes,
-    Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
 async fn test_ports() -> TestPorts {
     let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
-    (
-        stack.harness.reads.clone(),
-        stack.harness.writes.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-    )
+    (stack.harness.reads.clone(), stack.harness.writes.clone())
 }
 
 /// Bind an ephemeral port, build the app from `make_state`, and serve it on a
@@ -91,7 +86,7 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
 }
 
 async fn no_auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, teachings) = test_ports().await;
+    let (reads, writes) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -105,7 +100,6 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         writes,
-        teachings,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -117,7 +111,7 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
 /// mounts and rejects unauthenticated requests. Token *acceptance* is covered by
 /// the unit golden tests in `auth.rs`.
 async fn auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, teachings) = test_ports().await;
+    let (reads, writes) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -135,7 +129,6 @@ async fn auth_state(addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         writes,
-        teachings,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -261,7 +254,7 @@ fn allowlist_state(
 ) -> impl FnOnce(SocketAddr) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppState>>> {
     move |addr| {
         Box::pin(async move {
-            let (reads, writes, teachings) = test_ports().await;
+            let (reads, writes) = test_ports().await;
             AppState {
                 apps: Default::default(),
                 metrics: None,
@@ -275,7 +268,6 @@ fn allowlist_state(
                     jojobot_domain::clock::Clock::Real,
                 )),
                 writes,
-                teachings,
                 registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
                 ui: None,
                 clock: jojobot_domain::clock::Clock::default(),
@@ -353,7 +345,7 @@ async fn mcp_is_open_when_auth_disabled() {
 /// Auth-off state whose resource is a *public* URL, so the transport's Host
 /// allowlist must accept that hostname rather than only loopback.
 async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
-    let (reads, writes, teachings) = test_ports().await;
+    let (reads, writes) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -367,7 +359,6 @@ async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         writes,
-        teachings,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),
@@ -427,7 +418,7 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
 /// is a legitimate scenario and it is `no_auth_state`'s, where losing
 /// writes is the correct behaviour rather than a gap.
 async fn searchable_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, _) = test_ports().await;
+    let (reads, writes) = test_ports().await;
     support::app_state::app_state(addr, reads, writes)
 }
 
@@ -1640,62 +1631,6 @@ async fn a_listen_dropped_by_the_client_logs_one_info_line_naming_it() {
     ct.cancel();
 }
 
-/// A teaching ledger that can be made to hold the next call open, so a tool call
-/// is still being answered when its client goes away.
-struct StallsWhenTold {
-    inner: jojobot_domain::teaching::testing::InMemoryTeachings,
-    stalled: std::sync::atomic::AtomicBool,
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::teaching::Teachings for StallsWhenTold {
-    async fn forget(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-    ) -> Result<(), jojobot_domain::teaching::TeachingError> {
-        self.inner.forget(sid).await
-    }
-    async fn has_contact(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domain: &str,
-    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-        self.inner.has_contact(sid, domain).await
-    }
-    async fn taught(
-        &self,
-    ) -> Result<
-        Option<Vec<(jojobot_domain::session::Sid, String)>>,
-        jojobot_domain::teaching::TeachingError,
-    > {
-        self.inner.taught().await
-    }
-    async fn first_contact(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domain: &str,
-        at: jiff::Timestamp,
-    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-        if self.stalled.load(std::sync::atomic::Ordering::SeqCst) {
-            std::future::pending::<()>().await;
-        }
-        self.inner.first_contact(sid, domain, at).await
-    }
-
-    async fn select_contacts(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domains: &[String],
-        select: jojobot_domain::teaching::ContactSelection,
-        at: jiff::Timestamp,
-    ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
-        if self.stalled.load(std::sync::atomic::Ordering::SeqCst) {
-            std::future::pending::<()>().await;
-        }
-        self.inner.select_contacts(sid, domains, select, at).await
-    }
-}
-
 /// **A connection the client or the proxy closes leaves one ERROR in the process
 /// log, and it is jojobot's own: the tool call that never got its answer.** The
 /// transport's own ERROR for the same close, "failed to send pending response
@@ -1719,14 +1654,20 @@ async fn a_closed_connection_leaves_only_the_request_logs_error_in_the_process_l
         false,
         tracing_subscriber::EnvFilter::new("info"),
     ));
-    let teachings = Arc::new(StallsWhenTold {
-        inner: jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-        stalled: std::sync::atomic::AtomicBool::new(false),
-    });
-    let held = teachings.clone();
+    // A write that starts while this is set never ends, so a tool call is still being answered
+    // when its client goes away.
+    let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = stalled.clone();
     let (addr, ct) = spawn_server(move |addr| async move {
         let mut state = searchable_state(addr).await;
-        state.teachings = held;
+        state.writes = state.writes.with_before_write(move || {
+            let held = held.load(std::sync::atomic::Ordering::SeqCst);
+            async move {
+                if held {
+                    std::future::pending::<()>().await;
+                }
+            }
+        });
         state
     })
     .await;
@@ -1805,9 +1746,7 @@ async fn a_closed_connection_leaves_only_the_request_logs_error_in_the_process_l
         ))
         .await
         .unwrap();
-    teachings
-        .stalled
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    stalled.store(true, std::sync::atomic::Ordering::SeqCst);
     let peer = client.peer().clone();
     let capture = tokio::spawn(async move {
         peer.call_tool(call(

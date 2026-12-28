@@ -425,12 +425,11 @@ fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
 
 /// The proxy sends COMMIT into Dolt's own GET_LOCK gate before losing the
 /// acknowledgement. KILL can answer while that command is still executing.
-async fn teaching_native_gate(release_before_receipt: bool) {
-    use crate::teaching_log::LoggedTeachings;
-    use jojobot_domain::session::Sid;
-    use jojobot_domain::teaching::{TeachingError, Teachings};
+async fn lesson_native_gate(release_before_receipt: bool) {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::MemoryError;
 
-    let scratch = Scratch::new("teaching-native-fence");
+    let scratch = Scratch::new("lesson-native-fence");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     let native = Arc::new(NativeGate {
@@ -461,18 +460,9 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     });
     let (log, writer) = Faulted::open(store.clone(), port).await.unwrap();
     let log = Arc::new(log);
-    let teachings = LoggedTeachings::open(log.clone())
-        .await
-        .unwrap()
-        .with_writer(writer.clone());
-    let control = Sid("homer".into());
-    let pending = Sid("marge".into());
-    let next = Sid("bart".into());
-    let at = jiff::Timestamp::UNIX_EPOCH;
-    teachings
-        .first_contact(&control, "claims", at)
-        .await
-        .unwrap();
+    let world = LogHarness::bare_over_store(log.clone()).await;
+    let lessons = world.lessons.clone();
+    lessons.tell("homer", &["claims"]).await.unwrap();
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
         .fetch_one(&store)
         .await
@@ -485,9 +475,8 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     assert_eq!(locked, Some(1));
     native.armed.store(true, Ordering::SeqCst);
     let mut caller = tokio::spawn({
-        let teachings = teachings.clone();
-        let pending = pending.clone();
-        async move { teachings.first_contact(&pending, "claims", at).await }
+        let lessons = lessons.clone();
+        async move { lessons.tell("marge", &["claims"]).await }
     });
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while !native.killed.load(Ordering::SeqCst) {
@@ -509,8 +498,8 @@ async fn teaching_native_gate(release_before_receipt: bool) {
         .unwrap();
     assert_eq!(owner, Some(old), "the old command is executing inside Dolt");
     assert_eq!(log.head(), None, "the outcome is not known yet");
-    assert!(teachings.has_contact(&control, "claims").await.unwrap());
-    assert!(!teachings.has_contact(&pending, "claims").await.unwrap());
+    assert!(lessons.told("homer", "claims").unwrap());
+    assert!(!lessons.told("marge", "claims").unwrap());
     let during: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
         .fetch_one(&store)
         .await
@@ -528,23 +517,19 @@ async fn teaching_native_gate(release_before_receipt: bool) {
         .unwrap();
     if !release_before_receipt {
         assert!(
-            matches!(answer, Err(TeachingError::Indeterminate)),
+            matches!(answer, Err(MemoryError::Indeterminate)),
             "{answer:?}"
         );
         assert_eq!(log.head(), None, "no fence, so no head");
         let commits = native.commits.load(Ordering::SeqCst);
-        assert!(teachings.first_contact(&next, "claims", at).await.is_err());
+        assert!(lessons.tell("bart", &["claims"]).await.is_err());
         assert_eq!(
             native.commits.load(Ordering::SeqCst),
             commits,
             "a log whose head is unknown accepted a write"
         );
-        for run in [&control, &pending] {
-            assert!(matches!(
-                teachings.has_contact(run, "claims").await,
-                Err(TeachingError::Indeterminate)
-            ));
-        }
+        assert!(lessons.told("homer", "claims").unwrap());
+        assert!(!lessons.told("marge", "claims").unwrap());
         sqlx::query("SELECT RELEASE_LOCK('alpha-gate')")
             .execute(&mut *gate)
             .await
@@ -557,15 +542,15 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     .await
     .expect("old native command ends");
     if !release_before_receipt {
-        assert!(teachings.first_contact(&next, "claims", at).await.unwrap());
-        assert!(teachings.has_contact(&next, "claims").await.unwrap());
+        let told = lessons.tell("bart", &["claims"]).await.unwrap();
+        assert_eq!(told.len(), 1);
     }
     assert!(log.head().is_some(), "the log is settled");
     assert!(
         !native.early_read.load(Ordering::SeqCst),
         "recovery read the log before the old server command ended"
     );
-    let replay = LoggedTeachings::open(log).await.unwrap();
+    let replay = LogHarness::bare_over_store(log).await.lessons;
     let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
         .fetch_one(&store)
         .await
@@ -580,21 +565,15 @@ async fn teaching_native_gate(release_before_receipt: bool) {
             "the answer says what the store kept: {answer:?}"
         );
     }
-    assert!(replay.has_contact(&control, "claims").await.unwrap());
+    assert!(replay.told("homer", "claims").unwrap());
+    let next_told = replay.told("bart", "claims").unwrap();
+    assert_eq!(next_told, !release_before_receipt);
     assert_eq!(
-        replay.has_contact(&next, "claims").await.unwrap(),
-        !release_before_receipt
-    );
-    assert_eq!(
-        replay.has_contact(&pending, "claims").await.unwrap(),
+        replay.told("marge", "claims").unwrap(),
         pending_committed,
-        "the pending mark follows the native transaction's persisted outcome"
+        "the pending lesson follows the native transaction's persisted outcome"
     );
-    assert_eq!(
-        teachings.has_contact(&pending, "claims").await.unwrap(),
-        replay.has_contact(&pending, "claims").await.unwrap()
-    );
-    drop(teachings);
+    assert_eq!(lessons.all().unwrap(), replay.all().unwrap());
     writer.drain().await;
     proxy.abort();
     server.stop().await;
@@ -602,12 +581,12 @@ async fn teaching_native_gate(release_before_receipt: bool) {
 
 #[tokio::test]
 async fn the_answer_waits_for_the_fence_even_when_kill_returns_first() {
-    teaching_native_gate(true).await;
+    lesson_native_gate(true).await;
 }
 
 #[tokio::test]
 async fn a_fence_that_times_out_leaves_the_outcome_unknown_and_the_state_served() {
-    teaching_native_gate(false).await;
+    lesson_native_gate(false).await;
 }
 
 /// **A standalone ledger commit whose answer is lost closes the old connection
@@ -769,11 +748,10 @@ async fn a_start_reads_a_log_page_again_when_the_store_is_slow_to_answer() {
 }
 
 #[tokio::test]
-async fn teaching_definite_native_rollback_keeps_the_published_rail() {
-    use crate::teaching_log::LoggedTeachings;
-    use jojobot_domain::session::Sid;
-    use jojobot_domain::teaching::{TeachingError, Teachings};
-    let scratch = Scratch::new("teaching-definite-rollback");
+async fn a_definite_native_rollback_keeps_the_published_state() {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::MemoryError;
+    let scratch = Scratch::new("lesson-definite-rollback");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     let plan = Arc::new(Plan::default());
@@ -798,44 +776,27 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
     );
     let writer = Writer::default();
     let log = Arc::new(DoltLog::open(source, writer.clone()).await.unwrap());
-    let teachings = LoggedTeachings::open(log.clone())
-        .await
-        .unwrap()
-        .with_writer(writer.clone());
-    let control = Sid("homer".into());
-    let pending = Sid("marge".into());
-    let at = jiff::Timestamp::UNIX_EPOCH;
-    assert!(
-        teachings
-            .first_contact(&control, "claims", at)
-            .await
-            .unwrap()
-    );
+    let lessons = LogHarness::bare_over_store(log.clone()).await.lessons;
+    lessons.tell("homer", &["claims"]).await.unwrap();
     let head = log.read_from(Position(0), 100).await.unwrap();
     plan.refuse_event.store(true, Ordering::SeqCst);
-    assert!(matches!(
-        teachings.first_contact(&pending, "claims", at).await,
-        Err(TeachingError::Store(_))
-    ));
+    let refused = lessons.tell("marge", &["claims"]).await;
+    assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
     assert!(log.head().is_some(), "a definite failure leaves the head");
     assert_eq!(
         plan.kills.load(Ordering::SeqCst),
         0,
         "a definite failure fenced the connection"
     );
-    assert!(teachings.has_contact(&control, "claims").await.unwrap());
-    assert!(!teachings.has_contact(&pending, "claims").await.unwrap());
+    assert!(lessons.told("homer", "claims").unwrap());
+    assert!(!lessons.told("marge", "claims").unwrap());
     assert_eq!(
         log.read_from(Position(0), 100).await.unwrap(),
         head,
         "the failed transaction left a batch"
     );
-    assert!(
-        teachings
-            .first_contact(&pending, "claims", at)
-            .await
-            .unwrap()
-    );
+    let told = lessons.tell("marge", &["claims"]).await.unwrap();
+    assert_eq!(told.len(), 1);
     writer.drain().await;
     proxy.abort();
     server.stop().await;

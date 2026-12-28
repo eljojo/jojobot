@@ -32,7 +32,7 @@
 //! that can be asked, and every answer here is a function of what it was
 //! handed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
@@ -1149,6 +1149,13 @@ pub fn due_keys(carriers: &[&dyn Carrier]) -> Vec<String> {
         }
     }
     keys
+}
+
+/// **Every key a carrier reads off a thing**: the ones that set its day, and the words beside them.
+pub fn read_keys(carriers: &[&dyn Carrier]) -> BTreeSet<String> {
+    let beside = carriers.iter().flat_map(|carrier| carrier.also_reads());
+    let beside = beside.map(|key| key.to_string());
+    due_keys(carriers).into_iter().chain(beside).collect()
 }
 
 /// The carriers this build ships.

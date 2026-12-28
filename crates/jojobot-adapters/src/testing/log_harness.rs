@@ -154,6 +154,8 @@ pub struct LogHarness {
     pub mail: jojobot_domain::log::mail::testing::Mail,
     /// The runs, as a case puts them on the log and reads them back.
     pub sessions: jojobot_domain::log::sessions::testing::Runs,
+    /// The lessons, as a case tells them and reads them back.
+    pub lessons: jojobot_domain::teaching::testing::Lessons,
     /// The lane a call's count is queued on, written to the sessions log.
     pub counting: Arc<crate::counting::Counting>,
 }
@@ -342,6 +344,10 @@ impl LogHarness {
             reads: reads.clone(),
             writes: writes.clone(),
         };
+        let lessons = jojobot_domain::teaching::testing::Lessons {
+            reads: reads.clone(),
+            writes: writes.clone(),
+        };
         LogHarness {
             seam,
             log,
@@ -353,6 +359,7 @@ impl LogHarness {
             reads,
             mail,
             sessions,
+            lessons,
             counting,
         }
     }

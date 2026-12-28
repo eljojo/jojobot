@@ -141,9 +141,7 @@ impl Jojobot {
             .await;
         self.mark_replaces_seen(&mut rendered, &delivery).await;
         let page = delivery_layer(&mut rendered);
-        let mut layers = leftovers_layers(&leftovers);
-        layers.push(page);
-        Ok(Answer::new(rendered, layers))
+        Ok(Answer::new(rendered, leftovers_layers(&leftovers)).with_rows(page))
     }
 }
 

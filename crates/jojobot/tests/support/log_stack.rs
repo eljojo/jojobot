@@ -95,9 +95,6 @@ impl LogStack {
                 self.harness.writes.clone(),
                 jojobot_domain::clock::Clock::Real,
             )),
-            teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
-                self.harness.writer(),
-            )),
             registry: self.registry.clone(),
             ui: None,
             clock,

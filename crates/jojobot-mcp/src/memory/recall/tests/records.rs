@@ -2,7 +2,7 @@
 //! under the ceiling, and refused beside another selection.
 
 use super::*;
-use crate::harness::with_args;
+use crate::harness::{delivered, with_args};
 use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::{ObjectId, RecordId};
 use jojobot_domain::testing::build_claim_body;
@@ -422,4 +422,41 @@ async fn a_claim_stored_without_its_moment_reads_null_or_leaves_the_key_out() {
     let record = &short["records"][0];
     assert_eq!(record["address"], "person:alpha#f9", "{short}");
     assert_eq!(record.get("inserted_at"), None, "{short}");
+}
+
+/// **A session holds a record as it was read**, so an edit between the read and its delivery is
+/// news on the next answer.
+#[tokio::test]
+async fn an_edit_after_the_read_of_a_record_is_told_on_the_next_answer() {
+    let jojobot = handler();
+    make_bot(&jojobot, "otto").await;
+    make_bot(&jojobot, "gamma").await;
+    let claim = address_of(&capture_ok(&jojobot, capture_args("alpha", "keeps bees")).await);
+    let (otto, other) = (as_bot(&jojobot, "otto"), as_bot(&jojobot, "gamma"));
+    let asked = with_args(of_records(&[&claim]), json!({ "sid": otto }));
+    let asked: RecallArgs = serde_json::from_value(asked).expect("the arguments");
+
+    let answer = jojobot.recall(Parameters(asked)).await;
+    let answer = answer.expect("the record is read");
+    jojobot
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&claim),
+                json!({"sid": other, "content": "keeps wasps", "provenance": "inference"}),
+            ),
+        )
+        .await
+        .expect("the edit lands");
+    let served = delivered(&jojobot, answer, Some(&otto), "recall").await;
+    assert_eq!(served["records"][0]["content"], "keeps bees", "{served}");
+
+    let next = json!({"subject": "person:alpha", "sid": otto});
+    let next = jojobot
+        .call("recall", next)
+        .await
+        .expect("the thing is read");
+    let next = delivered(&jojobot, next, Some(&otto), "recall").await;
+    let told = json!([{"address": claim, "claim": "edited"}]);
+    assert_eq!(next["held_changed"], told, "{next}");
 }

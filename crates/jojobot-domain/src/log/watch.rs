@@ -16,18 +16,16 @@ pub enum Rail {
     Memory,
     Mailboxes,
     Requests,
-    Teachings,
-    /// What jojobot keeps of a call that nobody asked it to write: its counts, and the moment a
-    /// charter was read.
+    /// What jojobot keeps of a call that nobody asked it to write: its counts, the lessons it told
+    /// and the moment a charter was read.
     Bookkeeping,
 }
 
 impl Rail {
-    pub const ALL: [Rail; 5] = [
+    pub const ALL: [Rail; 4] = [
         Rail::Memory,
         Rail::Mailboxes,
         Rail::Requests,
-        Rail::Teachings,
         Rail::Bookkeeping,
     ];
 
@@ -36,7 +34,6 @@ impl Rail {
             Rail::Memory => "memory",
             Rail::Mailboxes => "mailboxes",
             Rail::Requests => "requests",
-            Rail::Teachings => "teachings",
             Rail::Bookkeeping => "bookkeeping",
         }
     }
@@ -48,38 +45,16 @@ pub enum Operation {
     Write,
     Lookup,
     Fill,
-    FirstContact,
-    FirstContacts,
-    SelectContacts,
-    HasContact,
-    Forget,
-    Taught,
 }
 
 impl Operation {
-    pub const ALL: [Operation; 9] = [
-        Operation::Write,
-        Operation::Lookup,
-        Operation::Fill,
-        Operation::FirstContact,
-        Operation::FirstContacts,
-        Operation::SelectContacts,
-        Operation::HasContact,
-        Operation::Forget,
-        Operation::Taught,
-    ];
+    pub const ALL: [Operation; 3] = [Operation::Write, Operation::Lookup, Operation::Fill];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Operation::Write => "write",
             Operation::Lookup => "lookup",
             Operation::Fill => "fill",
-            Operation::FirstContact => "first_contact",
-            Operation::FirstContacts => "first_contacts",
-            Operation::SelectContacts => "select_contacts",
-            Operation::HasContact => "has_contact",
-            Operation::Forget => "forget",
-            Operation::Taught => "taught",
         }
     }
 }

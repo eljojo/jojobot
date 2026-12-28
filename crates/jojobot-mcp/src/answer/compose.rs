@@ -1,740 +1,388 @@
-//! **The answer composer** — one place that decides which of an answer's
-//! optional parts ship, and names the ones that did not.
+//! **What ships of an answer.**
 //!
-//! An answer is a core and a list of named layers. The core is always served
-//! whole. Layers fill to the bot's budget by relevance, with suggestions after
-//! all other layers. Only the best suggestion is kept; the rest are never
-//! served and are named. Each layer left out is named once with the call that
-//! returns it.
-//! The account of what was left out is part of the answer and is counted
-//! inside the budget; when even the core and the bare names do not fit, the
-//! answer is served over budget and says so. A tighter budget only ever drops
-//! layers: the shape never changes (rules 692, 694, 695).
+//! An answer is a core, the rows of a list, and layers beside them. The core, the first row and
+//! every layer that is told once a run ship always. The other layers ship by rank, as many as
+//! their allowance holds, the first made first, and at most one of them is a suggestion; each one left out is named
+//! with the call that returns it. Rows go before those layers when there is no room for both,
+//! and a page that is cut says where to read on. A tighter allowance only ever drops layers (rules 692, 694, 695).
 //!
-//! Pure: no I/O, no setting read, no teaching ledger read. The caller passes
-//! the budget level and the domains the session was already taught.
+//! Pure: no I/O and no setting read. The caller passes the budget, the lessons the run was
+//! told, and what the session holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-/// Key under which the omissions ride, present only when a layer was left out.
+use crate::held::{HeldDelivery, Shelf};
+
+/// Key under which the omissions ride, present only when something was left out.
 pub(crate) const LEFT_OUT_KEY: &str = "left_out";
+/// Key of an answer whose smallest form exceeds its ceiling. Its value is the size.
+pub(crate) const OVER_BUDGET_KEY: &str = "over_budget";
 
-/// What a layer is. Only one suggestion ships (rule 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Core,
-    Note,
-    Suggestion,
-    Detail,
-}
-
-/// How much a caller needs a layer. The first tier fills first.
+/// How surely a layer ships. Those further up come first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Tier {
+pub(crate) enum Weight {
+    /// In any case.
+    Always,
+    /// In any case too, once a run. It is paid from the allowance of those below.
+    Told,
     High,
     Medium,
-    Low,
+    /// The first of these, when there is allowance left.
+    Suggestion,
 }
 
-type PageFrameFn =
-    dyn Fn(&mut Map<String, Value>, &[&Value]) + Send + Sync + std::panic::RefUnwindSafe;
-
-#[derive(Clone)]
-struct PageFrame(std::sync::Arc<PageFrameFn>);
-
-impl std::fmt::Debug for PageFrame {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PageFrame(..)")
-    }
+/// Where a layer stands in its object.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Under its own name.
+    Key,
+    /// In the list under this key, beside other layers.
+    List(&'static str),
+    /// Its fields join those of the object.
+    Fields,
 }
 
-use crate::held::HeldDelivery;
-
-type FinishFn = dyn Fn(&mut Map<String, Value>, usize) -> HeldDelivery
-    + Send
-    + Sync
-    + std::panic::RefUnwindSafe;
-
-#[derive(Clone)]
-pub(crate) struct Finish(std::sync::Arc<FinishFn>);
-
-impl Finish {
-    pub(crate) fn new(
-        finish: impl Fn(&mut Map<String, Value>, usize) -> HeldDelivery
-        + Send
-        + Sync
-        + std::panic::RefUnwindSafe
-        + 'static,
-    ) -> Self {
-        Self(std::sync::Arc::new(finish))
-    }
-}
-
-impl std::fmt::Debug for Finish {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Finish(..)")
-    }
-}
+type FrameFn = dyn Fn(&mut Map<String, Value>, &[&Value]) + Send + Sync;
+type When = dyn Fn(&[Value]) -> bool + Send + Sync;
+type PartFn = dyn Fn(usize) -> Value + Send + Sync;
 
 /// A part of an answer that can be left out.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Layer {
-    /// Stable name: the key the layer is served under, and how an omission names it.
+    /// Unique in its answer: the key it is served under, and how an omission names it.
     pub(crate) name: &'static str,
-    pub(crate) kind: Kind,
-    pub(crate) tier: Tier,
-    /// Served characters, by the door's own measure ([`super::served_len`]) of
-    /// the layer as it rides under its key.
-    pub(crate) cost: usize,
-    /// A once-per-session layer names its teaching domain; a session already
-    /// taught that domain does not see the layer, nor an omission for it.
-    pub(crate) domain: Option<std::borrow::Cow<'static, str>>,
-    domains: Vec<String>,
+    pub(crate) weight: Weight,
     /// The call that returns the layer when it is left out.
-    pub(crate) returned_by: &'static str,
+    returned_by: &'static str,
     pub(crate) body: Value,
-    /// The key the layer is served under, when it is not its own name: Note
-    /// layers that share a slot ride one array under it, in ranked order. The
-    /// name stays unique and is what an omission names.
-    pub(crate) slot: Option<&'static str>,
-    /// Said once a session and bounded by its ledger, so the limit never drops
-    /// it. It still counts toward the limit, which is why it can crowd out a
-    /// layer that the limit does bound.
-    pub(crate) outside_budget: bool,
-    pub(crate) items: Option<Page>,
-    /// Add fields to a core object while budgeting its note independently.
-    pub(crate) merge: bool,
-    root_fields: bool,
-    /// Keep this envelope count equal to the selected page prefix.
-    pub(crate) count: Option<&'static str>,
-    page_frame: Option<PageFrame>,
-    /// The core object that carries this layer inside the complete answer.
-    parent: Option<&'static str>,
+    /// The lessons it tells. A layer that tells one the run was told is not in the answer.
+    pub(crate) lessons: Vec<String>,
+    /// Whether the rows that ship call for it.
+    pub(crate) when: Option<Arc<When>>,
+    place: Place,
+    /// The object of the answer it stands in.
+    within: Option<&'static str>,
 }
 
 impl Layer {
-    pub(crate) fn new(
-        name: &'static str,
-        kind: Kind,
-        tier: Tier,
-        returned_by: &'static str,
-        body: Value,
-    ) -> Self {
-        let cost = super::served_len(&json!({ name: body }));
+    /// A part of the core that a verb adds beside it.
+    pub(crate) fn core(name: &'static str, body: impl Into<Value>) -> Self {
         Layer {
             name,
-            kind,
-            tier,
-            cost,
-            domain: None,
-            domains: Vec::new(),
-            returned_by,
-            body,
-            slot: None,
-            outside_budget: false,
-            items: None,
-            merge: false,
-            root_fields: false,
-            count: None,
-            page_frame: None,
-            parent: None,
+            weight: Weight::Always,
+            returned_by: "recall",
+            body: body.into(),
+            lessons: Vec::new(),
+            when: None,
+            place: Place::Key,
+            within: None,
         }
     }
 
-    /// A part that ships whole under any budget, so no call has to return it.
-    pub(crate) fn core(name: &'static str, body: Value) -> Self {
-        Self::new(name, Kind::Core, Tier::High, "recall", body)
+    pub(crate) fn note(name: &'static str, body: impl Into<Value>) -> Self {
+        Self::core(name, body).weighing(Weight::Medium)
     }
 
-    pub(crate) fn items(
+    /// A note under `teaching` that is told once a run.
+    pub(crate) fn lesson(
         name: &'static str,
-        kind: Kind,
-        tier: Tier,
-        returned_by: &'static str,
-        page: Page,
+        lesson: impl Into<String>,
+        text: impl Into<Value>,
     ) -> Self {
-        let mut layer = Self::new(name, kind, tier, returned_by, json!([]));
-        let candidates = page.items.len().min(page.limit.max(1));
-        layer.cost += page
-            .items
-            .iter()
-            .take(candidates)
-            .map(|item| item.cost)
-            .sum::<usize>()
-            + candidates.saturating_sub(1);
-        layer.items = Some(page);
-        layer
+        let note = Self::core(name, text).weighing(Weight::Told);
+        note.in_slot("teaching").taught_once(lesson)
     }
 
-    /// Serve the layer whatever the limit says; see [`Layer::outside_budget`].
-    pub(crate) fn outside_the_budget(mut self) -> Self {
-        self.outside_budget = true;
+    pub(crate) fn weighing(mut self, weight: Weight) -> Self {
+        self.weight = weight;
         self
     }
 
-    /// Serve the layer inside the array under `slot`. Its cost is measured as
-    /// the layer alone in that array, which counts the slot's key once for every
-    /// layer, so a fill never serves over its limit. An existing slot array
-    /// keeps its items in order beside the new notes.
+    pub(crate) fn returned_by(mut self, call: &'static str) -> Self {
+        self.returned_by = call;
+        self
+    }
+
+    /// Serve the layer inside the list under `slot`.
     pub(crate) fn in_slot(mut self, slot: &'static str) -> Self {
-        self.slot = Some(slot);
-        self.cost = super::served_len(&json!({
-            slot: if self.body.is_array() { self.body.clone() } else { json!([self.body]) }
-        }));
+        self.place = Place::List(slot);
         self
     }
 
+    /// Serve its fields beside those of the object it stands in.
     pub(crate) fn merged(mut self) -> Self {
-        assert!(self.body.is_object(), "a merged layer holds fields");
-        self.merge = true;
+        self.place = Place::Fields;
         self
-    }
-
-    /// Render one optional group beside the core's fields.
-    pub(crate) fn at_root(mut self) -> Self {
-        assert!(self.body.is_object(), "a root layer holds fields");
-        self.root_fields = true;
-        self.cost = super::served_len(&self.body);
-        self
-    }
-
-    pub(crate) fn with_count(mut self, key: &'static str) -> Self {
-        self.count = Some(key);
-        self
-    }
-
-    pub(crate) fn with_frame(
-        mut self,
-        frame: impl Fn(&mut Map<String, Value>, &[&Value])
-        + Send
-        + Sync
-        + std::panic::RefUnwindSafe
-        + 'static,
-    ) -> Self {
-        self.page_frame = Some(PageFrame(std::sync::Arc::new(frame)));
-        self
-    }
-
-    fn frame(&self, fields: &mut Map<String, Value>, selected: &[&Value]) {
-        if let Some(key) = self.count {
-            fields.insert(key.into(), selected.len().into());
-        }
-        if let Some(frame) = &self.page_frame {
-            (frame.0)(fields, selected);
-        }
     }
 
     pub(crate) fn under_object(mut self, key: &'static str) -> Self {
-        self.parent = Some(key);
+        self.within = Some(key);
         self
     }
 
-    fn fields<'a>(&self, root: &'a Map<String, Value>) -> &'a Map<String, Value> {
-        self.parent.map_or(root, |key| {
-            root.get(key)
-                .and_then(Value::as_object)
-                .expect("a layer's parent is a core object")
+    pub(crate) fn taught_once(mut self, lesson: impl Into<String>) -> Self {
+        self.lessons = vec![lesson.into()];
+        self
+    }
+
+    /// Serve it only when the rows that ship call for it.
+    pub(crate) fn when_page(
+        mut self,
+        asks: impl Fn(&[Value]) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.when = Some(Arc::new(asks));
+        self
+    }
+
+    fn listed(&self) -> Vec<Value> {
+        match &self.body {
+            Value::Array(items) => items.clone(),
+            item => vec![item.clone()],
+        }
+    }
+
+    /// Served characters of the layer as it stands under its key.
+    fn cost(&self) -> usize {
+        super::served_len(&match self.place {
+            Place::List(slot) => json!({ slot: self.listed() }),
+            Place::Fields => self.body.clone(),
+            Place::Key => json!({ self.name: self.body }),
         })
     }
 
-    fn in_map(&self, root: &mut Map<String, Value>, apply: impl FnOnce(&mut Map<String, Value>)) {
-        let fields = match self.parent {
-            Some(parent) => root
-                .get_mut(parent)
-                .and_then(Value::as_object_mut)
-                .expect("a layer's parent object"),
-            None => root,
-        };
-        apply(fields);
-    }
-
-    /// Render a selected scalar layer. Compatibility callers use the same shape.
-    pub(crate) fn write_scalar_into(&self, served: &mut Map<String, Value>) {
-        self.in_map(served, |served| match self.slot {
-            Some(slot) => {
-                let held = served
-                    .entry(slot.to_string())
-                    .or_insert_with(|| Value::Array(Vec::new()))
-                    .as_array_mut()
-                    .expect("a slot holds an array");
-                match &self.body {
-                    Value::Array(items) => held.extend(items.iter().cloned()),
-                    item => held.push(item.clone()),
+    pub(crate) fn write_into(&self, root: &mut Map<String, Value>) {
+        let object = within(root, self.within);
+        match self.place {
+            Place::Key => put(object, self.name, self.body.clone()),
+            Place::List(slot) => {
+                let list = object.entry(slot).or_insert_with(|| json!([]));
+                let list = list.as_array_mut().expect("a slot holds a list");
+                list.extend(self.listed());
+            }
+            Place::Fields => {
+                for (key, value) in self.body.as_object().expect("a layer of fields") {
+                    put(object, key, value.clone());
                 }
             }
-            None if self.root_fields => {
-                served.extend(self.body.as_object().expect("root layer fields").clone());
-            }
-            None if self.merge => {
-                served
-                    .entry(self.name.to_string())
-                    .or_insert_with(|| json!({}))
-                    .as_object_mut()
-                    .expect("a merged core block holds fields")
-                    .extend(self.body.as_object().expect("merged layer fields").clone());
-            }
-            None => {
-                served.insert(self.name.to_string(), self.body.clone());
-            }
-        });
-    }
-
-    pub(crate) fn when_page(self, trigger: fn(&[Value]) -> bool) -> ConditionalNote {
-        ConditionalNote {
-            layer: self,
-            trigger,
         }
     }
+}
 
-    pub(crate) fn taught_once(mut self, domain: impl Into<std::borrow::Cow<'static, str>>) -> Self {
-        self.domain = Some(domain.into());
-        self
+/// The layers that were left out, each with the call that returns it. In short, each call once
+/// with its layers.
+fn named(left_out: &[&Layer], short: bool) -> Vec<Value> {
+    if !short {
+        let each = left_out.iter();
+        return each
+            .map(|layer| json!({"layer": layer.name, "call": layer.returned_by}))
+            .collect();
     }
+    let mut calls: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for layer in left_out {
+        calls.entry(layer.returned_by).or_default().push(layer.name);
+    }
+    let calls = calls.into_iter();
+    calls
+        .map(|(call, layers)| json!({"call": call, "layers": layers}))
+        .collect()
+}
 
-    /// One surviving candidate can teach several independently gated domains.
-    pub(crate) fn with_domains(mut self, domains: Vec<String>) -> Self {
-        self.domains = domains;
-        self
+/// **Each part of an answer writes keys of its own**: the core, the rows and every layer. Two
+/// parts under one key are a defect of the verb. A build under test stops at it, and a release
+/// keeps the first and says so in the log. A key that holds null is not served, and is free.
+pub(crate) fn put(object: &mut Map<String, Value>, key: &str, value: Value) {
+    if object.get(key).is_none_or(Value::is_null) {
+        object.insert(key.into(), value);
+    } else if !value.is_null() {
+        tracing::error!(
+            key,
+            "two parts of an answer write one key, and the first is served"
+        );
+        debug_assert!(false, "two parts of an answer write {key}");
     }
 }
 
-/// A teaching offered only when its trigger holds over the kept page prefix.
-#[derive(Clone, Debug)]
-pub(crate) struct ConditionalNote {
-    pub(crate) layer: Layer,
-    pub(crate) trigger: fn(&[Value]) -> bool,
+fn within<'a>(
+    root: &'a mut Map<String, Value>,
+    key: Option<&'static str>,
+) -> &'a mut Map<String, Value> {
+    match key {
+        Some(key) => root
+            .entry(key)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .expect("a layer stands in an object"),
+        None => root,
+    }
 }
 
-fn trial_len(
-    answer: &Answer,
-    layer: &Layer,
-    base: &Map<String, Value>,
-    fields: &Map<String, Value>,
-) -> usize {
-    let trial = if let Some(parent) = layer.parent {
-        // The nested object pays its own braces; all surrounding text stays charged.
-        let mut root = base.clone();
-        root.insert(parent.into(), Value::Object(fields.clone()));
-        root
-    } else {
-        fields.clone()
-    };
-    answer.measured_len(&trial)
-}
-
-/// **A teaching note a capture would add, not yet spent.** Its gate has held;
-/// whether it ships is the composer's choice, and its domain is spent only if
-/// it does.
+/// The rows of a list, the key they stand under, and how the answer says that more stand behind
+/// them.
 #[derive(Clone)]
-pub(crate) struct TeachingNote {
-    /// The name an omission gives it.
-    pub(crate) name: &'static str,
-    /// The ledger domain spent when the note is served.
-    pub(crate) domain: std::borrow::Cow<'static, str>,
-    pub(crate) text: String,
-    pub(crate) tier: Tier,
+pub(crate) struct Rows {
+    key: &'static str,
+    what: &'static str,
+    /// Each row, and the smaller form it has.
+    rows: Vec<(Value, Option<Value>)>,
+    offset: usize,
+    limit: usize,
+    /// How many there are in all, before and behind these too.
+    total: usize,
+    within: Option<&'static str>,
+    counted: bool,
+    frame: Option<Arc<FrameFn>>,
+    /// How many parts the first row has, and the row with only the first so many of them.
+    parts: Option<(usize, Arc<PartFn>)>,
 }
 
-impl TeachingNote {
-    pub(crate) fn into_layer(self) -> Layer {
-        super::teaching_layer(self.name, self.tier, "recall", &self.text)
-            .taught_once(self.domain)
-            .outside_the_budget()
-    }
-
+impl Rows {
+    /// A whole list, whose rows an answer calls `what`.
     pub(crate) fn new(
-        name: &'static str,
-        domain: impl Into<std::borrow::Cow<'static, str>>,
-        text: impl Into<String>,
-        tier: Tier,
+        key: &'static str,
+        what: &'static str,
+        rows: impl IntoIterator<Item = Value>,
     ) -> Self {
-        TeachingNote {
-            name,
-            domain: domain.into(),
-            text: text.into(),
-            tier,
+        Self::with_short_forms(key, what, rows.into_iter().map(|row| (row, None)))
+    }
+
+    pub(crate) fn with_short_forms(
+        key: &'static str,
+        what: &'static str,
+        rows: impl IntoIterator<Item = (Value, Option<Value>)>,
+    ) -> Self {
+        let rows: Vec<_> = rows.into_iter().collect();
+        Rows {
+            key,
+            what,
+            total: rows.len(),
+            rows,
+            offset: 0,
+            limit: usize::MAX,
+            within: None,
+            counted: false,
+            frame: None,
+            parts: None,
         }
     }
-}
 
-type GatedLayersFn =
-    dyn Fn(&BTreeSet<&str>) -> Vec<Layer> + Send + Sync + std::panic::RefUnwindSafe;
+    /// The rows are those from `offset` on, of `total`, and at most `limit` of them ship.
+    pub(crate) fn page(mut self, offset: usize, limit: usize, total: usize) -> Self {
+        (self.offset, self.limit, self.total) = (offset, limit, total);
+        self
+    }
 
-#[derive(Clone)]
-struct GatedLayers {
-    domains: Vec<String>,
-    build: std::sync::Arc<GatedLayersFn>,
-}
+    /// Say how many rows ship, under `count`.
+    pub(crate) fn counted(mut self) -> Self {
+        self.counted = true;
+        self
+    }
 
-impl std::fmt::Debug for GatedLayers {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("GatedLayers").field(&self.domains).finish()
+    /// What the rows that ship change in what is said of them.
+    pub(crate) fn with_frame(
+        mut self,
+        frame: impl Fn(&mut Map<String, Value>, &[&Value]) + Send + Sync + 'static,
+    ) -> Self {
+        self.frame = Some(Arc::new(frame));
+        self
+    }
+
+    /// A first row that does not fit is served alone, with as many of its parts as do.
+    pub(crate) fn first_in_parts(
+        mut self,
+        of: usize,
+        cut: impl Fn(usize) -> Value + Send + Sync + 'static,
+    ) -> Self {
+        self.parts = Some((of, Arc::new(cut)));
+        self
+    }
+
+    pub(crate) fn under_object(mut self, key: &'static str) -> Self {
+        self.within = Some(key);
+        self
+    }
+
+    fn write_into(&self, root: &mut Map<String, Value>, kept: &[&Value]) {
+        let (offset, total, what) = (self.offset, self.total, self.what);
+        let mut own = Map::new();
+        own.insert(self.key.into(), kept.iter().copied().cloned().collect());
+        let next = offset.saturating_add(kept.len());
+        let rest = total.saturating_sub(next);
+        if rest > 0 {
+            own.insert("not_shown".into(), super::not_shown(rest, next, what));
+        }
+        if offset > 0 && total > 0 && offset >= total {
+            let note = format!(
+                "offset {offset} is past the last of the {total} {what} this read lists, so \
+                 nothing is left to read"
+            );
+            own.insert("past_the_end".into(), note.into());
+        }
+        if self.counted {
+            own.insert("count".into(), kept.len().into());
+        }
+        if let Some(frame) = &self.frame {
+            frame(&mut own, kept);
+        }
+        let object = within(root, self.within);
+        for (key, value) in own {
+            put(object, &key, value);
+        }
     }
 }
 
 /// A verb's whole answer before the budget decides what ships.
-#[derive(Clone, Debug)]
-pub(crate) struct Answer(Box<AnswerParts>);
-
-#[derive(Clone, Debug)]
-pub(crate) struct AnswerParts {
+#[derive(Clone, Default)]
+pub(crate) struct Answer {
     core: Map<String, Value>,
-    layers: Vec<Layer>,
-    excluded: Option<Value>,
-    finish: Option<Finish>,
-    notes: Vec<ConditionalNote>,
-    gated: Vec<GatedLayers>,
-    pub(crate) meta: Option<rmcp::model::MetaObject>,
-    /// The charter candidate's read time; only a delivered charter ends its notice.
-    pub(crate) charter_read_at: Option<jiff::Timestamp>,
-    pub(crate) marks: crate::held::HeldMarks,
+    rows: Option<Box<Rows>>,
+    pub(crate) layers: Vec<Layer>,
+    /// A refusal of a key that stopped opening its run says how the key ended.
+    pub(crate) ended_key: Option<String>,
+    /// What the session holds, against the moment a read answered from.
+    pub(crate) shelf: Option<Arc<Shelf>>,
 }
 
-impl std::ops::Deref for Answer {
-    type Target = AnswerParts;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Answer {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let layers = self.layers.iter().map(|layer| (layer.name, &layer.body));
+        write!(f, "{} {:?}", self.core(), layers.collect::<Vec<_>>())
     }
 }
 
 impl Answer {
-    /// A handler's core before the call adds its layers and selects an answer.
-    pub(crate) fn core(&self) -> Value {
-        let mut core = self.core.clone();
-        if let Some(excluded) = &self.excluded {
-            core.insert(LEFT_OUT_KEY.into(), excluded.clone());
-        }
-        Value::Object(core)
-    }
-
-    /// Partial candidates keep only the rows the writer has not taught yet.
-    pub(crate) fn with_gated_layers(
-        mut self,
-        domains: Vec<String>,
-        build: impl Fn(&BTreeSet<&str>) -> Vec<Layer>
-        + Send
-        + Sync
-        + std::panic::RefUnwindSafe
-        + 'static,
-    ) -> Self {
-        self.gated.push(GatedLayers {
-            domains,
-            build: std::sync::Arc::new(build),
-        });
-        self
-    }
-
-    pub(crate) fn domains(&self) -> Vec<String> {
-        self.layers
-            .iter()
-            .chain(self.conditional_layers())
-            .flat_map(|layer| {
-                layer
-                    .domain
-                    .iter()
-                    .map(ToString::to_string)
-                    .chain(layer.domains.iter().cloned())
-            })
-            .chain(self.gated.iter().flat_map(|group| group.domains.clone()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    }
-
-    pub(crate) fn reframe(&self, core: Value, layers: Vec<Layer>) -> Self {
-        let mut answer = Self::new(core, layers).with_notes(self.notes.clone());
-        if answer.excluded.is_none() {
-            answer.excluded = self.excluded.clone();
-        }
-        answer.finish = self.finish.clone();
-        answer.gated = self.gated.clone();
-        answer.meta = self.meta.clone();
-        answer.charter_read_at = self.charter_read_at;
-        answer.marks = self.marks.clone();
-        answer
-    }
-
-    pub(crate) fn eligible(&self, taught: &BTreeSet<&str>) -> Self {
-        let mut answer = self.clone();
-        let layers: Vec<_> = std::mem::take(&mut answer.gated)
-            .into_iter()
-            .flat_map(|group| (group.build)(taught))
-            .collect();
-        answer.with_layers(&layers)
-    }
-
-    fn prepared(&self, taught: &BTreeSet<&str>) -> Self {
-        let mut answer = self.eligible(taught);
-        let mut seen: BTreeSet<String> = answer
-            .conditional_layers()
-            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
-            .collect();
-        answer.layers.retain(|layer| {
-            layer
-                .domain
-                .as_deref()
-                .is_none_or(|domain| seen.insert(domain.to_string()))
-        });
-        answer
-    }
-
-    pub(crate) fn with_notes(mut self, notes: Vec<ConditionalNote>) -> Self {
-        if notes.is_empty() {
-            self.notes = notes;
-            return self;
-        }
-        assert!(
-            self.layers
-                .iter()
-                .filter(|layer| layer.items.is_some())
-                .count()
-                == 1,
-            "conditional notes need exactly one page"
-        );
-        assert!(
-            notes
-                .iter()
-                .all(|note| note.layer.kind == Kind::Note && note.layer.items.is_none()),
-            "a conditional teaching is a scalar note"
-        );
-        let mut layers = self.layers.clone();
-        layers.extend(notes.iter().map(|note| note.layer.clone()));
-        Self::new(Value::Object(self.core.clone()), layers);
-        self.notes = notes;
-        self
-    }
-
-    pub(crate) fn conditional_layers(&self) -> impl Iterator<Item = &Layer> {
-        self.notes.iter().map(|note| &note.layer)
-    }
-
-    /// An untaught list in the [`LEFT_OUT_KEY`] slot joins the exclusions, so
-    /// the account of omitted layers adds to it and never replaces it.
-    fn fold_exclusions(&mut self, taught: &BTreeSet<&str>) {
-        let listed: Vec<Value> = self
-            .layers
-            .iter()
-            .filter(|layer| layer.slot == Some(LEFT_OUT_KEY))
-            .filter(|layer| {
-                layer
-                    .domain
-                    .as_deref()
-                    .is_none_or(|domain| !taught.contains(domain))
-            })
-            .filter_map(|layer| layer.body.as_array())
-            .flatten()
-            .cloned()
-            .collect();
-        if listed.is_empty() {
-            return;
-        }
-        let mut entries = match self.excluded.take() {
-            None => Vec::new(),
-            Some(Value::Array(entries)) => entries,
-            Some(entry) => vec![entry],
-        };
-        entries.extend(listed);
-        self.excluded = Some(Value::Array(entries));
-    }
-
-    fn account(&self, omitted: &[LeftOut], form: Form) -> Option<Value> {
-        if omitted.is_empty() && self.excluded.is_none() {
-            return None;
-        }
-        Some(match &self.excluded {
-            None => account(omitted, form),
-            Some(earlier) if omitted.is_empty() => earlier.clone(),
-            Some(earlier) => {
-                let mut entries = match earlier {
-                    Value::Array(entries) => entries.clone(),
-                    entry => vec![entry.clone()],
-                };
-                match account(omitted, form) {
-                    Value::Array(more) => entries.extend(more),
-                    entry => entries.push(entry),
-                }
-                Value::Array(entries)
-            }
-        })
-    }
-
-    pub(crate) fn with_finisher(mut self, finish: Option<&Finish>) -> Self {
-        self.finish = finish.cloned();
-        self
-    }
-
-    fn finish_root(&self, root: &mut Map<String, Value>) -> Option<HeldDelivery> {
-        self.finish
-            .as_ref()
-            .map(|finish| (finish.0)(root, self.marks.kept))
-    }
-
-    fn measured_len(&self, root: &Map<String, Value>) -> usize {
-        let mut finished = root.clone();
-        self.finish_root(&mut finished);
-        super::served_len(&Value::Object(finished))
-    }
-
-    /// All requested native forms, before any budget removes or degrades them.
-    pub(crate) fn candidates(&self) -> Value {
-        if !self.gated.is_empty() {
-            return self.eligible(&BTreeSet::new()).candidates();
-        }
-        let mut served = self.core().as_object().expect("an answer core").clone();
-        for layer in &self.layers {
-            if let Some(page) = &layer.items {
-                let selected: Vec<_> = page
-                    .items
-                    .iter()
-                    .take(page.limit.max(1))
-                    .map(|item| &item.body)
-                    .collect();
-                layer.in_map(&mut served, |fields| {
-                    page.trial(
-                        layer.name,
-                        fields,
-                        &selected,
-                        false,
-                        &|fields, selected| layer.frame(fields, selected),
-                        &|_| 0,
-                    );
-                });
-            } else {
-                layer.write_scalar_into(&mut served);
-            }
-        }
-        for note in &self.notes {
-            note.layer.write_scalar_into(&mut served);
-        }
-        served.into()
-    }
-
-    /// A legacy selection's budget mark belongs to its earlier ceiling.
-    pub(crate) fn from_selected(mut core: Value) -> Self {
-        core.as_object_mut()
-            .expect("a selected answer")
-            .remove(OVER_BUDGET_KEY);
-        Self::new(core, Vec::new())
-    }
-
-    pub(crate) fn take_layers(&mut self) -> Vec<Layer> {
-        std::mem::take(&mut self.layers)
-    }
-
-    pub(crate) fn with_layers(&self, layers: &[Layer]) -> Self {
-        let mut core = self.core.clone();
-        let mut joined: Vec<_> = self.layers.iter().chain(layers).cloned().collect();
-        // Legacy verbs keep their earlier teaching ahead of the new candidates.
-        if joined.iter().any(|layer| layer.slot == Some("teaching"))
-            && let Some(held) = core.remove("teaching")
-        {
-            joined.insert(
-                0,
-                Layer::new("held_teaching", Kind::Core, Tier::High, "recall", held)
-                    .in_slot("teaching"),
-            );
-        }
-        self.reframe(core.into(), joined)
-    }
     /// # Panics
-    /// On a defect of the verb, never of a caller: a core that is not an
-    /// object, repeated layer names, or competing keys in the rendered object.
-    pub(crate) fn new(core: Value, mut layers: Vec<Layer>) -> Self {
-        let mut domains = BTreeSet::new();
-        layers.retain(|layer| {
-            layer
-                .domain
-                .as_deref()
-                .is_none_or(|domain| domains.insert(domain.to_string()))
-        });
-        let Value::Object(mut core) = core else {
+    /// On a core that is not an object, which is a defect of the verb.
+    pub(crate) fn new(core: Value, layers: Vec<Layer>) -> Self {
+        let Value::Object(core) = core else {
             panic!("an answer's core is an object");
         };
-        let excluded = core.remove(LEFT_OUT_KEY).filter(|value| {
-            assert!(
-                value.is_array() || value.is_object(),
-                "exclusions are an array or an account"
-            );
-            !value.as_array().is_some_and(Vec::is_empty)
-        });
-        let mut names = BTreeSet::new();
-        for layer in &layers {
-            let core = layer.fields(&core);
-            if layer.root_fields {
-                assert!(
-                    layer
-                        .body
-                        .as_object()
-                        .expect("root layer fields")
-                        .keys()
-                        .all(|key| !core.contains_key(key)),
-                    "a root layer overwrites core fields"
-                );
-            }
-            // A scalar's name identifies its omission; its slot holds its data.
-            assert!(
-                names.insert(layer.name)
-                    && (layer.merge
-                        || layer.slot.is_some() && layer.items.is_none()
-                        || !core.contains_key(layer.name)),
-                "layer name {} is held twice",
-                layer.name
-            );
-        }
-        for layer in &layers {
-            let core = layer.fields(&core);
-            if let Some(page) = &layer.items {
-                assert!(
-                    names.insert(page.not_shown) && !core.contains_key(page.not_shown),
-                    "page continuation key {} is held twice",
-                    page.not_shown
-                );
-                assert!(
-                    !core.contains_key("past_the_end") && !names.contains("past_the_end"),
-                    "past_the_end is the pager's key"
-                );
-            }
-        }
-        for layer in &layers {
-            let core = layer.fields(&core);
-            if let Some(slot) = layer.slot {
-                assert!(
-                    !core.contains_key(slot) && !names.contains(slot),
-                    "slot {slot} is held by a core key or a layer name"
-                );
-            }
-        }
-        assert!(
-            [LEFT_OUT_KEY, OVER_BUDGET_KEY]
-                .iter()
-                .all(|key| !names.contains(key) && !core.contains_key(*key)),
-            "{LEFT_OUT_KEY} and {OVER_BUDGET_KEY} are the composer's keys"
-        );
-        Answer(Box::new(AnswerParts {
+        Answer {
             core,
             layers,
-            excluded,
-            finish: None,
-            notes: Vec::new(),
-            gated: Vec::new(),
-            meta: None,
-            charter_read_at: None,
-            marks: Default::default(),
-        }))
+            ..Answer::default()
+        }
+    }
+
+    pub(crate) fn with_rows(mut self, rows: Rows) -> Self {
+        self.rows = Some(Box::new(rows));
+        self
+    }
+
+    pub(crate) fn with_layers(mut self, layers: impl IntoIterator<Item = Layer>) -> Self {
+        self.layers.extend(layers);
+        self
+    }
+
+    /// The answer without its rows and layers.
+    pub(crate) fn core(&self) -> Value {
+        Value::Object(self.core.clone())
     }
 }
 
-/// The layer allowance and the ceiling of the complete answer. Core collections
-/// use the ceiling; token saving only tightens the layer allowance.
+/// The allowance of the layers, and the ceiling of the complete answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Budget {
     pub(crate) layers: usize,
@@ -750,230 +398,20 @@ impl Budget {
     }
 }
 
-/// A rendered candidate with its measured whole form and optional smaller form.
-#[derive(Clone, Debug)]
-pub(crate) struct PageItem {
-    body: Value,
-    cost: usize,
-    degrade: Option<Value>,
-    /// What names this item when the page is cut and continues by id.
-    id: Option<String>,
+/// An answer as it ships.
+#[derive(Debug)]
+pub(crate) struct Composed {
+    pub(crate) served: Value,
+    size: usize,
+    /// The lessons it tells.
+    pub(crate) lessons: BTreeSet<String>,
+    /// What the session holds once it has the answer.
+    pub(crate) delivery: Option<HeldDelivery>,
 }
 
-impl PageItem {
-    pub(crate) fn new(body: Value) -> Self {
-        Self {
-            cost: super::served_len(&body),
-            body,
-            degrade: None,
-            id: None,
-        }
-    }
-
-    /// Name the item, for a page that continues by id ([`ById`]).
-    pub(crate) fn named(mut self, id: impl Into<String>) -> Self {
-        self.id = Some(id.into());
-        self
-    }
-
-    pub(crate) fn degrade(mut self, body: Value) -> Self {
-        self.degrade = Some(body);
-        self
-    }
-
-    fn smallest(&self) -> &Value {
-        self.degrade
-            .as_ref()
-            .filter(|body| super::served_len(body) < self.cost)
-            .unwrap_or(&self.body)
-    }
-}
-
-/// Candidates already start at `offset`, as the read's rendered window does.
-/// `total` counts the full population, not just that window.
-#[derive(Clone, Debug)]
-pub(crate) struct Page {
-    pub(crate) items: Vec<PageItem>,
-    pub(crate) what: &'static str,
-    pub(crate) offset: usize,
-    pub(crate) limit: usize,
-    pub(crate) total: usize,
-    pub(crate) not_shown: &'static str,
-    /// Set when the page has no offset to read on from: what it leaves out is
-    /// named by id instead.
-    pub(crate) by_id: Option<ById>,
-}
-
-/// How a cut page names what it left out when no offset reads it on: the items
-/// left out by id, the sentence that says what to do with them, and the note
-/// that a body or a message was left out of the answer.
-#[derive(Clone, Debug)]
-pub(crate) struct ById {
-    /// Says how the items left out are read.
-    pub(crate) how_to_proceed: &'static str,
-    /// The key and the sentence that ride on the answer when the page was cut or
-    /// an item was served in its smaller form.
-    pub(crate) cut_note: (&'static str, &'static str),
-}
-
-impl Page {
-    fn floor(
-        &self,
-        name: &str,
-        served: &mut Map<String, Value>,
-        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
-        measure: &impl Fn(&Map<String, Value>) -> usize,
-    ) {
-        let selected: Vec<_> = self
-            .items
-            .first()
-            .map(PageItem::smallest)
-            .into_iter()
-            .collect();
-        self.trial(name, served, &selected, false, frame, measure);
-    }
-
-    pub(crate) fn trial(
-        &self,
-        name: &str,
-        served: &mut Map<String, Value>,
-        selected: &[&Value],
-        cut: bool,
-        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
-        measure: &impl Fn(&Map<String, Value>) -> usize,
-    ) -> usize {
-        let count = selected.len();
-        served.insert(name.into(), selected.iter().copied().cloned().collect());
-        let next = self.offset.saturating_add(count);
-        let remaining = self.total.saturating_sub(next);
-        if remaining > 0 {
-            let block = match &self.by_id {
-                Some(by) => {
-                    assert!(
-                        self.offset == 0 && self.total == self.items.len(),
-                        "a page that continues by id holds every item"
-                    );
-                    let ids: Vec<&str> = self
-                        .items
-                        .iter()
-                        .skip(count)
-                        .map(|item| {
-                            item.id
-                                .as_deref()
-                                .expect("an item of a by-id page is named")
-                        })
-                        .collect();
-                    json!({
-                        "count": ids.len(),
-                        "ids": ids,
-                        "how_to_proceed": by.how_to_proceed,
-                    })
-                }
-                None => super::not_shown(remaining, next, self.what),
-            };
-            served.insert(self.not_shown.into(), block);
-        } else {
-            served.remove(self.not_shown);
-        }
-        if self.offset > 0 && self.total > 0 && self.offset >= self.total {
-            served.insert("past_the_end".into(), json!(format!(
-                "offset {} is past the last of the {} {} this read lists, so nothing is left to read",
-                self.offset, self.total, self.what
-            )));
-        }
-        frame(served, selected);
-        if let (true, Some(by)) = (cut, &self.by_id) {
-            served.insert(by.cut_note.0.into(), by.cut_note.1.into());
-        }
-        measure(served)
-    }
-
-    pub(crate) fn fit_measured(
-        &self,
-        name: &str,
-        served: &mut Map<String, Value>,
-        ceiling: usize,
-        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
-        measure: &impl Fn(&Map<String, Value>) -> usize,
-    ) {
-        let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
-        // Once the whole page has failed to fit, every form tried is a cut one
-        // and carries the note that says so, so its room is paid for.
-        let fits = |out: &mut Map<String, Value>, rows: &[&Value], cut| {
-            self.trial(name, out, rows, cut, frame, measure) <= ceiling
-        };
-        // Finishing the collection removes its continuation. Do not reject an
-        // early prefix for a pointer that the complete page would not carry.
-        let whole: Vec<_> = candidates.iter().map(|item| &item.body).collect();
-        // Items that pass the ceiling by their own size do not fit, and a trial
-        // of them costs as much as the whole page. That holds for a page that
-        // continues by id: it is mail, and no finisher shrinks a message.
-        let over = |size: usize| self.by_id.is_some() && size > ceiling;
-        if !over(candidates.iter().map(|i| i.cost).sum()) && fits(served, &whole, false) {
-            return;
-        }
-        // A record adds more than the notes of a cut page can lose. Find the
-        // whole prefix by halving, then try the next row even if raw sizes put
-        // it beyond the bound. Held items may shrink when served.
-        let mut used = 0;
-        let high = candidates
-            .iter()
-            .position(|item| {
-                used += item.cost;
-                used > ceiling
-            })
-            .map_or(candidates.len(), |at| at + 1);
-        let low = prefix(high, |n| fits(served, &whole[..n], true));
-        #[cfg(test)]
-        let low = if super::compose_tests::ONE_AT_A_TIME.get() {
-            0
-        } else {
-            low
-        };
-        let mut kept = whole[..low].to_vec();
-        for item in &candidates[low..] {
-            kept.push(&item.body);
-            if fits(served, &kept, true) {
-                continue;
-            }
-            kept.pop();
-            if let Some(smaller) = &item.degrade {
-                kept.push(smaller);
-                if fits(served, &kept, true) {
-                    continue;
-                }
-                kept.pop();
-            }
-            if kept.is_empty() {
-                // A forced first row can be larger than the complete degraded
-                // page, which has no continuation. Also test a short prefix
-                // because its mandatory news can be smaller.
-                let all: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
-                let limit = if !over(all.iter().map(|v| super::served_len(v)).sum())
-                    && fits(served, &all, true)
-                {
-                    all.len()
-                } else if all.len() > 1 && fits(served, &all[..1], true) {
-                    prefix(all.len() - 1, |n| fits(served, &all[..n], true))
-                } else {
-                    0
-                };
-                kept.extend_from_slice(&all[..limit.max(1)]);
-                for i in 0..limit {
-                    kept[i] = whole[i];
-                    if !fits(served, &kept, true) {
-                        kept[i] = all[i];
-                    }
-                }
-            }
-            break;
-        }
-        self.trial(name, served, &kept, true, frame, measure);
-    }
-}
-
-fn prefix(mut high: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
-    let mut low = 0;
+/// The most of `of` that fit, found by halving.
+fn most(of: usize, fits: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high) = (0, of);
     while low < high {
         let middle = high - (high - low) / 2;
         if fits(middle) {
@@ -985,412 +423,114 @@ fn prefix(mut high: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
     low
 }
 
-/// An omission: the layer's name and the call that returns it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LeftOut {
-    pub(crate) layer: &'static str,
-    pub(crate) call: &'static str,
-}
+/// **Choose what ships.** `told` is every lesson the run was told, and `shelf` is what its
+/// session holds.
+pub(crate) fn compose(
+    answer: &Answer,
+    budget: Budget,
+    told: &BTreeSet<String>,
+    shelf: Option<&Shelf>,
+) -> Composed {
+    let layers = answer.layers.iter();
+    let new = layers.filter(|layer| !layer.lessons.iter().any(|lesson| told.contains(lesson)));
+    let mut ranked: Vec<_> = new.collect();
+    ranked.sort_by_key(|layer| layer.weight);
 
-/// Key beside the omissions that says the answer is over its budget, present
-/// only then. Its value is the size of the floor.
-pub(crate) const OVER_BUDGET_KEY: &str = "over_budget";
-
-/// How the account of what was left out is written, richest first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Form {
-    /// Each omitted layer by name, with the call that returns it.
-    Full,
-    /// The names gathered under each distinct call, each call written once.
-    Grouped,
-    /// The names alone, and each distinct call once, in the order its layer was
-    /// left out.
-    Floor,
-}
-
-impl Form {
-    pub(crate) const RICHEST_FIRST: [Form; 3] = [Form::Full, Form::Grouped, Form::Floor];
-}
-
-/// What the omissions are written as under [`LEFT_OUT_KEY`], in one form.
-pub(crate) fn account(omitted: &[LeftOut], form: Form) -> Value {
-    let pairs: Vec<(&str, &str)> = omitted
-        .iter()
-        .map(|omitted| (omitted.layer, omitted.call))
-        .collect();
-    account_of(&pairs, form)
-}
-
-/// [`account`] for omissions given as `(layer, call)` pairs, so a layer named by
-/// an account already written, not by a layer of this answer, is written the same
-/// way.
-pub(crate) fn account_of(omitted: &[(&str, &str)], form: Form) -> Value {
-    match form {
-        Form::Full => Value::Array(
-            omitted
-                .iter()
-                .map(|(layer, call)| json!({ "layer": layer, "call": call }))
-                .collect(),
-        ),
-        Form::Grouped => {
-            let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
-            for (layer, call) in omitted {
-                match groups.iter_mut().find(|(held, _)| held == call) {
-                    Some((_, layers)) => layers.push(layer),
-                    None => groups.push((call, vec![layer])),
-                }
-            }
-            Value::Array(
-                groups
-                    .into_iter()
-                    .map(|(call, layers)| json!({ "call": call, "layers": layers }))
-                    .collect(),
-            )
+    // The answer with the rows in `kept`, and of the optional layers those that fit their
+    // allowance, `most` at most. In `short`, what it leaves out is named in the smaller form.
+    let made = |most: usize, kept: &[&Value], short: bool| {
+        let mut out = answer.core.clone();
+        let rows = answer.rows.as_ref();
+        if let Some(rows) = rows {
+            rows.write_into(&mut out, kept);
         }
-        Form::Floor => {
-            let mut calls: Vec<&str> = Vec::new();
-            for (_, call) in omitted {
-                if !calls.contains(call) {
-                    calls.push(call);
-                }
-            }
-            json!({
-                "layers": omitted.iter().map(|(layer, _)| *layer).collect::<Vec<_>>(),
-                "calls": calls.join(", "),
-            })
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Composed {
-    pub(crate) served: Value,
-    /// Only the winning page can change a session's memory.
-    pub(crate) delivery: Option<HeldDelivery>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
-    pub(crate) left_out: Vec<LeftOut>,
-    /// The form the account of `left_out` is written in; `Full` when nothing
-    /// was left out.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
-    pub(crate) form: Form,
-    /// Set when the floor exceeds the complete answer's ceiling: its size.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the compose cases read it"))]
-    pub(crate) over_budget: Option<usize>,
-    pub(crate) kept_domains: BTreeSet<String>,
-}
-
-/// **Core layers beside an answer that was composed earlier and saved.** The
-/// saved answer is the core and is not composed again, so its omissions and its
-/// over-budget mark stay as they were sent.
-///
-/// # Panics
-/// On a defect of the caller: a saved answer that is not an object, or a layer
-/// that the budget could drop.
-pub(crate) fn beside_saved(mut saved: Value, layers: Vec<Layer>) -> Value {
-    let fields = saved.as_object_mut().expect("a saved answer is an object");
-    for layer in layers {
-        assert_eq!(
-            layer.kind,
-            Kind::Core,
-            "only a core layer joins a saved answer"
-        );
-        layer.write_scalar_into(fields);
-    }
-    saved
-}
-
-pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Composed {
-    #[cfg(test)]
-    let _ = crate::settings::CALL_BUDGET.try_with(|setting| {
-        if let Some(count) = setting.compositions {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-    });
-    let mut prepared = answer.prepared(taught);
-    prepared.fold_exclusions(taught);
-    // A subject's prefix is fixed before the optional layers compete. Project it
-    // once here, while the bare rows and their evidence still agree.
-    let fixed = if prepared.marks.read.is_some() {
-        let kept = prepared.marks.kept;
-        prepared
-            .finish
-            .take()
-            .map(|finish| (finish.0)(&mut prepared.core, kept))
-    } else {
-        None
-    };
-    let answer = &prepared;
-    // A taught once-per-session layer is dropped: no layer, no omission
-    // (table: taught_domain).
-    let mut ranked: Vec<&Layer> = answer
-        .layers
-        .iter()
-        .filter(|layer| {
-            layer
-                .domain
-                .as_deref()
-                .is_none_or(|domain| !taught.contains(domain))
-        })
-        .collect();
-    // Suggestions are dropped before notes and details, so fill them last.
-    // Within each group, tier first, then the cheaper layer;
-    // the sort is stable, so ties keep declared order (table: rank_order).
-    ranked.sort_by_key(|layer| {
-        (
-            layer.kind != Kind::Core,
-            layer.kind == Kind::Suggestion,
-            layer.tier,
-            layer.cost,
-        )
-    });
-
-    // Only the best-ranked suggestion may ship (table: one_suggestion). The
-    // later ones never fill, but each is named in the account with the call that
-    // returns it: a bot that sees one suggestion can tell it was not the only one.
-    let mut first_suggestion = true;
-    let mut below_the_best: Vec<&Layer> = Vec::new();
-    ranked.retain(|layer| match layer.kind {
-        Kind::Suggestion if !std::mem::replace(&mut first_suggestion, false) => {
-            below_the_best.push(layer);
-            false
-        }
-        _ => true,
-    });
-    // A layer outside the budget always ships and is charged; the limit bounds
-    // the rest, which the prefix below fills.
-    let fillable = ranked
-        .iter()
-        .filter(|layer| !layer.outside_budget && layer.kind != Kind::Core)
-        .count();
-
-    // The fill is a prefix of the eligible ranking, and the account of the
-    // rest is paid for inside the limit (table: prefix_fill). The largest
-    // prefix that fits wins, so a smaller limit serves a subset of a larger
-    // one's layers.
-    let attempt = |k: usize, form: Form| {
-        let mut served = answer.core.clone();
-        let mut left_out = Vec::new();
-        let mut taken = 0;
-        let mut layers_cost = 0;
-        let mut pages = Vec::new();
+        let shown = rows.map_or_else(Vec::new, |rows| {
+            let shown = within(&mut out, rows.within).get(rows.key);
+            shown.and_then(Value::as_array).cloned().unwrap_or_default()
+        });
+        let (mut lessons, mut left_out) = (BTreeSet::new(), Vec::new());
+        let (mut spent, mut taken, mut suggested) = (0, 0, false);
         for layer in &ranked {
-            let mandatory = layer.outside_budget || layer.kind == Kind::Core;
-            if mandatory || taken < k {
-                if !mandatory {
-                    taken += 1;
-                }
-                // Folded into the exclusions already, which the account serves.
-                if layer.slot == Some(LEFT_OUT_KEY) {
+            if layer.when.as_ref().is_some_and(|asked| !asked(&shown))
+                || layer.lessons.iter().any(|lesson| lessons.contains(lesson))
+            {
+                continue;
+            }
+            if layer.weight > Weight::Always {
+                spent += layer.cost();
+            }
+            if layer.weight > Weight::Told {
+                let second = suggested && layer.weight == Weight::Suggestion;
+                if spent > budget.layers || taken == most || second {
+                    left_out.push(*layer);
                     continue;
                 }
-                if layer.kind != Kind::Core {
-                    layers_cost += if layer.items.is_some() {
-                        super::served_len(&json!({ layer.name: [] }))
-                    } else {
-                        layer.cost
-                    };
-                }
-                if let Some(page) = &layer.items {
-                    layer.in_map(&mut served, |fields| {
-                        fields.insert(layer.name.into(), json!([]));
-                    });
-                    pages.push((*layer, page));
-                    continue;
-                }
-                layer.write_scalar_into(&mut served);
-            } else {
-                left_out.push(LeftOut {
-                    layer: layer.name,
-                    call: layer.returned_by,
-                });
+                taken += 1;
+                suggested = layer.weight == Weight::Suggestion;
             }
+            layer.write_into(&mut out);
+            lessons.extend(layer.lessons.iter().cloned());
         }
-        for layer in &below_the_best {
-            left_out.push(LeftOut {
-                layer: layer.name,
-                call: layer.returned_by,
-            });
+        if !left_out.is_empty() {
+            let list = out.entry(LEFT_OUT_KEY).or_insert_with(|| json!([]));
+            let list = list.as_array_mut().expect("a list");
+            list.extend(named(&left_out, short));
         }
-        if let Some(account) = answer.account(&left_out, form) {
-            served.insert(LEFT_OUT_KEY.to_string(), account);
-        }
-        let account_cost = served
-            .get(LEFT_OUT_KEY)
-            .map_or(0, |body| super::served_len(&json!({ LEFT_OUT_KEY: body })));
-        // Each admitted page must advance before earlier pages spend room on richer forms.
-        for (layer, page) in &pages {
-            let before = super::served_len(&Value::Object(served.clone()));
-            let base = served.clone();
-            layer.in_map(&mut served, |fields| {
-                page.floor(
-                    layer.name,
-                    fields,
-                    &|fields, selected| layer.frame(fields, selected),
-                    &|fields| trial_len(answer, layer, &base, fields),
-                );
-            });
-            if layer.kind != Kind::Core {
-                layers_cost +=
-                    super::served_len(&Value::Object(served.clone())).saturating_sub(before);
-            }
-        }
-        for (layer, page) in pages.iter().copied() {
-            let raw_before = super::served_len(&Value::Object(served.clone()));
-            let before = answer.measured_len(&served);
-            let base = served.clone();
-            // A conditional note outside the budget is added after the page is
-            // fixed, so the page leaves its room.
-            // Only a note that reserves room reads the candidates.
-            let reads = answer.notes.iter().any(|note| note.layer.outside_budget);
-            let candidates: Vec<Value> = page
-                .items
-                .iter()
-                .take(if reads { page.limit.max(1) } else { 0 })
-                .map(|item| item.body.clone())
-                .collect();
-            let reserved: usize = answer
-                .notes
-                .iter()
-                .filter(|note| note.layer.outside_budget && (note.trigger)(&candidates))
-                .filter(|note| {
-                    note.layer
-                        .domain
-                        .as_deref()
-                        .is_none_or(|domain| !taught.contains(domain))
-                })
-                .map(|note| note.layer.cost)
-                .sum();
-            let room = budget.ceiling.saturating_sub(reserved);
-            let ceiling = if layer.kind == Kind::Core {
-                room
-            } else {
-                room.min(before + budget.layers.saturating_sub(layers_cost + account_cost))
-            };
-            layer.in_map(&mut served, |fields| {
-                page.fit_measured(
-                    layer.name,
-                    fields,
-                    ceiling,
-                    &|fields, selected| layer.frame(fields, selected),
-                    &|fields| trial_len(answer, layer, &base, fields),
-                );
-            });
-            if layer.kind != Kind::Core {
-                layers_cost +=
-                    super::served_len(&Value::Object(served.clone())).saturating_sub(raw_before);
-            }
-        }
-        // An item only has a body and a smaller body. The old extra charge
-        // for text attached after composing was always zero (PageItem::new).
-        let actual = answer.measured_len(&served);
-        (
-            Value::Object(served),
-            left_out,
-            actual,
-            layers_cost + account_cost,
-        )
+        let mut served = Value::Object(out);
+        let delivery = shelf.map(|shelf| shelf.hand(&mut served));
+        super::strip_nulls(&mut served);
+        let size = served.to_string().chars().count();
+        let composed = Composed {
+            size,
+            served,
+            lessons,
+            delivery,
+        };
+        (composed, taken)
     };
 
-    let complete = |root: Value, mut left_out: Vec<LeftOut>, mut form: Form, mut used: usize| {
-        let Value::Object(mut served) = root else {
-            unreachable!()
-        };
-        let mut kept_domains: BTreeSet<String> = ranked
-            .iter()
-            .filter(|layer| !left_out.iter().any(|omitted| omitted.layer == layer.name))
-            .flat_map(|layer| {
-                layer
-                    .domain
-                    .iter()
-                    .map(ToString::to_string)
-                    .chain(layer.domains.iter().cloned())
-            })
-            .collect();
-        let mut seen = kept_domains.clone();
-        let selected = answer
-            .layers
-            .iter()
-            .find(|layer| layer.items.is_some())
-            .and_then(|layer| layer.fields(&served).get(layer.name))
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut notes: Vec<&Layer> = answer
-            .notes
-            .iter()
-            .filter(|note| (note.trigger)(selected))
-            .map(|note| &note.layer)
-            .filter(|layer| {
-                layer.domain.as_deref().is_none_or(|domain| {
-                    !taught.contains(domain) && seen.insert(domain.to_string())
-                })
-            })
-            .collect();
-        notes.sort_by_key(|layer| (layer.tier, layer.cost));
-        // The page is fixed. Conditional notes take only the room it left.
-        let mut omitted_notes = Vec::new();
-        for layer in notes {
-            let mut proposed = served.clone();
-            layer.write_scalar_into(&mut proposed);
-            if (layer.outside_budget || used.saturating_add(layer.cost) <= budget.layers)
-                && answer.measured_len(&proposed) <= budget.ceiling
-            {
-                served = proposed;
-                used += layer.cost;
-                kept_domains.extend(layer.domain.as_ref().map(ToString::to_string));
-            } else {
-                omitted_notes.push(LeftOut {
-                    layer: layer.name,
-                    call: layer.returned_by,
-                });
-            }
-        }
-        if !omitted_notes.is_empty() {
-            left_out.extend(omitted_notes);
-            for candidate in Form::RICHEST_FIRST {
-                let mut proposed = served.clone();
-                proposed.insert(
-                    LEFT_OUT_KEY.into(),
-                    answer.account(&left_out, candidate).unwrap(),
-                );
-                if answer.measured_len(&proposed) <= budget.ceiling {
-                    served = proposed;
-                    form = candidate;
-                    break;
-                }
-            }
-        }
-        let floor = answer.measured_len(&served);
-        let delivery = fixed.or_else(|| answer.finish_root(&mut served));
-        let over_budget = (floor > budget.ceiling).then_some(floor);
-        if over_budget.is_some() {
-            served.insert(OVER_BUDGET_KEY.into(), floor.into());
-        }
-        Composed {
-            served: served.into(),
-            delivery,
-            left_out,
-            form,
-            over_budget,
-            kept_domains,
-        }
-    };
-    for k in (0..=fillable).rev() {
-        for form in Form::RICHEST_FIRST {
-            let (served, left_out, len, layers_cost) = attempt(k, form);
-            if len <= budget.ceiling && layers_cost <= budget.layers {
-                return complete(served, left_out, form, layers_cost);
-            }
-            // With nothing left out the forms are one and the same answer.
-            if left_out.is_empty() {
-                break;
-            }
+    let rows = answer.rows.as_ref();
+    let offered = rows.map_or(&[][..], |rows| {
+        &rows.rows[..rows.rows.len().min(rows.limit.max(1))]
+    });
+    let whole: Vec<_> = offered.iter().map(|(row, _)| row).collect();
+    let fits = |composed: &Composed| composed.size <= budget.ceiling;
+    let (best, taken) = made(usize::MAX, &whole, false);
+    if fits(&best) {
+        return best;
+    }
+    // Rows go before optional layers: as many whole ones as fit, and then row by row, whole or
+    // in short. The first ships in any case.
+    let bare = |kept: &[&Value]| fits(&made(0, kept, true).0);
+    let low = most(whole.len(), |most| bare(&whole[..most]));
+    let parts = rows.and_then(|rows| rows.parts.as_ref());
+    let parts = parts.filter(|_| low == 0);
+    let part = parts.map(|(of, cut)| cut(most(*of, |parts| bare(&[&cut(parts)]))));
+    let mut kept = whole[..low].to_vec();
+    kept.extend(&part);
+    let after = if part.is_some() { offered.len() } else { low };
+    for (row, short) in &offered[after..] {
+        let forms = [Some(row), short.as_ref()];
+        let fitting = forms.into_iter().flatten().find(|form| {
+            kept.push(form);
+            let fitted = bare(&kept);
+            kept.pop();
+            fitted
+        });
+        match fitting {
+            Some(form) => kept.push(form),
+            None => break,
         }
     }
-    // Mandatory parts and the minimum account survive a tight layer allowance.
-    // A floor that also exceeds the answer ceiling says how big it is.
-    let (served, left_out, _, layers_cost) = attempt(0, Form::Floor);
-    complete(served, left_out, Form::Floor, layers_cost)
+    if let (true, Some((row, short))) = (kept.is_empty(), offered.first()) {
+        kept.push(short.as_ref().unwrap_or(row));
+    }
+    let fewer = (0..=taken).rev();
+    let fewer = fewer.flat_map(|most| [(most, false), (most, true)]);
+    let mut fewer = fewer.map(|(most, short)| made(most, &kept, short).0);
+    fewer.find(fits).unwrap_or_else(|| {
+        let mut over = made(0, &kept, true).0;
+        over.served[OVER_BUDGET_KEY] = over.size.into();
+        over
+    })
 }
-
-#[cfg(test)]
-pub(crate) mod testing;

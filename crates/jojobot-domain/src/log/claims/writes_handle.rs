@@ -279,17 +279,18 @@ impl Writes {
     }
 
     /// [`Self::decide`] of a piece of bookkeeping that no caller asked for, counted apart.
-    pub async fn keep(
+    pub async fn keep<T: Send + 'static>(
         &self,
         by: Actor,
         run: Option<String>,
-        keep: impl FnOnce(&mut Turn<'_>) -> Result<(), MemoryError> + Send + 'static,
-    ) -> Result<(), MemoryError> {
+        keep: impl FnOnce(&mut Turn<'_>) -> Result<T, MemoryError> + Send + 'static,
+    ) -> Result<T, MemoryError> {
         let keep = move |turn: &mut Turn<'_>| Ok((keep(turn)?, String::new()));
         self.decide_as(Rail::Bookkeeping, by, run, keep).await
     }
 
-    async fn decide_as<T: Send + 'static, E: Refuses>(
+    /// [`Self::decide`], counted on the rail of what it writes.
+    pub async fn decide_as<T: Send + 'static, E: Refuses>(
         &self,
         rail: Rail,
         by: Actor,

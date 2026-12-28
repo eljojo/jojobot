@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::answer::compose::{Answer, Rows};
 use crate::memory::Halt;
 use jojobot_domain::log::mail::Post;
 use jojobot_domain::mailbox::visibility::{MailReader, MessageVisibility};
@@ -135,7 +135,7 @@ impl Jojobot {
         let sent = sent.map_err(crate::answer::lane_error)?;
         let rendered = sent.page.iter().map(|message| {
             if message.to.kind() == Some(EntityKind::PERSON) {
-                return PageItem::new(private_listing_json(message));
+                return (private_listing_json(message), None);
             }
             let mut json = if bodies {
                 message_json(message)
@@ -146,12 +146,12 @@ impl Jojobot {
                 withhold_notes(&mut json);
             }
             if !bodies {
-                return PageItem::new(json);
+                return (json, None);
             }
             // A body that does not fit alone is left out and flagged, as a receipt's is.
             let mut smaller = json.clone();
             elide_body(&mut smaller, &message.body);
-            PageItem::new(json).degrade(smaller)
+            (json, Some(smaller))
         });
         // **A message that cannot be read is not one that was never sent**, and nothing says who
         // sent it, so it is told by whose mail it is. Damage where the caller may not read is
@@ -183,24 +183,16 @@ impl Jojobot {
                          any verb can act on it.",
             },
         });
-        let page = Page {
-            items: rendered.collect(),
-            what: "messages",
-            offset,
-            limit,
-            total: sent.total,
-            not_shown: "not_shown",
-            by_id: None,
-        };
         let withheld = sent.withheld;
-        let messages = Layer::items("messages", Kind::Core, Tier::High, "list_sent", page)
-            .with_count("count")
+        let messages = Rows::with_short_forms("messages", "messages", rendered)
+            .page(offset, limit, sent.total)
+            .counted()
             .with_frame(move |frame, selected| {
                 let pointer = (!(bodies || selected.is_empty() && withheld > 0))
                     .then(|| how_to_read_bodies(selected));
                 frame.insert("how_to_read".into(), pointer.into());
             });
-        Ok(Answer::new(core, vec![messages]))
+        Ok(Answer::new(core, Vec::new()).with_rows(messages))
     }
 }
 

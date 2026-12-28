@@ -35,12 +35,7 @@ impl Recipient {
 fn unreadable_operator(addressee: &EntityId) -> Answer {
     let why = instance_zone::operator_unreadable();
     let why = format!("Nothing was written. Who the operator is is {why}.");
-    blocked_body(
-        "OperatorsBox",
-        addressee,
-        &[],
-        WayForward::memory_store_failure(why),
-    )
+    blocked_body("OperatorsBox", addressee, &[], WayForward::retry(why))
 }
 
 impl Jojobot {

@@ -70,7 +70,7 @@ impl Jojobot {
                      so asking again meets the same damage. Only a person can repair it: tell the \
                      operator.",
                 ),
-                _ => WayForward::memory_store_failure(
+                _ => WayForward::retry(
                     "Nothing was made: the store could not be read or written just now. Ask again \
                      in a moment.",
                 ),
@@ -189,11 +189,8 @@ impl Jojobot {
         bot: &EntityId,
         minutes: i64,
     ) -> Vec<crate::answer::compose::Layer> {
-        vec![crate::answer::compose::Layer::new(
+        vec![crate::answer::compose::Layer::core(
             "challenge",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
             serde_json::json!({
                 "handle": handle,
                 "bot": bot,

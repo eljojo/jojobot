@@ -2,5 +2,5 @@
 
 /// The thing the archived claim is on is marked reviewed.
 pub(crate) fn reviewed_layers() -> Vec<crate::answer::compose::Layer> {
-    vec![crate::answer::compose::Layer::core("reviewed", true.into())]
+    vec![crate::answer::compose::Layer::core("reviewed", true)]
 }

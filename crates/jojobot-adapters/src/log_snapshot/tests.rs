@@ -1,15 +1,15 @@
 use super::*;
 use std::sync::Mutex;
 
-use crate::{ledger_log::codec as ledger, teaching_log::codec as teaching};
+use crate::{ledger_log::codec as ledger, teaching_log as teaching};
 
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{Append, BatchId, ObjectId, RequestId, SealedBatch};
+use jojobot_domain::log::{Append, BatchId, ObjectId, RequestId, RunId, SealedBatch};
 use jojobot_domain::request::events::{
     AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
-use jojobot_domain::teaching::events::{RunId, TeachingEvent};
+use jojobot_domain::teaching::events::TeachingEvent;
 
 fn request() -> Request {
     Request {
@@ -348,13 +348,13 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
             .replica
             .projection
             .teaching
-            .has_contact(&RunId("homer".into()), "claims")
+            .told(&RunId("homer".into()), "claims")
     );
     assert!(
         full.replica
             .projection
             .teaching
-            .has_contact(&RunId("marge".into()), "mail")
+            .told(&RunId("marge".into()), "mail")
     );
     assert_eq!(
         full.replica
@@ -566,7 +566,7 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
             .replica
             .projection
             .teaching
-            .has_contact(&RunId("marge".into()), "mail")
+            .told(&RunId("marge".into()), "mail")
     );
     assert_eq!(
         restored

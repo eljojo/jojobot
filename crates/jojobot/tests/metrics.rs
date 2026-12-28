@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 25] = [
+const SEAM_SITES: [&str; 24] = [
     "admit_behind",
     "admit_import",
     "applied",
@@ -141,11 +141,10 @@ const SEAM_SITES: [&str; 25] = [
     "settle",
     "snapshot",
     "staged_unknown",
-    "teaching_read",
 ];
 
 /// The values the `rail` label of the store operation series can take.
-const STORE_RAILS: [&str; 4] = ["teachings", "memory", "mailboxes", "requests"];
+const STORE_RAILS: [&str; 4] = ["memory", "mailboxes", "requests", "bookkeeping"];
 
 #[tokio::test]
 async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_no_metrics() {
@@ -308,9 +307,8 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 }
                 "status" => value.len() == 3 && value.chars().all(|c| c.is_ascii_digit()),
                 "verb" => verbs.contains(value) || value == "unserved",
-                "refusal_code" => {
-                    jojobot_mcp::observe::bounded_refusal_code(value) == value.as_str()
-                }
+                // A code is a name of this build: letters, and never what a caller sent.
+                "refusal_code" => value.chars().all(|c| c.is_ascii_alphabetic()),
                 "outcome" if family.starts_with("jojobot_store_operation") => {
                     matches!(value.as_str(), "ok" | "refused" | "store_error")
                 }
@@ -367,7 +365,6 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
             "members_check",
             "served_read",
             "session_mark",
-            "teaching_read",
         ] {
             assert!(has(&all, family, &[("site", site)]), "{site}: {text}");
         }

@@ -150,14 +150,9 @@ impl SessionRegistry {
         Self::default()
     }
 
-    /// Count one call this run made, so a thing shown can say how many calls
-    /// ago it was. **Keyed by the run's public name**, and a name the registry
-    /// does not hold is not counted: nothing is allocated for a stranger.
-    pub(crate) fn note_call(&self, name: &str) {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .tick(name);
+    /// What each session was served.
+    pub(crate) fn seen(&self) -> std::sync::MutexGuard<'_, crate::seen::Ledger> {
+        self.seen.lock().expect("the seen ledger is poisoned")
     }
 
     /// Count one starred rule of `bot` that this run unstarred.
@@ -178,94 +173,6 @@ impl SessionRegistry {
             .get(&(name.to_string(), bot.to_string()))
             .copied()
             .unwrap_or(0)
-    }
-
-    pub(crate) fn note_names(&self, name: &str, returned: Vec<crate::seen::Shown>) {
-        if returned.is_empty() {
-            return;
-        }
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .record(name, returned);
-    }
-
-    /// Remember how the things a read served stood at that moment.
-    pub(crate) fn note_held(
-        &self,
-        name: &str,
-        served: Vec<(crate::seen::Held, crate::seen::Version)>,
-    ) {
-        if served.is_empty() {
-            return;
-        }
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .hold(name, served);
-    }
-
-    /// What one run holds, and how each stood when it was served.
-    pub(crate) fn held_by(&self, name: &str) -> Vec<(crate::seen::Held, crate::seen::Version)> {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .held_by(name)
-    }
-
-    /// Remember which parts of the things a read served the session received.
-    pub(crate) fn note_shapes(
-        &self,
-        name: &str,
-        shapes: Vec<(crate::seen::Held, crate::seen::Shape)>,
-    ) {
-        if shapes.is_empty() {
-            return;
-        }
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .hold_shapes(name, shapes);
-    }
-
-    /// Which texts of each held thing a run was served.
-    pub(crate) fn shapes_by(
-        &self,
-        name: &str,
-    ) -> std::collections::HashMap<crate::seen::Held, crate::seen::Shape> {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .shapes_by(name)
-    }
-
-    /// Forget everything one run was shown and asked about.
-    pub(crate) fn forget_shown(&self, name: &str) {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .forget_session(name);
-    }
-
-    /// Drop a merged-away handle from what every session was shown.
-    pub(crate) fn note_merged(&self, handle: &str) {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .forget(handle);
-    }
-
-    /// Ask, once, about the thing a creation sits beside. See [`crate::seen`].
-    pub(crate) fn consult_creation(
-        &self,
-        sid: &str,
-        created: &crate::seen::Creation,
-        is_rare: &dyn Fn(&str) -> bool,
-    ) -> Option<crate::seen::Noticed> {
-        self.seen
-            .lock()
-            .expect("the seen ledger is poisoned")
-            .consult(sid, created, is_rare)
     }
 
     /// **Wait for the right to place sections under `key`**, and hold it until the
@@ -373,6 +280,3 @@ mod tests {
         assert!(registry.take_offer(&codes[1], &bot("gamma")).is_some());
     }
 }
-
-#[cfg(any(test, feature = "testing"))]
-pub(crate) mod held_values;

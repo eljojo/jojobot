@@ -43,18 +43,7 @@ fn outcome_of(result: &Result<CallToolResponse, McpError>) -> CallOutcome {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string)
     };
-    let code = |body: &serde_json::Value| {
-        body.get("refusal_code")
-            .and_then(serde_json::Value::as_str)
-            .map(|code| {
-                if crate::answer::listed_refusal_code(code) {
-                    code
-                } else {
-                    "unlisted"
-                }
-                .to_string()
-            })
-    };
+    let code = |body: &serde_json::Value| Some(body.get("refusal_code")?.as_str()?.to_string());
     match result {
         Err(error) => CallOutcome::Refused {
             fix_by: error.data.as_ref().and_then(word),

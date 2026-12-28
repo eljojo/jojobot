@@ -25,6 +25,18 @@ impl ReadsLeft {
         self.left_for(what, read);
     }
 
+    /// What was read, or nothing, with `what` named as left out of the answer.
+    pub(crate) fn or_left<T: Default>(
+        &self,
+        what: &'static str,
+        read: Result<T, jojobot_domain::memory::MemoryError>,
+    ) -> T {
+        read.unwrap_or_else(|error| {
+            self.left(what, &error, &error);
+            T::default()
+        })
+    }
+
     /// **Record a note that was left for want of a read already named**, without
     /// logging a failure again. **A pair already held is not held twice**: two
     /// measures of one answer that fail on the same read name it once.
@@ -53,13 +65,7 @@ impl ReadsLeft {
                      whether it reads; for a boot_floor entry, retry the write or call \
                      start_here for the bot.",
         });
-        vec![crate::answer::compose::Layer::new(
-            KEY,
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
-            block,
-        )]
+        vec![crate::answer::compose::Layer::core(KEY, block)]
     }
 
     /// **Put the block on a receipt** when anything was left. A receipt that already

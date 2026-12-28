@@ -112,11 +112,10 @@ impl Jojobot {
         // restating the comparison would be a manufactured justification.
         let mut layers = match restored {
             true => Vec::new(),
-            false => crate::answer::delta_layers(crate::answer::Difference::between(
-                "handle",
-                Some(&args.handle),
-                entity.id.as_str(),
-            )),
+            false => {
+                let named = crate::answer::difference("handle", &args.handle, entity.id.as_str());
+                crate::answer::delta_layers(named.into_iter().collect())
+            }
         };
         layers.extend(changed.layers());
         let mut body = entity_json(&entity);

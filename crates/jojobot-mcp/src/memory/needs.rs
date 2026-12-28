@@ -9,10 +9,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use jojobot_domain::log::claims::Moment;
+use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
 use jojobot_domain::memory::filter::Subject;
-use jojobot_domain::memory::readiness::Work;
-use jojobot_domain::memory::{EntityId, MemoryError};
+use jojobot_domain::memory::readiness::{DEPENDS_ON, Work};
+use jojobot_domain::memory::{EntityId, EntityKind, Fact, MemoryError};
+
+use super::written::Landed;
+use crate::answer::compose::Layer;
+use crate::teaching::*;
 
 /// **The most pieces of work one picture enters.** What the walk reached beyond it is named under
 /// `unread`, with the call that reads on.
@@ -52,6 +57,64 @@ pub fn picture_of(
     bound: usize,
 ) -> Result<Option<Picture>, MemoryError> {
     dependencies::picture(&root.0, &mut reader(now, now.instance()?), bound)
+}
+
+impl Landed<'_> {
+    /// **Name the reads a dependency makes useful, on the first write in a
+    /// session that sets `depends_on`**, beside the hint about a dependency
+    /// that can never finish. Gated on the write setting the key on a
+    /// project's work, never on the verb: a write that sets other keys spends
+    /// nothing, and the four verbs that take `sets` share one ledger row.
+    pub(super) fn depends_on(&self, fact: &Fact) -> Vec<Layer> {
+        let held = names_a_need(fact).then(|| fact.fields[DEPENDS_ON].as_str());
+        let hint = held.map(|held| self.never_finishes(held));
+        let hint = hint.and_then(|hint| self.or_left("hint", hint));
+        let read = held.is_some() && is_project_work(fact.subject.kind());
+        let read = read.then(|| {
+            let (lesson, text) = (DEPENDS_ON_READ_DOMAIN, DEPENDS_ON_READ_TEACHING);
+            Layer::lesson("depends_on_read_note", lesson, text)
+        });
+        hint.into_iter().chain(read).collect()
+    }
+
+    /// **Tell new work that needs nothing, and that nothing needs, how to join
+    /// the tree**, once a session. Gated on the work and on its needs: a write
+    /// that names a need says it already, and a project is not a piece of work to
+    /// finish.
+    pub(super) fn needs_join(&self, made: &EntityId, first: Option<&Fact>) -> Option<Layer> {
+        let alone = made.kind() == Some(EntityKind::WORK) && !first.is_some_and(names_a_need);
+        (alone && self.now.needed_by(made).is_empty())
+            .then(|| Layer::lesson("needs_join_note", NEEDS_JOIN_DOMAIN, NEEDS_JOIN_TEACHING))
+    }
+
+    /// **Name each dependency among `held` that can never finish.** The
+    /// stored value is kept: the work lands and stays blocked. One that cannot be read is left
+    /// out alone.
+    fn never_finishes(&self, held: &str) -> Result<Option<Layer>, MemoryError> {
+        let instance = self.now.instance()?;
+        let never_of = |handle: &str| {
+            let Some(thing) = self.now.found(&EntityId(handle.to_string()))? else {
+                return Ok(false);
+            };
+            let finishes = completion(thing.row.kind.as_token(), &thing.fields()?, instance);
+            Ok(finishes == Completion::Never)
+        };
+        let mut never = jojobot_domain::memory::types::list_items(held);
+        never.retain(|handle| self.or_left("hint", never_of(handle)));
+        Ok((!never.is_empty()).then(|| {
+            crate::answer::hint(format!(
+                "{} can never finish, so this work is never ready on it. To wait on a person, \
+                 write their handle under `waiting_on`.",
+                never.join(", ")
+            ))
+        }))
+    }
+}
+
+/// Whether a claim sets what its thing depends on.
+fn names_a_need(fact: &Fact) -> bool {
+    let held = fact.fields.get(DEPENDS_ON);
+    fact.sets.contains(DEPENDS_ON) && held.is_some_and(|held| !held.trim().is_empty())
 }
 
 /// How a caller reads on past the nodes of a picture the bound or the room left out.

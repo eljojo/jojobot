@@ -1,9 +1,8 @@
 //! **How jojobot answers** — the success envelope, and the one refusal that
 //! belongs to no context.
 //!
-//! Every verb returns through `json_result`. `refuse` builds the common blocked
-//! envelope, and `misused` handles arguments that are each fine and wrong
-//! together. The refusal's words and extra fields live with its context.
+//! `refuse` builds the common blocked envelope, and `misused` handles arguments that are each
+//! fine and wrong together. The refusal's words and extra fields live with its context.
 
 use super::*;
 
@@ -22,107 +21,27 @@ pub mod routes;
 #[cfg(test)]
 mod selection_tests;
 
-/// A nested refusal keeps the same body native until its parent is rendered.
-pub(crate) trait RefusalOutput {
-    fn from_refusal(body: serde_json::Value) -> Self;
-}
-
-impl RefusalOutput for serde_json::Value {
-    fn from_refusal(body: serde_json::Value) -> Self {
-        body
-    }
-}
-
-impl RefusalOutput for compose::Answer {
-    fn from_refusal(body: serde_json::Value) -> Self {
-        Self::new(body, Vec::new())
-    }
-}
-
-/// Build the common refusal envelope without changing a lane's extra fields.
-pub(crate) fn refuse<R: RefusalOutput>(
+/// **The envelope of every refusal.** `extra` is what the context adds; what it says itself of
+/// the envelope's own keys stands.
+pub(crate) fn refuse(
     code: &'static str,
     way: impl Into<WayForward>,
     attempted: Option<serde_json::Value>,
     mut extra: serde_json::Value,
-) -> R {
-    assert!(listed_refusal_code(code), "unlisted refusal code");
-    let fields = extra
-        .as_object_mut()
-        .expect("refusal extra fields are an object");
+) -> compose::Answer {
+    let fields = extra.as_object_mut().expect("refusal fields are an object");
     fields.entry("status").or_insert("blocked".into());
     fields.entry("refusal_code").or_insert(code.into());
     fields.entry("wrote").or_insert(false.into());
     if let Some(attempted) = attempted {
         fields.entry("attempted").or_insert(attempted);
     }
-    way.into().write_into(&mut extra);
-    R::from_refusal(extra)
-}
-
-/// Codes owned by context constructors rather than an error enum.
-pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
-    "AddEntity",
-    "AskForCode",
-    "AskedByName",
-    "BlockedResult",
-    "BoardUnread",
-    "BootingUnknown",
-    "BoxMoved",
-    "CheckIn",
-    "Declared",
-    "DeclinedOrLifted",
-    "HandleDeclined",
-    "HandleTaken",
-    "InvalidArguments",
-    "ListSent",
-    "MailboxBlocked",
-    "MailboxBlockedBody",
-    "MailboxDeclinedArms",
-    "MailboxMalformed",
-    "MailboxNotYourMessage",
-    "MailboxQuarantined",
-    "MailboxQuarantinedOnPurpose",
-    "MailboxRenameWouldChangeWhoMayRead",
-    "MarkReviewedInBulk",
-    "MemoryDeclinedArms",
-    "MemoryRefusal",
-    "NearName",
-    "NoBoxFor",
-    "NoSuchAddressee",
-    "NoSuchView",
-    "NotYours",
-    "OperatorPostNotAllowed",
-    "OperatorsBox",
-    "PrivateBox",
-    "ProtocolError",
-    "RefusalForFoldMoves",
-    "RefusesAHandWrittenDueMoment",
-    "RefusesAHandWrittenReviewStamp",
-    "RefusesAMessageId",
-    "RefusesANonPersonOperator",
-    "RenameEntity",
-    "RenameWouldUnseatTheOperator",
-    "SessionNothingToAmend",
-    "SessionRefusal",
-    "SessionUnbound",
-    "SubjectDeclined",
-    "TooBigToRead",
-    "UnknownArgument",
-    "UnknownOwner",
-    "Unreadable",
-    "UpdateEntity",
-    "VerifyCode",
-    "WindowUnjudged",
-    "WrapSession",
-];
-
-pub(crate) fn listed_refusal_code(code: &str) -> bool {
-    CONTEXT_REFUSAL_CODES.contains(&code)
-        || jojobot_domain::memory::DECLINED_CODES
-            .iter()
-            .any(|(listed, _)| *listed == code)
-        || crate::memory::declined::KIND_CODES.contains(&code)
+    let way = way.into();
+    if let Some(fix_by) = way.fix_by {
+        fields.insert(FixBy::KEY.into(), fix_by.as_token().into());
+    }
+    fields.insert("how_to_proceed".into(), way.text.into());
+    compose::Answer::new(extra, Vec::new())
 }
 
 /// **What a refusal unlocks — never a deficit to avoid** (decision log 261,
@@ -138,88 +57,48 @@ pub(crate) fn listed_refusal_code(code: &str) -> bool {
 /// on their own. A session that has never read decision log 261 still
 /// cannot write a bare rejection, because the type refuses to hold one.
 pub(crate) struct WayForward {
-    text: String,
-    /// The word.
-    fix_by: Option<FixBy>,
-    refusal_code: Option<&'static str>,
+    pub(crate) text: String,
+    /// Who gets the call past the refusal, where that is known.
+    pub(crate) fix_by: Option<FixBy>,
 }
 
 pub(crate) use jojobot_domain::memory::FixBy;
 
 impl WayForward {
-    fn with(fix_by: Option<FixBy>, text: impl Into<String>) -> Self {
+    pub(crate) fn new(fix_by: Option<FixBy>, text: impl Into<String>) -> Self {
         let text = text.into();
         assert!(
             !text.trim().is_empty(),
             "a refusal was built with no way forward — every blocked result must say what it \
              unlocks (decision log 261, 262)",
         );
-        WayForward {
-            text,
-            fix_by,
-            refusal_code: None,
-        }
+        WayForward { text, fix_by }
     }
 
     /// A refusal only a person can resolve: stored damage, or a decision that
     /// is theirs. Sending the call again will not help.
     pub(crate) fn person(text: impl Into<String>) -> Self {
-        Self::with(Some(FixBy::Person), text)
+        Self::new(Some(FixBy::Person), text)
     }
 
-    /// A refusal the same call gets past: what it judged moved while it ran.
+    /// A refusal the same call gets past: what it judged moved while it ran, or a store could
+    /// not be read.
     pub(crate) fn retry(text: impl Into<String>) -> Self {
-        Self::with(Some(FixBy::Retry), text)
-    }
-
-    /// A refusal because the memory store could not be read: an outage, so `retry`.
-    pub(crate) fn memory_store_failure(text: impl Into<String>) -> Self {
-        Self::with(Some(FixBy::Retry), text)
-    }
-
-    /// **The one place a blocked body gets its way forward and its word.** A
-    /// constructor calls this and never inserts `how_to_proceed` by hand, so a
-    /// refusal cannot leave without a word.
-    pub(crate) fn coded(mut self, code: &'static str) -> Self {
-        assert!(listed_refusal_code(code), "unlisted refusal code");
-        self.refusal_code = Some(code);
-        self
-    }
-
-    /// Apply the error table before the refusal is serialized.
-    pub(crate) fn classified(mut self, word: Option<FixBy>) -> Self {
-        self.fix_by = word;
-        self.refusal_code = None;
-        self
-    }
-
-    pub(crate) fn write_into(&self, body: &mut serde_json::Value) {
-        if let Some(code) = self.refusal_code {
-            body["refusal_code"] = code.into();
-        }
-        if let Some(fix_by) = self.fix_by {
-            body[FixBy::KEY] = fix_by.as_token().into();
-        }
-        body["how_to_proceed"] = self.text.as_str().into();
+        Self::new(Some(FixBy::Retry), text)
     }
 }
 
-/// Build native protocol errors with their metadata before they leave a lane.
-pub(crate) fn protocol_error(
-    rpc_code: rmcp::model::ErrorCode,
-    message: impl Into<std::borrow::Cow<'static, str>>,
-    data: Option<serde_json::Value>,
-    code: &'static str,
-    word: Option<FixBy>,
-) -> McpError {
-    let mut data = data
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    data.entry("refusal_code").or_insert(code.into());
-    if let Some(word) = word {
-        data.insert(FixBy::KEY.to_string(), word.as_token().into());
+/// A bare sentence means the call must change.
+impl<T: Into<String>> From<T> for WayForward {
+    fn from(text: T) -> Self {
+        Self::new(Some(FixBy::Change), text)
     }
-    McpError::new(rpc_code, message, Some(data.into()))
+}
+
+/// A call that is no call: an argument that does not parse.
+pub(crate) fn malformed(message: impl Into<std::borrow::Cow<'static, str>>) -> McpError {
+    let data = serde_json::json!({"refusal_code": "ProtocolError"});
+    McpError::invalid_params(message, Some(data))
 }
 
 /// **The one backstop for a domain error** that a verb surfaces as a protocol error. A fault of
@@ -235,7 +114,11 @@ pub(crate) fn lane_error(error: MemoryError) -> McpError {
         _ => error.to_string(),
     };
     let (code, word, side) = crate::memory::declined::kind_of(&error);
-    protocol_error(side, message, None, code, word)
+    let mut data = serde_json::json!({"refusal_code": code});
+    if let Some(word) = word {
+        data[FixBy::KEY] = word.as_token().into();
+    }
+    McpError::new(side, message, Some(data))
 }
 
 /// The SDK's parameter failure stays an error result with its original text.
@@ -246,13 +129,6 @@ pub(crate) fn parameter_error(
     let mut result = CallToolResult::error(vec![ContentBlock::text(message)]);
     result.structured_content = Some(serde_json::json!({"refusal_code":"InvalidArguments"}));
     result.into()
-}
-
-impl From<String> for WayForward {
-    /// A bare sentence means the call must change.
-    fn from(text: String) -> Self {
-        Self::with(Some(FixBy::Change), text)
-    }
 }
 
 /// **What a refusal says first when the call did not run.** It is true of
@@ -285,12 +161,6 @@ pub(crate) const ROUTE_TO_A_SID: &str = "Call start_here with your bot name; if 
     bot with a run in flight is handed a choice and no key: call start_here again with \
     resume set to the name of the run you are picking up, or to \"new\" for a fresh session.";
 
-impl From<&str> for WayForward {
-    fn from(text: &str) -> Self {
-        WayForward::from(text.to_string())
-    }
-}
-
 /// **A call whose arguments are each fine and wrong together.** Not a malformed
 /// call — every token parsed — so it is not a protocol error: it is a caller
 /// mistake, and those are answers here.
@@ -301,7 +171,7 @@ impl From<&str> for WayForward {
 /// has always carried a candidate-free refusal, so this fits it rather than
 /// stretching it into something that reads like a near miss.
 pub(crate) fn misused(how_to_proceed: impl Into<WayForward>) -> compose::Answer {
-    crate::answer::refuse(
+    refuse(
         "InvalidArguments",
         how_to_proceed,
         None,
@@ -354,43 +224,16 @@ pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: 
     format!("Looked through {looked_through}. Left out: {left_out}. To widen: {widen}")
 }
 
-/// Keep a JSON core native until the dispatcher selects the complete answer.
-pub(crate) fn json_result(body: &serde_json::Value) -> Result<compose::Answer, McpError> {
-    Ok(compose::Answer::new(body.clone(), Vec::new()))
-}
-
-/// **Move the body to where the agreed revision reads it.**
-///
-/// Every verb writes one JSON body into a text block, which is the only place
-/// a client older than `2026-07-28` can read it. That revision added
-/// `structuredContent`, where the same body arrives as an object rather than
-/// as a string the caller has to parse.
-///
-/// **The body moves rather than being copied.** The spec permits a server to
-/// send both, and most do; here it would put the whole body on the wire twice
-/// for a reader that has it already. Nothing else this surface does ships a
-/// caller what it demonstrably holds, and a duplicate of the answer is the
-/// plainest case of that.
-///
-/// **An answer this cannot read is left exactly as the verb wrote it**, for the
-/// reason the status bar leaves one alone: rewriting a body it does not
-/// understand is worse than not touching it.
-pub(crate) fn structure(answered: &mut CallToolResponse) {
-    // Only a completed call carries a body. The other responses are the
-    // protocol asking the client for something.
-    let CallToolResponse::Complete(result) = answered else {
-        return;
-    };
-    let Some(found) = result.content.iter().position(|block| {
-        block.as_text().is_some_and(|text| {
-            serde_json::from_str::<serde_json::Value>(&text.text).is_ok_and(|body| body.is_object())
-        })
-    }) else {
-        return;
-    };
-    let block = result.content.remove(found);
-    let text = block.as_text().expect("the block just matched as text");
-    result.structured_content = serde_json::from_str(&text.text).ok();
+/// **An answer as it goes on the wire.** A client of the agreed revision `2026-07-28` reads the
+/// body as an object, and an older one as the text of a block. Never both: the whole body would
+/// ship twice.
+pub(crate) fn on_the_wire(body: serde_json::Value, structured: bool) -> CallToolResult {
+    if !structured {
+        return CallToolResult::success(vec![ContentBlock::text(body.to_string())]);
+    }
+    let mut result = CallToolResult::success(Vec::new());
+    result.structured_content = Some(body);
+    result
 }
 
 /// **The nulls that mean something, kept by the name of the key.** Every other
@@ -433,121 +276,12 @@ pub(crate) fn strip_nulls(value: &mut serde_json::Value) {
     }
 }
 
-/// **How long a value is once it is served**: the characters of its text with
-/// every null key [`strip_nulls`] drops already gone. A fill that fills a page
-/// against the ceiling measures with this, so it spends the room on what ships
-/// and not on keys the surface removes after the verb returns. It is the same
-/// function the surface strips with, not a second copy of its rule.
+/// **How long a value is once it is served**: the characters of its text without the nulls that
+/// [`strip_nulls`] drops.
 pub(crate) fn served_len(value: &serde_json::Value) -> usize {
-    // A copy is made only when there is a null to take out of it.
-    if !drops_a_null(value) {
-        return value.to_string().chars().count();
-    }
     let mut served = value.clone();
     strip_nulls(&mut served);
     served.to_string().chars().count()
-}
-
-fn drops_a_null(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Object(fields) => fields.iter().any(|(key, held)| {
-            (held.is_null() && !KEPT_NULLS.contains(&key.as_str())) || drops_a_null(held)
-        }),
-        serde_json::Value::Array(items) => items.iter().any(drops_a_null),
-        _ => false,
-    }
-}
-
-/// Apply [`strip_nulls`] to the body of a completed answer. An answer this
-/// cannot read as a JSON object is left exactly as the verb wrote it, for the
-/// reason [`structure`] leaves one alone.
-fn strip_nulls_from(answered: &mut CallToolResponse) {
-    let CallToolResponse::Complete(result) = answered else {
-        return;
-    };
-    for block in &mut result.content {
-        let Some(text) = block.as_text() else {
-            continue;
-        };
-        let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&text.text) else {
-            continue;
-        };
-        if !body.is_object() {
-            continue;
-        }
-        strip_nulls(&mut body);
-        *block = ContentBlock::text(body.to_string());
-    }
-}
-
-/// Shape an answer for the wire.
-pub(crate) fn shape(answered: &mut CallToolResponse, structured: bool) {
-    if structured {
-        structure(answered);
-    }
-}
-
-/// **The answer to a repeated call** is the stored receipt: a retry may be
-/// recovering an answer the caller never received, including its teaching.
-/// The ledger and accounting were spent by the first call, so replay reads
-/// neither.
-pub(crate) fn finish_replay(receipt: CallToolResult, structured: bool) -> CallToolResponse {
-    let mut answered = receipt.into();
-    strip_nulls_from(&mut answered);
-    shape(&mut answered, structured);
-    answered
-}
-
-impl Jojobot {
-    /// Account for the delivered text and store it before transport shaping.
-    pub(crate) async fn finish_unshaped(
-        &self,
-        answered: &mut CallToolResponse,
-        caller: Option<&Caller>,
-    ) {
-        // Before the answer is counted and before it moves: what is charged to
-        // the session and what ships are the same text.
-        strip_nulls_from(answered);
-        if let Some(caller) = caller {
-            self.registry.note_call(caller.sid.as_str());
-            self.record_served(answered, caller).await;
-        }
-    }
-
-    /// **Add this answer's own size to the running total of what this
-    /// session has been handed** (rule 264) — characters, counted from the
-    /// same text this call actually ships, after the status bar joins it and
-    /// before `structure` moves it anywhere else.
-    ///
-    /// **Silent when there is nothing to charge it to.** An anonymous
-    /// caller, or a caller whose first write has not landed yet, has no card
-    /// to hold a total on — accounting attaches to a session that already
-    /// exists, exactly as the status bar and every beat do, and a boot that
-    /// does nothing still leaves nothing behind. A store that could not take
-    /// the write is swallowed here for the same reason a mail count is: an
-    /// accounting side-channel must never be why an otherwise-good answer
-    /// fails to reach its caller.
-    async fn record_served(&self, answered: &CallToolResponse, caller: &Caller) {
-        if caller.card.is_none() {
-            return;
-        }
-        let CallToolResponse::Complete(result) = answered else {
-            return;
-        };
-        let chars: u64 = result
-            .content
-            .iter()
-            .filter_map(|block| block.as_text())
-            .map(|text| text.text.chars().count() as u64)
-            .sum();
-        if chars == 0 {
-            return;
-        }
-        // **The day is the run's own**, read the way every day-grained write reads
-        // it, and never the machine's clock.
-        let day = self.accounting_day(Some(caller));
-        self.counting.add_served(caller.sid.as_str(), chars, day);
-    }
 }
 
 /// **What an answer says of the items it did not carry**: how many, and the one
@@ -566,25 +300,10 @@ pub(crate) fn not_shown(count: usize, offset: usize, what: &str) -> serde_json::
     })
 }
 
-/// **The room an answer keeps for the block that names what a list left out,
-/// with the key it rides under, at its widest.** A fill counts the rest of its
-/// answer, subtracts this, and spends what is left on its items. The key is part
-/// of the block's cost: a fill that measured the block alone passed the ceiling
-/// by the key whenever its items added up inside that window. The block is
-/// measured with the largest numbers a count and an offset can hold, so no real
-/// block of `what` is wider.
+/// The characters of that block and its key at their widest: with the largest numbers a count
+/// and an offset can hold.
 pub(crate) fn widest_not_shown(what: &str) -> usize {
-    under_key("not_shown", &not_shown(usize::MAX, usize::MAX, what))
-}
-
-/// **The characters a block takes in an answer, with the key it rides under.**
-/// Every fill that keeps room for a block naming what it left out counts that
-/// block here, so the key is never left out of the sum. The comma that joins it
-/// to its neighbour is not counted.
-pub(crate) fn under_key(key: &str, block: &serde_json::Value) -> usize {
-    let mut keyed = serde_json::Map::new();
-    keyed.insert(key.to_string(), block.clone());
-    serde_json::Value::Object(keyed).to_string().chars().count()
+    served_len(&serde_json::json!({"not_shown": not_shown(usize::MAX, usize::MAX, what)}))
 }
 
 // ── what a write says about itself ──────────────────────────────────────────
@@ -597,116 +316,34 @@ pub(crate) fn counted(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
 
-/// **One field the store did not keep as the caller sent it.**
-///
-/// `sent` is what the caller wrote and `stored` is what the record carries.
-/// **A value the caller never sent is not a difference** — it was defaulted,
-/// and the receipt already states every defaulted value on its own key. The
-/// distinction is the whole point: a default is jojobot filling a gap, and a
-/// difference is jojobot overruling a choice.
-pub(crate) struct Difference {
-    /// **Owned rather than static**, because a verb may substitute inside a
-    /// structure a caller named: a closed set belongs to one key, and a line
-    /// that could not say which key would leave a reader to guess.
-    pub(crate) field: String,
-    pub(crate) sent: String,
-    pub(crate) stored: String,
-    /// **Why this verb stores something else here**, where it has a reason.
-    ///
-    /// ⚠️ **A difference is not a fault**, and without a reason it reads as
-    /// one. The check-in path substitutes because the record it builds mixes a
-    /// caller's sentence with a computed schedule, and a caller told only that
-    /// its value was replaced learns to distrust a verb that did the right
-    /// thing.
-    ///
-    /// **It says what the stored value is and why the record can carry no
-    /// other — a fact about the record, never about how the server went about
-    /// the write** (rule 158). `None` where nothing needs explaining: a
-    /// sentence restating the comparison is noise wearing the shape of help.
-    pub(crate) because: Option<&'static str>,
+/// **One field the store did not keep as the caller sent it**, or None when the two agree. A value the caller never sent was defaulted, and the receipt states
+/// every default on its own key: a default is jojobot filling a gap, and a difference is jojobot
+/// overruling a choice.
+pub(crate) fn difference(
+    field: impl Into<String>,
+    sent: &str,
+    stored: &str,
+) -> Option<serde_json::Value> {
+    (!sent.eq_ignore_ascii_case(stored))
+        .then(|| serde_json::json!({"field": field.into(), "sent": sent, "stored": stored}))
 }
 
-impl Difference {
-    /// The difference between what a caller sent for `field` and what was
-    /// stored, or `None` when the caller sent nothing or the two agree.
-    ///
-    /// **Deterministic, and a comparison over declared data**: two tokens are
-    /// equal or they are not, and nothing here judges whether the substitution
-    /// was right.
-    pub(crate) fn between(
-        field: impl Into<String>,
-        sent: Option<&str>,
-        stored: &str,
-    ) -> Option<Self> {
-        Self::converted(field, sent, stored, None)
-    }
-
-    /// The same comparison, carrying the reason this verb stores something
-    /// else here.
-    pub(crate) fn converted(
-        field: impl Into<String>,
-        sent: Option<&str>,
-        stored: &str,
-        because: Option<&'static str>,
-    ) -> Option<Self> {
-        let sent = sent?;
-        (!sent.eq_ignore_ascii_case(stored)).then(|| Self {
-            field: field.into(),
-            sent: sent.to_string(),
-            stored: stored.to_string(),
-            because,
-        })
-    }
-}
-
-/// **Name the values the store did not keep as they were sent.**
-///
-/// **Silent when nothing differs**, and that is not a saving: a line printed on
-/// every write is one a reader learns to skip, and it would be gone from view
-/// on the write that needed it. The key is absent rather than empty for the
-/// same reason a reader must never infer withheld from missing — here there is
-/// nothing withheld to tell them about.
-pub(crate) fn delta_layers(
-    differences: impl IntoIterator<Item = Difference>,
-) -> Vec<compose::Layer> {
-    let differences: Vec<Difference> = differences.into_iter().collect();
+/// **Name the values the store did not keep as they were sent.** Silent when nothing differs: a
+/// line printed on every write is one a reader learns to skip.
+pub(crate) fn delta_layers(differences: Vec<serde_json::Value>) -> Vec<compose::Layer> {
     if differences.is_empty() {
         return Vec::new();
     }
-    let layer_delta = compose::Layer::core(
-        "delta",
-        differences
-            .iter()
-            .map(|d| {
-                serde_json::json!({
-                    "field": d.field.as_str(),
-                    "sent": d.sent,
-                    "stored": d.stored,
-                    "because": d.because,
-                })
-            })
-            .collect::<Vec<_>>()
-            .into(),
-    );
-    // **The fields only.** `delta` already holds what was sent, what was kept
-    // and why, whole, so a line that printed them again would put the caller's
+    // **The fields only.** `delta` already holds what was sent and what was kept,
+    // whole, so a line that printed them again would put the caller's
     // own text in the answer twice.
-    let layer_delta_note = compose::Layer::new(
-        "delta_note",
-        compose::Kind::Note,
-        compose::Tier::Medium,
-        "recall",
-        format!(
-            "stored differs from sent on: {}; see delta",
-            differences
-                .iter()
-                .map(|d| d.field.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-        .into(),
-    );
-    vec![layer_delta, layer_delta_note]
+    let fields = differences.iter().filter_map(|d| d["field"].as_str());
+    let fields = fields.collect::<Vec<_>>().join(", ");
+    let note = format!("stored differs from sent on: {fields}; see delta");
+    vec![
+        compose::Layer::core("delta", differences),
+        compose::Layer::note("delta_note", note),
+    ]
 }
 
 /// How many bytes of the removed or inserted words a receipt shows. Over this
@@ -720,9 +357,7 @@ const TEXT_EDIT_SHOWN_BYTES: usize = 240;
 /// The words are cut at [`TEXT_EDIT_SHOWN_BYTES`] on a character boundary, and a
 /// cut is marked with `removed_cut` (or `inserted_cut`) and the full length
 /// beside it. A cut that marked nothing would read as the whole.
-pub(crate) fn text_edit_layers(
-    edited: &jojobot_domain::memory::text_edit::TextEdited,
-) -> Vec<compose::Layer> {
+pub(crate) fn text_edit(edited: &jojobot_domain::memory::text_edit::TextEdited) -> compose::Layer {
     let mut shown = serde_json::json!({
         "field": edited.field.as_str(),
         "bytes_before": edited.bytes_before,
@@ -730,17 +365,14 @@ pub(crate) fn text_edit_layers(
         "changed_span": {"start": edited.start, "end": edited.end},
     });
     for (key, words) in [("removed", &edited.removed), ("inserted", &edited.inserted)] {
-        let mut end = words.len().min(TEXT_EDIT_SHOWN_BYTES);
-        while !words.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = words.floor_char_boundary(TEXT_EDIT_SHOWN_BYTES);
         shown[key] = words[..end].into();
         if end < words.len() {
             shown[format!("{key}_cut")] = true.into();
             shown[format!("{key}_bytes")] = words.len().into();
         }
     }
-    vec![compose::Layer::core("text_edit", shown)]
+    compose::Layer::core("text_edit", shown)
 }
 
 /// **Say when an explicit `recorded_at` differs from the day this run is
@@ -750,22 +382,15 @@ pub(crate) fn text_edit_layers(
 /// from. A different question from [`delta_layers`]: that one is about what
 /// the STORE kept versus what was sent; this is about the caller's own
 /// argument versus the frame their run is already working in.
-pub(crate) fn recorded_at_mismatch_layers(
+pub(crate) fn recorded_at_mismatch(
     run_day: jiff::civil::Date,
     recorded_at: jiff::civil::Date,
-) -> Vec<compose::Layer> {
-    let layer_recorded_at_note = compose::Layer::new(
-        "recorded_at_note",
-        compose::Kind::Note,
-        compose::Tier::Medium,
-        "recall",
-        format!(
-            "recorded_at names {recorded_at}, which differs from the day this run is in, \
-             {run_day}. Leaving recorded_at off would record this under {run_day}."
-        )
-        .into(),
+) -> compose::Layer {
+    let note = format!(
+        "recorded_at names {recorded_at}, which differs from the day this run is in, {run_day}. \
+         Leaving recorded_at off would record this under {run_day}."
     );
-    vec![layer_recorded_at_note]
+    compose::Layer::note("recorded_at_note", note)
 }
 
 /// **Say which written fields equal what this build ships as their default
@@ -774,28 +399,16 @@ pub(crate) fn recorded_at_mismatch_layers(
 /// what the coincidence means. Silent when nothing echoes, which is every
 /// ordinary call: most fields have no shipped default to echo, and most
 /// callers are not sending one back.
-pub(crate) fn echoes_defaults_layers(keys: &[String]) -> Vec<compose::Layer> {
-    if keys.is_empty() {
-        return Vec::new();
-    }
-    let notes: Vec<serde_json::Value> = keys
-        .iter()
-        .map(|key| {
-            format!(
-                "{key} equals what this build ships as its default today. Stored as you sent \
-                 it, it keeps this value through a later upgrade; left out, it would have \
-                 followed the shipped default instead."
-            )
-            .into()
-        })
-        .collect();
-    vec![compose::Layer::new(
-        "echoes_defaults",
-        compose::Kind::Note,
-        compose::Tier::Medium,
-        "recall",
-        notes.into(),
-    )]
+pub(crate) fn echoes_defaults(keys: &[String]) -> Option<compose::Layer> {
+    let notes = keys.iter().map(|key| {
+        format!(
+            "{key} equals what this build ships as its default today. Stored as you sent it, it \
+             keeps this value through a later upgrade; left out, it would have followed the \
+             shipped default instead."
+        )
+    });
+    let notes: Vec<_> = notes.collect();
+    (!notes.is_empty()).then(|| compose::Layer::note("echoes_defaults", notes))
 }
 
 /// **State what now stands, and what this write left alone.**
@@ -809,31 +422,18 @@ pub(crate) fn echoes_defaults_layers(keys: &[String]) -> Vec<compose::Layer> {
 /// displaced something says so: *"nothing was removed"* on a write that removed
 /// something is a false promise in the one place a caller has been taught to
 /// trust, which is worse than saying nothing at all.
-pub(crate) fn postcondition_layers(line: String) -> Vec<compose::Layer> {
-    vec![compose::Layer::core("postcondition", line.into())]
-}
-
-/// **Say that the keys a write set landed on its subject and a thing it names
-/// received none of them.** The handles of those things on every receipt, and
-/// under its own key one sentence that says which keys and how each thing was
-/// named. The sentence is taught once a session.
-pub(crate) fn keys_missed_a_named_thing_layers(
-    said: String,
-    handles: Vec<String>,
-) -> Vec<compose::Layer> {
-    vec![
-        compose::Layer::core("a_named_thing_did_not_receive_them", handles.into()),
-        receipt_note("keys_missed_note", said.into()),
-    ]
+pub(crate) fn postcondition(line: String) -> compose::Layer {
+    compose::Layer::core("postcondition", line)
 }
 
 /// **Which keys of a claim reached the thing it is about, and which stayed on
 /// the record.** Two lists, always both when a claim carries keys, so a reader
 /// never has to infer the second from the first.
-pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> Vec<compose::Layer> {
-    let layer_reached_the_thing = compose::Layer::core("reached_the_thing", reached.into());
-    let layer_stayed_on_the_record = compose::Layer::core("stayed_on_the_record", stayed.into());
-    vec![layer_reached_the_thing, layer_stayed_on_the_record]
+pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> [compose::Layer; 2] {
+    [
+        compose::Layer::core("reached_the_thing", reached),
+        compose::Layer::core("stayed_on_the_record", stayed),
+    ]
 }
 
 /// **Tell a caller, first, that a key it sent as one of a claim's own fields did
@@ -842,86 +442,54 @@ pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> Vec<com
 /// The key's name sorts before every other key of a receipt, so the sentence is
 /// the first thing in the text a reader gets: paid runs read the lists of keys
 /// that stayed 465 to 790 characters in and kept going. One sentence per key.
-pub(crate) fn keys_stayed_off_the_thing_layers(
+pub(crate) fn keys_stayed_off_the_thing(
     thing: &jojobot_domain::memory::EntityId,
     keys: &[&String],
-) -> Vec<compose::Layer> {
-    if keys.is_empty() {
-        return Vec::new();
-    }
-    let said = keys
-        .iter()
-        .map(|key| {
-            format!(
-                "{thing} does not hold {key}; a read or filter on {key} will not find it. If \
-                 {key} is a property of {thing}, send it in sets."
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    vec![compose::Layer::core(
-        "a_key_stayed_off_the_thing",
-        said.into(),
-    )]
-}
-
-/// **Which keys a thing lost when a record was taken off it.** Always present on
-/// the receipt of an archive or a retraction, empty included, so a caller reads
-/// "no key left" rather than inferring it from a missing field.
-pub(crate) fn left_the_thing_layers(left: Vec<String>) -> Vec<compose::Layer> {
-    vec![compose::Layer::core("left_the_thing", left.into())]
+) -> Option<compose::Layer> {
+    let said = keys.iter().map(|key| {
+        format!(
+            "{thing} does not hold {key}; a read or filter on {key} will not find it. If {key} is \
+             a property of {thing}, send it in sets."
+        )
+    });
+    let said = said.collect::<Vec<_>>().join(" ");
+    (!said.is_empty()).then(|| compose::Layer::core("a_key_stayed_off_the_thing", said))
 }
 
 /// **A hint, for the release in which it is useful.** One sentence on the receipt
 /// of the write that earned it, and absent from every other.
-pub(crate) fn hint_layers(
-    hint: String,
-    tier: compose::Tier,
-    returned_by: &'static str,
-) -> Vec<compose::Layer> {
-    vec![compose::Layer::new(
-        "hint",
-        compose::Kind::Suggestion,
-        tier,
-        returned_by,
-        hint.into(),
-    )]
+pub(crate) fn hint(words: String) -> compose::Layer {
+    compose::Layer::note("hint", words).weighing(compose::Weight::Suggestion)
 }
 
 /// **Say what day a resumed run is in, when the resuming call named none of
 /// its own.** A call that states its own day answers in that frame and needs
 /// no note — this is for the caller who sent nothing and would otherwise
 /// have no way to tell "the run already has a day" from "nothing has a day."
-pub(crate) fn resumed_day_layers(started_on: Option<jiff::civil::Date>) -> Vec<compose::Layer> {
+pub(crate) fn resumed_day(started_on: Option<jiff::civil::Date>) -> compose::Layer {
     let note = match started_on {
         Some(day) => format!("This run is in {day}, set by an earlier call."),
         None => "This run has no stated day. The server's clock is used.".to_string(),
     };
-    vec![compose::Layer::core("day_note", note.into())]
+    compose::Layer::core("day_note", note)
 }
 
-/// A receipt explanation stays owed until it is selected for the caller.
-pub(crate) fn receipt_note(name: &'static str, body: serde_json::Value) -> compose::Layer {
-    compose::Layer::new(
-        name,
-        compose::Kind::Note,
-        compose::Tier::Medium,
-        "recall",
-        body,
-    )
-    .taught_once(format!("receipt-note:{name}"))
-    .outside_the_budget()
+/// This, or null when it holds nothing: an answer drops a key that holds null.
+pub(crate) fn any(held: impl Into<serde_json::Value>) -> serde_json::Value {
+    let held = held.into();
+    let empty = held.as_array().is_some_and(Vec::is_empty)
+        || held.as_object().is_some_and(serde_json::Map::is_empty);
+    if empty { Default::default() } else { held }
 }
 
-/// Build a teaching without consuming its domain. The caller attaches the domain.
-pub(crate) fn teaching_layer(
+/// What a key of a receipt means, told once a run.
+pub(crate) fn receipt_note(
     name: &'static str,
-    tier: compose::Tier,
-    returned_by: &'static str,
-    content: &str,
+    body: impl Into<serde_json::Value>,
 ) -> compose::Layer {
-    compose::Layer::new(name, compose::Kind::Note, tier, returned_by, content.into())
-        .in_slot("teaching")
+    compose::Layer::note(name, body)
+        .weighing(compose::Weight::Told)
+        .taught_once(format!("receipt-note:{name}"))
 }
 
 /// **Say when a type NAME this call resolved has a caller's own declaration
@@ -932,48 +500,18 @@ pub(crate) fn teaching_layer(
 /// shape is the same silence `declare_type`'s own refusal used to carry
 /// before it named this too.
 ///
-/// **Once per name, never per object matched against it.** `declare_type`'s
-/// own refusal already covers a caller who tries to redeclare the name; this
-/// is for the query path that never gets that far, because it never tries to
-/// write.
-///
-/// **Silent when nothing was ever displaced under this name** — the ordinary
-/// case, and the positive this note rests on. Appends rather than overwrites,
-/// when `answers_type` and `fits_type` name two
-/// different displaced types in the same call, and a single key either could
-/// overwrite would silently drop one.
-pub(crate) fn type_displaced_layers(
-    layer_name: &'static str,
-    name: &str,
-    displaced: Option<&Displaced>,
-    tier: compose::Tier,
-    returned_by: &'static str,
-) -> Vec<compose::Layer> {
-    let Some(displaced) = displaced else {
-        return Vec::new();
-    };
+/// **Once per name, never per object matched against it**, and silent when nothing was ever
+/// displaced under this name.
+pub(crate) fn type_displaced(name: &str, displaced: &Displaced) -> compose::Layer {
+    let keys: Vec<_> = displaced.fields.iter().map(|f| f.key.as_str()).collect();
     let note = format!(
         "'{name}' held keys {}, declared by a caller, until {}, when the software's own \
          declaration took the name over. What follows is matched against the software's keys, \
          not those.",
-        displaced
-            .fields
-            .iter()
-            .map(|f| f.key.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
+        keys.join(", "),
         displaced.replaced_on,
     );
-    vec![
-        compose::Layer::new(
-            layer_name,
-            compose::Kind::Note,
-            tier,
-            returned_by,
-            note.into(),
-        )
-        .in_slot("type_displaced"),
-    ]
+    compose::Layer::note("type_displaced", note).in_slot("type_displaced")
 }
 
 #[cfg(test)]
@@ -1212,14 +750,14 @@ mod tests {
             .expect("materialized by the journal write above");
 
         jojobot.counting.settle().await;
-        let handed = crate::session::testing::run_named(&jojobot, handed_card.as_str());
-        let untouched = crate::session::testing::run_named(&jojobot, untouched_card.as_str());
+        let handed = jojobot.run_of_card(&handed_card).expect("read ok");
+        let untouched = jojobot.run_of_card(&untouched_card).expect("read ok");
         assert_eq!(
-            handed.served, 460,
+            handed.served_chars, 460,
             "the two recorded answers total: {handed:?}"
         );
         assert_eq!(
-            untouched.served, 0,
+            untouched.served_chars, 0,
             "a session record_served was never called for reads zero: {untouched:?}"
         );
     }
@@ -1304,27 +842,5 @@ mod tests {
         ] {
             assert!(KEPT_NULLS.contains(&kept), "{kept}");
         }
-    }
-
-    /// **The three words, each from its own constructor, and the word is the
-    /// key's value on the wire.** Pinned as literals because the spelling is
-    /// served and nothing outside this process declares it: a caller branches on
-    /// these three strings.
-    #[test]
-    fn each_constructor_writes_its_own_word_beside_the_prose() {
-        for (way, word) in [
-            (
-                WayForward::from("send a different call".to_string()),
-                "change",
-            ),
-            (WayForward::person("a person has to repair it"), "person"),
-        ] {
-            let mut body = serde_json::json!({"status": "blocked"});
-            way.write_into(&mut body);
-            assert_eq!(body["fix_by"], word, "{body}");
-            assert!(body["how_to_proceed"].is_string(), "{body}");
-        }
-        assert_eq!(FixBy::KEY, "fix_by");
-        assert_eq!(FixBy::Retry.as_token(), "retry");
     }
 }

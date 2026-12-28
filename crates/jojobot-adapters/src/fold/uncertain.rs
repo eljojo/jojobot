@@ -3,7 +3,6 @@
 use crate::writer::LOCK_HELD;
 use crate::writer::sql::StoreError;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::teaching::TeachingError;
 
 macro_rules! classify {
     ($error:ty, $native:expr) => {
@@ -38,7 +37,6 @@ fn unreached(why: &str, store: &str) -> String {
 }
 
 classify!(MemoryError, |why| unreached(&why, "memory"));
-classify!(TeachingError, |why| why);
 classify!(jojobot_domain::log::LogError, |why| why);
 
 #[cfg(test)]

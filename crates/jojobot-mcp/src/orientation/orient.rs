@@ -6,7 +6,7 @@
 
 use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Tier};
+use crate::answer::compose::{Answer, Layer};
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::log::claims::turn::{Ask, Start, Word};
 use jojobot_domain::log::mail::Post;
@@ -167,19 +167,15 @@ impl BootView<'_> {
                 }),
             ),
             instance,
-            operator: Layer::new(
+            operator: Layer::core(
                 "operator",
-                Kind::Core,
-                Tier::High,
-                "start_here",
                 Jojobot::operator_value_from(fields.map(|fields| {
                     fields
                         .get(super::instance_zone::INSTANCE_OPERATOR_KEY)
                         .map(|raw| raw.trim())
                         .filter(|raw| !raw.is_empty())
                         .map(|raw| EntityId(raw.into()))
-                }))
-                .into(),
+                })),
             ),
         })
     }
@@ -612,13 +608,7 @@ impl Jojobot {
                 instance: super::instance_zone::instance_zone_from(Err(MemoryError::Store(
                     "the claims State cannot answer".into(),
                 ))),
-                operator: Layer::new(
-                    "operator",
-                    Kind::Core,
-                    Tier::High,
-                    "start_here",
-                    super::instance_zone::operator_unreadable().into(),
-                ),
+                operator: Layer::core("operator", super::instance_zone::operator_unreadable()),
             },
         };
         if let Some(bot) = bot
@@ -765,7 +755,7 @@ impl Jojobot {
             .map(offer_answer_left_out);
         let skills_listed = skills::index(self.skills, bot);
         let floor_len = left_out.as_ref().map_or(0, |block| {
-            answer::under_key("left_out", &serde_json::json!([block]))
+            answer::served_len(&serde_json::json!({"left_out": [block]}))
         }) + floor_len(
             brief,
             &snapshot,
@@ -836,7 +826,7 @@ impl Jojobot {
         // whole essay is `essay_for_boot`'s own note, already built there:
         // a named boot's core-only is a rule, and an anonymous boot's cut
         // names exactly which units were left out.
-        let layer = |name, body| Layer::new(name, Kind::Core, Tier::High, "start_here", body);
+        let layer = |name, body| Layer::core(name, body);
         let mut layers = vec![layer("session", session)];
         // **The zone this boot answered days in, and who named it** — the
         // session, the instance, the run it resumed, or neither.

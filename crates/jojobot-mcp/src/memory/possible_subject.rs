@@ -6,16 +6,18 @@
 //! claim may be exactly where it belongs. What the receipt owes the writer is
 //! the other candidate and the route that moves a claim.
 
+use super::written::Landed;
 use super::*;
+use crate::answer::compose::{Layer, Weight};
+use crate::teaching::ledger_key;
 
-/// **The ledger row a thing's note spends**, one per thing and session. The
-/// key is the thing's permanent id, so a rename between two writes does not
-/// make a second row.
+/// The lesson a thing's note is, with the thing's permanent id behind it, so a rename between
+/// two writes does not tell it again.
 pub(super) const NOTED_DOMAIN: &str = "possible-subject:";
 
 /// **How many things one note names.** A claim whose words carry a dozen rare
-/// words would otherwise bury the receipt. Things past it are not named and
-/// spend no row, so a later claim can still name them.
+/// words would otherwise bury the receipt. Things past it are not named, so a later claim can
+/// still name them.
 const NAMED_AT_MOST: usize = 3;
 
 /// **The words of a claim a reader could find a thing named in**: its content and
@@ -44,153 +46,60 @@ pub(super) fn points_at(fact: &Fact, parent: Option<&EntityId>, text: &str, id: 
         || text.contains(id.as_str())
 }
 
-/// **One thing a possible-subject note names, and the ledger row naming it
-/// would spend.**
-#[derive(Clone, Debug)]
-struct NamedThing {
-    handle: String,
-    key: String,
-}
-
-/// **A possible-subject note decided and not yet spent.** The things it names
-/// are peeked at, never spent: the owner of the receipt spends their rows only
-/// if the note ships, so a note the budget drops is told again by a later write
-/// that names the same thing.
-#[derive(Clone, Debug)]
-pub(crate) struct PossibleSubject {
-    subject: String,
-    address: String,
-    things: Vec<NamedThing>,
-}
-
-impl PossibleSubject {
-    /// The notes of one answer, each without the things this session was told of already or an
-    /// earlier note of the answer names.
-    pub(crate) fn told(all: Vec<Self>, answer: crate::Answer) -> crate::Answer {
-        use crate::answer::compose::{Kind, Layer, Tier};
-
-        let keys = |all: &[Self]| {
-            all.iter()
-                .flat_map(Self::keys)
-                .map(str::to_string)
-                .collect()
-        };
-        if all.is_empty() {
-            return answer;
-        }
-        answer.with_gated_layers(keys(&all), move |taught| {
-            let mut said = taught.iter().map(|key| key.to_string()).collect();
-            let left = all.iter().filter_map(|one| {
-                let left = one.clone().without(&said)?;
-                said.extend(left.keys().map(str::to_string));
-                Some(left)
-            });
-            let left: Vec<_> = left.collect();
-            let notes: Vec<_> = left.iter().map(Self::note).collect();
-            let (name, note) = ("possible_subject_note", notes.join("\n\n").into());
-            let layer = Layer::new(name, Kind::Suggestion, Tier::High, "recall", note);
-            let told = (!notes.is_empty()).then(|| layer.with_domains(keys(&left)));
-            told.into_iter().collect()
-        })
-    }
-
-    /// The words of the note, naming each thing and the route that moves a claim.
-    pub(crate) fn note(&self) -> String {
-        let first = &self.things[0].handle;
-        let things: Vec<&str> = self
-            .things
-            .iter()
-            .map(|thing| thing.handle.as_str())
-            .collect();
-        format!(
-            "This claim is filed on {} and its content or fields also name {}. It is recorded \
-             where you filed it and nothing was refused. If it belongs on {first} instead, \
-             capture it there with derived_from {}, then archive this one with update_fact \
-             (status: archived).",
-            self.subject,
-            things.join(", "),
-            self.address,
-        )
-    }
-
-    /// The ledger rows the note spends when it ships.
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.things.iter().map(|thing| thing.key.as_str())
-    }
-
-    /// The note without the things whose rows another receipt spent first;
-    /// none when no thing is left to name.
-    pub(crate) fn without(&self, lost: &std::collections::BTreeSet<String>) -> Option<Self> {
-        let things: Vec<NamedThing> = self
-            .things
-            .iter()
-            .filter(|thing| !lost.contains(&thing.key))
-            .cloned()
-            .collect();
-        (!things.is_empty()).then(|| PossibleSubject {
-            subject: self.subject.clone(),
-            address: self.address.clone(),
-            things,
-        })
-    }
-}
-
-impl Jojobot {
-    /// **Note it on the receipt when this claim's words say another known
-    /// thing's whole name or alias** and that thing is not its subject, a ref or
-    /// its edge object.
+impl Landed<'_> {
+    /// **Name each known thing whose whole name or alias the words of `facts` say**, beside the
+    /// claim that does not point at it already. Each is named once a run, and a note that does not
+    /// ship leaves its things for a later write.
     ///
-    /// The comparison is
-    /// [`jojobot_domain::memory::words::named_in_full`]. One shared word is not
-    /// enough: a claim with details holds hundreds of words, and nearly every
-    /// one is rare in some kind of a small store. The write has landed either
-    /// way, and a read that fails adds nothing.
-    pub(crate) async fn possible_subject_candidate(
+    /// One shared word is not enough: a claim with details holds hundreds of words, and nearly
+    /// every one is rare in some kind of a small store.
+    pub(super) fn possible_subject<'a>(
         &self,
-        fact: &Fact,
-        caller: &Caller,
-    ) -> Result<Option<PossibleSubject>, jojobot_domain::memory::MemoryError> {
-        let known = self.reads.list_entities(None)?;
-        let text = claim_text(fact);
-        // **The subject's parent is where a claim on its child belongs**: a
-        // check-in on a rhythm says what was done to the thing the rhythm keeps
-        // up. A parent's children are not left out; a claim on the parent that
-        // names one may belong on the child.
-        let parent = known
-            .iter()
-            .find(|entity| entity.id == fact.subject)
-            .and_then(|entity| entity.parent.as_ref());
-        let points_at = |id: &EntityId| points_at(fact, parent, &text, id);
-        let mut named: Vec<NamedThing> = Vec::new();
-        for entity in jojobot_domain::memory::words::named_in_full(&text, &known) {
-            if named.len() == NAMED_AT_MOST {
-                break;
-            }
-            if points_at(&entity.id) {
-                continue;
-            }
-            // **A thing the build supplies has no permanent id**, so there is
-            // nothing to key its ledger row on, and it is part of the software
-            // rather than a place the operator's claim could belong.
-            let Some(badge) = &entity.badge else {
+        facts: impl IntoIterator<Item = &'a Fact>,
+    ) -> Option<Layer> {
+        let known = self.or_left("possible_subject_note", self.now.rows());
+        let told = |lesson: &str| self.call.server.told(&self.call.caller, lesson);
+        let (mut notes, mut lessons) = (Vec::new(), Vec::new());
+        for fact in facts {
+            let text = claim_text(fact);
+            // **The subject's parent is where a claim on its child belongs**: a check-in on a
+            // rhythm says what was done to the thing the rhythm keeps up. A parent's children are
+            // not left out; a claim on the parent that names one may belong on the child.
+            let subject = known.iter().find(|entity| entity.id == fact.subject);
+            let parent = subject.and_then(|entity| entity.parent.as_ref());
+            let named = jojobot_domain::memory::words::named_in_full(&text, &known).into_iter();
+            let untold = named
+                .filter(|entity| !points_at(fact, parent, &text, &entity.id))
+                .filter_map(|entity| {
+                    // A thing the build supplies has no permanent id: it is part of the software
+                    // and not a place the operator's claim could belong.
+                    let lesson = ledger_key(NOTED_DOMAIN, entity.badge.as_ref()?);
+                    (!told(&lesson)).then_some((entity.id.as_str(), lesson))
+                });
+            let named: Vec<_> = untold.take(NAMED_AT_MOST).collect();
+            let named: Vec<_> = named
+                .into_iter()
+                .filter(|(_, lesson)| !lessons.contains(lesson))
+                .collect();
+            let Some((first, _)) = named.first() else {
                 continue;
             };
-            let key = crate::teaching::ledger_key(NOTED_DOMAIN, badge);
-            if self.untaught(&key, caller).await {
-                named.push(NamedThing {
-                    handle: entity.id.as_str().to_string(),
-                    key,
-                });
-            }
+            let things: Vec<_> = named.iter().map(|(thing, _)| *thing).collect();
+            notes.push(format!(
+                "This claim is filed on {} and its content or fields also name {}. It is recorded \
+                 where you filed it and nothing was refused. If it belongs on {first} instead, \
+                 capture it there with derived_from {}, then archive this one with update_fact \
+                 (status: archived).",
+                fact.subject,
+                things.join(", "),
+                fact.address(),
+            ));
+            lessons.extend(named.into_iter().map(|(_, lesson)| lesson));
         }
-        if named.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(PossibleSubject {
-            subject: fact.subject.as_str().to_string(),
-            address: fact.address().to_string(),
-            things: named,
-        }))
+        let note = Layer::note("possible_subject_note", notes.join("\n\n"));
+        let mut note = note.weighing(Weight::Suggestion);
+        note.lessons = lessons;
+        (!notes.is_empty()).then_some(note)
     }
 }
 

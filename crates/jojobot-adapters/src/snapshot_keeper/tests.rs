@@ -5,8 +5,8 @@ use crate::log_snapshot::take_snapshot;
 
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{Append, LogStore, SealedBatch};
-use jojobot_domain::teaching::events::{RunId, TeachingEvent};
+use jojobot_domain::log::{Append, LogStore, RunId, SealedBatch};
+use jojobot_domain::teaching::events::TeachingEvent;
 
 const SMALL: u64 = 3;
 
@@ -36,7 +36,7 @@ async fn serving(log: &(impl LogStore + Clone + 'static), cadence: u64) -> Servi
     let seam = Seam::over(Arc::new(log.clone())).await.unwrap();
     ServingSnapshots {
         cadence,
-        ..ServingSnapshots::of(seam)
+        ..ServingSnapshots::over(seam)
     }
 }
 
@@ -290,7 +290,7 @@ async fn the_shutdown_snapshot_is_the_writers_last_act() {
     );
     let boot = crate::log_snapshot::boot(&log).await.unwrap();
     assert_eq!(boot.replica.applied, head);
-    assert_eq!(boot.replica.projection.teaching.history().len(), 3);
+    assert_eq!(boot.replica.projection.teaching.all().len(), 3);
 }
 
 /// **Admission closes when the final operation is queued, not when it starts.**
@@ -389,7 +389,7 @@ impl LogStore for Publications {
 async fn publications_follow_ten_thousand_events() {
     let log = Publications::default();
     let seam = Seam::over(Arc::new(log.clone())).await.unwrap();
-    let snapshots = ServingSnapshots::of(seam.clone());
+    let snapshots = ServingSnapshots::over(seam.clone());
     let tick = async || snapshots.keep(snapshots.cadence, "").await;
     teach(&seam, "alpha", 9_999).await;
     tick().await;
@@ -481,7 +481,7 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
         boot.replica
             .projection
             .teaching
-            .has_contact(&RunId("homer-0".into()), "claims"),
+            .told(&RunId("homer-0".into()), "claims"),
         "the snapshot lost the teaching family"
     );
 }

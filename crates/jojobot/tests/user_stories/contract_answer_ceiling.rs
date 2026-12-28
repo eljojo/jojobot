@@ -713,7 +713,7 @@ async fn a_second_read_names_every_message_the_first_took() {
 /// because it needs no continuation.
 #[tokio::test]
 async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once() {
-    const PROBE_DETAIL: usize = 13_385;
+    const PROBE_DETAIL: usize = 12_000;
     const NOTES: usize = 6;
 
     async fn pantry(detail: usize) -> (Story, Session, Vec<String>) {

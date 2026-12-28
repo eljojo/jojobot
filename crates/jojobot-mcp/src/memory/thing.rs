@@ -9,7 +9,7 @@ use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types, validate_subject_in};
+use jojobot_domain::memory::{kinds, review, types, validate_subject_in};
 use serde_json::{Map, Value, json};
 
 use super::add_entity::AddEntityArgs;
@@ -18,7 +18,7 @@ use super::update_entity::UpdateEntityArgs;
 use super::writing::{Halt, Writing};
 use super::written::*;
 use super::*;
-use crate::answer::compose::{Layer, Tier};
+use crate::answer::compose::Layer;
 use crate::changed::Changed;
 use crate::orientation::skills::Act as Skill;
 use crate::teaching::*;
@@ -51,14 +51,14 @@ enum Act {
 pub(crate) struct Left {
     pub(crate) entity: Entity,
     pub(crate) fact: Option<Fact>,
-    changed: Changed,
-    dropped: super::placement_gate::DroppedKeys,
+    pub(super) changed: Changed,
+    pub(super) dropped: super::placement_gate::DroppedKeys,
     /// What this verb adds to the answer.
-    body: Map<String, Value>,
+    pub(super) body: Map<String, Value>,
     /// The revision of a claim this call wrote over.
-    revised: Option<Layer>,
+    pub(super) revised: Option<Layer>,
     /// The parent jojobot chose.
-    placed: bool,
+    pub(super) placed: bool,
 }
 
 impl Left {
@@ -161,7 +161,8 @@ impl Jojobot {
             .into());
         }
         let (at_the_root, insists) = (args.root == Some(true), args.override_token.is_some());
-        let mut asked = Asked::made(&self.reads.kind_set(), &mut args, call.day(None).await?)?;
+        let today = call.day(None).await?;
+        let mut asked = Asked::made(&self.reads.kind_set(), &mut args, today)?;
         let mut floors = None;
         if let Act::Make {
             new,
@@ -172,21 +173,24 @@ impl Jojobot {
             *under_its_maker = new.parent.is_none() && !at_the_root;
             // A new bot is on every other bot's start, so each is weighed before and after.
             if new.id.kind() == Some(EntityKind::BOT) {
-                floors = Some(self.boot_floors_of_bots(&call.reads).await);
+                let now = self.reads.moment(self.clock().now(), None);
+                let now = now.map_err(|unread| call.declined(unread))?;
+                floors = Some(self.boot_floors_of_bots(&now, &call.reads));
             }
         }
-        let (me, slot) = (self.clone(), TokenSlot::default());
-        let left = self
-            .in_a_turn(&call, move |turn| me.changed_thing(turn, asked))
-            .await;
-        let mut left = left.map_err(|refused| halted(refused, call.verb, &slot))?;
+        let me = self.clone();
+        let left = self.landed(&call, &sent, today, move |turn| {
+            me.changed_thing(turn, asked)
+        });
+        let (mut left, landed) =
+            (left.await).map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
         call.beat(left.entity.id.as_str()).await;
         if let Some(floors) = floors {
-            left.body.extend(self.pushes_over(floors, &call).await);
+            left.body.extend(landed.pushes_over(floors));
         }
-        let mut layers = self.taught_of_a_new_thing(&left, insists, &call).await;
-        layers.extend(self.beside_what_was_shown(&left.entity, &call));
-        Ok(self.receipt_of_a_thing(left, layers, &call, &sent).await)
+        let mut layers = landed.taught_of_a_new_thing(&left, insists);
+        layers.extend(landed.beside_what_was_shown(&left.entity));
+        Ok(landed.receipt_of_a_thing(left, layers))
     }
 
     pub(crate) async fn rename_or_set(
@@ -216,14 +220,13 @@ impl Jojobot {
         }
         let asked = Asked::edited(&mut args, today);
         let me = self.clone();
-        let left = self
-            .in_a_turn(&call, move |turn| me.changed_thing(turn, asked))
-            .await;
-        let left = left.map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
+        let left = self.landed(&call, &sent, today, move |turn| {
+            me.changed_thing(turn, asked)
+        });
+        let (left, landed) =
+            (left.await).map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
         call.beat(left.entity.id.as_str()).await;
-        Ok(self
-            .receipt_of_a_thing(left, Vec::new(), &call, &sent)
-            .await)
+        Ok(landed.receipt_of_a_thing(left, Vec::new()))
     }
 
     /// **A thing an app or a scenario makes**: the same decision, answered with the thing and its
@@ -568,166 +571,68 @@ impl Jojobot {
         let count = handles.len();
         let body = json!({ "reviewed": { "count": count, "handles": handles } });
         let mut layers = changed.layers();
-        layers.extend(crate::answer::postcondition_layers(format!(
+        layers.push(crate::answer::postcondition(format!(
             "{count} things are marked reviewed, each with its own review mark."
         )));
         Ok(call.receipt(body, layers))
     }
+}
 
-    /// **The receipt of a thing made or edited**: what moved, and what jojobot stored that the
-    /// caller did not send.
-    async fn receipt_of_a_thing(
-        &self,
-        left: Left,
-        mut layers: Vec<Layer>,
-        call: &Writing<'_>,
-        sent: &Map<String, Value>,
-    ) -> Answer {
-        let Left {
-            entity,
-            fact,
-            changed,
-            dropped,
-            body,
-            revised,
-            placed,
-        } = left;
-        let parent = entity.parent.as_ref().map_or("", |parent| parent.as_str());
-        let stored = [
-            ("name", json!(entity.name)),
-            ("aliases", json!(entity.aliases)),
-            ("source", json!(entity.source)),
-            ("crm", json!(entity.crm)),
-            ("parent", json!(parent)),
-        ];
-        let stored = stored
-            .into_iter()
-            .filter(|(key, stored)| match sent.get(*key) {
-                Some(sent) => sent != stored,
-                None => placed && *key == "parent",
-            });
-        let mut derived: Map<_, _> = stored
-            .map(|(key, stored)| (key.to_string(), stored))
-            .collect();
-        let named = sent.get("handle").filter(|_| call.verb == "update_entity");
-        let named = named.and_then(Value::as_str);
-        if named.is_some_and(|named| !named.eq_ignore_ascii_case(entity.id.as_str())) {
-            derived.insert("handle".into(), entity.id.as_str().into());
-        }
-        derived.extend(fact.iter().flat_map(|fact| self.names_in(fact)));
-        // A claim written over says again which values are the build's own defaults.
-        if let Some(fact) = fact.as_ref().filter(|_| revised.is_some()) {
-            let mut named = fact.fields.clone();
-            named.retain(|key, _| sent.get("sets").is_some_and(|sets| sets.get(key).is_some()));
-            let echoed = self.reads.echoed_defaults(&fact.subject, &named);
-            layers.extend(crate::answer::echoes_defaults_layers(&echoed));
-        }
-        let address = fact.as_ref().map(|fact| fact.address().to_string());
-        let changed = changed.receipt();
-        let mut body = opens(&entity.id, address, &changed, derived, body, &dropped, sent);
-        // An edit of an archived thing says so, with why, when and how it comes back.
-        if entity.archived.is_some() {
-            body["archived"] = super::wire::entity_json(&entity)["archived"].clone();
-        }
-        layers.extend(revised);
-        layers.extend(changes_left_out(&changed, &mut body));
-        layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
-        if let Some(fact) = &fact {
-            layers.push(crate::answer::receipt_note(
-                "how_to_read",
-                HOW_TO_READ.into(),
-            ));
-            layers.extend(self.status_word_layers(fact, &call.reads).await);
-            self.add_depends_on_read(fact, &call.caller, &mut body, &mut layers)
-                .await;
-        }
-        call.reads.note(&mut body);
-        layers.extend(explained());
-        super::receipt::composed_receipt(body, layers)
-    }
-
+impl Landed<'_> {
     /// The lessons a new thing can bring, each once for a session.
-    async fn taught_of_a_new_thing(
-        &self,
-        left: &Left,
-        insisted: bool,
-        call: &Writing<'_>,
-    ) -> Vec<Layer> {
-        let (kind, caller) = (left.entity.id.kind(), &call.caller);
-        let needs = left.fact.iter().any(|fact| {
-            fact.sets.contains(DEPENDS_ON)
-                && fact
-                    .fields
-                    .get(DEPENDS_ON)
-                    .is_some_and(|held| !held.trim().is_empty())
-        });
-        let mut layers = self.needs_join_layers(&left.entity.id, needs).await;
-        let lessons = [
-            (
-                kind == Some(EntityKind::RHYTHM),
-                RHYTHM_HISTORY_DOMAIN,
-                RHYTHM_HISTORY_TEACHING,
-            ),
-            (insisted, DUPLICATE_REPAIR_DOMAIN, DUPLICATE_REPAIR_TEACHING),
-        ];
-        for (_, domain, text) in lessons.into_iter().filter(|(owed, ..)| *owed) {
-            let layer = crate::answer::teaching_layer(domain, Tier::Medium, "recall", text);
-            layers.push(layer.taught_once(domain).outside_the_budget());
+    fn taught_of_a_new_thing(&self, left: &Left, insisted: bool) -> Vec<Layer> {
+        let kind = left.entity.id.kind();
+        let mut layers = Vec::from_iter(self.needs_join(&left.entity.id, left.fact.as_ref()));
+        if kind == Some(EntityKind::RHYTHM) {
+            let (domain, text) = (RHYTHM_HISTORY_DOMAIN, RHYTHM_HISTORY_TEACHING);
+            layers.push(Layer::lesson(domain, domain, text));
         }
-        let mut layers = self.teaching_candidates(Some(caller), layers).await;
+        if insisted {
+            let (domain, text) = (DUPLICATE_REPAIR_DOMAIN, DUPLICATE_REPAIR_TEACHING);
+            layers.push(Layer::lesson(domain, domain, text));
+        }
         if is_project_work(kind) {
-            layers.extend(self.offered_skill_layers(Skill::ProjectWrite, caller).await);
+            let (me, caller) = (self.call.server, &self.call.caller);
+            layers.extend(me.offered_skills(Skill::ProjectWrite, caller));
         }
         layers
     }
 
     /// **A thing made beside one this session was shown is asked about it, once.** A word counts
     /// only when few other things of the kind carry it.
-    fn beside_what_was_shown(&self, made: &Entity, call: &Writing<'_>) -> Option<Layer> {
+    fn beside_what_was_shown(&self, made: &Entity) -> Option<Layer> {
         let kind = made.id.kind()?;
-        let held = self.reads.list_entities(Some(kind));
-        let others = held.inspect_err(|error| {
-            call.reads.left(
-                super::reads_left::NEAR_NAME_QUESTION,
-                "list_entities",
-                error,
-            );
-        });
-        let others: Vec<_> = others
-            .ok()?
-            .into_iter()
-            .filter(|held| held.id != made.id)
-            .collect();
+        let others = Reads::list_entities_from(&self.now, Some(kind));
+        let mut others = self.or_left(super::reads_left::NEAR_NAME_QUESTION, others);
+        others.retain(|held| held.id != made.id);
         let rarity = jojobot_domain::memory::words::Rarity::of(&others);
-        let created = crate::seen::Creation {
-            handle: made.id.as_str(),
-            kind: kind.as_token(),
-            name: &made.name,
-            aliases: &made.aliases,
-            parent: made.parent.as_ref().map(|parent| parent.as_str()),
-        };
-        let rare = |word: &str| rarity.is_rare(kind.as_token(), word);
-        let noticed = self
-            .registry
-            .consult_creation(call.caller.sid.as_str(), &created, &rare)?;
-        let question = noticed.question(made.id.as_str());
-        Some(Layer::core("creation_note", question.into()).in_slot("teaching"))
+        let mut seen = self.call.server.registry.seen();
+        let (beside, ago, shared) =
+            seen.beside(self.call.caller.sid.as_str(), made, &others, |word| {
+                rarity.is_rare(kind.as_token(), word)
+            })?;
+        let shared: Vec<_> = shared.iter().map(|word| format!("'{word}'")).collect();
+        let question = format!(
+            "This session was shown {} ({}) {} ago, and {} shares the words {} with it. If they \
+             are the same thing, merge_entities folds one into the other. archive_entity would \
+             leave its claims where they are.",
+            beside.id,
+            beside.name,
+            crate::answer::counted(ago as usize, "call", "calls"),
+            made.id,
+            shared.join(" and "),
+        );
+        Some(Layer::core("creation_note", question).in_slot("teaching"))
     }
 
     /// **The bots a new one takes past what a start can carry.** It stays: a colleague is no
     /// mistake.
-    async fn pushes_over(
-        &self,
-        before: Vec<(EntityId, usize)>,
-        call: &Writing<'_>,
-    ) -> Map<String, Value> {
+    fn pushes_over(&self, before: Vec<(EntityId, usize)>) -> Map<String, Value> {
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
-        let fitted: std::collections::BTreeSet<_> = before
-            .into_iter()
-            .filter(|(_, was)| *was <= budget)
-            .map(|(bot, _)| bot)
-            .collect();
-        let now = self.boot_floors_of_bots(&call.reads).await.into_iter();
+        let fitted = before.into_iter().filter(|(_, was)| *was <= budget);
+        let fitted: std::collections::BTreeSet<_> = fitted.map(|(bot, _)| bot).collect();
+        let (me, reads) = (self.call.server, &self.call.reads);
+        let now = me.boot_floors_of_bots(&self.now, reads).into_iter();
         let over = now.filter(|(bot, now)| *now > budget && fitted.contains(bot));
         let over: Vec<_> = over
             .map(|(bot, now)| json!({"bot": bot.as_str(), "floor": now, "over": now - budget}))

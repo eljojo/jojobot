@@ -7,7 +7,7 @@
 
 use super::reads_left::ReadsLeft;
 use super::*;
-use crate::answer::compose::Layer;
+use crate::answer::compose::{Layer, Weight};
 use crate::changed::Changed;
 use jojobot_domain::memory::search::DocScan;
 
@@ -60,7 +60,7 @@ impl Halt {
 
 /// **One write verb's call**, from its caller to its receipt.
 pub(crate) struct Writing<'a> {
-    server: &'a Jojobot,
+    pub(super) server: &'a Jojobot,
     pub(crate) verb: &'static str,
     /// The key the caller sent, for a call made inside this one.
     pub(crate) key: Option<&'a str>,
@@ -132,14 +132,9 @@ impl Writing<'_> {
     }
 
     /// The teaching on claims, once a session, for a verb that writes one.
-    pub(crate) async fn claims_taught(&self) -> Option<Layer> {
+    pub(crate) fn claims_taught(&self) -> Layer {
         use crate::teaching::{CLAIMS_DOMAIN, CLAIMS_TEACHING};
-        let untaught = self.server.untaught(CLAIMS_DOMAIN, &self.caller).await;
-        untaught.then(|| {
-            Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
-                .in_slot("teaching")
-                .taught_once(CLAIMS_DOMAIN)
-        })
+        Layer::lesson(CLAIMS_DOMAIN, CLAIMS_DOMAIN, CLAIMS_TEACHING).weighing(Weight::Always)
     }
 
     pub(crate) fn receipt(&self, mut body: serde_json::Value, layers: Vec<Layer>) -> Answer {

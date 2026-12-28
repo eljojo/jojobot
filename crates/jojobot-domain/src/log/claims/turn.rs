@@ -19,7 +19,7 @@ use super::prepare::{self, limits};
 use super::{ClaimEvent, FieldValue, KeyId, Reads, State};
 use crate::actor::Actor;
 use crate::attention::DUE_ON;
-use crate::log::projection::{FamilyView, Member};
+use crate::log::projection::{FamilyImage, FamilyView, Member};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
 use crate::memory::bot_request::{self, GENERATION};
@@ -160,6 +160,13 @@ impl<'a> Turn<'a> {
             pushes,
             change: Change::default(),
         }
+    }
+
+    /// The memory with this change.
+    pub fn held(&self) -> FamilyImage {
+        let mut held = self.before.to_owned();
+        (held.claims, held.sessions) = (self.now.clone(), self.runs.clone());
+        held
     }
 
     /// The bot that makes the change, when one does.

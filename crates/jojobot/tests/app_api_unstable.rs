@@ -118,7 +118,6 @@ async fn serve_over(
             stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
-        teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,
         clock: jojobot_domain::clock::Clock::default(),

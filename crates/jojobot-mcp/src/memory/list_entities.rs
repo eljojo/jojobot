@@ -4,7 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::answer::compose::{Answer, Rows};
 
 /// Arguments to `list_entities`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -128,14 +128,13 @@ impl Jojobot {
             } else {
                 crate::answer::served_len(&item)
             };
-            rendered.push(PageItem::new(item));
+            rendered.push(item);
             match room.checked_sub(size) {
                 Some(left) => room = left,
                 None => break,
             }
         }
         let mut core = serde_json::json!({
-            "count": rendered.len(),
             // 🚨 **How many this read excluded as archived** — a total, the
             // same shape `recall`'s `withheld` uses: an empty inventory and a
             // suppressed one are the same "nothing here" without it.
@@ -167,23 +166,10 @@ impl Jojobot {
         // **Eliding is never silent.** The page says how many there are after
         // the ones it serves and which call reads them, and says nothing when
         // nothing was cut.
-        let page = Layer::items(
-            "entities",
-            Kind::Core,
-            Tier::High,
-            "list_entities",
-            Page {
-                items: rendered,
-                what: "entities",
-                offset,
-                limit: usize::MAX,
-                total: held,
-                not_shown: "not_shown",
-                by_id: None,
-            },
-        )
-        .with_count("count");
-        Ok(Answer::new(core, vec![page]))
+        let page = Rows::new("entities", "entities", rendered)
+            .page(offset, usize::MAX, held)
+            .counted();
+        Ok(Answer::new(core, Vec::new()).with_rows(page))
     }
 }
 

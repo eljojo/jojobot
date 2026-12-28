@@ -2,20 +2,32 @@ use super::*;
 use jiff::Timestamp;
 use std::collections::{BTreeSet, HashMap};
 
-/// The version of an entity and of the things its served parts depend on.
+/// **How a thing stands**, to be compared with how it stood: it moves when the thing is written.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EntityHeld {
+    /// The moment the store took in the newest write about the thing: its fields, its records of
+    /// any status and its own row. None for a thing nobody has written to.
     pub own: Option<Timestamp>,
+    /// The newest such moment of anything the thing's served text is worked out from, which
+    /// `own` never counts: a renamed thing its field names, the work its list's entries link, the
+    /// things that point at it.
     pub around: Option<Timestamp>,
+    /// The counts a read of a parent carries, which moving a child changes with no write to the
+    /// parent.
     pub children: memory::graph::ChildCounts,
     pub all_descendants: usize,
 }
 
-/// The claim's own version, source standing and readable dependency versions.
+/// **How a claim stands**, to be compared with how it stood.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClaimHeld {
     pub writes: usize,
     pub status: String,
+    /// The same of the claim it was derived from, which it reads the standing of.
     pub source: Option<(usize, String)>,
+    /// The newest moment of anything the claim names in its served words, note, edge, refs and
+    /// field values: a target renamed since is served under its new name with no write to the
+    /// claim.
     pub around: Option<Timestamp>,
 }
 

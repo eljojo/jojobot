@@ -1,11 +1,12 @@
 //! Teach the notes that actually ship, once for each session and wording.
 
 use super::*;
+use crate::answer::compose::{Layer, Rows, Weight};
 
 pub use jojobot_query_api::words::not_listed_note;
 
 pub(super) struct SearchPage {
-    pub page: crate::answer::compose::Page,
+    pub page: Rows,
     pub omitted: Vec<wire::Omissions>,
     pub fallbacks: Vec<bool>,
     pub hits: Vec<Hit>,
@@ -24,70 +25,50 @@ pub(super) fn note_recovery(saving: &crate::settings::TokenSaving) -> &'static s
 
 pub(super) fn selection(
     body: serde_json::Value,
-    notes: Vec<crate::answer::compose::TeachingNote>,
-    displaced: Vec<crate::answer::compose::Layer>,
+    notes: Vec<Layer>,
     source: SearchPage,
     recovery: &'static str,
 ) -> crate::answer::compose::Answer {
-    use crate::answer::compose::{Answer, Kind, Layer, Tier};
     let serde_json::Value::Object(mut core) = body else {
         unreachable!()
     };
+    // Each is said once for each wording. What the search did not look at is part of its answer,
+    // so it never waits for room.
+    let caveat = |name, weight, text: &str, body: serde_json::Value| {
+        let caveats = crate::teaching::SEARCH_CAVEATS_DOMAIN;
+        let lesson = crate::teaching::ledger_key(caveats, text);
+        Layer::note(name, body)
+            .weighing(weight)
+            .returned_by(recovery)
+            .taught_once(lesson)
+    };
     let mut layers = Vec::new();
-    for key in [
-        "matching",
-        "corpus",
-        "memory",
-        "mail",
-        "sessions",
-        "shares_a_word",
+    for (key, weight) in [
+        ("memory", Weight::Always),
+        ("mail", Weight::Always),
+        ("corpus", Weight::Always),
+        ("matching", Weight::Medium),
+        ("shares_a_word", Weight::Medium),
     ] {
-        let Some(mut block) = core.remove(key) else {
+        let Some(block) = core.get_mut(key).and_then(serde_json::Value::as_object_mut) else {
             continue;
         };
-        let Some(text) = block["note"].as_str().map(str::to_string) else {
-            core.insert(key.to_string(), block);
+        let Some(serde_json::Value::String(text)) = block.remove("note") else {
             continue;
         };
-        let domain = crate::teaching::ledger_key(crate::teaching::SEARCH_CAVEATS_DOMAIN, &text);
-        block
-            .as_object_mut()
-            .expect("search coverage")
-            .remove("note");
-        if !block.as_object().expect("search coverage").is_empty() {
-            core.insert(key.to_string(), block);
+        if block.is_empty() {
+            core.remove(key);
         }
-        layers.push(
-            Layer::new(
-                key,
-                Kind::Note,
-                Tier::Medium,
-                recovery,
-                serde_json::json!({"note": text}),
-            )
-            .taught_once(domain)
-            .merged()
-            .when_page(|_| true),
-        );
+        let note = caveat(key, weight, &text, serde_json::json!({"note": text}));
+        layers.push(note.merged().under_object(key));
     }
-    for key in ["read_the_document", "searched"] {
-        let Some(text) = core.remove(key) else {
-            continue;
-        };
-        let domain = crate::teaching::ledger_key(
-            crate::teaching::SEARCH_CAVEATS_DOMAIN,
-            text.as_str().expect("search note"),
-        );
-        layers.push(
-            Layer::new(key, Kind::Note, Tier::Medium, recovery, text)
-                .taught_once(domain)
-                .when_page(|_| true),
-        );
+    // The page says these of the hits it keeps.
+    for key in ["results", "count"] {
+        core.remove(key);
     }
-    core.remove("results");
     let past_the_end = core.remove("past_the_end");
     let has_fallbacks = core
-        .get("rank_fallbacks")
+        .remove("rank_fallbacks")
         .is_some_and(|value| !value.is_null());
     let SearchPage {
         page,
@@ -95,65 +76,45 @@ pub(super) fn selection(
         fallbacks,
         hits,
     } = source;
-    let page = Layer::items("results", Kind::Core, Tier::High, "search", page).with_frame(
-        move |frame, selected| {
-            let count = selected.len();
-            frame.insert("count".into(), count.into());
-            if let Some(note) = &past_the_end {
-                frame.insert("past_the_end".into(), note.clone());
-            }
-            if has_fallbacks {
-                frame.insert(
-                    "rank_fallbacks".into(),
-                    fallbacks[..count].iter().filter(|yes| **yes).count().into(),
-                );
-            }
-            omitted[..count]
-                .iter()
-                .sum::<wire::Omissions>()
-                .write(frame);
-            // The continuation counts the rank prefix even when sections are grouped.
-            let grouped: Vec<_> = grouped_order(&hits[..count])
-                .into_iter()
-                .map(|at| (*selected[at]).clone())
-                .collect();
-            frame.insert("results".into(), grouped.into());
-        },
+    let page = page.with_frame(move |frame, selected| {
+        let count = selected.len();
+        frame.insert("count".into(), count.into());
+        if let Some(note) = &past_the_end {
+            frame.insert("past_the_end".into(), note.clone());
+        }
+        if has_fallbacks {
+            frame.insert(
+                "rank_fallbacks".into(),
+                fallbacks[..count].iter().filter(|yes| **yes).count().into(),
+            );
+        }
+        omitted[..count]
+            .iter()
+            .sum::<wire::Omissions>()
+            .write(frame);
+        // The continuation counts the rank prefix even when sections are grouped.
+        let grouped: Vec<_> = grouped_order(&hits[..count])
+            .into_iter()
+            .map(|at| (*selected[at]).clone())
+            .collect();
+        frame.insert("results".into(), grouped.into());
+    });
+    let claims = Layer::lesson(
+        "claims_note",
+        crate::teaching::CLAIMS_DOMAIN,
+        crate::teaching::CLAIMS_TEACHING,
     );
-    layers.push(
-        Layer::new(
-            "claims_note",
-            Kind::Note,
-            Tier::Medium,
-            recovery,
-            crate::teaching::CLAIMS_TEACHING.into(),
-        )
-        .taught_once(crate::teaching::CLAIMS_DOMAIN)
-        .in_slot("teaching")
-        .when_page(|items| items.iter().any(is_an_active_claim)),
+    let claims = claims.weighing(Weight::Medium).returned_by(recovery);
+    layers.push(claims.when_page(|items| items.iter().any(is_an_active_claim)));
+    let document = caveat(
+        "read_the_document",
+        Weight::Medium,
+        READ_THE_DOCUMENT,
+        READ_THE_DOCUMENT.into(),
     );
-    let domain =
-        crate::teaching::ledger_key(crate::teaching::SEARCH_CAVEATS_DOMAIN, READ_THE_DOCUMENT);
-    layers.push(
-        Layer::new(
-            "read_the_document",
-            Kind::Note,
-            Tier::Medium,
-            recovery,
-            READ_THE_DOCUMENT.into(),
-        )
-        .taught_once(domain)
-        .when_page(|items| items.iter().any(|hit| hit.get("document").is_some())),
-    );
-    layers.extend(notes.into_iter().map(|note| {
-        Layer::new(note.name, Kind::Note, note.tier, recovery, note.text.into())
-            .taught_once(note.domain)
-            .in_slot("teaching")
-            .when_page(|_| true)
-    }));
-    Answer::new(core.into(), vec![page])
-        .with_notes(layers)
-        .with_layers(&displaced)
+    layers.push(document.when_page(|items| items.iter().any(|hit| hit.get("document").is_some())));
+    layers.extend(notes);
+    crate::Answer::new(core.into(), layers).with_rows(page)
 }
 
 #[cfg(test)]

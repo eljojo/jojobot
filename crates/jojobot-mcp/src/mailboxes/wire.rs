@@ -436,8 +436,8 @@ pub(crate) fn leftovers_layers(leftovers: &[Delivered]) -> Vec<crate::answer::co
 }
 
 fn leftovers_layer(block: serde_json::Value) -> crate::answer::compose::Layer {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    Layer::new("leftovers", Kind::Core, Tier::High, "read_mailbox", block)
+    use crate::answer::compose::Layer;
+    Layer::core("leftovers", block)
 }
 
 /// **How many leftover ids a read names**, the oldest first. A pile is told by its
@@ -488,83 +488,61 @@ pub(crate) fn drop_the_envelope_of_an_empty_delivery(rendered: &mut serde_json::
 /// One sentence, because the boot carries it whole.
 /// The owed-read sentence as a core layer, for a box that holds delivered mail.
 pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
+    use crate::answer::compose::Layer;
     if owed == 0 {
         return Vec::new();
     }
-    vec![Layer::new(
+    vec![Layer::core(
         "owed",
-        Kind::Core,
-        Tier::High,
-        "read_mailbox",
         format!(
             "{owed} delivered and not finished: still owed until processed. read_mailbox with \
              new_only false returns their bodies, or read_message returns one by id"
-        )
-        .into(),
+        ),
     )]
 }
 
-pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::compose::Layer {
-    use crate::answer::compose::{ById, Kind, Layer, Page, PageItem, Tier};
-    let messages = core
-        .as_object_mut()
-        .expect("a delivery")
-        .remove("messages")
-        .and_then(|value| match value {
-            serde_json::Value::Array(messages) => Some(messages),
-            _ => None,
-        })
-        .expect("delivery messages");
-    let previous = core.as_object_mut().unwrap().remove("not_shown");
-    let items = messages
-        .into_iter()
-        .map(|body| {
-            let id = body["id"]
-                .as_str()
-                .expect("a delivered message id")
-                .to_string();
-            let mut smaller = body.clone();
-            if let Some(text) = body["body"].as_str() {
-                elide_body(&mut smaller, text);
-            }
-            PageItem::new(body).named(id).degrade(smaller)
-        })
-        .collect::<Vec<_>>();
-    let total = items.len();
-    let page = Page {
-        items,
-        what: "messages",
-        offset: 0,
-        limit: usize::MAX,
-        total,
-        not_shown: "not_shown",
-        by_id: Some(ById {
-            how_to_proceed: "these were taken with the rest and are owed like them: read_message returns one by id, and the next read_mailbox names them as leftovers",
-            cut_note: ("how_to_read", HOW_TO_READ_A_CUT),
-        }),
+pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::compose::Rows {
+    let fields = core.as_object_mut().expect("a delivery");
+    // The page says these of the messages it keeps.
+    for key in ["count", "how_to_read"] {
+        fields.remove(key);
+    }
+    let previous = fields.remove("not_shown");
+    let Some(serde_json::Value::Array(messages)) = fields.remove("messages") else {
+        unreachable!("a delivery lists its messages")
     };
-    Layer::items("messages", Kind::Core, Tier::High, "read_message", page)
-        .with_count("count")
-        .with_frame(move |fields, _| {
-            // A saved delivery may already name mail beyond this page.
-            if let Some(previous) = &previous {
-                if let Some(current) = fields.get_mut("not_shown") {
-                    let ids = current["ids"].as_array_mut().expect("omitted ids");
-                    ids.extend(
-                        previous["ids"]
-                            .as_array()
-                            .expect("saved omitted ids")
-                            .iter()
-                            .cloned(),
-                    );
-                    current["count"] = ids.len().into();
-                } else {
-                    fields.insert("not_shown".into(), previous.clone());
-                }
+    // A saved delivery may already name mail beyond this page.
+    let beyond = previous.and_then(|mut more| more["ids"].as_array_mut().map(std::mem::take));
+    let ids = messages.iter().map(|message| message["id"].clone());
+    let ids: Vec<_> = ids.chain(beyond.unwrap_or_default()).collect();
+    let shortened = |body: serde_json::Value| {
+        let mut smaller = body.clone();
+        if let Some(text) = body["body"].as_str() {
+            elide_body(&mut smaller, text);
+        }
+        (body, Some(smaller))
+    };
+    let messages = messages.into_iter().map(shortened);
+    crate::answer::compose::Rows::with_short_forms("messages", "messages", messages)
+        .counted()
+        .with_frame(move |fields, kept| {
+            let rest = &ids[kept.len()..];
+            if !rest.is_empty() {
+                let more = serde_json::json!({
+                    "count": rest.len(),
+                    "ids": rest,
+                    "how_to_proceed": HOW_TO_READ_THE_REST,
+                });
+                fields.insert("not_shown".into(), more);
+            }
+            if !rest.is_empty() || kept.iter().any(|one| one["body_elided"] == true) {
+                fields.insert("how_to_read".into(), HOW_TO_READ_A_CUT.into());
             }
         })
 }
+
+const HOW_TO_READ_THE_REST: &str = "these were taken with the rest and are owed like them: \
+    read_message returns one by id, and the next read_mailbox names them as leftovers";
 
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \

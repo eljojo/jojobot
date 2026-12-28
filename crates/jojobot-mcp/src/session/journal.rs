@@ -6,9 +6,9 @@
 pub(crate) mod descriptions;
 
 use super::*;
-use crate::answer::compose::Layer;
 use crate::changed::{Changed, ENTRY, FOCUS};
 use crate::memory::receipt::composed_receipt;
+use crate::teaching::session_id_layer;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::turn::{Refused, Said, Told, Turn};
 
@@ -139,8 +139,8 @@ impl Jojobot {
                                    entry lands twice. Send working_on again on your next journal \
                                    beat.",
             });
-            let layers = Vec::from_iter(self.run_and_key(&caller, session).await);
-            return Ok(composed_receipt(body, layers));
+            let told = session_id_layer(caller.sid.as_str(), session);
+            return Ok(composed_receipt(body, vec![told]));
         }
         let body = serde_json::json!({
             "session": session,
@@ -163,11 +163,11 @@ impl Jojobot {
         }
         let mut layers = changed.layers();
         let entries = crate::answer::counted(after.entries.len(), "entry", "entries");
-        layers.extend(crate::answer::postcondition_layers(format!(
+        layers.push(crate::answer::postcondition(format!(
             "Recorded as a new entry at the end of this session's chronology. Its chronology is \
              now {entries} long. No earlier entry was rewritten; only the newest one can be amended."
         )));
-        layers.extend(self.run_and_key(&caller, session).await);
+        layers.push(session_id_layer(caller.sid.as_str(), session));
         Ok(composed_receipt(body, layers))
     }
 
@@ -197,14 +197,6 @@ impl Jojobot {
                 other.to_string(),
             ))),
         }
-    }
-
-    /// **That the `sid` and the `session` are one run**, told until it is taught.
-    pub(crate) async fn run_and_key(&self, caller: &Caller, session: &str) -> Option<Layer> {
-        let untaught = self
-            .untaught(crate::teaching::SESSION_ID_DOMAIN, caller)
-            .await;
-        untaught.then(|| crate::teaching::session_id_layer(caller.sid.as_str(), session))
     }
 }
 

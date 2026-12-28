@@ -66,30 +66,12 @@ fn the_caller() -> crate::caller::Caller {
 fn s6_native_candidates_keep_one_layer_per_domain_before_construction() {
     use crate::answer::compose::{Answer, Kind, Layer};
 
-    let first = Layer::new(
-        "how_to_read",
-        Kind::Note,
-        Tier::Medium,
-        "recall",
-        json!("recall thing:alpha"),
-    )
-    .taught_once("receipt-note:how_to_read");
-    let repeated = Layer::new(
-        "how_to_read",
-        Kind::Note,
-        Tier::Medium,
-        "recall",
-        json!("recall thing:beta"),
-    )
-    .taught_once("receipt-note:how_to_read");
-    let independent = Layer::new(
-        "revision_note",
-        Kind::Note,
-        Tier::Medium,
-        "recall",
-        json!("recall thing:gamma"),
-    )
-    .taught_once("receipt-note:revision_note");
+    let first = Layer::note("how_to_read", json!("recall thing:alpha"))
+        .taught_once("receipt-note:how_to_read");
+    let repeated = Layer::note("how_to_read", json!("recall thing:beta"))
+        .taught_once("receipt-note:how_to_read");
+    let independent = Layer::note("revision_note", json!("recall thing:gamma"))
+        .taught_once("receipt-note:revision_note");
     let selection = Answer::new(json!({"id": "thing:alpha"}), vec![first.clone()])
         .with_layers(&[repeated, independent.clone()]);
     let candidates = selection.candidates();

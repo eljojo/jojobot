@@ -244,13 +244,7 @@ pub(crate) fn zone_layers(
             .into(),
         );
     }
-    vec![crate::answer::compose::Layer::new(
-        "timezone",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "start_here",
-        answer,
-    )]
+    vec![crate::answer::compose::Layer::core("timezone", answer)]
 }
 
 #[cfg(test)]

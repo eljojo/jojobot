@@ -43,7 +43,6 @@ pub fn router(state: crate::AppState) -> Router<crate::AppState> {
             writes: state.writes.clone(),
             counting: state.counting.clone(),
         },
-        state.teachings,
         state.registry,
     )
     .with_reads(state.reads)
@@ -128,7 +127,6 @@ mod tests {
                 writes: world.writes.clone(),
                 counting: world.counting.clone(),
             },
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         )
     }

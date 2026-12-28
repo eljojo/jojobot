@@ -263,7 +263,7 @@ pub(super) fn claim_block(
         let mut said = beside;
         said["role"] = role.into();
         said["status"] = "refused".into();
-        crate::answer::refuse("HandleDeclined", how, None, said)
+        crate::answer::refuse("HandleDeclined", how, None, said).core()
     };
     match claim {
         Claim::Taken(displaced) => {
@@ -352,9 +352,8 @@ impl Jojobot {
         let anew = "To go on, ask for a new code with start_here and ask_for_code.";
         let word = |handle: &EntityId, why: String| Err(handle_declined(handle.as_str(), why));
         let admission = |session: serde_json::Value| {
-            Err(Answer::from_selected(
-                serde_json::json!({ "session": session }),
-            ))
+            let body = serde_json::json!({ "session": session });
+            Err(Answer::new(body, Vec::new()))
         };
         match refused {
             // Another write landed first, or a run could not be told that it lost its context: the
@@ -507,8 +506,7 @@ impl Jojobot {
             Refused::NeedsAgent(role) => {
                 let how = crate::memory::role_needs_agent_way_forward(&role);
                 let said = serde_json::json!({ "role": role, "status": "refused" });
-                let claim: serde_json::Value =
-                    crate::answer::refuse("HandleDeclined", how, None, said);
+                let claim = crate::answer::refuse("HandleDeclined", how, None, said).core();
                 admission(serde_json::json!({ "available": false, "claim": claim }))
             }
             Refused::WhichRun(live) if live.is_empty() => Err(misused(format!(
@@ -529,7 +527,7 @@ impl Jojobot {
 fn unanswered() -> Answer {
     handle_declined(
         "",
-        WayForward::memory_store_failure(
+        WayForward::retry(
             "No session was started, and nothing was changed: the store could not answer. Send the \
              same call again in a moment.",
         ),

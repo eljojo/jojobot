@@ -78,15 +78,7 @@ impl Jojobot {
     ) -> Vec<crate::answer::compose::Layer> {
         /// How many of the queue the boot names.
         const PAGE: usize = 10;
-        let layers = |body| {
-            vec![crate::answer::compose::Layer::new(
-                "review_queue",
-                crate::answer::compose::Kind::Core,
-                crate::answer::compose::Tier::High,
-                "start_here",
-                body,
-            )]
-        };
+        let layers = |body| vec![crate::answer::compose::Layer::core("review_queue", body)];
         // **A queue that cannot be read is said, never an absent queue**: a boot that
         // left `review_queue` off would read like a queue of nothing.
         let things = match things {

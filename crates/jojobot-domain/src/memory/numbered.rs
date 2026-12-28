@@ -954,8 +954,7 @@ mod tests {
             match (said, founding.refuses()) {
                 (Said::Lands, None) => {}
                 (Said::Breaks(named), Some(refused)) => {
-                    let named: Vec<&str> = named.iter().map(|member| member.as_ref()).collect();
-                    let told = refused.says_no("MembersBreakNumbering", &named);
+                    let told = refused.says_no("MembersBreakNumbering", named);
                     assert!(told, "{rule}: {refused:?}");
                 }
                 (Said::Frees(holder), Some(refused)) => {
