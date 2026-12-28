@@ -151,6 +151,34 @@ async fn a_member_is_found_by_its_number_and_a_number_is_never_held_twice() {
     }
 }
 
+#[tokio::test]
+async fn a_counter_write_of_zero_keeps_the_member_findable_by_number() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "declare_type",
+        json!({"name": "ordinance-numbers", "fields": [{"key": "number", "folds": "sum"}]}),
+    )
+    .await;
+    a_numbering_collection(&s).await;
+    numbered_members(&s, &[(PARKING, "Parking", "2")]).await;
+
+    let address = format!("{COLLECTION}/2");
+    let before = s.recall(&address).await.json();
+    assert_eq!(before["objects"][0]["id"], PARKING, "{before}");
+
+    s.call(
+        "capture",
+        json!({"subject": PARKING, "content": "the number stays the same",
+               "provenance": "testimony", "sets": {"number": "0"}}),
+    )
+    .await;
+
+    let member = s.recall(PARKING).await.json();
+    assert_eq!(member["objects"][0]["fields"]["number"], "2", "{member}");
+    let after = s.attempt("recall", json!({"subject": address})).await;
+    assert_eq!(after["objects"][0]["id"], PARKING, "{after}");
+}
+
 /// **A number names one member for good, whatever verb moves the member.**
 /// Folding a numbered member into a thing outside and moving it out would each
 /// free the number, so each is refused and says which number and whose. Paired:
