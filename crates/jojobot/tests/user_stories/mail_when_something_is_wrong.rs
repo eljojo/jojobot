@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::EntityId;
+use jojobot_domain::testing::build_new_message;
 use jojobot_domain::text::ANSWER_CEILING;
 
 use super::dsl::{Session, Story};
@@ -17,16 +18,8 @@ async fn answer(who: &Session, tool: &str, args: Value) -> Value {
 
 /// A message left in the store past the verbs, with no run that posted it.
 fn left(to: &str, body: String) -> NewMessage {
-    NewMessage {
-        to: EntityId(to.into()),
-        body,
-        subject: None,
-        sender: "bot:otto".into(),
-        sent_at: "2026-01-01T00:00:00Z".parse().expect("a time"),
-        in_reply_to: None,
-        supersedes: None,
-        posted_by_session: None,
-    }
+    let sent_at = "2026-01-01T00:00:00Z".parse().expect("a time");
+    build_new_message(EntityId(to.into()), body, "bot:otto", sent_at)
 }
 
 #[tokio::test]

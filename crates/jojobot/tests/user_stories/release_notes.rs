@@ -410,10 +410,8 @@ async fn a_bot_whose_record_is_lost_or_behind_is_told_nothing_again() {
         .iter()
         .find(|fact| jojobot_domain::memory::review::is_release_notes_record(&fact.fields))
         .expect("the start wrote the record");
-    let gone = jojobot_domain::memory::FactPatch {
-        clear_fields: vec!["release_notes_told".to_string()],
-        ..build_fact_patch()
-    };
+    let mut gone = build_fact_patch();
+    gone.clear_fields = vec!["release_notes_told".to_string()];
     told.writes()
         .update_fact(&record.address(), gone, &moe)
         .await

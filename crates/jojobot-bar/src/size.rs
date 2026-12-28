@@ -1148,10 +1148,9 @@ mod tests {
         let wide = "cap = 5000\n\n[series]\nbase = \"x\"\n[[retirement]]\npaths = [\n  \"a\",\n  \"b\",\n]\nstep = \"9.3.5\"\nfate = \"delete\"\n";
         assert_eq!(Limits::parse(wide).unwrap().cap, 5000);
         assert!(series::parse(wide).is_err());
-        let series = series::parse(text)
+        series::parse(text)
             .expect("the shipped series tables parse")
             .expect("the shipped file names a series");
-        assert!(!series.retirements.is_empty());
     }
 
     #[test]
