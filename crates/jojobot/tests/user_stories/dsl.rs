@@ -724,6 +724,36 @@ impl Story {
         .await
     }
 
+    /// **The same world, restarted over a fold an older build wrote**: the log
+    /// says `folded` answers to `survivor`, whatever their kinds. No verb folds
+    /// two kinds together over mail now, so the event goes into the log.
+    pub async fn folded_by_an_older_build(&self, folded: &str, survivor: &str) -> Self {
+        let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+            .into_iter()
+            .chain(jojobot_mcp::seed::shipped_types())
+            .collect();
+        let older = jojobot_adapters::testing::log_harness::LogHarness::boot_over(
+            self.log(),
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &shipped,
+        )
+        .await;
+        let event = older.read_claims(|state| {
+            let held = |handle: &str| state.resolve(handle).expect("it is held").clone();
+            jojobot_domain::log::claims::import::live(
+                jojobot_domain::log::claims::ClaimEvent::ObjectRedirected {
+                    folded: held(folded),
+                    survivor: held(survivor),
+                },
+                jiff::Timestamp::now(),
+                None,
+            )
+        });
+        older.submit_events(vec![event]).await;
+        drop(older);
+        self.restarted().await
+    }
+
     /// **The same world, served again on another day** — a restart with a
     /// different `JOJOBOT_TODAY`, which is what two sittings of one simulation
     /// really are.
