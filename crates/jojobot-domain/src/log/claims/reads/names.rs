@@ -12,7 +12,8 @@ use crate::memory::numbered::numbered_handle;
 use crate::memory::{Entity, EntityId};
 
 /// **The names a read renders with, asked of the State by key.** It answers as
-/// the listing does: a handle is here when some row wears it as its own.
+/// the listing does: a handle is here when some row wears it as its own, and a number when a
+/// member holds it.
 impl Named for State {
     fn wearer(&self, badge: &str) -> Option<EntityId> {
         let worn = ObjectId(badge.to_string());
@@ -47,7 +48,7 @@ impl Named for State {
                     && self.numbers_by(object).is_some()
             });
         }
-        self.row_named(handle).is_some()
+        self.row_named(handle).is_some() || Written(self).member(handle).is_some()
     }
 
     fn renumbered(&self, handle: &EntityId) -> Option<EntityId> {
@@ -140,7 +141,6 @@ impl Named for Written<'_> {
 
     fn holds(&self, handle: &EntityId) -> bool {
         self.0.holds(handle)
-            || self.member(handle).is_some()
             || handle
                 .as_str()
                 .strip_suffix("/#")
