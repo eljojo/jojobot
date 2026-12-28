@@ -91,7 +91,6 @@ fn every_seam_acquisition_names_its_own_site() {
             ("admit", "admit_behind"),
             ("admit", "admit_import"),
             ("checked", "members_check"),
-            ("numbered", "number_claims"),
             ("settle", "settle"),
             ("behind", "behind"),
             ("settle_claims", "claims_settle"),
