@@ -53,7 +53,6 @@ impl Show<'_> {
                     .count();
                 if left > 0 {
                     row.left.account.details += left;
-                    row.left.account.named.push(address.to_string());
                 }
                 let writes = writes
                     .iter()
