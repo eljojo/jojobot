@@ -352,3 +352,126 @@ async fn a_post_to_a_bot_folded_into_itself_through_others_is_refused_as_damage(
     assert_eq!(asked["wrote"], false, "{asked}");
     assert_eq!(mail_of(&jojobot).all().len(), 1, "no code is sent");
 }
+
+/// Lisa has written to Homer and is then folded into Bart. Homer, Bart and Marge are
+/// peers, so the chart gives none of them another's box. Returns the handler, the id of
+/// what Lisa sent, and the keys of Bart and Marge.
+async fn a_folded_senders_mail() -> (Jojobot, String, String, String) {
+    let jojobot = mailbox_handler();
+    for bot in ["lisa", "homer"] {
+        owning(&jojobot, bot).await;
+    }
+    let bart = owning(&jojobot, "bart").await;
+    let marge = owning(&jojobot, "marge").await;
+    let sent = send(&jojobot, "bot:homer", "lisa", "needlesent").await;
+    let id = sent["id"].as_str().expect("a sent message").to_string();
+    fold(&jojobot, "bot:lisa", "bot:bart").await;
+    (jojobot, id, bart, marge)
+}
+
+async fn answer(
+    jojobot: &Jojobot,
+    tool: &'static str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    json_of(&jojobot.call(tool, args).await.expect("an answer"))
+}
+
+#[tokio::test]
+async fn the_survivor_of_a_fold_reads_what_the_folded_bot_sent_under_its_name() {
+    let (jojobot, id, bart, _) = a_folded_senders_mail().await;
+
+    let read = answer(
+        &jojobot,
+        "read_message",
+        json!({"message_id": id, "sid": bart}),
+    )
+    .await;
+    assert_eq!(read["body"], "needlesent", "{read}");
+    assert_eq!(read["sender"], "bot:lisa", "{read}");
+}
+
+#[tokio::test]
+async fn the_survivor_of_a_fold_lists_what_the_folded_bot_sent() {
+    let (jojobot, id, bart, _) = a_folded_senders_mail().await;
+
+    let listed = answer(
+        &jojobot,
+        "list_sent",
+        json!({"sender": "bot:lisa", "include_bodies": true, "sid": bart}),
+    )
+    .await;
+
+    assert_eq!(listed["sent_total"], 1, "{listed}");
+    assert_eq!(listed["messages"][0]["id"], id.as_str(), "{listed}");
+    assert_eq!(listed["messages"][0]["body"], "needlesent", "{listed}");
+}
+
+#[tokio::test]
+async fn the_survivor_of_a_fold_replaces_what_the_folded_bot_sent() {
+    let (jojobot, id, bart, _) = a_folded_senders_mail().await;
+
+    let replaced = answer(
+        &jojobot,
+        "post_message",
+        json!({"to": "homer", "body": "needlecorrected", "supersedes": id, "sid": bart}),
+    )
+    .await;
+
+    assert_ne!(replaced["status"], "blocked", "{replaced}");
+    let old = answer(
+        &jojobot,
+        "read_message",
+        json!({"message_id": id, "sid": bart}),
+    )
+    .await;
+    assert_eq!(old["superseded_by"], replaced["id"], "{old}");
+}
+
+#[tokio::test]
+async fn a_third_bot_gets_nothing_of_a_folded_bots_mail() {
+    let (jojobot, id, _, marge) = a_folded_senders_mail().await;
+
+    let read = answer(
+        &jojobot,
+        "read_message",
+        json!({"message_id": id, "sid": marge}),
+    )
+    .await;
+    assert_eq!(read["status"], "blocked", "{read}");
+    let listed = answer(
+        &jojobot,
+        "list_sent",
+        json!({"sender": "bot:lisa", "include_bodies": true, "sid": marge}),
+    )
+    .await;
+    assert_eq!(listed["sent_total"], 0, "{listed}");
+    let replaced = answer(
+        &jojobot,
+        "post_message",
+        json!({"to": "homer", "body": "needlecorrected", "supersedes": id, "sid": marge}),
+    )
+    .await;
+    assert_eq!(replaced["status"], "blocked", "{replaced}");
+}
+
+#[tokio::test]
+async fn the_survivor_of_a_fold_cannot_replace_a_message_somebody_read() {
+    let (jojobot, id, bart, _) = a_folded_senders_mail().await;
+    let homer = as_bot(&jojobot, "homer");
+    answer(
+        &jojobot,
+        "read_message",
+        json!({"message_id": id, "sid": homer}),
+    )
+    .await;
+
+    let replaced = answer(
+        &jojobot,
+        "post_message",
+        json!({"to": "homer", "body": "needlecorrected", "supersedes": id, "sid": bart}),
+    )
+    .await;
+
+    assert_eq!(replaced["status"], "blocked", "{replaced}");
+}

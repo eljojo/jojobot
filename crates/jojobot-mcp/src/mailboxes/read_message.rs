@@ -84,11 +84,14 @@ impl Jojobot {
             Err(refused) => return Ok(refused),
         };
         let reader = self.mail_reader(Some(&caller.bot))?;
-        let found = self.reads.mail(|post| post.message(post.mail.letter(&id)?));
+        let found = self.reads.mail(|post| {
+            let letter = post.mail.letter(&id)?;
+            Some((post.message(letter)?, post.seen_by(&reader, letter)))
+        });
         let found = found.map_err(crate::answer::lane_error)?;
         // An id no message answers to goes on, and the read words its refusal.
-        if let Some(message) = &found {
-            if reader.sees(&message.to, &message.sender) != MessageVisibility::Readable {
+        if let Some((message, seen)) = &found {
+            if *seen != MessageVisibility::Readable {
                 return Ok(not_yours(&id, &message.to, reader.answers_to(&message.to)));
             }
             let upward = !reader.reads_all_of(&message.to);

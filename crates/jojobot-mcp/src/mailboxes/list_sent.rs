@@ -225,10 +225,7 @@ impl Sent {
         let mut sent = post.sent_by(sender);
         sent.retain(|(owner, _)| to.is_none_or(|to| to == owner));
         let before = sent.len();
-        let author = post
-            .sender(sender)
-            .map_or_else(String::new, |sender| post.sender_name(&sender));
-        sent.retain(|(owner, _)| reader.sees(owner, &author) != MessageVisibility::Withheld);
+        sent.retain(|(_, letter)| post.seen_by(reader, letter) != MessageVisibility::Withheld);
         let page = sent
             .iter()
             .rev()

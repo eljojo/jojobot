@@ -13,6 +13,7 @@ use crate::log::ObjectId;
 use crate::log::claims::{Reads, State as Claims, Written};
 use crate::log::command;
 use crate::log::projection::FamilyView;
+use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::mailbox::{
     Delivered, Delivery, Mailbox, MailboxError, Message, MessageEvent, MessageEventKind, MessageId,
     MessageState, NewMessage, Quarantined, StateCounts, SupersedeRefusal, TakenBy, box_name,
@@ -133,6 +134,20 @@ impl<'a> Post<'a> {
             Sender::App(id) => format!("app/{id}"),
             Sender::Jojobot => "jojobot".into(),
         }
+    }
+
+    /// Who has a letter's sender now: a merged bot's mail belongs to the bot that stays.
+    fn author(&self, letter: &Letter) -> Sender {
+        match &letter.posted.sender {
+            Sender::Object(id) => Sender::Object(self.keeper(id).clone()),
+            other => other.clone(),
+        }
+    }
+
+    /// What a reader may see of a letter, by whose mail it is and who has its sender.
+    pub fn seen_by(&self, reader: &MailReader, letter: &Letter) -> MessageVisibility {
+        let owner = self.worn(self.owner_of(letter));
+        reader.sees(&owner, &self.sender_name(&self.author(letter)))
     }
 
     /// The one a name stands for as a sender, which no fold follows.
@@ -458,25 +473,26 @@ impl<'a> Post<'a> {
     ) -> Result<(), MailboxError> {
         let held = self.named(old)?;
         let attempted = old.to_string();
-        Err(MailboxError::CannotSupersede(
-            if held.posted.sender != *sender {
-                SupersedeRefusal::OtherSender { attempted }
-            } else if self.owner_of(held) != to {
-                let (sits_in, posting_into) = (self.name_of(self.owner_of(held)), self.name_of(to));
-                SupersedeRefusal::OtherBox {
-                    attempted,
-                    sits_in,
-                    posting_into,
-                }
-            } else if let Some(by) = self.mail.replaced_by(old) {
-                SupersedeRefusal::AlreadySuperseded {
-                    attempted,
-                    by: by.to_string(),
-                }
-            } else {
-                return Ok(());
-            },
-        ))
+        // A merged bot's message is replaced by the bot that stays only while nobody has read it.
+        let unread = self.mail.state_of(held) == Some(MessageState::New);
+        let own = held.posted.sender == *sender || self.author(held) == *sender && unread;
+        Err(MailboxError::CannotSupersede(if !own {
+            SupersedeRefusal::OtherSender { attempted }
+        } else if self.owner_of(held) != to {
+            let (sits_in, posting_into) = (self.name_of(self.owner_of(held)), self.name_of(to));
+            SupersedeRefusal::OtherBox {
+                attempted,
+                sits_in,
+                posting_into,
+            }
+        } else if let Some(by) = self.mail.replaced_by(old) {
+            SupersedeRefusal::AlreadySuperseded {
+                attempted,
+                by: by.to_string(),
+            }
+        } else {
+            return Ok(());
+        }))
     }
 
     /// **What a post closes**: the message it answers, when that is the poster's own mail, and the
