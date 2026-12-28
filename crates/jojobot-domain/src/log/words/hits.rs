@@ -139,9 +139,11 @@ fn claim_hit(claims: &Claims, record: &RecordId) -> Result<Option<Hit>, MemoryEr
     });
     // An active claim was not replaced. Of those that name an archived one, an active one leads.
     let archived = fact.status == FactStatus::Archived;
-    let later = archived
-        .then(|| claims.built_on(&address))
-        .unwrap_or_default();
+    let later = if archived {
+        claims.built_on(&address)
+    } else {
+        Default::default()
+    };
     let superseded_by = later
         .iter()
         .max_by_key(|later| later.status == FactStatus::Active);

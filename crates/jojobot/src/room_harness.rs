@@ -43,7 +43,6 @@ pub fn router(state: crate::AppState) -> Router<crate::AppState> {
             writes: state.writes.clone(),
             counting: state.counting.clone(),
         },
-        state.search,
         state.teachings,
         state.registry,
     )
@@ -123,18 +122,12 @@ mod tests {
         let world =
             jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &shipped)
                 .await;
-        let memory = Arc::new(world.indexed().await);
-        let index = memory.index();
         jojobot_mcp::Jojobot::new(
             jojobot_mcp::MemoryPorts {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
                 counting: world.counting.clone(),
             },
-            Arc::new(jojobot_adapters::search::Retrieval::new(
-                index,
-                vec![memory],
-            )),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         )
