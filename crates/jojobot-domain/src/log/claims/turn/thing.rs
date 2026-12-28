@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::log::claims::entity_write::{
-    prepare_add_entity, prepare_overlay_edit, prepare_update_entity, written_about,
+    entity_named, prepare_add_entity, prepare_overlay_edit, prepare_update_entity, written_about,
 };
 use crate::log::claims::{RenameRequest, prepare_rename};
 use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
