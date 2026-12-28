@@ -1712,7 +1712,6 @@ pub(crate) async fn booted_in(
     sid_of(&body).unwrap_or_else(|| panic!("{name} booted in {zone} without a handle: {body}"))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
