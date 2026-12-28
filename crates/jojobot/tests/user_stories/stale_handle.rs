@@ -334,3 +334,52 @@ async fn a_read_of_the_box_with_no_handle_is_told_the_whole_route_to_one() {
 
     fresh.wrap("followed the read's refusal to a handle").await;
 }
+
+/// "A key nobody was given wrote nothing, whichever verb it tried."
+///
+/// Each call is one the same session could make with its own key, so the key is
+/// the only thing wrong with it.
+#[tokio::test]
+async fn a_key_nobody_was_given_is_refused_by_every_write_and_writes_nothing() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.fact("person:milhouse", "allergic to shellfish").await;
+    s.add("bot:sigma", "Sigma").await;
+    let sigma = story.as_bot("bot:sigma").await;
+    let id = sigma.post("bot:otto", "a note", "the flue is cold").await;
+
+    let before = story.log_events().await;
+    for (tool, mut args) in [
+        (
+            "capture",
+            json!({"subject": "person:milhouse", "content": "likes comics",
+                   "provenance": "testimony"}),
+        ),
+        (
+            "add_entity",
+            json!({"kind": "person", "handle": "lisa", "name": "Lisa",
+                   "source": "user-named"}),
+        ),
+        (
+            "update_entity",
+            json!({"handle": "person:milhouse", "name": "Milhouse Mussolini"}),
+        ),
+        (
+            "update_fact",
+            json!({"address": "person:milhouse#f1", "content": "allergic to kelp"}),
+        ),
+        (
+            "set_charter",
+            json!({"bot": "bot:sigma", "prose": "Holds the plan."}),
+        ),
+        ("mark_processed", json!({"message_id": id})),
+    ] {
+        args["sid"] = json!(LOST);
+        s.refused(tool, args)
+            .await
+            .says("\"wrote\":false")
+            .never_says(LOST)
+            .says("start_here");
+        assert_eq!(story.log_events().await, before, "{tool} wrote something");
+    }
+}

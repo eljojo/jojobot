@@ -174,7 +174,9 @@ async fn a_bot_an_old_log_folded_a_person_into_is_handed_none_of_their_mail() {
     s.post("bot:marge", "a note", "the flue is cold").await;
     // The operator changes, so the person left with the mail can be folded.
     s.names_lisa_the_operator().await;
-    let story = story.folded_by_an_older_build("person:milhouse", "bot:marge").await;
+    let story = story
+        .folded_by_an_older_build("person:milhouse", "bot:marge")
+        .await;
 
     let marge = story.as_bot("bot:marge").await;
     let pinged = told(&marge, "ping", json!({})).await;
@@ -184,5 +186,8 @@ async fn a_bot_an_old_log_folded_a_person_into_is_handed_none_of_their_mail() {
     let refused = told(&marge, "read_message", json!({"message_id": private})).await;
     assert_eq!(refused["refusal_code"], "PrivateBox", "{refused}");
     let delivered = told(&marge, "read_mailbox", json!({})).await;
-    assert_eq!(delivered["count"], 1, "its own mail, and only that: {delivered}");
+    assert_eq!(
+        delivered["count"], 1,
+        "its own mail, and only that: {delivered}"
+    );
 }

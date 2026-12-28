@@ -144,6 +144,33 @@ fn posting_rows() -> Vec<Row> {
             ),
             Some(json!("$id")),
         ),
+        // A replacement goes to the reader of the message it replaces: here the
+        // first was a bot's and the second is the operator's…
+        row(
+            "CannotSupersede",
+            vec![a_report(), a_person(), names_the_operator(), post("marge")],
+            first(
+                "post_message",
+                json!({"to": "person:milhouse", "body": "the kiln is hot",
+                       "supersedes": "$id"}),
+            ),
+            Some(json!("$id")),
+        ),
+        // …and here the first was the operator's and the second a bot's.
+        row(
+            "CannotSupersede",
+            vec![
+                a_report(),
+                a_person(),
+                names_the_operator(),
+                post("person:milhouse"),
+            ],
+            first(
+                "post_message",
+                json!({"to": "marge", "body": "the kiln is hot", "supersedes": "$id"}),
+            ),
+            Some(json!("$id")),
+        ),
         row(
             "ListSent",
             vec![],
@@ -171,6 +198,32 @@ fn operator_rows() -> Vec<Row> {
             ],
             marge("read_message", json!({"message_id": "$id"})),
             Some(json!("$id")),
+        ),
+        // A person with mail, no longer the operator, cannot become a bot that
+        // would read it.
+        row(
+            "MailboxRenameWouldChangeWhoMayRead",
+            vec![
+                a_report(),
+                a_person(),
+                names_the_operator(),
+                post("person:milhouse"),
+                first(
+                    "add_entity",
+                    json!({"kind": "person", "handle": "lisa", "name": "Lisa",
+                           "source": "user-named"}),
+                ),
+                first(
+                    "capture",
+                    json!({"subject": "topic:instance", "content": "who the operator is now",
+                           "sets": {"operator": "person:lisa"}}),
+                ),
+            ],
+            first(
+                "rename_entity",
+                json!({"handle": "person:milhouse", "to": "bot:milhouse"}),
+            ),
+            Some(json!("bot:milhouse")),
         ),
     ]
 }
