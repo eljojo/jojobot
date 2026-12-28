@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::dsl::Story;
+use super::dsl::{Answer, Story};
 
 /// How many versions the thing's own row has.
 async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
