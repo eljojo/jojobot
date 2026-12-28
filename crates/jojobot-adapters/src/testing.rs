@@ -26,7 +26,7 @@
 /// all make, and none has to remember a second.
 pub fn free_port() -> u16 {
     install_store_log_sink();
-    jojobot_ports::claim_for_life()
+    jojobot_ports::testing::claim_for_life()
         .unwrap_or_else(|refusal| panic!("no port can be claimed for this test: {refusal}"))
 }
 
