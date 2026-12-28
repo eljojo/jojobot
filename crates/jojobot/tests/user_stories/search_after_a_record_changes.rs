@@ -18,7 +18,7 @@ async fn entity_hits(s: &Session, query: &str, handle: &str) -> usize {
 }
 
 #[tokio::test]
-async fn an_archived_thing_and_a_restored_one_are_each_found_one_time() {
+async fn an_archived_thing_is_not_found_and_a_restored_one_is_found_one_time() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     let s = s.asking_whole();
     s.add("thing:gamma", "Gamma").await;
@@ -29,7 +29,7 @@ async fn an_archived_thing_and_a_restored_one_are_each_found_one_time() {
         json!({"handle": "thing:gamma", "reason": "cracked"}),
     )
     .await;
-    assert_eq!(entity_hits(&s, "gamma", "thing:gamma").await, 1);
+    assert_eq!(entity_hits(&s, "gamma", "thing:gamma").await, 0);
 
     s.call(
         "archive_entity",
