@@ -3945,7 +3945,8 @@ mod tests {
         );
         assert_eq!(compaction_marks(&jojobot, &name), 0);
         held.settle().await;
-        assert!(run_named(&jojobot, &name).served_chars < 100_000);
+        // The refused report restarts no running total, so what the run was handed stays on it.
+        assert!(run_named(&jojobot, &name).served_chars >= 100_000);
 
         jojobot
             .call("start_here", json!({}))
