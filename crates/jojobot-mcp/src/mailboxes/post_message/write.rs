@@ -80,9 +80,13 @@ impl Jojobot {
                 let why = instance_zone::operator_is_not_a_person(held);
                 return Err(refused("RefusesANonPersonOperator", format!(": {why}.")));
             }
-            let reader = self
-                .reads
-                .at(|state| state.handle(state.resolve(named.as_str())?));
+            // The memory's own lookup: it answers a merge loop as damage.
+            let reader = self.reads.moment(self.clock().now(), None).and_then(|now| {
+                let known = now.found(&named)?.is_some();
+                Ok(known
+                    .then(|| now.canonical_handle(named.as_str()))
+                    .flatten())
+            });
             let reader = reader.map_err(|e| Halt::declined("post_message", e))?;
             let reader = reader.filter(|reader| reader.kind() == Some(EntityKind::BOT));
             let addressee = reader.ok_or_else(|| self.no_such_addressee(&named))?;

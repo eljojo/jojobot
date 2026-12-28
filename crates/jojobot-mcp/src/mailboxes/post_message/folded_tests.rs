@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::harness::{as_bot, json_of};
-use crate::mailboxes::testing::{counts, mail_of, mailbox_handler, mailbox_world, owning, send};
+use crate::mailboxes::testing::{
+    counts, mail_of, mailbox_handler, mailbox_world, name_the_operator, owning, send,
+};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind};
 use serde_json::json;
@@ -308,6 +310,7 @@ async fn a_post_to_a_bot_folded_into_itself_through_others_is_refused_as_damage(
             .read_claims(|state| state.resolve(handle).expect("the bot is there").clone())
     };
     let (lisa, marge) = (object("bot:lisa"), object("bot:marge"));
+    name_the_operator(&jojobot, "milhouse").await;
     fold(&jojobot, "bot:lisa", "bot:marge").await;
     let landed = send(&jojobot, "bot:lisa", "bart", "before the loop").await;
     assert_eq!(landed["mailbox"], "marge", "{landed}");
@@ -338,4 +341,14 @@ async fn a_post_to_a_bot_folded_into_itself_through_others_is_refused_as_damage(
     };
     assert_eq!(fix_by, "person", "{answer:?}");
     assert_eq!(mail_of(&jojobot).all().len(), 1, "nothing more is written");
+
+    // A code to start a session as the bot goes out as a letter too.
+    let asked = jojobot
+        .ask_for_code(&EntityId("bot:lisa".into()), jiff::civil::date(2026, 1, 1))
+        .await
+        .expect("an ask is answered");
+    let asked = json_of(&asked);
+    assert_eq!(asked["status"], "blocked", "{asked}");
+    assert_eq!(asked["wrote"], false, "{asked}");
+    assert_eq!(mail_of(&jojobot).all().len(), 1, "no code is sent");
 }
