@@ -4,11 +4,10 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::log::claims::{Moment, Thing};
+use jojobot_domain::memory::graph::GraphQuery;
 use jojobot_domain::memory::readiness::Blocker;
 use jojobot_domain::memory::{Damaged, MemoryError};
 use serde_json::{Value, json};
-
-use crate::Question;
 
 /// What an app's read served.
 pub struct RecalledView {
@@ -27,13 +26,12 @@ impl RecalledView {
     /// At most `limit` of the things the question keeps, each with the keys the call named.
     pub fn of(
         now: &Moment,
-        question: &Question,
-        keys: Option<&[String]>,
+        query: &GraphQuery,
         backed: bool,
         limit: usize,
     ) -> Result<RecalledView, MemoryError> {
-        question.sound(now)?;
-        let select = &question.query.select;
+        query.sound(now)?;
+        let select = &query.select;
         let named = select
             .subject
             .as_ref()
@@ -44,7 +42,7 @@ impl RecalledView {
             None => now.pick(select)?,
         };
         let object = named.as_ref().map(|thing| &thing.object);
-        let dropped = now.pass(&mut picked, &question.passes, object)?;
+        let dropped = now.pass(&mut picked, &query.passes, object)?;
         let mut view = RecalledView {
             objects: Vec::new(),
             blockers: Vec::new(),
@@ -55,9 +53,14 @@ impl RecalledView {
         for object in picked.things.iter().take(limit) {
             let thing = now.one_of(object)?;
             let holds = thing.fields()?;
-            let stops = question.passes.ready.map(|_| thing.blockers(&holds));
+            let stops = query.passes.ready.map(|_| thing.blockers(&holds));
             view.blockers.push(stops.transpose()?);
-            view.objects.push(served(&thing, holds, keys, backed)?);
+            view.objects.push(served(
+                &thing,
+                holds,
+                query.include.keys.as_deref(),
+                backed,
+            )?);
         }
         Ok(view)
     }

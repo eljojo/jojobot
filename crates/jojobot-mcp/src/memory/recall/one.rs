@@ -1,7 +1,7 @@
 //! **One thing by its name**, whole, with the standing decisions of a thread in front of it
 //! and the writes behind it.
 
-use jojobot_domain::log::claims::Picked;
+use jojobot_domain::log::claims::{Moment, Picked};
 use jojobot_domain::memory::{Damaged, FactStatus};
 use serde_json::{Map, Value, json};
 
@@ -40,26 +40,17 @@ pub(super) fn first_records(thing: &Map<String, Value>, mut room: usize) -> Map<
     part
 }
 
-impl Jojobot {
-    /// **What the word search calls near the named thing.** A hint never refuses an answer the
-    /// memory can give.
-    pub(super) async fn put_related(&self, parts: &mut Parts) {
-        match self.reads.related(&parts.shown[0]) {
-            Ok(related) if !related.is_empty() => {
-                let related = related.iter();
-                let related = related.map(|thing| json!({ "id": thing.id, "name": thing.name }));
-                parts.core.insert("related".into(), related.collect());
-            }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(%error, "related is left out of a recall"),
+/// **What the words of the memory call near the named thing.** A hint never refuses an answer the
+/// memory can give.
+pub(super) fn put_related(now: &Moment, parts: &mut Parts) {
+    match now.related(&parts.shown[0]) {
+        Ok(related) if !related.is_empty() => {
+            let related = related.iter();
+            let related = related.map(|thing| json!({ "id": thing.id, "name": thing.name }));
+            parts.core.insert("related".into(), related.collect());
         }
-    }
-
-    /// An answer whose things are credited as this moment showed them.
-    pub(super) fn shown(&self, show: &Show<'_>, parts: Parts) -> Answer {
-        let mut answer = Answer::new(parts.core.into(), parts.layers).with_rows(parts.rows);
-        answer.shelf = show.shelf.cloned();
-        answer
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, "related is left out of a recall"),
     }
 }
 
@@ -84,7 +75,7 @@ impl Show<'_> {
     /// The thing the call names, behind the decisions that stand in front of it.
     pub(super) fn one(&self, name: &EntityId) -> Result<Parts, MemoryError> {
         let thing = self.now.thing(name)?;
-        let near = self.select.near.as_ref();
+        let near = self.query.select.near.as_ref();
         let lost = |claim: &&Fact| {
             claim.status == FactStatus::Active && near.is_some_and(|near| near.unplaceable(claim))
         };
@@ -96,17 +87,18 @@ impl Show<'_> {
             .partition(|decision| decision.row.archived.is_none());
         // A decision comes whole: what the call asks of the thread says nothing about it, but a
         // history is of a key, and a decision may have written that key too.
-        let (select, passes) = (graph::Selection::default(), Passes::default());
-        let include = graph::Include {
-            facts: true,
-            counted: self.include.counted,
+        let query = graph::GraphQuery {
+            include: graph::Include {
+                counted: self.query.include.counted,
+                ..Default::default()
+            },
+            history: self.query.history.clone(),
+            late_from: self.query.late_from.or(self.query.passes.owed_on),
+            view: self.query.view.clone(),
             ..Default::default()
         };
         let whole = Show {
-            select: &select,
-            passes: &passes,
-            include,
-            follow: None,
+            query: &query,
             ..*self
         };
         for decision in standing {
@@ -133,9 +125,7 @@ impl Show<'_> {
         let mut shown = vec![thing.row.id.clone()];
         let row = self.show(thing)?;
         left = left.and(&row.left);
-        let picture = self
-            .passes
-            .ready
+        let picture = (self.query.passes.ready)
             .map(|_| needs::block_of(self.now, &shown[0], row.room_beside()));
         let picture = picture.transpose().unwrap_or_else(|damage| {
             unreadable.extend(damage.named_from(name.clone()));
@@ -255,7 +245,7 @@ impl Show<'_> {
 
     /// What the answer counts and does not show, and the day a neighbourhood read went by.
     pub(super) fn counted(&self, picked: &Picked, withheld: usize) -> Value {
-        let near = self.select.near.as_ref();
+        let near = self.query.select.near.as_ref();
         json!({
             "archived_excluded": picked.archived,
             "merged_excluded": picked.merged,
@@ -275,12 +265,13 @@ impl Show<'_> {
         });
         // An answer that found nothing under a type says what the type is.
         let alone = |thing: &Value| thing["connected"].as_array().is_none_or(Vec::is_empty);
-        let answers = self
-            .select
-            .answers_type
+        let answers = self.query.select.answers_type.iter();
+        let answers = answers.filter(|_| things.is_empty());
+        let fits = self
+            .query
+            .follow
             .iter()
-            .filter(|_| things.is_empty());
-        let fits = self.follow.iter().flat_map(|follow| &follow.fits_type);
+            .flat_map(|follow| &follow.fits_type);
         let fits = fits.filter(|_| things.iter().all(alone));
         let mut layers: Vec<_> = [
             ("left_out_unlicensed", unlicensed.collect::<Vec<_>>()),
@@ -294,7 +285,7 @@ impl Show<'_> {
         .map(|(name, said)| Layer::core(name, said))
         .collect();
         if let Some(keys) = self.keys.filter(|_| names_keys(self.keys)) {
-            let held = !ships_held(self.args.held, self.include.facts, true);
+            let held = !ships_held(self.args.held, self.query.include.facts, true);
             layers.push(Layer::core("narrowed", narrowed_note(keys, left, held)));
         } else if left.values {
             let words = crate::teaching::FIELDS_BACKING_TEACHING;
@@ -305,8 +296,8 @@ impl Show<'_> {
             let hidden = super::working_on::hidden_note(&left.hidden);
             layers.push(Layer::core("working_on_note", hidden));
         }
-        layers.extend(keys_note(self.args.keys.as_deref().unwrap_or_default()));
-        layers.extend(held_notes(self.args.follow.is_some()));
+        layers.extend(self.keys.and_then(|asked| keys_note(asked.keys)));
+        layers.extend(held_notes(self.query.follow.is_some()));
         // What a reader of claims should know, said to a page that keeps one that stands.
         if self.args.sid.is_some() {
             let stands = |claim: &Value| {

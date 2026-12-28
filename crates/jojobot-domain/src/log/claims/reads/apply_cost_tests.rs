@@ -355,7 +355,8 @@ fn what_is_alike_does_not_walk_a_word_that_everyone_says() {
     }));
     let reads = Reads::new(Arc::new(Mutex::new(replay(&events))), Arc::new(|| Ok(())));
     PLACES_COUNTED.set(0);
-    let alike = reads.related(&EntityId("work:alpha".into())).unwrap();
+    let now = reads.moment(jiff::Timestamp::UNIX_EPOCH, None).unwrap();
+    let alike = now.related(&EntityId("work:alpha".into())).unwrap();
     assert!(alike.is_empty());
     // Four texts of each of its few words, and none of the other 196.
     let counted = PLACES_COUNTED.get();

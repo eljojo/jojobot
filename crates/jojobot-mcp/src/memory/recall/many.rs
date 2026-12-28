@@ -12,6 +12,7 @@ use super::one::{Parts, records_of};
 use super::show::{Left, Row, Show};
 use super::*;
 use crate::answer::compose::{Layer, Rows, Weight};
+use crate::held::Room;
 
 /// **How a thing of a page is read**: its row, and what an empty answer adds to what it
 /// looked through.
@@ -27,13 +28,13 @@ impl Show<'_> {
     /// values: what is owed, what can be started, what waits for a review. The one the call
     /// names is served as that thing, and as an empty answer when a question drops it.
     pub(super) fn kept(&self, mut picked: Picked) -> Result<Parts, MemoryError> {
-        let dropped = self.now.pass(&mut picked, self.passes, self.named)?;
+        let dropped = self.now.pass(&mut picked, &self.query.passes, self.named)?;
         let row = |at: usize| match self.now.one_of(&picked.things[at]) {
             Ok(thing) => (thing.row.id.clone(), self.show(thing)),
             Err(error) => (EntityId(picked.things[at].0.clone()), Err(error)),
         };
         let (row, withheld, also_left_out) = (&row, 0, Vec::new());
-        let mut parts = match &self.select.subject {
+        let mut parts = match &self.query.select.subject {
             Some(name) if !picked.things.is_empty() => self.one(name)?,
             _ => self.many(
                 &picked,
@@ -56,8 +57,8 @@ impl Show<'_> {
         });
         parts.say(values);
         parts.say(self.said_of(&dropped));
-        if self.finished {
-            let board = Board::of(self.now, self.select.parent.as_ref(), &picked.things)?;
+        if self.is_the_board() {
+            let board = Board::of(self.now, self.query.select.parent.as_ref(), &picked.things)?;
             parts.layers.push(Layer::core("board", json!(board)));
         }
         Ok(parts)
@@ -65,7 +66,7 @@ impl Show<'_> {
 
     /// What the questions of the call dropped, and why.
     pub(super) fn said_of(&self, dropped: &Dropped) -> Value {
-        let (owed_on, ready) = (self.passes.owed_on, self.passes.ready);
+        let (owed_on, ready) = (self.query.passes.owed_on, self.query.passes.ready);
         let owes_nothing = dropped.owes_nothing.values().flat_map(BTreeMap::values);
         let excluded: usize = owes_nothing.sum();
         json!({
@@ -96,7 +97,7 @@ impl Show<'_> {
         let alone = total == 1
             && (source.row)(0)
                 .1
-                .is_ok_and(|row| self.select.subject.is_some() || records_of(&row.out) > 0);
+                .is_ok_and(|row| self.query.select.subject.is_some() || records_of(&row.out) > 0);
         if alone {
             offset = 0;
         }
@@ -104,7 +105,7 @@ impl Show<'_> {
         let mut unreadable = picked.unreadable.clone();
         let mut lineage = Left::default();
         let built_on = self.built_on(&mut lineage)?;
-        let mut room = text::ANSWER_CEILING;
+        let mut room = Room::new(self.shelf.map(|shelf| &**shelf));
         for at in (offset..total).take(limit) {
             let (id, mut row) = match (source.row)(at) {
                 (id, Ok(row)) => (id, row),
@@ -114,16 +115,11 @@ impl Show<'_> {
                 }
             };
             self.beside(&mut row);
-            let out = json!(row.out);
-            let size = match self.shelf {
-                Some(shelf) => shelf.handed_len(&out),
-                None => crate::answer::served_len(&out),
-            };
+            let more = room.takes(&json!(row.out));
             rows.push(row);
             shown.push(id);
-            match room.checked_sub(size) {
-                Some(left) => room = left,
-                None => break,
+            if !more {
+                break;
             }
         }
         let (mut layers, rows) = if alone {
@@ -164,7 +160,7 @@ impl Show<'_> {
             layers.extend(self.nothing_found(picked, &source.also_left_out));
         }
         // The writes of a claim come with the thing it is filed under.
-        if let Some(graph::Trace::Record(address)) = self.trace {
+        if let Some(graph::Trace::Record(address)) = &self.query.history {
             let unreached = format!(
                 "no writes of {address} are here: this call selected no object it is filed under. \
                  Ask again with subject: {} to read them",
@@ -227,7 +223,7 @@ impl Show<'_> {
         if !words.is_empty() {
             layers.push(Layer::core("excluded_note", words.join("; ")));
         }
-        if let (Some(order), Some(ordered)) = (&self.select.order, &picked.ordered)
+        if let (Some(order), Some(ordered)) = (&self.query.select.order, &picked.ordered)
             && ordered.read_as_text_though_it_looks_otherwise
         {
             layers.push(note("order_note", format!(
@@ -242,30 +238,28 @@ impl Show<'_> {
     /// **An empty answer says what was looked through**, because nothing found and nothing
     /// there read the same.
     fn nothing_found(&self, picked: &Picked, also_left_out: &[String]) -> Vec<Layer> {
-        let (args, select) = (self.args, self.select);
-        let said = |word: &str, named: &Option<String>| {
+        let (query, select) = (self.query, &self.query.select);
+        let keys = select.fields.iter().filter(|asked| !asked.in_words);
+        let keys = keys.map(|asked| {
+            let key = asked.filter.keys();
+            format!("key {}", key.first().copied().unwrap_or("any"))
+        });
+        let named = |word: &str, named: &Option<EntityId>| {
             named.as_ref().map(|named| format!("{word} {named}"))
         };
-        let filters = || args.fields.iter().flatten();
-        let keys =
-            filters().map(|filter| format!("key {}", filter.key.as_deref().unwrap_or("any")));
         let first = [
-            said("the view", &args.view),
-            said("kind", &args.kind),
-            said("things answering type", &args.answers_type),
+            (self.args.view.as_ref()).map(|view| format!("the view {view}")),
+            select.kind.map(|kind| format!("kind {}", kind.as_token())),
+            (select.answers_type.as_ref())
+                .map(|asked| format!("things answering type {}", asked.name)),
         ];
         let last = [
-            self.passes.owed_on.map(|day| format!("owed as of {day}")),
-            select
-                .near
-                .as_ref()
-                .map(|near| format!("near {}", near.day)),
-            said("subject", &args.subject),
-            args.expression
-                .as_ref()
-                .map(|_| "a where expression".into()),
-            said("parent", &args.parent),
-            args.follow.as_ref().map(|_| "a follow walk".into()),
+            (query.passes.owed_on).map(|day| format!("owed as of {day}")),
+            select.near.map(|near| format!("near {}", near.day)),
+            named("subject", &select.subject),
+            (select.fields.iter().any(|asked| asked.in_words)).then(|| "a where expression".into()),
+            named("parent", &select.parent),
+            query.follow.as_ref().map(|_| "a follow walk".into()),
         ];
         let by = first
             .into_iter()
@@ -286,7 +280,8 @@ impl Show<'_> {
         let widen = "drop a filter, or call search with the words a record would use";
         let searched = crate::answer::population_line(&looked, &left_out, widen);
         let mut layers = vec![Layer::core("searched", searched)];
-        if filters().any(|filter| filter.scope.as_deref() != Some("record")) {
+        let of_things = |asked: &graph::FieldFilter| asked.scope == graph::Scope::Thing;
+        if (select.fields.iter()).any(|asked| !asked.in_words && of_things(asked)) {
             layers.push(Layer::core("scope_note",
                 "a key filter asks what the THING holds, and a key a claim holds as one of its own \
                  `fields` is held by no thing: to find a claim by it, ask again with `scope: record`"));
@@ -295,8 +290,8 @@ impl Show<'_> {
             && select.parent.is_none()
             && select.fields.is_empty()
             && select.near.is_none()
-            && self.passes.owed_on.is_none();
-        if by_type_alone && args.sid.is_some() {
+            && query.passes.owed_on.is_none();
+        if by_type_alone && self.args.sid.is_some() {
             let declared = select.answers_type.as_ref();
             layers.extend(declared.and_then(crate::teaching::empty_type_note));
         }

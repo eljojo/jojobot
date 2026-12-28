@@ -219,6 +219,14 @@ fn within<'a>(
     }
 }
 
+/// What a page after the last row says.
+pub(crate) fn past_the_end(offset: usize, total: usize, what: &str) -> String {
+    format!(
+        "offset {offset} is past the last of the {total} {what} this read lists, so nothing is \
+         left to read"
+    )
+}
+
 /// The rows of a list, the key they stand under, and how the answer says that more stand behind
 /// them.
 #[derive(Clone)]
@@ -314,11 +322,10 @@ impl Rows {
             own.insert("not_shown".into(), super::not_shown(rest, next, what));
         }
         if offset > 0 && total > 0 && offset >= total {
-            let note = format!(
-                "offset {offset} is past the last of the {total} {what} this read lists, so \
-                 nothing is left to read"
+            own.insert(
+                "past_the_end".into(),
+                past_the_end(offset, total, what).into(),
             );
-            own.insert("past_the_end".into(), note.into());
         }
         if self.counted {
             own.insert("count".into(), kept.len().into());

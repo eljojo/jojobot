@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::log::ObjectId;
 use crate::log::claims::{Moment, Picked, Reached, Reads, Thing};
-use crate::memory::graph::{Follow, GraphQuery, Via, check_declared, lists};
+use crate::memory::graph::{Follow, GraphQuery, Via, lists};
 use crate::memory::types::Match;
 use crate::memory::{Entity, Fact, MemoryError};
 
@@ -39,11 +39,7 @@ pub async fn walk(reads: &Reads, query: &GraphQuery) -> Result<Selected, MemoryE
 
 /// [`walk`] over a moment a case holds.
 pub fn walked(now: &Moment, query: &GraphQuery) -> Result<Selected, MemoryError> {
-    query.validate()?;
-    check_declared(&now.kind_set(), query, now.declared())?;
-    if let Some(follow) = &query.follow {
-        now.know_the_walk(follow)?;
-    }
+    query.sound(now)?;
     let (picked, roots) = match &query.select.subject {
         Some(name) => (Picked::default(), vec![now.thing(name)?]),
         None => {

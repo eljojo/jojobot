@@ -745,7 +745,7 @@ mod tests {
         use jojobot_domain::log::RunId;
         use jojobot_domain::log::sessions::SessionEvent;
         use jojobot_domain::log::sessions::testing::Begin;
-        use jojobot_domain::memory::search::{Hit, SearchQuery};
+        use jojobot_domain::memory::search::{Found, Hit, SearchQuery};
         use std::future::Future;
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
@@ -778,7 +778,7 @@ mod tests {
         };
         let finds = |hits: &[Hit]| {
             hits.iter()
-                .any(|hit| matches!(hit, Hit::Session { session, .. } if session.as_str() == run.0))
+                .any(|hit| matches!(&hit.found, Found::Beat { run: found, .. } if found.as_str() == run.0))
         };
         assert!(finds(&world.reads.search(&query("cobalt")).unwrap().hits));
         assert!(

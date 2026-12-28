@@ -10,7 +10,7 @@ use crate::log::projection::FamilyView;
 use crate::mailbox::MessageId;
 use crate::mailbox::visibility::MessageVisibility;
 use crate::memory::search::relevance::{self, Rank};
-use crate::memory::search::{RankedPage, SearchQuery};
+use crate::memory::search::{DEFAULT_LIMIT, RankedPage, SearchQuery};
 use crate::memory::{Entity, EntityId, MemoryError, guard, guard::MatchReason, kinds};
 
 #[cfg(test)]
@@ -54,9 +54,8 @@ impl Words {
                     .unwrap_or_default()
             }),
         };
-        let text = query.terms().unwrap_or_default();
-        let terms = terms_of(text);
-        let found = self.found(&asked, text, &terms);
+        let terms = terms_of(query.terms().unwrap_or_default());
+        let found = self.found(&asked, &terms);
         let pins = self.named_outright(&asked);
         let outside = |pin: &&Key| {
             !found
@@ -66,14 +65,15 @@ impl Words {
         let total = found.len() + pins.iter().filter(outside).count();
 
         // A thing its name leads with stands in the ranking too.
-        let found = self.best(view, found, query.limit + pins.len());
+        let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+        let found = self.best(view, found, limit + pins.len());
         let ranked = found.iter().map(|number| &self.texts[number].0);
         let mut hits = Vec::new();
         for key in pins.iter().chain(ranked.filter(|key| !pins.contains(key))) {
-            if hits.len() == query.limit {
+            if hits.len() == limit {
                 break;
             }
-            hits.extend(hits::hit(view, key, query, &terms)?);
+            hits.extend(hits::hit(view, key, &terms)?);
         }
         Ok(RankedPage { hits, total })
     }
@@ -115,7 +115,7 @@ impl Words {
     }
 
     /// Every text the question lets in, with its rank.
-    fn found(&self, asked: &Asked<'_>, text: &str, terms: &[String]) -> Vec<(Rank, u32)> {
+    fn found(&self, asked: &Asked<'_>, terms: &[String]) -> Vec<(Rank, u32)> {
         let query = asked.query;
         let mut found: Vec<(Rank, u32)> = Vec::new();
         let mut said = HashMap::new();
@@ -137,7 +137,7 @@ impl Words {
                 Key::Letter(id) if terms.is_empty() => sent(asked.view, id),
                 _ => day,
             };
-            let rank = relevance::rank(priority, places, score, day, query.rank_clock_chosen);
+            let rank = relevance::rank(priority, places, score, day, query.clock.is_some());
             // Two entries of a run that say the same are one hit.
             if let Key::Beat(run, at) = key
                 && let Ok(held) = asked.view.sessions.written(&run.0)
@@ -167,8 +167,7 @@ impl Words {
             }
         } else {
             // A handle is an address: its kind alone would let in every thing of the kind.
-            let whole = EntityId(text.to_string()).kind().is_some();
-            let wanted = if whole {
+            let wanted = if query.names_a_handle() {
                 terms.len()
             } else {
                 terms.len().div_ceil(2)
@@ -248,17 +247,18 @@ impl Words {
             query.kind.is_none() || kind() == query.kind
         };
         let claims_only = query.is_fact_scoped();
-        let texts_only = !claims_only && query.typed().is_none();
+        let texts_only = !claims_only && query.typed.is_none();
         let ok = match key {
             Key::Thing(object) => !claims_only && of_kind(object) && answers(claims, object, query),
             Key::Page(object) => texts_only && of_kind(object),
             Key::Letter(id) => {
                 let post = Post::from(asked.view);
-                let asks = query.include_mail && texts_only && query.kind.is_none();
+                let reader = query.mail.as_ref();
+                let reader = reader.filter(|_| texts_only && query.kind.is_none())?;
                 // A message that was set aside is served to nobody.
-                let letter = post.mail.letter(id).filter(|_| asks);
-                let letter = letter.filter(|letter| post.message(letter).is_some())?;
-                post.seen_by(&query.mail_reader, letter) == MessageVisibility::Readable
+                let letter = post.mail.letter(id)?;
+                post.message(letter)?;
+                post.seen_by(reader, letter) == MessageVisibility::Readable
             }
             Key::Beat(run, _) => {
                 let run = asked.view.sessions.written(&run.0).ok()?;
@@ -269,7 +269,7 @@ impl Words {
             Key::Claim(record) => {
                 let claim = &claims.record(record)?.claim;
                 let home = claims.survivor(&claim.home);
-                let ok = query.typed().is_none()
+                let ok = query.typed.is_none()
                     && match query.status {
                         Some(status) => claim.status == status,
                         None => self.stands(record, claim.status),
@@ -282,11 +282,8 @@ impl Words {
                     && asked.subject.is_none_or(|subject| subject == Some(home))
                     && of_kind(home)
                     && (query.edge.is_none() || hits::draws(claims, record, query));
-                let day = relevance::day(
-                    claim.recorded_at,
-                    claim.attributes.happened_at,
-                    query.rank_clock,
-                );
+                let day =
+                    relevance::day(claim.recorded_at, claim.attributes.happened_at, query.clock);
                 let kind = relevance::claim_priority(claim.status, claim.derived_from.is_some());
                 return ok.then_some((kind, day));
             }
@@ -351,11 +348,11 @@ pub(super) fn terms_of(text: &str) -> Vec<String> {
 
 /// Whether what a thing holds answers the type the question names, when it names one.
 fn answers(claims: &Claims, object: &ObjectId, query: &SearchQuery) -> bool {
-    let Some((declared, strictly)) = query.typed() else {
+    let Some((declared, whole)) = &query.typed else {
         return true;
     };
     let handle = claims.own_handle(object);
     let fields = handle.and_then(|handle| Reads::fields_from(claims, &handle).ok());
     let found = fields.and_then(|fields| declared.matched_by(&fields));
-    found.is_some_and(|found| !strictly || found.complete())
+    found.is_some_and(|found| !whole || found.complete())
 }

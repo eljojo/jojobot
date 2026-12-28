@@ -16,6 +16,7 @@ use crate::log::projection::{FamilyImage, FamilyView};
 use crate::log::sessions::Run;
 use crate::log::words::Index;
 use crate::memory::graph::{ChildCounts, REPLACEMENT_CHAIN_BOUND, decision_order};
+use crate::memory::search::{RankedPage, SearchQuery};
 use crate::memory::{
     self as memory, Damaged, Entity, EntityId, EntityKind, EntityVersion, Fact, FieldAges,
     FieldBacking, FieldWrite, MemoryError,
@@ -39,6 +40,8 @@ pub struct Moment {
     declared: Arc<Vec<DeclaredType>>,
     at: Timestamp,
     stated: Option<Date>,
+    /// Whether it may lack a write whose outcome nobody knew yet.
+    pub unsettled: bool,
     /// The index of the words, which knows who names a thing.
     index: Arc<Index>,
     words: OnceLock<BTreeMap<String, String>>,
@@ -68,6 +71,7 @@ impl Reads {
             declared,
             at,
             stated,
+            unsettled: self.lender.unsettled(),
             index: self.words.clone(),
             words: OnceLock::new(),
         }
@@ -86,6 +90,7 @@ impl Moment {
             declared,
             at,
             stated: None,
+            unsettled: false,
             index: Default::default(),
             words: OnceLock::new(),
         }
@@ -127,6 +132,18 @@ impl Moment {
     /// Every thing there is, by handle, archived and folded ones too.
     pub fn rows(&self) -> Result<Vec<Entity>, MemoryError> {
         Reads::list_entities_from(self, None)
+    }
+
+    /// **What a question finds in the words of the memory**, the best first, and how much of it
+    /// there is.
+    pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
+        self.index.at(self.view()).0.page(self.view(), query)
+    }
+
+    /// Things that say something alike and are not joined to this one yet.
+    pub fn related(&self, subject: &EntityId) -> Result<Vec<Entity>, MemoryError> {
+        let view = self.view();
+        self.index.at(view).0.related(view, subject)
     }
 
     /// The path of a page: the handles from the top of the tree down to the thing.

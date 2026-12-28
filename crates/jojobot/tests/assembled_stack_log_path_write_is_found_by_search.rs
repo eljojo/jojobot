@@ -19,11 +19,9 @@ fn found(reads: &Reads, text: &str) -> Vec<String> {
         .search(&SearchQuery::text(text))
         .expect("search answers")
         .hits
-        .into_iter()
-        .filter_map(|hit| match hit {
-            Hit::Entity { entity, .. } => Some(entity.id.to_string()),
-            _ => None,
-        })
+        .iter()
+        .filter_map(Hit::thing)
+        .map(|thing| thing.id.to_string())
         .collect()
 }
 
@@ -33,11 +31,9 @@ fn claims_found(reads: &Reads, text: &str) -> Vec<String> {
         .search(&SearchQuery::text(text))
         .expect("search answers")
         .hits
-        .into_iter()
-        .filter_map(|hit| match hit {
-            Hit::Fact { fact, .. } => Some(fact.content.clone()),
-            _ => None,
-        })
+        .iter()
+        .filter_map(Hit::claim)
+        .map(|claim| claim.content.clone())
         .collect()
 }
 

@@ -13,6 +13,7 @@
 
 use super::*;
 use jojobot_domain::log::RunId;
+use jojobot_domain::log::claims::Moment;
 use jojobot_domain::log::projection::FamilyView;
 use jojobot_domain::log::sessions::State as Runs;
 use jojobot_domain::session::{RetiredBy, Sid};
@@ -401,19 +402,8 @@ impl Jojobot {
     ///
     /// A handle this process is not holding contributes no frame, and gets the
     /// fallback zone: whether such a call is allowed is decided before this, by
-    /// [`Jojobot::identified`] and [`Jojobot::attributable`], never here.
-    pub(crate) async fn dated(
-        &self,
-        named: Option<&str>,
-        sid: Option<&str>,
-    ) -> Result<jiff::civil::Date, McpError> {
-        let caller = self.caller(sid).ok().flatten();
-        self.dated_as(caller.as_ref(), named).await
-    }
-
-    /// **The same day, for a caller already resolved.** A call that is counted
-    /// after its verb ran holds the caller it resolved before, because the verb
-    /// may have voided the handle.
+    /// [`Jojobot::caller`], never here. A call that is counted after its verb ran holds the caller
+    /// it resolved before, because the verb may have voided the handle.
     pub(crate) async fn dated_as(
         &self,
         caller: Option<&Caller>,
@@ -444,22 +434,10 @@ impl Jojobot {
         }
     }
 
-    /// **A handle that is present must be good, even where carrying one is
-    /// optional.**
-    ///
-    /// The write verbs outside the session surface take an optional `sid`:
-    /// carrying none is legitimate — a reader, a poster that never booted —
-    /// and costs only the automatic beat. Carrying a DEAD one must be
-    /// refused up front: leaving it to [`Jojobot::beat`] (silent by design)
-    /// would mean the write lands, the caller's chronology stops, and they
-    /// find out only at wrap, if ever.
-    ///
-    /// Called BEFORE the write, never after. `beat` runs once the store has
-    /// already answered, and `blocked` means `wrote: false` on this surface — one
-    /// handed back over a write that landed would be a worse lie than the silence
-    /// it replaced.
-    pub(crate) fn attributable(&self, sid: Option<&str>) -> Result<(), Answer> {
-        self.caller(sid).map(|_| ())
+    /// **The memory as it stands now**, on the clock and in the day the run that asks stated.
+    pub(crate) fn moment(&self, caller: Option<&Caller>) -> Result<Moment, MemoryError> {
+        let day = caller.and_then(|caller| caller.day);
+        self.reads.moment(self.clock().now(), day)
     }
 
     /// **Whether this caller's run takes no more writes, and the refusal if it does not.** A
@@ -497,7 +475,7 @@ impl Jojobot {
         }
     }
 
-    /// **The write path's version of [`Jojobot::attributable`]** — for the
+    /// **The write path's version of [`Jojobot::caller`]** — for the
     /// verbs that take an optional `sid` and write anyway: a carried handle
     /// must still be good, and a carried WRAPPED handle is no better than a
     /// dead one for a write, even though carrying none at all remains fine.
@@ -532,7 +510,7 @@ impl Jojobot {
     /// `abandoned`) rather than `held` — the registry never drops a handle,
     /// so `held` alone cannot tell a live run from one whose story is already
     /// told, and a caller reading it as still going would be reading it
-    /// wrong. [`Jojobot::attributable`] is the same idea for the verbs that
+    /// wrong. [`Jojobot::caller`] is the same idea for the verbs that
     /// write, where the answer has to be a refusal: a write is worth less
     /// than nothing if nobody can be told whose it was.
     ///

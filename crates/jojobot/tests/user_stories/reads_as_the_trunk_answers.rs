@@ -305,3 +305,161 @@ async fn a_walk_serves_as_many_neighbours_as_its_room_holds() {
         near.len()
     );
 }
+
+async fn made(s: &Session, handle: &str, sets: Value) {
+    let (kind, name) = handle.split_once(':').expect("a handle");
+    s.call(
+        "add_entity",
+        json!({"kind": kind, "handle": handle, "name": name, "source": "user-named",
+               "root": true, "sets": sets}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_folded_view_asks_what_the_view_it_went_into_asks() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    made(&s, "work:theta", json!({"status": "next"})).await;
+    made(&s, "work:sigma", json!({"status": "now"})).await;
+    made(&s, "view:beta", json!({"selects": "thing"})).await;
+    let next = json!({"selects": "work", "where": "status = next"});
+    made(&s, "view:gamma", next).await;
+    s.merge_entities("view:beta", "view:gamma", "one question", None)
+        .await;
+
+    for args in [
+        json!({"view": "beta"}),
+        json!({"view": "beta", "kind": "work"}),
+    ] {
+        assert_eq!(s.call("recall", args).await.ids(), ["work:theta"]);
+    }
+    let itself = asked(&s, json!({"subject": "view:beta"})).await;
+    assert_eq!(itself["objects"][0]["status"], "merged", "{itself}");
+}
+
+/// `lists` takes an input called `under`, and the walk is the caller's own.
+#[tokio::test]
+async fn a_walk_beside_a_view_keeps_the_filter_the_call_gave_it() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("list:packing", "Packing").await;
+    made(&s, "thing:alpha", json!({"colour": "red"})).await;
+    linked(&s, "list:packing", "thing:alpha").await;
+    let near = async |line: &str| {
+        let walk = json!({"view": "lists", "subject": "list:packing", "follow": {"keeping": line}});
+        let read = asked(&s, walk).await;
+        let near = read["objects"][0]["connected"].as_array().map(Vec::len);
+        near.unwrap_or_default()
+    };
+
+    assert_eq!(near("colour = red").await, 1);
+    assert_eq!(near("colour = $under").await, 0);
+}
+
+#[tokio::test]
+async fn a_scope_beside_a_view_whose_line_says_nothing_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    made(&s, "work:theta", json!({"status": "next"})).await;
+    let view = json!({"selects": "work", "where": "status = $q", "inputs": "q: text?"});
+    made(&s, "view:gamma", view).await;
+
+    let bound = json!({"view": "gamma", "scope": "record", "inputs": {"q": "next"}});
+    assert_eq!(s.call("recall", bound).await.ids(), ["work:theta"]);
+    s.refused("recall", json!({"view": "gamma", "scope": "record"}))
+        .await
+        .says("this call has no where");
+}
+
+/// A view that an older build stored, with these keys on one of its claims.
+async fn old_view(story: &Story, s: &Session, keys: &[(&str, &str)]) {
+    s.add("view:gamma", "Gamma").await;
+    made(s, "work:theta", json!({"status": "done"})).await;
+    // A journal entry, so the run the old claim names is one jojobot keeps.
+    s.journal("on gamma").await;
+    story
+        .old_claim_of_run(s.run(), "view:gamma", "what it asks", keys)
+        .await;
+}
+
+#[tokio::test]
+async fn a_saved_filter_that_cannot_be_asked_gives_way_to_the_filters_of_the_call() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let beyond = [("key", "status"), ("value", "next"), ("compare", "beyond")];
+    old_view(&story, &s, &beyond).await;
+
+    let own =
+        json!({"view": "gamma", "kind": "work", "fields": [{"key": "status", "value": "done"}]});
+    assert_eq!(s.call("recall", own).await.ids(), ["work:theta"]);
+    s.refused("recall", json!({"view": "gamma", "kind": "work"}))
+        .await
+        .says("view:gamma")
+        .says("beyond");
+}
+
+#[tokio::test]
+async fn a_saved_day_that_cannot_be_read_gives_way_to_the_day_of_the_call() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let owed = [("selects", "work"), ("asks", "overdue"), ("as_of", "bad")];
+    old_view(&story, &s, &owed).await;
+
+    let own = json!({"view": "gamma", "overdue": {}});
+    assert_eq!(s.call("recall", own).await.json()["count"], 0);
+    s.refused("recall", json!({"view": "gamma"}))
+        .await
+        .says("bad");
+}
+
+/// The page lists what a view selects and draws no walk from it.
+#[tokio::test]
+async fn a_page_runs_a_view_whose_walk_nothing_declares() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let walks = [("selects", "work"), ("follow_relation", "zebrafish")];
+    old_view(&story, &s, &walks).await;
+
+    let page = story.page("view:gamma").await;
+
+    page.never_says("cannot be run").says("work:theta");
+}
+
+#[tokio::test]
+async fn a_saved_line_that_does_not_read_is_named_with_its_view_and_its_repairs() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let broken = [("selects", "work"), ("where", "status == next")];
+    old_view(&story, &s, &broken).await;
+
+    let refused = s.refused("recall", json!({"view": "gamma"})).await;
+
+    refused
+        .says("AskedByName")
+        .says("view:gamma")
+        .says("sets")
+        .says("update_fact")
+        .says("`where` of your own");
+}
+
+#[tokio::test]
+async fn a_search_page_past_the_end_of_nothing_says_so() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    let args = json!({"query": "zebrafish", "limit": 20, "offset": 50});
+    let read = s.call("search", args).await.json();
+
+    assert!(read["past_the_end"].is_string(), "{read}");
+    assert!(read.get("searched").is_none(), "{read}");
+}
+
+#[tokio::test]
+async fn a_parent_of_no_shape_a_handle_has_is_refused_for_its_shape() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    s.refused("list_entities", json!({"parent": "person:alpha|beta"}))
+        .await
+        .says("is no handle");
+}
+
+#[tokio::test]
+async fn two_ways_to_ask_for_a_type_are_refused_with_the_types_there_are() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    let both = json!({"answers_type": "zebrafish", "fits_type": "zebrafish"});
+    s.refused("search", both).await.says("rhythm");
+}

@@ -8,8 +8,8 @@ use crate::log::mail::Post;
 use crate::log::projection::FamilyView;
 use crate::log::{ObjectId, RecordId};
 use crate::memory::search::excerpt::{self, Match};
-use crate::memory::search::{EntityRef, Hit, SearchQuery, SourceStanding};
-use crate::memory::{Edge, EdgeShape, EntityId, Fact, FactStatus, MemoryError, mention};
+use crate::memory::search::{Found, Hit, SearchQuery};
+use crate::memory::{Edge, EdgeShape, MemoryError, mention};
 use crate::session::SessionId;
 
 /// Where a text stands among those that answer equally well: things, claims, pages, then what was
@@ -42,118 +42,63 @@ pub(super) fn place(view: FamilyView<'_>, key: &Key) -> (u8, Option<Timestamp>, 
     }
 }
 
+/// **What a text is served as.** None for one that no read serves.
 pub(super) fn hit(
     view: FamilyView<'_>,
     key: &Key,
-    query: &SearchQuery,
     terms: &[String],
 ) -> Result<Option<Hit>, MemoryError> {
     let claims = view.claims;
-    let links = |handle: &EntityId| match query.include_links {
-        true => claims.edges_drawn_by(handle),
-        false => Vec::new(),
-    };
-    let snippet = |text: &str| excerpt::snippet(text, &matches(text, terms));
-    Ok(match key {
-        Key::Thing(object) => {
-            let handle = claims.called(object);
-            let Some(entity) = claims.entity(&handle) else {
-                return Ok(None);
-            };
-            let answers = query.typed().map(|(declared, _)| {
-                let fields = Reads::fields_from(claims, &handle)?;
-                Ok::<_, MemoryError>(declared.matched_by(&fields).map(Box::new))
-            });
-            Some(Hit::Entity {
-                edges: links(&handle),
-                entity,
-                doc_id: object.0.clone(),
-                answers: answers.transpose()?.flatten(),
-            })
-        }
+    let shown = |text: &str| mention::rendered(&claims.kind_set(), text, claims);
+    let (found, text) = match key {
+        Key::Thing(object) => match claims.entity(&claims.called(object)) {
+            Some(thing) => (Found::Thing(thing), String::new()),
+            None => return Ok(None),
+        },
         Key::Page(object) => {
             let handle = claims.own_handle(object);
             let page = handle.map(|handle| Reads::page_from(claims, &handle));
-            page.transpose()?.flatten().map(|page| Hit::Prose {
-                edges: page
-                    .entity
-                    .as_ref()
-                    .map(|entity| links(&entity.id))
-                    .unwrap_or_default(),
-                snippet: snippet(&page.prose),
-                entity: page.entity,
-                doc_id: page.doc_id,
-                title: page.title,
-            })
+            let page = page.transpose()?.flatten();
+            let Some((thing, text)) = page.and_then(|page| Some((page.entity?, page.prose))) else {
+                return Ok(None);
+            };
+            (Found::Page(thing), text)
         }
-        Key::Claim(record) => claim_hit(claims, record)?,
+        Key::Claim(record) => {
+            let address = claims.fact(record).map(|claim| claim.address());
+            let claim = address.map(|address| Reads::claim_from(claims, &address));
+            let Some(claim) = claim.transpose()?.flatten() else {
+                return Ok(None);
+            };
+            let said = [Some(&claim.content), claim.details.as_ref()];
+            let said: Vec<_> = said.into_iter().flatten().map(String::as_str).collect();
+            let said = said.join("\n\n");
+            (Found::Claim(Box::new(claim)), said)
+        }
         Key::Letter(id) => {
             let post = Post::from(view);
-            let message = post.mail.letter(id).and_then(|letter| post.message(letter));
-            message.map(|message| Hit::Message {
-                snippet: snippet(&message.body),
-                message,
-            })
+            let letter = post.mail.letter(id);
+            let Some(message) = letter.and_then(|letter| post.message(letter)) else {
+                return Ok(None);
+            };
+            let body = message.body.clone();
+            (Found::Letter(message), body)
         }
-        Key::Beat(run, at) => view.sessions.written(&run.0).ok().and_then(|run| {
-            let passage = post_shown(claims, &run.entries.get(*at)?.text);
-            Some(Hit::Session {
-                snippet: snippet(&passage),
-                passage,
-                session: SessionId(run.card.0.clone()),
+        Key::Beat(run, at) => {
+            let run = view.sessions.written(&run.0).ok();
+            let Some((run, entry)) = run.and_then(|run| Some((run, run.entries.get(*at)?))) else {
+                return Ok(None);
+            };
+            let beat = Found::Beat {
+                run: SessionId(run.card.0.clone()),
                 bot: claims.called(&run.bot),
-                working_on: Some(post_shown(claims, &run.focus)).filter(|focus| !focus.is_empty()),
-            })
-        }),
-    })
-}
-
-fn post_shown(claims: &Claims, text: &str) -> String {
-    mention::rendered(&claims.kind_set(), text, claims)
-}
-
-/// **A claim**, with what became of the one it was worked out from and the one that took its
-/// place.
-fn claim_hit(claims: &Claims, record: &RecordId) -> Result<Option<Hit>, MemoryError> {
-    let Some(address) = claims.fact(record).map(|fact| fact.address()) else {
-        return Ok(None);
-    };
-    let Some(fact) = Reads::claim_from(claims, &address)? else {
-        return Ok(None);
-    };
-    let home = claims.entity(&fact.home).as_ref().map_or_else(
-        || EntityRef::unresolved(fact.home.clone()),
-        EntityRef::resolved,
-    );
-    // A source that is not held is `Unreadable` and never `Stands`: silence vouches for nothing.
-    let source = fact.derived_from.as_ref().map(|source| {
-        let held = claims.claim_at(&source.to_string());
-        match held
-            .and_then(|at| claims.record(&at.record))
-            .map(|held| held.claim.status)
-        {
-            Some(FactStatus::Active) => SourceStanding::Stands,
-            Some(FactStatus::Archived) => SourceStanding::Archived,
-            None => SourceStanding::Unreadable,
+                working_on: Some(shown(&run.focus)).filter(|focus| !focus.is_empty()),
+            };
+            (beat, shown(&entry.text))
         }
-    });
-    // An active claim was not replaced. Of those that name an archived one, an active one leads.
-    let archived = fact.status == FactStatus::Archived;
-    let later = if archived {
-        claims.built_on(&address)
-    } else {
-        Default::default()
     };
-    let superseded_by = later
-        .iter()
-        .max_by_key(|later| later.status == FactStatus::Active);
-    Ok(Some(Hit::Fact {
-        subject: home.clone(),
-        home,
-        source,
-        superseded_by: superseded_by.map(Fact::address),
-        fact: Box::new(fact),
-    }))
+    let passage = excerpt::snippet(&text, &matches(&text, terms));
+    Ok(Some(Hit { found, passage }))
 }
 
 /// Whether a claim draws the edge a question names: its own, or a link in one of its fields. What

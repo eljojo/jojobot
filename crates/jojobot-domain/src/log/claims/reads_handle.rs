@@ -15,8 +15,8 @@ use std::sync::Arc;
 use super::State;
 use crate::log::mail::Post;
 use crate::log::projection::{FamilyLender, FamilyView};
-use crate::log::words::{self, Index};
-use crate::memory::search::{EntityRef, RankedPage, SearchQuery, excerpt};
+use crate::log::words::Index;
+use crate::memory::search::{RankedPage, SearchQuery};
 #[cfg(feature = "testing")]
 mod faults;
 mod held;
@@ -38,7 +38,7 @@ pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 /// **A cheap handle on the claims State for reads.**
 #[derive(Clone)]
 pub struct Reads {
-    lender: Arc<dyn FamilyLender>,
+    pub(super) lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
     /// The index of every word the memory says. A question brings it level.
     pub(super) words: Arc<Index>,
@@ -153,21 +153,6 @@ impl Reads {
     /// how many texts that was.
     pub fn read_words(&self) -> Result<usize, MemoryError> {
         self.over(|view| self.words.at(view).1)
-    }
-
-    /// The part of a claim that answers a question.
-    pub fn excerpt(fact: &Fact, query: &str) -> String {
-        excerpt::of_fact(fact, |text| words::matches(text, query))
-    }
-
-    /// Whether the memory may lack a write whose outcome nobody knows yet.
-    pub fn unsettled(&self) -> bool {
-        self.lender.unsettled()
-    }
-
-    /// Things that say something alike and are not joined to this one yet.
-    pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        self.over(|view| self.words.at(view).0.related(view, subject))?
     }
 
     /// **A read of one thing**, the thing a spelling answers to. A spelling nothing
@@ -344,19 +329,6 @@ impl Reads {
             return Err(damage_among(damaged));
         }
         Ok(state.keys_holding(key, test, kind))
-    }
-
-    /// **The things a tree over keys may keep**, read from the State ([`State::kept_by`]).
-    /// `None` for a tree that may keep a thing holding nothing: its keys leave nobody out.
-    pub fn kept_by(
-        &self,
-        tree: &memory::filter::Filter,
-        kind: Option<memory::EntityKind>,
-    ) -> Result<Option<(Vec<EntityId>, bool)>, MemoryError> {
-        if tree.decided_by(&|_| None, &|_, _| true) != Some(false) {
-            return Ok(None);
-        }
-        self.at(|state| Some(state.kept_by(tree, kind)))
     }
 
     /// **The claims on a thing, as a reader is served them.**

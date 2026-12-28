@@ -1,6 +1,5 @@
 use super::*;
-use crate::memory::filter::{Lookup, Subject};
-use crate::memory::readiness::Why;
+use crate::memory::readiness::{Lookup, Subject, Why};
 use std::collections::BTreeMap;
 
 /// A board of work items, by handle: status, what each depends on and what it waits on.

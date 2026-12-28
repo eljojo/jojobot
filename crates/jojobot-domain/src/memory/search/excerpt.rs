@@ -1,6 +1,5 @@
 //! Passage selection over word locations; indexing and stemming stay at the port.
 
-use super::Fact;
 use std::collections::BTreeMap;
 
 /// A matched query term, in text order, with offsets in the original UTF-8 text.
@@ -63,13 +62,4 @@ pub fn snippet(text: &str, matches: &[Match]) -> String {
         text[start..end].trim(),
         if end < text.len() { "…" } else { "" }
     )
-}
-
-/// A fact's heading cannot displace the details that answered the query.
-pub fn of_fact(fact: &Fact, locate: impl Fn(&str) -> Vec<Match>) -> String {
-    let text = match &fact.details {
-        Some(details) => format!("{}\n\n{details}", fact.content),
-        None => fact.content.clone(),
-    };
-    snippet(&text, &locate(&text))
 }

@@ -85,11 +85,11 @@ pub struct NeedsRead {
     pub instance: BTreeMap<String, String>,
 }
 
-impl super::filter::Lookup for NeedsRead {
-    fn thing(&self, handle: &str) -> Option<super::filter::Subject<'_>> {
+impl super::readiness::Lookup for NeedsRead {
+    fn thing(&self, handle: &str) -> Option<super::readiness::Subject<'_>> {
         self.named
             .get(handle)
-            .map(|(kind, fields, archived)| super::filter::Subject {
+            .map(|(kind, fields, archived)| super::readiness::Subject {
                 kind,
                 fields,
                 archived: *archived,
@@ -107,7 +107,7 @@ impl super::filter::Lookup for NeedsRead {
 pub fn unmet_needs(held: &str, read: &NeedsRead) -> Vec<String> {
     use super::readiness::{Blocker, DEPENDS_ON, Why};
     let needs = BTreeMap::from([(DEPENDS_ON.to_string(), held.to_string())]);
-    let subject = super::filter::Subject {
+    let subject = super::readiness::Subject {
         kind: "work",
         fields: &needs,
         archived: false,

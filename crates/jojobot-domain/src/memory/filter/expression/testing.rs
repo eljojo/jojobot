@@ -7,5 +7,5 @@ use super::*;
 /// word: it names no thing.
 pub fn value_words(text: &str) -> Result<Vec<ValueWord>, MemoryError> {
     // Whether it reads does not depend on the day, so a fixed one is read.
-    read(text, Date::constant(2000, 1, 1), false).map(|(_, values)| values)
+    read(text, &Values::on(Date::constant(2000, 1, 1))).map(|line| line.values)
 }

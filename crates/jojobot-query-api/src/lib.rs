@@ -2,10 +2,8 @@
 
 mod list_ticks;
 mod mail;
-mod question;
 mod recalled;
 mod runs;
-mod search;
 mod view;
 mod working_on;
 
@@ -20,54 +18,32 @@ pub use list_ticks::TickRead;
 pub use mail::{MailPage, OperatorIs, Refused, operator_of};
 pub mod left_out;
 pub mod words;
-pub use question::{Question, parse_date};
 pub use recalled::RecalledView;
 pub use runs::{Listed, runs_of};
-pub use search::{SearchQuestion, Searched};
-pub use view::{Board, ViewAnswer, ViewOutcome, narrows_nothing, run_view};
+pub use view::{Board, ViewAnswer, ViewOutcome, run_view};
+pub use words::parse_date;
 pub use working_on::{Declaration, declarations};
 
-use std::sync::Arc;
+use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Reads;
 
-use jojobot_domain::actor::Actor;
-
-/// The implementation is supplied by the composition root. It gives what can be read, and no
-/// way to write or to reach what it reads from.
-#[async_trait::async_trait]
-pub trait Answerer: Send + Sync {
-    /// **The memory as it stands now**, which a page reads every part of itself from. The things
-    /// in it are nobody's own; whose runs may be read is [`runs_of`]'s question (rule 444).
-    fn moment(&self) -> Result<Moment, MemoryError>;
-
-    /// **A search by words, answered for the one asking**: the search verb's own
-    /// prepared query, so a bot and a page ask the index one way.
-    async fn search(
-        &self,
-        asker: &Actor,
-        question: SearchQuestion,
-    ) -> Result<Searched, MemoryError>;
-}
-
+/// **The read handle the pages and the app's surface are given.** It gives what can be read, and
+/// no way to write or to reach what it reads from. Whose runs may be read is [`runs_of`]'s
+/// question (rule 444).
 #[derive(Clone)]
-pub struct QueryHandle(Arc<dyn Answerer>);
-
-impl From<Arc<dyn Answerer>> for QueryHandle {
-    fn from(answerer: Arc<dyn Answerer>) -> Self {
-        Self(answerer)
-    }
+pub struct QueryHandle {
+    reads: Reads,
+    clock: Clock,
 }
 
 impl QueryHandle {
-    /// See [`Answerer::moment`].
-    pub fn moment(&self) -> Result<Moment, MemoryError> {
-        self.0.moment()
+    /// On the clock the server runs on, which says when a run went quiet.
+    pub fn new(reads: Reads, clock: Clock) -> Self {
+        QueryHandle { reads, clock }
     }
 
-    pub async fn search(
-        &self,
-        asker: &Actor,
-        question: SearchQuestion,
-    ) -> Result<Searched, MemoryError> {
-        self.0.search(asker, question).await
+    /// **The memory as it stands now**, which a page reads every part of itself from.
+    pub fn moment(&self) -> Result<Moment, MemoryError> {
+        self.reads.moment(self.clock.now(), None)
     }
 }

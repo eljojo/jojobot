@@ -1,4 +1,4 @@
-use super::super::{filter, readiness};
+use super::super::readiness;
 use super::*;
 
 fn bag(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -46,9 +46,9 @@ fn unmapped_and_never_are_told_apart_from_open() {
 
 struct Held(BTreeMap<String, (&'static str, BTreeMap<String, String>)>);
 
-impl filter::Lookup for Held {
-    fn thing(&self, handle: &str) -> Option<filter::Subject<'_>> {
-        self.0.get(handle).map(|(kind, fields)| filter::Subject {
+impl readiness::Lookup for Held {
+    fn thing(&self, handle: &str) -> Option<readiness::Subject<'_>> {
+        self.0.get(handle).map(|(kind, fields)| readiness::Subject {
             kind,
             fields,
             archived: false,
@@ -84,7 +84,7 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
         ("person:homer".into(), ("person", bag(&[]))),
     ]));
     let ready = bag(&[("depends_on", "project:atlas, promise:return-the-wrench")]);
-    let subject = |fields| filter::Subject {
+    let subject = |fields| readiness::Subject {
         kind: "work",
         fields,
         archived: false,
@@ -109,8 +109,7 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
 }
 
 /// **A kind with columns is finished by its status alone.** Work at `now` or at
-/// an unmapped status that also holds the ending word stays open: the finished
-/// filter does not hold, work that depends on it stays blocked, and the due-move
+/// an unmapped status that also holds the ending word stays open: work that depends on it stays blocked, and the due-move
 /// still clears its derived due day (the written `promised_by` stays).
 #[test]
 fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
@@ -140,14 +139,11 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
         bag(&[("depends_on", "work:phi")]),
         bag(&[("depends_on", "work:chi")]),
     ];
-    let subject = |fields| filter::Subject {
+    let subject = |fields| readiness::Subject {
         kind: "work",
         fields,
         archived: false,
     };
-    assert!(!filter::Filter::Finished.holds_in(&subject(&now), &world));
-    assert!(!filter::Filter::Finished.holds_in(&subject(&parked), &world));
-    assert!(filter::Filter::Finished.holds_in(&subject(&done), &world));
     for needs in &waiting {
         assert!(
             !readiness::tests::is_ready(&subject(needs), &world),

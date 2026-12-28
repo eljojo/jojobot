@@ -12,7 +12,7 @@ impl Jojobot {
         } else {
             serde_json::from_value(position).map_err(|error| error.to_string())?
         };
-        let now = self.reads.moment(self.clock().now(), None);
+        let now = self.moment(None);
         let now = now.map_err(|error| error.to_string())?;
         let things = Reads::list_entities_from(&now, None).map_err(|error| error.to_string())?;
         let mut wanted: Vec<Held> = things

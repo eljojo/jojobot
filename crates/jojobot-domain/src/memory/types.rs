@@ -350,102 +350,6 @@ pub fn list_holds(value: &str, item: &str) -> bool {
     !item.is_empty() && list_items(value).contains(&item)
 }
 
-/// **How a leaf of a filter compares a value with the one it is looking for.**
-///
-/// A filter is a tree ([`super::filter::Filter`]): `All`, `Any` and `Not` combine
-/// leaves, and each leaf asks one key one question. This enum is the relation a
-/// leaf can compare with, and it is not an operator a caller invents. Equality
-/// needs nothing. Each of the others is licensed by what a key was DECLARED to
-/// hold, and a leaf asking one of them of a key with no declaration behind it is
-/// refused by name rather than answered as equality. The declaration is what
-/// gives a comparison its meaning, which is the rule that keeps the tree a query
-/// language over typed things and not a predicate builder over strings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Compare {
-    /// The value is that value. Whole and trimmed, never a substring.
-    #[default]
-    Equals,
-    /// Earlier than that date.
-    Before,
-    /// Later than that date.
-    After,
-    /// Smaller than that number.
-    Less,
-    /// Larger than that number.
-    Greater,
-}
-
-impl Compare {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Compare::Equals => "equals",
-            Compare::Before => "before",
-            Compare::After => "after",
-            Compare::Less => "less",
-            Compare::Greater => "greater",
-        }
-    }
-
-    /// The comparison a token names, or nothing when it names none.
-    pub fn of_token(token: &str) -> Option<Compare> {
-        match token.trim() {
-            "equals" => Some(Compare::Equals),
-            "before" => Some(Compare::Before),
-            "after" => Some(Compare::After),
-            "less" => Some(Compare::Less),
-            "greater" => Some(Compare::Greater),
-            _ => None,
-        }
-    }
-
-    /// **What a key must be declared to hold for this comparison to be
-    /// licensed**, or nothing for the one that needs no declaration.
-    pub fn licensed_by(self) -> Option<ValueType> {
-        match self {
-            Compare::Equals => None,
-            Compare::Before | Compare::After => Some(ValueType::Date),
-            Compare::Less | Compare::Greater => Some(ValueType::Number),
-        }
-    }
-
-    /// **Does the value a record carries stand in this relation to the value
-    /// asked for.**
-    ///
-    /// A record value that does not parse as what the comparison needs does not
-    /// match. It is not an error: the record is messy, which the typed path
-    /// reports elsewhere and never refuses over.
-    pub fn holds_between(self, held: &str, wanted: &str) -> bool {
-        let (held, wanted) = (held.trim(), wanted.trim());
-        match self {
-            Compare::Equals => held == wanted,
-            Compare::Before | Compare::After => {
-                let (Ok(held), Ok(wanted)) = (
-                    held.parse::<jiff::civil::Date>(),
-                    wanted.parse::<jiff::civil::Date>(),
-                ) else {
-                    return false;
-                };
-                if self == Compare::Before {
-                    held < wanted
-                } else {
-                    held > wanted
-                }
-            }
-            Compare::Less | Compare::Greater => {
-                let (Ok(held), Ok(wanted)) = (held.parse::<f64>(), wanted.parse::<f64>()) else {
-                    return false;
-                };
-                if self == Compare::Less {
-                    held < wanted
-                } else {
-                    held > wanted
-                }
-            }
-        }
-    }
-}
-
 impl ValueType {
     /// The token this reads and writes as.
     pub fn as_token(self) -> &'static str {
@@ -510,7 +414,7 @@ impl ValueType {
             ValueType::Reference => EntityId(value.to_string()).kind().is_some(),
             // Read on a fixed day: whether it parses does not depend on which.
             // A saved line may name inputs as `$name`, which stand for values.
-            ValueType::Expression => super::filter::expression::reads_saved(value).is_ok(),
+            ValueType::Expression => super::filter::expression::saved(value).is_ok(),
         }
     }
 }

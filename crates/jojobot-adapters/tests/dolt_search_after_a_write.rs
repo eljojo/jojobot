@@ -74,10 +74,9 @@ impl Counter {
 }
 
 fn names(hits: &[Hit], who: &EntityId) -> bool {
-    hits.iter().any(|hit| match hit {
-        Hit::Entity { entity, .. } => &entity.id == who,
-        Hit::Fact { subject, .. } => &subject.id == who,
-        _ => false,
+    hits.iter().any(|hit| {
+        hit.thing().is_some_and(|thing| &thing.id == who)
+            || hit.claim().is_some_and(|claim| &claim.subject == who)
     })
 }
 
@@ -284,13 +283,17 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
         )
         .await
         .expect("the merge lands");
+    let unsettled = || {
+        let now = world.reads.moment(jiff::Timestamp::now(), None);
+        now.expect("a moment").unsettled
+    };
     let found = retrieval
         .search(&SearchQuery::text("lasagna"))
         .await
         .expect("search ok");
     assert!(names(&found, &milhouse), "the merged survivor is found");
     assert!(
-        !world.reads.unsettled(),
+        !unsettled(),
         "the answer is whole while every outcome is known"
     );
 
@@ -304,7 +307,7 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
         "the State still answers for the merged survivor"
     );
     assert!(
-        world.reads.unsettled(),
+        unsettled(),
         "the answer says it may be behind while an outcome is unknown"
     );
 

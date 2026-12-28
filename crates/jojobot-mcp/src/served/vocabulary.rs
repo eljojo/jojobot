@@ -1335,7 +1335,7 @@ fn every_verb_that_takes_sets_names_it_in_its_description() {
 
 /// 🚨 **Every text that says what narrows a view names each key of the one list.**
 /// The asking skill and the `view` argument of `recall` each carry the sentence,
-/// and the list is `Narrowing::view_keys()`, which the refusal reads too. Pinned
+/// and the list is `VIEW_NARROWS_BY`, which the refusal reads too. Pinned
 /// by the identifiers a caller writes in `sets`, never by the sentence around
 /// them; each text is cut to the paragraph that carries the sentence, because
 /// `parent` and `where` are words the same texts spend elsewhere.
@@ -1344,7 +1344,7 @@ fn the_texts_that_say_what_narrows_a_view_name_every_key_of_the_one_list() {
     // Each spelling is a whole key as a caller writes it in `sets` (`asks:
     // unreviewed`, not `asks`), and a spelling that holds two ways is split into
     // them, so the shared word `asks` cannot stand for every ask.
-    let keys: Vec<String> = jojobot_domain::memory::graph::Narrowing::view_keys()
+    let keys: Vec<String> = jojobot_domain::memory::graph::VIEW_NARROWS_BY
         .into_iter()
         .flat_map(|spelled| spelled.split(" or "))
         .map(str::to_string)

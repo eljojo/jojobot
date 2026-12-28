@@ -94,6 +94,25 @@ fn facts_continue(fact: &Fact) -> bool {
         .is_some_and(|value| !value.is_empty() && value != "false")
 }
 
+/// **What the words of a question promise.** A list of hits is what matched and never all that is
+/// there, except for a handle: it is matched whole, so no hit under one means no such thing.
+pub fn matching_note(is_a_handle: bool) -> &'static str {
+    if is_a_handle {
+        "this is a handle, matched whole — an empty answer means jojobot holds no such thing"
+    } else {
+        "words are matched loosely, by stem, and a query needs at least half of its terms, \
+         rounded up, rather than all of them. So these are the records that MATCHED, not everything that \
+         is here: an empty or thin answer can mean the wording missed rather than that \
+         nothing was ever recorded. Try fewer words, or the words the record itself \
+         would use, before concluding jojobot was never told."
+    }
+}
+
+/// What a search says while nobody knows whether the last write landed.
+pub const UNSETTLED_NOTE: &str = "PARTIAL: jojobot does not know yet whether an earlier write \
+    landed, so what it wrote may be missing here. recall may miss it too. Every hit here is real. \
+    The next write settles it; search again after that write.";
+
 /// **What a reader that lists only entities and claims says of the hits it holds and does
 /// not list**: how many, and where they are read. The count leads, so a reader can take it
 /// off the line. The reader asks for no mail and no asker, so the only hits it holds and
@@ -105,4 +124,15 @@ pub fn not_listed_note(count: usize) -> String {
         "{count} found in prose, which this page does not list. The search verb returns each \
          of them as a hit."
     )
+}
+
+/// A day as a caller writes it. A blank is no day, and one that is no day is refused.
+pub fn parse_date(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, String> {
+    let Some(named) = raw.map(str::trim).filter(|day| !day.is_empty()) else {
+        return Ok(None);
+    };
+    named
+        .parse()
+        .map(Some)
+        .map_err(|error| format!("date must be YYYY-MM-DD, got '{named}': {error}"))
 }

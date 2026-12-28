@@ -22,10 +22,10 @@ pub fn rank(
 }
 
 /// The caller's recency clock, encoded in calendar order; zero is no claim date.
-pub fn day(recorded_at: Date, happened_at: Option<Date>, clock: RankClock) -> u64 {
+pub fn day(recorded_at: Date, happened_at: Option<Date>, clock: Option<RankClock>) -> u64 {
     let date = match clock {
-        RankClock::RecordedAt => recorded_at,
-        RankClock::HappenedAt => happened_at.unwrap_or(recorded_at),
+        Some(RankClock::HappenedAt) => happened_at.unwrap_or(recorded_at),
+        _ => recorded_at,
     };
     (i32::from(date.year()) + 10_000) as u64 * 10_000
         + date.month() as u64 * 100

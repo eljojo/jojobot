@@ -5,6 +5,7 @@
 use super::graph::{GraphQuery, Selection};
 use super::search::SearchQuery;
 use super::types::{self, DeclaredType, Field, Fold, ValueType};
+use crate::log::claims::{Moment, State};
 
 /// A pantry type as an older build kept it: `key` with a fold of its own, and a
 /// plain key beside it.
@@ -48,12 +49,12 @@ fn a_query_carrying_a_stored_type_with_a_describing_key_is_not_refused() {
     );
     let valid = |declared: &DeclaredType| {
         let search = SearchQuery {
-            answers_type: Some(declared.clone()),
+            typed: Some((declared.clone(), false)),
             ..Default::default()
         }
         .validate();
         let fits = SearchQuery {
-            fits_type: Some(declared.clone()),
+            typed: Some((declared.clone(), true)),
             ..Default::default()
         }
         .validate();
@@ -64,7 +65,7 @@ fn a_query_carrying_a_stored_type_with_a_describing_key_is_not_refused() {
             },
             ..GraphQuery::default()
         }
-        .validate();
+        .sound(&Moment::of_state(State::default()));
         (search, fits, recall)
     };
     let (a, b, c) = valid(&clean);

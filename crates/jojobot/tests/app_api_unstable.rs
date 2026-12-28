@@ -548,6 +548,25 @@ async fn unstable_a_granted_recall_reads_a_card_by_handle_and_by_status() {
     );
 }
 
+/// **A question that cannot be asked is refused with what to change**, as a session's is.
+#[tokio::test]
+async fn unstable_a_recall_that_cannot_be_asked_is_refused_with_the_way_on() {
+    let (app, token) = reader();
+    let served = serve(vec![app], Registry::shipped()).await;
+
+    for args in [
+        json!({"kind": "work", "where": "status == next"}),
+        json!({"kind": "work", "limit": 0}),
+    ] {
+        let (status, refused) = call(&served, &token, "recall", args).await;
+        assert_eq!(status, 409, "{refused}");
+        assert_eq!(refused["refused"]["fix_by"], "change", "{refused}");
+        for said in ["refusal_code", "how_to_proceed"] {
+            assert!(refused["refused"][said].is_string(), "{said}: {refused}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn unstable_a_recall_outside_the_grant_is_refused_naming_it() {
     let (app, token) = watcher();
@@ -976,8 +995,8 @@ async fn unstable_a_creation_that_sets_nothing_is_refused_and_one_that_sets_a_ke
 
 /// **A caller's mistake is a 422 that says what was wrong, never a 503 that asks
 /// for the same call again.** One case per verb that parses its input: a bad day
-/// on a capture, a kind that is no kind on a recall, and a handle that spells a
-/// different kind than the one sent on a creation. The paired positive: the same
+/// on a capture, a kind that is no kind and a filter that does not read on a recall, and a
+/// handle that spells a different kind than the one sent on a creation. The paired positive: the same
 /// capture with a good day lands.
 #[tokio::test]
 async fn unstable_a_callers_mistake_is_unprocessable_and_names_the_mistake() {
@@ -1006,6 +1025,16 @@ async fn unstable_a_callers_mistake_is_unprocessable_and_names_the_mistake() {
             "yesterday",
         ),
         ("recall", json!({"kind": "bogus"}), "bogus"),
+        (
+            "recall",
+            json!({"kind": "work", "fields": [{"key": "status", "compare": "beyond"}]}),
+            "beyond",
+        ),
+        (
+            "recall",
+            json!({"kind": "work", "fields": [{"key": "status", "scope": "nowhere"}]}),
+            "nowhere",
+        ),
         (
             "add_entity",
             json!({"kind": "role", "handle": "thing:omega", "name": "Omega", "source": "the maker"}),

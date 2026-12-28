@@ -16,15 +16,16 @@
 //! session meeting the view cold learns its shape from that refusal.
 //!
 //! This module reads and checks. It runs nothing: what a bound input does to the
-//! view's `where`, `parent` and `answers_type` is
-//! [`super::filter::expression::with_inputs`] and the caller's.
+//! view's `where` is the reader of that line ([`super::filter::expression::Values`]).
 
 use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::EntityId;
-use super::guard::EntityMatch;
+use super::declined::{Shown, decline};
+use super::filter::{Orderable, expression};
+use super::types::ValueType;
+use super::{EntityId, MemoryError};
 use crate::log::claims::State;
 
 /// **The view's key that declares its inputs.**
@@ -69,49 +70,28 @@ pub struct InputDecl {
     pub default: Option<String>,
 }
 
-/// What a declaration or a call was refused for, and the nearest things when a
-/// handle named nothing.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Refusal {
-    /// The refusal, in words a caller can act on.
-    pub words: String,
-    /// The things nearest a handle that named nothing, as a write names them.
-    pub nearest: Vec<EntityMatch>,
+impl InputDecl {
+    /// Whether a call that leaves it out cannot be answered.
+    pub fn is_required(&self) -> bool {
+        !self.optional && self.default.is_none()
+    }
 }
 
-/// One input's value, as the question reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Value {
-    /// The text that stands in the question: a day as a date, a number as sent, a
-    /// handle as the thing wears it now, words as sent.
-    pub text: String,
-    /// The thing a `kind` input names, bound to the one it is.
-    pub handle: Option<EntityId>,
+/// **What a call bound the declared inputs to**: the text that stands in the question, a day as
+/// a date and a handle as the thing wears it now. An input left out is present with no value, so
+/// a question using it can tell *left out* from *not declared*.
+pub type Bound = BTreeMap<String, Option<String>>;
+
+/// The input a word written `$name` stands for.
+pub(crate) fn input_named(word: &str) -> Option<&str> {
+    word.trim().strip_prefix('$').filter(|name| is_a_name(name))
 }
 
-/// **What a call bound the declared inputs to.** An input left out is present
-/// with no value, so a question using it can tell *left out* from *not declared*.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Bound {
-    values: BTreeMap<String, Option<Value>>,
-}
-
-impl Bound {
-    /// Bound values, by input name.
-    pub fn new(values: BTreeMap<String, Option<Value>>) -> Bound {
-        Bound { values }
-    }
-
-    /// The value of a declared input: `Some(None)` when it was left out, `None`
-    /// when no input of that name is declared.
-    pub fn get(&self, name: &str) -> Option<Option<&Value>> {
-        self.values.get(name).map(Option::as_ref)
-    }
-
-    /// Whether any input is declared.
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
+/// A word of a view's question with its input read: nothing for an input the call left out, and
+/// the word itself when it names no declared input.
+pub(crate) fn filled(word: &str, bound: &Bound) -> Option<String> {
+    let sent = input_named(word).and_then(|name| bound.get(name));
+    sent.cloned().unwrap_or_else(|| Some(word.to_string()))
 }
 
 /// **What a write of a view's keys breaks**, as the key and what it wanted, or
@@ -133,7 +113,7 @@ pub fn breaks_a_view(
     }
     let declared = match parse(after.get(KEY).map_or("", String::as_str)) {
         Ok(declared) => declared,
-        Err(refused) => return Some((KEY.to_string(), refused.words)),
+        Err(refused) => return Some((KEY.to_string(), refused)),
     };
     if let Some(input) = declared
         .iter()
@@ -154,8 +134,12 @@ pub fn breaks_a_view(
         false => format!("It declares: {}", spelled(&declared)),
     };
     let mut uses: Vec<(&str, String)> = Vec::new();
-    if let Some(line) = after.get(WHERE) {
-        if let Some(name) = super::filter::expression::placeholders_in_key_position(line).first() {
+    // A line that does not read is refused for that, by the check of what the key holds.
+    let line = after
+        .get(WHERE)
+        .and_then(|line| expression::saved(line).ok());
+    for (name, where_a_key_goes) in line.map(|line| line.inputs).unwrap_or_default() {
+        if where_a_key_goes {
             return Some((
                 WHERE.to_string(),
                 format!(
@@ -164,90 +148,52 @@ pub fn breaks_a_view(
                 ),
             ));
         }
-        uses.extend(
-            super::filter::expression::placeholders(line)
-                .into_iter()
-                .map(|name| (WHERE, name)),
-        );
-    }
-    if let Some(name) = after
-        .get(PARENT)
-        .and_then(|parent| parent.trim().strip_prefix('$'))
-        .filter(|name| is_a_name(name))
-    {
-        uses.push((PARENT, name.to_string()));
-    }
-    if let Some(name) = after
-        .get(ANSWERS_TYPE)
-        .and_then(|asked| asked.trim().strip_prefix('$'))
-        .filter(|name| is_a_name(name))
-    {
-        uses.push((ANSWERS_TYPE, name.to_string()));
+        uses.push((WHERE, name));
     }
     // **The day of an overdue ask is an input, and only an overdue ask has a day.**
     if let Some(day) = after.get(AS_OF) {
-        if after.get("asks").map(String::as_str) != Some("overdue") {
-            return Some((
-                AS_OF.to_string(),
-                "the view names a day and does not ask what is overdue: `as_of` belongs to a \
-                 view with `asks: overdue`"
-                    .to_string(),
-            ));
-        }
-        let Some(name) = day.trim().strip_prefix('$').filter(|n| is_a_name(n)) else {
-            return Some((
-                AS_OF.to_string(),
-                "the view's `as_of` is an input written `$name`, and a day is the value a \
-                 call sends: declare `by: date? = today+7d` and write `as_of: $by`"
-                    .to_string(),
-            ));
+        let refused = if after.get("asks").map(String::as_str) != Some("overdue") {
+            "the view names a day and does not ask what is overdue: `as_of` belongs to a \
+             view with `asks: overdue`"
+        } else if input_named(day).is_none() {
+            "the view's `as_of` is an input written `$name`, and a day is the value a \
+             call sends: declare `by: date? = today+7d` and write `as_of: $by`"
+        } else {
+            ""
         };
-        match declared.iter().find(|d| d.name == name) {
-            None => {
-                return Some((
-                    AS_OF.to_string(),
-                    format!("the view uses ${name}, which its `inputs` do not declare. {says}"),
-                ));
-            }
-            Some(decl) if decl.ty != InputType::Date => {
-                return Some((
-                    AS_OF.to_string(),
-                    format!(
-                        "the view's `as_of` is the input ${name}, and a day is a date: declare \
-                         it as `{name}: date`"
-                    ),
-                ));
-            }
-            Some(_) => {}
+        if !refused.is_empty() {
+            return Some((AS_OF.to_string(), refused.to_string()));
         }
     }
-    for (key, name) in uses {
+    for key in [PARENT, ANSWERS_TYPE, AS_OF] {
+        let name = after.get(key).and_then(|word| input_named(word));
+        uses.extend(name.map(|name| (key, name.to_string())));
+    }
+    uses.into_iter().find_map(|(key, name)| {
         let Some(decl) = declared.iter().find(|d| d.name == name) else {
             return Some((
                 key.to_string(),
                 format!("the view uses ${name}, which its `inputs` do not declare. {says}"),
             ));
         };
-        if key == PARENT && !matches!(decl.ty, InputType::Kind(_) | InputType::Handle) {
-            return Some((
-                key.to_string(),
-                format!(
-                    "the view's `parent` is the input ${name}, and a parent is a thing: declare \
-                     it as `{name}: kind <kind>` or `{name}: handle`"
-                ),
-            ));
-        }
-        if key == ANSWERS_TYPE && decl.ty != InputType::Text {
-            return Some((
-                key.to_string(),
-                format!(
-                    "the view's `answers_type` is the input ${name}, and a type is named in \
-                     words: declare it as `{name}: text`"
-                ),
-            ));
-        }
-    }
-    None
+        let wanted = match (key, &decl.ty) {
+            (PARENT, InputType::Kind(_) | InputType::Handle)
+            | (ANSWERS_TYPE, InputType::Text)
+            | (AS_OF, InputType::Date)
+            | (WHERE, _) => return None,
+            (PARENT, _) => format!(
+                "a parent is a thing: declare it as `{name}: kind <kind>` or `{name}: handle`"
+            ),
+            (ANSWERS_TYPE, _) => {
+                format!("a type is named in words: declare it as `{name}: text`")
+            }
+            _ => format!("a day is a date: declare it as `{name}: date`"),
+        };
+        Some((
+            key.to_string(),
+            format!("the view's `{key}` is the input ${name}, and {wanted}"),
+        ))
+    })
 }
 
 /// **The words a type is spelled with.**
@@ -261,19 +207,17 @@ fn spelling(ty: &InputType) -> String {
     }
 }
 
-fn refusal(words: impl Into<String>) -> Refusal {
-    Refusal {
-        words: words.into(),
-        nearest: Vec::new(),
-    }
-}
-
 /// Whether a word is an input's name: a lowercase letter, then lowercase letters,
 /// digits and `_`, which is what `$name` reads.
-pub(crate) fn is_a_name(word: &str) -> bool {
+fn is_a_name(word: &str) -> bool {
     let mut chars = word.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Whether a word is a number an ordering reads.
+fn is_a_number(word: &str) -> bool {
+    Orderable::read_to_order(ValueType::Number, word).is_some()
 }
 
 /// Whether a word is a kind's name, as a handle writes it.
@@ -287,46 +231,52 @@ fn is_a_kind(word: &str) -> bool {
 /// reads: a relative day names a different day every time it is bound.
 const DECLARING_DAY: Date = jiff::civil::date(2000, 1, 1);
 
+/// The day a word names, or why it names none.
+fn day(word: &str, today: Date) -> Result<Date, String> {
+    expression::day_named(word, today).map_err(|error| match error {
+        MemoryError::InvalidQuery(why) => why,
+        error => error.to_string(),
+    })
+}
+
 /// **A default has to be a value of the input's own type**, checked when the view
 /// is written, so a view cannot be saved whose left-out input would fail to bind.
-fn check_default(name: &str, ty: &InputType, default: &str) -> Result<(), Refusal> {
+fn check_default(name: &str, ty: &InputType, default: &str) -> Result<(), String> {
     let unreadable = |why: String| {
-        refusal(format!(
+        format!(
             "the default of the input '{name}' is '{default}', and {why}. A default is written \
              after an `=` as a value of the input's own type: `by: date? = today+7d`"
-        ))
+        )
     };
     match ty {
         _ if default.is_empty() => Err(unreadable("it is empty".to_string())),
         InputType::Kind(_) => Err(unreadable(
             "a `kind` input names a thing, and no default can stand for one".to_string(),
         )),
-        InputType::Number if !super::filter::expression::is_a_number(default) => {
+        InputType::Number if !is_a_number(default) => {
             Err(unreadable("it is not a number".to_string()))
         }
-        InputType::Date => super::filter::expression::date_word(default, DECLARING_DAY)
-            .map(|_| ())
-            .map_err(|why| unreadable(why.to_string())),
+        InputType::Date => day(default, DECLARING_DAY).map(|_| ()).map_err(unreadable),
         _ => Ok(()),
     }
 }
 
 /// **Read a view's `inputs`.** An empty list declares none.
-pub fn parse(list: &str) -> Result<Vec<InputDecl>, Refusal> {
+pub fn parse(list: &str) -> Result<Vec<InputDecl>, String> {
     let mut read: Vec<InputDecl> = Vec::new();
     for piece in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let Some((name, ty)) = piece.split_once(':') else {
-            return Err(refusal(format!(
+            return Err(format!(
                 "the input '{piece}' is not written `name: type`. Write each input as a name, a \
                  colon and a type: `project: kind project?`, `due: date`"
-            )));
+            ));
         };
         let name = name.trim();
         if !is_a_name(name) {
-            return Err(refusal(format!(
+            return Err(format!(
                 "'{name}' is not a name an input can have. A name is lowercase letters, digits \
                  and _, and starts with a letter"
-            )));
+            ));
         }
         let (ty, default) = match ty.split_once('=') {
             Some((ty, default)) => (ty.trim(), Some(default.trim().to_string())),
@@ -344,24 +294,24 @@ pub fn parse(list: &str) -> Result<Vec<InputDecl>, Refusal> {
             other => match other.strip_prefix("kind").map(str::trim) {
                 Some(kind) if is_a_kind(kind) => InputType::Kind(kind.to_string()),
                 Some(_) => {
-                    return Err(refusal(format!(
+                    return Err(format!(
                         "the input '{name}' is a `kind` and does not say which: write `kind \
                          project`, the kind of thing it takes"
-                    )));
+                    ));
                 }
                 None => {
-                    return Err(refusal(format!(
+                    return Err(format!(
                         "'{other}' is not a type for the input '{name}'. A type is `kind <kind>`, \
                          `handle`, `date`, `number` or `text`, with a trailing `?` when it may be \
                          left out"
-                    )));
+                    ));
                 }
             },
         };
         if read.iter().any(|d| d.name == name) {
-            return Err(refusal(format!(
+            return Err(format!(
                 "the input '{name}' is declared twice. Each input has one name and one type"
-            )));
+            ));
         }
         if let Some(default) = &default {
             check_default(name, &ty, default)?;
@@ -396,7 +346,7 @@ pub fn spelled(decls: &[InputDecl]) -> String {
 }
 
 /// **The sentence that tells a caller what the view takes.**
-fn takes(view: &str, decls: &[InputDecl]) -> String {
+fn takes(view: &EntityId, decls: &[InputDecl]) -> String {
     match decls.is_empty() {
         true => format!("{view} takes no inputs"),
         false => format!("{view} takes these inputs: {}", spelled(decls)),
@@ -408,112 +358,78 @@ fn takes(view: &str, decls: &[InputDecl]) -> String {
 /// resolved in `state`, and the nearest things are screened only for one that names
 /// nothing.
 pub fn bind(
-    view: &str,
+    view: &EntityId,
     decls: &[InputDecl],
     given: &BTreeMap<String, String>,
     state: &State,
     today: Date,
-) -> Result<Bound, Refusal> {
-    if let Some(name) = given
+) -> Result<Bound, MemoryError> {
+    let refused = |why: String| {
+        decline(
+            "AskedByName",
+            view,
+            format!("{why}. {}", takes(view, decls)),
+        )
+    };
+    let unknown = given
         .keys()
-        .find(|name| !decls.iter().any(|d| &d.name == *name))
-    {
-        return Err(refusal(format!(
-            "Nothing was read: '{name}' is not an input of {view}. {}",
-            takes(view, decls)
-        )));
+        .find(|name| !decls.iter().any(|d| &d.name == *name));
+    if let Some(name) = unknown {
+        return Err(refused(format!("'{name}' is not an input of {view}")).into());
     }
-    let mut values = BTreeMap::new();
+    let mut bound = Bound::new();
     for decl in decls {
-        // **A value left out is the default when the input has one**, read like a
-        // value a call sent, so a relative day is the asker's own.
-        let Some(sent) = given
-            .get(&decl.name)
-            .map(|v| v.trim())
-            .or(decl.default.as_deref())
-        else {
-            if decl.optional {
-                values.insert(decl.name.clone(), None);
-                continue;
+        let sent = given.get(&decl.name).map(|sent| sent.trim());
+        let Some(sent) = sent.or(decl.default.as_deref()) else {
+            if !decl.optional {
+                let name = &decl.name;
+                return Err(refused(format!("{view} needs a value for its input '{name}'")).into());
             }
-            return Err(refusal(format!(
-                "Nothing was read: {view} needs a value for its input '{}'. {}",
-                decl.name,
-                takes(view, decls)
-            )));
+            bound.insert(decl.name.clone(), None);
+            continue;
         };
         let wrong = |why: String| {
-            refusal(format!(
-                "Nothing was read: the input '{}' of {view} is {}, and {why}. {}",
-                decl.name,
-                spelling(&decl.ty),
-                takes(view, decls)
-            ))
+            let (name, ty) = (&decl.name, spelling(&decl.ty));
+            refused(format!("the input '{name}' of {view} is {ty}, and {why}"))
         };
         let value = match &decl.ty {
             InputType::Text if sent.is_empty() => {
-                return Err(wrong("it was sent empty".to_string()));
+                return Err(wrong("it was sent empty".into()).into());
             }
-            InputType::Text => Value {
-                text: sent.to_string(),
-                handle: None,
-            },
-            InputType::Number if super::filter::expression::is_a_number(sent) => Value {
-                text: sent.to_string(),
-                handle: None,
-            },
-            InputType::Number => return Err(wrong(format!("'{sent}' is not a number"))),
-            InputType::Date => match super::filter::expression::date_word(sent, today) {
-                Ok(day) => Value {
-                    text: day,
-                    handle: None,
-                },
-                Err(super::MemoryError::InvalidQuery(why)) => return Err(wrong(why)),
-                Err(other) => return Err(wrong(other.to_string())),
-            },
-            InputType::Handle => {
-                let id = EntityId(sent.to_string());
-                if id.kind().is_none() {
-                    return Err(wrong(format!("'{sent}' is not a handle (kind:slug)")));
-                }
-                let Some((_, handle)) = state.thing_named(&id) else {
-                    let mut refused = wrong(format!("'{sent}' names nothing"));
-                    refused.nearest = super::guard::screen(&id, &[], &state.listing());
-                    return Err(refused);
+            InputType::Text => sent.to_string(),
+            InputType::Number if is_a_number(sent) => sent.to_string(),
+            InputType::Number => return Err(wrong(format!("'{sent}' is not a number")).into()),
+            InputType::Date => day(sent, today).map_err(wrong)?.to_string(),
+            InputType::Handle | InputType::Kind(_) => {
+                let wanted = match &decl.ty {
+                    InputType::Kind(kind) => Some(kind.as_str()),
+                    _ => None,
                 };
-                Value {
-                    text: handle.to_string(),
-                    handle: Some(handle),
-                }
-            }
-            InputType::Kind(kind) => {
-                let id = EntityId(sent.to_string());
-                // **A member's number is addressed through its collection**, so
-                // the kind it must be is judged on the member it resolves to.
-                let by_number = super::numbered::numbered_handle(&id).is_some();
-                if id.kind().is_none_or(|k| k.as_token() != kind) && !by_number {
-                    return Err(wrong(format!("'{sent}' is not a handle of kind {kind}")));
-                }
-                let Some((_, handle)) = state.thing_named(&id) else {
-                    let mut refused = wrong(format!("'{sent}' names nothing"));
-                    refused.nearest = super::guard::screen(&id, &[], &state.listing());
-                    return Err(refused);
+                let fits = |id: &EntityId| {
+                    id.kind()
+                        .is_some_and(|kind| wanted.is_none_or(|wanted| kind.as_token() == wanted))
                 };
-                if handle.kind().is_none_or(|k| k.as_token() != kind) {
-                    return Err(wrong(format!(
-                        "'{}' is not a thing of kind {kind}",
-                        handle.as_str()
-                    )));
+                let of_kind = wanted.map_or("(kind:slug)".into(), |kind| format!("of kind {kind}"));
+                let named = EntityId(sent.to_string());
+                // A number is read through the collection, which is of another kind.
+                if !fits(&named) && super::numbered::numbered_handle(&named).is_none() {
+                    return Err(wrong(format!("'{sent}' is not a handle {of_kind}")).into());
                 }
-                Value {
-                    text: handle.to_string(),
-                    handle: Some(handle),
+                let Some((_, handle)) = state.thing_named(&named) else {
+                    let nearest = super::guard::screen(&named, &[], &state.listing());
+                    return Err(wrong(format!("'{sent}' names nothing"))
+                        .showing("candidates", Shown::Nearest(nearest))
+                        .into());
+                };
+                if !fits(&handle) {
+                    return Err(wrong(format!("'{handle}' is not a thing {of_kind}")).into());
                 }
+                handle.to_string()
             }
         };
-        values.insert(decl.name.clone(), Some(value));
+        bound.insert(decl.name.clone(), Some(value));
     }
-    Ok(Bound { values })
+    Ok(bound)
 }
 
 #[cfg(test)]
@@ -594,20 +510,21 @@ mod tests {
             spelled(&read),
             "by: date? = today+7d, count: number? = 3, note: text? = none"
         );
-        let text_of = |bound: &Bound, name: &str| {
-            bound
-                .get(name)
-                .expect("declared")
-                .map(|value| value.text.clone())
-        };
-        let left_out =
-            bind("view:due", &read, &given(&[]), &State::default(), TODAY).expect("binds");
+        let text_of = |bound: &Bound, name: &str| bound[name].clone();
+        let left_out = bind(
+            &EntityId("view:due".into()),
+            &read,
+            &given(&[]),
+            &State::default(),
+            TODAY,
+        )
+        .expect("binds");
         assert_eq!(text_of(&left_out, "by").as_deref(), Some("2026-10-21"));
         assert_eq!(text_of(&left_out, "count").as_deref(), Some("3"));
         assert_eq!(text_of(&left_out, "note").as_deref(), Some("none"));
         // Paired: a value that was sent wins over the default.
         let sent = bind(
-            "view:due",
+            &EntityId("view:due".into()),
             &read,
             &given(&[("by", "2026-12-01")]),
             &State::default(),
@@ -617,8 +534,15 @@ mod tests {
         assert_eq!(text_of(&sent, "by").as_deref(), Some("2026-12-01"));
         // Paired: an optional input with no default still binds to no value.
         let plain = decls("by: date?");
-        let none = bind("view:due", &plain, &given(&[]), &State::default(), TODAY).expect("binds");
-        assert_eq!(none.get("by"), Some(None));
+        let none = bind(
+            &EntityId("view:due".into()),
+            &plain,
+            &given(&[]),
+            &State::default(),
+            TODAY,
+        )
+        .expect("binds");
+        assert_eq!(none["by"], None);
     }
 
     /// **An input that is not optional but carries a default is not demanded**:
@@ -627,11 +551,18 @@ mod tests {
     #[test]
     fn a_required_input_with_a_default_is_not_demanded() {
         let with = decls("type: text = marked");
-        let bound = bind("view:due", &with, &given(&[]), &State::default(), TODAY).expect("binds");
-        let text = |bound: &Bound| bound.get("type").expect("declared").map(|v| v.text.clone());
+        let bound = bind(
+            &EntityId("view:due".into()),
+            &with,
+            &given(&[]),
+            &State::default(),
+            TODAY,
+        )
+        .expect("binds");
+        let text = |bound: &Bound| bound["type"].clone();
         assert_eq!(text(&bound).as_deref(), Some("marked"));
         let sent = bind(
-            "view:due",
+            &EntityId("view:due".into()),
             &with,
             &given(&[("type", "other")]),
             &State::default(),
@@ -640,7 +571,14 @@ mod tests {
         .expect("binds");
         assert_eq!(text(&sent).as_deref(), Some("other"));
         let without = decls("type: text");
-        bind("view:due", &without, &given(&[]), &State::default(), TODAY).expect_err("demanded");
+        bind(
+            &EntityId("view:due".into()),
+            &without,
+            &given(&[]),
+            &State::default(),
+            TODAY,
+        )
+        .expect_err("demanded");
     }
 
     /// **A default that is not a value of the input's type is refused when the
@@ -655,7 +593,7 @@ mod tests {
             ("by: date? =", "empty"),
         ] {
             let refused = parse(list).expect_err(list);
-            assert!(refused.words.contains(why), "{list}: {}", refused.words);
+            assert!(refused.to_string().contains(why), "{list}: {}", refused);
         }
         assert!(parse("by: date? = today-2w, count: number? = 2.5").is_ok());
     }
@@ -674,9 +612,9 @@ mod tests {
         ] {
             let refused = parse(list).expect_err(list);
             assert!(
-                refused.words.contains(why),
+                refused.to_string().contains(why),
                 "{list:?} was refused for the wrong reason: {}",
-                refused.words
+                refused
             );
         }
     }
@@ -692,23 +630,24 @@ mod tests {
         }]);
         let view = decls("project: kind project?");
         let bound = bind(
-            "view:ready",
+            &EntityId("view:ready".into()),
             &view,
             &given(&[("project", "project:the-move")]),
             &state,
             TODAY,
         )
         .expect("a handle the thing wore binds");
-        let value = bound.get("project").flatten().expect("a value");
-        assert_eq!(value.text, "project:atlas");
-        assert_eq!(
-            value.handle.as_ref().map(EntityId::as_str),
-            Some("project:atlas")
-        );
+        assert_eq!(bound["project"].as_deref(), Some("project:atlas"));
 
-        let left_out = bind("view:ready", &view, &given(&[]), &state, TODAY)
-            .expect("an optional input may be left out");
-        assert_eq!(left_out.get("project"), Some(None));
+        let left_out = bind(
+            &EntityId("view:ready".into()),
+            &view,
+            &given(&[]),
+            &state,
+            TODAY,
+        )
+        .expect("an optional input may be left out");
+        assert_eq!(left_out["project"], None);
         assert_eq!(left_out.get("projekt"), None);
     }
 
@@ -787,7 +726,7 @@ mod tests {
         ] {
             for (address, expected) in asks {
                 let result = bind(
-                    "view:rulings",
+                    &EntityId("view:rulings".into()),
                     &view,
                     &given(&[("ruling", address)]),
                     &state,
@@ -795,21 +734,16 @@ mod tests {
                 );
                 match expected {
                     Ok(text) => assert_eq!(
-                        result
-                            .expect(address)
-                            .get("ruling")
-                            .flatten()
-                            .expect("a value")
-                            .text,
-                        text,
+                        result.expect(address)["ruling"].as_deref(),
+                        Some(text),
                         "{address}"
                     ),
                     Err(words) => {
                         let refused = result.expect_err(address);
                         assert!(
-                            refused.words.contains(words),
+                            refused.to_string().contains(words),
                             "{address}: {}",
-                            refused.words
+                            refused
                         );
                     }
                 }
@@ -826,35 +760,35 @@ mod tests {
         let view = decls("under: handle?");
         for handle in ["person:homer", "thing:springfield-camping"] {
             let bound = bind(
-                "view:lists",
+                &EntityId("view:lists".into()),
                 &view,
                 &given(&[("under", handle)]),
                 &state,
                 TODAY,
             )
             .expect("a handle of any kind binds");
-            assert_eq!(bound.get("under").flatten().expect("a value").text, handle);
+            assert_eq!(bound["under"].as_deref(), Some(handle));
         }
         let absent = bind(
-            "view:lists",
+            &EntityId("view:lists".into()),
             &view,
             &given(&[("under", "person:lisa")]),
             &state,
             TODAY,
         )
         .expect_err("a handle that names nothing is refused");
-        assert!(absent.words.contains("names nothing"), "{}", absent.words);
+        assert!(absent.to_string().contains("names nothing"), "{}", absent);
 
         let named = decls("under: kind person?");
         let wrong = bind(
-            "view:lists",
+            &EntityId("view:lists".into()),
             &named,
             &given(&[("under", "thing:springfield-camping")]),
             &state,
             TODAY,
         )
         .expect_err("a named kind still refuses another");
-        assert!(wrong.words.contains("not a handle of kind person"));
+        assert!(wrong.to_string().contains("not a handle of kind person"));
     }
 
     /// **A call is refused when it sends no value for a required input, a value
@@ -867,62 +801,71 @@ mod tests {
         let view = decls("project: kind project, due: date?, count: number?");
         let declared = "project: kind project, due: date?, count: number?";
         let refuse = |pairs: &[(&str, &str)]| {
-            bind("view:ready", &view, &given(pairs), &state, TODAY).expect_err("a refusal")
+            bind(
+                &EntityId("view:ready".into()),
+                &view,
+                &given(pairs),
+                &state,
+                TODAY,
+            )
+            .expect_err("a refusal")
         };
 
         let missing = refuse(&[]);
-        assert!(missing.words.contains("project"), "{}", missing.words);
-        assert!(missing.words.contains(declared), "{}", missing.words);
+        assert!(missing.to_string().contains("project"), "{}", missing);
+        assert!(missing.to_string().contains(declared), "{}", missing);
 
         let unknown = refuse(&[("projekt", "project:atlas")]);
-        assert!(unknown.words.contains("projekt"), "{}", unknown.words);
-        assert!(unknown.words.contains(declared), "{}", unknown.words);
+        assert!(unknown.to_string().contains("projekt"), "{}", unknown);
+        assert!(unknown.to_string().contains(declared), "{}", unknown);
 
         let wrong_kind = refuse(&[("project", "person:bart")]);
         assert!(
-            wrong_kind.words.contains("person:bart"),
+            wrong_kind.to_string().contains("person:bart"),
             "{}",
-            wrong_kind.words
+            wrong_kind
         );
-        assert!(wrong_kind.words.contains(declared), "{}", wrong_kind.words);
+        assert!(wrong_kind.to_string().contains(declared), "{}", wrong_kind);
 
         // A handle of the wrong kind is refused for its kind even when nothing
         // wears it, and a word that is no handle is refused for being none.
         let wrong_and_absent = refuse(&[("project", "person:nelson")]);
         assert!(
             wrong_and_absent
-                .words
+                .to_string()
                 .contains("not a handle of kind project"),
             "{}",
-            wrong_and_absent.words
+            wrong_and_absent
         );
         let no_handle = refuse(&[("project", "banana")]);
         assert!(
-            no_handle.words.contains("not a handle of kind project"),
+            no_handle
+                .to_string()
+                .contains("not a handle of kind project"),
             "{}",
-            no_handle.words
+            no_handle
         );
 
         let nothing = refuse(&[("project", "project:kitchen-floor")]);
         assert!(
-            nothing.words.contains("project:kitchen-floor"),
+            nothing.to_string().contains("project:kitchen-floor"),
             "{}",
-            nothing.words
+            nothing
         );
 
         let not_a_date = refuse(&[("project", "project:atlas"), ("due", "soon")]);
-        assert!(not_a_date.words.contains("due"), "{}", not_a_date.words);
+        assert!(not_a_date.to_string().contains("due"), "{}", not_a_date);
         let infinite = refuse(&[("project", "project:atlas"), ("count", "inf")]);
-        assert!(infinite.words.contains("count"), "{}", infinite.words);
+        assert!(infinite.to_string().contains("count"), "{}", infinite);
         let not_a_number = refuse(&[("project", "project:atlas"), ("count", "many")]);
         assert!(
-            not_a_number.words.contains("count"),
+            not_a_number.to_string().contains("count"),
             "{}",
-            not_a_number.words
+            not_a_number
         );
 
         let fits = bind(
-            "view:ready",
+            &EntityId("view:ready".into()),
             &view,
             &given(&[
                 ("project", "project:atlas"),
@@ -933,14 +876,8 @@ mod tests {
             TODAY,
         )
         .expect("the right call binds");
-        assert_eq!(
-            fits.get("due").flatten().map(|v| v.text.as_str()),
-            Some("2026-10-17")
-        );
-        assert_eq!(
-            fits.get("count").flatten().map(|v| v.text.as_str()),
-            Some("12")
-        );
+        assert_eq!(fits["due"].as_deref(), Some("2026-10-17"));
+        assert_eq!(fits["count"].as_deref(), Some("12"));
     }
 
     fn view(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

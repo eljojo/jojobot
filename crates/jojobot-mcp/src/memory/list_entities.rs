@@ -3,8 +3,11 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+use jojobot_domain::memory::graph::Selection;
+
 use super::*;
-use crate::answer::compose::{Answer, Rows};
+use crate::answer::compose::{Answer, Layer, Rows};
+use crate::held::Room;
 
 /// Arguments to `list_entities`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -24,8 +27,6 @@ pub struct ListEntitiesArgs {
     #[serde(default)]
     pub(crate) offset: Option<u32>,
     #[schemars(description = crate::arguments::clauses::reship_clause!())]
-    // Read from the raw arguments by the dispatch, which every verb passes.
-    #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
     #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
@@ -63,113 +64,79 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<ListEntitiesArgs>,
     ) -> Result<Answer, McpError> {
-        // Resolved before the read runs — see [`Jojobot::attributable`]. This
-        // verb publishes a `sid` and says it is what tells jojobot who is
-        // asking, so a handle that addresses nothing is refused rather than
-        // dropped.
-        if let Err(refused) = self.attributable(args.sid.as_deref()) {
-            return Ok(refused);
-        }
-        let kinds = self.reads.kind_set();
-        let kind = args
-            .kind
-            .as_deref()
-            .map(|kind| parse_kind(&kinds, kind))
-            .transpose()?;
-        let entities = match args.parent.as_deref() {
-            None => self
-                .reads
-                .list_entities(kind)
-                .map_err(crate::answer::lane_error)?,
-            // **Direct children only — `Memory::children` already holds that
-            // line**, so this wraps it rather than walking the tree itself.
-            // An unresolved parent is `MemoryError::UnknownEntity`, which
-            // `memory_declined` already turns into a blocked answer with
-            // candidates — never an empty list, which would read as "nothing
-            // is under it" rather than "that handle names nothing".
-            Some(parent) => {
-                let child_ids = match self.reads.children(&EntityId::person(parent)) {
-                    Ok(ids) => ids,
-                    Err(e) => return memory_declined("list_entities", e),
-                };
-                let child_ids: std::collections::HashSet<_> = child_ids.into_iter().collect();
-                self.reads
-                    .list_entities(kind)
-                    .map_err(crate::answer::lane_error)?
-                    .into_iter()
-                    .filter(|e| child_ids.contains(&e.id))
-                    .collect()
-            }
-        };
-        // **Out of this default read.** Archived is reachable by asking for
-        // the handle directly (through `recall`), never by browsing the
-        // inventory — the same broad-door/direct-door split a claim's own
-        // archived state already has.
-        let archived = entities.iter().filter(|e| e.archived.is_some()).count();
-        let folded = entities.iter().filter(|e| e.left_out_as_folded()).count();
-        let mut entities: Vec<_> = entities.into_iter().filter(Entity::browsable).collect();
-        // **Ordered by handle, so a walk with `offset` is a walk of one list.**
-        // The store hands entities back in whatever order it keeps them, and
-        // a continuation that read a different order would skip some and
-        // repeat others.
-        entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        let held = entities.len();
-        let offset = args.offset.map_or(0, |o| o as usize);
-        // **The final selection spends the ceiling in this order**, whole
-        // entities only, with the status bar and held effects measured too.
-        let mut room = crate::settings::budget().ceiling;
-        // Held rows can collapse before composition; their id is a lower bound.
-        let may_collapse = args.sid.is_some() && !args.reship.unwrap_or(false);
-        let mut rendered = Vec::new();
-        for entity in entities.iter().skip(offset) {
-            let item = entity_json(entity);
-            let size = if may_collapse {
-                crate::answer::served_len(&serde_json::json!({"id": entity.id.as_str()}))
-            } else {
-                crate::answer::served_len(&item)
+        Halt::settle(self.listed(args))
+    }
+
+    /// The question a recall of a kind or a parent asks, in rows of what each thing is.
+    fn listed(&self, args: ListEntitiesArgs) -> Result<Answer, Halt> {
+        let refused = |error| Halt::declined("list_entities", error);
+        let caller = self.caller(args.sid.as_deref())?;
+        let now = self.moment(caller.as_ref()).map_err(refused)?;
+        let kind = args.kind.as_deref();
+        let kind = kind.map(|kind| parse_kind(&now.kind_set(), kind));
+        let parent = args.parent.as_deref().map(|parent| {
+            let named = EntityId::person(parent);
+            // A name of no shape a handle has is refused for its shape, and never as a miss.
+            let shaped = |miss| {
+                jojobot_domain::memory::validate_read_subject(&named)
+                    .err()
+                    .unwrap_or(miss)
             };
-            rendered.push(item);
-            match room.checked_sub(size) {
-                Some(left) => room = left,
-                None => break,
+            let parent = now.thing(&named).map_err(shaped)?;
+            Ok::<_, MemoryError>(now.called(now.survivor(&parent.object)))
+        });
+        let select = Selection {
+            kind: kind.transpose()?,
+            parent: parent.transpose().map_err(refused)?,
+            ..Selection::default()
+        };
+        let picked = now.pick(&select).map_err(refused)?;
+        let shelf = caller.map(|caller| {
+            let reship = args.reship == Some(true);
+            self.shelf(&caller, "list_entities", reship, now.clone())
+        });
+        let (offset, total) = (args.offset.unwrap_or(0) as usize, picked.things.len());
+        let (mut rows, mut room) = (Vec::new(), Room::new(shelf.as_deref()));
+        for thing in picked.things.iter().skip(offset) {
+            let row = entity_json(&now.one_of(thing).map_err(refused)?.row);
+            let more = room.takes(&row);
+            rows.push(row);
+            if !more {
+                break;
             }
         }
-        let mut core = serde_json::json!({
-            // 🚨 **How many this read excluded as archived** — a total, the
-            // same shape `recall`'s `withheld` uses: an empty inventory and a
-            // suppressed one are the same "nothing here" without it.
-            "archived_excluded": archived,
-            // **And how many it left out because they were folded into another
-            // thing**, counted apart: an archived thing was put away, a folded
-            // one went into the survivor, and the handle of each still answers.
-            "merged_excluded": folded,
-        });
-        if held == 0 {
-            let looked = match (args.kind.as_deref(), args.parent.as_deref()) {
-                (Some(kind), Some(parent)) => {
-                    format!("the direct children of {parent} of kind {kind}")
-                }
-                (Some(kind), None) => format!("every entity of kind {kind}"),
-                (None, Some(parent)) => format!("the direct children of {parent}"),
+        let mut layers = Vec::new();
+        if !picked.unreadable.is_empty() {
+            let unreadable = recall::unreadable_things_json(&picked.unreadable);
+            layers.push(Layer::core("unreadable", unreadable));
+        }
+        if total == 0 {
+            let of = args
+                .parent
+                .map(|parent| format!("the direct children of {parent}"));
+            let looked = match (of, args.kind) {
+                (Some(of), Some(kind)) => format!("{of} of kind {kind}"),
+                (Some(of), None) => of,
+                (None, Some(kind)) => format!("every entity of kind {kind}"),
                 (None, None) => "every kind of entity".to_string(),
             };
-            core["searched"] = answer::population_line(
+            let searched = answer::population_line(
                 &looked,
-                &[
-                    "archived entities".to_string(),
-                    "entities merged into another".to_string(),
-                ],
+                &["archived entities", "entities merged into another"],
                 "drop `kind` or `parent`; recall a handle to read an archived entity",
-            )
-            .into();
+            );
+            layers.push(Layer::core("searched", searched));
         }
-        // **Eliding is never silent.** The page says how many there are after
-        // the ones it serves and which call reads them, and says nothing when
-        // nothing was cut.
-        let page = Rows::new("entities", "entities", rendered)
-            .page(offset, usize::MAX, held)
-            .counted();
-        Ok(Answer::new(core, Vec::new()).with_rows(page))
+        // An archived thing was put away and a merged one went into another: each still answers to
+        // its handle, so they are counted apart.
+        let core = serde_json::json!({
+            "archived_excluded": picked.archived,
+            "merged_excluded": picked.merged,
+        });
+        let rows = Rows::new("entities", "entities", rows).page(offset, usize::MAX, total);
+        let mut answer = Answer::new(core, layers).with_rows(rows.counted());
+        answer.shelf = shelf;
+        Ok(answer)
     }
 }
 

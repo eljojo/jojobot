@@ -321,24 +321,28 @@ async fn recall(call: Call) -> Answer {
         .clamp(1, RECALL_MOST);
     let backed = args.backing == Some(true);
     let handler = &call.handler;
-    let (question, only_keys) = match handler.app_recall_question(args).await {
-        Ok(Ok(prepared)) => prepared,
-        Ok(Err(refused)) => return refusal(&refused),
-        Err(e) => return mistaken(e),
+    let refused = |error| match crate::memory::declined::memory_declined("recall", error) {
+        Ok(refused) => refusal(&refused),
+        Err(error) => mistaken(error),
     };
-    let read = handler
-        .reads
-        .moment(handler.clock().now(), None)
-        .and_then(|now| {
-            jojobot_query_api::RecalledView::of(
-                &now,
-                &question,
-                only_keys.as_deref(),
-                backed,
-                limit,
-            )
-        });
-    let mut view = match read {
+    let now = match handler.moment(None) {
+        Ok(now) => now,
+        Err(error) => return unavailable(error),
+    };
+    // **A kind or a key filter that does not read is a mistake in the input**, like an argument of
+    // the wrong type, and no refusal of the question.
+    let kind = args.kind.as_deref();
+    let kind = kind.map_or(Ok(()), |kind| now.kind_asked(kind).map(drop));
+    let filters = args.fields.as_deref().unwrap_or_default();
+    let read = kind.and_then(|()| crate::memory::recall::key_filters(filters).map(drop));
+    if let Err(MemoryError::InvalidQuery(words)) = read {
+        return Answer::Invalid(words);
+    }
+    let query = match args.question(&now, handler.clock().today_in(&now.frame())) {
+        Ok(query) => query,
+        Err(error) => return refused(error),
+    };
+    let mut view = match jojobot_query_api::RecalledView::of(&now, &query, backed, limit) {
         Ok(view) => view,
         Err(MemoryError::InvalidQuery(words)) => return Answer::Invalid(words),
         // **A handle the app cannot read is as good as a handle nothing wears**, and is refused
@@ -346,6 +350,7 @@ async fn recall(call: Call) -> Answer {
         Err(MemoryError::UnknownEntity { attempted, .. }) => {
             return Answer::Refused(serde_json::json!({ "unknown_entity": attempted }));
         }
+        Err(declined @ MemoryError::Declined(_)) => return refused(declined),
         Err(other) => return unavailable(other),
     };
     // **A card that is blocked says so and what stops it**, by the words the verb uses.

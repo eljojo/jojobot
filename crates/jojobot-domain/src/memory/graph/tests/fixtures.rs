@@ -413,12 +413,24 @@ pub(super) fn civil(day: &str) -> jiff::civil::Date {
 /// the set.
 pub(super) fn shipped_kinds() {}
 
-pub(super) fn a_view_with_an_input() -> Asked {
-    let held = kv(&[
-        ("selects", "work"),
-        ("where", "status != done && owner = $who"),
-        ("inputs", "project: kind project?, who: kind bot?"),
-        ("parent", "$project"),
-    ]);
-    asked_by_view(&held, &[])
+/// A view holding these keys, and the records its filters are.
+pub(super) fn a_view(held: &[(&str, &str)], records: Vec<Fact>) -> DocScan {
+    doc_holding(entity("view:ready", "ready"), "", records, kv(held))
+}
+
+/// What [`a_view`] says to ask, filled from what a call sends.
+pub(super) fn words_of(scanned: &[DocScan], sent: &[(&str, &str)]) -> Result<Asked, MemoryError> {
+    let now = Moment::of_state(state_from(scanned, &[]));
+    Asked::of_view(&now.view_named("ready")?, &kv(sent), civil("2026-10-14"))
+}
+
+/// The question [`a_view`] asks of these documents and declarations.
+pub(super) fn asked_of(
+    scanned: &[DocScan],
+    declarations: &[types::DeclaredType],
+    sent: &[(&str, &str)],
+) -> Result<GraphQuery, MemoryError> {
+    let now = Moment::of_state(state_from(scanned, declarations));
+    let today = civil("2026-10-14");
+    Asked::of_view(&now.view_named("ready")?, &kv(sent), today)?.question()
 }

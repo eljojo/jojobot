@@ -319,13 +319,9 @@ async fn a_reference_typed_field_value_resolves_in_thing_scope_after_a_rename() 
         },
         include: graph::Include {
             facts: false,
-            prose: false,
-            stood_for: false,
-            counted: false,
-            status: None,
+            ..graph::Include::default()
         },
-        follow: None,
-        history: None,
+        ..graph::GraphQuery::default()
     };
     let found_by_new =
         jojobot_domain::memory::testing::walked::walk(&harness.reads, &query(now.as_str()))

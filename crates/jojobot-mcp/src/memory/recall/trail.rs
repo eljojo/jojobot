@@ -89,7 +89,7 @@ impl Show<'_> {
             let named = self.now.found(name)?;
             Ok::<_, MemoryError>(named.is_some_and(|named| named.object == thing.object))
         };
-        Ok(match self.trace {
+        Ok(match &self.query.history {
             // One folded into another holds no key, and its survivor's are not its own.
             Some(graph::Trace::Key(key)) if thing.row.merged_into.is_none() => {
                 let writes = thing.key_writes(key)?;
@@ -131,7 +131,7 @@ impl Show<'_> {
     /// The history the call asked of a run: the changes of one field, or the wordings of the
     /// journal entries that were written more than once.
     pub(super) fn run_trail(&self, run: &EntityId) -> Option<Trail> {
-        let Some(graph::Trace::Key(key)) = self.trace else {
+        let Some(graph::Trace::Key(key)) = &self.query.history else {
             return None;
         };
         let head = json!({ "key": key });

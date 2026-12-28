@@ -342,7 +342,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
             Field::listing(COLUMNS, ValueType::Text),
         ],
         // **A question asked by name.** No key is required. What a view needs is
-        // something that narrows it, and what narrows is `graph::Narrowing`, the
+        // something that narrows it, and what narrows is `graph::VIEW_NARROWS_BY`, the
         // one list a recall's own selection, the refusal of a view asked as it
         // stands and the texts that name the keys all read. A view that asks what
         // is overdue looks at every kind that owes something and names no kind, so

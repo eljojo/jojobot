@@ -17,7 +17,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Words, free_port, migrated_database};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::search::{Hit, SearchQuery};
+use jojobot_domain::memory::search::{Found, Hit, SearchQuery};
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -45,10 +45,9 @@ async fn counted<T>(run: impl std::future::Future<Output = T>) -> (T, usize) {
 }
 
 fn names(hits: &[Hit], who: &EntityId) -> bool {
-    hits.iter().any(|hit| match hit {
-        Hit::Entity { entity, .. } => &entity.id == who,
-        Hit::Fact { subject, .. } => &subject.id == who,
-        _ => false,
+    hits.iter().any(|hit| {
+        hit.thing().is_some_and(|thing| &thing.id == who)
+            || hit.claim().is_some_and(|claim| &claim.subject == who)
     })
 }
 
@@ -207,10 +206,9 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     stored.expect("prose lands");
     let (hits, after) = counted(retrieval.search(&SearchQuery::text("tree"))).await;
     assert!(
-        hits.expect("search ok").iter().any(|h| matches!(
-            h,
-            Hit::Prose { entity: Some(e), .. } if e.id == pet
-        )),
+        hits.expect("search ok")
+            .iter()
+            .any(|h| matches!(&h.found, Found::Page(thing) if thing.id == pet)),
         "the prose is found"
     );
     eprintln!("STATEMENTS set_prose write={write} search={after} idle={idle}");
@@ -274,7 +272,7 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
                 .await
                 .expect("search ok")
                 .iter()
-                .any(|h| matches!(h, Hit::Prose { entity: Some(e), .. } if &e.id == pager))
+                .any(|h| matches!(&h.found, Found::Page(thing) if &thing.id == pager))
         }
     };
     // The claim written about the build's own view, whose words mention the pet.
@@ -288,8 +286,9 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
                 .expect("search ok")
                 .iter()
                 .any(|h| {
-                    matches!(h, Hit::Fact { fact, .. }
-                        if &fact.subject == view && fact.content.contains(handle))
+                    h.claim().is_some_and(|claim| {
+                        &claim.subject == view && claim.content.contains(handle)
+                    })
                 })
         }
     };

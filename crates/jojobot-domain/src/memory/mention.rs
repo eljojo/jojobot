@@ -939,7 +939,7 @@ pub fn bound_expression<N: Binds + ?Sized>(
     text: &str,
     known: &N,
 ) -> Result<String, super::MemoryError> {
-    let values = super::filter::expression::saved_value_words(text)?;
+    let values = super::filter::expression::saved(text)?.values;
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut cut = 0;

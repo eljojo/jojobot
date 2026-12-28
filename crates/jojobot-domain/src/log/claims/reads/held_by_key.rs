@@ -71,7 +71,7 @@ impl State {
                 };
                 let named = self.marked_values(key).filter(|(stored, _)| {
                     let served = self.serve_handles(stored);
-                    tree.holds_the_value_of_its_key(Some(served.as_deref().unwrap_or(stored)))
+                    test.passes(served.as_deref().unwrap_or(stored))
                 });
                 Some(
                     values
@@ -155,11 +155,11 @@ impl State {
     /// offers, of `kind` when one is named, whose `key` meets `test`.
     pub fn keys_holding(&self, key: &str, test: &Test, kind: Option<EntityKind>) -> Vec<EntityId> {
         let key = key.trim();
-        let leaf = Filter::leaf(Some(key), test.clone());
         let mut held: Vec<EntityId> = self
             .browse(kind)
             .filter(|(object, _)| {
-                leaf.holds_the_value_of_its_key(self.served_value(object, key).as_deref())
+                self.served_value(object, key)
+                    .is_some_and(|held| test.passes(&held))
             })
             .map(|(_, handle)| EntityId(handle.to_string()))
             .collect();
@@ -184,41 +184,5 @@ impl State {
     fn needed_by_value(&self, object: &ObjectId) -> Option<String> {
         let needing = self.needing(object);
         (!needing.is_empty()).then(|| needed_by_words(&needing))
-    }
-
-    /// **The things a browse offers that `tree` may keep**, in handle order, and whether
-    /// they are exactly the things it keeps. A thing this State does not decide a read
-    /// of stays in, so the read that follows names it (rule 130). The tree is asked of the
-    /// things the postings name where they can, and of every thing otherwise.
-    pub fn kept_by(&self, tree: &Filter, kind: Option<EntityKind>) -> (Vec<EntityId>, bool) {
-        let (kinds, declared) = (self.kind_set(), self.declared_types_shared());
-        let mut exact = true;
-        let offered: Vec<_> = match self.narrowed(tree) {
-            Some(named) => named
-                .into_iter()
-                .chain(self.merge_damage.keys())
-                .filter_map(|object| self.offered(object, self.objects.get(object)?, kind))
-                .collect(),
-            None => self.browse(kind).collect(),
-        };
-        let mut kept: Vec<EntityId> = offered
-            .into_iter()
-            .filter(|(object, handle)| {
-                let of = handle.split_once(':').map_or("", |(kind, _)| kind);
-                let decided = (!self.reads_from_the_store(object))
-                    .then(|| {
-                        tree.decided_by(&|key| self.served_value(object, key), &|key, test| {
-                            test.licensed_on(key, &kinds, &declared, of)
-                        })
-                    })
-                    .flatten();
-                exact &= decided.is_some();
-                decided != Some(false)
-            })
-            .map(|(_, handle)| EntityId(handle.to_string()))
-            .collect();
-        kept.sort();
-        kept.dedup();
-        (kept, exact)
     }
 }

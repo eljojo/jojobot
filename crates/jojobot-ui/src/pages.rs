@@ -1045,7 +1045,7 @@ pub(crate) fn answer_named_view<'m>(
     let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
     let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock).map_err(unread)?;
     let form = inputs_form(&answer.inputs, sent, &now.rows().map_err(unread)?);
-    let (picked, dropped) = match answer.outcome {
+    let (query, picked, dropped) = match answer.outcome {
         ViewOutcome::NeedsInputs => {
             return Err(format!(
                 "<h2>{HEADING}</h2>\n{form}<p>Fill in the inputs above to ask this view.</p>\n"
@@ -1058,7 +1058,7 @@ pub(crate) fn answer_named_view<'m>(
             ));
         }
         ViewOutcome::Unreadable(error) => return Err(unread(error)),
-        ViewOutcome::Answered(picked, dropped) => (picked, dropped),
+        ViewOutcome::Answered(query, picked, dropped) => (query, picked, dropped),
     };
     let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
     let damaged = picked
@@ -1076,7 +1076,7 @@ pub(crate) fn answer_named_view<'m>(
             &escape(&damaged),
         ),
     };
-    let omitted = left_out_lines(&dropped, answer.ready) + &not_read;
+    let omitted = left_out_lines(&dropped, query.passes.ready) + &not_read;
     let shown = |object| {
         let thing = now.one_of(object)?;
         let mut holds = thing.fields()?;
@@ -1094,7 +1094,7 @@ pub(crate) fn answer_named_view<'m>(
         found,
         omitted,
         unread: not_read,
-        shown: answer.shown,
+        shown: query.include.keys.unwrap_or_default(),
     })
 }
 

@@ -46,12 +46,9 @@ pub async fn a_graph_query_selects_a_kind_and_returns_its_prose(store: &LogMemor
             include: graph::Include {
                 facts: false,
                 prose: true,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
-            follow: None,
-            history: None,
+            ..graph::GraphQuery::default()
         },
     )
     .await
@@ -169,7 +166,7 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &L
                 keeping: Vec::new(),
                 fits_type: None,
             }),
-            history: None,
+            ..graph::GraphQuery::default()
         },
     )
     .await
@@ -317,16 +314,14 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now(store: &LogMemory) {
                     include: graph::Include {
                         facts: false,
                         prose: false,
-                        stood_for: false,
-                        counted: false,
-                        status: None,
+                        ..graph::Include::default()
                     },
                     follow: Some(graph::Follow {
                         along: graph::Along::Relation("needs".into()),
                         direction: Some(direction),
                         ..graph::Follow::hop()
                     }),
-                    history: None,
+                    ..graph::GraphQuery::default()
                 },
             )
             .await
@@ -534,12 +529,9 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
             include: graph::Include {
                 facts: false,
                 prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
-            follow: None,
-            history: None,
+            ..graph::GraphQuery::default()
         },
     )
     .await
@@ -575,12 +567,9 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
             include: graph::Include {
                 facts: true,
                 prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
-            follow: None,
-            history: None,
+            ..graph::GraphQuery::default()
         },
     )
     .await

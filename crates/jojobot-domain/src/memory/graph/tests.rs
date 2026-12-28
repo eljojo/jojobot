@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::claims::Moment;
-use crate::log::claims::tests::{Thing, state_from, state_of};
+use crate::log::claims::tests::state_from;
 use crate::memory::search::DocScan;
 use crate::memory::testing::walked::{Object, Selected, walked};
 use crate::memory::{
@@ -24,7 +24,7 @@ use ask::*;
 use fixtures::*;
 
 // ---------------------------------------------------------------------------
-// A. A view is a question: `asked_by_view`, `Asked::filled`, `view_narrows`, `Narrowing`
+// A. A view is a question: `Asked::of_view`, `Asked::question`, `narrows`, `view_narrows`
 // ---------------------------------------------------------------------------
 
 /// 🚨 **A filter is a record on the view, its own fields carrying the
@@ -35,82 +35,59 @@ use fixtures::*;
 ///
 /// **Equals needs no `compare` field; `scope` defaults to `thing`.**
 /// Both are named explicitly on the second filter here, to prove the
-/// non-default path rather than only the common one.
+/// non-default path rather than only the common one. **A retracted filter
+/// record stops filtering**: an archived one is history, not a live question.
+/// A word that names no comparison refuses the view, and never reads as equality.
 #[test]
 fn a_views_own_records_become_its_filters() {
-    let held: std::collections::BTreeMap<String, String> = kv(&[("selects", "rhythm")]);
-    let facts = vec![
-        fact("view:contract-asked-by-view", "f1", "status is active")
-            .with_fields(kv(&[("key", "status"), ("value", "active")])),
-        fact(
-            "view:contract-asked-by-view",
+    let filtering = |id: &str, fields: &[(&str, &str)]| {
+        fact("view:ready", id, "a filter of the view").with_fields(kv(fields))
+    };
+    let asked =
+        |records: Vec<Fact>| asked_of(&[a_view(&[("selects", "rhythm")], records)], &[], &[]);
+    let donuts = |compare: &str| {
+        filtering(
             "f2",
-            "more than three donuts",
+            &[
+                ("key", "donuts_eaten"),
+                ("value", "3"),
+                ("compare", compare),
+                ("scope", "record"),
+            ],
         )
-        .with_fields(kv(&[
-            ("key", "donuts_eaten"),
-            ("value", "3"),
-            ("compare", "greater"),
-            ("scope", "record"),
-        ])),
-    ];
-    let asked = asked_by_view(&held, &facts);
-    assert_eq!(asked.selects.as_deref(), Some("rhythm"));
+    };
+    let status = filtering("f1", &[("key", "status"), ("value", "active")]);
+    let of_two = asked(vec![status.clone(), donuts("greater")]).expect("two filters");
+    assert_eq!(of_two.select.kind, Some(EntityKind::RHYTHM));
     assert_eq!(
-        asked.filters.len(),
-        2,
-        "both records must become filters: {:?}",
-        asked.filters
+        of_two.select.fields,
+        [
+            FieldFilter::holding("status", "active"),
+            FieldFilter::comparing("donuts_eaten", "greater", "3").on_a_record(),
+        ]
     );
-    let status = asked
-        .filters
-        .iter()
-        .find(|f| f.key.as_deref() == Some("status"))
-        .expect("the status record must be a filter");
-    assert_eq!(status.value.as_deref(), Some("active"));
-    assert_eq!(status.compare, types::Compare::Equals);
-    assert_eq!(status.scope, Scope::Thing);
-    let donuts = asked
-        .filters
-        .iter()
-        .find(|f| f.key.as_deref() == Some("donuts_eaten"))
-        .expect("the donuts_eaten record must be a filter");
-    assert_eq!(donuts.value.as_deref(), Some("3"));
-    assert_eq!(donuts.compare, types::Compare::Greater);
-    assert_eq!(donuts.scope, Scope::Record);
-}
-
-/// **A retracted filter record stops filtering.** The view's records
-/// are read the same way any object's records are: an archived one is
-/// history, not a live question.
-#[test]
-fn a_retracted_filter_record_is_not_asked() {
-    let held = std::collections::BTreeMap::new();
-    let facts = vec![
-        fact("view:contract-asked-by-view", "f1", "status is active")
-            .with_status(FactStatus::Archived)
-            .with_fields(kv(&[("key", "status"), ("value", "active")])),
-    ];
-    let asked = asked_by_view(&held, &facts);
-    assert!(
-        asked.filters.is_empty(),
-        "a retracted filter record must not be asked: {:?}",
-        asked.filters
-    );
+    let retracted = asked(vec![status.with_status(FactStatus::Archived)]);
+    assert_eq!(retracted.expect("no filter").select.fields, []);
+    asked(vec![donuts("bigger")]).expect_err("no comparison is called that");
 }
 
 /// 🚨 **A view can name a type to select structurally, and a relation
-/// walk with its own direction, depth and fits_type** — both unresolved,
-/// because resolving a name to a declaration needs a read this pure
-/// function cannot make.
+/// walk with its own direction, depth and fits_type.**
 ///
 /// **Paired with the absence**: a view naming neither must answer
 /// `None` for the walk, not a walk that names nothing — those are
-/// different questions, the same distinction `args.follow` already
-/// draws for a caller.
+/// different questions.
 #[test]
 fn a_views_own_fields_name_a_type_and_a_walk() {
-    let held: std::collections::BTreeMap<String, String> = kv(&[
+    let owns = types::DeclaredType {
+        name: "pet-owner".into(),
+        ..pet()
+    };
+    let declared = [pet(), owns];
+    let asked = |held: &[(&str, &str)]| {
+        asked_of(&[a_view(held, Vec::new())], &declared, &[]).expect("a view that reads")
+    };
+    let named = asked(&[
         ("selects", "person"),
         ("answers_type", "pet-owner"),
         ("follow_relation", "owner"),
@@ -118,20 +95,21 @@ fn a_views_own_fields_name_a_type_and_a_walk() {
         ("follow_depth", "2"),
         ("follow_fits_type", "pet"),
     ]);
-    let asked = asked_by_view(&held, &[]);
-    assert_eq!(asked.answers_type.as_deref(), Some("pet-owner"));
-    let follow = asked.follow.expect("a walk was named");
-    assert_eq!(follow.relation.as_deref(), Some("owner"));
-    assert_eq!(follow.shape, None);
-    assert_eq!(follow.direction.as_deref(), Some("in"));
-    assert_eq!(follow.depth, Some(2));
-    assert_eq!(follow.fits_type.as_deref(), Some("pet"));
-
-    let bare: std::collections::BTreeMap<String, String> = kv(&[("selects", "person")]);
-    let unasked = asked_by_view(&bare, &[]);
-    assert_eq!(unasked.answers_type, None);
+    let name = |of: Option<types::DeclaredType>| of.map(|declared| declared.name);
     assert_eq!(
-        unasked.follow, None,
+        name(named.select.answers_type).as_deref(),
+        Some("pet-owner")
+    );
+    let follow = named.follow.expect("a walk was named");
+    assert_eq!(follow.along, Along::Relation("owner".into()));
+    assert_eq!(follow.direction, Some(Direction::In));
+    assert_eq!(follow.depth, 2);
+    assert_eq!(name(follow.fits_type).as_deref(), Some("pet"));
+
+    let unasked = asked(&[("selects", "person")]);
+    assert_eq!(unasked.select.answers_type, None);
+    assert!(
+        unasked.follow.is_none(),
         "a view naming no walk must answer no walk, not one that names nothing",
     );
 }
@@ -142,254 +120,151 @@ fn a_views_own_fields_name_a_type_and_a_walk() {
 /// ordinary read and a different question from an empty list.
 #[test]
 fn a_views_own_fields_name_the_keys_to_show() {
-    let named: std::collections::BTreeMap<String, String> = kv(&[
-        ("selects", "bot"),
-        ("shows_keys", " one_liner , reports_to ,"),
-    ]);
-    assert_eq!(
-        asked_by_view(&named, &[]).keys,
-        Some(vec!["one_liner".to_string(), "reports_to".to_string()]),
-    );
-
-    let bare: std::collections::BTreeMap<String, String> = kv(&[("selects", "bot")]);
-    assert_eq!(asked_by_view(&bare, &[]).keys, None);
-
-    let blank: std::collections::BTreeMap<String, String> =
-        kv(&[("selects", "bot"), ("shows_keys", " , ")]);
-    assert_eq!(
-        asked_by_view(&blank, &[]).keys,
-        None,
-        "a list of blanks names no key, so it narrows nothing",
-    );
-}
-
-fn worn(handle: &str) -> Thing<'_> {
-    Thing {
-        handle,
-        ..Default::default()
+    for (shows, keys) in [
+        (
+            " one_liner , reports_to ,",
+            Some(vec!["one_liner".to_string(), "reports_to".to_string()]),
+        ),
+        ("", None),
+        (" , ", None),
+    ] {
+        let view = a_view(&[("selects", "bot"), ("shows_keys", shows)], Vec::new());
+        let asked = words_of(&[view], &[]).expect("a view that reads");
+        assert_eq!(asked.keys, keys, "{shows:?}");
     }
 }
 
 /// **A view is filled from the inputs of a call**: its `where` takes the values,
 /// its `parent` is the thing the input names, and a left-out input drops the
 /// terms that use it. **Paired**: the same view asked with nothing is the view
-/// with those terms gone, and a view with no inputs asked with nothing comes back
-/// as it was.
+/// with those terms gone.
 #[test]
 fn a_view_is_filled_from_the_inputs_of_a_call() {
-    let day = jiff::civil::date(2026, 10, 14);
-    let state = state_of(&[worn("project:atlas"), worn("bot:gamma")]);
-    let (filled, parent) = a_view_with_an_input()
-        .filled(
-            "view:ready",
-            &kv(&[("project", "project:atlas"), ("who", "bot:gamma")]),
-            &state,
-            day,
-        )
-        .expect("a call that fits");
+    use crate::memory::filter::Filter;
+    let view = || {
+        let held = [
+            ("selects", "work"),
+            ("where", "status != done && owner = $who"),
+            ("inputs", "project: kind project?, who: kind bot?"),
+            ("parent", "$project"),
+        ];
+        let named = [("project:atlas", "atlas"), ("bot:gamma", "gamma")];
+        let mut scanned = vec![a_view(&held, Vec::new())];
+        scanned.extend(named.map(|(id, name)| doc(entity(id, name), "", Vec::new())));
+        scanned
+    };
+    let asked = |sent: &[(&str, &str)]| {
+        let asked = asked_of(&view(), &[], sent).expect("a call that fits");
+        let filter = asked.select.fields.into_iter().map(|line| line.filter);
+        (filter.collect::<Vec<_>>(), asked.select.parent)
+    };
+    let open = || Filter::not_equals("status", "done");
     assert_eq!(
-        filled.expression.as_deref(),
-        Some("status != done && owner = bot:gamma")
+        asked(&[("project", "project:atlas"), ("who", "bot:gamma")]),
+        (
+            vec![Filter::All(vec![
+                open(),
+                Filter::equals("owner", "bot:gamma")
+            ])],
+            Some(EntityId("project:atlas".into()))
+        )
     );
-    assert_eq!(parent.as_ref().map(EntityId::as_str), Some("project:atlas"));
-
-    let (left_out, no_parent) = a_view_with_an_input()
-        .filled("view:ready", &kv(&[]), &state, day)
-        .expect("every input is optional");
-    assert_eq!(left_out.expression.as_deref(), Some("status != done"));
-    assert_eq!(no_parent, None);
-
-    let plain = asked_by_view(
-        &kv(&[("selects", "work"), ("where", "status != done")]),
-        &[],
-    );
-    let (same, nothing) = plain
-        .clone()
-        .filled("view:colleagues", &kv(&[]), &state, day)
-        .expect("nothing asked of a view that takes nothing");
-    assert_eq!(same.expression, plain.expression);
-    assert_eq!(nothing, None);
+    assert_eq!(asked(&[]), (vec![open()], None));
 }
 
 /// **A view's `answers_type` may be an input**, bound the way its `parent` is: the
-/// call's words become the name of the type, and a left-out input asks for no type.
+/// call's words become the name of the type, and a left-out input asks for no type. A type
+/// written into the view is the type, whatever a call sends.
 #[test]
 fn a_view_takes_the_type_it_asks_for_from_an_input() {
-    let day = jiff::civil::date(2026, 10, 14);
-    let view = || {
-        asked_by_view(
-            &kv(&[
-                ("selects", "thing"),
-                ("inputs", "type: text"),
-                ("answers_type", "$type"),
-            ]),
-            &[],
-        )
-    };
-    let (filled, _) = view()
-        .filled(
-            "view:of-type",
-            &kv(&[("type", "bike")]),
-            &State::default(),
-            day,
-        )
-        .expect("a call that fits");
-    assert_eq!(filled.answers_type.as_deref(), Some("bike"));
-
-    let optional = asked_by_view(
-        &kv(&[
+    let sent = &[("type", "pet")][..];
+    for (inputs, names, sent, asks_for) in [
+        ("type: text", "$type", sent, Some("pet")),
+        ("type: text?", "$type", &[], None),
+        ("", "pet", &[], Some("pet")),
+    ] {
+        let held = [
             ("selects", "thing"),
-            ("inputs", "type: text?"),
-            ("answers_type", "$type"),
-        ]),
-        &[],
-    );
-    let (left_out, _) = optional
-        .filled("view:of-type", &kv(&[]), &State::default(), day)
-        .expect("the input is optional");
-    assert_eq!(left_out.answers_type, None);
-
-    // A type written into the view is the type, whatever a call sends.
-    let named = asked_by_view(&kv(&[("selects", "thing"), ("answers_type", "bike")]), &[]);
-    let (same, _) = named
-        .filled("view:my-bikes", &kv(&[]), &State::default(), day)
-        .expect("a view that names its type");
-    assert_eq!(same.answers_type.as_deref(), Some("bike"));
-}
-
-/// **A call that does not fit is refused and the view is not run**, and a view
-/// that names a thing as its `parent` reaches it through the handles it wore.
-#[test]
-fn a_call_that_does_not_fit_a_view_is_refused_and_a_named_parent_follows_a_rename() {
-    let day = jiff::civil::date(2026, 10, 14);
-    let state = state_of(&[Thing {
-        wore: &["project:the-move"],
-        ..worn("project:atlas")
-    }]);
-    let refused = a_view_with_an_input()
-        .filled(
-            "view:ready",
-            &kv(&[("projekt", "project:atlas")]),
-            &state,
-            day,
-        )
-        .expect_err("an input nobody declared");
-    assert!(refused.words.contains("projekt"), "{}", refused.words);
-    assert!(
-        refused.words.contains("project: kind project?"),
-        "{}",
-        refused.words
-    );
-
-    let named = asked_by_view(
-        &kv(&[("selects", "work"), ("parent", "project:the-move")]),
-        &[],
-    );
-    let (_, parent) = named
-        .filled("view:loops", &kv(&[]), &state, day)
-        .expect("a view that names its parent");
-    assert_eq!(
-        parent.as_ref().map(EntityId::as_str),
-        Some("project:atlas"),
-        "the handle it was saved under still reaches the thing"
-    );
-}
-
-/// 🚨 **A selection narrowed in any one way asks a question, and the list of ways
-/// is the one `narrows_nothing` reads.** Each way is built by hand here and not
-/// read from `Narrowing::ALL`, so a way left off that list reads as a selection
-/// that narrows nothing and this case goes red on it. Paired: a selection with no
-/// way at all narrows nothing.
-#[test]
-fn a_selection_narrowed_in_any_one_way_asks_a_question() {
-    let ways = [
-        (
-            "subject",
-            Selection {
-                subject: Some(EntityId("thing:gamma".into())),
-                ..Selection::default()
-            },
-        ),
-        (
-            "kind",
-            Selection {
-                kind: Some(EntityKind::THING),
-                ..Selection::default()
-            },
-        ),
-        (
-            "parent",
-            Selection {
-                parent: Some(EntityId("project:atlas".into())),
-                ..Selection::default()
-            },
-        ),
-        (
-            "roots",
-            Selection {
-                roots: true,
-                ..Selection::default()
-            },
-        ),
-        (
-            "overdue",
-            Selection {
-                owed: true,
-                ..Selection::default()
-            },
-        ),
-        (
-            "readiness",
-            Selection {
-                ready: true,
-                ..Selection::default()
-            },
-        ),
-        (
-            "unreviewed",
-            Selection {
-                unreviewed: true,
-                ..Selection::default()
-            },
-        ),
-        (
-            "answers_type",
-            Selection {
-                answers_type: Some(types::DeclaredType::new("pet", Vec::new())),
-                ..Selection::default()
-            },
-        ),
-        (
-            "filter",
-            Selection {
-                fields: vec![FieldFilter::key("status")],
-                ..Selection::default()
-            },
-        ),
-        (
-            "near",
-            Selection {
-                near: Some(Nearness {
-                    day: "2026-03-15".parse().expect("a day"),
-                    within_days: 3,
-                    clock: Clock::RecordedOn,
-                }),
-                ..Selection::default()
-            },
-        ),
-    ];
-    assert_eq!(
-        ways.len(),
-        Narrowing::ALL.len(),
-        "every way a recall narrows is built here"
-    );
-    for (named, selection) in &ways {
-        assert!(
-            !selection.narrows_nothing(),
-            "a selection narrowed by {named} alone narrows something"
-        );
+            ("inputs", inputs),
+            ("answers_type", names),
+        ];
+        let asked = asked_of(&[a_view(&held, Vec::new())], &[pet()], sent).expect("it fits");
+        let named = asked.select.answers_type.map(|declared| declared.name);
+        assert_eq!(named.as_deref(), asks_for, "{inputs:?} {names}");
     }
-    assert!(Selection::default().narrows_nothing());
+}
+
+/// **A call that does not fit is refused and the view is not run**, naming every input the
+/// view takes; and so is a view that names a type nobody declared.
+#[test]
+fn a_call_that_does_not_fit_a_view_is_refused() {
+    let held = [
+        ("selects", "work"),
+        ("inputs", "project: kind project?"),
+        ("parent", "$project"),
+    ];
+    let refused = asked_of(
+        &[a_view(&held, Vec::new())],
+        &[],
+        &[("projekt", "project:atlas")],
+    );
+    let Err(MemoryError::Declined(refused)) = refused else {
+        panic!("an input nobody declared")
+    };
+    assert_eq!(refused.code, "AskedByName");
+    for named in ["projekt", "project: kind project?"] {
+        assert!(refused.say.contains(named), "{}", refused.say);
+    }
+    let of_type = [("selects", "thing"), ("answers_type", "bike")];
+    let refused = asked_of(&[a_view(&of_type, Vec::new())], &[pet()], &[]);
+    let Err(MemoryError::Declined(refused)) = refused else {
+        panic!("a type nobody declared")
+    };
+    assert_eq!(refused.code, "Declared");
+    assert!(refused.say.contains("pet"), "{}", refused.say);
+}
+
+/// 🚨 **A question narrowed in any one way says what it is about.** Each way is built by
+/// hand here, so a way `narrows` does not read goes red. Paired: a question with no way at all
+/// narrows nothing.
+#[test]
+fn a_question_narrowed_in_any_one_way_says_what_it_is_about() {
+    type Narrow = fn(&mut GraphQuery, Date);
+    let day = civil("2026-03-15");
+    let ways: [(&str, Narrow); 10] = [
+        ("subject", |q, _| {
+            q.select.subject = Some(EntityId("thing:gamma".into()));
+        }),
+        ("kind", |q, _| q.select.kind = Some(EntityKind::THING)),
+        ("parent", |q, _| {
+            q.select.parent = Some(EntityId("project:atlas".into()));
+        }),
+        ("roots", |q, _| q.select.roots = true),
+        ("overdue", |q, day| q.late_from = Some(day)),
+        ("readiness", |q, _| {
+            q.passes.ready = Some(readiness::Ask::Plan);
+        }),
+        ("unreviewed", |q, _| q.passes.unreviewed = true),
+        ("answers_type", |q, _| {
+            q.select.answers_type = Some(types::DeclaredType::new("pet", Vec::new()));
+        }),
+        ("filter", |q, _| {
+            q.select.fields = vec![FieldFilter::key("status")];
+        }),
+        ("near", |q, day| {
+            q.select.near = Some(Nearness {
+                day,
+                within_days: 3,
+                clock: Clock::RecordedOn,
+            });
+        }),
+    ];
+    for (named, narrow) in ways {
+        let mut query = GraphQuery::default();
+        narrow(&mut query, day);
+        assert!(query.narrows(), "{named} alone narrows something");
+    }
+    assert!(!GraphQuery::default().narrows());
 }
 
 /// **What narrows a view is the same list, spelled as the view holds it.** Each
@@ -417,7 +292,7 @@ fn a_view_narrows_by_the_keys_the_one_list_spells() {
         assert!(!view_narrows(&kv(held)), "{held:?} narrows nothing");
     }
     assert_eq!(
-        Narrowing::view_keys(),
+        VIEW_NARROWS_BY,
         [
             "selects",
             "parent",
@@ -1368,11 +1243,7 @@ fn a_declaration_licenses_an_ordering_and_nothing_else_does() {
             &scanned,
             declarations,
             &selecting(Selection {
-                fields: vec![FieldFilter::comparing(
-                    "born",
-                    types::Compare::Before,
-                    "2020-01-01",
-                )],
+                fields: vec![FieldFilter::comparing("born", "before", "2020-01-01")],
                 ..Selection::default()
             }),
         )
@@ -1392,7 +1263,7 @@ fn a_declaration_licenses_an_ordering_and_nothing_else_does() {
         &scanned,
         &[pet()],
         &selecting(Selection {
-            fields: vec![FieldFilter::comparing("weight", types::Compare::Less, "10")],
+            fields: vec![FieldFilter::comparing("weight", "less", "10")],
             ..Selection::default()
         }),
     )
@@ -1403,7 +1274,7 @@ fn a_declaration_licenses_an_ordering_and_nothing_else_does() {
         &scanned,
         &[pet()],
         &selecting(Selection {
-            fields: vec![FieldFilter::comparing("born", types::Compare::Less, "10")],
+            fields: vec![FieldFilter::comparing("born", "less", "10")],
             ..Selection::default()
         }),
     )
@@ -1496,11 +1367,11 @@ fn an_expression_asked_of_a_record_narrows_the_page() {
 /// sorts below two and the answer says it read the key as text.
 #[test]
 fn an_ordering_reads_the_key_the_way_it_was_declared() {
-    use crate::memory::filter::{Direction as Way, Order};
+    use crate::memory::filter::Order;
     let board = board();
     let by_size = selecting(Selection {
         kind: Some(EntityKind::WORK),
-        order: Some(Order::new("size", Way::Descending)),
+        order: Some(Order::asked("size", Some("descending")).expect("an order")),
         ..Selection::default()
     });
     let numeric = types::DeclaredType::new(
@@ -1749,11 +1620,11 @@ fn a_term_on_a_key_nothing_holds_says_so() {
 /// same order key on a selection that holds things is still refused.
 #[test]
 fn an_order_or_a_term_on_an_empty_selection_answers_empty_and_a_full_one_is_still_refused() {
-    use crate::memory::filter::{Direction as Way, Filter, Order};
+    use crate::memory::filter::{Filter, Order};
     let ordered_by = |kind: EntityKind| {
         selecting(Selection {
             kind: Some(kind),
-            order: Some(Order::new("sttaus", Way::Ascending)),
+            order: Some(Order::asked("sttaus", None).expect("an order")),
             ..Selection::default()
         })
     };
@@ -2848,11 +2719,7 @@ fn a_walk_keeps_only_what_answers_its_filters() {
         "unfiltered, the walk reaches everything pointing here through the key: {all:?}",
     );
 
-    let older = from_bart(vec![FieldFilter::comparing(
-        "born",
-        types::Compare::Before,
-        "2020-01-01",
-    )]);
+    let older = from_bart(vec![FieldFilter::comparing("born", "before", "2020-01-01")]);
     assert_eq!(
         handles(&older[0].connected),
         vec!["pet:santas-little-helper"],
@@ -2893,11 +2760,7 @@ fn a_walk_keeps_what_its_own_kind_licenses_the_comparison_on() {
             &about("person:bart")
                 .walk(Along::Relation("owner".into()))
                 .going(Direction::In)
-                .keeping(vec![FieldFilter::comparing(
-                    "born",
-                    types::Compare::Before,
-                    "2020-01-01",
-                )]),
+                .keeping(vec![FieldFilter::comparing("born", "before", "2020-01-01")]),
         )
         .expect("the pet's declaration licenses the comparison somewhere")
     };
@@ -2955,11 +2818,7 @@ fn a_walks_filter_is_asked_of_the_thing_or_of_one_record() {
         .expect("a walk with filters on what it reaches")
     };
 
-    let of_the_thing = from_bart(vec![FieldFilter::comparing(
-        "born",
-        types::Compare::Before,
-        "2020-01-01",
-    )]);
+    let of_the_thing = from_bart(vec![FieldFilter::comparing("born", "before", "2020-01-01")]);
     assert_eq!(
         handles(&of_the_thing[0].connected),
         vec!["pet:santas-little-helper"],
@@ -2973,7 +2832,7 @@ fn a_walks_filter_is_asked_of_the_thing_or_of_one_record() {
     );
 
     let of_a_record = from_bart(vec![
-        FieldFilter::comparing("born", types::Compare::Before, "2020-01-01").on_a_record(),
+        FieldFilter::comparing("born", "before", "2020-01-01").on_a_record(),
     ]);
     assert_eq!(
         handles(&of_a_record[0].connected),

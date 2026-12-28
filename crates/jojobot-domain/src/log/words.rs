@@ -14,7 +14,6 @@ use super::sessions::Run;
 use super::shared_map::changed;
 use super::{ObjectId, RecordId, RunId};
 use crate::mailbox::{MessageId, box_name};
-use crate::memory::search::excerpt::Match;
 use crate::memory::{self as memory, EntityId, FactStatus, guard, mention};
 
 mod hits;
@@ -431,11 +430,6 @@ impl Words {
             }
         })
     }
-}
-
-/// Where the words of a question stand in a text.
-pub(crate) fn matches(text: &str, query: &str) -> Vec<Match> {
-    hits::matches(text, &page::terms_of(query))
 }
 
 /// The hidden word of a text that names a thing.

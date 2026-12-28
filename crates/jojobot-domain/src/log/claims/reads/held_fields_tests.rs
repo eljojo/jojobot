@@ -109,57 +109,11 @@ fn a_write_folds_the_thing_it_lands_on_and_no_other() {
     );
 }
 
-/// **The State names the things a tree of keys keeps, and says when they are exact**: a
-/// branch the values cannot decide, and an ordering no declaration licenses, keep the
-/// things they may hold of and are not exact. A kind narrows the things.
+/// **A tree that asks for a value names the things that hold it, and no other**; a test the
+/// postings do not answer names nothing, so every thing is asked. A value is compared as it is
+/// served, with its handle and without the space around it.
 #[test]
-fn the_state_names_what_a_tree_may_keep_and_says_when_it_is_exact() {
-    use crate::memory::filter::{Filter, Op};
-
-    let mut state = a_state_of_three();
-    let due = || Filter::ordering("due", Op::LessOrEqual, ValueType::Date, "2026-09-02");
-    let calm = || Filter::equals("mood", "calm");
-    let kept = |state: &State, tree: Filter, kind| {
-        let (kept, exact) = state.kept_by(&tree, kind);
-        let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
-        (kept.join(" "), exact)
-    };
-    let first_two = "person:alpha person:beta".to_string();
-    assert_eq!(
-        kept(&state, due(), None),
-        (first_two.clone(), false),
-        "no declaration licenses the ordering"
-    );
-    state.apply(&under(
-        None,
-        None,
-        ClaimEvent::TypeDeclared {
-            kind: object("kept"),
-            declaration: DeclaredType::new("kept", vec![Field::new("due", ValueType::Date)]),
-        },
-    ));
-    assert_eq!(kept(&state, due(), None), (first_two.clone(), true));
-    assert_eq!(
-        kept(&state, Filter::All(vec![due(), calm()]), None),
-        (first_two.clone(), true)
-    );
-    let undecided = Filter::negated(Filter::equals("mood", "tired"));
-    assert_eq!(
-        kept(&state, Filter::All(vec![due(), undecided]), None),
-        (first_two, false),
-        "the negation is the evaluator's"
-    );
-    assert_eq!(
-        kept(&state, calm(), Some(crate::memory::EntityKind::PLACE)),
-        (String::new(), true)
-    );
-}
-
-/// **A tree that asks for a value looks at the things that hold it, and at no other**; a
-/// test the postings do not answer looks at every thing. Both keep what a pass keeps: a
-/// value is compared as it is served, with its handle and without the space around it.
-#[test]
-fn a_tree_that_asks_for_a_value_looks_at_its_holders_alone() {
+fn a_tree_that_asks_for_a_value_names_its_holders_alone() {
     use crate::memory::filter::Filter;
 
     let mut state = a_state_of_three();
@@ -175,41 +129,27 @@ fn a_tree_that_asks_for_a_value_looks_at_its_holders_alone() {
     let tired = || Filter::equals("mood", "tired");
     let owned = || Filter::equals("owner", "person:gamma");
     let all = || Filter::exists("mood");
-    for (tree, looked_at, keeps) in [
-        (tired(), 1, "person:beta"),
-        (owned(), 1, "person:alpha"),
-        (Filter::exists("owner"), 1, "person:alpha"),
-        (
-            Filter::equals("note", &format!("see {mark}")),
-            1,
-            "person:gamma",
-        ),
-        (Filter::is_in("mood", &["tired", "glad"]), 1, "person:beta"),
-        (Filter::All(vec![all(), owned()]), 1, "person:alpha"),
-        (
-            Filter::Any(vec![tired(), owned()]),
-            2,
-            "person:alpha person:beta",
-        ),
-        (Filter::All(vec![tired(), owned()]), 1, ""),
-        (Filter::equals("mood", "glad"), 0, ""),
-        (
-            Filter::Any(vec![all(), tired()]),
-            4,
-            "person:alpha person:beta person:gamma",
-        ),
-        (
-            Filter::Any(vec![tired(), Filter::not_equals("mood", "glad")]),
-            3,
-            "person:alpha person:beta person:gamma",
-        ),
-        (Filter::not_equals("mood", "calm"), 3, "person:beta"),
+    let other = || Filter::not_equals("mood", "glad");
+    for (tree, names) in [
+        (tired(), Some("k2")),
+        (owned(), Some("k1")),
+        (Filter::exists("owner"), Some("k1")),
+        (Filter::equals("note", &format!("see {mark}")), Some("k3")),
+        (Filter::is_in("mood", &["tired", "glad"]), Some("k2")),
+        (Filter::All(vec![all(), owned()]), Some("k1")),
+        (Filter::All(vec![other(), owned()]), Some("k1")),
+        (Filter::Any(vec![tired(), owned()]), Some("k1 k2")),
+        (Filter::equals("mood", "glad"), Some("")),
+        (Filter::Any(vec![all(), tired()]), Some("k1 k2 k3")),
+        (Filter::Any(vec![tired(), other()]), None),
+        (other(), None),
     ] {
-        State::reset_folds_counted();
-        let (kept, exact) = state.kept_by(&tree, None);
-        assert_eq!(State::visits_counted(), looked_at, "{tree:?}");
-        let kept: Vec<String> = kept.iter().map(ToString::to_string).collect();
-        assert_eq!((kept.join(" ").as_str(), exact), (keeps, true), "{tree:?}");
+        let named = state.narrowed(&tree).map(|named| {
+            let named: std::collections::BTreeSet<_> =
+                named.into_iter().map(|object| object.0.as_str()).collect();
+            named.into_iter().collect::<Vec<_>>().join(" ")
+        });
+        assert_eq!(named.as_deref(), names, "{tree:?}");
     }
 }
 

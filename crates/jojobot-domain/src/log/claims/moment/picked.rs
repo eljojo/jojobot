@@ -8,8 +8,8 @@ use super::*;
 use crate::log::claims::ObjectBody;
 use crate::log::claims::reads_handle::points_at_sound_things;
 use crate::memory::FactStatus;
-use crate::memory::filter::{Filter, Ordered};
-use crate::memory::graph::{Days, Follow, Scope, Selection};
+use crate::memory::filter::{Ordered, Test};
+use crate::memory::graph::{Days, FieldFilter, Follow, Scope, Selection};
 
 /// Things left out because their kind does not declare a key as a test needs it, and what to
 /// declare.
@@ -72,13 +72,11 @@ impl Moment {
                 picked.unreadable.insert(EntityId(handle.into()), damage);
                 continue;
             }
-            let kept = match tree.decided_by(&|key| self.shown_value(object, key), &|_, _| true) {
-                Some(kept) => kept,
-                None => self
-                    .standing(object)
-                    .is_some_and(|thing| thing.fields().is_ok_and(|held| tree.holds(&held))),
+            let anywhere = |test: &Test| {
+                let held = self.standing(object).and_then(|thing| thing.fields().ok());
+                held.is_some_and(|held| held.values().any(|value| test.passes(value)))
             };
-            if !kept {
+            if !tree.asked_of(&|key| self.shown_value(object, key), &anywhere) {
                 continue;
             }
             let merged = self.redirects.contains_key(object);
@@ -110,13 +108,18 @@ impl Moment {
             }
             let refusal = refusals.entry(kind).or_insert_with(|| {
                 let kind = select.kind.is_none().then_some(kind.as_token())?;
-                let mut asked = select.fields.iter().map(|field| field.as_filter());
-                let refused =
-                    |test: Filter| test.validate(&kinds, &self.declared, Some(kind)).err();
-                asked.find_map(refused).map(|refused| match refused {
-                    MemoryError::InvalidQuery(because) => because,
-                    refused => refused.to_string(),
-                })
+                let refused = |asked: &FieldFilter| {
+                    let judged = asked.filter.validate(&kinds, &self.declared, Some(kind));
+                    judged.err()
+                };
+                select
+                    .fields
+                    .iter()
+                    .find_map(refused)
+                    .map(|refused| match refused {
+                        MemoryError::InvalidQuery(because) => because,
+                        refused => refused.to_string(),
+                    })
             });
             if let Some(because) = refusal {
                 if !merged && !body.archived {
@@ -124,35 +127,24 @@ impl Moment {
                     of_kind.0.insert(object.clone());
                     of_kind.1.clone_from(because);
                 }
-            } else if merged {
-                picked.merged += 1;
             } else if body.archived {
                 picked.archived += 1;
+            } else if merged {
+                picked.merged += 1;
             } else {
                 picked.things.push(object.clone());
             }
         }
         if let Some(order) = &select.order {
-            let held = |object: &ObjectId| {
-                let value = self.shown_value(object, &order.key)?.into_owned();
-                Some((order.key.clone(), value))
-            };
-            let mut keyed: Vec<(BTreeMap<_, _>, ObjectId)> = picked
-                .things
-                .drain(..)
-                .map(|object| (held(&object).into_iter().collect(), object))
-                .collect();
+            let things = picked.things.drain(..).map(|object| {
+                let held = self.shown_value(&object, &order.key);
+                (held.map(Cow::into_owned), object)
+            });
+            let mut held: Vec<_> = things.collect();
             let kind = select.kind.map(|kind| kind.as_token());
-            picked.ordered = Some(order.sort(
-                &mut keyed,
-                |(held, _)| Some(held),
-                &kinds,
-                &self.declared,
-                kind,
-            ));
-            picked
-                .things
-                .extend(keyed.into_iter().map(|(_, object)| object));
+            picked.ordered = Some(order.sort(&mut held, &kinds, &self.declared, kind));
+            let things = held.into_iter().map(|(_, object)| object);
+            picked.things.extend(things);
         }
         Ok(picked)
     }
@@ -368,15 +360,9 @@ pub struct Among<'m> {
 }
 
 /// The keys an expression names, each with the scope it is asked in.
-fn terms(fields: &[memory::graph::FieldFilter]) -> Vec<(String, Option<Scope>)> {
-    let trees = fields
-        .iter()
-        .filter_map(|field| Some((field.tree.as_ref()?, field.scope)));
-    trees
-        .flat_map(|(tree, scope)| {
-            tree.keys()
-                .into_iter()
-                .map(move |key| (key.to_string(), Some(scope)))
-        })
+fn terms(fields: &[FieldFilter]) -> Vec<(String, Option<Scope>)> {
+    let lines = fields.iter().filter(|field| field.in_words);
+    let keys = lines.flat_map(|line| line.filter.keys().into_iter().map(|key| (key, line.scope)));
+    keys.map(|(key, scope)| (key.to_string(), Some(scope)))
         .collect()
 }

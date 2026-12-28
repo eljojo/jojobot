@@ -12,7 +12,6 @@
 use super::*;
 use jojobot_domain::memory::Boot;
 use jojobot_domain::memory::kinds;
-use jojobot_domain::memory::{graph::Scope, types::Compare};
 
 /// Parse the `shape`/`object` pair into an edge. **Half an edge is an error, not
 /// a shrug:** a shape with no object has nothing to point at, and an object with
@@ -36,10 +35,7 @@ pub(crate) type ParsedEdge = Result<Result<Option<Edge>, Answer>, McpError>;
 /// says so**, because a caller told "kind must be one of person, …, got
 /// 'person'" has been handed a contradiction and no way forward (rule 68).
 pub(crate) fn parse_kind(set: &kinds::KindSet, raw: &str) -> Result<EntityKind, McpError> {
-    let token = kinds::KindToken::parse(raw)
-        .map_err(|why| crate::answer::malformed(format!("kind '{raw}': {why}")))?;
-    set.resolve(token.as_str())
-        .map_err(|why| crate::answer::malformed(format!("kind '{raw}': {why}")))
+    parsed_input(set.named(raw))
 }
 
 /// Build an entity id from a `kind` argument and a handle that may be a bare
@@ -100,52 +96,11 @@ pub(crate) fn parse_shape(raw: &str) -> Result<EdgeShape, McpError> {
     })
 }
 
-pub(super) fn filter_word<T: Default>(
-    raw: Option<&str>,
-    parse: fn(&str) -> Option<T>,
-    expected: &str,
-) -> Result<T, McpError> {
-    let Some(word) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(T::default());
-    };
-    parsed_input(parse(word).ok_or_else(|| format!("{expected}, got '{word}'")))
-}
-
 /// **Parse the word a FILTER names a shape by**: either the token a caller
 /// writes or a schema.org name an older read served. Unknown words are refused
 /// with the writable vocabulary.
 pub(crate) fn parse_shape_filter(raw: &str) -> Result<EdgeShape, McpError> {
-    parsed_input(EdgeShape::from_word(raw).ok_or_else(|| {
-        let written: Vec<&str> = EdgeShape::ALL.iter().map(|s| s.as_token()).collect();
-        format!("shape must be one of {}, got '{raw}'", written.join(", "))
-    }))
-}
-
-/// Parse a walk-direction token. **Omitted means `out`** — the edges an
-/// object's own records draw, which is the end the record itself is written
-/// on. A token that names neither direction is refused rather than defaulted,
-/// because guessing which way a caller meant to walk answers a question they
-/// did not ask.
-pub(crate) fn parse_direction(raw: Option<&str>) -> Result<Direction, McpError> {
-    filter_word(raw, Direction::of_token, "direction must be out or in")
-}
-
-/// **What a key filter is asked of.** Absent is the thing, which is the
-/// question a caller asking about an object is asking; a token naming neither
-/// scope is refused rather than defaulted, because the two keep different
-/// things and picking one would answer a question nobody asked.
-pub(crate) fn parse_scope(raw: Option<&str>) -> Result<Scope, McpError> {
-    filter_word(raw, Scope::of_token, "scope must be thing or record")
-}
-
-/// The comparison a filter uses. Absent is equality, which is what a key with
-/// no declaration behind it has.
-pub(crate) fn parse_compare(raw: Option<&str>) -> Result<Compare, McpError> {
-    filter_word(
-        raw,
-        Compare::of_token,
-        "compare must be equals, before, after, less or greater",
-    )
+    parsed_input(EdgeShape::asked(raw))
 }
 
 pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdge {
@@ -297,7 +252,7 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
 /// depending on which argument it landed in.
 ///
 /// ⛔️ **Nothing is filled in here.** What an unnamed day means is not the
-/// parser's to say: on a write it is the run's frame ([`Jojobot::dated`]), and
+/// parser's to say: on a write it is the run's frame ([`Jojobot::dated_as`]), and
 /// on a field like `happened_at` it is silence, because a claim that says
 /// nothing about when the thing happened says nothing. Reaching for the wall
 /// clock inside the parser bypassed both — a server acting out a day stamped
@@ -521,7 +476,7 @@ mod tests {
     /// invented-date class arriving through the argument nobody was watching.
     ///
     /// **The coverage is what made it hard to see**: `capture`'s `recorded_at`
-    /// went through [`Jojobot::dated`], which filters empties, and its two
+    /// went through [`Jojobot::dated_as`], which filters empties, and its two
     /// neighbours went straight to the parser; `update_fact` sent all three
     /// straight. The same empty string was answered three different ways
     /// depending on which argument it landed in. So this sends one to EVERY

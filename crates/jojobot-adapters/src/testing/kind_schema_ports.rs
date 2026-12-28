@@ -98,9 +98,7 @@ async fn selected(
             include: graph::Include {
                 facts: false,
                 prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
             ..graph::GraphQuery::default()
         },

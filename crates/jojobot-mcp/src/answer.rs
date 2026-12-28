@@ -215,7 +215,11 @@ pub(crate) fn elide_prose(body: &mut serde_json::Value, key: &str, prose: &str, 
 /// line names the population searched, what the read left out and why, and the
 /// call that widens it. A verb adds it only when it returns nothing, so an
 /// answer that holds something carries no extra bytes.
-pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: &str) -> String {
+pub(crate) fn population_line(
+    looked_through: &str,
+    left_out: &[impl std::borrow::Borrow<str>],
+    widen: &str,
+) -> String {
     let left_out = if left_out.is_empty() {
         "nothing".to_string()
     } else {

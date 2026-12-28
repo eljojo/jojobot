@@ -352,7 +352,7 @@ pub(super) fn fold(
             // **A write that is no number adds nothing, and the key still
             // arrives.** The messy record is the truth and the typed path
             // reports it rather than refusing over it — the same posture
-            // [`types::Compare::holds_between`] takes when it is asked to
+            // [`super::filter::Test::passes`] takes when it is asked to
             // compare a value that will not parse. Hiding the key instead would
             // read as one nobody ever wrote.
             None => {

@@ -208,9 +208,9 @@ impl Landed<'_> {
     /// caller's own kind, subject or fields win beside a view, so a view that only
     /// shows or orders is a call a caller can make. Asked as it stands it is
     /// refused, and this tells the writer so while the keys can still be added.
-    /// The keys are the ones the refusal reads (`graph::Narrowing`).
+    /// The keys are the ones the refusal reads (`graph::VIEW_NARROWS_BY`).
     pub(super) fn view_narrows_nothing(&self, subject: &EntityId) -> Option<Layer> {
-        use jojobot_domain::memory::graph::{Narrowing, view_narrows};
+        use jojobot_domain::memory::graph::{VIEW_NARROWS_BY, view_narrows};
         let view = subject.kind() == Some(EntityKind::VIEW);
         let held = view.then(|| Reads::fields_from(&self.now, subject).ok());
         held.flatten().filter(|held| !view_narrows(held))?;
@@ -218,7 +218,7 @@ impl Landed<'_> {
             "{subject} holds none of the keys that narrow a view ({}), so asked as it is, it is \
              refused. A kind, subject, parent, answers_type or fields sent beside it narrow it for \
              that call.",
-            Narrowing::view_keys().join(", ")
+            VIEW_NARROWS_BY.join(", ")
         );
         Some(Layer::core("narrows_nothing_note", note))
     }

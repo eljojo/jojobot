@@ -1985,11 +1985,6 @@ mod tests {
                 problems.push(format!("{name}: the fields read serves {fields:?}"));
             }
             let found = state.keys_holding("rank", &Test::Exists, None);
-            if state.kept_by(&crate::memory::filter::Filter::exists("rank"), None)
-                != (found.clone(), true)
-            {
-                problems.push(format!("{name}: a tree does not keep {found:?}"));
-            }
             if found.contains(&id(handle)) != rank.is_some() {
                 problems.push(format!("{name}: a key query finds {found:?}"));
             }

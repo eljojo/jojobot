@@ -368,16 +368,14 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
                     include: graph::Include {
                         facts: false,
                         prose: false,
-                        stood_for: false,
-                        counted: false,
-                        status: None,
+                        ..graph::Include::default()
                     },
                     follow: Some(graph::Follow {
                         along: graph::Along::Relation("needs".into()),
                         direction: Some(direction),
                         ..graph::Follow::hop()
                     }),
-                    history: None,
+                    ..graph::GraphQuery::default()
                 },
             )
             .await

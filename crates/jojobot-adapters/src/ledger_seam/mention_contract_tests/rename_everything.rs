@@ -32,12 +32,9 @@ fn walk_from(subject: &EntityId, facts: bool) -> graph::GraphQuery {
         include: graph::Include {
             facts,
             prose: false,
-            stood_for: false,
-            counted: false,
-            status: None,
+            ..graph::Include::default()
         },
-        follow: None,
-        history: None,
+        ..graph::GraphQuery::default()
     }
 }
 

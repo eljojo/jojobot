@@ -12,6 +12,7 @@ use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, FactId, FieldBacking, Guarded, NewEntity, Provenance, Standing,
 };
 use jojobot_domain::testing::*;
+use jojobot_query_api::QueryHandle;
 use jojobot_ui::pages::testing::how_known;
 use std::collections::BTreeMap;
 
@@ -946,7 +947,7 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         .await
         .unwrap();
     let reads = board.reads();
-    let queries = jojobot_mcp::memory::view_run::handle(reads.clone());
+    let queries = QueryHandle::new(reads.clone(), Clock::default());
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let (addr, ct) = spawn_log_jojobot_clocked(

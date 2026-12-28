@@ -4,12 +4,12 @@ use crate::memory::types::Field;
 
 #[test]
 fn an_order_refuses_a_direction_that_is_neither_word() {
-    for (sent, expected) in [
-        (None, Direction::Ascending),
-        (Some("asc"), Direction::Ascending),
-        (Some("descending"), Direction::Descending),
+    for (sent, descending) in [
+        (None, false),
+        (Some("asc"), false),
+        (Some("descending"), true),
     ] {
-        assert_eq!(Order::asked("name", sent).unwrap().direction, expected);
+        assert_eq!(Order::asked("name", sent).unwrap().descending, descending);
     }
     assert!(matches!(
         Order::asked("name", Some("sideways")),
@@ -59,7 +59,7 @@ fn a_declaration_is_a_kinds_when_the_store_declares_the_kind_and_vocabulary_when
         "orchard",
         vec![Field::new("cost", ValueType::Number)],
     )];
-    let greater = Filter::comparing("cost", Compare::Greater, "10");
+    let greater = Filter::ordering("cost", Op::Greater, ValueType::Number, "10");
     let holding_it = KindSet::new(vec![(
         "orchard".to_string(),
         crate::memory::types::Origin::Declared,
@@ -81,58 +81,6 @@ fn a_declaration_is_a_kinds_when_the_store_declares_the_kind_and_vocabulary_when
 /// A type declaring one key to hold a list of text.
 fn declaring_a_list(key: &str) -> DeclaredType {
     DeclaredType::new("tracked", vec![Field::listing(key, ValueType::Text)])
-}
-
-/// **The question a reference list asks of the things it names is validated
-/// like any other.** An ordering no declaration licenses is refused inside it,
-/// and declared the same leaf passes. The things named are not of the selected
-/// kind, so that kind's declaration does not govern them: a type that licenses
-/// the ordering for a thing of any kind does.
-#[test]
-fn the_question_inside_a_reference_list_is_validated_too() {
-    let inside = Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::All,
-        then: Box::new(Filter::comparing("cost", Compare::Greater, "10")),
-    };
-    let refused = inside
-        .validate(&KindSet::shipped(), &[], None)
-        .expect_err("no type declares cost");
-    assert!(refused.to_string().contains("cost"), "{refused}");
-    assert!(
-        inside
-            .validate(
-                &KindSet::shipped(),
-                &[declaring("cost", ValueType::Number)],
-                None
-            )
-            .is_ok()
-    );
-    // The selected kind says text for its own cost, and a type of no kind says
-    // number: the leaf inside the list is not asked of the selected kind.
-    let kinds_own = DeclaredType::new("work", vec![Field::new("cost", ValueType::Text)]);
-    let loose = declaring("cost", ValueType::Number);
-    assert!(
-        inside
-            .validate(
-                &KindSet::shipped(),
-                &[kinds_own.clone(), loose.clone()],
-                Some("work")
-            )
-            .is_ok()
-    );
-    assert!(
-        Filter::comparing("cost", Compare::Greater, "10")
-            .validate(&KindSet::shipped(), &[kinds_own, loose], Some("work"))
-            .is_err(),
-        "the same leaf outside the list is governed by the selected kind"
-    );
-    // The finished leaf has nothing to validate, in or out of a list.
-    assert!(
-        Filter::Finished
-            .validate(&KindSet::shipped(), &[], None)
-            .is_ok()
-    );
 }
 
 /// **Any keeps the work that satisfies one of its branches.** Now or next keeps
@@ -170,11 +118,6 @@ fn not_includes_what_lacks_the_key_and_not_equals_does_not() {
     assert!(!differs.holds(&lacking));
     assert!(complement.holds(&held_other) && differs.holds(&held_other));
     assert!(!complement.holds(&held_done) && !differs.holds(&held_done));
-    // The same for any-of.
-    let none_of = Filter::not_in("status", &["done", "next"]);
-    assert!(!none_of.holds(&lacking));
-    assert!(none_of.holds(&held_other));
-    assert!(!none_of.holds(&held_done));
     assert!(Filter::negated(Filter::is_in("status", &["done", "next"])).holds(&lacking));
 }
 
@@ -221,7 +164,7 @@ fn in_holds_for_a_value_in_the_set() {
 /// that is no number is not greater than anything.
 #[test]
 fn an_ordering_reads_the_values_it_was_licensed_for() {
-    let greater = Filter::comparing("cost", Compare::Greater, "10");
+    let greater = Filter::ordering("cost", Op::Greater, ValueType::Number, "10");
     assert!(greater.holds(&bag(&[("cost", "11")])));
     assert!(
         !greater.holds(&bag(&[("cost", "10")])),
@@ -235,7 +178,7 @@ fn an_ordering_reads_the_values_it_was_licensed_for() {
     let at_most = Filter::ordering("cost", Op::LessOrEqual, ValueType::Number, "10");
     assert!(at_most.holds(&bag(&[("cost", "10")])) && at_most.holds(&bag(&[("cost", "9")])));
     assert!(!at_most.holds(&bag(&[("cost", "11")])));
-    let after = Filter::comparing("due", Compare::After, "2026-01-01");
+    let after = Filter::ordering("due", Op::Greater, ValueType::Date, "2026-01-01");
     assert!(after.holds(&bag(&[("due", "2026-02-01")])));
     assert!(!after.holds(&bag(&[("due", "2025-12-31")])));
 }
@@ -253,7 +196,7 @@ fn a_leaf_with_no_key_asks_about_any_value() {
 /// is refused again; and equality needs none.
 #[test]
 fn an_ordering_no_declaration_licenses_is_refused_by_name() {
-    let greater = Filter::comparing("cost", Compare::Greater, "10");
+    let greater = Filter::ordering("cost", Op::Greater, ValueType::Number, "10");
     let refused = greater
         .validate(&KindSet::shipped(), &[], None)
         .expect_err("no type declares cost");
@@ -339,7 +282,7 @@ fn contains_on_a_key_not_declared_a_list_is_refused_by_name() {
 #[test]
 fn a_kind_named_declaration_belongs_to_its_kind() {
     // Which names are kinds is what a booted process knows.
-    let greater = Filter::comparing("cost", Compare::Greater, "10");
+    let greater = Filter::ordering("cost", Op::Greater, ValueType::Number, "10");
     let tracked = [declaring("cost", ValueType::Number)];
     assert!(
         greater
@@ -395,62 +338,46 @@ fn a_kind_named_declaration_belongs_to_its_kind() {
     );
 }
 
-/// **A comparison against a value that is no value of its type is malformed.**
+/// **A comparison against a value that is no value of its type is malformed**, and so is
+/// one with no value at all. A word that is no comparison is refused with the words that are.
 #[test]
-fn an_ordering_against_the_wrong_kind_of_value_is_refused() {
-    let declared = [declaring("due", ValueType::Date)];
-    assert!(
-        Filter::comparing("due", Compare::After, "soon")
-            .validate(&KindSet::shipped(), &declared, None)
-            .is_err()
+fn a_comparison_in_words_reads_the_value_it_compares_against() {
+    let read = |word, wanted| Test::named(Some(word), wanted);
+    let after = Test::Order(Op::Greater, Orderable::Date(jiff::civil::date(2026, 1, 1)));
+    assert_eq!(read("after", Some(" 2026-01-01 ")).unwrap(), after);
+    assert_eq!(read("equals", None).unwrap(), Test::Exists);
+    assert_eq!(
+        Test::named(None, Some("now")).unwrap(),
+        Test::Equals("now".into())
     );
-    assert!(
-        Filter::comparing("due", Compare::After, "2026-01-01")
-            .validate(&KindSet::shipped(), &declared, None)
-            .is_ok()
-    );
-    assert!(
-        Filter::ordering("due", Op::Less, ValueType::Text, "a")
-            .validate(
-                &KindSet::shipped(),
-                &[declaring("due", ValueType::Text)],
-                None
-            )
-            .is_err(),
-        "only a date and a number are orderable"
-    );
+    for (word, wanted, names) in [
+        ("after", Some("soon"), "soon"),
+        ("less", Some("NaN"), "NaN"),
+        ("greater", None, "greater"),
+        ("sooner", Some("2026-01-01"), "before"),
+    ] {
+        let Err(MemoryError::InvalidQuery(refused)) = read(word, wanted) else {
+            panic!("'{word}' against {wanted:?} should be refused")
+        };
+        assert!(refused.contains(names), "{refused}");
+    }
 }
 
-/// **A leaf that asks nothing is refused.** An empty key, an existence test
-/// with no key, and a negation or a list question that names no key; a value
-/// asked under any key is fine.
+/// **A leaf that asks nothing is refused**: an empty key, and an ordering that names no
+/// key, which no declaration can license. A value asked under any key is fine.
 #[test]
 fn a_leaf_that_asks_nothing_is_refused() {
-    assert!(
-        Filter::exists("  ")
-            .validate(&KindSet::shipped(), &[], None)
-            .is_err()
-    );
-    assert!(
-        Filter::anywhere(Test::Exists)
-            .validate(&KindSet::shipped(), &[], None)
-            .is_err()
-    );
-    assert!(
-        Filter::anywhere(Test::NotEquals("now".into()))
-            .validate(&KindSet::shipped(), &[], None)
-            .is_err()
-    );
-    assert!(
-        Filter::anywhere(Test::Contains("a".into()))
-            .validate(&KindSet::shipped(), &[], None)
-            .is_err()
-    );
-    assert!(
-        Filter::anywhere(Test::Equals("now".into()))
-            .validate(&KindSet::shipped(), &[], None)
-            .is_ok()
-    );
+    let Filter::Leaf(ordering) = Filter::ordering("cost", Op::Less, ValueType::Number, "10") else {
+        panic!("an ordering is a leaf")
+    };
+    for (filter, asks) in [
+        (Filter::exists("  "), false),
+        (Filter::anywhere(ordering.test), false),
+        (Filter::anywhere(Test::Equals("now".into())), true),
+    ] {
+        let judged = filter.validate(&KindSet::shipped(), &[], None);
+        assert_eq!(judged.is_ok(), asks, "{filter:?}");
+    }
 }
 
 /// The items an ordering by `key` leaves, by their `name`, and what it said.
@@ -459,24 +386,16 @@ fn ordered(
     items: &[(&'static str, Option<&str>)],
     declared: &[DeclaredType],
 ) -> (Vec<&'static str>, Ordered) {
-    let mut items: Vec<(&'static str, BTreeMap<String, String>)> = items
-        .iter()
-        .map(|(name, value)| {
-            let fields = match value {
-                Some(value) => bag(&[(order.key.as_str(), value)]),
-                None => BTreeMap::new(),
-            };
-            (*name, fields)
-        })
+    let items = items.iter();
+    let mut items: Vec<_> = items
+        .map(|(name, held)| (held.map(str::to_string), *name))
         .collect();
-    let said = order.sort(
-        &mut items,
-        |(_, fields)| Some(fields),
-        &KindSet::shipped(),
-        declared,
-        None,
-    );
-    (items.into_iter().map(|(name, _)| name).collect(), said)
+    let said = order.sort(&mut items, &KindSet::shipped(), declared, None);
+    (items.into_iter().map(|(_, name)| name).collect(), said)
+}
+
+fn by(key: &str, direction: &str) -> Order {
+    Order::asked(key, Some(direction)).expect("a direction")
 }
 
 /// **A key declared to hold a number orders as one, and the same key undeclared
@@ -485,7 +404,7 @@ fn ordered(
 #[test]
 fn a_declared_number_orders_as_a_number_and_an_undeclared_one_as_text() {
     let items = [("ten", Some("10")), ("two", Some("2")), ("five", Some("5"))];
-    let up = Order::new("size", Direction::Ascending);
+    let up = by("size", "ascending");
     let (declared_order, note) = ordered(&up, &items, &[declaring("size", ValueType::Number)]);
     assert_eq!(declared_order, ["two", "five", "ten"]);
     assert!(!note.read_as_text_though_it_looks_otherwise);
@@ -495,7 +414,7 @@ fn a_declared_number_orders_as_a_number_and_an_undeclared_one_as_text() {
         note.read_as_text_though_it_looks_otherwise,
         "numbers read as text are the case the answer owes one line about"
     );
-    let down = Order::new("size", Direction::Descending);
+    let down = by("size", "descending");
     assert_eq!(
         ordered(&down, &items, &[declaring("size", ValueType::Number)]).0,
         ["ten", "five", "two"]
@@ -507,13 +426,13 @@ fn a_declared_number_orders_as_a_number_and_an_undeclared_one_as_text() {
 #[test]
 fn text_that_looks_like_nothing_else_carries_no_note() {
     let words = [("b", Some("pear")), ("a", Some("apple"))];
-    let up = Order::new("fruit", Direction::Ascending);
+    let up = by("fruit", "ascending");
     let (order, note) = ordered(&up, &words, &[]);
     assert_eq!(order, ["a", "b"]);
     assert!(!note.read_as_text_though_it_looks_otherwise);
     let numbers = [("ten", Some("10")), ("two", Some("2"))];
     let (order, note) = ordered(
-        &Order::new("size", Direction::Ascending),
+        &by("size", "ascending"),
         &numbers,
         &[declaring("size", ValueType::Text)],
     );
@@ -527,7 +446,7 @@ fn text_that_looks_like_nothing_else_carries_no_note() {
         ("later", Some("2026-10-02")),
         ("sooner", Some("2026-09-30")),
     ];
-    let (_, note) = ordered(&Order::new("due", Direction::Ascending), &dates, &[]);
+    let (_, note) = ordered(&by("due", "ascending"), &dates, &[]);
     assert!(note.read_as_text_though_it_looks_otherwise);
 }
 
@@ -538,7 +457,7 @@ fn a_declared_date_orders_as_a_date() {
         ("later", Some("2026-10-02")),
         ("earlier", Some("2026-09-30")),
     ];
-    let up = Order::new("due", Direction::Ascending);
+    let up = by("due", "ascending");
     assert_eq!(
         ordered(&up, &items, &[declaring("due", ValueType::Date)]).0,
         ["earlier", "later"]
@@ -558,16 +477,11 @@ fn things_without_the_key_come_last_in_either_direction() {
     ];
     let declared = [declaring("size", ValueType::Number)];
     assert_eq!(
-        ordered(&Order::new("size", Direction::Ascending), &items, &declared).0,
+        ordered(&by("size", "ascending"), &items, &declared).0,
         ["two", "ten", "none", "mess"]
     );
     assert_eq!(
-        ordered(
-            &Order::new("size", Direction::Descending),
-            &items,
-            &declared
-        )
-        .0,
+        ordered(&by("size", "descending"), &items, &declared).0,
         ["ten", "two", "none", "mess"]
     );
 }
@@ -578,16 +492,11 @@ fn ties_keep_the_order_they_came_in() {
     let items = [("a", Some("1")), ("b", Some("1")), ("c", Some("0"))];
     let declared = [declaring("size", ValueType::Number)];
     assert_eq!(
-        ordered(&Order::new("size", Direction::Ascending), &items, &declared).0,
+        ordered(&by("size", "ascending"), &items, &declared).0,
         ["c", "a", "b"]
     );
     assert_eq!(
-        ordered(
-            &Order::new("size", Direction::Descending),
-            &items,
-            &declared
-        )
-        .0,
+        ordered(&by("size", "descending"), &items, &declared).0,
         ["a", "b", "c"]
     );
 }
@@ -601,7 +510,7 @@ fn a_key_declared_two_ways_orders_as_text() {
         declaring("size", ValueType::Number),
         declaring("size", ValueType::Date),
     ];
-    let (order, note) = ordered(&Order::new("size", Direction::Ascending), &items, &declared);
+    let (order, note) = ordered(&by("size", "ascending"), &items, &declared);
     assert_eq!(order, ["ten", "two"]);
     assert!(note.read_as_text_though_it_looks_otherwise);
 }
@@ -614,18 +523,12 @@ fn a_key_declared_two_ways_orders_as_text() {
 fn the_kind_a_selection_names_decides_how_a_key_is_ordered() {
     let items = [("ten", Some("10")), ("two", Some("2"))];
     let under = |declared: &[DeclaredType], kind: Option<&str>| {
-        let mut rows: Vec<(&str, BTreeMap<String, String>)> = items
-            .iter()
-            .map(|(name, value)| (*name, bag(&[("size", value.unwrap())])))
+        let items = items.iter();
+        let mut rows: Vec<(Option<String>, &str)> = items
+            .map(|(name, held)| (held.map(str::to_string), *name))
             .collect();
-        Order::new("size", Direction::Ascending).sort(
-            &mut rows,
-            |(_, fields)| Some(fields),
-            &KindSet::shipped(),
-            declared,
-            kind,
-        );
-        rows.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        by("size", "ascending").sort(&mut rows, &KindSet::shipped(), declared, kind);
+        rows.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
     };
     let work = [DeclaredType::new(
         "work",
@@ -635,299 +538,6 @@ fn the_kind_a_selection_names_decides_how_a_key_is_ordered() {
     assert_eq!(under(&work, Some("thing")), ["ten", "two"]);
     let vocabulary = [declaring("size", ValueType::Number)];
     assert_eq!(under(&vocabulary, Some("thing")), ["two", "ten"]);
-}
-
-/// **A set of named things for a reference list to name.** Each is a kind, the
-/// fields it holds, and whether it was archived.
-struct Things {
-    named: BTreeMap<String, (String, BTreeMap<String, String>, bool)>,
-    instance: BTreeMap<String, String>,
-}
-
-impl Things {
-    fn new() -> Things {
-        Things {
-            named: BTreeMap::new(),
-            instance: BTreeMap::new(),
-        }
-    }
-
-    fn with(mut self, handle: &str, kind: &str, fields: &[(&str, &str)], archived: bool) -> Things {
-        self.named.insert(
-            handle.to_string(),
-            (kind.to_string(), bag(fields), archived),
-        );
-        self
-    }
-
-    fn mapping(mut self, word: &str, to: &str) -> Things {
-        self.instance
-            .insert(format!("status_word/{word}"), to.to_string());
-        self
-    }
-
-    /// Is the holder with these fields satisfied by the filter.
-    fn holds(&self, filter: &Filter, kind: &str, fields: &[(&str, &str)]) -> bool {
-        let fields = bag(fields);
-        filter.holds_in(
-            &Subject {
-                kind,
-                fields: &fields,
-                archived: false,
-            },
-            self,
-        )
-    }
-}
-
-impl Lookup for Things {
-    fn thing(&self, handle: &str) -> Option<Subject<'_>> {
-        self.named
-            .get(handle)
-            .map(|(kind, fields, archived)| Subject {
-                kind,
-                fields,
-                archived: *archived,
-            })
-    }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
-    }
-}
-
-/// Every work item `depends_on` names is finished.
-fn all_finished() -> Filter {
-    Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::All,
-        then: Box::new(Filter::Finished),
-    }
-}
-
-/// **All holds when every named thing is finished, and the unfinished one is its
-/// negative.** The same holder, the same list, one name changed.
-#[test]
-fn all_over_a_list_needs_every_named_thing() {
-    let things = Things::new()
-        .with("work:phi", "work", &[("status", "done")], false)
-        .with("work:sigma", "work", &[("status", "done")], false)
-        .with("work:tau", "work", &[("status", "now")], false);
-    let both_done = [("depends_on", "work:phi, work:sigma")];
-    let one_open = [("depends_on", "work:phi, work:tau")];
-    assert!(things.holds(&all_finished(), "work", &both_done));
-    assert!(!things.holds(&all_finished(), "work", &one_open));
-}
-
-/// **Any holds when one named thing is finished.** Its negatives: none finished,
-/// and an empty list, which has nothing to satisfy it.
-#[test]
-fn any_over_a_list_needs_one_named_thing() {
-    let things = Things::new()
-        .with("work:phi", "work", &[("status", "done")], false)
-        .with("work:tau", "work", &[("status", "now")], false);
-    let any_finished = Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::Any,
-        then: Box::new(Filter::Finished),
-    };
-    assert!(things.holds(
-        &any_finished,
-        "work",
-        &[("depends_on", "work:tau, work:phi")]
-    ));
-    assert!(!things.holds(&any_finished, "work", &[("depends_on", "work:tau")]));
-    assert!(!things.holds(&any_finished, "work", &[("depends_on", "")]));
-    assert!(!things.holds(&any_finished, "work", &[]));
-}
-
-/// **All over an empty list holds**, whether the key is absent or holds nothing.
-/// Its pair: the same filter over a one-item list of an unfinished thing fails.
-#[test]
-fn all_over_an_empty_list_holds() {
-    let things = Things::new().with("work:tau", "work", &[("status", "now")], false);
-    assert!(things.holds(&all_finished(), "work", &[]));
-    assert!(things.holds(&all_finished(), "work", &[("depends_on", "")]));
-    assert!(!things.holds(&all_finished(), "work", &[("depends_on", "work:tau")]));
-}
-
-/// **A handle that names nothing fails**, under All and under Any, and it fails
-/// beside a finished neighbour: one good name does not cover for a bad one.
-#[test]
-fn a_dangling_handle_fails() {
-    let things = Things::new().with("work:phi", "work", &[("status", "done")], false);
-    assert!(things.holds(&all_finished(), "work", &[("depends_on", "work:phi")]));
-    assert!(!things.holds(
-        &all_finished(),
-        "work",
-        &[("depends_on", "work:phi, work:atlas-root")]
-    ));
-    let any_finished = Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::Any,
-        then: Box::new(Filter::Finished),
-    };
-    assert!(!things.holds(&any_finished, "work", &[("depends_on", "work:atlas-root")]));
-}
-
-/// **An archived thing is not finished**, although its status says done. Its pair
-/// is the same thing, not archived.
-#[test]
-fn an_archived_thing_is_not_finished() {
-    let live = Things::new().with("work:phi", "work", &[("status", "done")], false);
-    let archived = Things::new().with("work:phi", "work", &[("status", "done")], true);
-    let wants = [("depends_on", "work:phi")];
-    assert!(live.holds(&all_finished(), "work", &wants));
-    assert!(!archived.holds(&all_finished(), "work", &wants));
-}
-
-/// **Finished reads the instance's status words.** A word mapped to done
-/// finishes; an unmapped word does not; and a kind that finishes nothing never
-/// does, whatever its status says.
-#[test]
-fn finished_follows_the_instance_status_words() {
-    let wants = [("depends_on", "work:phi")];
-    let mapped = Things::new()
-        .with("work:phi", "work", &[("status", "shipped")], false)
-        .mapping("shipped", "done");
-    assert!(mapped.holds(&all_finished(), "work", &wants));
-    let unmapped = Things::new().with("work:phi", "work", &[("status", "shipped")], false);
-    assert!(!unmapped.holds(&all_finished(), "work", &wants));
-    let a_person = Things::new().with("person:bart", "person", &[("status", "done")], false);
-    assert!(!a_person.holds(&all_finished(), "work", &[("depends_on", "person:bart")]));
-}
-
-/// **The question runs on each named thing and not on the holder.** The holder
-/// is done and its dependency is not, so an equality on the status keeps the
-/// holder only when it is asked of the dependency's fields correctly.
-#[test]
-fn the_question_is_asked_of_the_named_thing() {
-    let things = Things::new().with("work:tau", "work", &[("status", "now")], false);
-    let wants_done = Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::All,
-        then: Box::new(Filter::equals("status", "done")),
-    };
-    let holder = [("status", "done"), ("depends_on", "work:tau")];
-    assert!(!things.holds(&wants_done, "work", &holder));
-    let wants_now = Filter::Refs {
-        key: "depends_on".into(),
-        quantifier: Quantifier::All,
-        then: Box::new(Filter::equals("status", "now")),
-    };
-    assert!(things.holds(&wants_now, "work", &holder));
-}
-
-/// **Finished at the top asks about the holder itself.** Done holds, now does
-/// not.
-#[test]
-fn finished_at_the_top_asks_about_the_holder() {
-    let things = Things::new();
-    assert!(things.holds(&Filter::Finished, "work", &[("status", "done")]));
-    assert!(!things.holds(&Filter::Finished, "work", &[("status", "now")]));
-}
-
-/// **Without a lookup nothing resolves.** `holds` has none, so a list with an
-/// item fails and an empty list under All holds; a tree needing other things is
-/// not answered true by being asked without them.
-#[test]
-fn without_a_lookup_nothing_resolves() {
-    assert!(!all_finished().holds(&bag(&[("depends_on", "work:phi")])));
-    assert!(all_finished().holds(&bag(&[])));
-}
-
-// ── What the index can answer for a tree ────────────────────────────────────
-
-fn today() -> jiff::civil::Date {
-    jiff::civil::date(2026, 2, 1)
-}
-
-fn parsed(text: &str) -> Filter {
-    expression::parse(text, today()).expect("the expression reads")
-}
-
-/// **What the values decide is what the evaluator answers**, for every tree of leaves on
-/// keys, over things that hold each key, another value of it, or no such key.
-#[test]
-fn the_values_decide_a_tree_of_keys_as_the_evaluator_does() {
-    let things = [
-        bag(&[]),
-        bag(&[("status", "now"), ("due", "2026-01-05")]),
-        bag(&[("status", " now "), ("assignee", "bea"), ("due", "soon")]),
-        bag(&[("status", "done"), ("tags", "kitchen, garden")]),
-        bag(&[
-            ("assignee", "carl"),
-            ("tags", "garden"),
-            ("due", "2026-03-01"),
-        ]),
-    ];
-    for text in [
-        "status = now",
-        "status in (now, next)",
-        "assignee",
-        "status != done",
-        "tags contains kitchen",
-        "due <= 2026-02-01",
-        "status = now && assignee != carl",
-        "status = now || tags contains garden",
-        "(status = now || status = done) && due < 2026-02-01",
-    ] {
-        let tree = parsed(text);
-        let kept = things.iter().filter(|held| tree.holds(held)).count();
-        assert!(
-            0 < kept && kept < things.len(),
-            "{text} tells no two things apart"
-        );
-        for held in &things {
-            assert_eq!(
-                tree.decided_by(
-                    &|key| held.get(key).map(|value| value.as_str().into()),
-                    &|_, _| true
-                ),
-                Some(tree.holds(held)),
-                "{text} over {held:?}"
-            );
-        }
-    }
-}
-
-/// **What the values cannot decide is left undecided**, unless another branch settles
-/// the tree: a negation, a value under any key, a finished thing, and a thing that
-/// passes a test no declaration licenses.
-#[test]
-fn a_branch_the_values_cannot_decide_leaves_the_tree_undecided_unless_another_settles_it() {
-    let held = bag(&[("status", "now"), ("due", "2026-01-05")]);
-    let decided = |tree: &Filter, licensed: bool| {
-        tree.decided_by(
-            &|key| held.get(key).map(|value| value.as_str().into()),
-            &|_, _| licensed,
-        )
-    };
-    for tree in [
-        parsed("!(status = done)"),
-        Filter::anywhere(Test::Equals("now".into())),
-        Filter::Finished,
-        parsed("status = now && !(status = done)"),
-        parsed("status = done || !(status = done)"),
-    ] {
-        assert_eq!(decided(&tree, true), None, "{tree:?}");
-    }
-    assert_eq!(
-        decided(&parsed("status = done && !(assignee = bea)"), true),
-        Some(false),
-        "one branch that fails settles an and"
-    );
-    assert_eq!(
-        decided(&parsed("status = now || !(assignee = bea)"), true),
-        Some(true),
-        "one branch that holds settles an or"
-    );
-    assert_eq!(decided(&parsed("due < 2026-02-01"), false), None);
-    assert_eq!(
-        decided(&parsed("due > 2026-02-01"), false),
-        Some(false),
-        "a test that fails is decided without a licence"
-    );
 }
 
 /// **A value is read once, for every question that orders.** A comparison reads
@@ -942,10 +552,13 @@ fn a_value_reads_as_one_place_in_the_order() {
     assert_eq!(read(ValueType::Number, "soon"), None);
     assert_eq!(
         read(ValueType::Date, "2026-02-01"),
-        Some(Orderable::Date(today()))
+        Some(Orderable::Date(jiff::civil::date(2026, 2, 1)))
     );
     assert_eq!(read(ValueType::Date, "2026-2-1"), None);
-    assert_eq!(read(ValueType::Text, "2026-02-01"), None);
+    assert_eq!(
+        read(ValueType::Text, "2026-02-01"),
+        Some(Orderable::Text("2026-02-01".into()))
+    );
 
     assert!(
         read(ValueType::Number, "inf").is_some(),
@@ -974,31 +587,18 @@ fn a_test_is_licensed_by_the_declaration_of_the_kind() {
         // A kind that declares the key as something else.
         DeclaredType::new("person", vec![Field::new("due", ValueType::Number)]),
     ];
-    let licensed = |text: &str, kinds: &[&str]| {
-        let Filter::Leaf(Leaf {
-            key: Some(key),
-            test,
-        }) = parsed(text)
-        else {
-            panic!("{text} is one leaf on a key")
-        };
-        kinds
-            .iter()
-            .all(|kind| test.licensed_on(&key, &KindSet::shipped(), &declared, kind))
-    };
-    assert!(licensed("tags contains kitchen", &["thing"]));
-    assert!(licensed("due <= 2026-02-01", &["thing", "place"]));
-    assert!(
-        !licensed("due <= 2026-02-01", &["thing", "person"]),
-        "a person's own declaration says its due is a number"
-    );
-    assert!(
-        licensed("tags contains kitchen", &["thing", "person"]),
-        "a type under no kind's name licenses a key the kind does not declare"
-    );
-    assert!(
-        licensed("status != done", &["person"]),
-        "nothing licenses a !="
-    );
-    assert!(licensed("status = now", &["person"]));
+    for (text, kind, licensed) in [
+        ("tags contains kitchen", "thing", true),
+        ("due <= 2026-02-01", "place", true),
+        // A person's own declaration says its due is a number.
+        ("due <= 2026-02-01", "person", false),
+        // A type under no kind's name licenses a key the kind does not declare.
+        ("tags contains kitchen", "person", true),
+        ("status != done", "person", true),
+        ("status = now", "person", true),
+    ] {
+        let read = expression::parse(text, jiff::civil::date(2026, 2, 1)).expect("it reads");
+        let judged = read.validate(&KindSet::shipped(), &declared, Some(kind));
+        assert_eq!(judged.is_ok(), licensed, "{text} on a {kind}");
+    }
 }

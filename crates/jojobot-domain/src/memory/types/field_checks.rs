@@ -32,7 +32,7 @@ impl Field {
             return false;
         }
         // **Whole, trimmed and case-sensitive**, the same comparison
-        // [`Compare::Equals`] makes. A set whose members differ only by case is
+        // [`Test::Equals`](crate::memory::filter::Test::Equals) makes. A set whose members differ only by case is
         // a set somebody wrote badly, and folding the case here would hide that
         // rather than help anybody.
         if let Some(values) = &self.one_of

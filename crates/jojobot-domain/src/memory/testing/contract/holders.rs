@@ -6,7 +6,7 @@
 
 use super::support::{add, capture, state};
 use super::*;
-use crate::memory::filter::{Op, Test};
+use crate::memory::filter::{Op, Orderable, Test};
 use crate::testing::*;
 use std::collections::BTreeMap;
 
@@ -459,6 +459,12 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     };
     let thing = Some(EntityKind::THING);
     let text = |s: &str| s.to_string();
+    let order = |op, holds, against| {
+        Test::Order(
+            op,
+            Orderable::read(holds, against).expect("a value of the type"),
+        )
+    };
 
     assert_eq!(
         ask("holders_status", Test::Exists, thing).await,
@@ -490,15 +496,6 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
         "a thing that lacks the key is not 'not done'"
     );
     assert_eq!(
-        ask(
-            "holders_status",
-            Test::NotIn(vec![text("done"), text("next")]),
-            thing
-        )
-        .await,
-        ids(&["contract-holders-oak"])
-    );
-    assert_eq!(
         ask("holders_tags", Test::Contains(text("kitchen")), thing).await,
         ids(&["contract-holders-oak", "contract-holders-elm"]),
         "a whole item and never a prefix of one"
@@ -525,7 +522,7 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     assert_eq!(
         ask(
             "holders_due",
-            Test::Order(Op::LessOrEqual, ValueType::Date, text("2026-03-01")),
+            order(Op::LessOrEqual, ValueType::Date, "2026-03-01"),
             thing
         )
         .await,
@@ -535,7 +532,7 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     assert_eq!(
         ask(
             "holders_due",
-            Test::Order(Op::Greater, ValueType::Date, text("2026-01-15")),
+            order(Op::Greater, ValueType::Date, "2026-01-15"),
             thing
         )
         .await,
@@ -544,7 +541,7 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     assert_eq!(
         ask(
             "holders_points",
-            Test::Order(Op::GreaterOrEqual, ValueType::Number, text("0")),
+            order(Op::GreaterOrEqual, ValueType::Number, "0"),
             thing
         )
         .await,
@@ -559,7 +556,7 @@ pub async fn keys_holding_answers_each_leaf_as_a_filter_reads_it(store: &LogMemo
     assert_eq!(
         ask(
             "holders_points",
-            Test::Order(Op::Less, ValueType::Number, text("1")),
+            order(Op::Less, ValueType::Number, "1"),
             thing
         )
         .await,

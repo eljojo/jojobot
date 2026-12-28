@@ -308,7 +308,7 @@ use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::search::{Hit, SearchQuery};
+use jojobot_domain::memory::search::SearchQuery;
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
@@ -634,7 +634,7 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     assert!(
         before
             .iter()
-            .any(|h| matches!(h, Hit::Entity { entity, .. } if entity.id == was)),
+            .any(|h| h.thing().is_some_and(|thing| thing.id == was)),
         "the nickname does not find the entity before any rename: {before:?}",
     );
 
@@ -672,7 +672,7 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     assert!(
         after
             .iter()
-            .any(|h| matches!(h, Hit::Entity { entity, .. } if entity.id == now)),
+            .any(|h| h.thing().is_some_and(|thing| thing.id == now)),
         "the nickname does not find the renamed entity: {after:?}",
     );
 }

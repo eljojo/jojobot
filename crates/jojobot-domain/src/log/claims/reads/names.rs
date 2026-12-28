@@ -88,26 +88,11 @@ impl State {
         })
     }
 
-    /// **A saved expression with each member's address in a value written as the
-    /// handle of the member**, for a reader that compares a value with what a field
-    /// serves. An address that names no held member is left as written.
-    pub fn members_named(&self, text: &str) -> String {
-        let Ok(values) = crate::memory::filter::expression::saved_value_words(text) else {
-            return text.to_string();
-        };
-        let chars: Vec<char> = text.chars().collect();
-        let (mut out, mut cut) = (String::new(), 0);
-        for value in values {
-            let address = EntityId(value.text.trim().to_string());
-            let Some(member) = Written(self).member(&address) else {
-                continue;
-            };
-            out.extend(&chars[cut..value.start]);
-            out.push_str(member.id.as_str());
-            cut = value.end;
-        }
-        out.extend(&chars[cut..]);
-        out
+    /// **The handle a value names by the member's number**, for a line that compares a value
+    /// with what a field serves. An address that names no held member names nothing here.
+    pub fn member_named(&self, word: &str) -> Option<String> {
+        let member = Written(self).member(&EntityId(word.trim().to_string()))?;
+        Some(member.id.to_string())
     }
 }
 

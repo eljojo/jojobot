@@ -358,12 +358,11 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         (format!("{before}/1"), &kept),
         (format!("{after}/1"), &kept),
     ] {
-        let expression = format!("ruled_by = {address}");
         let named = provisioned
             .reads
-            .at(|state| state.members_named(&expression))
+            .at(|state| state.member_named(&address))
             .expect("the State answers");
-        assert_eq!(named, format!("ruled_by = {member}"));
+        assert_eq!(named.as_deref(), Some(member.as_str()));
     }
 }
 
@@ -629,7 +628,7 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
 
 #[tokio::test]
 async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_stack() {
-    use jojobot_domain::memory::search::{Hit, SearchQuery};
+    use jojobot_domain::memory::search::SearchQuery;
     let harness = LogHarness::boot(&shipped(), &[]).await;
     let stack = Store::of(&harness);
     stack
@@ -652,7 +651,7 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
             .hits;
         assert!(
             hits.iter()
-                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == loops())),
+                .any(|hit| hit.thing().is_some_and(|thing| thing.id == loops())),
             "a search for {word} finds the record: {hits:?}"
         );
     }

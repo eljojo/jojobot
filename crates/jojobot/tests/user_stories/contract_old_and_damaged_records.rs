@@ -123,6 +123,53 @@ async fn a_claim_that_no_merge_lists_is_named() {
     assert_eq!(left_out["claims"][0]["address"], "thing:gamma#f1", "{read}");
 }
 
+/// **A view whose stored `where` does not read answers a call that brings its
+/// own**, which runs in its place. A call that brings none is refused, and the
+/// refusal names the view and that way on.
+#[tokio::test]
+async fn a_view_whose_stored_line_does_not_read_answers_a_call_that_brings_its_own() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("view:gamma", "Gamma").await;
+    otto.call(
+        "add_entity",
+        json!({"kind": "work", "handle": "theta", "name": "Theta", "source": "user-named",
+               "sets": {"status": "next"}}),
+    )
+    .await;
+    // A journal entry, so the run the old claim names is one jojobot keeps.
+    otto.call("journal", json!({"entry": "on gamma"})).await;
+    let old = [("selects", "work"), ("where", "status == next")];
+    story
+        .old_claim_of_run(otto.run(), "view:gamma", "work that is next", &old)
+        .await;
+
+    otto.refused("recall", json!({"view": "gamma"}))
+        .await
+        .says("gamma")
+        .says("==")
+        .says("where");
+    let own = json!({"view": "gamma", "where": "status = next"});
+    assert_eq!(otto.call("recall", own).await.ids(), ["work:theta"]);
+}
+
+/// **A view that holds a filter this build cannot read is refused by its name**,
+/// because the caller wrote none of the filter.
+#[tokio::test]
+async fn a_view_that_holds_a_filter_nobody_can_read_is_refused_by_its_name() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("view:gamma", "Gamma").await;
+    otto.call("journal", json!({"entry": "on gamma"})).await;
+    let old = [("key", "status"), ("value", "next"), ("compare", "beyond")];
+    story
+        .old_claim_of_run(otto.run(), "view:gamma", "work past next", &old)
+        .await;
+
+    otto.refused("recall", json!({"view": "gamma", "kind": "work"}))
+        .await
+        .says("gamma")
+        .says("beyond");
+}
+
 /// What the bot holds under `working_on` as a reader sees it, or none.
 async fn working_on(reader: &Session, bot: &str) -> Option<String> {
     let read = reader.call("recall", json!({"subject": bot})).await;

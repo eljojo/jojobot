@@ -1,121 +1,247 @@
-//! Teach the notes that actually ship, once for each session and wording.
+//! **What a search says beside its hits**: what it looked through and what it left out, and what
+//! a reader of them should know. Each note is told once a run in the same words.
+
+use jojobot_domain::memory::words::sharing_a_word;
+use jojobot_query_api::words;
 
 use super::*;
-use crate::answer::compose::{Layer, Rows, Weight};
+use crate::answer::compose::{Budget, LEFT_OUT_KEY, Layer, Weight, past_the_end};
+use crate::settings::TokenSaving;
+use crate::teaching;
 
-pub use jojobot_query_api::words::not_listed_note;
+/// How many things an answer without hits names that share a word with the question.
+const SHARING_SHOWN: usize = 5;
 
-pub(super) struct SearchPage {
-    pub page: Rows,
-    pub omitted: Vec<wire::Omissions>,
-    pub fallbacks: Vec<bool>,
-    pub hits: Vec<Hit>,
+/// A note under its own key.
+fn note(name: &'static str, weight: Weight, text: &str, recovery: &'static str) -> Layer {
+    let lesson = teaching::ledger_key(teaching::SEARCH_CAVEATS_DOMAIN, text);
+    let note = Layer::note(name, text).weighing(weight);
+    note.returned_by(recovery).taught_once(lesson)
 }
 
-/// The call that returns a note the answer left out. Under token saving a
-/// repeated search leaves the note out again, so the setting write comes first.
-pub(super) fn note_recovery(saving: &crate::settings::TokenSaving) -> &'static str {
-    let normal = crate::answer::compose::Budget::of_setting(false);
-    if saving.budget.layers < normal.layers {
-        "capture sets setting_token_saving=off on the calling bot, then search"
-    } else {
-        "search"
+/// A note about one part of what was searched, inside the block that part has.
+fn note_in(key: &'static str, weight: Weight, text: &str, recovery: &'static str) -> Layer {
+    let mut note = note(key, weight, text, recovery);
+    note.body = json!({ "note": text });
+    note.merged().under_object(key)
+}
+
+/// The call that returns a note a search left out. Under token saving a second search leaves it
+/// out again, so the setting goes first.
+pub(super) fn recovery(saving: &TokenSaving) -> &'static str {
+    match saving.budget.layers < Budget::of_setting(false).layers {
+        true => "capture sets setting_token_saving=off on the calling bot, then search",
+        false => "search",
     }
 }
 
-pub(super) fn selection(
-    body: serde_json::Value,
-    notes: Vec<Layer>,
-    source: SearchPage,
-    recovery: &'static str,
-) -> crate::answer::compose::Answer {
-    let serde_json::Value::Object(mut core) = body else {
-        unreachable!()
-    };
-    // Each is said once for each wording. What the search did not look at is part of its answer,
-    // so it never waits for room.
-    let caveat = |name, weight, text: &str, body: serde_json::Value| {
-        let caveats = crate::teaching::SEARCH_CAVEATS_DOMAIN;
-        let lesson = crate::teaching::ledger_key(caveats, text);
-        Layer::note(name, body)
-            .weighing(weight)
-            .returned_by(recovery)
-            .taught_once(lesson)
-    };
-    let mut layers = Vec::new();
-    for (key, weight) in [
-        ("memory", Weight::Always),
-        ("mail", Weight::Always),
-        ("corpus", Weight::Always),
-        ("matching", Weight::Medium),
-        ("shares_a_word", Weight::Medium),
-    ] {
-        let Some(block) = core.get_mut(key).and_then(serde_json::Value::as_object_mut) else {
-            continue;
+impl Shown<'_> {
+    /// The keys beside the hits, and the notes. What was not looked at is part of the answer, so
+    /// it waits for no room.
+    pub(super) fn said(&self, total: usize, saving: &TokenSaving) -> (Value, Vec<Layer>) {
+        let (query, unsettled) = (self.query, self.now.unsettled);
+        let no_mail = self.no_mail();
+        let by_event = query.clock == Some(RankClock::HappenedAt);
+        let mut core = json!({
+            "total": total,
+            "rank_clock": if by_event { "happened_at" } else { "recorded_on" },
+            "matching": { "exact": query.names_a_handle() },
+            "memory": { "searched": true, "behind": unsettled.then_some("unsettled") },
+            "mail": {
+                "searched": no_mail.is_none(),
+                "not_searched": no_mail.is_none().then_some(MAIL_NEVER_SEARCHED),
+            },
+            "sessions": { "searched": true },
+        });
+        let recovery = recovery(saving);
+        let corpus = if query.include_history {
+            WITH_EARLIER_WORDINGS
+        } else {
+            CURRENT_WORDINGS
         };
-        let Some(serde_json::Value::String(text)) = block.remove("note") else {
-            continue;
-        };
-        if block.is_empty() {
-            core.remove(key);
-        }
-        let note = caveat(key, weight, &text, serde_json::json!({"note": text}));
-        layers.push(note.merged().under_object(key));
-    }
-    // The page says these of the hits it keeps.
-    for key in ["results", "count"] {
-        core.remove(key);
-    }
-    let past_the_end = core.remove("past_the_end");
-    let has_fallbacks = core
-        .remove("rank_fallbacks")
-        .is_some_and(|value| !value.is_null());
-    let SearchPage {
-        page,
-        omitted,
-        fallbacks,
-        hits,
-    } = source;
-    let page = page.with_frame(move |frame, selected| {
-        let count = selected.len();
-        frame.insert("count".into(), count.into());
-        if let Some(note) = &past_the_end {
-            frame.insert("past_the_end".into(), note.clone());
-        }
-        if has_fallbacks {
-            frame.insert(
-                "rank_fallbacks".into(),
-                fallbacks[..count].iter().filter(|yes| **yes).count().into(),
-            );
-        }
-        omitted[..count]
-            .iter()
-            .sum::<wire::Omissions>()
-            .write(frame);
-        // The continuation counts the rank prefix even when sections are grouped.
-        let grouped: Vec<_> = grouped_order(&hits[..count])
-            .into_iter()
-            .map(|at| (*selected[at]).clone())
+        let looked_at = [
+            ("memory", unsettled.then_some(words::UNSETTLED_NOTE)),
+            ("mail", no_mail),
+            ("corpus", Some(corpus)),
+        ];
+        let looked_at = looked_at.into_iter();
+        let mut layers: Vec<_> = looked_at
+            .filter_map(|(key, text)| Some(note_in(key, Weight::Always, text?, recovery)))
             .collect();
-        frame.insert("results".into(), grouped.into());
-    });
-    let claims = Layer::lesson(
-        "claims_note",
-        crate::teaching::CLAIMS_DOMAIN,
-        crate::teaching::CLAIMS_TEACHING,
-    );
-    let claims = claims.weighing(Weight::Medium).returned_by(recovery);
-    layers.push(claims.when_page(|items| items.iter().any(is_an_active_claim)));
-    let document = caveat(
-        "read_the_document",
-        Weight::Medium,
-        READ_THE_DOCUMENT,
-        READ_THE_DOCUMENT.into(),
-    );
-    layers.push(document.when_page(|items| items.iter().any(|hit| hit.get("document").is_some())));
-    layers.extend(notes);
-    crate::Answer::new(core.into(), layers).with_rows(page)
+        let matching = words::matching_note(query.names_a_handle());
+        layers.push(note_in("matching", Weight::Medium, matching, recovery));
+
+        let left_out = self.left_out();
+        let offset = self.args.page().0;
+        if total == 0 && offset > 0 {
+            core["past_the_end"] = json!(past_the_end(offset, total, "hits"));
+        } else if total == 0 {
+            layers.extend(self.nothing_found(&left_out, &mut core, recovery));
+        }
+        let (lesson, text) = (teaching::CLAIMS_DOMAIN, teaching::CLAIMS_TEACHING);
+        let claims = Layer::lesson("claims_note", lesson, text).weighing(Weight::Medium);
+        let stands = |hit: &Value| hit["hit"] == "fact" && hit["status"] == "active";
+        let claims = claims.returned_by(recovery);
+        layers.push(claims.when_page(move |hits| hits.iter().any(stands)));
+        let document = note(
+            "read_the_document",
+            Weight::Medium,
+            READ_THE_DOCUMENT,
+            recovery,
+        );
+        let sections = |hits: &[Value]| hits.iter().any(|hit| hit.get("document").is_some());
+        layers.push(document.when_page(sections));
+        layers.extend(saving.explain_layers());
+        // A page with hits says once a run what was left out. One without them always does: there
+        // it tells what is absent from what was not looked at.
+        if total <= offset {
+            core["left_out"] = json!(left_out);
+        } else if !left_out.is_empty() {
+            let said = left_out.join("; ");
+            let lesson = teaching::ledger_key(teaching::SEARCH_CAVEATS_DOMAIN, &said);
+            let list = Layer::lesson("default_exclusions", lesson, left_out).returned_by(recovery);
+            layers.push(list.in_slot(LEFT_OUT_KEY));
+        }
+        (core, layers)
+    }
+
+    /// **An answer without hits says what was looked through**, the things that share a word with
+    /// the question, and the keys of the type it asked for.
+    fn nothing_found(
+        &self,
+        left_out: &[&str],
+        core: &mut Value,
+        recovery: &'static str,
+    ) -> Vec<Layer> {
+        let (args, query) = (self.args, self.query);
+        let mut layers = Vec::new();
+        // A long question can miss a thing that one of its words names, and a caller who then
+        // creates it makes a second.
+        let things = Reads::list_entities_from(self.now, query.kind).unwrap_or_default();
+        let sharing = query.terms().map(|text| sharing_a_word(text, &things));
+        let sharing = sharing.unwrap_or_default();
+        if !sharing.is_empty() {
+            let shown = sharing.iter().take(SHARING_SHOWN).map(|(thing, shares)| {
+                json!({ "id": thing.id.as_str(), "name": thing.name, "shares": shares })
+            });
+            core["shares_a_word"] = json!({
+                "things": shown.collect::<Vec<_>>(),
+                "not_shown": sharing.len().saturating_sub(SHARING_SHOWN),
+            });
+            let weight = Weight::Medium;
+            layers.push(note_in("shares_a_word", weight, SHARES_A_WORD, recovery));
+        }
+        let by = [
+            ("kind", &args.kind),
+            ("status", &args.status),
+            ("provenance", &args.provenance),
+            ("standing", &args.standing),
+            ("subject", &args.subject),
+            ("answers_type", &args.answers_type),
+            ("fits_type", &args.fits_type),
+        ];
+        let by = by.into_iter();
+        let mut by: Vec<_> = by
+            .filter_map(|(word, said)| Some(format!("{word} {}", said.as_ref()?)))
+            .collect();
+        by.extend(
+            args.edge
+                .iter()
+                .map(|edge| format!("an edge at {}", edge.object)),
+        );
+        if by.is_empty() {
+            by.push("nothing but the words".into());
+        }
+        let mail = query.mail.as_ref().map_or("", |_| ", and mail");
+        let looked = format!(
+            "entities, claims and prose{mail}, narrowed by {}",
+            by.join(", ")
+        );
+        let widen = "use fewer words, drop a filter, or name the left-out population above";
+        core["searched"] = crate::answer::population_line(&looked, left_out, widen).into();
+        if let Some((declared, false)) = &query.typed {
+            core["type_keys"] = json!([wire::declared_type_json(declared)]);
+            let alone = query.terms().is_none() && query.kind.is_none() && !query.is_fact_scoped();
+            layers.extend(alone.then(|| teaching::empty_type_note(declared)).flatten());
+        }
+        layers
+    }
+
+    /// What this search did not look at, each with the argument that reads it. What the call
+    /// narrowed to is its own choice and is not named.
+    fn left_out(&self) -> Vec<&'static str> {
+        let query = self.query;
+        let parts = [
+            (
+                query.status.is_none(),
+                "retracted claims, taken back as never true (status archived reads them)",
+            ),
+            (
+                query.status == Some(FactStatus::Active),
+                "archived claims, the retracted ones too (status archived reads them)",
+            ),
+            (
+                !query.include_history,
+                "earlier wordings (include_history reads them)",
+            ),
+            (
+                !query.include_review_marks,
+                "review marks and each bot's record of the release notes it was told, jojobot's \
+                 bookkeeping (review_marks reads them)",
+            ),
+            (
+                query.mail.is_none(),
+                "mailbox messages (include_mail reads them)",
+            ),
+        ];
+        let parts = parts.into_iter().filter(|(left, _)| *left);
+        parts.map(|(_, part)| part).collect()
+    }
+
+    /// Why this search reached no mail: the first reason that holds.
+    fn no_mail(&self) -> Option<&'static str> {
+        let query = self.query;
+        let reasons = [
+            (query.mail.is_none(), MAIL_NOT_ASKED),
+            (query.is_fact_scoped(), MAIL_IS_NO_CLAIM),
+            (query.typed.is_some(), MAIL_HAS_NO_KEYS),
+            (query.kind.is_some(), MAIL_HAS_NO_KIND),
+        ];
+        reasons
+            .into_iter()
+            .find(|(holds, _)| *holds)
+            .map(|(_, reason)| reason)
+    }
 }
+
+const MAIL_NOT_ASKED: &str = "mail was not searched, because this call did not ask for it — that \
+    is the default. Pass include_mail: true to search messages too, which is how you find your \
+    own outbox or a report in your own box or below you on the reports_to chain.";
+const MAIL_IS_NO_CLAIM: &str = "this query filters on a property only a fact has (status, \
+    provenance, standing, subject or edge), so it is a question about facts — messages, entities \
+    and prose are all out of it.";
+const MAIL_HAS_NO_KEYS: &str = "this query names a type with answers_type, which asks which \
+    THINGS carry its keys — and a message is not a thing and carries none, so mail was left out \
+    of it. Drop answers_type to search messages too.";
+const MAIL_HAS_NO_KIND: &str = "this query narrows to one entity kind, and a message belongs to \
+    no entity, so mail was left out of it. Drop `kind` to search messages too.";
+/// Said whenever mail was looked at: silence would read as no message says that.
+const MAIL_NEVER_SEARCHED: &str = "mail left for the operator, and other senders' mail in a box \
+    above or beside you on the reports_to chart, is never searched";
+
+const CURRENT_WORDINGS: &str = "matching reaches only a claim's CURRENT wording unless \
+    include_history is set. A claim written more than once may hold content that only an earlier \
+    wording carried, so a thin or empty answer here can mean the words sit in a superseded \
+    wording rather than that they were never recorded. Search again with include_history, or \
+    recall the subject with history_record to read what a claim used to say.";
+const WITH_EARLIER_WORDINGS: &str = "this search matched the earlier wordings of a claim as well \
+    as its current one, because include_history was set. A hit that matched through an earlier \
+    wording is the current record; recall the subject with history_record to read what a claim \
+    used to say.";
+const SHARES_A_WORD: &str = "nothing matched, but these share a word with the query, in the kind \
+    asked for if one was. If one of them is what you are looking for, recall it by its id.";
+const READ_THE_DOCUMENT: &str = "a hit with a `document` block is one section of that document. \
+    read_document with the block's handle returns the whole document.";
 
 #[cfg(test)]
 mod tests {

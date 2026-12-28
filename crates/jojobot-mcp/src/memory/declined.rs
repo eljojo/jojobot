@@ -484,6 +484,7 @@ fn declined_answer(verb: &str, declined: Declined) -> Answer {
             Shown::Word(word) => word.into(),
             Shown::Words(words) if words.is_empty() => continue,
             Shown::Words(words) => words.into(),
+            Shown::Nearest(nearest) => nearest.iter().map(candidate_json).collect(),
             Shown::Claims(claims) => (claims.iter())
                 .map(|claim| serde_json::json!({"address": claim.address().to_string(), "content": claim.content}))
                 .collect(),
@@ -512,13 +513,6 @@ fn declined_answer(verb: &str, declined: Declined) -> Answer {
         Some(state) => crate::orientation::in_flight::mark_ended_key(answer, &state),
         None => answer,
     }
-}
-
-/// **Whether a read of a thing failed**, as opposed to finding nothing there: an
-/// outage, stored damage, or a read the State does not serve. A caller that takes a
-/// miss for "no such thing" must not take any of these for one (rule 130).
-pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
-    matches!(e, MemoryError::Store(_) | MemoryError::StoredDamage { .. })
 }
 
 /// **A miss and a block speak one shape.** An id, handle or address that names
@@ -742,22 +736,6 @@ pub(crate) mod tests {
             outage.message
         );
         assert_error_word("Store", &outage, Some("retry"));
-    }
-
-    /// **A view whose read failed is never "no such view"** (rule 130): an outage and stored
-    /// damage each stop the view's lookup as a failed read, while a thing that is not there stays a miss. The State serves a merged thing
-    /// or a supplied record as a stub today, so the three are told apart here by error.
-    #[test]
-    fn a_failed_read_is_told_apart_from_a_miss() {
-        assert!(is_a_failed_read(&MemoryError::Store("down".into())));
-        assert!(is_a_failed_read(&MemoryError::StoredDamage {
-            what: "a loop".into(),
-            things: Vec::new(),
-        }));
-        assert!(!is_a_failed_read(&MemoryError::UnknownEntity {
-            attempted: "view:alpha".into(),
-            nearest: Vec::new(),
-        }));
     }
 
     /// **`lane_error` routes `Refused` through `refused`, not `store_failed`**

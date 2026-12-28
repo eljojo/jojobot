@@ -9,7 +9,7 @@ use crate::log::projection::FamilyImage;
 use crate::log::sessions::{SessionEvent, Started};
 use crate::log::{ObjectId, RecordId, RunId, SessionCardId};
 use crate::mailbox::MessageId;
-use crate::memory::search::{Hit, SearchQuery};
+use crate::memory::search::{Found, Hit, SearchQuery};
 use crate::session::EntryId;
 
 fn holding(handles: &[&'static str]) -> FamilyImage {
@@ -23,12 +23,12 @@ fn holding(handles: &[&'static str]) -> FamilyImage {
 /// The claims that say "holds", as many as `limit`, and how many there are.
 fn found(words: &Words, held: &FamilyImage, limit: usize) -> (Vec<String>, usize) {
     let query = SearchQuery {
-        limit,
+        limit: Some(limit),
         ..SearchQuery::text("holds")
     };
     let page = words.page(held.view(), &query).expect("the search answers");
-    let address = |hit: &Hit| match hit {
-        Hit::Fact { fact, .. } => fact.address().to_string(),
+    let address = |hit: &Hit| match &hit.found {
+        Found::Claim(fact) => fact.address().to_string(),
         other => panic!("only claims say it: {other:?}"),
     };
     (page.hits.iter().map(address).collect(), page.total)

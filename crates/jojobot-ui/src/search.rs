@@ -1,17 +1,15 @@
 //! **The search page: the box in every page's bar asks the search the bots use.**
 //!
-//! The words go to the query handle's `search`, which builds the query the
-//! `search` verb builds, for the operator, who is shown everything. Looking
-//! writes nothing and takes no delivery: mail is not searched here, because
-//! reading a message is not looking at it.
+//! The words are asked with every default the `search` verb has, for the operator, who is
+//! shown everything. Looking writes nothing and takes no delivery: mail is not searched
+//! here, because reading a message is not looking at it.
 
 use axum::{
     extract::{Query, State},
     response::Response,
 };
-use jojobot_domain::actor::Actor;
-use jojobot_domain::memory::search::Hit;
-use jojobot_query_api::SearchQuestion;
+use jojobot_domain::memory::search::{Found, SearchQuery};
+use jojobot_query_api::words;
 
 use crate::{pages, shell};
 
@@ -28,50 +26,45 @@ pub struct Asked {
 /// A hit's claim, cut for a listing line.
 const CLAIM_CHARS: usize = 160;
 
+/// Fewer hits than this say beside them that the words are matched loosely.
+const THIN: usize = 3;
+
 pub(crate) async fn results(
     State(node): State<crate::PageState>,
     Query(asked): Query<Asked>,
 ) -> Response {
     let queries = node.queries;
-    let words = asked.q.trim();
-    let mut body = format!("<h1>Search</h1>\n{}", shell::search_form(words));
-    if words.is_empty() {
+    let asked = asked.q.trim();
+    let mut body = format!("<h1>Search</h1>\n{}", shell::search_form(asked));
+    if asked.is_empty() {
         return pages::html(&shell::page("Search", "", &body));
     }
-    let searched = match queries
-        .search(
-            &Actor::Operator,
-            SearchQuestion {
-                words: words.to_string(),
-            },
-        )
-        .await
-    {
-        Ok(searched) => searched,
-        Err(err) => return pages::unreadable(err),
-    };
-    let unseen = (&searched.index_note, &searched.matching_note);
-    let now = match queries.moment() {
-        Ok(now) => now,
+    let query = SearchQuery::text(asked);
+    let answered = queries.moment().and_then(|now| {
+        let found = now.search(&query)?;
+        Ok((now, found.hits))
+    });
+    let (now, hits) = match answered {
+        Ok(answered) => answered,
         Err(err) => return pages::unreadable(err),
     };
     let mut rows = String::new();
     let mut not_listed = 0usize;
-    for hit in &searched.hits {
-        match hit {
-            Hit::Entity { entity, .. } => {
+    for hit in &hits {
+        match &hit.found {
+            Found::Thing(thing) => {
                 rows.push_str(&row(
-                    &pages::link_to(&now, &entity.id),
-                    &pages::escape(&entity.name),
-                    entity.id.as_str(),
+                    &pages::link_to(&now, &thing.id),
+                    &pages::escape(&thing.name),
+                    thing.id.as_str(),
                 ));
             }
-            Hit::Fact { fact, subject, .. } => {
-                let claim: String = fact.content.chars().take(CLAIM_CHARS).collect();
+            Found::Claim(claim) => {
+                let said: String = claim.content.chars().take(CLAIM_CHARS).collect();
                 rows.push_str(&row(
-                    &pages::link_to(&now, &subject.id),
-                    &pages::escape(&claim),
-                    &fact.address().to_string(),
+                    &pages::link_to(&now, &claim.home),
+                    &pages::escape(&said),
+                    &claim.address().to_string(),
                 ));
             }
             _ => not_listed += 1,
@@ -90,20 +83,20 @@ pub(crate) async fn results(
     if not_listed > 0 {
         body.push_str(&format!(
             "<p id=\"not-listed\">{}</p>\n",
-            pages::escape(&jojobot_query_api::words::not_listed_note(not_listed))
+            pages::escape(&words::not_listed_note(not_listed))
         ));
     }
-    if let Some(note) = unseen.0 {
-        body.push_str(&format!(
-            "<p id=\"search-behind\">{}</p>\n",
-            pages::escape(note)
-        ));
-    }
-    if let Some(note) = unseen.1 {
-        body.push_str(&format!(
-            "<p id=\"search-matching\">{}</p>\n",
-            pages::escape(note)
-        ));
+    let matching = words::matching_note(query.names_a_handle());
+    for (id, note) in [
+        (
+            "search-behind",
+            now.unsettled.then_some(words::UNSETTLED_NOTE),
+        ),
+        ("search-matching", (hits.len() < THIN).then_some(matching)),
+    ] {
+        if let Some(note) = note {
+            body.push_str(&format!("<p id=\"{id}\">{}</p>\n", pages::escape(note)));
+        }
     }
     pages::html(&shell::page("Search", "", &body))
 }

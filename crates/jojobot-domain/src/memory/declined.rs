@@ -3,6 +3,7 @@
 //! edge writes it out and adds nothing but whether anything ran.
 
 use super::Fact;
+use super::guard::EntityMatch;
 use FixBy::{Change, Person, Retry};
 
 /// **Every word a refusal of a rule wears, and who fixes it.** A meter counts by them, so a word is
@@ -14,6 +15,7 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("AlreadyRetracted", Change),
     ("AlreadySuperseded", Change),
     ("AppClaimRewritten", Change),
+    ("AskedByName", Change),
     ("BootTooHeavy", Change),
     ("BreaksFit", Change),
     ("BreaksSchedule", Change),
@@ -23,6 +25,7 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("ChartCycle", Change),
     ("ClaimTooLarge", Change),
     ("Closed", Change),
+    ("Declared", Change),
     ("DocumentMergedWithAThing", Change),
     ("HandleDeclined", Change),
     ("HandleMoved", Change),
@@ -41,6 +44,7 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("MergeWouldUnseatTheOperator", Change),
     ("NoEntries", Change),
     ("NoReader", Change),
+    ("NoSuchView", Change),
     ("NotArchived", Change),
     ("NotRetractable", Change),
     ("NotYourMessage", Change),
@@ -119,6 +123,8 @@ pub enum Shown {
     Words(Vec<String>),
     /// Claims, each with its address and its words.
     Claims(Vec<Fact>),
+    /// The things nearest to a name that names nothing.
+    Nearest(Vec<EntityMatch>),
     /// Parts with their sizes in characters.
     Sizes(Vec<(String, usize)>),
     /// What only the log is told: it is for the person who repairs the record.

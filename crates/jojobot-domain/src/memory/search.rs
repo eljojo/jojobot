@@ -9,7 +9,7 @@
 //!
 //! **This is the one place the two bounded contexts meet, and it meets them as a
 //! reader.** Memory and Mailboxes share no type anywhere else and must not; here
-//! a [`Hit`] carries a [`Message`] because the requirement is one ranked list and
+//! what is [`Found`] may be a [`Message`] because the requirement is one ranked list and
 //! one front door, not two search verbs a caller has to know to call both of. It
 //! is a read-side union: nothing here writes to either context, and neither
 //! context learns anything about the other from it.
@@ -19,8 +19,8 @@
 //! captured a moment ago is found.
 
 use super::{
-    Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
-    Provenance, Standing, types, validate_edge, validate_form,
+    Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactStatus, MemoryError, Provenance,
+    Standing, types, validate_edge, validate_form,
 };
 use crate::mailbox::{Message, visibility::MailReader};
 use crate::session::SessionId;
@@ -85,48 +85,31 @@ pub struct EdgeFilter {
     pub object: EntityId,
 }
 
-/// The default number of results — raisable by the caller. `limit` is how deep
-/// the ranking goes, counted from the best hit; the verb's `offset` reads the
-/// part of that ranking an answer left out at the answer ceiling. The index
-/// itself has no cursor and takes no offset.
+/// How many results a question that names no number is answered with.
 pub const DEFAULT_LIMIT: usize = 5;
 
 pub mod excerpt;
 pub mod relevance;
 
-/// The best matching hits and the exact size of the matching population.
+/// The best hits, as many as the question asks for, and how many match in all.
 pub struct RankedPage {
-    /// The best hits, bounded by the query's limit.
     pub hits: Vec<Hit>,
-    /// All matching hits, including those beyond this page.
     pub total: usize,
 }
 
-/// **Which day a search compares recency ties against.** The operator's own ruling:
-/// a query may ask to rank by the day a claim happened instead of the day it
-/// was said, and neither becomes the default.
-///
-/// **Not [`super::graph::Clock`].** The operator's ruling names two days,
-/// not that type's three: ranking by the day jojobot took a record in is a
-/// different question nobody asked, and [`super::Fact::inserted_at`] is a
-/// `Timestamp` where this compares `Date`s — reusing the type would carry
-/// a conversion and a capability past what was ruled on in the same move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// **The day a question ranks by** (the operator's ruling names these two). Not
+/// [`super::graph::Clock`], whose third day is the one jojobot took a claim in on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RankClock {
-    /// **The day the claim was made** — the default for recency ties.
-    #[default]
+    /// The day the claim was made.
     RecordedAt,
-    /// **The day the thing itself happened**, when the claim carries one.
-    /// A claim with no `happened_at` ranks by `recorded_at` instead, and a
-    /// caller asking for this clock is told how many claims that happened
-    /// to.
+    /// The day the thing itself happened, and for a claim that says none, the day it was made.
     HappenedAt,
 }
 
-/// What to search for. `text` is optional as long as a structural filter narrows
-/// the field, because the structural questions ("every superseded fact", "who is
-/// in Shelbyville") have no keyword.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// **What to search for.** The words are optional as long as a filter narrows the field: "who is
+/// in Shelbyville" has no keyword.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchQuery {
     /// Free text, matched over entity handles/names, fact content/details, and
     /// prose. At least half of the terms must match, rounded up, not all of them.
@@ -142,137 +125,36 @@ pub struct SearchQuery {
     pub status: Option<FactStatus>,
     /// Narrow to testimony, observation or inference.
     pub provenance: Option<Provenance>,
-    /// **Narrow to settled or open** — the other axis, and the question
-    /// *which of these am I not sure about*.
-    ///
-    /// `provenance` says who backs a claim and this says how sure anybody is.
-    /// A store full of hedged claims that could not be asked for them made the
-    /// axis a thing a reader could see one claim at a time and never gather.
+    /// Narrow to what is settled or to what is open: which of these is nobody sure about.
     pub standing: Option<Standing>,
     /// Facts about one entity.
     pub subject: Option<EntityId>,
     /// Facts drawing a matching edge.
     pub edge: Option<EdgeFilter>,
-    /// **THINGS that answer a type, matched STRUCTURALLY.**
-    ///
-    /// It carries the declaration itself rather than a name, because nothing
-    /// below this point needs a store: a thing answers a type by the keys its
-    /// records carry, so the keys are the whole of what a search needs.
-    /// Resolving a name to a declaration happens once, at the surface, where a
-    /// name that names no type can be answered as a name that names no type.
-    ///
-    /// **The question is asked of the thing, not of one row.** What a thing is
-    /// gets written down a piece at a time, so its fields are the newest write
-    /// of each key on it ([`super::folded_fields`]) and a thing described over
-    /// two sittings answers a type that neither sitting answers alone.
-    ///
-    /// **Nothing is ever asked what it was declared to be.** A thing carrying
-    /// these keys comes back whether or not anybody declared anything, and one
-    /// carrying some of them comes back too, saying which it lacks — a filter
-    /// that kept only complete matches would hide exactly the things worth
-    /// finding.
-    pub answers_type: Option<types::DeclaredType>,
-    /// **Only the things that FIT this type** — the ones carrying every key it
-    /// names, counted across everything recorded about each.
-    ///
-    /// The strict half of the same question, and which of the two a reader is
-    /// asking is the reader's choice: `answers_type` finds the things described
-    /// like one of these and says what each is missing, and this keeps only the
-    /// ones with nothing missing. *Which of these are described like a service*
-    /// against *which of these ARE services*.
-    ///
-    /// **The tolerant one is the default wherever neither is named**, because a
-    /// thing arriving with its gaps named can neither hide nor overclaim, while
-    /// a thing missing from an answer reads exactly like a thing that is not
-    /// there (rule 62).
-    ///
-    /// Structural, like everything else here: a thing carrying the keys fits
-    /// whether or not anybody declared it anything.
-    pub fits_type: Option<types::DeclaredType>,
-    /// Whether messages are in the answer. **False by default, and worth
-    /// setting true.**
-    ///
-    /// Mail in the one ranked list is how a session finds a finding it did not
-    /// know to go looking for — a report another session filed is exactly the
-    /// context nobody would think to ask for — so this is a flag to reach for
-    /// rather than an obscure corner.
-    ///
-    /// It is still off unless asked for, because a mail hit carries somebody's
-    /// box, sender and a snippet of their message, and this is the verb the
-    /// surface tells a session to reach for FIRST. A session told to leave a
-    /// box alone must be able to use the front door without knowing to switch
-    /// something off: the safe branch is the default, never the documented
-    /// preference (rule 62).
-    pub include_mail: bool,
-    /// **Whether matching also reaches a claim's earlier wordings.** False by
-    /// default: an ordinary search never surfaces content that lived only in
-    /// a superseded write, which is the corpus note's own claim and stays
-    /// true unless a caller asks for otherwise.
-    ///
-    /// A claim that matches through this reaches the surface as the same
-    /// [`Hit::Fact`] any other match does — the current record, address and
-    /// all, never a second thing standing in its own right. Reading what it
-    /// used to say is `recall` with `history_record`, unchanged.
+    /// **The things that hold keys of a type**: some of its keys, or every one of them when this
+    /// says `true`. It is asked of what a thing holds in all, and never of what somebody declared
+    /// the thing to be. The surface asks the tolerant one unless a caller says otherwise: a thing
+    /// that is not in an answer reads like a thing that is not there (rule 62).
+    pub typed: Option<(types::DeclaredType, bool)>,
+    /// **Whose mail is searched too.** No mail is, unless the caller asks: a session that was
+    /// told to leave a box alone must be able to use the front door without switching something
+    /// off (rule 62).
+    pub mail: Option<MailReader>,
+    /// Whether matching also reaches the earlier wordings of a claim. What it finds is the claim
+    /// as it stands now.
     pub include_history: bool,
-    /// **Whether a thing's review mark is among the claims.** False by default:
-    /// the mark is defrag's bookkeeping and is noise to every other reader (see
-    /// [`review::REVIEW_MARK`](super::review::REVIEW_MARK)). An index drops it
-    /// from the ranking itself, so a page is cut after the mark is gone and the
-    /// pages still tile.
+    /// Whether jojobot's own bookkeeping is among the claims, a thing's
+    /// [review mark](super::review::REVIEW_MARK) for one. It is left out of the ranking itself,
+    /// so the pages still tile.
     pub include_review_marks: bool,
-    /// **Whether a thing's hit carries the edges its claims draw.** False by default, and
-    /// then they are empty: reading them walks every claim of the thing.
-    pub include_links: bool,
-    /// **Who is asking, when anybody is** — the bot the caller booted as.
-    ///
-    /// It is what scopes session hits: a bot finds its own runs and nobody
-    /// else's. **Absent means no session hit comes back at all**, rather than
-    /// all of them: a caller with no identity is not everybody, and the safe
-    /// branch is the default here for the same reason it is on `include_mail`.
-    ///
-    /// **Owner-scoping is what replaced keeping sessions out of the index.**
-    /// What makes a run safe to index is who may read it, not whether it is
-    /// there — and the exclusion cost a bot access to its own work while
-    /// buying nothing this does not.
-    ///
-    /// It scopes nothing else. Entities, facts and prose are the operator's
-    /// and every bot may see them; mail has its own rule and its own flag.
+    /// **The bot that asks**, which finds what its own runs wrote and no other bot's. With none,
+    /// no run is found at all. It scopes nothing else.
     pub asked_by: Option<EntityId>,
-    /// The domain's per-message predicate, applied before ranking and paging.
-    /// The default permits no mail, including when no caller is named.
-    pub mail_reader: MailReader,
-    /// How many results to return.
-    pub limit: usize,
-    /// **Which day ranking measures recency against.** `RecordedAt` by
-    /// default, unchanged from before this field existed.
-    pub rank_clock: RankClock,
-    /// A caller-chosen clock leads BM25; the default clock only breaks ties.
-    pub rank_clock_chosen: bool,
-}
-
-impl Default for SearchQuery {
-    fn default() -> Self {
-        SearchQuery {
-            text: None,
-            kind: None,
-            status: None,
-            provenance: None,
-            standing: None,
-            subject: None,
-            edge: None,
-            answers_type: None,
-            fits_type: None,
-            asked_by: None,
-            mail_reader: MailReader::Nobody,
-            include_mail: false,
-            include_history: false,
-            include_review_marks: false,
-            include_links: false,
-            limit: DEFAULT_LIMIT,
-            rank_clock: RankClock::default(),
-            rank_clock_chosen: false,
-        }
-    }
+    /// How many results to return, [`DEFAULT_LIMIT`] when it says none.
+    pub limit: Option<usize>,
+    /// The day that ranks before how well the words match. With none, the day a claim was made
+    /// breaks the ties.
+    pub clock: Option<RankClock>,
 }
 
 impl SearchQuery {
@@ -286,23 +168,17 @@ impl SearchQuery {
 
     /// The trimmed text, or `None` if there is none worth matching.
     pub fn terms(&self) -> Option<&str> {
-        self.text
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
+        let text = self.text.as_deref().map(str::trim);
+        text.filter(|text| !text.is_empty())
     }
 
-    /// Is this query scoped to **facts alone**? `status`, `provenance`,
-    /// `subject` and `edge` are properties only a fact has, so naming one is a
-    /// statement that entities and prose are not what the caller is looking
-    /// for.
-    ///
-    /// The *default* status (active only) does not count — a default must not
-    /// silently narrow a search to one hit type.
-    ///
-    /// **`answers_type` is not one of them any more.** A type is answered by a
-    /// THING, over the keys its records carry between them, so naming one is a
-    /// question about things — see [`SearchQuery::is_thing_scoped`].
+    /// Whether the words are the address of a thing, which is matched whole.
+    pub fn names_a_handle(&self) -> bool {
+        let whole = |text: &str| EntityId(text.to_string()).kind().is_some();
+        self.terms().is_some_and(whole)
+    }
+
+    /// Whether it asks about claims alone: it filters by what only a claim has.
     pub fn is_fact_scoped(&self) -> bool {
         self.status.is_some()
             || self.provenance.is_some()
@@ -311,66 +187,25 @@ impl SearchQuery {
             || self.edge.is_some()
     }
 
-    /// Is this query scoped to **things**? Naming a type asks which things
-    /// carry its keys, so rows, prose and messages are not what the caller is
-    /// after: none of them is a thing, and none of them has fields to answer
-    /// with.
-    pub fn is_thing_scoped(&self) -> bool {
-        self.answers_type.is_some() || self.fits_type.is_some()
-    }
-
-    /// The type this query narrows by, whichever question it asked — and
-    /// whether only whole matches survive it.
-    ///
-    /// **One place decides which is which.** The two filters select the same
-    /// way and differ only in what they keep, so a reader that asked each of
-    /// them separately would be two readers to keep in step.
-    pub fn typed(&self) -> Option<(&types::DeclaredType, bool)> {
-        match (&self.answers_type, &self.fits_type) {
-            (_, Some(strict)) => Some((strict, true)),
-            (Some(tolerant), None) => Some((tolerant, false)),
-            (None, None) => None,
-        }
-    }
-
     /// Reject a query that cannot be served, before any index work: no text and
     /// no filter is a request for "everything", which is not a search; and the
     /// entity references it carries must be well-formed ids.
     pub fn validate(&self) -> Result<(), MemoryError> {
-        if self.terms().is_none()
-            && self.kind.is_none()
-            && !self.is_fact_scoped()
-            && !self.is_thing_scoped()
-        {
-            return Err(MemoryError::InvalidQuery(
+        let refused = |why: &str| Err(MemoryError::InvalidQuery(why.into()));
+        let narrowed = self.kind.is_some() || self.is_fact_scoped() || self.typed.is_some();
+        if self.terms().is_none() && !narrowed {
+            return refused(
                 "give a query, or at least one filter (kind, status, provenance, standing, \
-                 subject, edge, answers_type, fits_type)"
-                    .into(),
-            ));
+                 subject, edge, answers_type, fits_type)",
+            );
         }
-        if self.limit == 0 {
-            return Err(MemoryError::InvalidQuery("limit must be at least 1".into()));
+        if self.limit == Some(0) {
+            return refused("limit must be at least 1");
         }
         // **A reference in a filter is judged by form**: a query has no store of its
         // own to ask, and a handle of a kind nobody declared names nothing the
         // read then finds.
-        if let Some(subject) = &self.subject {
-            validate_form(subject)?;
-        }
-        // **A type a read carries is never judged here.** The declaring path
-        // judges a declaration; a type already kept answers every read it
-        // answered before a rule was added (rule 342).
-        // **Two questions about one type, and a call names one of them.** They
-        // keep different things, so a query carrying both is refused rather
-        // than one of them being picked for the caller.
-        if self.answers_type.is_some() && self.fits_type.is_some() {
-            return Err(MemoryError::InvalidQuery(
-                "ask answers_type or fits_type, not both: one keeps the things carrying some of a \
-                 type's keys and says what each lacks, and the other keeps only the things \
-                 carrying every key"
-                    .into(),
-            ));
-        }
+        self.subject.iter().try_for_each(validate_form)?;
         // The same rule the write path applies, reused rather than restated: a
         // filter combination no write could ever produce must read as the
         // caller's mistake, not as an honest empty answer.
@@ -378,226 +213,53 @@ impl SearchQuery {
             Some(EdgeFilter {
                 shape: Some(shape),
                 object,
-            }) => validate_edge(&Edge::new(*shape, object.clone()))?,
-            Some(EdgeFilter {
-                shape: None,
-                object,
-            }) => validate_form(object)?,
-            None => {}
+            }) => validate_edge(&Edge::new(*shape, object.clone())),
+            Some(EdgeFilter { object, .. }) => validate_form(object),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
-/// A handle, resolved as far as the index can resolve it — **the cure for a bare
-/// hit**. A result that says only `person:homer-simpson` makes the reader spend a second
-/// call to learn whether that is Homer Simpson, and a third to learn he is also Max Power.
-///
-/// `name` is `None` when the handle resolves to no entity the index holds. That
-/// is the orphan case and it is left visibly empty rather
-/// than filled with the handle: a missing name is a fact about the store, and
-/// papering over it is how the split brain stayed invisible in the first place.
+/// **One result**: what was found, whole, and the words around the match. What surrounds it an
+/// answer reads from the same moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntityRef {
-    /// The handle itself — always present, always what an edit or a follow-up
-    /// query takes.
-    pub id: EntityId,
-    /// The kind the handle declares. `None` only for an id whose grammar is
-    /// broken, which a tolerant reader can still hand back.
-    pub kind: Option<EntityKind>,
-    /// The display name, when the handle names an entity the index knows.
-    pub name: Option<String>,
-    /// The other names it answers to. Empty is the ordinary case — and also
-    /// what an unresolved handle carries, because there are none to report,
-    /// not because they are unknown. That is why this is a list where `name` is
-    /// an option: absent and none-at-all are the same answer here.
-    pub aliases: Vec<String>,
+pub struct Hit {
+    pub found: Found,
+    /// Empty for a thing, which is found by its names.
+    pub passage: String,
 }
 
-impl EntityRef {
-    /// A handle nobody has resolved: the kind its grammar declares, no name.
-    pub fn unresolved(id: EntityId) -> Self {
-        EntityRef {
-            kind: id.kind(),
-            id,
-            name: None,
-            aliases: Vec::new(),
-        }
-    }
-
-    /// A handle resolved against the entity it names.
-    ///
-    /// The aliases, **not** [`Entity::labels`]: labels lead with the display
-    /// name, which is already `name` here, and repeating it would make one
-    /// label read as two.
-    pub fn resolved(entity: &Entity) -> Self {
-        EntityRef {
-            id: entity.id.clone(),
-            kind: Some(entity.kind),
-            name: Some(entity.name.clone()),
-            aliases: entity.aliases.clone(),
-        }
-    }
-}
-
-/// **What became of the claim a derivation was worked out from.**
-///
-/// A derivation is a reading of another claim, and a reading stops being good
-/// when what it read is archived. Nothing on a hit said so, so a gloss went on
-/// being served as an answer long after the claim under it stopped being
-/// current.
-///
-/// **Three states, because "the source stands" and "jojobot cannot see the
-/// source" are different claims** and a reader acts on each of them
-/// differently. It is the distinction [`Coverage`] draws over a whole half of
-/// the corpus, drawn here over one link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SourceStanding {
-    /// The source is in the index, and still current.
-    Stands,
-    /// **The source stopped being current after this was worked out from
-    /// it** — replaced by a later claim, or taken back outright.
-    ///
-    /// ⛔️ Not [`Stands`](Self::Stands): the source did not stand, whichever
-    /// of the two it was, which is the case this marker exists for. One
-    /// status covers both on the source's own row ([`FactStatus::Archived`]),
-    /// so a reader here gets the same one answer: *your source is no longer
-    /// current, and a replacement, if there is one, is an ordinary claim
-    /// naming this one as [`Fact::derived_from`]*.
-    Archived,
-    /// **The index does not hold the source, so nothing can be said about it.**
-    ///
-    /// ⛔️ Never collapse this into [`Stands`](Self::Stands). A reader told a
-    /// citation is good on the strength of a record nobody read is being
-    /// vouched for by silence, which is the one thing this marker exists to
-    /// stop.
-    Unreadable,
-}
-
-impl SourceStanding {
-    /// The wire token this standing is written as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            SourceStanding::Stands => "stands",
-            SourceStanding::Archived => "archived",
-            SourceStanding::Unreadable => "unreadable",
-        }
-    }
-}
-
-/// One result. **Typed, and in one list with the others** — the caller is told
-/// what each hit is rather than having to guess from its shape.
-///
-/// Every variant arrives **with its surroundings**: an answer that is only a row
-/// leaves the reader to go and find out what it is attached to, and the reader
-/// is an assistant that will simply not bother. So a fact names the entities it
-/// is about and sits on, and an entity carries the edges its facts draw.
+/// What a search finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Hit {
-    /// An entity matched by handle or name.
-    Entity {
-        /// The entity itself.
-        entity: Entity,
-        /// The doc that carries it.
-        doc_id: String,
-        /// The edges its facts draw — where this entity sits in the graph,
-        /// deduped and in first-seen order. Empty unless the query asked for links.
-        edges: Vec<Edge>,
-        /// **How this THING answers the type the query named**, when it named
-        /// one: the keys its records carry between them, the keys they lack by
-        /// name, and any whose value is not what the type said it holds.
-        ///
-        /// `None` when the query named no type. It is never `None` for a hit a
-        /// type query returned — a thing that answers none of a type's keys is
-        /// not a match at all, so it is not in the answer to be reported on.
-        ///
-        /// **Boxed** so that the one variant carrying it does not set the size
-        /// of every hit in a result list.
-        answers: Option<Box<types::Match>>,
-    },
-    /// A fact matched by content, details, or a filter. Carried **whole** — the
-    /// row, not a snippet — because the answer usually IS the row, and its
-    /// address is what an edit needs.
-    Fact {
-        /// The fact, address and all.
-        ///
-        /// **Boxed** for the reason [`Hit::Entity::answers`] is: a row is by
-        /// far the biggest thing any variant carries, and unboxed it sets the
-        /// size of every hit in a result list — most of which are not rows.
-        fact: Box<Fact>,
-        /// The entity the fact is about, resolved.
-        subject: EntityRef,
-        /// The entity whose doc holds the row, resolved. Usually the same as
-        /// `subject`; when it is not, that difference is the thing worth seeing.
-        home: EntityRef,
-        /// **What became of the claim this one was worked out from.**
-        ///
-        /// `None` when this claim was worked out from nothing — the ordinary
-        /// case, and an absence rather than an unknown.
-        source: Option<SourceStanding>,
-        /// **The claim that took this one's place**, when this one is archived
-        /// and a later claim names it as [`Fact::derived_from`].
-        ///
-        /// `None` is an ordinary answer and says less than it looks: an
-        /// archived claim nobody replaced, one taken back, and an active claim
-        /// all carry nothing here.
-        superseded_by: Option<FactAddress>,
-    },
-    /// A message matched in a mailbox — **unmistakably mail**, and carrying the
-    /// whole envelope: which box, what state it is in, who sent it, and the id
-    /// `read_message` takes. Without those, a mail hit reads as an anonymous
-    /// paragraph and a reader cannot tell live work from an archived report.
-    ///
-    /// The body arrives as a snippet, not whole: a message is often pages, and
-    /// its id is right there for taking delivery of the rest.
-    Message {
-        /// The message, envelope and all. Its `body` is the whole stored text;
-        /// what a caller is shown around the match is `snippet`.
-        message: Message,
-        /// The matching text with enough around it to read.
-        snippet: String,
-    },
-    /// **A beat from a session's chronology, matched by its text** — a bot's
-    /// own working history, reachable the way everything else is.
-    ///
-    /// **Owner-scoped, and that is what makes it safe to index at all.** A
-    /// session is one bot's account of its own run; another bot's is not
-    /// theirs to read. The rule lives on who may see a hit rather than on
-    /// whether the record is in the index, because keeping it out cost a bot
-    /// access to its own work and bought nothing the scoping does not.
-    ///
-    /// **It ranks below every other kind.** A session is context rather than
-    /// an answer: reachable when it is what you are looking for, never
-    /// crowding out what a search is usually for.
-    Session {
-        /// Which run it belongs to, so a caller can resume or read on.
-        session: SessionId,
-        /// The bot whose run it is — the owner the scoping is measured
-        /// against, and never somebody else's.
+pub enum Found {
+    Thing(Entity),
+    Claim(Box<Fact>),
+    /// What somebody wrote on the page of a thing.
+    Page(Entity),
+    Letter(Message),
+    /// An entry of a run. It ranks below all else, because a run is context and seldom the answer.
+    Beat {
+        run: SessionId,
         bot: EntityId,
-        /// What the session says it is working on, when it still has one:
-        /// the line that tells two runs apart.
+        /// What the run says it is working on, which tells two runs apart.
         working_on: Option<String>,
-        /// The matching text with enough around it to read.
-        snippet: String,
-        /// The beat's whole text. Two beats of one run with equal text are one passage.
-        passage: String,
     },
-    /// Human prose matched inside a document body.
-    Prose {
-        /// The doc that carries it.
-        doc_id: String,
-        /// The doc's title.
-        title: String,
-        /// The entity whose doc this is, when it is an entity doc at all —
-        /// whole, not a bare handle.
-        entity: Option<Entity>,
-        /// The edges that entity's facts draw; empty for a doc that is nobody's, and unless
-        /// the query asked for links.
-        edges: Vec<Edge>,
-        /// The matching text with enough around it to read.
-        snippet: String,
-    },
+}
+
+impl Hit {
+    pub fn thing(&self) -> Option<&Entity> {
+        match &self.found {
+            Found::Thing(thing) => Some(thing),
+            _ => None,
+        }
+    }
+
+    pub fn claim(&self) -> Option<&Fact> {
+        match &self.found {
+            Found::Claim(claim) => Some(claim),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -746,7 +408,7 @@ mod tests {
     #[test]
     fn a_zero_limit_is_refused() {
         let query = SearchQuery {
-            limit: 0,
+            limit: Some(0),
             ..SearchQuery::text("shelbyville")
         };
         assert!(matches!(

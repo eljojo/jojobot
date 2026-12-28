@@ -5,7 +5,7 @@
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::graph::{Along, Direction, FieldFilter, Follow, GraphQuery};
 use jojobot_domain::memory::testing::walked::walk;
-use jojobot_domain::memory::types::{Compare, DeclaredType, Field, Origin, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
 
@@ -56,11 +56,7 @@ async fn a_recall_keeping_by_a_date_is_licensed_by_a_declaration_just_made() {
         along: Along::Relation("owner".into()),
         direction: Some(Direction::In),
         depth: 1,
-        keeping: vec![FieldFilter::comparing(
-            "born",
-            Compare::Before,
-            "2020-01-01",
-        )],
+        keeping: vec![FieldFilter::comparing("born", "before", "2020-01-01")],
         fits_type: None,
     });
     let selected = walk(&reads_of(&seam), &query)

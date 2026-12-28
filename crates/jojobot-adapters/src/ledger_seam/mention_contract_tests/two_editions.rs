@@ -76,11 +76,10 @@ async fn found(harness: &LogHarness, address: &FactAddress) -> Option<String> {
         .search(&SearchQuery::text("milhouse"))
         .expect("search answers")
         .hits
-        .into_iter()
-        .find_map(|hit| match hit {
-            Hit::Fact { fact, .. } if fact.address() == *address => fact.details,
-            _ => None,
-        })
+        .iter()
+        .filter_map(Hit::claim)
+        .find(|claim| claim.address() == *address)
+        .and_then(|claim| claim.details.clone())
 }
 
 /// The claim events the log holds, each as the text it is held as.

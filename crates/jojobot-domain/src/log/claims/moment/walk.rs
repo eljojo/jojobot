@@ -141,8 +141,10 @@ impl<'m> Thing<'m> {
             return Ok(Reached::Dropped);
         }
         let (kinds, kind) = (self.now.kind_set(), Some(self.row.kind.as_token()));
-        let mut tests = follow.keeping.iter().map(|field| field.as_filter());
-        let refused = tests.find_map(|test| test.validate(&kinds, self.now.declared(), kind).err());
+        let refused = follow.keeping.iter().find_map(|asked| {
+            let judged = asked.filter.validate(&kinds, self.now.declared(), kind);
+            judged.err()
+        });
         if let Some(because) = refused {
             return Ok(Reached::Unlicensed(because));
         }

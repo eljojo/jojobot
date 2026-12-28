@@ -63,6 +63,32 @@ async fn a_handle_needs_every_part_of_it() {
     s.wrap("asked for one person by handle").await;
 }
 
+/// A handle says nothing about who that is, and a question may use the nickname, so a claim comes
+/// with every name of the thing it is about.
+#[tokio::test]
+async fn a_claim_is_found_with_every_name_of_the_thing_it_is_about() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("person:milhouse", "Milhouse").await;
+    let names = json!({"handle": "person:milhouse", "aliases": ["Thrillhouse"]});
+    s.call("update_entity", names).await;
+    s.fact("person:milhouse", "waters the lawn").await;
+
+    let found = hits(&s, json!({"query": "lawn"})).await;
+    assert_eq!(
+        found[0]["parent"],
+        json!({
+            "id": "person:milhouse",
+            "type": "Person",
+            "name": "Milhouse",
+            "alternateName": ["Thrillhouse"],
+        }),
+        "{found:?}"
+    );
+
+    s.wrap("asked who waters the lawn").await;
+}
+
 #[tokio::test]
 async fn a_question_without_a_word_beside_a_filter_answers_by_the_filter() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;

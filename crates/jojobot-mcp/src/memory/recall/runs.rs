@@ -21,27 +21,10 @@ use super::show::{Row, Show};
 use super::trail::Trail;
 use super::*;
 
-impl Jojobot {
-    /// The answer to a question about runs or weeks, by the bot that asks it.
-    pub(super) fn recall_runs(
-        &self,
-        show: &Show<'_>,
-        more: Vec<Layer>,
-        asker: Option<&Caller>,
-    ) -> Result<Answer, McpError> {
-        match show.runs(asker.map(|asker| &asker.bot)) {
-            Ok(mut parts) => {
-                parts.layers.extend(more);
-                Ok(self.shown(show, parts))
-            }
-            Err(error) => memory_declined("recall", error),
-        }
-    }
-}
-
 impl Show<'_> {
-    fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, MemoryError> {
-        let (select, name) = (self.select, self.select.subject.as_ref());
+    pub(super) fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, MemoryError> {
+        let (select, passes) = (&self.query.select, self.query.passes);
+        let name = select.subject.as_ref();
         let of_runs = name.and_then(EntityId::kind).or(select.kind) == Some(EntityKind::SESSION);
         let (kind, noun, whose) = match of_runs {
             true => (
@@ -115,7 +98,7 @@ impl Show<'_> {
         let nothing = select.roots || fields.any(|field| field.scope == graph::Scope::Record);
         docs.retain(|doc| named || !nothing && near(doc) && tree.holds(&doc.fields));
         // A run owes nothing, is no work to start and waits for no review.
-        let (passes, mut dropped) = (self.passes, Dropped::default());
+        let mut dropped = Dropped::default();
         if passes.owed_on.is_some() && !docs.is_empty() {
             let count = BTreeMap::from([(kind.as_token().to_string(), docs.len())]);
             dropped.owes_nothing.insert(LeftOut::NoSchedule, count);
@@ -131,8 +114,10 @@ impl Show<'_> {
         if let Some(order) = &select.order {
             let (kinds, kind) = (self.now.kind_set(), select.kind.map(|kind| kind.as_token()));
             let declared = self.now.declared();
-            let ordered = order.sort(&mut docs, |doc| Some(&doc.fields), &kinds, declared, kind);
-            picked.ordered = Some(ordered);
+            let by = |doc: DocScan| (doc.fields.get(&order.key).cloned(), doc);
+            let mut keyed: Vec<_> = docs.into_iter().map(by).collect();
+            picked.ordered = Some(order.sort(&mut keyed, &kinds, declared, kind));
+            docs = keyed.into_iter().map(|(_, doc)| doc).collect();
         }
         let things = docs.iter().map(|doc| ObjectId(doc.doc_id.clone()));
         picked.things = things.collect();
@@ -185,7 +170,7 @@ impl Show<'_> {
         let Some(asker) = asker else {
             return (Vec::new(), others);
         };
-        let named = self.select.subject.as_ref().map(EntityId::slug);
+        let named = self.query.select.subject.as_ref().map(EntityId::slug);
         // A bot is never refused its own runs.
         let own = runs_of(self.now, &Actor::Bot(asker.clone()), asker).unwrap_or_default();
         let doc = |run: jojobot_query_api::Listed<'_>| {
@@ -259,21 +244,25 @@ impl Show<'_> {
         self.answers(&doc.fields, &mut row);
         let wrote = doc.fields.get("beats").is_some_and(|beats| beats != "0");
         if thing.kind == EntityKind::SESSION {
-            match self.args.prose {
-                Some(true) => row.put("prose", self.chronology(&thing.id)),
-                _ => row.left.account.prose += usize::from(wrote),
+            match self.query.include.prose {
+                true => row.put("prose", self.chronology(&thing.id)),
+                false => row.left.account.prose += usize::from(wrote),
             }
             row.trail = self.run_trail(&thing.id);
-        } else if let Some(graph::Trace::Key(key)) = self.trace {
+        } else if let Some(graph::Trace::Key(key)) = &self.query.history {
             let note = "a usage record is computed when it is read and nobody writes it, so it has \
                         no write history";
             let head = json!({ "key": key, "note": note });
             row.trail = Some(Trail::new("history", "writes", head, Vec::new()));
         }
-        if self.include.facts {
+        if self.query.include.facts {
             row.put("facts", Vec::<Value>::new());
         }
-        if ships_held(self.args.held, self.include.facts, names_keys(self.keys)) {
+        if ships_held(
+            self.args.held,
+            self.query.include.facts,
+            names_keys(self.keys),
+        ) {
             row.put("held", held_json(&[], self.day));
         }
         match self.args.backing {

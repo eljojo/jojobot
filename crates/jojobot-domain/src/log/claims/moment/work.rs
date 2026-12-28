@@ -3,8 +3,7 @@
 use super::*;
 use crate::attention::{Carrier, Due, Owes, Unreadable, owes_as, shipped, unreadable_because};
 use crate::memory::done_gate::NeedsRead;
-use crate::memory::filter::Subject;
-use crate::memory::readiness::{Ask, Blocker, DEPENDS_ON, blocked_by};
+use crate::memory::readiness::{Ask, Blocker, DEPENDS_ON, Subject, blocked_by};
 use crate::memory::review;
 use crate::memory::types::list_items;
 
@@ -39,7 +38,7 @@ impl LeftOut {
 
 /// **The questions that need more of a thing than its values**, asked of the things a
 /// selection matched. Each drops things, counts them, and may set the order.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Passes {
     pub owed_on: Option<Date>,
     pub ready: Option<Ask>,

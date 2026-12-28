@@ -649,11 +649,14 @@ impl EdgeShape {
     /// Both filter the same shape. Writes
     /// stay on [`Self::from_token`], because a drawn edge is only ever drawn
     /// by its token.
-    pub fn from_word(word: &str) -> Option<Self> {
-        let word = word.trim();
-        Self::ALL
-            .into_iter()
-            .find(|s| s.as_token() == word || s.as_name() == word)
+    pub fn asked(raw: &str) -> Result<Self, String> {
+        let word = raw.trim();
+        let mut shapes = Self::ALL.into_iter();
+        let named = shapes.find(|s| s.as_token() == word || s.as_name() == word);
+        named.ok_or_else(|| {
+            let written = Self::ALL.map(|shape| shape.as_token()).join(", ");
+            format!("shape must be one of {written}, got '{raw}'")
+        })
     }
 
     /// The kind this shape's object must be, or `None` where any kind will do.

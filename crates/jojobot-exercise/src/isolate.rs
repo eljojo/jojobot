@@ -12,10 +12,8 @@
 //!
 //! This module is the fix, and it is deliberately narrow: given the blob and
 //! a subject, return only the text of that subject's own facts — every
-//! rendered fact carries its subject under `subject.id`, or `parent.id` when
-//! they are the same (see
-//! `wire::hit_json`'s `Hit::Fact` arm), so no second read is needed to know
-//! which ones are whose.
+//! claim a search serves carries the thing it is about under `parent.id`, so no
+//! second read is needed to know which ones are whose.
 
 use serde_json::Value;
 

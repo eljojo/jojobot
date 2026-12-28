@@ -247,7 +247,6 @@ pub const ORDINARY: &[&str] = &[
     "view:board",
     "view:colleagues",
     "view:contract-no-such-view",
-    "view:contract-asked-by-view",
     "view:contract-supplied-rename-target",
     "view:due",
     "view:lists",

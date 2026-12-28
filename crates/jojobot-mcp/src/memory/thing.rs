@@ -173,7 +173,7 @@ impl Jojobot {
             *under_its_maker = new.parent.is_none() && !at_the_root;
             // A new bot is on every other bot's start, so each is weighed before and after.
             if new.id.kind() == Some(EntityKind::BOT) {
-                let now = self.reads.moment(self.clock().now(), None);
+                let now = self.moment(None);
                 let now = now.map_err(|unread| call.declined(unread))?;
                 floors = Some(self.boot_floors_of_bots(&now, &call.reads));
             }

@@ -229,13 +229,7 @@ pub(super) async fn assert_log_links(
                 })
                 .await
                 .unwrap();
-            let facts: Vec<_> = hits
-                .iter()
-                .filter_map(|hit| match hit {
-                    Hit::Fact { fact, .. } => Some(fact),
-                    _ => None,
-                })
-                .collect();
+            let facts: Vec<_> = hits.iter().filter_map(Hit::claim).collect();
             assert_eq!(
                 facts.iter().map(|fact| fact.address()).collect::<Vec<_>>(),
                 vec![claim.address()]

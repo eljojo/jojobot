@@ -39,9 +39,7 @@ async fn selected(
             include: graph::Include {
                 facts: false,
                 prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
             ..graph::GraphQuery::default()
         },
@@ -366,13 +364,11 @@ async fn an_ordering_on_the_schedule_date_is_licensed_by_the_kind() {
         &store.reads,
         graph::Selection {
             kind: Some(EntityKind::RHYTHM),
-            fields: vec![graph::FieldFilter {
-                key: Some("counts_from".to_string()),
-                value: Some("2026-06-01".to_string()),
-                compare: jojobot_domain::memory::types::Compare::After,
-                scope: graph::Scope::Thing,
-                tree: None,
-            }],
+            fields: vec![graph::FieldFilter::comparing(
+                "counts_from",
+                "after",
+                "2026-06-01",
+            )],
             ..graph::Selection::default()
         },
     )
@@ -483,9 +479,7 @@ async fn the_required_keys_are_the_ones_the_loop_actually_writes() {
             include: graph::Include {
                 facts: false,
                 prose: false,
-                stood_for: false,
-                counted: false,
-                status: None,
+                ..graph::Include::default()
             },
             ..graph::GraphQuery::default()
         },

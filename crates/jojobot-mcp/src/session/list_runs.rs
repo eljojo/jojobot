@@ -88,8 +88,7 @@ impl Jojobot {
         // beats. The shared reader says who may read a bot's runs (rule 444).
         // Run totals reflect the last count flush.
         let now = self
-            .reads
-            .moment(self.clock().now(), caller.day)
+            .moment(Some(&caller))
             .map_err(crate::answer::lane_error)?;
         let asker = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
         // A bot asking for its own runs is never refused them.

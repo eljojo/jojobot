@@ -4,7 +4,7 @@
 //! finished, and nothing is held under `waiting_on`. [`blocked_by`] answers the
 //! question and says what stops the work: which dependency, or what it waits on.
 //! Work is ready exactly when nothing stops it. The cases check that answer
-//! against a filter tree, which states the rule a second way.
+//! against a second statement of the rule.
 //!
 //! **One hop.** A dependency is finished or it is not. What stops the
 //! dependency is its own record's business, so a cycle reads as blocked on both
@@ -12,9 +12,28 @@
 
 use super::EntityId;
 use super::completion::{Completion, completion};
-use super::filter::{Lookup, Subject};
 use super::types::list_items;
 use std::collections::BTreeMap;
+
+/// **A thing as this question sees it**: what kind it is, what it holds, and whether
+/// it was archived.
+#[derive(Debug, Clone, Copy)]
+pub struct Subject<'a> {
+    /// The kind token, for the questions that depend on it.
+    pub kind: &'a str,
+    /// The thing's folded fields.
+    pub fields: &'a BTreeMap<String, String>,
+    /// Whether the thing is archived.
+    pub archived: bool,
+}
+
+/// **The things a reference list can name, and the instance's own record.**
+pub trait Lookup {
+    /// The thing this handle names now, or `None` when it names nothing.
+    fn thing(&self, handle: &str) -> Option<Subject<'_>>;
+    /// The instance's own fields: what its status words mean.
+    fn instance(&self) -> &BTreeMap<String, String>;
+}
 
 /// The key a piece of work holds the things it needs finished first under.
 pub const DEPENDS_ON: &str = "depends_on";

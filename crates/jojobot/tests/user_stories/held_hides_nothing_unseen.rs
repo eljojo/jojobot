@@ -10,9 +10,8 @@ use serde_json::{Value, json};
 
 use super::dsl::{Session, Story};
 
-/// What every rendering of a thing carries and no read is asked for, so a session that held the
-/// thing may be served its handle alone though an answer said one of these for the first time.
-const ON_EVERY_RENDERING: [&str; 2] = ["/hit", "/type"];
+/// How a search frames what it found, which is nothing of the thing.
+const FRAME: &str = "/hit";
 
 /// The words of a claim. A search shows them as one passage, cut from the claim and its note, and
 /// every other read as two keys, so each paragraph counts by itself.
@@ -33,7 +32,7 @@ fn values(answer: &Value, of: &str, at: &str, out: &mut BTreeSet<String>) {
             }
         }
         Value::Array(items) => items.iter().for_each(|item| values(item, of, at, out)),
-        _ if of.is_empty() || ON_EVERY_RENDERING.contains(&at) => {}
+        _ if of.is_empty() || at == FRAME => {}
         Value::String(words) if WORDS.contains(&at) => {
             out.extend(words.split("\n\n").map(|said| format!("{of} says {said}")));
         }
@@ -121,13 +120,19 @@ async fn no_read_of_a_thing_hides_a_value_the_session_was_not_served() {
         args.as_object_mut().expect("arguments").extend(more);
         ("recall", args)
     };
+    // Two passages of one claim, each too far from the other to be served with it.
+    let far = "and then the shelf was swept, ".repeat(40);
+    s.fact(
+        "thing:kettle",
+        &format!("the marmalade boiled over, {far}and the cinnamon burned"),
+    )
+    .await;
     let reads = [
         of(json!({})),
         of(json!({"facts": true})),
         of(json!({"facts": true, "details": true})),
         of(json!({"facts": true, "status": "active"})),
         of(json!({"facts": true, "review_marks": true})),
-        of(json!({"record_keys": ["content", "standing"]})),
         of(json!({"backing": true})),
         of(json!({"counted": true})),
         of(json!({"keys": ["colour"]})),
@@ -143,7 +148,36 @@ async fn no_read_of_a_thing_hides_a_value_the_session_was_not_served() {
             "search",
             json!({"query": "painted", "details": true, "include_links": true}),
         ),
+        ("search", json!({"query": "marmalade"})),
+        ("search", json!({"query": "cinnamon"})),
     ];
+    hides_nothing_unseen(&s, &reads).await;
+}
+
+/// Key by key, because two that are new together would hide each other.
+#[tokio::test]
+async fn no_read_of_one_key_of_a_claim_hides_it_from_a_session_that_was_not_served_it() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:homer", "Homer").await;
+    s.add("thing:kettle", "The Kettle").await;
+    let claim = s
+        .call(
+            "capture",
+            json!({"subject": "thing:kettle", "content": "painted green", "details": "the tin",
+                   "provenance": "testimony", "shape": "connection", "object": "person:homer",
+                   "sets": {"colour": "green"}}),
+        )
+        .await
+        .field("address");
+    s.correct(&claim, "painted green twice").await;
+
+    let keys = "standing status recorded_at revision_count edge sets details";
+    let one_key = |key| {
+        let shown =
+            json!({"subject": "thing:kettle", "record_keys": ["content", "provenance", key]});
+        ("recall", shown)
+    };
+    let reads: Vec<_> = keys.split(' ').map(one_key).collect();
     hides_nothing_unseen(&s, &reads).await;
 }
 

@@ -494,7 +494,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
  {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
-    use jojobot_domain::memory::search::{Hit, SearchQuery};
+    use jojobot_domain::memory::search::SearchQuery;
 
     let pool = store("claims-import-relist-supplied-name").await;
     let supplied = supplied_view("view:loops");
@@ -569,7 +569,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
             .expect("search ok")
             .hits
             .iter()
-            .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == view))
+            .any(|hit| hit.thing().is_some_and(|thing| thing.id == view))
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(

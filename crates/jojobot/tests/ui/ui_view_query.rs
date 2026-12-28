@@ -6,8 +6,9 @@ use crate::ui_views::{
     memory_with_a_board, memory_with_views, put_entity, recall_body, set_fields,
 };
 use jiff::civil::Date;
+use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::memory::kinds::NotAKind;
+use jojobot_domain::memory::kinds::KindSet;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
@@ -1047,15 +1048,40 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
         "view:gamma",
         &[
             ("selects", "work"),
-            ("inputs", "q: text? = a\"b"),
-            ("where", "name = $q"),
+            ("inputs", "q: text? = soon"),
+            ("where", "runs_out <= $q"),
         ],
     )
     .await;
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
+    let queries = QueryHandle::new(board.reads(), Clock::default());
     let view = run(&queries.moment().unwrap(), "view:gamma", &[]);
     assert_eq!(view.inputs.len(), 1);
     assert!(matches!(view.outcome, ViewOutcome::Refused(_)));
+}
+
+/// A value is never read as a part of the line, so a quote in it is one of its characters.
+#[tokio::test]
+async fn a_quote_in_an_inputs_value_is_a_character_of_the_value() {
+    let (board, queries) = fixture().await;
+    let memory = &board.stack.harness.writes;
+    put(memory, "work:sigma", &[("size", "a \"b\" c")]).await;
+    memory
+        .add_entity(NewEntity::new(
+            EntityId("view:gamma".into()),
+            "The saved view",
+            "the fixture roster",
+        ))
+        .await
+        .unwrap();
+    let view = [
+        ("selects", "work"),
+        ("inputs", "q: text"),
+        ("where", "size = $q"),
+    ];
+    put(memory, "view:gamma", &view).await;
+    let moment = queries.moment().unwrap();
+    let view = run(&moment, "view:gamma", &[("q", "a \"b\" c")]);
+    assert_eq!(answered(&moment, &view), ["work:sigma"]);
 }
 
 async fn fixture() -> (LogBoard, QueryHandle) {
@@ -1092,7 +1118,7 @@ async fn fixture() -> (LogBoard, QueryHandle) {
         memory.add_entity(entity).await.unwrap();
         put(memory, handle, &fields).await;
     }
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
+    let queries = QueryHandle::new(board.reads(), Clock::default());
     (board, queries)
 }
 
@@ -1121,7 +1147,7 @@ fn run(now: &Moment, view: &str, inputs: &[(&str, &str)]) -> ViewAnswer {
 
 /// The things a view answered with, by handle.
 fn answered(now: &Moment, answer: &ViewAnswer) -> Vec<String> {
-    let ViewOutcome::Answered(picked, _) = &answer.outcome else {
+    let ViewOutcome::Answered(_, picked, _) = &answer.outcome else {
         panic!("the view answers")
     };
     let handle = |object| {
@@ -1140,7 +1166,7 @@ async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done()
     let now = queries.moment().unwrap();
     let answer = run(&now, "view:board", &[("project", "project:atlas")]);
     assert_eq!(answered(&now, &answer).len(), 2);
-    let ViewOutcome::Answered(picked, _) = &answer.outcome else {
+    let ViewOutcome::Answered(_, picked, _) = &answer.outcome else {
         panic!("the board answers")
     };
     let project = EntityId("project:atlas".into());
@@ -1291,16 +1317,10 @@ async fn a_view_with_a_blank_selects_is_refused_and_one_that_selects_a_kind_list
     // verb gives it, and it sits in a paragraph, not elsewhere on the page. The
     // expected text comes from the resolver's error, so the case follows the
     // verb's words and quotes none of the page's.
-    let resolver = NotAKind::NotDeclared {
-        token: String::new(),
-        known: Vec::new(),
-    }
-    .to_string();
-    let reason = jojobot_ui::pages::escape(
-        resolver
-            .split_once(". ")
-            .map_or(resolver.as_str(), |(head, _)| head),
-    );
+    let resolver = KindSet::shipped()
+        .named("")
+        .expect_err("a blank names no kind");
+    let reason = jojobot_ui::pages::escape(&resolver);
     assert!(
         paragraphs(&refused).any(|paragraph| paragraph.contains(&reason)),
         "the page gives the verb's reason in a paragraph: {refused}"

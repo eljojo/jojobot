@@ -5,25 +5,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{Dropped, Moment, Picked};
-use jojobot_domain::memory::types::DeclaredType;
-use jojobot_domain::memory::{EntityId, MemoryError, completion, graph, kinds, readiness};
-use jojobot_domain::memory::{EntityKind, view_inputs};
+use jojobot_domain::log::claims::{Dropped, Moment, Picked, Thing};
+use jojobot_domain::memory::graph::{Asked, GraphQuery};
+use jojobot_domain::memory::view_inputs::{self, InputDecl};
+use jojobot_domain::memory::{EntityId, EntityKind, MemoryError, completion, kinds};
 
-use crate::Question;
-
-/// What a view came to, and what its page needs around the answer.
+/// The inputs a view takes, and what it came to.
 pub struct ViewAnswer {
-    /// The inputs the view takes.
-    pub inputs: Vec<view_inputs::InputDecl>,
-    /// The keys the view shows.
-    pub shown: Vec<String>,
-    pub ready: Option<readiness::Ask>,
+    pub inputs: Vec<InputDecl>,
     pub outcome: ViewOutcome,
 }
 
 pub enum ViewOutcome {
-    Answered(Picked, Dropped),
+    /// The question it asked, and what that kept and dropped.
+    Answered(Box<GraphQuery>, Picked, Dropped),
     /// A required input was not sent, so nothing was asked.
     NeedsInputs,
     /// The question cannot run, and why.
@@ -38,83 +33,54 @@ pub fn run_view(
     sent: &BTreeMap<String, String>,
     clock: &Clock,
 ) -> Result<ViewAnswer, MemoryError> {
-    let record = now.thing(view)?;
-    let asked = graph::asked_by_view(&record.fields()?, &record.claims()?);
-    let today = clock.today_in(&now.frame());
-    let inputs = view_inputs::parse(asked.inputs.as_deref().unwrap_or("")).unwrap_or_default();
+    let view = now.thing(view)?;
+    let fields = view.fields()?;
+    let inputs = fields.get(view_inputs::KEY).map_or("", String::as_str);
+    let inputs = view_inputs::parse(inputs).unwrap_or_default();
     let mut given = sent.clone();
     given.retain(|name, value| {
         inputs.iter().any(|input| input.name == *name) && !value.trim().is_empty()
     });
-    let bound = view_inputs::bind(view.as_str(), &inputs, &given, now, today);
-    let mut answer = ViewAnswer {
-        inputs,
-        shown: asked.keys.clone().unwrap_or_default(),
-        ready: asked.ready,
-        outcome: ViewOutcome::NeedsInputs,
-    };
-    if given.is_empty() && bound.is_err() {
-        return Ok(answer);
-    }
-    answer.outcome = match picked_by(now, view, asked, &given, today) {
-        Ok((picked, dropped)) => ViewOutcome::Answered(picked, dropped),
-        Err(MemoryError::InvalidQuery(words)) => ViewOutcome::Refused(words),
-        Err(refused)
-            if matches!(refused, MemoryError::UnknownEntity { .. })
-                || refused.is("ViewNarrowsNothing") =>
-        {
-            ViewOutcome::Refused(refused.to_string())
+    let outcome = if given.is_empty() && inputs.iter().any(InputDecl::is_required) {
+        ViewOutcome::NeedsInputs
+    } else {
+        match asked_by(now, &view, &given, clock.today_in(&now.frame())) {
+            Ok((query, picked, dropped)) => ViewOutcome::Answered(Box::new(query), picked, dropped),
+            Err(MemoryError::InvalidQuery(words)) => ViewOutcome::Refused(words),
+            Err(refused @ (MemoryError::UnknownEntity { .. } | MemoryError::Declined(_))) => {
+                ViewOutcome::Refused(refused.to_string())
+            }
+            Err(error) => ViewOutcome::Unreadable(error),
         }
-        Err(error) => ViewOutcome::Unreadable(error),
     };
-    Ok(answer)
+    Ok(ViewAnswer { inputs, outcome })
 }
 
-fn picked_by(
+fn asked_by(
     now: &Moment,
-    view: &EntityId,
-    asked: graph::Asked,
+    view: &Thing<'_>,
     given: &BTreeMap<String, String>,
     today: jiff::civil::Date,
-) -> Result<(Picked, Dropped), MemoryError> {
-    let refused = |words: String| MemoryError::InvalidQuery(words);
-    let (asked, parent) = asked
-        .filled(view.as_str(), given, now, today)
-        .map_err(|error| refused(error.words))?;
-    let kinds = now.kind_set();
-    let kind = asked
-        .selects
-        .as_deref()
-        .map(|token| kinds.resolve(token.trim()))
-        .transpose();
-    let kind = kind.map_err(|why| refused(why.to_string()))?;
-    if asked.ready.is_some() && kind.is_some_and(|kind| kind != EntityKind::WORK) {
-        return Err(refused(
-            "it asks what is ready, which only work answers.".into(),
-        ));
-    }
-    let named = |name: &String| {
-        let declared = DeclaredType::named(now.declared(), name).cloned();
-        declared.ok_or_else(|| refused(format!("no declared type is called '{name}'")))
+) -> Result<(GraphQuery, Picked, Dropped), MemoryError> {
+    // A page shows what a view selects and never walks from it, so a walk that cannot be asked
+    // stops no page.
+    let asked = Asked {
+        follow: None,
+        ..Asked::of_view(view, given, today)?
     };
-    let answers_type = asked.answers_type.as_ref().map(named).transpose()?;
-    let question = Question::of_view(view, &asked, kind, answers_type, parent, today)?;
-    question.sound(now)?;
-    let mut picked = now.pick(&question.query.select)?;
-    let dropped = now.pass(&mut picked, &question.passes, None)?;
-    Ok((picked, dropped))
-}
-
-/// **A view that narrows nothing**, with every key that would narrow it and what else narrows the
-/// call. A key written `$name` narrows only when its input is sent.
-pub fn narrows_nothing(view: &EntityId) -> MemoryError {
-    let say = format!(
-        "the view '{view}' narrows nothing as it is asked. A view narrows by one of these keys: {}. \
-         A key written `$name` narrows only when its input is sent. Or ask with a subject, kind, \
-         parent, answers_type or fields of your own beside the view, which win over it",
-        graph::Narrowing::view_keys().join(", ")
-    );
-    jojobot_domain::memory::decline("ViewNarrowsNothing", view, say).into()
+    let query = asked.question()?;
+    let of_work = query
+        .select
+        .kind
+        .is_none_or(|kind| kind == EntityKind::WORK);
+    if query.passes.ready.is_some() && !of_work {
+        let words = "it asks what is ready, which only work answers.";
+        return Err(MemoryError::InvalidQuery(words.into()));
+    }
+    query.sound(now)?;
+    let mut picked = now.pick(&query.select)?;
+    let dropped = now.pass(&mut picked, &query.passes, None)?;
+    Ok((query, picked, dropped))
 }
 
 /// **What a board of these things is laid out by**: the status words it uses, those the operator

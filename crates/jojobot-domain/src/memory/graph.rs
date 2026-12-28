@@ -18,14 +18,18 @@
 
 use std::collections::BTreeMap;
 
+use jiff::civil::Date;
+
 use super::filter::{Filter, Order, Test};
-
 use super::{
-    EdgeShape, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError, types,
-    validate_form,
+    EdgeShape, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError, decline,
+    readiness, types, validate_form,
 };
-use crate::log::claims::State;
+use crate::log::claims::{Moment, Passes};
 
+pub use asked::{Asked, AskedFollow, Word};
+
+mod asked;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 
@@ -71,160 +75,72 @@ impl Scope {
         }
     }
 
-    /// The scope a token names, or nothing when it names none.
-    pub fn of_token(token: &str) -> Option<Scope> {
-        match token.trim() {
-            "thing" => Some(Scope::Thing),
-            "record" => Some(Scope::Record),
-            _ => None,
+    /// The scope a word names. A word left out is the thing.
+    pub fn asked(word: Option<&str>) -> Result<Scope, MemoryError> {
+        match word.map_or("", str::trim) {
+            "" | "thing" => Ok(Scope::Thing),
+            "record" => Ok(Scope::Record),
+            other => Err(MemoryError::InvalidQuery(format!(
+                "scope must be thing or record, got '{other}'"
+            ))),
         }
     }
 }
 
-/// **One key, and optionally the value it must hold.**
-///
-/// `value: None` asks only that the key is carried at all — which is a
-/// different question from any particular value and the one to ask when you
-/// want everything that records a thing rather than everything that records it
-/// one way.
+/// **One thing asked of what is held**, and what it is asked of: one key and its value, or a whole
+/// line over keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldFilter {
-    /// The key, exactly as it is spelled. Matching is structural, so nothing
-    /// has to have declared it.
-    ///
-    /// **`None` asks about the VALUE under any key at all** — *is this held as
-    /// a value anywhere on this thing*, as opposed to sitting in its prose.
-    /// That is what *did somebody record this so it can be asked for later*
-    /// reduces to, and it is the question a caller has when it knows what was
-    /// written and not where it went.
-    ///
-    /// A filter naming neither a key nor a value asks nothing and is refused.
-    pub key: Option<String>,
-    /// The value it must hold, compared whole and trimmed. `None` matches any
-    /// value.
-    pub value: Option<String>,
-    /// **How the two values are compared**, and it is licensed by what the key
-    /// was declared to hold rather than chosen freely. Equality needs no
-    /// declaration and is the default.
-    pub compare: types::Compare,
-    /// **What this is asked of** — what the thing holds, or what one record
-    /// says. [`Scope::Thing`] unless the caller says otherwise.
     pub scope: Scope,
-    /// **A whole expression, as one filter.** When it is here the filter IS this
-    /// tree, asked in `scope`, and `key`, `value` and `compare` say nothing. It is
-    /// how an expression a caller wrote rides where a key filter rides, so it
-    /// narrows a selection and a walk the way a key filter does.
-    pub tree: Option<Filter>,
+    pub filter: Filter,
+    /// Whether it was asked as a line, whose keys have to be known.
+    pub in_words: bool,
 }
 
 impl FieldFilter {
-    /// A filter asking only that the key is there.
-    pub fn key(key: &str) -> Self {
+    /// A line over keys, and what it is asked of.
+    pub fn in_words(scope: Scope, filter: Filter) -> FieldFilter {
         FieldFilter {
-            key: Some(key.trim().to_string()),
-            value: None,
-            compare: types::Compare::Equals,
-            scope: Scope::Thing,
-            tree: None,
-        }
-    }
-
-    /// **A filter asking that SOME key holds this value**, without naming
-    /// which.
-    ///
-    /// **It reads the fields and never the prose**, which is the whole of the
-    /// question: a string somebody wrote into a sentence is not a value
-    /// anything can be asked for later, and an answer that could not tell the
-    /// two apart would be the breadth verb rather than this one.
-    pub fn anywhere(value: &str) -> Self {
-        FieldFilter {
-            key: None,
-            value: Some(value.trim().to_string()),
-            compare: types::Compare::Equals,
-            scope: Scope::Thing,
-            tree: None,
-        }
-    }
-
-    /// A filter asking that the key holds this value.
-    pub fn holding(key: &str, value: &str) -> Self {
-        FieldFilter {
-            value: Some(value.trim().to_string()),
-            ..FieldFilter::key(key)
-        }
-    }
-
-    /// A filter asking that the key's value stands in some relation to this
-    /// one — the ordering a declaration licenses.
-    pub fn comparing(key: &str, compare: types::Compare, value: &str) -> Self {
-        FieldFilter {
-            compare,
-            ..FieldFilter::holding(key, value)
-        }
-    }
-
-    /// **A whole filter tree, asked in one scope** — what an expression reads
-    /// into.
-    pub fn expression(tree: Filter, scope: Scope) -> Self {
-        FieldFilter {
-            key: None,
-            value: None,
-            compare: types::Compare::Equals,
             scope,
-            tree: Some(tree),
+            filter,
+            in_words: true,
         }
     }
 
-    /// **This filter as a leaf of the filter tree**, the one thing a key filter
-    /// is evaluated by. A key with no value asks only that the key is carried;
-    /// a key with a value asks the comparison; no key asks about the value under
-    /// any key at all.
-    pub fn as_filter(&self) -> Filter {
-        if let Some(tree) = &self.tree {
-            return tree.clone();
+    /// **One key filter as a caller says it.** A key alone asks that it is there; a value alone
+    /// asks whether anything holds it, whichever the key, and never reads the prose. A filter
+    /// naming neither asks nothing and is refused.
+    pub fn asked(
+        key: Option<&str>,
+        value: Option<&str>,
+        compare: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<FieldFilter, MemoryError> {
+        let refused = |words: &str| Err(MemoryError::InvalidQuery(words.into()));
+        match (key, value) {
+            (Some(key), _) if key.trim().is_empty() => {
+                return refused("a key filter names no key");
+            }
+            (None, None) => {
+                return refused(
+                    "a key filter names neither a key nor a value, so it asks nothing. Name the \
+                     key to ask what it holds, or name the value to ask whether anything holds it",
+                );
+            }
+            _ => {}
         }
-        match (&self.key, &self.value) {
-            (Some(key), None) => Filter::exists(key),
-            (Some(key), Some(wanted)) => Filter::comparing(key, self.compare, wanted),
-            (None, Some(wanted)) => Filter::anywhere(Test::of(self.compare, wanted)),
-            // Refused before it reaches here; false rather than true so a
-            // filter that asked nothing cannot select everything.
-            (None, None) => Filter::Any(Vec::new()),
-        }
+        Ok(FieldFilter {
+            scope: Scope::asked(scope)?,
+            filter: Filter::leaf(key, Test::named(compare, value)?),
+            in_words: false,
+        })
     }
 }
 
-/// **Every filter of one scope, as one tree.** An AND of leaves, which is how a
-/// list of key filters has always combined.
-fn all_of_scope<'f>(filters: impl Iterator<Item = &'f FieldFilter>, scope: Scope) -> Filter {
-    Filter::All(
-        filters
-            .filter(|f| f.scope == scope)
-            .map(FieldFilter::as_filter)
-            .collect(),
-    )
-}
-
-/// **A filter has to ask something.**
-///
-/// A key spelled empty is a caller mistake, and so is a filter naming neither a
-/// key nor a value: it selects everything or nothing depending on which way the
-/// predicate happens to fall, and neither is an answer anybody asked for.
-fn validate_filter(field: &FieldFilter) -> Result<(), MemoryError> {
-    if field.tree.is_some() {
-        return Ok(());
-    }
-    match (&field.key, &field.value) {
-        (Some(key), _) if key.trim().is_empty() => Err(MemoryError::InvalidQuery(
-            "a key filter names no key".into(),
-        )),
-        (None, None) => Err(MemoryError::InvalidQuery(
-            "a key filter names neither a key nor a value, so it asks nothing. Name the key to \
-             ask what it holds, or name the value to ask whether anything holds it"
-                .into(),
-        )),
-        _ => Ok(()),
-    }
+/// Whether what is held answers every filter asked in this scope.
+fn all_hold(filters: &[FieldFilter], scope: Scope, held: &BTreeMap<String, String>) -> bool {
+    let mut asked = filters.iter().filter(|filter| filter.scope == scope);
+    asked.all(|asked| asked.filter.holds(held))
 }
 
 /// **Which objects the answer is about.** Every field narrows, and they
@@ -272,136 +188,34 @@ pub struct Selection {
     pub order: Option<Order>,
     /// **Records around a day**, on the clock this names. See [`Nearness`].
     pub near: Option<Nearness>,
-    /// **The selection is every thing that owes something**, because the call
-    /// asks what is owed and a view's overdue question names no kind: the
-    /// overdue pass keeps only the things that carry keys a carrier speaks for,
-    /// whatever their kind. It counts as naming what to recall, so a view that
-    /// asks `overdue` need not select a kind.
-    pub owed: bool,
-    /// **Readiness is asked of the work**, because the call is a view that asks
-    /// what is ready or the whole plan. Readiness is a question about work and
-    /// only work answers it, so it names what to recall as a kind does.
-    pub ready: bool,
-    /// **The things defrag has not reviewed**, because the call asks for the
-    /// review queue or is a view that does. Every kind can wait for defrag, so
-    /// it names what to recall as `owed` does and the pass keeps what waits.
-    pub unreviewed: bool,
 }
 
-/// **The ways a recall says what it is about.** A selection that uses none of
-/// them asks for the whole store, which is not a question
-/// ([`Selection::narrows_nothing`]). **This is the one list**: the test of a
-/// selection, the test of a view's keys and the sentences that tell a caller
-/// what would narrow are all built from [`Narrowing::ALL`], so adding a way
-/// here is the only edit that teaches all three.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Narrowing {
-    /// One named handle.
-    Subject,
-    /// A kind.
-    Kind,
-    /// The direct children of a thing.
-    Parent,
-    /// The things that sit under nothing standing.
-    Roots,
-    /// What has fallen due, whatever kinds owe something.
-    Overdue,
-    /// What can be started, or the whole plan: readiness asked of the work.
-    Readiness,
-    /// What defrag has not reviewed: a thing whose newest write is later than
-    /// its review stamp, or that has none.
-    Unreviewed,
-    /// The things answering a declared type.
-    AnswersType,
-    /// A filter on keys, the `fields` of a call or a `where` line.
-    Filter,
-    /// Records around a day.
-    Near,
-}
-
-impl Narrowing {
-    /// Every way a recall can narrow.
-    pub const ALL: [Narrowing; 10] = [
-        Narrowing::Subject,
-        Narrowing::Kind,
-        Narrowing::Parent,
-        Narrowing::Roots,
-        Narrowing::Overdue,
-        Narrowing::Readiness,
-        Narrowing::Unreviewed,
-        Narrowing::AnswersType,
-        Narrowing::Filter,
-        Narrowing::Near,
-    ];
-
-    /// **The key a view holds it under**, as a caller writes it in `sets`, or
-    /// `None` for a way a view cannot hold: a view is a question asked by name,
-    /// and the thing it is about or the day it reads around are the asker's.
-    pub fn view_spelling(self) -> Option<&'static str> {
-        match self {
-            Narrowing::Kind => Some("selects"),
-            Narrowing::Parent => Some("parent"),
-            Narrowing::Overdue => Some("asks: overdue"),
-            Narrowing::Readiness => Some("asks: ready or asks: plan"),
-            Narrowing::Unreviewed => Some("asks: unreviewed"),
-            Narrowing::AnswersType => Some("answers_type"),
-            Narrowing::Filter => Some("where"),
-            Narrowing::Subject | Narrowing::Roots | Narrowing::Near => None,
-        }
-    }
-
-    /// Does a view with these fields narrow in this way?
-    fn held_by_view(self, fields: &BTreeMap<String, String>) -> bool {
-        let held = |key: &str| {
-            fields
-                .get(key)
-                .is_some_and(|value| !value.trim().is_empty())
-        };
-        match self {
-            Narrowing::Kind => held("selects"),
-            Narrowing::Parent => held("parent"),
-            Narrowing::Overdue => fields.get("asks").map(String::as_str) == Some("overdue"),
-            Narrowing::Readiness => fields
-                .get("asks")
-                .is_some_and(|word| super::readiness::Ask::named(word).is_some()),
-            Narrowing::Unreviewed => fields.get("asks").map(String::as_str) == Some("unreviewed"),
-            Narrowing::AnswersType => held("answers_type"),
-            Narrowing::Filter => held("where"),
-            Narrowing::Subject | Narrowing::Roots | Narrowing::Near => false,
-        }
-    }
-
-    /// **The keys that would narrow a view**, spelled as a caller writes them.
-    pub fn view_keys() -> Vec<&'static str> {
-        Narrowing::ALL
-            .into_iter()
-            .filter_map(Narrowing::view_spelling)
-            .collect()
-    }
-}
+/// **The keys that would narrow a view**, spelled as its owner writes them. What the thing is about
+/// and the day it is read around are the asker's, so no view holds them.
+pub const VIEW_NARROWS_BY: [&str; 7] = [
+    "selects",
+    "parent",
+    "asks: overdue",
+    "asks: ready or asks: plan",
+    "asks: unreviewed",
+    "answers_type",
+    "where",
+];
 
 /// **Does a view's own fields narrow its question?** A view's key filters are
 /// records on the view and are not in its fields; a view that holds only those
 /// is judged when it is asked, on the whole question.
 pub fn view_narrows(fields: &BTreeMap<String, String>) -> bool {
-    Narrowing::ALL.iter().any(|way| way.held_by_view(fields))
+    let held = |key: &str| fields.get(key).map_or("", |value| value.trim());
+    let asks = held("asks");
+    ["overdue", "unreviewed"].contains(&asks)
+        || readiness::Ask::named(asks).is_some()
+        || ["selects", "parent", "answers_type", "where"]
+            .iter()
+            .any(|key| !held(key).is_empty())
 }
 
 impl Selection {
-    /// **Does this selection choose anything at all?**
-    ///
-    /// A selection that narrows nothing is a request for the whole store,
-    /// which is not a question — and it is also what a caller who named only a
-    /// record to trace has sent, so the two readers of this condition are the
-    /// refusal and the fill that makes the refusal unnecessary. One definition,
-    /// because a second could come to disagree about what counts as a
-    /// question: it is [`Narrowing::ALL`] asked of this selection, and every
-    /// refusal that lists what narrows is built from the same list.
-    pub fn narrows_nothing(&self) -> bool {
-        // A caller that handed in the set to read has already narrowed.
-        !Narrowing::ALL.iter().any(|way| self.narrowed_by(*way))
-    }
-
     /// What it asks of the values a thing holds: every filter of that scope, and any key of the
     /// type it names.
     pub fn asked_of_things(&self) -> Filter {
@@ -416,29 +230,18 @@ impl Selection {
                 .map(|field| Filter::exists(&field.key));
             Filter::Any(keys.collect())
         });
-        Filter::All(fields.map(FieldFilter::as_filter).chain(of_type).collect())
-    }
-
-    /// Does this selection narrow in this one way?
-    fn narrowed_by(&self, way: Narrowing) -> bool {
-        match way {
-            Narrowing::Subject => self.subject.is_some(),
-            Narrowing::Kind => self.kind.is_some(),
-            Narrowing::Parent => self.parent.is_some(),
-            Narrowing::Roots => self.roots,
-            Narrowing::Overdue => self.owed,
-            Narrowing::Readiness => self.ready,
-            Narrowing::Unreviewed => self.unreviewed,
-            Narrowing::AnswersType => self.answers_type.is_some(),
-            Narrowing::Filter => !self.fields.is_empty(),
-            Narrowing::Near => self.near.is_some(),
-        }
+        Filter::All(
+            fields
+                .map(|field| field.filter.clone())
+                .chain(of_type)
+                .collect(),
+        )
     }
 
     /// Does this fact answer every filter asked of a record. A fact carrying no
     /// field answers none of them.
     pub fn keeps(&self, fact: &Fact) -> bool {
-        all_of_scope(self.fields.iter(), Scope::Record).holds(&fact.fields)
+        all_hold(&self.fields, Scope::Record, &fact.fields)
             && self.near.is_none_or(|near| near.holds(Days::of(fact)))
     }
 }
@@ -593,13 +396,17 @@ impl Nearness {
 /// Both may be off: a caller that wants the shape of the graph and not its
 /// contents gets handles and the edges between them, which is the cheapest
 /// useful answer and a legitimate question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Include {
     /// The object's facts.
     pub facts: bool,
     /// The object's prose — the human half of its page, **whole**. A charter is
     /// prose; so is a portrait. Nothing here knows which is which.
     pub prose: bool,
+    /// A bot's prose, under the name a reader asks for it by.
+    pub charter: bool,
+    /// Only these keys of each object, when the question names any.
+    pub keys: Option<Vec<String>>,
     /// **Serve a shape's sources alongside it, on the same listing.**
     ///
     /// Off by default: a shape already carries its sources' content in its own
@@ -634,6 +441,8 @@ impl Default for Include {
         Include {
             facts: true,
             prose: false,
+            charter: false,
+            keys: None,
             stood_for: false,
             counted: false,
             status: None,
@@ -667,11 +476,13 @@ impl Direction {
     }
 
     /// The direction a token names, or nothing when it names none.
-    pub fn of_token(token: &str) -> Option<Direction> {
-        match token.trim() {
-            "out" => Some(Direction::Out),
-            "in" => Some(Direction::In),
-            _ => None,
+    pub fn asked(word: Option<&str>) -> Result<Direction, MemoryError> {
+        match word.map_or("", str::trim) {
+            "" | "out" => Ok(Direction::Out),
+            "in" => Ok(Direction::In),
+            other => Err(MemoryError::InvalidQuery(format!(
+                "direction must be out or in, got '{other}'"
+            ))),
         }
     }
 }
@@ -791,12 +602,12 @@ impl Follow {
 
     /// Whether what a thing holds answers the filters asked of things.
     pub fn holds(&self, fields: &BTreeMap<String, String>) -> bool {
-        all_of_scope(self.keeping.iter(), Scope::Thing).holds(fields)
+        all_hold(&self.keeping, Scope::Thing, fields)
     }
 
     /// Whether one claim answers the filters asked of claims.
     pub fn keeps(&self, claim: &Fact) -> bool {
-        all_of_scope(self.keeping.iter(), Scope::Record).holds(&claim.fields)
+        all_hold(&self.keeping, Scope::Record, &claim.fields)
     }
 
     /// Is there a filter here that ONE record of what the walk reaches has to
@@ -825,6 +636,16 @@ pub struct GraphQuery {
     /// what a record carries is the projection — the writes it replaced are not
     /// on it any more.
     pub history: Option<Trace>,
+    /// What is asked of a thing that needs more than its values.
+    pub passes: Passes,
+    /// **The day lateness is counted from**, when a view asks what has fallen due: the day of the
+    /// asker, whatever day the question is about. Such a question names what to recall, because
+    /// only the things that owe something answer it.
+    pub late_from: Option<Date>,
+    /// The claim whose claims built on it are asked for.
+    pub built_on: Option<FactAddress>,
+    /// The view the question was asked by.
+    pub view: Option<EntityId>,
 }
 
 impl GraphQuery {
@@ -840,356 +661,92 @@ impl GraphQuery {
         }
     }
 
-    /// **Refuse a query that cannot be served, before any read.**
-    ///
-    /// A selection that narrows nothing is a request for the whole store,
-    /// which is not a question. Everything else refused here is a malformed
-    /// argument rather than an unlucky one: an id that is no id, a declaration
-    /// no store would keep, a key that is no key, a walk of no hops.
-    pub fn validate(&self) -> Result<(), MemoryError> {
+    /// **Whether the question says what it is about.** One that does not asks for the whole
+    /// store, and it is also what a caller who named only a claim to trace has sent.
+    pub fn narrows(&self) -> bool {
         let select = &self.select;
-        if select.narrows_nothing() {
-            return Err(MemoryError::InvalidQuery(
-                "name what to recall: a subject, a kind, a parent, a type, a key, a where \
-                 line, a view, unreviewed, a day to look near, or a record's own address — \
-                 history_record, built_on or records"
-                    .into(),
-            ));
+        select.subject.is_some()
+            || select.kind.is_some()
+            || select.parent.is_some()
+            || select.roots
+            || select.answers_type.is_some()
+            || !select.fields.is_empty()
+            || select.near.is_some()
+            || self.late_from.is_some()
+            || self.passes.ready.is_some()
+            || self.passes.unreviewed
+    }
+
+    /// **Whether the question can be asked of this moment.** Every reader asks this first: a
+    /// comparison no declaration licenses is refused, and never answered with none.
+    ///
+    /// **A type a read carries is never judged here**, for the reason
+    /// `search` does not: the declaring path judges a declaration, and a type
+    /// already kept answers every read it answered before a rule was added.
+    pub fn sound(&self, now: &Moment) -> Result<(), MemoryError> {
+        let refused = |words: String| Err(MemoryError::InvalidQuery(words));
+        let select = &self.select;
+        if !self.narrows() {
+            let Some(view) = &self.view else {
+                return refused(
+                    "name what to recall: a subject, a kind, a parent, a type, a key, a where \
+                     line, a view, unreviewed, a day to look near, or a record's own address — \
+                     history_record, built_on or records"
+                        .into(),
+                );
+            };
+            let say = format!(
+                "the view '{view}' narrows nothing as it is asked. A view narrows by one of these \
+                 keys: {}. A key written `$name` narrows only when its input is sent. Or ask with \
+                 a subject, kind, parent, answers_type or fields of your own beside the view, \
+                 which win over it",
+                VIEW_NARROWS_BY.join(", ")
+            );
+            return Err(decline("ViewNarrowsNothing", view, say).into());
         }
         // A subject is judged by form: a query has no store of its own to ask.
         if let Some(subject) = &select.subject {
             validate_form(subject)?;
         }
-        // **A type a read carries is never judged here**, for the reason
-        // `search` does not: the declaring path judges a declaration, and a type
-        // already kept answers every read it answered before a rule was added.
-        for field in &select.fields {
-            validate_filter(field)?;
+        // **The kind a selection names is the kind whose declaration governs its
+        // filters.** A walk's `keeping` reaches objects of any kind, so no one kind's
+        // declaration is asked of it and any declaration licenses.
+        let (kinds, declared) = (now.kind_set(), now.declared());
+        let kind = select.kind.map(|kind| kind.as_token());
+        for asked in &select.fields {
+            asked.filter.validate(&kinds, declared, kind)?;
         }
-        for field in self.follow.iter().flat_map(|f| &f.keeping) {
-            validate_filter(field)?;
-        }
-        if let Some(follow) = &self.follow {
-            if follow.depth == 0 {
-                return Err(MemoryError::InvalidQuery(
-                    "a walk of no hops follows nothing: give a depth of at least 1, or ask for no \
-                     walk at all"
-                        .into(),
-                ));
-            }
-            if follow.depth > MAX_DEPTH {
-                return Err(MemoryError::InvalidQuery(format!(
-                    "a walk goes at most {MAX_DEPTH} hops"
-                )));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// **What a view's keys say to ask** — the one reader of a view's vocabulary.
-///
-/// A view is a record and its keys ARE its question: `selects` names the kind
-/// it looks at, `shows` names what of each one comes back, and `asks` names the
-/// one question a selection cannot express.
-///
-/// **Both callers read it here** (rule 51). The served verb fills a call in
-/// from a view, and a view's page runs one; a second reader of the same keys
-/// is two answers to what a view means, and the page and the verb would come
-/// to disagree the first time either grew a key.
-///
-/// **Nothing is validated here.** Whether `selects` names a kind this instance
-/// holds is the caller's question and the answers differ: the verb refuses the
-/// call, the page says the view cannot be run.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Asked {
-    /// The kind token the view selects over, exactly as it is written.
-    pub selects: Option<String>,
-    /// Each thing's records.
-    pub facts: bool,
-    /// Each thing's prose.
-    pub prose: bool,
-    /// Each bot's charter, which is its prose under the name a reader asked
-    /// for it by.
-    pub charter: bool,
-    /// **Only what has fallen due.** Arithmetic over dates rather than a value
-    /// to filter on, which is why it is a named ask rather than a key filter.
-    pub overdue: bool,
-    /// **Readiness asked of the work**: only what can be started, or the whole
-    /// plan with what blocks the rest — see [`super::readiness`]. A named ask for
-    /// the same reason `overdue` is: it asks about the things a reference list
-    /// names, which a key filter on the thing cannot.
-    pub ready: Option<super::readiness::Ask>,
-    /// **Only what defrag has not reviewed**, oldest change first: a named ask
-    /// for the reason `overdue` is, since it compares two moments a thing holds.
-    pub unreviewed: bool,
-    /// **A key filter for every record on the view that carries one** — see
-    /// [`asked_by_view`] for the shape a filter record takes. Several
-    /// filters are several records; nothing here caps it at one per key.
-    pub filters: Vec<FieldFilter>,
-    /// **A whole question in one expression**, from the view's `where`. See
-    /// [`Asked::filters`], which reads it against the asker's day.
-    pub expression: Option<String>,
-    /// **What the expression is asked of**, `thing` or `record`, from the view's
-    /// `scope`. Absent is the thing.
-    pub scope: Option<String>,
-    /// **How the objects are ordered**, from the view's `order`: a key, and
-    /// `ascending` or `descending` after it. See [`Asked::ordering`].
-    pub order: Option<String>,
-    /// **A type name to select structurally, by the key `answers_type`** —
-    /// unresolved: the caller of [`asked_by_view`] still has to look the
-    /// name up, the same way it already does for the argument of the same
-    /// name.
-    pub answers_type: Option<String>,
-    /// **A relation walk, unresolved the same way `answers_type` is.**
-    /// `None` when the view names no walk at all — distinct from a walk
-    /// that names no shape or relation, which is "any edge".
-    pub follow: Option<AskedFollow>,
-    /// **The keys of each object's fields the view shows**, from its
-    /// `shows_keys`. `None` when it names none, which means every key — a
-    /// different question from an empty list.
-    pub keys: Option<Vec<String>>,
-    /// **What the view takes**, as it is written in its `inputs`: a list of
-    /// `name: type`. See [`super::view_inputs`].
-    pub inputs: Option<String>,
-    /// **Only the direct children of this thing**, from the view's `parent`: a
-    /// handle, or an input written `$name`.
-    pub parent: Option<String>,
-    /// **The day an overdue ask is asked about**, from the view's `as_of`: an input
-    /// written `$name`. As the view stores it until [`Asked::filled`] runs, and as
-    /// the day the call bound it to after: `None` when the view names none, or
-    /// when the input was left out and has no default, which leaves the question
-    /// to the run's own day.
-    pub as_of: Option<String>,
-}
-
-impl Asked {
-    /// **The view with a call's inputs filled in.** The call's values are checked
-    /// against what the view declares and bound ([`super::view_inputs::bind`]),
-    /// the `where` is returned with them in it and every term of a left-out input
-    /// dropped, and the `parent` is the thing it names. Both callers of
-    /// [`asked_by_view`] fill a view through this, so the page and the verb cannot
-    /// bind an input two ways. A view that declares nothing, asked with nothing,
-    /// comes back as it was.
-    pub fn filled(
-        mut self,
-        view: &str,
-        given: &BTreeMap<String, String>,
-        state: &State,
-        today: jiff::civil::Date,
-    ) -> Result<(Asked, Option<EntityId>), super::view_inputs::Refusal> {
-        let declared = super::view_inputs::parse(self.inputs.as_deref().unwrap_or(""))?;
-        let bound = super::view_inputs::bind(view, &declared, given, state, today)?;
-        if let Some(line) = self.expression.take() {
-            self.expression =
-                super::filter::expression::with_inputs(&line, &bound).map_err(|e| {
-                    super::view_inputs::Refusal {
-                        words: format!("Nothing was read: {e}"),
-                        nearest: Vec::new(),
-                    }
-                })?;
-        }
-        // **The day of an overdue ask is an input's value**, or nothing when the
-        // input was left out and has no default.
-        self.as_of = self
-            .as_of
-            .take()
-            .map(|word| word.trim().to_string())
-            .and_then(|word| match word.strip_prefix('$') {
-                Some(name) => bound
-                    .get(name)
-                    .and_then(|value| value.map(|value| value.text.clone())),
-                None => Some(word),
-            });
-        let parent = match self
-            .parent
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            None => None,
-            Some(named) => match named.strip_prefix('$').and_then(|name| bound.get(name)) {
-                // The input the view names, and what the call bound it to.
-                Some(value) => value.and_then(|value| value.handle.clone()),
-                // A thing the view names itself, reached through its former
-                // handles too, so a rename does not leave it asking after a name.
-                None => Some(
-                    state
-                        .thing_named(&EntityId(named.to_string()))
-                        .map_or_else(|| EntityId(named.to_string()), |(_, handle)| handle),
-                ),
-            },
+        let Some(follow) = &self.follow else {
+            return Ok(());
         };
-        // **The type a view asks for may be an input**, written `$name` and bound
-        // the way a `parent` is. The write rule makes it a declared text input.
-        if let Some(name) = self
-            .answers_type
-            .as_deref()
-            .and_then(|asked| asked.trim().strip_prefix('$'))
-            .filter(|name| super::view_inputs::is_a_name(name))
-            && let Some(value) = bound.get(name)
-        {
-            self.answers_type = value.map(|value| value.text.clone());
+        for asked in &follow.keeping {
+            asked.filter.validate(&kinds, declared, None)?;
         }
-        Ok((self, parent))
-    }
-
-    /// **The view's key filters as a selection takes them**: its filter records,
-    /// then its expression, which is read against the asker's day and asked in
-    /// the view's scope. Both callers of [`asked_by_view`] run the view's question
-    /// through this, so the page and the verb cannot read `where` two ways.
-    pub fn filters(&self, today: jiff::civil::Date) -> Result<Vec<FieldFilter>, MemoryError> {
-        let mut all = self.filters.clone();
-        if let Some(text) = &self.expression {
-            let scope = match self.scope.as_deref().map(str::trim) {
-                None | Some("") => Scope::Thing,
-                Some(token) => Scope::of_token(token).ok_or_else(|| {
-                    MemoryError::InvalidQuery(format!(
-                        "a view's scope is thing or record, and '{token}' is neither"
-                    ))
-                })?,
-            };
-            all.push(FieldFilter::expression(
-                super::filter::expression::parse(text, today)?,
-                scope,
+        if follow.depth == 0 {
+            return refused(
+                "a walk of no hops follows nothing: give a depth of at least 1, or ask for no \
+                 walk at all"
+                    .into(),
+            );
+        }
+        if follow.depth > MAX_DEPTH {
+            return refused(format!("a walk goes at most {MAX_DEPTH} hops"));
+        }
+        if let Along::Relation(name) = &follow.along
+            && relation_field(name, declared).is_none()
+        {
+            let known = reference_keys(declared);
+            return refused(format!(
+                "no declaration makes '{name}' a relation. A relation is a KEY some type declared \
+                 to hold a reference: walk it outbound to reach what a record points at, or \
+                 inbound to reach the records pointing here. {}",
+                match known.is_empty() {
+                    true => "No type declares a reference key yet".to_string(),
+                    false => format!("There is: {}", known.join(", ")),
+                },
             ));
         }
-        Ok(all)
-    }
-
-    /// The view's ordering, when it holds one.
-    pub fn ordering(&self) -> Result<Option<Order>, MemoryError> {
-        self.order.as_deref().map(Order::in_words).transpose()
-    }
-}
-
-/// **A view's own relation walk, read off its fields — the pieces
-/// [`Follow`] is built from, still as plain strings.** A
-/// relation's or a shape's name is not resolved here for the same reason a
-/// filter's `fits_type` is not: resolving a declared type needs a read this
-/// pure function cannot make, so the caller finishes what this starts,
-/// exactly as it already does for the argument of the same shape.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AskedFollow {
-    /// One edge shape, by its token — `along:location`, `along:membership`,
-    /// and so on for the five shapes.
-    pub shape: Option<String>,
-    /// A declared relation's key, instead of a shape.
-    pub relation: Option<String>,
-    /// `in` or `out`. `None` is outbound, the same default the argument of
-    /// the same name has.
-    pub direction: Option<String>,
-    /// How many hops. `None` defaults to 1, the same as the argument.
-    pub depth: Option<u32>,
-    /// **Keep only what fits this type**, by name, unresolved.
-    pub fits_type: Option<String>,
-}
-
-/// Read a view's question off the keys it holds and the records it
-/// carries. See [`Asked`].
-///
-/// **`held` answers `selects`/`shows`/`asks` — bare flags, one value each,
-/// where the view's folded fields are exactly the right shape to hold
-/// them.** A filter is not: it is several fields naming one question (a
-/// key, a value, how they compare, what the comparison is asked of), and a
-/// view may carry more than one. Folding them onto the view's own fields
-/// would need a delimiter for the list and a parse for the fields inside
-/// each entry — a syntax this store does not otherwise have. **A filter is
-/// a record instead**, the same shape every other claim on this store
-/// already is: its own fields carry `key`, `value`, an optional `compare`
-/// and an optional `scope`, exactly the axes [`FieldFilter`] has. Several
-/// filters are several records, and two filters on the same key are two
-/// records — nothing here caps it at one.
-pub fn asked_by_view(held: &BTreeMap<String, String>, facts: &[Fact]) -> Asked {
-    let shows = |what: &str| {
-        held.get("shows")
-            .is_some_and(|s| s.split(',').any(|part| part.trim() == what))
-    };
-    let filters = facts
-        .iter()
-        .filter(|f| f.status == FactStatus::Active)
-        .filter_map(|f| {
-            let key = f.fields.get("key").cloned();
-            let value = f.fields.get("value").cloned();
-            if key.is_none() && value.is_none() {
-                return None;
-            }
-            let compare = f
-                .fields
-                .get("compare")
-                .and_then(|token| types::Compare::of_token(token))
-                .unwrap_or_default();
-            let scope = match f.fields.get("scope").map(String::as_str) {
-                Some("record") => Scope::Record,
-                _ => Scope::Thing,
-            };
-            Some(FieldFilter {
-                key,
-                value,
-                compare,
-                scope,
-                tree: None,
-            })
-        })
-        .collect();
-    // **`None` when the view names neither a shape nor a relation and asks
-    // no depth, direction or fits_type either** — a walk that names nothing
-    // is not "any edge", it is no walk, the same distinction `args.follow`
-    // being absent already makes for a caller.
-    let follow = {
-        let shape = held.get("follow_shape").cloned();
-        let relation = held.get("follow_relation").cloned();
-        let direction = held.get("follow_direction").cloned();
-        let depth = held.get("follow_depth").and_then(|d| d.trim().parse().ok());
-        let fits_type = held.get("follow_fits_type").cloned();
-        if shape.is_none()
-            && relation.is_none()
-            && direction.is_none()
-            && depth.is_none()
-            && fits_type.is_none()
-        {
-            None
-        } else {
-            Some(AskedFollow {
-                shape,
-                relation,
-                direction,
-                depth,
-                fits_type,
-            })
-        }
-    };
-    Asked {
-        selects: held.get("selects").cloned(),
-        expression: held.get("where").cloned().filter(|w| !w.trim().is_empty()),
-        scope: held.get("scope").cloned(),
-        order: held.get("order").cloned().filter(|o| !o.trim().is_empty()),
-        facts: shows("facts"),
-        prose: shows("prose"),
-        filters,
-        charter: shows("charter"),
-        overdue: held.get("asks").map(String::as_str) == Some("overdue"),
-        unreviewed: held.get("asks").map(String::as_str) == Some("unreviewed"),
-        ready: held
-            .get("asks")
-            .and_then(|word| super::readiness::Ask::named(word)),
-        answers_type: held.get("answers_type").cloned(),
-        inputs: held.get("inputs").cloned().filter(|i| !i.trim().is_empty()),
-        parent: held.get("parent").cloned().filter(|p| !p.trim().is_empty()),
-        as_of: held.get("as_of").cloned().filter(|d| !d.trim().is_empty()),
-        follow,
-        // **A list of blanks names no key**, so it narrows nothing, the same
-        // as a view that names none.
-        keys: held
-            .get("shows_keys")
-            .map(|list| {
-                list.split(',')
-                    .map(str::trim)
-                    .filter(|key| !key.is_empty())
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .filter(|keys| !keys.is_empty()),
+        now.know_the_walk(follow)
     }
 }
 
@@ -1217,11 +774,8 @@ pub fn asked_by_view(held: &BTreeMap<String, String>, facts: &[Fact]) -> Asked {
 /// declaration owning the name and judging only that one would let a type
 /// calling the key text bury another type's reference — and which came first is
 /// the store's alphabetical ordering, not anything the caller said.
-fn relation_key<'a>(name: &str, declarations: &'a [types::DeclaredType]) -> Option<&'a str> {
-    relation_field(name, declarations).map(|f| f.key.as_str())
-}
-
-/// **The declared key itself**, for a walk that has to read the cell the way
+///
+/// The declared key itself comes back, for a walk that has to read the cell the way
 /// the declaration says it is written.
 ///
 /// A key declared to hold a LIST holds its items separated by commas, and only
@@ -1242,11 +796,6 @@ pub(crate) fn relation_field<'a>(
 /// a caller who named one that is not there gets offered instead, and what a
 /// reader of who-points-here asks about.
 pub fn reference_keys(declarations: &[types::DeclaredType]) -> Vec<String> {
-    relation_names(declarations)
-}
-
-/// **Every relation these declarations make followable**, in name order.
-fn relation_names(declarations: &[types::DeclaredType]) -> Vec<String> {
     let mut found: Vec<String> = declarations
         .iter()
         .flat_map(|d| &d.fields)
@@ -1256,59 +805,6 @@ fn relation_names(declarations: &[types::DeclaredType]) -> Vec<String> {
     found.sort();
     found.dedup();
     found
-}
-
-/// **The half of a query's validation that needs to know what was declared.**
-///
-/// It is separate because the rest is answerable from the arguments alone and
-/// runs before any read: a walk of no hops is malformed whatever the store
-/// holds, while a relation nobody declared can only be judged against the
-/// declarations.
-pub fn check_declared(
-    kinds: &super::kinds::KindSet,
-    query: &GraphQuery,
-    declarations: &[types::DeclaredType],
-) -> Result<(), MemoryError> {
-    // **The kind a selection names is the kind whose declaration governs its
-    // filters.** A walk's `keeping` reaches objects of any kind, so no one kind's
-    // declaration is asked of it and any declaration licenses.
-    let named_kind = query.select.kind.map(|kind| kind.as_token());
-    let selected = query.select.fields.iter().map(|field| (field, named_kind));
-    let kept = query
-        .follow
-        .iter()
-        .flat_map(|f| &f.keeping)
-        .map(|field| (field, None));
-    for (field, kind) in selected.chain(kept) {
-        // A comparison against no value asks nothing the tree can read: the
-        // leaf of a key with no value is only "is it carried".
-        if field.tree.is_none() && field.compare.licensed_by().is_some() && field.value.is_none() {
-            return Err(MemoryError::InvalidQuery(format!(
-                "'{}' compares against a value and none was given",
-                field.compare.as_token(),
-            )));
-        }
-        // **The declaration is what licenses the operator**, and the tree judges
-        // it: a comparison on a key nobody declared is refused, naming the
-        // declaration that would license it.
-        field.as_filter().validate(kinds, declarations, kind)?;
-    }
-    if let Some(Along::Relation(name)) = query.follow.as_ref().map(|f| &f.along)
-        && relation_key(name, declarations).is_none()
-    {
-        let known = relation_names(declarations);
-        return Err(MemoryError::InvalidQuery(format!(
-            "no declaration makes '{name}' a relation. A relation is a KEY some type declared to \
-             hold a reference: walk it outbound to reach what a record points at, or inbound to \
-             reach the records pointing here. {}",
-            if known.is_empty() {
-                "No type declares a reference key yet".to_string()
-            } else {
-                format!("There is: {}", known.join(", "))
-            },
-        )));
-    }
-    Ok(())
 }
 
 /// **How a walk reached an object.** Absent on a root, which nothing reached.

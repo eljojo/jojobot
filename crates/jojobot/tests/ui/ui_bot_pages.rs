@@ -9,6 +9,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
 use jojobot_mcp::orientation::instance_zone::unzoned_frame;
+use jojobot_query_api::QueryHandle;
 
 /// The text of the one folded block in this chunk of a page.
 fn summary_of(chunk: &str) -> &str {
@@ -479,7 +480,7 @@ async fn begin_run(board: &support::ui_board::LogBoard, bot: &str, n: i64, beats
 
 /// What `asker` reads of the runs of `bot` through the shared boundary, as the page asks.
 fn runs_asked(
-    queries: &jojobot_query_api::QueryHandle,
+    queries: &QueryHandle,
     asker: &jojobot_domain::actor::Actor,
     bot: &str,
 ) -> Option<Vec<(String, usize)>> {
@@ -500,7 +501,7 @@ async fn the_operator_reads_a_bots_runs_newest_first() {
     for (n, beats) in [(1, 2), (2, 2), (3, 0)] {
         begin_run(&board, "bot:lambda", n, beats).await;
     }
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
+    let queries = QueryHandle::new(board.reads(), Clock::default());
 
     let read = runs_asked(&queries, &Actor::Operator, "bot:lambda").expect("the operator reads");
     let said = |focus: &str, beats| (focus.to_string(), beats);
@@ -523,7 +524,7 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     let board = seeded_log_board().await;
     begin_run(&board, "bot:lambda", 1, 1).await;
     begin_run(&board, "bot:omega", 2, 1).await;
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
+    let queries = QueryHandle::new(board.reads(), Clock::default());
     let bot = |handle: &str| Actor::Bot(EntityId(handle.into()));
     let app = Actor::App(jojobot_domain::app::AppId::parse("springfield-watch").unwrap());
 

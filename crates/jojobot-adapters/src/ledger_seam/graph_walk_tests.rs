@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::memory::filter::{Direction, Order};
+use jojobot_domain::memory::filter::Order;
 use jojobot_domain::memory::graph::{Follow, GraphQuery, Selection};
 use jojobot_domain::memory::guard::override_token;
 use jojobot_domain::memory::owned::Provisions;
@@ -219,7 +219,7 @@ async fn a_browse_in_order_places_ties_words_and_missing_values() {
     }
     let query = selecting(Selection {
         kind: Some(EntityKind::PLACE),
-        order: Some(Order::new("size", Direction::Ascending)),
+        order: Some(Order::asked("size", None).expect("an order")),
         ..Selection::default()
     });
     let full = walk(reads, &query).await.expect("a kind selects");

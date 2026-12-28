@@ -37,7 +37,7 @@ impl Jojobot {
     /// `sid` at all, which has not asked to be recorded anywhere.
     ///
     /// A handle that is DEAD is not one of the silent cases: that refusal is
-    /// made before the write, by [`Jojobot::attributable`]. What is left here
+    /// made before the write, by [`Jojobot::caller`]. What is left here
     /// is the sliver where a handle died between that check and this call,
     /// and silence is right for it — the write has already landed.
     pub(crate) async fn beat(&self, class: &'static str, example: &str, sid: Option<&str>) {

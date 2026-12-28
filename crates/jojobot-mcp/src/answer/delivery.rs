@@ -63,7 +63,7 @@ impl Jojobot {
         answer.layers.extend(self.status_bar(caller));
         let shelf = answer.shelf.take();
         let shelf = shelf.or_else(|| {
-            let now = self.reads.moment(self.clock().now(), None);
+            let now = self.moment(None);
             let now = now
                 .inspect_err(|error| tracing::warn!(%error, "what a session holds was not read"));
             Some(self.shelf(caller, verb, reship, now.ok()?))

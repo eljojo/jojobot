@@ -61,11 +61,9 @@ fn found(reads: &Reads, word: &str) -> Vec<String> {
         .search(&SearchQuery::text(word))
         .expect("the search answers")
         .hits
-        .into_iter()
-        .filter_map(|hit| match hit {
-            Hit::Entity { entity, .. } => Some(entity.id.to_string()),
-            _ => None,
-        })
+        .iter()
+        .filter_map(Hit::thing)
+        .map(|thing| thing.id.to_string())
         .collect()
 }
 

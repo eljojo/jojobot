@@ -16,14 +16,24 @@ async fn found(search: &Reads, query: SearchQuery) -> Vec<Hit> {
         .hits
 }
 
+/// The things among the hits, each with how it answers a type, which is worked out from what it
+/// holds.
+fn answering<'h>(
+    search: &Reads,
+    declared: &DeclaredType,
+    hits: &'h [Hit],
+) -> Vec<(&'h EntityId, crate::memory::types::Match)> {
+    let things = hits.iter().filter_map(Hit::thing);
+    let answers = things.filter_map(|thing| {
+        let holds = search.fields(&thing.id).expect("what a found thing holds");
+        Some((&thing.id, declared.matched_by(&holds)?))
+    });
+    answers.collect()
+}
+
 /// The facts in a result list, by address.
 fn fact_hits(hits: &[Hit]) -> Vec<&Fact> {
-    hits.iter()
-        .filter_map(|h| match h {
-            Hit::Fact { fact, .. } => Some(&**fact),
-            _ => None,
-        })
-        .collect()
+    hits.iter().filter_map(Hit::claim).collect()
 }
 
 /// **A caller's search finds an existing thing by a word it actually
@@ -37,7 +47,7 @@ async fn existing_thing_is_found_by_its_own_word(search: &Reads, word: &str, exi
     let hits = found(search, SearchQuery::text(word)).await;
     assert!(
         hits.iter()
-            .any(|h| matches!(h, Hit::Entity { entity, .. } if &entity.id == existing)),
+            .any(|h| h.thing().is_some_and(|thing| &thing.id == existing)),
         "the existing thing must be found by its own word {word:?}: {hits:?}",
     );
 }
@@ -551,7 +561,7 @@ pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold(
 
     let survivor_hit = |hits: &[Hit]| {
         hits.iter()
-            .any(|h| matches!(h, Hit::Entity { entity, .. } if entity.id == kept))
+            .any(|h| h.thing().is_some_and(|thing| thing.id == kept))
     };
     let before = found(search, SearchQuery::text("Duskwhisper")).await;
     assert!(
@@ -653,7 +663,7 @@ pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them(
         let hits = found(search, SearchQuery::text(word)).await;
         assert!(
             hits.iter()
-                .any(|h| matches!(h, Hit::Entity { entity, .. } if entity.id == kept)),
+                .any(|h| h.thing().is_some_and(|thing| thing.id == kept)),
             "{word} does not lead to the survivor: {hits:?}"
         );
     }
@@ -693,10 +703,8 @@ pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_pare
         .await;
     }
     let parent_of = |hits: &[Hit], child: &EntityId| -> Option<EntityId> {
-        hits.iter().find_map(|h| match h {
-            Hit::Entity { entity, .. } if &entity.id == child => entity.parent.clone(),
-            _ => None,
-        })
+        let mut things = hits.iter().filter_map(Hit::thing);
+        things.find(|thing| &thing.id == child)?.parent.clone()
     };
     let before = found(search, SearchQuery::text("wombatcarving")).await;
     assert_eq!(
@@ -764,7 +772,7 @@ pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold(
     let holding = |pet: &EntityId| holding_the_value("companion", pet.as_str());
     let holders = |hits: &[Hit], who: &EntityId| {
         hits.iter()
-            .any(|h| matches!(h, Hit::Entity { entity, .. } if &entity.id == who))
+            .any(|h| h.thing().is_some_and(|thing| &thing.id == who))
     };
     let before = found(search, holding(&spare)).await;
     assert!(
@@ -826,14 +834,9 @@ pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fol
     .await;
 
     let homes = |hits: &[Hit], word: &str| -> Vec<EntityId> {
-        hits.iter()
-            .filter_map(|h| match h {
-                Hit::Fact { fact, home, .. } if fact.content.contains(word) => {
-                    Some(home.id.clone())
-                }
-                _ => None,
-            })
-            .collect()
+        let claims = hits.iter().filter_map(Hit::claim);
+        let saying = claims.filter(|claim| claim.content.contains(word));
+        saying.map(|claim| claim.home.clone()).collect()
     };
     let before = found(search, SearchQuery::text("quillfeather")).await;
     assert_eq!(
@@ -861,22 +864,12 @@ pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fol
     );
 }
 
-/// **No bare hits.** A fact hit names the entity it is about and the entity
-/// whose page it sits on — handle, kind AND display name — so a reader knows
-/// what came back without spending a call per handle to find out.
-///
-/// The name is the part that cannot be derived: a handle carries its kind in
-/// its grammar, but `person:contract-orient` says nothing about who that is.
-pub async fn search_fact_hits_name_their_subject_and_home(store: &LogMemory, search: &Reads) {
+/// **No bare hits.** A claim that is found says which thing it is about and which thing it is
+/// filed on, by the handles the memory answers to, so the names of both are one read away.
+pub async fn search_finds_a_claim_with_its_subject_and_home(store: &LogMemory, search: &Reads) {
     let subject = EntityId::person("person:contract-orienteer");
-    add(
-        store,
-        NewEntity {
-            aliases: vec!["Contract Compass".into()],
-            ..NewEntity::new(subject.clone(), "Orienteering Otto", "user-named")
-        },
-    )
-    .await;
+    let thing = NewEntity::new(subject.clone(), "Orienteering Otto", "user-named");
+    add(store, thing).await;
     capture(
         store,
         build_new_fact(subject.clone(), "reads a map for fun", date(2026, 7, 1)),
@@ -884,40 +877,11 @@ pub async fn search_fact_hits_name_their_subject_and_home(store: &LogMemory, sea
     .await;
 
     let hits = found(search, SearchQuery::text("map for fun")).await;
-    let (fact_subject, fact_home) = hits
-        .iter()
-        .find_map(|h| match h {
-            Hit::Fact {
-                fact,
-                subject: s,
-                home,
-                ..
-            } if fact.subject == subject => Some((s.clone(), home.clone())),
-            _ => None,
-        })
+    let claims = fact_hits(&hits);
+    let claim = claims
+        .first()
         .unwrap_or_else(|| panic!("the captured fact must come back: {hits:?}"));
-
-    assert_eq!(fact_subject.id, subject);
-    assert_eq!(fact_subject.kind, Some(EntityKind::PERSON));
-    assert_eq!(
-        fact_subject.name.as_deref(),
-        Some("Orienteering Otto"),
-        "a hit that names only the handle is the bare hit this exists to kill"
-    );
-    // Every name it answers to, not only the preferred one: a search on the
-    // nickname otherwise returns a row labelled with a name the asker did
-    // not use and has no way to connect to the one they did.
-    assert_eq!(
-        fact_subject.aliases,
-        vec!["Contract Compass".to_string()],
-        "the nickname rides along with the hit that names them"
-    );
-    // A single-subject capture homes the row on its own subject, so the two
-    // agree here. What matters is that home is *resolved*, not that it
-    // differs — a reader has to be able to tell when it does.
-    assert_eq!(fact_home.id, subject);
-    assert_eq!(fact_home.name.as_deref(), Some("Orienteering Otto"));
-    assert_eq!(fact_home.aliases, vec!["Contract Compass".to_string()]);
+    assert_eq!((&claim.subject, &claim.home), (&subject, &subject));
 }
 
 /// Capture a fact placing `who` at `place`, and return it.
@@ -1018,8 +982,8 @@ pub async fn search_finds_things_that_answer_a_type_structurally(
     let hits = found(
         search,
         SearchQuery {
-            answers_type: Some(declared),
-            limit: 50,
+            typed: Some((declared.clone(), false)),
+            limit: Some(50),
             ..Default::default()
         },
     )
@@ -1027,15 +991,7 @@ pub async fn search_finds_things_that_answer_a_type_structurally(
     // **The answer is about THINGS**, so it is the entity hits that carry
     // the match. A fact hit could not: the question was never asked of one
     // row.
-    let answered: Vec<(&EntityId, &crate::memory::types::Match)> = hits
-        .iter()
-        .filter_map(|h| match h {
-            Hit::Entity {
-                entity, answers, ..
-            } => Some((&entity.id, answers.as_deref()?)),
-            _ => None,
-        })
-        .collect();
+    let answered = answering(search, &declared, &hits);
 
     let (_, whole_match) = answered
         .iter()
@@ -1137,19 +1093,14 @@ pub async fn search_keeps_only_what_fits_when_the_caller_asks(store: &LogMemory,
     let strict = found(
         search,
         SearchQuery {
-            fits_type: Some(declared.clone()),
-            limit: 50,
+            typed: Some((declared.clone(), true)),
+            limit: Some(50),
             ..Default::default()
         },
     )
     .await;
-    let kept: Vec<&EntityId> = strict
-        .iter()
-        .filter_map(|h| match h {
-            Hit::Entity { entity, .. } => Some(&entity.id),
-            _ => None,
-        })
-        .collect();
+    let kept = strict.iter().filter_map(Hit::thing);
+    let kept: Vec<&EntityId> = kept.map(|thing| &thing.id).collect();
     assert!(
         kept.contains(&&whole),
         "a thing holding every key is what the strict question is for: {kept:?}"
@@ -1164,21 +1115,13 @@ pub async fn search_keeps_only_what_fits_when_the_caller_asks(store: &LogMemory,
     let tolerant = found(
         search,
         SearchQuery {
-            answers_type: Some(declared),
-            limit: 50,
+            typed: Some((declared.clone(), false)),
+            limit: Some(50),
             ..Default::default()
         },
     )
     .await;
-    let answered: Vec<(&EntityId, &crate::memory::types::Match)> = tolerant
-        .iter()
-        .filter_map(|h| match h {
-            Hit::Entity {
-                entity, answers, ..
-            } => Some((&entity.id, answers.as_deref()?)),
-            _ => None,
-        })
-        .collect();
+    let answered = answering(search, &declared, &tolerant);
     let (_, gapped) = answered
         .iter()
         .find(|(id, _)| **id == partial)
@@ -1214,7 +1157,7 @@ macro_rules! retrieval_cases {
         ));
         $m!(search_answers_ask_across_by_kind_and_edge($store, $search));
         $m!(search_by_edge_object_alone_finds_any_shape($store, $search));
-        $m!(search_fact_hits_name_their_subject_and_home(
+        $m!(search_finds_a_claim_with_its_subject_and_home(
             $store, $search
         ));
         $m!(a_name_the_duplicate_wore_finds_the_survivor_after_a_fold(
@@ -1291,7 +1234,7 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value(store: &LogMemory
     .await;
 
     let holding = |held: &[(&str, Option<&str>)]| SearchQuery {
-        limit: 50,
+        limit: Some(50),
         ..fitting(
             held.iter()
                 .map(|(key, value)| match value {
@@ -1302,13 +1245,8 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value(store: &LogMemory
         )
     };
     let ids = |hits: &[Hit]| -> Vec<EntityId> {
-        let mut ids: Vec<EntityId> = hits
-            .iter()
-            .filter_map(|h| match h {
-                Hit::Entity { entity, .. } => Some(entity.id.clone()),
-                _ => None,
-            })
-            .collect();
+        let things = hits.iter().filter_map(Hit::thing);
+        let mut ids: Vec<EntityId> = things.map(|thing| thing.id.clone()).collect();
         ids.sort();
         ids
     };
@@ -1340,7 +1278,7 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value(store: &LogMemory
 /// The things that fit a type of these fields.
 fn fitting(fields: Vec<Field>) -> SearchQuery {
     SearchQuery {
-        fits_type: Some(DeclaredType::new("holding", fields)),
+        typed: Some((DeclaredType::new("holding", fields), true)),
         ..SearchQuery::default()
     }
 }

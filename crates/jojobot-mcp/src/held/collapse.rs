@@ -5,7 +5,7 @@
 //! moved, not that the session received every part of it**: prose, details, facts, a history
 //! window the session never asked for are parts it was not handed. So a thing shortens only when
 //! every value its object now carries, and all that stands inside it, was served at this version
-//! ([`Shape`]). The bare keys are never compared, because no rendering goes without them.
+//! ([`Shape`]). Only its name is never compared, because no rendering goes without it.
 //! Messages do not shorten: the mailbox says which messages were delivered.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -44,6 +44,9 @@ const NEVER_WITHHELD: [&str; 2] = ["plan", "connected"];
 /// to ask for: nothing of the thing is served with it.
 const OFFERED: &str = "shares_a_word";
 
+/// The key a claim that was found names its thing under.
+const PARENT: &str = "parent";
+
 /// **What an object of an answer is**, told by the keys it carries: an entity has its handle and
 /// a name, a claim its address, its words and who backs it, a message its box and its state. A
 /// receipt names an address and carries no words, and a handle that was merged away answers as
@@ -66,24 +69,14 @@ fn thing_of(fields: &Map<String, Value>) -> Option<Held> {
     (handle && stands).then_some(Held::Entity(id))
 }
 
-/// **The keys every rendering of a thing carries**, a recall and a search hit
-/// alike: who it is and how a hit frames it. Serving them is not serving a part.
-const BARE: [&str; 10] = [
-    "id",
-    "name",
-    "type",
-    "hit",
-    "address",
-    "content",
-    "provenance",
-    "recorded_at",
-    "standing",
-    "status",
-];
+/// **The keys that say which thing it is and how a hit frames it.** Serving them is not serving a
+/// part.
+const BARE: [&str; 4] = ["id", "name", "hit", "address"];
 
 /// **What an object of an answer says of the thing it is about**: each value under its key, as
 /// one number. The values under `fields` count one by one, because a read narrowed by `keys`
-/// serves some of them. An answer drops a key that holds null, and only details say by it that
+/// serves some of them, and so do the paragraphs of a claim, because a hit shows a passage of its
+/// words and its details in one. An answer drops a key that holds null, and only details say by it that
 /// what was asked for is not there.
 fn own_parts(fields: &Map<String, Value>, owner: &str) -> Shape {
     let part = |of: &str, key: &str, value: &Value| {
@@ -96,8 +89,14 @@ fn own_parts(fields: &Map<String, Value>, owner: &str) -> Shape {
         match value {
             Value::Null if key != "details" => {}
             _ if BARE.contains(&key.as_str()) => {}
-            // A claim that was found names its thing here, which stands inside it as its own.
-            Value::Object(_) if key == "parent" => {}
+            Value::Object(_) if key == PARENT => {}
+            Value::String(words) if key == "content" || key == "details" => {
+                parts.extend(
+                    words
+                        .split("\n\n")
+                        .map(|said| part("words", "", &said.into())),
+                );
+            }
             Value::Object(each) if key == "fields" => {
                 parts.extend(each.iter().map(|(field, value)| part(key, field, value)));
             }
@@ -148,16 +147,21 @@ impl Shelf {
         }
         let says = |part: &&str| fields.get(*part).is_some_and(says_something);
         let may_hide = may_hide && (what.is_none() || !NEVER_WITHHELD.iter().any(says));
-        let mut held = true;
+        let (mut held, mut inside) = (true, Shape::new());
         for (key, child) in fields.iter_mut() {
+            let from = handed.named.len();
             held &= key == OFFERED || self.visit(child, may_hide, handed);
+            // The thing a found claim is on stands around it, and was judged by itself.
+            if key != PARENT {
+                let named = handed.named[from..].iter();
+                inside.extend(named.flat_map(|one| one.parts.iter().copied()));
+            }
         }
         let Some(what) = what else {
             return held;
         };
-        let (named, inside) = handed.named.split_at_mut(at + 1);
-        let parts = &mut named[at].parts;
-        parts.extend(inside.iter().flat_map(|one| one.parts.iter().copied()));
+        let parts = &mut handed.named[at].parts;
+        parts.extend(inside);
         let key = match what {
             Held::Entity(_) => "id",
             Held::Claim(_) => "address",

@@ -807,8 +807,10 @@ mod tests {
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
         let retrieval = crate::testing::Words(harness.reads.clone());
         let found = |hits: &[Hit]| {
-            hits.iter()
-                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id.as_str() == "person:krusty"))
+            hits.iter().any(|hit| {
+                hit.thing()
+                    .is_some_and(|thing| thing.id.as_str() == "person:krusty")
+            })
         };
         assert!(
             !found(
@@ -1351,9 +1353,10 @@ mod tests {
         harness.writer().run(async {}).await;
 
         let found = |hits: &[Hit]| {
-            hits.iter().any(
-                |hit| matches!(hit, Hit::Entity { entity, .. } if entity.id.as_str() == "person:marge"),
-            )
+            hits.iter().any(|hit| {
+                hit.thing()
+                    .is_some_and(|thing| thing.id.as_str() == "person:marge")
+            })
         };
         let mut hits = Vec::new();
         for _ in 0..50 {
@@ -1504,9 +1507,8 @@ mod tests {
         let retrieval = crate::testing::Words(harness.reads.clone());
         let holding = |value: &str| holding_the_value("donuts", value);
         let found = |hits: &[jojobot_domain::memory::search::Hit]| {
-            hits.iter().any(|hit| {
-                matches!(hit, jojobot_domain::memory::search::Hit::Entity { entity, .. } if entity.id == lisa)
-            })
+            hits.iter()
+                .any(|hit| hit.thing().is_some_and(|thing| thing.id == lisa))
         };
         let before = retrieval.search(&holding("2")).await.expect("search ok");
         assert!(
@@ -1559,12 +1561,8 @@ mod tests {
         let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
         let retrieval = crate::testing::Words(harness.reads.clone());
         let entity_ids = |hits: &[Hit]| {
-            hits.iter()
-                .filter_map(|hit| match hit {
-                    Hit::Entity { entity, .. } => Some(entity.id.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            let things = hits.iter().filter_map(Hit::thing);
+            things.map(|thing| thing.id.clone()).collect::<Vec<_>>()
         };
         let before = retrieval
             .search(&SearchQuery::text("Bart"))
@@ -1586,11 +1584,11 @@ mod tests {
 
         let folded_hit = |hits: &[Hit]| {
             hits.iter()
-                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == bart))
+                .any(|hit| hit.thing().is_some_and(|thing| thing.id == bart))
         };
         let survivor_hit = |hits: &[Hit]| {
             hits.iter()
-                .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == lisa))
+                .any(|hit| hit.thing().is_some_and(|thing| thing.id == lisa))
         };
         let mut hits = Vec::new();
         for _ in 0..50 {

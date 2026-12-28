@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{Moment, Passes, Reached, Reads, Thing, Unlicensed};
+use jojobot_domain::log::claims::{Moment, Reached, Reads, Thing, Unlicensed};
 use jojobot_domain::memory::{FactStatus, completion, entries, kinds, review, types};
 use serde_json::{Map, Value, json};
 
 use super::list_linked::{Progress, linked_in, progress_under};
 use super::list_ticks::TickRead;
-use super::one::RECORDS;
+use super::one::{Parts, RECORDS, put_related};
 use super::trail::Trail;
 use super::*;
 use crate::answer::any;
@@ -30,24 +30,12 @@ type Block<'s> = fn(&Show<'s>, &Known<'_>, &mut Row) -> Read;
 pub(super) struct Show<'a> {
     pub now: &'a Moment,
     pub args: &'a RecallArgs,
-    pub select: &'a graph::Selection,
-    pub include: graph::Include,
+    pub query: &'a graph::GraphQuery,
     pub keys: Option<KeyNarrowing<'a>>,
     /// What the asker holds already, which is handed to it as a handle.
     pub shelf: Option<&'a Arc<Shelf>>,
     /// The thing the call named, which says more of itself than one it only met.
     pub named: Option<&'a ObjectId>,
-    pub follow: Option<&'a graph::Follow>,
-    /// What the call asks the earlier writes of.
-    pub trace: Option<&'a graph::Trace>,
-    /// The claim whose dependants the call asks for.
-    pub source: Option<&'a FactAddress>,
-    /// The day lateness is measured from, when the call asks what is owed.
-    pub late_from: Option<jiff::civil::Date>,
-    /// The questions that need more of a thing than its values: what is owed, what is ready.
-    pub passes: &'a Passes,
-    /// Whether each thing says if it is finished, as a board does.
-    pub finished: bool,
     /// The keys some type declared to hold a reference.
     pub links: &'a [String],
     /// The day of the asking run, and the day the question is asked about.
@@ -141,6 +129,33 @@ impl Row {
 }
 
 impl<'s> Show<'s> {
+    /// **What the question comes to**: the things it keeps, or the runs and the weeks its asker
+    /// may read.
+    pub fn answered(&self, asker: Option<&EntityId>) -> Result<Parts, MemoryError> {
+        let (now, select) = (self.now, &self.query.select);
+        self.query.sound(now)?;
+        let named = select.subject.as_ref();
+        let kind = named.and_then(EntityId::kind).or(select.kind);
+        if kind.is_some_and(EntityKind::is_projected) {
+            return self.runs(asker);
+        }
+        let mut parts = self.kept(match named {
+            Some(name) => now.just(&now.thing(name)?),
+            None => now.pick(select)?,
+        })?;
+        let reads_now = self.named.is_some() && self.query.history.is_none();
+        if reads_now && !parts.shown.is_empty() {
+            put_related(now, &mut parts);
+        }
+        Ok(parts)
+    }
+
+    /// Whether the view is the board, on which a thing says if it is finished.
+    pub fn is_the_board(&self) -> bool {
+        let view = self.query.view.as_ref();
+        view.is_some_and(|view| view.as_str() == "view:board")
+    }
+
     /// What a thing a walk reached says of itself.
     const REACHED: [Block<'s>; 6] = [
         Self::fields,
@@ -282,7 +297,7 @@ impl<'s> Show<'s> {
         };
         let day = self.frame.day(newest);
         row.put("as_of", day.to_string());
-        let written = self.include.counted.then(|| newest.to_string());
+        let written = self.query.include.counted.then(|| newest.to_string());
         row.put("written_at", written);
         let own = ages
             .keys
@@ -300,7 +315,7 @@ impl<'s> Show<'s> {
         let under = known
             .thing
             .counts()
-            .filter(|_| named || self.include.counted);
+            .filter(|_| named || self.query.include.counted);
         let children = under.map(|under| json!({
             "count": under.live,
             "archived": under.archived,
@@ -319,7 +334,7 @@ impl<'s> Show<'s> {
     /// counted, with the call that brings it back.
     fn claims(&self, known: &Known<'_>, row: &mut Row) -> Read {
         let held = known.claims.len();
-        if !self.include.facts {
+        if !self.query.include.facts {
             row.left.claims |= held > 0;
             let said = (held > 0 && !names_keys(self.keys)).then(|| format!(
                 "{held} records are behind these fields and are not here — ask again with facts: \
@@ -329,7 +344,7 @@ impl<'s> Show<'s> {
             return Ok(());
         }
         let mut listed: Vec<&Fact> = known.claims.iter().collect();
-        let status = self.include.status.filter(|_| known.hops == 0);
+        let status = self.query.include.status.filter(|_| known.hops == 0);
         let marks = self.args.review_marks == Some(true);
         let (left_out, other) = match status {
             Some(FactStatus::Active) => ("archived_left_out", "archived"),
@@ -376,7 +391,10 @@ impl<'s> Show<'s> {
         );
         // The sources of a shape that is listed. One that a filter left out speaks for nothing.
         let shape = |claim: &&Fact| self.keeps(known, claim) && graph::lists(status, claim);
-        let shapes = known.claims.iter().filter(|_| !self.include.stood_for);
+        let shapes = known
+            .claims
+            .iter()
+            .filter(|_| !self.query.include.stood_for);
         let sources = shapes.filter(shape).flat_map(|claim| &claim.stands_for);
         let sources: BTreeSet<_> = sources.map(ToString::to_string).collect();
         leave_out(
@@ -432,17 +450,17 @@ impl<'s> Show<'s> {
 
     /// Whether a claim answers the filters of the call, or of the walk that led here.
     fn keeps(&self, known: &Known<'_>, claim: &Fact) -> bool {
-        match self.follow.filter(|_| known.hops > 0) {
+        match self.query.follow.as_ref().filter(|_| known.hops > 0) {
             Some(follow) => follow.keeps(claim),
-            None => self.select.keeps(claim),
+            None => self.query.select.keeps(claim),
         }
     }
 
     /// The page of the thing. A bot's is its charter, which is asked for by that name.
     fn page(&self, known: &Known<'_>, row: &mut Row) -> Read {
         let (bot, has) = (known.thing.is(EntityKind::BOT), known.thing.has_prose());
-        let charter = bot && self.args.charter == Some(true);
-        let page = match charter || self.include.prose {
+        let charter = bot && self.query.include.charter;
+        let page = match charter || self.query.include.prose {
             true => known.thing.prose()?,
             false => String::new(),
         };
@@ -453,7 +471,7 @@ impl<'s> Show<'s> {
             "the charter is not here — recall again naming this handle with charter: true to read \
              it",
         ));
-        match self.include.prose {
+        match self.query.include.prose {
             true => row.put("prose", page),
             false => row.left.account.prose += usize::from(has && !bot),
         }
@@ -467,14 +485,14 @@ impl<'s> Show<'s> {
     }
 
     pub fn answers(&self, holds: &BTreeMap<String, String>, row: &mut Row) {
-        let asked = self.select.answers_type.as_ref();
+        let asked = self.query.select.answers_type.as_ref();
         let found = asked.and_then(|declared| declared.matched_by(holds));
         row.put("answers", found.as_ref().map(wire::answers_json));
     }
 
     /// How late the thing is, how far off, or which keys keep it from saying.
     fn due(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        let Some(from) = self.late_from else {
+        let Some(from) = self.query.late_from.or(self.query.passes.owed_on) else {
             return Ok(());
         };
         let days = match known.thing.owes(&known.holds)? {
@@ -494,14 +512,14 @@ impl<'s> Show<'s> {
 
     /// Whether the work can be started and what stops it, and on a board whether it is finished.
     fn ready(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        if self.passes.ready.is_some() {
+        if self.query.passes.ready.is_some() {
             let blockers = known.thing.blockers(&known.holds)?;
             let mut verdict = json!({});
             ready::render(&mut verdict, &blockers, row.room_beside());
             row.out
                 .extend(verdict.as_object().cloned().into_iter().flatten());
         }
-        if self.finished {
+        if self.is_the_board() {
             let (kind, instance) = (known.thing.row.kind.as_token(), self.now.instance()?);
             row.put("finished", completion::is_met(kind, &known.holds, instance));
         }
@@ -548,7 +566,8 @@ impl<'s> Show<'s> {
         self.block(row, "entries", shown.collect::<Value>());
         if let Some(period) = period {
             // Only a browse of a kind answers with the pointer. A read by parent works each out.
-            let browsed = self.select.kind.is_some() && self.named.is_none() && self.keys.is_none();
+            let browsed =
+                self.query.select.kind.is_some() && self.named.is_none() && self.keys.is_none();
             let plan = match self.wants("plan") {
                 true if browsed => json!({
                     "how_to_read": "recall this list by subject, or name plan in keys",
@@ -606,7 +625,7 @@ impl<'s> Show<'s> {
     /// How far along each list under a named piece of work is. A walk from the work is about what
     /// it reaches, and carries none.
     fn bundle(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        let alone = self.is_named(known) && self.follow.is_none();
+        let alone = self.is_named(known) && self.query.follow.is_none();
         if alone && known.thing.is(EntityKind::WORK) && self.wants("progress") {
             let rows = progress_under(&known.thing)?;
             row.put("progress", (!rows.is_empty()).then_some(rows));
@@ -643,8 +662,12 @@ impl<'s> Show<'s> {
 
     /// Who holds what gets them into the thing, best first.
     fn held(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        if ships_held(self.args.held, self.include.facts, names_keys(self.keys)) {
-            let widen = match self.args.follow {
+        if ships_held(
+            self.args.held,
+            self.query.include.facts,
+            names_keys(self.keys),
+        ) {
+            let widen = match self.query.follow {
                 Some(_) => entitlement::Widen::Never,
                 None => entitlement::Widen::WhenEmpty,
             };
@@ -687,7 +710,7 @@ impl<'s> Show<'s> {
     /// not follow is told: it ran out of hops, a filter left the thing out, or it is in the
     /// answer already.
     fn connected(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        let Some(follow) = self.follow else {
+        let Some(follow) = &self.query.follow else {
             row.put("connected", Vec::<Value>::new());
             return Ok(());
         };
@@ -760,7 +783,7 @@ impl<'s> Show<'s> {
 
     /// **The claims that were worked out from the one the call named**, wherever they are filed.
     pub fn built_on(&self, left: &mut Left) -> Result<Option<Value>, MemoryError> {
-        let Some(source) = self.source else {
+        let Some(source) = &self.query.built_on else {
             return Ok(None);
         };
         let whole = self.args.details == Some(true);

@@ -1,157 +1,22 @@
-//! `search` — The front door — one ranked list over entities, facts, prose and mail.
+//! `search`: the front door, one ranked list over things, claims, pages, runs and mail.
 //!
-//! Arguments and hit rendering live in child modules. The entrypoint prepares
-//! the query and renders one ranked answer.
+//! A call is one question, asked of one moment of the memory, and every row and every note of
+//! the answer is read from that moment.
+
+use jojobot_domain::log::claims::{Moment, Reads};
+use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::answer::compose::Answer;
-use jojobot_domain::mailbox::visibility::MailReader;
+use crate::answer::compose::{Answer, Rows};
 
-mod notes;
-pub use notes::not_listed_note;
+mod args;
 #[path = "search/lean_tests.rs"]
 #[cfg(test)]
 mod lean_tests;
-
-mod args;
+mod notes;
+mod row;
 pub use args::{EdgeFilterArgs, SearchArgs};
 
-/// One search result on the wire. **Every hit says what it is** (`hit`), so a
-/// caller reads a mixed list without guessing from its shape — and each kind of
-/// hit carries what makes it actionable: an entity its handle, a fact its matching
-/// passage and address, prose its title, the entity that owns it and the text
-/// around the match.
-///
-/// A fact carries its parent once, with a separate subject only when it differs.
-/// Relationships and references are included only when the call asks for links.
-///
-/// **What a hit does NOT carry is the id of the thing it was stored in.** A hit
-/// carrying one is the only place on the whole surface where a caller could
-/// learn that entities have documents at all, and it is not an address a caller
-/// can use: every verb here is addressed by handle or by fact address.
-/// Ordering is the index's business and stops at this boundary.
-/// **Whether a rendered hit is a claim that still stands.**
-mod render;
-use render::{hit_json, is_an_active_claim, trim_hit};
-
-/// **Why the QUERY left mail out** — the reasons that hold before the index is
-/// consulted at all, so they answer ahead of [`Coverage`].
-///
-/// A type rather than three early returns carrying their prose inline. Every
-/// sentence here is text an agent reads, so the surface's word check has to
-/// gather all of them; a reason that is a variant is a reason it gathers by
-/// construction, where a fourth `if` with a fresh string in it would be prose
-/// nothing reads (rule 106).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MailExcluded {
-    /// Mail was not asked for. **The default, so this is the ordinary case
-    /// rather than a caller ruling something out** — which is why the note
-    /// says how to ask rather than reporting a choice back.
-    NotAsked,
-    /// The query filters on a property only a fact has, so it is a question
-    /// about facts and mail is not part of the answer it asks for.
-    FactScoped,
-    /// **A `kind` filter excludes mail, silently and structurally.** A message
-    /// belongs to no entity, so it has no kind to match — the filter drops it
-    /// exactly as it drops prose in a doc that is nobody's. Saying `searched:
-    /// true` here was the field's one wrong answer, and a field a caller is
-    /// told to trust has to be right in every case rather than in most of them.
-    KindFiltered,
-    /// **A type query asks about THINGS**, and a message is not one. It has no
-    /// fields to answer a type with, so the same clause that selects the things
-    /// that answer leaves mail out — structurally, exactly as a `kind` filter
-    /// does.
-    TypeFiltered,
-}
-
-impl MailExcluded {
-    /// The reason this query leaves mail out, if one holds. First match wins:
-    /// a query can be narrowed several ways at once and the answer names one.
-    fn of(query: &SearchQuery) -> Option<Self> {
-        if !query.include_mail {
-            return Some(MailExcluded::NotAsked);
-        }
-        if query.is_fact_scoped() {
-            return Some(MailExcluded::FactScoped);
-        }
-        if query.is_thing_scoped() {
-            return Some(MailExcluded::TypeFiltered);
-        }
-        if query.kind.is_some() {
-            return Some(MailExcluded::KindFiltered);
-        }
-        None
-    }
-
-    /// What the answer tells the caller, and how to get mail back.
-    fn note(self) -> &'static str {
-        match self {
-            MailExcluded::NotAsked => {
-                "mail was not searched, because this call did not ask for it — that is the \
-                 default. Pass include_mail: true to search messages too, which is how you \
-                 find your own outbox or a report in your own box or below you on the reports_to chain."
-            }
-            MailExcluded::FactScoped => {
-                "this query filters on a property only a fact has (status, provenance, \
-                 standing, subject or edge), so it is a question about facts — messages, \
-                 entities and prose are all out of it."
-            }
-            MailExcluded::TypeFiltered => {
-                "this query names a type with answers_type, which asks which THINGS carry its \
-                 keys — and a message is not a thing and carries none, so mail was left out of \
-                 it. Drop answers_type to search messages too."
-            }
-            MailExcluded::KindFiltered => {
-                "this query narrows to one entity kind, and a message belongs to no entity, so \
-                 mail was left out of it. Drop `kind` to search messages too."
-            }
-        }
-    }
-}
-
-/// **Whether this answer searched mail, and why not when it did not**, in one shape that is
-/// always there.
-fn mail_searched(query: &SearchQuery) -> serde_json::Value {
-    if let Some(left_out) = MailExcluded::of(query) {
-        return serde_json::json!({ "searched": false, "note": left_out.note() });
-    }
-    // Whose mail a search never reaches, said whenever it looked: silence would read as "no
-    // message says that".
-    let never = "mail left for the operator, and other senders' mail in a box above or beside \
-                 you on the reports_to chart, is never searched";
-    serde_json::json!({ "searched": true, "not_searched": never })
-}
-
-/// Whether the memory may lack a write. The words are read from the memory itself, so nothing
-/// else can be missing from them.
-fn memory_searched(unsettled: bool) -> serde_json::Value {
-    if !unsettled {
-        return serde_json::json!({ "searched": true });
-    }
-    serde_json::json!({
-        "searched": true,
-        "behind": "unsettled",
-        "note": "PARTIAL: jojobot does not know yet whether an earlier write landed, so what \
-                 it wrote may be missing here. recall may miss it too. Every hit here is \
-                 real. The next write settles it; search again after that write.",
-    })
-}
-
-/// The recency tie-break clock, moved ahead of BM25 when explicitly chosen.
-/// These are the two days the operator named; unlike recall's neighbourhood
-/// window, `taken_in` is refused: it names a real day on a claim, but neither
-/// half of this ranking rule is about it.
-fn parse_rank_clock(raw: Option<&str>) -> Result<RankClock, McpError> {
-    match raw.map(str::trim) {
-        None | Some("") | Some("recorded_on") => Ok(RankClock::RecordedAt),
-        Some("happened_at") => Ok(RankClock::HappenedAt),
-        Some(other) => Err(crate::answer::malformed(format!(
-            "clock must be recorded_on or happened_at, got '{other}'"
-        ))),
-    }
-}
-
-/// The front door: one ranked list over entities, facts and prose.
 impl Jojobot {
     pub(crate) fn search_router() -> crate::answer::routes::Router<Self> {
         crate::answer::routes::Router::new().with_route((Self::search_tool_attr(), Self::search))
@@ -163,618 +28,77 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<SearchArgs>,
     ) -> Result<Answer, McpError> {
-        // Resolved before the query is built — see [`Jojobot::attributable`].
-        // This verb publishes a `sid` and says it is what tells jojobot who is
-        // asking, so a handle that addresses nothing is refused rather than
-        // dropped.
-        let asking = match self.caller(args.sid.as_deref()) {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
-        let saving = self.call_budget(asking.as_ref());
-        let mut notes = Vec::new();
-        // **The name is resolved to its declaration here, once.** Everything
-        // below takes the keys rather than the name, so nothing deeper needs a
-        // store to answer a type question — and a name nobody declared is
-        // answered here, where the roster to offer instead is in reach.
-        let mut type_displaced = Vec::new();
-        let declared = match &args.answers_type {
-            None => None,
-            Some(wanted) => match self.declared(wanted, "searched").await? {
-                Ok((declared, displaced)) => {
-                    type_displaced.push((wanted.clone(), displaced));
-                    Some(declared)
-                }
-                Err(refused) => return Ok(refused),
-            },
-        };
-        // The strict half, resolved the same way and in the same place: the
-        // two are one question with two answers, and a name that names no type
-        // is answered here whichever of them carried it.
-        let fits = match &args.fits_type {
-            None => None,
-            Some(wanted) => match self.declared(wanted, "searched").await? {
-                Ok((declared, displaced)) => {
-                    type_displaced.push((wanted.clone(), displaced));
-                    Some(declared)
-                }
-                Err(refused) => return Ok(refused),
-            },
-        };
-        // **Kept for the answer.** The declaration moves into the query, and an
-        // empty answer under it has to be able to say what the type is.
-        let asked_answers = declared.clone();
-        let mail_reader = match args.include_mail.unwrap_or(false) {
-            true => self.mail_reader(asking.as_ref().map(|caller| &caller.bot))?,
-            false => MailReader::Nobody,
-        };
-        let kinds = self.reads.kind_set();
-        let query = prepared_query(
-            &kinds,
-            &args,
-            asking.as_ref().map(|caller| caller.bot.clone()),
-            mail_reader,
-            declared,
-            fits,
-        )?;
-        // Checked here as well as in the index: a malformed query is the caller's
-        // mistake, and it should read as one no matter which adapter is behind us.
-        // A query that narrows nothing, or narrows itself into a contradiction,
-        // is a caller mistake and comes back as an answer with a way forward
-        // (rule 68) rather than as a protocol error.
-        if let Err(e) = query.validate() {
-            return memory_declined("search", e);
+        Halt::settle(self.searched(args).await)
+    }
+
+    async fn searched(&self, args: SearchArgs) -> Result<Answer, Halt> {
+        let refused = |error| Halt::declined("search", error);
+        let caller = self.caller(args.sid.as_deref())?;
+        let caller = caller.as_ref();
+        let asker = caller.map(|caller| caller.bot.clone());
+        let mail = args.include_mail == Some(true);
+        let mail = mail.then(|| self.mail_reader(asker.as_ref())).transpose()?;
+
+        let now = self.moment(caller).map_err(refused)?;
+        let (some, every) = (args.answers_type.as_ref(), args.fits_type.as_ref());
+        if some.and(every).is_some() {
+            let words = format!("{BOTH_TYPES}. {}", now.types_there_are());
+            return Err(refused(MemoryError::InvalidQuery(words)));
         }
-        // Awaited before the coverage below is read: the refresh this search
-        // takes is what those two answers describe.
-        let ranked = match self.reads.search(&query) {
-            Ok(hits) => hits,
-            Err(e) => return memory_declined("search", e),
-        };
-        // **`offset` is the part of the ranking the caller has already read and
-        // `limit` is the size of a page.** A continuation repeats the call with
-        // a larger offset and the same limit, and the pages it returns tile the
-        // ranking with no hit twice. The index was asked for everything up to
-        // the end of the page, so the page is what lies after the first `offset`.
-        let offset = args.offset.map_or(0, |o| o as usize);
-        let page = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
-        let ranked_len = ranked.total;
-        let hits: Vec<Hit> = ranked.hits.into_iter().skip(offset).take(page).collect();
-        // **The page stays in rank order until the ceiling has cut it.** Hits on
-        // sections of one document are brought together below, over the hits that
-        // shipped, because a cut over the grouped order keeps hits from all over
-        // the page and the next page cannot start at a single offset.
-        let documents = self.documents_of(&hits).await;
-        let told_apart = self.told_apart_in(&hits).await;
-        // **The day this answer is read against**, in the zone of the run that
-        // asked: whether a claim has passed the day it stays good is a question
-        // about a day, and two runs in two zones answer it differently for one
-        // stored claim.
-        let as_of = self.dated(None, args.sid.as_deref()).await?;
-        // **How many of the ranked facts had no `happened_at` to rank by,
-        // and fell back to `recorded_at` instead.** `None` when ranking by
-        // `recorded_at`, since the question was not asked — an incomplete
-        // answer is accepted and explained, never a silent mix of two
-        // orderings, and the count is one number on the answer rather than
-        // a note on every hit.
-        let rank_fallbacks = match query.rank_clock {
-            RankClock::RecordedAt => None,
-            RankClock::HappenedAt => Some(
-                hits.iter()
-                    .filter(
-                        |hit| matches!(hit, Hit::Fact { fact, .. } if fact.attributes.happened_at.is_none()),
-                    )
-                    .count(),
-            ),
-        };
-        // Notes are generated before the shared per-note ledger decides which
-        // ones this session has already seen. Changed queries can teach a new note.
-        let mut body = serde_json::json!({
-            "count": hits.len(),
-            "total": ranked_len,
-            "rank_clock": match query.rank_clock {
-                RankClock::RecordedAt => "recorded_on",
-                RankClock::HappenedAt => "happened_at",
-            },
-            "rank_fallbacks": rank_fallbacks,
-            // **A different question from the two coverage notes below.**
-            // Those answer *was everything searched*; this answers *did the
-            // query match what is there*, which is a property of the QUERY and
-            // is true even when the index is complete.
-            //
-            // ⛔️ Kept apart on purpose: a caller told the index is loaded and
-            // nothing else would read an empty answer as *nobody ever said
-            // this*, which is the one inference this field exists to stop.
-            "matching": matching_note(&query, true),
-            "memory": memory_searched(self.reads.unsettled()),
-            "mail": mail_searched(&query),
-            "sessions": { "searched": true },
-            "results": serde_json::json!([]),
+        let typed = some.or(every).map(|name| now.type_named(name));
+        let typed = typed.transpose().map_err(refused)?;
+        let displaced = typed.as_ref().and_then(|typed| {
+            let was = now.displaced_type(&typed.name)?;
+            Some(crate::answer::type_displaced(&typed.name, &was))
         });
-        // **A third question, beside the two above and folded into
-        // neither.** See [`corpus_note`].
-        body["corpus"] = corpus_note(query.include_history);
-        // **Teach what defaults leave out and the argument that returns
-        // it**, on a full or empty answer: a page of hits reads as the
-        // whole population, and the claims taken back as never true sit beside
-        // it unseen. A narrowing the caller asked for is theirs and is not
-        // listed — `status` names what it narrowed to, so only the populations
-        // it did not name are.
-        let mut left_out = Vec::new();
-        match query.status {
-            None => left_out.push(
-                "retracted claims, taken back as never true (status archived reads them)"
-                    .to_string(),
-            ),
-            Some(FactStatus::Active) => left_out.push(
-                "archived claims, the retracted ones too (status archived reads them)".to_string(),
-            ),
-            Some(FactStatus::Archived) => {}
-        }
-        if !query.include_history {
-            left_out.push("earlier wordings (include_history reads them)".to_string());
-        }
-        if !query.include_review_marks {
-            left_out.push(
-                "review marks and each bot's record of the release notes it was told, jojobot's \
-                 bookkeeping (review_marks reads them)"
-                    .to_string(),
-            );
-        }
-        if !query.include_mail {
-            left_out.push("mailbox messages (include_mail reads them)".to_string());
-        }
-        // **An empty answer names what it looked through.** The matching note
-        // says the wording may have missed; this says which population the call
-        // narrowed to and what the default left out. Added only to an answer
-        // that returned nothing.
-        if hits.is_empty() && offset > 0 {
-            body["past_the_end"] = format!(
-                "offset {offset} is past the last of the {ranked_len} hits this search \
-                 ranked, so nothing is left to read"
-            )
-            .into();
-        } else if hits.is_empty() {
-            let mut looked: Vec<String> = Vec::new();
-            for (name, value) in [
-                ("kind", args.kind.as_deref()),
-                ("status", args.status.as_deref()),
-                ("provenance", args.provenance.as_deref()),
-                ("standing", args.standing.as_deref()),
-                ("subject", args.subject.as_deref()),
-                ("answers_type", args.answers_type.as_deref()),
-                ("fits_type", args.fits_type.as_deref()),
-            ] {
-                if let Some(value) = value {
-                    looked.push(format!("{name} {value}"));
-                }
+        let typed = typed.map(|typed| (typed, every.is_some()));
+        let query = args.question(&now.kind_set(), asker, typed, mail)?;
+        let found = now.search(&query).map_err(refused)?;
+        let (offset, limit) = args.page();
+        let hits: Vec<Hit> = found.hits.into_iter().skip(offset).collect();
+        let shown = Shown {
+            now: &now,
+            args: &args,
+            query: &query,
+            as_of: self.dated_as(caller, None).await?,
+        };
+        let rows: Vec<Value> = hits.iter().map(|hit| shown.row(hit)).collect();
+        let saving = self.call_budget(caller);
+        let (core, mut layers) = shown.said(found.total, &saving);
+        layers.extend(displaced.map(|note| note.returned_by(notes::recovery(&saving))));
+
+        let (details, event) = (args.details == Some(true), query.clock);
+        let frame = move |frame: &mut Map<String, Value>, shown: &[&Value]| {
+            let claims = || hits[..shown.len()].iter().filter_map(Hit::claim);
+            if event == Some(RankClock::HappenedAt) {
+                let undated = claims().filter(|claim| claim.attributes.happened_at.is_none());
+                frame.insert("rank_fallbacks".into(), undated.count().into());
             }
-            if let Some(edge) = args.edge.as_ref() {
-                looked.push(format!("an edge at {}", edge.object));
-            }
-            let looked = format!(
-                "entities, claims and prose{}, narrowed by {}",
-                if query.include_mail { ", and mail" } else { "" },
-                if looked.is_empty() {
-                    "nothing but the words".to_string()
-                } else {
-                    looked.join(", ")
-                },
-            );
-            // **An empty answer also names the things that share a word with
-            // the query.** The index needs most of a query's words to match, so a
-            // long query can miss a place that one of its words names, and a
-            // caller who then creates it makes a second. Naming them is all this
-            // does: it asks the caller a question and never refuses anything.
-            if let Some(text) = query.text.as_deref() {
-                let sharing = match self.reads.list_entities(query.kind) {
-                    Ok(entities) => {
-                        let found = jojobot_domain::memory::words::sharing_a_word(text, &entities);
-                        if found.is_empty() {
-                            None
-                        } else {
-                            let shown = found.len().min(SHARES_A_WORD_SHOWN);
-                            Some(serde_json::json!({
-                                "note": "nothing matched, but these share a word with the \
-                                         query, in the kind asked for if one was. If one of \
-                                         them is what you are looking for, recall it by its \
-                                         id.",
-                                "things": found
-                                    .iter()
-                                    .take(shown)
-                                    .map(|(entity, shared)| serde_json::json!({
-                                        "id": entity.id.as_str(),
-                                        "name": entity.name,
-                                        "shares": shared,
-                                    }))
-                                    .collect::<Vec<_>>(),
-                                "not_shown": found.len() - shown,
-                            }))
-                        }
-                    }
-                    Err(e) => Some(serde_json::json!({
-                        "unchecked": format!(
-                            "the things that might share a word with the query were not read: {e}"
-                        ),
-                    })),
-                };
-                if let Some(sharing) = sharing {
-                    body["shares_a_word"] = sharing;
-                }
-            }
-            body["searched"] = crate::answer::population_line(
-                &looked,
-                &left_out,
-                "use fewer words, drop a filter, or name the left-out population above",
-            )
-            .into();
-        }
-        // **An empty answer under a type says what the type is**, the same
-        // `type_keys` an empty `recall` carries, so the spelling to write under
-        // is in the answer. The first one under a type the software ships also
-        // teaches, through the same ledger row `recall` spends.
-        if hits.is_empty()
-            && offset == 0
-            && let Some(declared) = asked_answers.as_ref()
-        {
-            body["type_keys"] =
-                serde_json::Value::Array(vec![crate::memory::wire::declared_type_json(declared)]);
-            let only_narrowing = query.terms().is_none()
-                && query.kind.is_none()
-                && query.status.is_none()
-                && query.provenance.is_none()
-                && query.standing.is_none()
-                && query.subject.is_none()
-                && query.edge.is_none()
-                && query.fits_type.is_none();
-            if only_narrowing && declared.origin == jojobot_domain::memory::types::Origin::Shipped {
-                notes.extend(crate::teaching::empty_type_note(declared));
-            }
-        }
-        // Said as notes of the composed answer, so the budget ranks them.
-        notes.extend(type_displaced.iter().filter_map(|(wanted, displaced)| {
-            let note = crate::answer::type_displaced(wanted, displaced.as_ref()?);
-            Some(note.returned_by(notes::note_recovery(&saving)))
-        }));
-        // **Whether the claims this answer renders carry their details**: only
-        // when the call asked.
-        notes.extend(saving.explain_layers());
-        // Each list reaches a session once. An empty answer always carries it:
-        // there it tells absent from not looked at.
-        if hits.is_empty() {
-            body["left_out"] = serde_json::json!(left_out);
-        } else if !left_out.is_empty() {
-            use crate::answer::compose::{LEFT_OUT_KEY, Layer};
-            let caveats = crate::teaching::SEARCH_CAVEATS_DOMAIN;
-            let lesson = crate::teaching::ledger_key(caveats, &left_out.join("; "));
-            let list = Layer::lesson("default_exclusions", lesson, left_out)
-                .returned_by(notes::note_recovery(&saving));
-            notes.push(list.in_slot(LEFT_OUT_KEY));
-        }
-        let details_asked = args.details.unwrap_or(false);
-        let (items, omitted): (Vec<_>, Vec<_>) = hits
-            .iter()
-            .map(|hit| {
-                let snippet = match hit {
-                    Hit::Fact { fact, .. } => Some(jojobot_domain::log::claims::Reads::excerpt(
-                        fact,
-                        query.terms().unwrap_or(""),
-                    )),
-                    _ => None,
-                };
-                let mut json = hit_json(hit, as_of, details_asked, snippet.as_deref());
-                // **An author finding its own mail in a box above it** reads no
-                // notes the recipient wrote (rule 139: never up).
-                if let Hit::Message { message, .. } = hit
-                    && !query.mail_reader.reads_all_of(&message.to)
-                {
-                    crate::mailboxes::wire::withhold_notes(&mut json);
-                }
-                // **Beside the name**, so a list of resembling things tells them
-                // apart without a second call. Absent for a thing nobody said how
-                // to tell apart.
-                if let Some(told) = entity_of(hit).and_then(|e| told_apart.get(e.id.as_str())) {
-                    json[jojobot_domain::memory::guard::TOLD_APART_BY] = told.as_str().into();
-                }
-                if let Some(document) =
-                    section_document(hit).and_then(|home| documents.get(home.id.as_str()))
-                {
-                    json["document"] = document.clone();
-                }
-                trim_hit(&mut json, args.include_links.unwrap_or(false));
-                let mut missed = wire::Omissions::default();
-                if let Hit::Fact { fact, .. } = hit {
-                    missed.records(std::iter::once(&**fact), details_asked);
-                }
-                (json, missed)
-            })
-            .unzip();
-        let page = crate::answer::compose::Rows::new("results", "hits", items)
-            .page(offset, page, ranked_len);
-        let fallbacks: Vec<bool> = hits
-            .iter()
-            .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.attributes.happened_at.is_none()))
-            .collect();
-        Ok(notes::selection(
-            body,
-            notes,
-            notes::SearchPage {
-                page,
-                omitted,
-                fallbacks,
-                hits,
-            },
-            notes::note_recovery(&saving),
-        ))
+            let mut left_out = wire::Omissions::default();
+            left_out.records(claims(), details);
+            left_out.write(frame);
+            frame.insert("results".into(), row::grouped(shown));
+        };
+        let rows = Rows::new("results", "hits", rows).page(offset, limit, found.total);
+        let mut answer = Answer::new(core, layers).with_rows(rows.counted().with_frame(frame));
+        let reship = args.reship == Some(true);
+        answer.shelf = caller.map(|caller| self.shelf(caller, "search", reship, now.clone()));
+        Ok(answer)
     }
 }
 
-/// **The document a hit is a section of**, when it is one: a claim on a document
-/// that carries the order key of a section. An ordinary claim about a document is
-/// not part of its text.
-fn section_document(hit: &Hit) -> Option<&EntityRef> {
-    match hit {
-        Hit::Fact { fact, home, .. } if jojobot_domain::memory::document::is_section(fact) => {
-            Some(home)
-        }
-        _ => None,
-    }
+/// What the parts of an answer read: the question, and the moment it was asked of.
+struct Shown<'a> {
+    now: &'a Moment,
+    args: &'a SearchArgs,
+    query: &'a SearchQuery,
+    /// The day it is for the run that asks, which says whether a claim is stale.
+    as_of: jiff::civil::Date,
 }
 
-/// **The order the hits are shown in, as positions in `hits`**: the sections of
-/// one document brought together, each group where its best-ranked hit stood and
-/// its other sections behind that one in their own rank order. Every other hit
-/// keeps its place.
-fn grouped_order(hits: &[Hit]) -> Vec<usize> {
-    let keys: Vec<Option<String>> = hits
-        .iter()
-        .map(|hit| section_document(hit).map(|home| home.id.as_str().to_string()))
-        .collect();
-    let mut placed = vec![false; hits.len()];
-    let mut order = Vec::with_capacity(hits.len());
-    for at in 0..hits.len() {
-        if placed[at] {
-            continue;
-        }
-        placed[at] = true;
-        order.push(at);
-        if let Some(key) = &keys[at] {
-            for later in at + 1..hits.len() {
-                if !placed[later] && keys[later].as_ref() == Some(key) {
-                    placed[later] = true;
-                    order.push(later);
-                }
-            }
-        }
-    }
-    order
-}
-
-/// **The entity a hit is about, when it is a hit on a thing itself** and not on
-/// a claim, a message or a run.
-fn entity_of(hit: &Hit) -> Option<&Entity> {
-    match hit {
-        Hit::Entity { entity, .. } => Some(entity),
-        _ => None,
-    }
-}
-
-impl Jojobot {
-    /// **What tells each hit thing apart from one that resembles it**, read from
-    /// the thing's own fields and keyed by handle. A thing whose fields cannot
-    /// be read is served without it.
-    async fn told_apart_in(&self, hits: &[Hit]) -> std::collections::BTreeMap<String, String> {
-        let mut found = std::collections::BTreeMap::new();
-        for entity in hits.iter().filter_map(entity_of) {
-            if let Some(told) = self
-                .reads
-                .fields(&entity.id)
-                .ok()
-                .and_then(|fields| {
-                    fields
-                        .get(jojobot_domain::memory::guard::TOLD_APART_BY)
-                        .cloned()
-                })
-                .filter(|told| !told.trim().is_empty())
-            {
-                found.insert(entity.id.as_str().to_string(), told);
-            }
-        }
-        found
-    }
-
-    /// **What a section hit says of its document**: the handle, the name and the
-    /// one-liner, once per document however many of its sections matched. A
-    /// document whose fields cannot be read is named without a one-liner, and the
-    /// hit is served.
-    async fn documents_of(
-        &self,
-        hits: &[Hit],
-    ) -> std::collections::BTreeMap<String, serde_json::Value> {
-        let mut found = std::collections::BTreeMap::new();
-        for home in hits.iter().filter_map(section_document) {
-            if found.contains_key(home.id.as_str()) {
-                continue;
-            }
-            let one_liner = self
-                .reads
-                .fields(&home.id)
-                .ok()
-                .and_then(|fields| fields.get("one_liner").cloned());
-            let mut block = serde_json::json!({
-                "handle": home.id.as_str(),
-                "name": home.name,
-            });
-            if let Some(one_liner) = one_liner {
-                block["one_liner"] = one_liner.into();
-            }
-            found.insert(home.id.as_str().to_string(), block);
-        }
-        found
-    }
-}
-
-/// **What a section hit's `document` block leads to.** A section is one part of
-/// a file, and the block's handle is the address of the whole of it.
-const READ_THE_DOCUMENT: &str = "a hit with a `document` block is one section of that \
-    document. read_document with the block's handle returns the whole document.";
-
-/// **How many things an empty answer names as sharing a word with the query.**
-const SHARES_A_WORD_SHOWN: usize = 5;
-
-/// **What the matcher can and cannot promise about this query.**
-///
-/// Words are matched by stem and a query needs most of its terms rather than
-/// all of them, so a hit list is what the matcher FOUND rather than everything
-/// that is there. **An empty answer means the words did not match, never that
-/// nobody said it** — and no coverage note says that, because coverage is about
-/// what was read.
-///
-/// **A handle is exempt and says so**: it is matched whole, so an empty answer
-/// under one really does mean no such thing is held.
-/// **A third axis, and it is not folded into either of the other two.**
-///
-/// Coverage answers *was everything searched*; [`matching_note`] answers *did
-/// the query match what is there*; this answers *is there content a search
-/// does not look at unless it is told to* — true on a complete index, with a
-/// perfectly worded query, and neither of the other two says it.
-///
-/// **True of the corpus however the query was worded, so each note is said once
-/// per session.** A claim written more than once may hold, in an earlier wording,
-/// content that only an earlier wording carried. A search reaches those
-/// wordings when it passes `include_history`, and `recall` with
-/// `history_record` reads one whatever the search did; this note says which
-/// doors there are, never that one holds something.
-///
-/// **It follows the question that was asked.** A search that already matched the
-/// earlier wordings is not sent back to ask again.
-pub(crate) fn corpus_note(include_history: bool) -> serde_json::Value {
-    let note = if include_history {
-        "this search matched the earlier wordings of a claim as well as its current one, \
-         because include_history was set. A hit that matched through an earlier wording is \
-         the current record; recall the subject with history_record to read what a claim \
-         used to say."
-    } else {
-        "matching reaches only a claim's CURRENT wording unless include_history is set. A \
-         claim written more than once may hold content that only an earlier wording \
-         carried, so a thin or empty answer here can mean the words sit in a superseded \
-         wording rather than that they were never recorded. Search again with \
-         include_history, or recall the subject with history_record to read what a claim \
-         used to say."
-    };
-    serde_json::json!({ "note": note })
-}
-
-/// **The operator's search page treats fewer hits than this as thin.** It has
-/// no session ledger; the tool teaches its notes once per session instead.
-pub(crate) const THIN_ANSWER: usize = 3;
-
-/// **What a search could not see, in the words the `search` verb's own answer carries**,
-/// for a reader that renders an answer without the verb: the operator's search page.
-/// Both notes come from the functions that build the verb's answer, so a page and a
-/// verb cannot say two things about one gap.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Unseen {
-    /// The note of `memory` when the index has not caught up with the store, and
-    /// nothing when it holds all of it.
-    pub index: Option<String>,
-    /// The note of `matching`, which says the words are matched loosely. The
-    /// operator's page carries it on thin answers; the tool teaches it once.
-    pub matching: Option<String>,
-}
-
-/// **What a search that returned `hits` hits could not see.**
-pub fn unseen_by(query: &search::SearchQuery, unsettled: bool, hits: usize) -> Unseen {
-    Unseen {
-        index: memory_searched(unsettled)["note"]
-            .as_str()
-            .map(str::to_string),
-        matching: matching_note(query, hits < THIN_ANSWER)["note"]
-            .as_str()
-            .map(str::to_string),
-    }
-}
-
-/// **The query a `search` call asks the index**, built from the call's arguments
-/// and the parts that need a store to resolve (the asker, whose mail it reads, the
-/// named types). The verb and the query handle's `search` both build it here, so
-/// a bot and the operator's page ask one question the same way.
-pub(crate) fn prepared_query(
-    kinds: &jojobot_domain::memory::kinds::KindSet,
-    args: &SearchArgs,
-    asked_by: Option<EntityId>,
-    mail_reader: MailReader,
-    answers_type: Option<jojobot_domain::memory::types::DeclaredType>,
-    fits_type: Option<jojobot_domain::memory::types::DeclaredType>,
-) -> Result<search::SearchQuery, McpError> {
-    let edge = args
-        .edge
-        .as_ref()
-        .map(|e| -> Result<EdgeFilter, McpError> {
-            Ok(EdgeFilter {
-                shape: e.shape.as_deref().map(parse_shape_filter).transpose()?,
-                object: EntityId(e.object.trim().to_string()),
-            })
-        })
-        .transpose()?;
-    Ok(SearchQuery {
-        mail_reader,
-        answers_type,
-        fits_type,
-        asked_by,
-        text: args.query.clone(),
-        kind: args
-            .kind
-            .as_deref()
-            .map(|kind| parse_kind(kinds, kind))
-            .transpose()?,
-        status: args.status.as_deref().map(parse_status).transpose()?,
-        provenance: args
-            .provenance
-            .as_deref()
-            .map(parse_one_provenance)
-            .transpose()?,
-        standing: args.standing.as_deref().map(parse_standing).transpose()?,
-        subject: args.subject.as_deref().map(EntityId::person),
-        edge,
-        include_mail: args.include_mail.unwrap_or(false),
-        include_history: args.include_history.unwrap_or(false),
-        include_review_marks: args.review_marks.unwrap_or(false),
-        include_links: args.include_links.unwrap_or(false),
-        // **The index is asked for everything up to the end of the page.** A
-        // page that starts at `offset` and holds `limit` needs the best
-        // `offset + limit` from the ranking; the first `offset` of them are
-        // skipped below. A limit of nothing is passed on as nothing, so the
-        // query's own check refuses it.
-        limit: match args.limit.map_or(DEFAULT_LIMIT, |l| l as usize) {
-            0 => 0,
-            page => args.offset.map_or(0, |o| o as usize) + page,
-        },
-        rank_clock: parse_rank_clock(args.clock.as_deref())?,
-        rank_clock_chosen: args.clock.as_deref().is_some_and(|s| !s.trim().is_empty()),
-    })
-}
-
-pub(crate) fn matching_note(query: &search::SearchQuery, with_note: bool) -> serde_json::Value {
-    let exact = query
-        .terms()
-        .is_some_and(|text| EntityId(text.trim().to_string()).kind().is_some());
-    if !with_note {
-        return serde_json::json!({ "exact": exact });
-    }
-    serde_json::json!({
-        "exact": exact,
-        "note": if exact {
-            "this is a handle, matched whole — an empty answer means jojobot holds no such thing"
-        } else {
-            "words are matched loosely, by stem, and a query needs at least half of its terms, \
-             rounded up, rather than all of them. So these are the records that MATCHED, not everything that \
-             is here: an empty or thin answer can mean the wording missed rather than that \
-             nothing was ever recorded. Try fewer words, or the words the record itself \
-             would use, before concluding jojobot was never told."
-        },
-    })
-}
+const BOTH_TYPES: &str = "ask answers_type or fits_type, not both: one keeps the things carrying \
+    some of a type's keys and says what each lacks, and the other keeps only the things carrying \
+    every key";
 
 #[cfg(test)]
 mod tests {

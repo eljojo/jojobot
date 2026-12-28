@@ -1,9 +1,6 @@
 use crate::served_tools;
 use crate::support::ui_board::*;
-use jojobot_domain::actor::Actor;
-use jojobot_domain::memory::search::Hit;
 use jojobot_domain::memory::{EntityId, NewEntity};
-use jojobot_query_api::SearchQuestion;
 use std::net::SocketAddr;
 
 /// **A search from the box lists what the search finds, and only that.** The
@@ -233,51 +230,38 @@ async fn a_page_with_only_unlisted_hits_does_not_say_nothing_found_or_name_mail(
     ct.cancel();
 }
 
-async fn searched(words: &str) -> jojobot_query_api::Searched {
-    let board = seeded_log_board().await;
-    jojobot_mcp::memory::view_run::handle(board.reads())
-        .search(
-            &Actor::Operator,
-            SearchQuestion {
-                words: words.to_string(),
-            },
-        )
-        .await
-        .expect("the search is answered")
+/// The page a search from the box comes to.
+async fn searched(words: &str) -> String {
+    let (addr, ct, client, cookie) = signed_in().await;
+    let page = read_text(&client, addr, &format!("/ui/search?q={words}"), &cookie).await;
+    ct.cancel();
+    page
 }
 
 #[tokio::test]
-async fn the_handle_answers_a_search_with_the_hit_and_the_loose_matching_note_on_a_thin_answer() {
-    let answer = searched("Otto").await;
+async fn a_thin_answer_lists_the_thing_named_and_says_the_words_match_loosely() {
+    let page = searched("Otto").await;
     assert!(
-        answer.hits.iter().any(|hit| matches!(
-            hit,
-            Hit::Entity { entity, .. }
-                if entity.id.as_str() == "bot:otto" && entity.name == "Otto"
-        )),
-        "the entity named in the words is a hit, under the name the board wrote"
+        page.contains("href=\"/bot:otto/\"") && page.contains("<td>Otto</td>"),
+        "the entity named in the words is a hit, under the name the board wrote: {page}"
     );
     assert!(
-        answer.matching_note.is_some(),
-        "a thin answer says the words match loosely"
+        page.contains("id=\"search-matching\""),
+        "a thin answer says the words match loosely: {page}"
     );
     assert!(
-        answer.index_note.is_none(),
-        "a loaded index has no coverage note"
+        !page.contains("id=\"search-behind\""),
+        "a loaded index has no coverage note: {page}"
     );
 }
 
 /// **A thing seeded through the writes of the log is found by search**: the roster is
 /// written after the index opens, so only the follower can have told the index of it.
 #[tokio::test]
-async fn the_handle_finds_a_thing_the_board_wrote_through_the_log() {
-    let answer = searched("Shelbyville").await;
+async fn a_search_from_the_box_finds_a_thing_the_board_wrote_through_the_log() {
+    let page = searched("Shelbyville").await;
     assert!(
-        answer.hits.iter().any(|hit| matches!(
-            hit,
-            Hit::Entity { entity, .. } if entity.id.as_str() == "place:shelbyville"
-        )),
-        "the seeded place is a hit: {:?}",
-        answer.hits
+        page.contains("place:shelbyville"),
+        "the seeded place is a hit: {page}"
     );
 }

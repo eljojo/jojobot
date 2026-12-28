@@ -11,8 +11,7 @@ use std::rc::Rc;
 use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
-use jojobot_domain::memory::filter::Subject;
-use jojobot_domain::memory::readiness::{DEPENDS_ON, Work};
+use jojobot_domain::memory::readiness::{DEPENDS_ON, Subject, Work};
 use jojobot_domain::memory::{EntityId, EntityKind, Fact, MemoryError};
 
 use super::written::Landed;

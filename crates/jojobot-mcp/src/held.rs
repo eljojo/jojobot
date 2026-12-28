@@ -316,6 +316,31 @@ impl Shelf {
     }
 }
 
+/// **How much of an answer is still free** while its rows are read, each at its size once the
+/// session is handed it. What ships of them is chosen later.
+pub(crate) struct Room<'a> {
+    left: usize,
+    shelf: Option<&'a Shelf>,
+}
+
+impl<'a> Room<'a> {
+    pub(crate) fn new(shelf: Option<&'a Shelf>) -> Self {
+        let left = jojobot_domain::text::ANSWER_CEILING;
+        Room { left, shelf }
+    }
+
+    /// Takes the room of a row, and says whether there may be more after it.
+    pub(crate) fn takes(&mut self, row: &Value) -> bool {
+        let size = match self.shelf {
+            Some(shelf) => shelf.handed_len(row),
+            None => crate::answer::served_len(row),
+        };
+        let left = self.left.checked_sub(size);
+        self.left = left.unwrap_or(0);
+        left.is_some()
+    }
+}
+
 /// Whether a bot's charter is among these things.
 pub(crate) fn charter_is_shown(things: &[Value], bot: &str) -> bool {
     let shows = |thing: &Value| thing["charter_elided"] == false || thing["prose"].is_string();

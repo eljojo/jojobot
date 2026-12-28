@@ -363,25 +363,6 @@ impl<'a> std::iter::Sum<&'a Self> for Omissions {
     }
 }
 
-/// A handle the reader can act on **and** understand: the id, the kind, and the
-/// display name when the store knows one.
-///
-/// `name` is null for a handle that resolves to nothing — the orphan case. It is
-/// left null rather than filled with the handle: an unresolvable subject is a
-/// real condition, and hiding it behind a plausible string is how it went
-/// unnoticed for a milestone.
-pub(crate) fn entity_ref_json(reference: &EntityRef) -> serde_json::Value {
-    serde_json::json!({
-        "id": reference.id.as_str(),
-        "type": reference.kind.map(type_name),
-        "name": reference.name,
-        // Same key an entity hit uses for the same idea — the asker who typed a
-        // nickname has to see it here, or the hit answers a question they did
-        // not ask under a name they do not recognize.
-        "alternateName": reference.aliases,
-    })
-}
-
 /// **A type declaration on the wire**: its name and its keys, in the order it
 /// declared them.
 ///

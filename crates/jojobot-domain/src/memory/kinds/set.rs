@@ -41,6 +41,14 @@ impl KindSet {
         Ok(crate::memory::EntityKind::of(super::intern(token)))
     }
 
+    /// **The kind a word of a call names.** The refusal carries the store's own answer, because
+    /// the kinds are data and no list of them holds everywhere (rule 68).
+    pub fn named(&self, word: &str) -> Result<crate::memory::EntityKind, String> {
+        let refused = |why: &dyn std::fmt::Display| format!("kind '{word}': {why}");
+        let token = super::KindToken::parse(word).map_err(|why| refused(&why))?;
+        self.resolve(token.as_str()).map_err(|why| refused(&why))
+    }
+
     /// Accepts a declared token; an empty set is a store that was never
     /// seeded, which is not the refusal a typo gets.
     pub fn standing(&self, token: &str) -> Result<(), NotAKind> {

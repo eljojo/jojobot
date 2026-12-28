@@ -7,8 +7,8 @@ use super::{Key, Words, stems};
 use crate::log::ObjectId;
 use crate::log::claims::{Reads, State as Claims};
 use crate::log::projection::FamilyView;
-use crate::memory::search::{EntityRef, RankClock, relevance};
-use crate::memory::{EntityId, FactStatus, MemoryError, mention};
+use crate::memory::search::relevance;
+use crate::memory::{Entity, EntityId, FactStatus, MemoryError, mention};
 
 /// How few texts a word may be in to say that two of them are alike. One is the subject's own.
 const HOLDERS: RangeInclusive<usize> = 2..=3;
@@ -21,7 +21,7 @@ impl Words {
         &self,
         view: FamilyView<'_>,
         subject: &EntityId,
-    ) -> Result<Vec<EntityRef>, MemoryError> {
+    ) -> Result<Vec<Entity>, MemoryError> {
         let claims = view.claims;
         let Some(scan) = Reads::scan_entity_from(claims, subject)? else {
             return Ok(Vec::new());
@@ -109,7 +109,7 @@ impl Words {
             // Of two that are alike in the same degree the newer claim leads.
             let day = claim.map_or(0, |claim| {
                 let happened = claim.attributes.happened_at;
-                relevance::day(claim.recorded_at, happened, RankClock::default())
+                relevance::day(claim.recorded_at, happened, None)
             });
             alike.push((relevance::rank(priority, &[], score, day, false), number));
         });
@@ -131,7 +131,7 @@ impl Words {
             if let Some((home, entity)) = home.zip(entity.filter(|thing| thing.browsable()))
                 && joined.insert(home.clone())
             {
-                offered.push(EntityRef::resolved(&entity));
+                offered.push(entity);
             }
             if offered.len() == OFFERED {
                 break;

@@ -14,10 +14,10 @@
 
 use super::*;
 use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::memory::filter::declares;
+use jojobot_domain::memory::types::ValueType;
 
 use std::collections::BTreeMap;
-
-impl Jojobot {}
 
 /// **Put the whole value of every key a delta names into `sets`.** The thing's
 /// current value is read from its fold, so a key another record wrote is
@@ -48,7 +48,7 @@ pub(crate) fn resolve_list_deltas(
                  to add and take off, not both"
             )));
         }
-        if !jojobot_domain::memory::filter::declares_a_list(&kinds, &declared, kind, key) {
+        if !declares(&kinds, &declared, kind, key, |field| field.list) {
             return Err(MemoryError::InvalidFact(format!(
                 "'{key}' is not declared a list on {thing}, so `sets_add` and \
                  `sets_remove` do not take it. Send its whole value under `sets`, or \
@@ -75,7 +75,9 @@ pub(crate) fn resolve_list_deltas(
         // caller may still hold the one it wore. An item that names nothing
         // stays as sent, which is how a reference to a thing that is gone
         // comes off.
-        if jojobot_domain::memory::filter::declares_a_reference_list(&kinds, &declared, kind, key) {
+        if declares(&kinds, &declared, kind, key, |field| {
+            field.list && field.holds == ValueType::Reference
+        }) {
             for item in removing.iter_mut() {
                 let numbered = || state.resolved_entity(&EntityId(item.clone()));
                 let found = state.canonical_handle(item);

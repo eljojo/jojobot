@@ -76,7 +76,6 @@ pub mod ready;
 pub mod recall;
 #[cfg(test)]
 mod recall_cost_tests;
-mod recall_members;
 #[cfg(test)]
 mod recall_stored_types;
 pub mod receipt;
@@ -109,7 +108,6 @@ mod thing;
 pub mod unlocks;
 pub mod update_entity;
 pub mod update_fact;
-pub mod view_run;
 pub mod wire;
 pub mod working_on;
 #[cfg(test)]
@@ -245,56 +243,5 @@ impl Jojobot {
             Some((object, _)) => format!("thing:{}", object.0),
             None => format!("handle:{}", thing.as_str()),
         })
-    }
-
-    /// **A type name, resolved to the declaration it stands for — once, here.**
-    ///
-    /// Everything below this point takes the KEYS rather than the name, so
-    /// nothing deeper needs a store to answer a type question. A name nobody
-    /// declared is answered here too, where the roster to offer instead is in
-    /// reach.
-    ///
-    /// Shared by the two verbs that take a type, so the refusal a caller reads
-    /// cannot come to differ between them. `did` names what the call was doing
-    /// when it stopped, because "nothing was searched" and "nothing was
-    /// recalled" are the same sentence about different work.
-    ///
-    /// **Two nested answers, because there are two channels and this decides
-    /// which.** The outer `Err` is a failure the verb hands straight on with
-    /// `?`; the inner `Err` is a blocked body — a successful result the caller
-    /// acts on. A single error type here would have let each call site pick,
-    /// and both of them picked the blocked one for an outage.
-    pub(crate) async fn declared(
-        &self,
-        wanted: &str,
-        did: &'static str,
-    ) -> Result<Result<(DeclaredType, Option<Displaced>), Answer>, McpError> {
-        let known = self.reads.declared_types();
-        if let Some(found) = DeclaredType::named(&known, wanted) {
-            // **A name that resolves may still have displaced a caller's own
-            // declaration** (rule 68): the query is about to match against
-            // the type this answers with, and if that used to be a caller's,
-            // with different keys, silence here is the same silence
-            // `declare_type`'s own refusal used to carry.
-            let displaced = self.reads.displaced_type(&found.name);
-            return Ok(Ok((found.clone(), displaced)));
-        }
-        let names: Vec<&str> = known.iter().map(|t| t.name.as_str()).collect();
-        Ok(Err(blocked_body(
-            "Declared",
-            &EntityId(String::new()),
-            &[],
-            format!(
-                "Nothing was {did} for a type: no type is called '{wanted}'. Declaring a type is \
-                 write-time help and never a precondition — a record is found by the keys it \
-                 carries — so if you know the keys, ask for them another way rather than \
-                 declaring a type to reach them. Types that do exist: {}.",
-                if names.is_empty() {
-                    "none yet".to_string()
-                } else {
-                    names.join(", ")
-                }
-            ),
-        )))
     }
 }

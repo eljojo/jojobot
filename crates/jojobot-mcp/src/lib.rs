@@ -109,9 +109,8 @@ use jojobot_domain::mailbox::{
 use jojobot_domain::memory::{
     ClaimAttributes, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
     FactPatch, FactStatus, MemoryError, NewEntity, NewFact, Provenance, Standing,
-    graph::Direction,
     guard::{self, EntityMatch},
-    search::{DEFAULT_LIMIT, EdgeFilter, EntityRef, Hit, RankClock, SearchQuery},
+    search::{DEFAULT_LIMIT, EdgeFilter, Hit, RankClock, SearchQuery},
     types::{DeclaredType, Displaced, Field, Fold, ValueType},
     validate_edge,
 };

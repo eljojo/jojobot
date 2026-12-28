@@ -1,25 +1,18 @@
 use super::*;
-use crate::memory::filter::{Filter, Quantifier};
+use crate::memory::completion::is_met;
 use std::collections::BTreeMap;
 
-/// **The tree for "can be started"**, the cases' independent statement of the rule.
-fn tree() -> Filter {
-    Filter::All(vec![
-        Filter::negated(Filter::Finished),
-        Filter::Refs {
-            key: DEPENDS_ON.into(),
-            quantifier: Quantifier::All,
-            then: Box::new(Filter::Finished),
-        },
-        Filter::negated(Filter::exists(WAITING_ON)),
-    ])
-}
-
-/// **Whether this work can be started**, asked of the tree. Archived work is
-/// not ready: the tree's `Finished` leaf is false for it, so the tree alone would
-/// read it as unfinished and startable.
+/// **Whether this work can be started**, the cases' own statement of the rule.
 pub(in crate::memory) fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
-    !subject.archived && tree().holds_in(subject, lookup)
+    let finished = |thing: &Subject<'_>| {
+        !thing.archived && is_met(thing.kind, thing.fields, lookup.instance())
+    };
+    let needs = subject.fields.get(DEPENDS_ON).map_or("", String::as_str);
+    let mut needs = list_items(needs).into_iter();
+    !subject.archived
+        && !finished(subject)
+        && !subject.fields.contains_key(WAITING_ON)
+        && needs.all(|handle| lookup.thing(handle).is_some_and(|thing| finished(&thing)))
 }
 
 /// The things a work item can name, by handle: kind, fields, archived.
@@ -76,7 +69,7 @@ impl Lookup for World {
     }
 }
 
-/// A work item holding these fields, as the tree sees it.
+/// A work item holding these fields.
 fn item(fields: &BTreeMap<String, String>) -> Subject<'_> {
     Subject {
         kind: "work",
@@ -102,12 +95,12 @@ fn dependency(handle: &str, why: Why) -> Blocker {
 /// **A handle that names nothing blocks and is named as dangling.**
 /// **Every blocker is named, dependencies first in the order held, then what it
 /// waits on.**
-/// **The tree and the blocker list never disagree.** Over a table of work, the
-/// tree holds exactly when nothing blocks.
+/// **The rule and the blocker list never disagree.** Over a table of work, it
+/// can be started exactly when nothing blocks.
 /// **Work that is itself finished is not ready, and blocked_by says why.** Its
 /// pair is the same work one status earlier, which is ready.
 /// **Archived work is not ready, and blocked_by says it is archived.** Its pair
-/// is the same fields unarchived, which is ready. The tree and the blocker list
+/// is the same fields unarchived, which is ready. The rule and the blocker list
 /// agree about both.
 /// **Finished work that also waits on something names both**, finished first.
 #[test]

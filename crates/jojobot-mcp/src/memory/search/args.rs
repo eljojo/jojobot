@@ -1,3 +1,6 @@
+use jojobot_domain::mailbox::visibility::MailReader;
+use jojobot_domain::memory::kinds::KindSet;
+
 use super::*;
 
 /// The `edge` filter of a `search` — a shape and the entity it points at.
@@ -174,11 +177,67 @@ pub struct SearchArgs {
     #[serde(default)]
     pub(crate) clock: Option<String>,
     #[schemars(description = crate::arguments::clauses::reship_clause!())]
-    // Read from the raw arguments by the dispatch, which every verb passes.
-    #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
     #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(read), " With one, your own past runs also come back as hits, ranked last; without one, no run does."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
+}
+
+impl SearchArgs {
+    /// How many hits the call has read already, and the size of its page. The index is asked for
+    /// everything up to the end of the page, so pages of one size tile the ranking.
+    pub(super) fn page(&self) -> (usize, usize) {
+        let limit = self.limit.map_or(DEFAULT_LIMIT, |limit| limit as usize);
+        (self.offset.unwrap_or(0) as usize, limit)
+    }
+
+    /// The question the call asks, given what only a store can look up for it.
+    pub(super) fn question(
+        &self,
+        kinds: &KindSet,
+        asked_by: Option<EntityId>,
+        typed: Option<(DeclaredType, bool)>,
+        mail: Option<MailReader>,
+    ) -> Result<SearchQuery, McpError> {
+        let edge = |edge: &EdgeFilterArgs| {
+            let shape = edge.shape.as_deref().map(parse_shape_filter).transpose()?;
+            let object = EntityId(edge.object.trim().to_string());
+            Ok::<_, McpError>(EdgeFilter { shape, object })
+        };
+        let provenance = self.provenance.as_deref().map(parse_one_provenance);
+        // Unlike a neighbourhood read, this ranks by no third day, so `taken_in` is refused.
+        let clock = match self.clock.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some("recorded_on") => Some(RankClock::RecordedAt),
+            Some("happened_at") => Some(RankClock::HappenedAt),
+            Some(other) => {
+                return Err(crate::answer::malformed(format!(
+                    "clock must be recorded_on or happened_at, got '{other}'"
+                )));
+            }
+        };
+        let (offset, limit) = self.page();
+        Ok(SearchQuery {
+            text: self.query.clone(),
+            kind: self
+                .kind
+                .as_deref()
+                .map(|kind| parse_kind(kinds, kind))
+                .transpose()?,
+            status: self.status.as_deref().map(parse_status).transpose()?,
+            provenance: provenance.transpose()?,
+            standing: self.standing.as_deref().map(parse_standing).transpose()?,
+            subject: self.subject.as_deref().map(EntityId::person),
+            edge: self.edge.as_ref().map(edge).transpose()?,
+            typed,
+            mail,
+            include_history: self.include_history == Some(true),
+            include_review_marks: self.review_marks == Some(true),
+            asked_by,
+            // A page of nothing asks for nothing, which the question refuses.
+            limit: Some(if limit == 0 { 0 } else { offset + limit }),
+            clock,
+        })
+    }
 }

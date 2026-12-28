@@ -1,6 +1,6 @@
 use super::testing::value_words;
 use super::*;
-use crate::memory::filter::{Direction, Op, Test};
+use crate::memory::filter::Op;
 use crate::memory::types::ValueType;
 
 fn day(text: &str) -> Date {
@@ -164,7 +164,6 @@ fn an_ordering_needs_a_date_or_a_number() {
     let words = refusal("due < today+3m");
     assert!(words.contains("today+3m"), "{words}");
     assert!(words.contains('d') && words.contains('w'), "{words}");
-    let _ = (Direction::Ascending, Test::Exists);
 }
 
 /// **A relative date that ends in a character wider than a byte is refused with
@@ -315,28 +314,22 @@ fn a_quoted_operand_of_an_ordering_says_a_quote_makes_it_literal_text() {
     tree("due < today");
 }
 
-/// The inputs a call bound: a value for each name given, and no value for the
-/// names given as `None`, which a call left out.
-fn bound(pairs: &[(&str, Option<&str>)]) -> crate::memory::view_inputs::Bound {
-    use crate::memory::view_inputs::{Bound, Value};
-    Bound::new(
-        pairs
-            .iter()
-            .map(|(name, text)| {
-                (
-                    name.to_string(),
-                    text.map(|text| Value {
-                        text: text.to_string(),
-                        handle: None,
-                    }),
-                )
-            })
-            .collect(),
-    )
+/// The line read with what a call bound its inputs to: a value for each name given, and no value
+/// for the names given as `None`, which a call left out.
+fn asked(text: &str, pairs: &[(&str, Option<&str>)]) -> Result<Option<Filter>, MemoryError> {
+    let pairs = pairs.iter();
+    let bound: Bound = pairs
+        .map(|(name, text)| (name.to_string(), text.map(str::to_string)))
+        .collect();
+    let values = Values {
+        inputs: Some(&bound),
+        ..Values::on(day("2026-10-09"))
+    };
+    read(text, &values).map(|line| line.filter)
 }
 
-fn filled(text: &str, pairs: &[(&str, Option<&str>)]) -> Option<String> {
-    with_inputs(text, &bound(pairs)).unwrap_or_else(|e| panic!("'{text}' should fill: {e:?}"))
+fn filled(text: &str, pairs: &[(&str, Option<&str>)]) -> Option<Filter> {
+    asked(text, pairs).unwrap_or_else(|e| panic!("'{text}' should fill: {e:?}"))
 }
 
 /// **A `$name` becomes the value bound to it**, in an equality, an ordering and a
@@ -345,30 +338,29 @@ fn filled(text: &str, pairs: &[(&str, Option<&str>)]) -> Option<String> {
 /// out loses exactly the term that used it.
 #[test]
 fn an_input_is_replaced_by_the_value_bound_to_it() {
-    let line = filled(
-        "status != done && project = $project",
-        &[("project", Some("project:atlas"))],
-    );
+    for (text, name, value, reads_as) in [
+        (
+            "status != done && project = $project",
+            "project",
+            "project:atlas",
+            "status != done && project = project:atlas",
+        ),
+        ("due <= $when", "when", "2026-10-17", "due <= 2026-10-17"),
+        // Words with a space in them stay one value.
+        (
+            "title contains $q",
+            "q",
+            "two words",
+            "title contains \"two words\"",
+        ),
+    ] {
+        let read = filled(text, &[(name, Some(value))]);
+        assert_eq!(read, Some(tree(reads_as)), "{text}");
+    }
+    // No line can write a quote inside a value, and a call can send one.
     assert_eq!(
-        line.as_deref(),
-        Some("status != done && project = project:atlas")
-    );
-    assert_eq!(
-        tree(line.as_deref().unwrap()),
-        tree("status != done && project = project:atlas")
-    );
-    assert_eq!(
-        filled("due <= $when", &[("when", Some("2026-10-17"))]).as_deref(),
-        Some("due <= 2026-10-17")
-    );
-    // Words with a space in them stay one value.
-    assert_eq!(
-        filled("title contains $q", &[("q", Some("two words"))]).as_deref(),
-        Some("title contains \"two words\"")
-    );
-    assert_eq!(
-        tree("title contains \"two words\""),
-        Filter::contains("title", "two words")
+        filled("title = $q", &[("q", Some("the \"red\" one"))]),
+        Some(Filter::equals("title", "the \"red\" one"))
     );
 }
 
@@ -378,148 +370,100 @@ fn an_input_is_replaced_by_the_value_bound_to_it() {
 /// bind, is kept.
 #[test]
 fn a_term_using_a_left_out_input_is_dropped_with_what_it_leaves_empty() {
-    let left_out = &[("project", None)];
-    assert_eq!(
-        filled("status != done && project = $project", left_out).as_deref(),
-        Some("status != done")
-    );
-    assert_eq!(
-        filled("project = $project && status != done", left_out).as_deref(),
-        Some("status != done")
-    );
-    assert_eq!(
-        filled(
+    let sent = [
+        ("project", None),
+        ("a", None),
+        ("b", None),
+        ("who", Some("bot:gamma")),
+    ];
+    for (text, left) in [
+        ("status != done && project = $project", "status != done"),
+        ("project = $project && status != done", "status != done"),
+        (
             "(project = $project || owner = $who) && status != done",
-            &[("project", None), ("who", Some("bot:gamma"))]
-        )
-        .as_deref(),
-        Some("(owner = bot:gamma) && status != done")
-    );
-    assert_eq!(
-        filled("(project = $project) && status != done", left_out).as_deref(),
-        Some("status != done")
-    );
-    assert_eq!(
-        filled("!(project = $project) && status != done", left_out).as_deref(),
-        Some("status != done")
-    );
-    assert_eq!(
-        filled("tags in ($a, b) && status != done", &[("a", None)]).as_deref(),
-        Some("status != done")
-    );
+            "owner = bot:gamma && status != done",
+        ),
+        ("(project = $project) && status != done", "status != done"),
+        ("!(project = $project) && status != done", "status != done"),
+        ("tags in ($a, b) && status != done", "status != done"),
+        ("a = 1 && b = $b || c = 3", "a = 1 || c = 3"),
+    ] {
+        assert_eq!(filled(text, &sent), Some(tree(left)), "{text}");
+    }
     // Nothing left to ask.
-    assert_eq!(filled("project = $project", left_out), None);
-    assert_eq!(
-        filled(
-            "project = $project || owner = $who",
-            &[("project", None), ("who", None)]
-        ),
-        None
-    );
-    // The line read with the left-out term dropped still parses to the rest.
-    assert_eq!(
-        tree(
-            filled("a = 1 && b = $b || c = 3", &[("b", None)])
-                .unwrap()
-                .as_str()
-        ),
-        tree("a = 1 || c = 3")
-    );
+    let nested = format!("{}owner = $a", "!".repeat(MAX_DEPTH));
+    for text in [
+        "project = $project",
+        "project = $project || a = $a",
+        &nested,
+    ] {
+        assert_eq!(filled(text, &sent), None, "{text}");
+    }
+    // What a dropped term says is still read.
+    assert!(asked("a = $a && due < soon", &sent).is_err());
 }
 
 /// **A `$word` the view did not declare is a word.** Nothing is replaced or
-/// dropped for it, and a line with no inputs bound reads exactly as written.
+/// dropped for it.
 #[test]
 fn a_word_that_is_no_declared_input_is_left_as_written() {
     assert_eq!(
-        filled("price = $5 && name = $other", &[("project", Some("x"))]).as_deref(),
-        Some("price = $5 && name = $other")
-    );
-    assert_eq!(
-        with_inputs("status != done", &bound(&[]))
-            .unwrap()
-            .as_deref(),
-        Some("status != done")
+        filled("price = $5 && name = $other", &[("project", Some("x"))]),
+        Some(Filter::All(vec![
+            Filter::equals("price", "$5"),
+            Filter::equals("name", "$other")
+        ]))
     );
 }
 
 /// **A saved expression is checked with each `$name` standing for a value**, in
 /// an equality, a list, a `contains` and an ordering, and `$name`s are listed in
-/// the order written. **Paired**: a line that does not read with its names
-/// replaced is refused as it always was.
+/// the order written, each with whether it stands where a key goes. **Paired**: a
+/// line that does not read with its names replaced is refused as it always was.
 #[test]
 fn a_saved_expression_reads_with_its_inputs_as_values() {
-    for line in [
-        "project = $project",
-        "due <= $when && status != done",
-        "tags in ($a, b)",
-        "title contains $q",
-        "!(owner = $who)",
+    let inputs = |line: &str| {
+        let read = saved(line).unwrap_or_else(|e| panic!("'{line}' should read: {e:?}"));
+        read.inputs
+    };
+    let named = |names: &[(&str, bool)]| {
+        let names = names.iter();
+        names
+            .map(|(name, key)| (name.to_string(), *key))
+            .collect::<Vec<_>>()
+    };
+    for (line, names) in [
+        ("project = $project", &[("project", false)][..]),
+        ("due <= $when && status != done", &[("when", false)]),
+        ("tags in ($a, b)", &[("a", false)]),
+        ("title contains $q", &[("q", false)]),
+        ("!(owner = $who)", &[("who", false)]),
+        ("$field = $label", &[("field", true), ("label", false)]),
+        ("status != done && price = $5", &[]),
     ] {
-        assert!(reads_saved(line).is_ok(), "{line} should read");
+        assert_eq!(inputs(line), named(names), "{line}");
     }
     for line in [
         "due <= soon",
         "project =",
         "project = $project &&",
         "due <= \"$when\"",
+        "$field = $label)",
     ] {
-        assert!(reads_saved(line).is_err(), "{line} should not read");
+        assert!(saved(line).is_err(), "{line} should not read");
     }
-    assert_eq!(
-        placeholders("project = $project && (due <= $when || owner = $who) && price = $5"),
-        vec!["project", "when", "who"]
-    );
-    assert!(placeholders("status != done").is_empty());
-}
-
-#[test]
-fn a_saved_key_or_bound_value_counts_only_in_a_complete_expression() {
-    let bad = &[("label", Some("un\"safe"))];
-    let text = "$field = $label";
-    assert_eq!(placeholders_in_key_position(text), ["field"]);
-    assert!(with_inputs(text, &bound(bad)).is_err());
-    for tail in [" &&", ")", " || key ==", " || key in ()", " || \""] {
-        let broken = format!("{text}{tail}");
-        assert!(placeholders_in_key_position(&broken).is_empty());
-        assert_eq!(filled(&broken, bad), Some(broken));
-    }
-    // The first omitted value ends the term. A later quote in that term is harmless.
-    let some = bound(&[("skip", None), ("label", Some("a\"b"))]);
-    assert_eq!(with_inputs("k in ($skip, $label)", &some).unwrap(), None);
-    assert!(with_inputs("k in ($label, $skip)", &some).is_err());
-}
-
-#[test]
-fn templates_check_shape_before_a_bound_comparison_is_read() {
-    let omitted = &[("label", None)];
-    for operand in ["today+bad", "\"$label\"", "word"] {
-        let line = format!("price < {operand} && owner=$label");
-        assert_eq!(filled(&line, omitted), Some(format!("price < {operand}")));
-        assert!(parse(&line, day("2026-10-09")).is_err());
-    }
-    let at_limit = "!".repeat(MAX_DEPTH);
-    let leaf = format!("{at_limit}$key = $label");
-    assert!(parse(&leaf, day("2026-10-09")).is_ok());
-    assert!(placeholders_in_key_position(&leaf).is_empty());
-    assert_eq!(filled(&leaf, omitted), Some(leaf));
-    assert_eq!(
-        filled(&format!("{at_limit}owner=$label")[1..], omitted),
-        None
-    );
 }
 
 #[test]
 fn saved_values_keep_character_offsets_through_placeholder_and_quote() {
     let line = "text = 日 && age > $years && tag in ($x, \"$x\", bot:alpha)";
-    let words = saved_value_words(line).unwrap();
+    let words = saved(line).unwrap().values;
     let chars: Vec<_> = line.chars().collect();
     let spans: Vec<_> = words
         .iter()
         .map(|v| chars[v.start..v.end].iter().collect::<String>())
         .collect();
     assert_eq!(spans, ["日", "$x", "$x", "bot:alpha"]);
-    assert_eq!(words[1].text, "00");
     assert_eq!(words[2].text, "$x");
 }
 
@@ -535,18 +479,4 @@ fn a_bad_date_is_reported_before_a_later_syntax_error() {
         assert!(words.contains("today+3m"), "{line}: {words}");
         assert!(words.contains(position), "{line}: {words}");
     }
-}
-
-/// **A template counts the term itself as one level**, so it binds one `(` fewer
-/// than a query accepts, and past that it reads nothing from the line.
-#[test]
-fn a_template_counts_its_term_as_one_level_of_parentheses() {
-    let nested = |n: usize| format!("{}$key = done{}", "(".repeat(n), ")".repeat(n));
-    assert_eq!(
-        placeholders_in_key_position(&nested(MAX_DEPTH - 1)),
-        ["key"]
-    );
-    let past = nested(MAX_DEPTH);
-    assert!(parse(&past, day("2026-10-09")).is_ok());
-    assert!(placeholders_in_key_position(&past).is_empty());
 }

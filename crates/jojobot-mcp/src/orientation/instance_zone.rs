@@ -526,7 +526,7 @@ mod tests {
         let zone = a_zone_whose_day_is_not_utcs();
         the_operator_sets_the_zone(&jojobot, zone).await;
 
-        let day = jojobot.dated(None, None).await.expect("a day");
+        let day = jojobot.dated_as(None, None).await.expect("a day");
         assert_eq!(day.to_string(), day_in(zone));
     }
     /// 🚨 **A record that names something other than a person as operator is
