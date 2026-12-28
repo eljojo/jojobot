@@ -132,3 +132,26 @@ fn the_state_survives_its_stored_form() {
         state
     );
 }
+
+#[test]
+fn a_receipt_that_comes_before_its_write_is_not_kept() {
+    let commit = spent("k1", "capture", 100);
+    let state = after(&[
+        receipt(&commit, "early"),
+        LedgerEvent::RequestCommitted(commit.clone()),
+    ]);
+    assert_eq!(state.lookup(&bot("k1"), &id("r1"), at(101)), Some(&commit));
+}
+
+/// A late receipt names the use it belongs to by this number, so a later use has a greater one,
+/// before 1970 too.
+#[test]
+fn a_later_use_of_an_id_has_a_greater_number_on_both_sides_of_the_epoch() {
+    let numbers: Vec<u64> = [-1_000_000_000, -1_000_000, 0, 1_000_000, 1_000_000_000]
+        .map(|second| spent("k1", "capture", second).request.key.generation)
+        .into();
+    assert!(
+        numbers.windows(2).all(|pair| pair[0] < pair[1]),
+        "{numbers:?}"
+    );
+}
