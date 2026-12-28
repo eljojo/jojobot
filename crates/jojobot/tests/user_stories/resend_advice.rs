@@ -55,6 +55,19 @@ async fn a_restore_with_a_reason_on_two_lines_leaves_the_entity_archived() {
     held.never_says("Restored");
 }
 
+#[tokio::test]
+async fn a_rename_of_a_bot_that_a_rule_refuses_is_told_to_change() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let args = json!({ "handle": "bot:delta", "to": "bot:epsilon", "request_id": "rename-9" });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&gamma.refused("rename_entity", args.clone()).await);
+    // The positive the negative rests on: the thing is there, under the handle it had.
+    gamma.recall("bot:delta").await.says("Delta");
+    change_naming_the_rule(&gamma.refused("rename_entity", args).await);
+}
+
 /// **The claim itself is refused, not the request ledger's commit.** The rename is
 /// written before the claim is, so only a store that takes it back leaves the thing
 /// at its old handle. The reason is the handle of nothing, which a field cannot hold.
