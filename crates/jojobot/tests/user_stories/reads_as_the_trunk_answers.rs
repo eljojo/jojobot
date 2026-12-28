@@ -42,6 +42,15 @@ async fn a_working_on_of_a_wrapped_run_leaves_no_facts_key() {
     assert!(read["working_on_note"].is_string(), "{read}");
 }
 
+async fn linked(s: &Session, from: &str, to: &str) {
+    s.call(
+        "capture",
+        json!({"subject": from, "content": "beside it", "provenance": "testimony",
+               "shape": "connection", "object": to}),
+    )
+    .await;
+}
+
 /// Three writes of one key on one thing.
 async fn painted(s: &Session) -> String {
     s.add("thing:alpha", "Alpha").await;
@@ -120,4 +129,125 @@ async fn a_folded_piece_of_work_says_merged_and_not_whether_it_is_ready() {
 
     assert_eq!(read["objects"][0]["status"], "merged", "{read}");
     assert!(read["objects"][0].get("ready").is_none(), "{read}");
+}
+
+/// A history of no writes is refused as a page of nothing is, with its own argument named.
+#[tokio::test]
+async fn a_history_of_zero_writes_is_refused_as_a_limit_of_zero_is() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    painted(&s).await;
+    let how = async |args: Value| {
+        let refused = s.refused("recall", args).await.json();
+        refused["how_to_proceed"].as_str().unwrap().to_string()
+    };
+
+    let history =
+        how(json!({"subject": "thing:alpha", "history": "colour", "history_most": 0})).await;
+    let limit = how(json!({"subject": "thing:alpha", "facts": true, "limit": 0})).await;
+
+    assert_eq!(history.replace("history_most", "limit"), limit);
+}
+
+#[tokio::test]
+async fn a_history_beside_facts_is_one_sequence_with_the_claims_first() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    painted(&s).await;
+    let page = async |offset: u64| {
+        asked(
+            &s,
+            json!({"subject": "thing:alpha", "history": "colour", "facts": true,
+                   "limit": 1, "offset": offset}),
+        )
+        .await
+    };
+
+    let first = page(0).await;
+    let object = &first["objects"][0];
+    assert_eq!(object["facts"].as_array().map(Vec::len), Some(1), "{first}");
+    assert_eq!(object["history"]["shown"], 0, "{first}");
+    assert_eq!(first["not_shown"]["offset"], 1, "{first}");
+
+    let past_the_claims = page(3).await;
+    let object = &past_the_claims["objects"][0];
+    assert_eq!(
+        object["facts"].as_array().map(Vec::len),
+        Some(0),
+        "{past_the_claims}"
+    );
+    assert_eq!(object["history"]["shown"], 1, "{past_the_claims}");
+}
+
+#[tokio::test]
+async fn a_review_mark_on_a_walked_thing_is_left_out_and_counted_there() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:alpha", "Alpha").await;
+    s.add("thing:omega", "Omega").await;
+    linked(&s, "thing:alpha", "thing:omega").await;
+    story
+        .as_bot("bot:defrag")
+        .await
+        .call(
+            "update_entity",
+            json!({"handle": "thing:omega", "reviewed": true}),
+        )
+        .await;
+
+    let read = asked(
+        &s,
+        json!({"subject": "thing:alpha", "facts": true, "follow": {"direction": "out"}}),
+    )
+    .await;
+
+    let walked = &read["objects"][0]["connected"][0];
+    assert_eq!(walked["id"], "thing:omega", "{read}");
+    assert_eq!(walked["review_marks_left_out"]["count"], 1, "{read}");
+    assert_eq!(walked["facts"].as_array().map(Vec::len), Some(0), "{read}");
+}
+
+#[tokio::test]
+async fn a_cut_history_of_a_thing_row_names_the_offset_that_reads_the_rest() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thing:alpha", "Alpha").await;
+    for name in ["Kappa", "Sigma"] {
+        s.call(
+            "update_entity",
+            json!({"handle": "thing:alpha", "name": name}),
+        )
+        .await;
+    }
+
+    let read = asked(
+        &s,
+        json!({"history_record": "thing:alpha", "history_most": 1}),
+    )
+    .await;
+
+    let history = &read["objects"][0]["entity_history"];
+    assert_eq!(history["not_shown"]["offset"], 1, "{read}");
+    assert!(history.get("older").is_none(), "{read}");
+}
+
+#[tokio::test]
+async fn the_ready_question_by_a_former_name_answers_as_by_the_name_worn_today() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("work:alpha", "Alpha").await;
+    s.call(
+        "rename_entity",
+        json!({"handle": "work:alpha", "to": "work:sigma"}),
+    )
+    .await;
+    let by = async |subject: &str| {
+        s.call(
+            "recall",
+            json!({"view": "ready", "subject": subject, "reship": true}),
+        )
+        .await
+        .json()
+    };
+
+    let former = by("work:alpha").await;
+    let worn = by("work:sigma").await;
+
+    assert_eq!(former["dependencies"]["root"], "work:sigma", "{former}");
+    assert_eq!(former["dependencies"], worn["dependencies"]);
 }
