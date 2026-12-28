@@ -107,6 +107,29 @@ async fn more_words_found_leads_whatever_the_clock_says() {
 }
 
 #[tokio::test]
+async fn a_filter_without_a_word_brings_pages_then_claims_then_things() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("bot:omega", "Omega").await;
+    s.call(
+        "set_charter",
+        json!({"bot": "bot:omega", "prose": "Polish the quuxwort."}),
+    )
+    .await;
+    s.fact("bot:omega", "keeps the quuxwort").await;
+
+    let found = hits(&s, json!({"kind": "bot", "limit": 50})).await;
+    let mut kinds: Vec<&str> = found
+        .iter()
+        .map(|hit| hit["hit"].as_str().expect("a kind of hit"))
+        .collect();
+    kinds.dedup();
+    assert_eq!(kinds, ["prose", "fact", "entity"], "{found:?}");
+
+    s.wrap("listed the bots").await;
+}
+
+#[tokio::test]
 async fn equal_messages_come_oldest_first() {
     let (story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("bot:sigma", "Sigma").await;
