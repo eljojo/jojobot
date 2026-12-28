@@ -457,6 +457,20 @@ fn the_newest_of_two_merges_of_one_claim_says_where_it_went() {
     assert_eq!(now.to_string(), "person:beta#f7");
 }
 
+/// **A claim that the newest merge does not name keeps the address the older merge gave it.**
+#[test]
+fn a_claim_the_newest_merge_does_not_name_keeps_the_label_the_first_gave() {
+    let state = three_things([
+        claim_made("k3/f1", "f1", "k3"),
+        claim_made("k3/f2", "f2", "k3"),
+        merged("k3", "k1", &[("k3/f1", "f4"), ("k3/f2", "f5")]),
+        merged("k3", "k2", &[("k3/f1", "f7")]),
+    ]);
+    let filed = crate::memory::FactAddress::new(handle("person:gamma"), FactId("f2".into()));
+    let now = state.address_now(&filed).expect("the thing can be read");
+    assert_eq!(now.to_string(), "person:alpha#f5");
+}
+
 /// **A source that a merge left on the folded thing is named by the address it has there.** The
 /// survivor has another claim under that label.
 #[test]

@@ -124,3 +124,31 @@ fn one_position_card_miss_preserves_stored_damage() {
         "{error:?}"
     );
 }
+
+/// **A view whose read meets stored damage is never answered as no view**, and a
+/// name no view holds still is.
+#[test]
+fn a_damaged_view_is_damage_and_a_missing_view_is_no_view() {
+    use crate::memory::MemoryError;
+
+    let mut state = state_of(
+        &[("view", "view:alpha"), ("view", "view:beta")],
+        &[("view:alpha", "view:beta"), ("view:beta", "view:alpha")],
+    );
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let now = crate::log::claims::moment::Moment::of_state(state);
+    let damaged = now.view_named("alpha").err();
+    assert!(
+        matches!(&damaged, Some(MemoryError::StoredDamage { things, .. }) if !things.is_empty()),
+        "{damaged:?}"
+    );
+    let missing = now.view_named("omega").err();
+    assert!(
+        matches!(&missing, Some(MemoryError::Declined(refused)) if refused.code == "NoSuchView"),
+        "{missing:?}"
+    );
+}
