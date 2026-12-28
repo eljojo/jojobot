@@ -8,6 +8,7 @@ use crate::log::ObjectId;
 use crate::log::claims::{Reads, State as Claims};
 use crate::log::mail::Post;
 use crate::log::projection::FamilyView;
+use crate::mailbox::MessageId;
 use crate::mailbox::visibility::MessageVisibility;
 use crate::memory::search::relevance::{self, Rank};
 use crate::memory::search::{RankedPage, SearchQuery};
@@ -77,14 +78,16 @@ impl Words {
         Ok(RankedPage { hits, total })
     }
 
-    /// **The score of a text in a search that has no word**: a page, then a claim, then a thing.
-    /// The score ranks before the day, so a claim's day does not put it ahead of a page.
+    /// **The score of a text in a search that has no word**: mail, then a page, then a claim,
+    /// then a thing. The score ranks before the day, so a claim's day does not put it ahead of
+    /// a page.
     fn without_words(&self, number: u32) -> f32 {
         match self.texts[&number].0 {
             Key::Page(_) => 3.0,
             Key::Claim(_) => 2.0,
             Key::Thing(_) => 1.0,
-            Key::Letter(_) | Key::Beat(..) => 0.0,
+            Key::Letter(_) => 4.0,
+            Key::Beat(..) => 0.0,
         }
     }
 
@@ -115,6 +118,12 @@ impl Words {
             let (key, text) = &self.texts[&number];
             let Some((priority, day)) = self.lets_in(asked, key, text) else {
                 return;
+            };
+            // **Mail in a search that has no word goes newest first.** Its moment is its day,
+            // which is later than the day of any claim, so a chosen clock leaves it first.
+            let day = match key {
+                Key::Letter(id) if terms.is_empty() => sent(asked.view, id),
+                _ => day,
             };
             let rank = relevance::rank(priority, places, score, day, query.rank_clock_chosen);
             // Two entries of a run that say the same are one hit.
@@ -307,6 +316,14 @@ impl Words {
             })
             .collect()
     }
+}
+
+/// When a message was sent, as a rank's day.
+fn sent(view: FamilyView<'_>, id: &MessageId) -> u64 {
+    let letter = view.mail.letter(id);
+    letter.map_or(0, |letter| {
+        u64::try_from(letter.posted.sent_at.as_microsecond()).unwrap_or(0)
+    })
 }
 
 /// The words of a question, each once.
