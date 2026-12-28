@@ -314,3 +314,86 @@ async fn a_bot_does_not_set_the_record_ceiling_of_a_bot_that_wrote_on_itself() {
         )
         .await;
 }
+
+/// A claim's own label names a manager, and that manager closes a loop.
+#[tokio::test]
+async fn a_manager_does_not_label_a_report_as_its_own_manager() {
+    let (_story, s) = Story::begin_with_session("bot:alpha").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "bot", "handle": "beta", "name": "Beta", "source": "user-named",
+               "sets": {"reports_to": "bot:alpha"}}),
+    )
+    .await;
+
+    s.refused(
+        "capture",
+        json!({"subject": "bot:beta", "content": "Beta manages Beta.",
+               "provenance": "testimony", "fields": {"reports_to": "bot:beta"}}),
+    )
+    .await;
+}
+
+/// A bot request by the assistant for a bot whose manager was taken off after.
+async fn a_request_for_an_unmanaged_bot() -> (Story, Session) {
+    let story = Story::begin("bot:otto").await;
+    let (booted, s) = story
+        .call(
+            "start_here",
+            json!({"bot": "assistant", "resume": "new", "brief": true}),
+        )
+        .await;
+    let s = s.unwrap_or_else(|| panic!("the assistant boots: {}", booted.json()));
+    s.call(
+        "add_entity",
+        json!({"kind": "bot", "handle": "homer", "name": "Homer", "source": "user-named",
+               "sets": {"reports_to": "bot:assistant"}}),
+    )
+    .await;
+    s.add("machine:theta", "Theta").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "bot-request", "handle": "alpha", "name": "Homer runs",
+               "source": "user-named",
+               "sets": {"target_bot": "bot:homer", "desired": "running",
+                        "machine": "machine:theta", "model": "model-a", "bound_app": "beta"}}),
+    )
+    .await;
+    s.call(
+        "update_fact",
+        json!({"address": "bot:homer#f1", "clear_fields": ["reports_to"]}),
+    )
+    .await;
+    assert!(held(&s, "bot:homer").await.get("reports_to").is_none());
+    (story, s)
+}
+
+/// A request has no manager of its own, so none is set on it.
+#[tokio::test]
+async fn a_request_is_not_given_a_manager() {
+    let (_story, s) = a_request_for_an_unmanaged_bot().await;
+    let before = held(&s, "bot-request:alpha").await;
+
+    s.refused(
+        "capture",
+        json!({"subject": "bot-request:alpha", "content": "Alpha has a manager.",
+               "provenance": "testimony", "sets": {"reports_to": "bot:homer"}}),
+    )
+    .await;
+    assert_eq!(held(&s, "bot-request:alpha").await, before);
+}
+
+/// jojobot counts the number of a request, so no caller takes it off by name.
+#[tokio::test]
+async fn a_request_number_is_not_cleared_through_another_claim() {
+    let (_story, s) = a_request_for_an_unmanaged_bot().await;
+    let note = written(&s, "bot-request:alpha", "A note.", json!({})).await;
+    let before = held(&s, "bot-request:alpha").await;
+
+    s.refused(
+        "update_fact",
+        json!({"address": note, "clear_fields": ["generation"]}),
+    )
+    .await;
+    assert_eq!(held(&s, "bot-request:alpha").await, before);
+}
