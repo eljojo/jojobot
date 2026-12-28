@@ -23,7 +23,13 @@ use crate::*;
 ///   invisible. A gated file's own children are gated with it, as the build
 ///   gates them, though each is declared with a plain `mod NAME;`.
 pub(crate) fn shipped_files() -> Vec<(String, String)> {
+    shipped_files_of(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// [`shipped_files`] of the crate at `root`.
+fn shipped_files_of(root: &std::path::Path) -> Vec<(String, String)> {
     fn walk(
+        root: &std::path::Path,
         dir: &std::path::Path,
         gated: &mut Vec<std::path::PathBuf>,
         out: &mut Vec<(String, String)>,
@@ -39,7 +45,7 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
         entries.sort_by_key(|p| (p.is_dir(), p.clone()));
         for path in entries {
             if path.is_dir() {
-                walk(&path, gated, out);
+                walk(root, &path, gated, out);
                 continue;
             }
             if path.extension().is_none_or(|e| e != "rs") {
@@ -57,7 +63,7 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
                 continue;
             }
             out.push((
-                path.strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                path.strip_prefix(root)
                     .unwrap_or(&path)
                     .display()
                     .to_string(),
@@ -112,11 +118,7 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
     }
 
     let mut files = Vec::new();
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut Vec::new(),
-        &mut files,
-    );
+    walk(root, &root.join("src"), &mut Vec::new(), &mut files);
     assert!(
         !files.is_empty(),
         "the walk found no shipped source at all, which is a broken test rather than a clean crate"
@@ -265,8 +267,8 @@ pub(crate) fn shipped_source() -> String {
         .concat()
 }
 
-/// **Every sentence this crate compiles in**, with the file and line that
-/// carries it.
+/// **Every sentence this crate and the domain compile in**, with the file and
+/// line that carries it. The domain words a refusal beside the rule that refuses.
 ///
 /// **The second corpus, and it exists because the first cannot reach a
 /// refusal.** The router half gathered what a caller reads BEFORE a call
@@ -287,7 +289,10 @@ pub(crate) fn shipped_source() -> String {
 /// whichever sites somebody remembered.
 pub(crate) fn shipped_prose() -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for (file, text) in shipped_files() {
+    let domain = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("jojobot-domain");
+    let domain = (shipped_files_of(&domain).into_iter())
+        .map(|(file, text)| (format!("jojobot-domain/{file}"), text));
+    for (file, text) in shipped_files().into_iter().chain(domain) {
         for (line, literal) in string_literals(&text) {
             // Prose, rather than every literal: a JSON key, a handle and a
             // token are not sentences, and the rules below are about

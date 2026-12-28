@@ -765,8 +765,8 @@ pub fn no_such_run(name: &str) -> MemoryError {
 /// by its name; one that wrapped told its story, and only its wrap code reopens it.
 pub fn closed(run: &str, state: SessionState, displaced_by: Option<&str>) -> MemoryError {
     let resume = format!(
-        "Call start_here with your bot name and resume set to this run's name, '{run}', and it goes \
-         on where it left off"
+        "Call start_here with your bot name (with no bot it lists them) and resume set to this \
+         run's name, '{run}', and it goes on where it left off"
     );
     let say = match (state, displaced_by) {
         (SessionState::Abandoned, Some(by)) => {

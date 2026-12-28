@@ -1571,8 +1571,8 @@ mod tests {
         let how = refused["how_to_proceed"].as_str().unwrap_or_default();
         assert!(
             how.contains("bot:sigma")
-                && how.contains("create it without reports_to")
-                && how.contains("write reports_to on it as itself"),
+                && how.contains("make it without reports_to")
+                && how.contains("then write reports_to as 'bot:sigma'"),
             "the refusal names the head and the two-step route: {refused}"
         );
         let after = json_of(

@@ -1886,7 +1886,7 @@ async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
         if source.is_none() {
             let text = answer.to_string();
             assert!(
-                text.contains("`source`") && !text.contains("read_from"),
+                text.contains("put_document takes them as `source` and `source_ref`"),
                 "{text}"
             );
         }

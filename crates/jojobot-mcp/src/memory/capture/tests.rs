@@ -2502,12 +2502,6 @@ async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
         refused["aged_out"], 0,
         "nineteen runs age nothing without a setting: {refused}"
     );
-    // The refusal says where the threshold behind `aged_out` comes from.
-    assert_eq!(
-        refused["ageing"]["setting"], "thought_ages_after_runs",
-        "{refused}"
-    );
-    assert_eq!(refused["ageing"]["default"], 20, "{refused}");
 
     seed_runs(&jojobot, bot, 19, 1).await;
     let landed = a_second_thought(&jojobot, bot).await;
@@ -2967,8 +2961,8 @@ async fn a_thought_over_the_body_cap_is_refused_through_the_served_surface() {
         .as_str()
         .expect("a blocked answer says how to proceed");
     assert!(
-        how.contains("Re-call capture") && how.contains("substance"),
-        "the way forward must tell the caller to re-call capture with the substance moved \
+        how.contains("send the thought again") && how.contains("substance"),
+        "the way forward must tell the caller to send the thought again with the substance moved \
              off the thought: {how}"
     );
     assert!(

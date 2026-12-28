@@ -454,7 +454,7 @@ mod tests {
         let how = refused["how_to_proceed"]
             .as_str()
             .expect("a refusal says how to proceed");
-        for named in ["update_fact", "archived", "merge_entities"] {
+        for named in ["update_fact", "archived", "send this call again"] {
             assert!(
                 how.contains(named),
                 "the refusal does not name {named}: {how}"
@@ -626,7 +626,7 @@ mod tests {
         let how = refused["how_to_proceed"]
             .as_str()
             .expect("a refusal says how to proceed");
-        for named in [address_of(&long).as_str(), "update_fact", "merge_entities"] {
+        for named in [address_of(&long).as_str(), "update_fact", "merge again"] {
             assert!(
                 how.contains(named),
                 "the refusal does not name {named}: {how}"

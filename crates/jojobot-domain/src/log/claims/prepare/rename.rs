@@ -202,7 +202,7 @@ pub fn prepare_rename(
     if entity.badge.is_none() {
         return Err(MemoryError::Store(format!(
             "{} carries no badge, so its document has no id — every stored \
-             row holds one",
+             record holds one",
             entity.id
         )));
     }

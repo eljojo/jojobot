@@ -823,6 +823,7 @@ pub(crate) mod tests {
     /// answers are held against.
     pub(crate) fn memory_refusal_rows() -> Vec<(&'static str, MemoryError, Option<&'static str>)> {
         use jojobot_domain::memory::decline;
+        use jojobot_domain::session::SessionState;
 
         let s = |text: &str| text.to_string();
         let rows: Vec<(&str, MemoryError, Option<&str>)> = vec![
@@ -837,6 +838,11 @@ pub(crate) mod tests {
                     .fixed_by(FixBy::Person)
                     .into(),
                 Some("person"),
+            ),
+            (
+                "Closed (wrapped)",
+                jojobot_domain::session::closed("t030", SessionState::Wrapped, None),
+                Some("change"),
             ),
             (
                 "InvalidFact",

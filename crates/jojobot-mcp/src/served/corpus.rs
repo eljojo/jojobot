@@ -620,7 +620,7 @@ pub(crate) async fn documents() -> Vec<(&'static str, Doc)> {
     let mut refusals_file = file(
         Origin::Refusal,
         "Refusals",
-        "The refusals the three error lanes raise, one row per error kind, and the refusal of a \
+        "The refusals the domain raises, one row per error kind, and the refusal of a \
          status outside the vocabulary rendered from a live write. Refusals written inline at \
          the verb that raises them are not here.",
     );
@@ -872,7 +872,7 @@ async fn wrap_window_is_filled_at_every_served_origin() {
         ),
         (
             Origin::Refusal,
-            "Session refusal `Closed (wrapped)`",
+            "Memory refusal `Closed (wrapped)`",
             " hours",
         ),
     ] {
