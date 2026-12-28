@@ -1093,3 +1093,47 @@ async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
         );
     }
 }
+
+#[tokio::test]
+async fn related_counts_memory_texts_before_and_after_search() {
+    use crate::mailboxes::testing::{mailbox_handler, owning, send};
+    use crate::session::testing::journal_entry;
+
+    let handler = mailbox_handler();
+    let sender = owning(&handler, "bart").await;
+    owning(&handler, "lisa").await;
+    for subject in ["work:alpha", "work:beta", "work:gamma"] {
+        capture_ok(&handler, capture_args(subject, "weathervane")).await;
+    }
+    send(&handler, "lisa", "bart", "weathervane").await;
+    journal_entry(&handler, &sender, "weathervane").await;
+
+    let recall = json!({"subject": "work:alpha", "sid": sender, "reship": true});
+    let before = recall_json(&handler, recall.clone()).await;
+    let searched = json_of(
+        &handler
+            .call(
+                "search",
+                json!({"query": "weathervane", "include_mail": true, "limit": 10, "sid": sender}),
+            )
+            .await
+            .expect("search answers"),
+    );
+    let after = recall_json(&handler, recall).await;
+
+    let hits = searched["results"].as_array().expect("search returns hits");
+    for kind in ["message", "session"] {
+        assert!(hits.iter().any(|hit| hit["hit"] == kind), "{searched}");
+    }
+    for answer in [&before, &after] {
+        let nearby = answer["related"]
+            .as_array()
+            .unwrap_or_else(|| panic!("three memory texts share a rare word: {answer}"));
+        for handle in ["work:beta", "work:gamma"] {
+            assert!(
+                nearby.iter().any(|thing| thing["id"] == handle),
+                "{handle} is related: {answer}"
+            );
+        }
+    }
+}
