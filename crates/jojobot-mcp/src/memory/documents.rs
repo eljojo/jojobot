@@ -407,6 +407,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         &[],
     )?;
 
+    turn.writes_back_what_was_stored();
     let before = scan(&turn.now, &subject)?;
     let (mut rewritten, mut recreated, mut archived) = (Vec::new(), Vec::new(), Vec::new());
     let mut heading_record: Option<String> = None;

@@ -419,6 +419,17 @@ impl<'a> Turn<'a> {
         self.numbered(|turn| turn.write(fact, false, false))
     }
 
+    /// **What this turn writes was stored before**, so no write of it is measured. A copy names
+    /// the record it came from and is a little longer than that record.
+    pub fn writes_back_what_was_stored(&mut self) {
+        let fits = crate::log::claims::prepare::limits::ClaimSize {
+            size: 0,
+            room: 0,
+            row: None,
+        };
+        self.job.size = Arc::new(move |_, _, _| Some(fits.clone()));
+    }
+
     /// The words of every claim this write is about to hold, so that each is read beside the rest.
     pub fn holds_together(&mut self, words: Vec<String>) {
         self.beside = words;

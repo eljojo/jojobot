@@ -903,6 +903,73 @@ async fn a_restore_sent_again_after_a_chunk_was_lost_brings_back_every_chunk() {
     );
 }
 
+/// "The manual is one very long line. I took the section off the page by
+/// mistake; can I have it back?" A put cuts the line into records as large as
+/// one answer carries. A restore gives each of them back.
+#[tokio::test]
+async fn a_restore_brings_back_a_section_that_was_cut_inside_one_line() {
+    let (story, clock) = Story::begin_on_a_store_clock_that_moves("bot:gamma", AUGUST).await;
+    let session = story.session().await;
+    session.add("document:homer", "Fryer manual").await;
+    let manual = format!("# Big\n\n{}The tail ends here.\n", "word ".repeat(8000));
+    let put = session
+        .call(
+            "put_document",
+            json!({"document": "document:homer", "markdown": manual}),
+        )
+        .await
+        .json();
+    assert!(
+        put["cut_for_size"].as_u64().is_some_and(|n| n >= 1),
+        "the line is cut: {put}"
+    );
+
+    clock.stating(OCTOBER.parse().expect("a day"));
+    let heading = manual_addresses(&session).await[0].clone();
+    session
+        .call(
+            "update_fact",
+            json!({"address": heading, "status": "archived"}),
+        )
+        .await;
+    assert_ne!(read_the_whole_manual(&session).await, manual);
+
+    session
+        .call(
+            "put_document",
+            json!({"document": "document:homer", "restore_to": SEPTEMBER}),
+        )
+        .await;
+    assert_eq!(read_the_whole_manual(&session).await, manual);
+}
+
+/// "My manual names who to call. They changed their handle; does the manual
+/// still name them?" A put stores a mention as a link to the thing, so a read
+/// serves the handle the thing wears now.
+#[tokio::test]
+async fn a_manual_names_the_new_handle_of_a_thing_it_mentions() {
+    let (_story, session) = Story::begin_with_session("bot:gamma").await;
+    session.add("document:homer", "Fryer manual").await;
+    session.add("person:lenny", "Lenny").await;
+    session
+        .call(
+            "put_document",
+            json!({"document": "document:homer",
+                   "markdown": "# Fryer\n\nCall @person:lenny.\n"}),
+        )
+        .await;
+    session
+        .call(
+            "rename_entity",
+            json!({"handle": "person:lenny", "to": "person:milhouse"}),
+        )
+        .await;
+
+    let read = read_the_whole_manual(&session).await;
+    assert!(read.contains("person:milhouse"), "{read}");
+    assert!(!read.contains("person:lenny"), "{read}");
+}
+
 /// Every record of `document:homer` that stands, across the pages recall serves
 /// them in.
 async fn standing_records(session: &super::dsl::Session) -> Vec<serde_json::Value> {
