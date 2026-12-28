@@ -2061,6 +2061,9 @@ mod restore_tests;
 mod fact_body_tests;
 
 #[cfg(test)]
+mod imported_search_tests;
+
+#[cfg(test)]
 pub(crate) mod tests;
 
 #[cfg(test)]

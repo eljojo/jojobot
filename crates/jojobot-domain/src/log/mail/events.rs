@@ -146,6 +146,10 @@ pub enum ImportedState {
 /// One change in the history of a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Step {
+    /// The number an old log stored for this change. A change with none counts on from the one
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<u32>,
     pub from: Option<MessageState>,
     pub to: To,
     pub notes: Option<String>,

@@ -592,3 +592,137 @@ fn mail_from_before_the_log_is_its_owners_also_after_the_box_moved() {
         [id("bad")]
     );
 }
+
+/// The box of `bot:beta`, as an old log opened it, and a message of `bot:alpha` it holds.
+fn old_mail(name: &str, state: ImportedState, history: serde_json::Value) -> MailEvent {
+    let object = |name: &str| crate::log::ObjectId(format!("bot:{name}"));
+    let posted = Posted {
+        message: id(name),
+        sender: Sender::Object(object("alpha")),
+        recipient: object("beta"),
+        subject: None,
+        body: "an old word".into(),
+        in_reply_to: None,
+        thread_root: id(name),
+        supersedes: None,
+        sent_at: at(1),
+        sender_mail_waiting_at_send: None,
+        posted_by_session: None,
+    };
+    let imported = Imported {
+        posted,
+        state,
+        taken_by: None,
+        notes: None,
+        history: vec![],
+    };
+    // The history is given as the old log stored it.
+    let mut stored = serde_json::to_value(imported).expect("it serializes");
+    stored["history"] = history;
+    MailEvent::MessageImported(Box::new(
+        serde_json::from_value(stored).expect("the old shape reads"),
+    ))
+}
+
+fn kept(world: &mut World, event: MailEvent) {
+    world
+        .mail
+        .apply_in_run(&event, None)
+        .expect("an old event applies");
+}
+
+#[test]
+fn an_imported_history_keeps_its_stored_numbers_and_counts_on_from_the_highest() {
+    let mut world = World::new();
+    let history = serde_json::json!([{
+        "ordinal": 7, "from": MessageState::New, "to": To::Read, "by_box": "beta",
+        "notes": null, "reason": null, "session": "run7", "at": at(2),
+    }]);
+    kept(&mut world, old_mail("m1", ImportedState::Read, history));
+    world
+        .act(|post, now| post.finish(&[id("m1")], &bot("beta"), Some("done"), now))
+        .unwrap();
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
+    };
+    let history = post.history(world.mail.letter(&id("m1")).unwrap());
+    let numbers: Vec<_> = history.iter().map(|step| step.ordinal).collect();
+    assert_eq!(numbers, [7, 8]);
+}
+
+#[test]
+fn imported_messages_of_one_moment_are_delivered_in_the_order_they_were_filed() {
+    let mut world = World::new();
+    for name in ["m9", "m3"] {
+        let event = old_mail(name, ImportedState::New, serde_json::json!([]));
+        kept(&mut world, event);
+    }
+    assert_eq!(
+        world.take_all("beta"),
+        [("m9".to_string(), false), ("m3".to_string(), false)]
+    );
+}
+
+#[test]
+fn an_imported_leftover_keeps_its_unknown_first_taker() {
+    let mut world = World::new();
+    let event = old_mail("m1", ImportedState::Read, serde_json::json!([]));
+    kept(&mut world, event);
+    assert_eq!(world.take_all("beta"), [("m1".to_string(), true)]);
+    assert_eq!(world.mail.letter(&id("m1")).unwrap().taken_by, None);
+}
+
+#[test]
+fn an_unreadable_row_is_kept_as_it_was_stored_with_a_box_or_without_one() {
+    let mut world = World::new();
+    let cell = |column: &str, value: Option<&str>| RawCell {
+        column: column.into(),
+        value: value.map(str::to_string),
+    };
+    let row = |name: &str, box_id: Option<&str>| Unreadable {
+        card: id(name),
+        box_id: box_id.map(str::to_string),
+        raw: vec![cell("subject", Some("")), cell("body", None)],
+        why: "no body".into(),
+    };
+    kept(
+        &mut world,
+        MailEvent::UnreadableImported(Box::new(row("u1", Some("b1")))),
+    );
+    kept(
+        &mut world,
+        MailEvent::UnreadableImported(Box::new(row("u2", None))),
+    );
+    for name in ["u1", "u2"] {
+        let held = world.mail.unreadable(&id(name)).expect("it is kept");
+        assert_eq!(held.raw, row(name, None).raw, "{name}");
+        assert!(world.mail.holds(&id(name)), "{name}");
+        assert!(world.mail.letter(&id(name)).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn an_old_change_to_a_message_that_is_not_held_is_refused_and_changes_nothing() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    let before = world.mail.clone();
+    let change = |name: &str, from| {
+        MailEvent::MessageTransitioned(Transition {
+            message: id(name),
+            from,
+            to: To::Processed,
+            notes: None,
+            reason: None,
+            taker: None,
+            at: at(2),
+        })
+    };
+    for event in [
+        change("m9", MessageState::New),
+        change("m1", MessageState::Read),
+    ] {
+        assert!(world.mail.apply_in_run(&event, None).is_err(), "{event:?}");
+    }
+    assert_eq!(world.mail, before);
+}

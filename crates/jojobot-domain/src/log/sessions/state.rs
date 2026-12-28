@@ -43,6 +43,10 @@ pub struct State {
     #[schemars(with = "Vec<(Calls, u64)>")]
     calls: SharedMap<Calls, u64>,
     pub(super) imported: bool,
+    /// The newest change of a charter that an old log listed. Only who rewrote it last is kept
+    /// by bot, and a stated clock must be past all of them.
+    #[serde(default)]
+    pub(super) charter_listed_until: Option<Timestamp>,
     /// What the log says of a run that no call can write, each shape once. It is served all the
     /// same, and the start names it.
     pub odd: BTreeSet<(RunId, String)>,
@@ -279,7 +283,7 @@ impl State {
                 add(&mut self.held(run)?.served, *chars)
             }
             SessionEvent::UnreadableSessionImported(held) => {
-                self.held(&held.run)?.unreadable.push(held.clone());
+                self.held(&held.run)?.keep_unreadable(held);
             }
             SessionEvent::SessionImported(image) => self.import(image)?,
             SessionEvent::RunUsageImported(usage) => self.import_calls(usage)?,
@@ -419,14 +423,24 @@ impl State {
         let of_run = |run: &Run| {
             let ended = run.ended.map(|(_, at)| at);
             let own = [Some(run.started_at), run.charter_told, run.taken_at, ended];
+            // An imported entry has stamps that no change of its run names.
+            let said = run.entries.iter().flat_map(|entry| {
+                let before = entry.before.iter();
+                let before = before.flat_map(|was| [Some(was.written_at), was.touched]);
+                [Some(entry.at), entry.touched, Some(entry.worded_at)]
+                    .into_iter()
+                    .chain(before)
+            });
             own.into_iter()
                 .chain(run.changes.iter().map(|change| change.written_at))
+                .chain(said)
                 .flatten()
                 .max()
         };
         let stamps = self.runs.values().filter_map(of_run);
         stamps
             .chain(self.charters.values().map(|(_, at)| *at))
+            .chain(self.charter_listed_until)
             .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
             .max()
     }
@@ -489,5 +503,7 @@ impl Run {
     }
 }
 
+#[cfg(test)]
+mod imported_tests;
 #[cfg(test)]
 mod odd_tests;

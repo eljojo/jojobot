@@ -116,6 +116,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                 taken_by: Some(TakenBy::Reading),
                 notes: Some("a note".into()),
                 history: vec![Step {
+                    ordinal: Some(1),
                     from: Some(MessageState::New),
                     to: To::Read,
                     notes: None,
@@ -124,7 +125,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                     at: at(),
                 }],
             })),
-            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"from":"new","to":"Read","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
+            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
         ),
         (
             MailEvent::UnreadableImported(Box::new(Unreadable {

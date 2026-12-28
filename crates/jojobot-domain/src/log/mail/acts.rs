@@ -307,8 +307,13 @@ impl<'a> Post<'a> {
     /// Every change of state a message went through, in order.
     pub fn history(&self, letter: &Letter) -> Vec<MessageEvent> {
         let mailbox = self.name_of(self.owner_of(letter));
-        let event = |(at, step): (usize, &Step)| MessageEvent {
-            ordinal: at + 1,
+        let mut ordinal = 0;
+        let mut numbered = |stored: Option<u32>| {
+            ordinal = stored.map_or(ordinal + 1, |stored| stored as usize);
+            ordinal
+        };
+        let event = |step: &Step| MessageEvent {
+            ordinal: numbered(step.ordinal),
             kind: match step.to {
                 To::Read => MessageEventKind::Read,
                 To::Processed => MessageEventKind::Processed,
@@ -321,7 +326,7 @@ impl<'a> Post<'a> {
             notes: step.notes.clone(),
             reason: step.reason.clone(),
         };
-        letter.steps.iter().enumerate().map(event).collect()
+        letter.steps.iter().map(event).collect()
     }
 
     /// Why a reply cannot close this message, when it cannot.

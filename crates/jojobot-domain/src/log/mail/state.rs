@@ -194,6 +194,7 @@ impl State {
             To::Quarantined => letter.aside = Some(change.reason.clone().unwrap_or_default()),
         }
         letter.steps.push(Step {
+            ordinal: None,
             from: Some(change.from),
             to: change.to,
             notes: change.notes.clone(),

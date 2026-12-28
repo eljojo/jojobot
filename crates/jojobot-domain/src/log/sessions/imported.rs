@@ -93,12 +93,7 @@ impl Imported {
             value: change.value.clone(),
             written_at: change.at,
         });
-        let unread = self.unreadable.iter().map(|change| SessionChange {
-            ordinal: change.ordinal as usize,
-            changed: None,
-            value: None,
-            written_at: change.at,
-        });
+        let unread = self.unreadable.iter().map(unread);
         let mut changes: Vec<_> = read.chain(unread).collect();
         changes.sort_by_key(|change| change.ordinal);
         let (started, key) = (&self.started, self.key.as_ref());
@@ -130,6 +125,28 @@ impl Imported {
     }
 }
 
+/// A change that could not be read: its number and its moment, where one was kept.
+fn unread(change: &Unreadable) -> SessionChange {
+    SessionChange {
+        ordinal: change.ordinal as usize,
+        changed: None,
+        value: None,
+        written_at: change.at,
+    }
+}
+
+impl Run {
+    /// Keep a change that could not be read, at its own number, so that no later change takes it.
+    pub(super) fn keep_unreadable(&mut self, held: &Unreadable) {
+        let change = unread(held);
+        let place = self
+            .changes
+            .partition_point(|kept| kept.ordinal <= change.ordinal);
+        self.changes.insert(place, change);
+        self.unreadable.push(held.clone());
+    }
+}
+
 impl ImportedEntry {
     fn entry(&self) -> Entry {
         let as_worded = |wording: &ImportedWording| Wording {
@@ -137,13 +154,18 @@ impl ImportedEntry {
             touched: wording.touched,
             written_at: wording.at,
         };
-        // The newest wording is the entry itself.
+        // The newest wording is the entry itself. The old store kept the stamp of a rewrite on
+        // both, and the later one stands.
+        let mut said = self.entry.clone();
         let (newest, wording, before) = match self.wordings.split_last() {
-            Some((newest, before)) => (newest.at, newest.ordinal, before),
+            Some((newest, before)) => {
+                said.touched = said.touched.max(newest.touched);
+                (newest.at, newest.ordinal, before)
+            }
             None => (self.entry.at, 1, &[][..]),
         };
         Entry {
-            said: self.entry.clone(),
+            said,
             number: self.ordinal,
             wording,
             worded_at: newest,
@@ -210,6 +232,8 @@ impl State {
     }
 
     pub(super) fn import_charter(&mut self, charter: &ImportedCharter) {
+        let listed = charter.history.iter().map(|change| change.at).max();
+        self.charter_listed_until = self.charter_listed_until.max(listed);
         let held = self.charters.get(&charter.bot);
         if let Some(current) = charter
             .current
