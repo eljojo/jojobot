@@ -22,9 +22,11 @@
 //! its reads, and widening that lock to every write is a design question of its
 //! own rather than part of the receipt.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::types::{DeclaredType, Field};
-use jojobot_domain::memory::{Entity, Fact};
+use jojobot_domain::memory::{Edge, Entity, EntityId, Fact};
 
 /// **How many entries one receipt lists.** A merge moves every claim of the
 /// thing it folds, so a list with no bound would grow with the thing. Past
@@ -86,6 +88,38 @@ pub(crate) struct Change {
     bytes_after: Option<usize>,
 }
 
+/// **What one side holds in one place.** Text is named by its size alone.
+#[derive(Clone, PartialEq)]
+enum Told {
+    Value(serde_json::Value),
+    Text(String),
+}
+
+/// **One side of a comparison**: each part a thing or a claim holds, by its place in the order a
+/// reader takes them, then by its key. A part it does not hold is not in it.
+type Side = BTreeMap<(usize, Option<String>), (&'static str, Told)>;
+
+/// The parts in the order given, then one part for each key.
+fn side(
+    parts: impl IntoIterator<Item = (&'static str, Option<Told>)>,
+    (what, keys): (&'static str, &BTreeMap<String, String>),
+) -> Side {
+    let placed = parts.into_iter().enumerate();
+    let parts = placed.filter_map(|(at, (what, told))| Some(((at, None), (what, told?))));
+    let place = |key: &String| (usize::MAX, Some(key.clone()));
+    let keys = keys.iter();
+    let keys = keys.map(|(key, held)| (place(key), (what, Told::Value(held.as_str().into()))));
+    parts.chain(keys).collect()
+}
+
+fn value(value: impl Into<serde_json::Value>) -> Option<Told> {
+    Some(Told::Value(value.into()))
+}
+
+fn text(text: &str) -> Option<Told> {
+    Some(Told::Text(text.to_string()))
+}
+
 impl Change {
     fn on(on: impl Into<String>, what: &'static str) -> Self {
         Self {
@@ -100,33 +134,29 @@ impl Change {
         }
     }
 
-    fn keyed(mut self, key: &str) -> Self {
-        self.key = Some(key.to_string());
+    fn keyed(mut self, key: Option<&str>) -> Self {
+        self.key = key.map(str::to_string);
         self
     }
 
-    /// **A value on each side**, either of them absent. A value too long to
-    /// show is named by its size.
-    fn values(mut self, from: Option<serde_json::Value>, to: Option<serde_json::Value>) -> Self {
-        let long = |v: &Option<serde_json::Value>| {
-            v.as_ref().is_some_and(|v| shown_len(v) > VALUE_SHOWN_BYTES)
+    /// **What one part was and is**, either of them absent. A value too long to show is named by
+    /// its size, as text is. Zero is a real size: text that was empty before.
+    fn between(mut self, was: Option<&Told>, is: Option<&Told>) -> Self {
+        let shown = |told: &Told| match told {
+            Told::Value(value) => Some(value.clone()),
+            Told::Text(_) => None,
         };
-        self.value_after = to.clone();
-        if long(&from) || long(&to) {
-            self.bytes_before = from.as_ref().map(shown_len);
-            self.bytes_after = to.as_ref().map(shown_len);
+        let size = |told: &Told| match told {
+            Told::Value(value) => shown_len(value),
+            Told::Text(text) => text.len(),
+        };
+        let long = |told: &Told| shown(told).is_none() || size(told) > VALUE_SHOWN_BYTES;
+        self.value_after = is.and_then(shown);
+        if was.is_some_and(long) || is.is_some_and(long) {
+            (self.bytes_before, self.bytes_after) = (was.map(size), is.map(size));
         } else {
-            self.from = from;
-            self.to = to;
+            (self.from, self.to) = (was.and_then(shown), is.and_then(shown));
         }
-        self
-    }
-
-    /// **Text, by its size on each side.** Zero is a real size: text that was
-    /// empty before.
-    fn sized(mut self, before: Option<&str>, after: Option<&str>) -> Self {
-        self.bytes_before = before.map(str::len);
-        self.bytes_after = after.map(str::len);
         self
     }
 }
@@ -171,7 +201,7 @@ impl Changed {
     /// subject it is.
     pub(crate) fn created_for(on: impl Into<String>, key: &str) -> Self {
         Self {
-            changes: vec![Change::on(on, "created").keyed(key)],
+            changes: vec![Change::on(on, "created").keyed(Some(key))],
             unread: false,
         }
     }
@@ -183,13 +213,7 @@ impl Changed {
         from: Option<&str>,
         to: Option<&str>,
     ) -> Self {
-        let mut changed = Self::default();
-        if from != to {
-            changed
-                .changes
-                .push(Change::on(on, what).values(from.map(Into::into), to.map(Into::into)));
-        }
-        changed
+        Self::part(on, what, None, from.and_then(value), to.and_then(value))
     }
 
     /// **Text, named by its size on each side** and never by its words, or
@@ -203,15 +227,40 @@ impl Changed {
         before: Option<&str>,
         after: Option<&str>,
     ) -> Self {
-        let mut changed = Self::default();
-        if before != after {
-            let change = Change::on(on, what).sized(before, after);
-            changed.changes.push(match key {
-                Some(key) => change.keyed(key),
-                None => change,
-            });
+        Self::part(on, what, key, before.and_then(text), after.and_then(text))
+    }
+
+    fn part(
+        on: impl Into<String>,
+        what: &'static str,
+        key: Option<&str>,
+        was: Option<Told>,
+        is: Option<Told>,
+    ) -> Self {
+        let change = |_| {
+            Change::on(on, what)
+                .keyed(key)
+                .between(was.as_ref(), is.as_ref())
+        };
+        Self {
+            changes: (was != is).then_some(()).map(change).into_iter().collect(),
+            unread: false,
         }
-        changed
+    }
+
+    /// Every part of `on` that differs between two sides of it.
+    fn moved(on: &str, was: Side, is: Side) -> Self {
+        let places: BTreeSet<_> = was.keys().chain(is.keys()).collect();
+        let part = |place: &(usize, Option<String>)| {
+            let (before, after) = (was.get(place), is.get(place));
+            let (what, _) = after.or(before).expect("a side holds the place");
+            let told = |side: Option<&(_, Told)>| side.map(|(_, told)| told.clone());
+            Self::part(on, what, place.1.as_deref(), told(before), told(after))
+        };
+        places
+            .into_iter()
+            .map(part)
+            .fold(Self::default(), Self::and)
     }
 
     /// **What one call changed in a type's declaration**, from the declaration
@@ -224,34 +273,14 @@ impl Changed {
         let Some(before) = before else {
             return Self::created(on);
         };
-        let tokens = |declared: &DeclaredType| -> std::collections::BTreeMap<String, String> {
-            declared
-                .fields
-                .iter()
-                .map(|field| (field.key.clone(), field_token(field)))
-                .collect()
+        let told = |declared: &DeclaredType| {
+            let fields = declared.fields.iter();
+            let tokens = fields.map(|field| (field.key.clone(), field_token(field)));
+            side([], ("key", &tokens.collect()))
         };
-        let (was, is) = (tokens(before), tokens(after));
-        let keys: std::collections::BTreeSet<&String> = was.keys().chain(is.keys()).collect();
-        let mut changed = Self::default();
-        for key in keys {
-            let (from, to) = (was.get(key), is.get(key));
-            if from != to {
-                changed
-                    .changes
-                    .push(Change::on(on, "key").keyed(key).values(
-                        from.map(|t| t.as_str().into()),
-                        to.map(|t| t.as_str().into()),
-                    ));
-            }
-        }
         // **The rule is text, so it is named by its size and never its words.**
-        if before.must != after.must {
-            changed
-                .changes
-                .push(Change::on(on, "must").sized(before.must.as_deref(), after.must.as_deref()));
-        }
-        changed
+        let (was, is) = (before.must.as_deref(), after.must.as_deref());
+        Self::moved(on, told(before), told(after)).and(Self::text(on, "must", None, was, is))
     }
 
     /// **Both lists, in order.** What could not be read stays unread.
@@ -265,71 +294,34 @@ impl Changed {
     /// before the call and as it stands after. `None` on a side is a thing
     /// that was not there.
     pub(crate) fn of_thing(before: Option<&DocScan>, after: Option<&DocScan>) -> Self {
-        let mut changes = Vec::new();
-        let (before_entity, after_entity) = (
-            before.and_then(|scan| scan.entity.as_ref()),
-            after.and_then(|scan| scan.entity.as_ref()),
-        );
+        let entity = |scan: Option<&DocScan>| scan.and_then(|scan| scan.entity.clone());
         // **A write landed and its thing cannot be found.** An empty list would
         // read as a call that changed nothing.
-        let Some(after_entity) = after_entity else {
+        let Some(is) = entity(after) else {
             return Self::not_read();
         };
-        let on = after_entity.id.as_str();
-        match before_entity {
-            None => changes.push(Change::on(on, "created")),
-            Some(before_entity) => entity_changes(before_entity, after_entity, &mut changes),
-        }
-        // **A side that was not there holds nothing**: no prose, no keys and
-        // no claims, so everything the call made shows as made.
-        let no_fields = std::collections::BTreeMap::new();
-        let fields = |scan: Option<&DocScan>| {
-            scan.map(|s| s.fields.clone())
-                .unwrap_or_else(|| no_fields.clone())
+        let on = is.id.as_str();
+        let named = match entity(before) {
+            None => Self::created(on),
+            Some(was) => Self::moved(on, of_entity(&was), of_entity(&is)),
         };
-        if prose(before) != prose(after) {
-            changes.push(Change::on(on, "prose").sized(Some(prose(before)), Some(prose(after))));
+        let mut changed = named.and(Self::moved(on, held(before), held(after)));
+        // A claim is told apart by its number: its address follows the name of its thing.
+        let (was, mut is) = (kept_facts(before), kept_facts(after));
+        is.sort_by_key(|fact| fact.address().to_string());
+        for fact in &is {
+            let address = fact.address().to_string();
+            changed = changed.and(match numbered(&was, fact.id.as_str()) {
+                None => Self::created(address),
+                Some(old) => Self::moved(&address, of_claim(old), of_claim(fact)),
+            });
         }
-        let (before_fields, after_fields) = (fields(before), fields(after));
-        let keys: std::collections::BTreeSet<&String> =
-            before_fields.keys().chain(after_fields.keys()).collect();
-        for key in keys {
-            // **The ledger of release notes is jojobot's own bookkeeping**, kept
-            // with a bot from its creation; a receipt reports what the caller's
-            // write did.
-            if key == jojobot_domain::memory::RELEASE_NOTES_TOLD {
-                continue;
-            }
-            let (was, is) = (before_fields.get(key), after_fields.get(key));
-            if was != is {
-                changes.push(Change::on(on, "key").keyed(key).values(
-                    was.map(|v| v.as_str().into()),
-                    is.map(|v| v.as_str().into()),
-                ));
-            }
-        }
-        let (before_facts, after_facts) = (kept_facts(before), kept_facts(after));
-        let was: std::collections::BTreeMap<&str, &Fact> =
-            before_facts.iter().map(|f| (f.id.as_str(), *f)).collect();
-        let mut claims: Vec<&Fact> = after_facts.clone();
-        claims.sort_by_key(|fact| fact.address().to_string());
-        for fact in claims {
-            match was.get(fact.id.as_str()) {
-                None => changes.push(Change::on(fact.address().to_string(), "created")),
-                Some(old) => claim_changes(old, fact, &mut changes),
-            }
-        }
-        let still: std::collections::BTreeSet<&str> =
-            after_facts.iter().map(|f| f.id.as_str()).collect();
-        for fact in before_facts {
-            if !still.contains(fact.id.as_str()) {
-                changes.push(Change::on(fact.address().to_string(), "moved"));
-            }
-        }
-        Self {
-            changes,
-            unread: false,
-        }
+        let gone = was
+            .iter()
+            .filter(|fact| numbered(&is, fact.id.as_str()).is_none());
+        let gone = gone.map(|fact| Change::on(fact.address().to_string(), "moved"));
+        changed.changes.extend(gone);
+        changed
     }
 }
 
@@ -348,164 +340,84 @@ fn field_token(field: &Field) -> String {
     token
 }
 
-fn prose(scan: Option<&DocScan>) -> &str {
-    scan.map_or("", |s| s.prose.as_str())
-}
-
-fn facts(scan: Option<&DocScan>) -> &[Fact] {
-    scan.map_or(&[], |s| s.facts.as_slice())
+/// **A side that was not there holds nothing**: no prose and no keys, so
+/// everything the call made shows as made.
+fn held(scan: Option<&DocScan>) -> Side {
+    let mut keys = scan.map(|scan| scan.fields.clone()).unwrap_or_default();
+    // **The ledger of release notes is jojobot's own bookkeeping**, kept
+    // with a bot from its creation; a receipt reports what the caller's
+    // write did.
+    keys.remove(jojobot_domain::memory::RELEASE_NOTES_TOLD);
+    let prose = scan.map_or("", |scan| scan.prose.as_str());
+    side([("prose", text(prose))], ("key", &keys))
 }
 
 /// **The claims a receipt reports**: all but the record that carries a bot's
 /// ledger of release notes, which is jojobot's own, as its key is.
 fn kept_facts(scan: Option<&DocScan>) -> Vec<&Fact> {
-    facts(scan)
-        .iter()
+    let facts = scan.map_or(&[][..], |scan| scan.facts.as_slice()).iter();
+    facts
         .filter(|f| !jojobot_domain::memory::review::is_release_notes_record(&f.fields))
         .collect()
 }
 
-fn entity_changes(before: &Entity, after: &Entity, changes: &mut Vec<Change>) {
-    let on = after.id.as_str();
-    let mut value =
-        |what: &'static str, was: Option<serde_json::Value>, is: Option<serde_json::Value>| {
-            if was != is {
-                changes.push(Change::on(on, what).values(was, is));
-            }
-        };
-    value(
-        "handle",
-        Some(before.id.as_str().into()),
-        Some(after.id.as_str().into()),
-    );
-    value(
-        "name",
-        Some(before.name.as_str().into()),
-        Some(after.name.as_str().into()),
-    );
-    value(
-        "aliases",
-        Some(before.aliases.clone().into()),
-        Some(after.aliases.clone().into()),
-    );
-    value(
-        "source",
-        Some(before.source.as_str().into()),
-        Some(after.source.as_str().into()),
-    );
-    value(
-        "crm",
-        before.crm.as_deref().map(Into::into),
-        after.crm.as_deref().map(Into::into),
-    );
-    value(
-        "parent",
-        before.parent.as_ref().map(|p| p.as_str().into()),
-        after.parent.as_ref().map(|p| p.as_str().into()),
-    );
-    value(
-        "boot",
-        Some(before.boot.as_token().into()),
-        Some(after.boot.as_token().into()),
-    );
-    let standing = |e: &Entity| {
-        if e.archived.is_some() {
-            "archived"
-        } else {
-            "active"
-        }
-    };
-    value(
-        "status",
-        Some(standing(before).into()),
-        Some(standing(after).into()),
-    );
-    value(
-        "merged_into",
-        before.merged_into.as_ref().map(|m| m.as_str().into()),
-        after.merged_into.as_ref().map(|m| m.as_str().into()),
-    );
+fn numbered<'a>(held: &[&'a Fact], id: &str) -> Option<&'a Fact> {
+    held.iter().rfind(|fact| fact.id.as_str() == id).copied()
 }
 
-fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
-    let on = after.address().to_string();
-    if before.content != after.content {
-        changes.push(Change::on(&on, WORDS).sized(Some(&before.content), Some(&after.content)));
-    }
-    if before.details != after.details {
-        changes.push(
-            Change::on(&on, "details").sized(before.details.as_deref(), after.details.as_deref()),
-        );
-    }
-    let mut value =
-        |what: &'static str, was: Option<serde_json::Value>, is: Option<serde_json::Value>| {
-            if was != is {
-                changes.push(Change::on(&on, what).values(was, is));
-            }
-        };
-    value(
-        "status",
-        Some(before.status.as_token().into()),
-        Some(after.status.as_token().into()),
-    );
-    value(
-        "provenance",
-        Some(before.provenance.as_token().into()),
-        Some(after.provenance.as_token().into()),
-    );
-    value(
-        "standing",
-        Some(before.standing.as_token().into()),
-        Some(after.standing.as_token().into()),
-    );
-    let day = |d: Option<jiff::civil::Date>| d.map(|d| d.to_string().into());
-    value(
-        "recorded_at",
-        day(Some(before.recorded_at)),
-        day(Some(after.recorded_at)),
-    );
-    let given = |f: &Fact| crate::memory::wire::attribute_values(&f.attributes);
-    for ((what, was), (_, is)) in given(before).into_iter().zip(given(after)) {
-        value(what, was, is);
-    }
-    let edge = |f: &Fact| {
-        f.edge
-            .as_ref()
-            .map(|e| serde_json::json!({"shape": e.shape.as_token(), "object": e.object.as_str()}))
+fn of_entity(entity: &Entity) -> Side {
+    let standing = match entity.archived {
+        Some(_) => "archived",
+        None => "active",
     };
-    value("edge", edge(before), edge(after));
-    let handles = |ids: &[jojobot_domain::memory::EntityId]| {
-        serde_json::Value::from(ids.iter().map(|id| id.as_str()).collect::<Vec<_>>())
+    let handle = |id: &EntityId| value(id.as_str());
+    side(
+        [
+            ("handle", handle(&entity.id)),
+            ("name", value(entity.name.as_str())),
+            ("aliases", value(entity.aliases.clone())),
+            ("source", value(entity.source.as_str())),
+            ("crm", entity.crm.as_deref().and_then(value)),
+            ("parent", entity.parent.as_ref().and_then(handle)),
+            ("boot", value(entity.boot.as_token())),
+            ("status", value(standing)),
+            ("merged_into", entity.merged_into.as_ref().and_then(handle)),
+        ],
+        ("key", &BTreeMap::new()),
+    )
+}
+
+fn of_claim(fact: &Fact) -> Side {
+    let edge = |edge: &Edge| {
+        value(serde_json::json!({"shape": edge.shape.as_token(), "object": edge.object.as_str()}))
     };
-    value(
-        "refs",
-        Some(handles(&before.refs)),
-        Some(handles(&after.refs)),
-    );
-    value(
-        "derived_from",
-        before.derived_from.as_ref().map(|a| a.to_string().into()),
-        after.derived_from.as_ref().map(|a| a.to_string().into()),
-    );
-    let addresses = |a: &[jojobot_domain::memory::FactAddress]| {
-        serde_json::Value::from(a.iter().map(ToString::to_string).collect::<Vec<_>>())
-    };
-    value(
-        "stands_for",
-        Some(addresses(&before.stands_for)),
-        Some(addresses(&after.stands_for)),
-    );
-    let keys: std::collections::BTreeSet<&String> =
-        before.fields.keys().chain(after.fields.keys()).collect();
-    for key in keys {
-        let (was, is) = (before.fields.get(key), after.fields.get(key));
-        if was != is {
-            changes.push(Change::on(&on, "field").keyed(key).values(
-                was.map(|v| v.as_str().into()),
-                is.map(|v| v.as_str().into()),
-            ));
-        }
-    }
+    let refs: Vec<_> = fact.refs.iter().map(|id| id.as_str()).collect();
+    let sources: Vec<_> = fact.stands_for.iter().map(ToString::to_string).collect();
+    let words = [
+        (WORDS, text(&fact.content)),
+        ("details", fact.details.as_deref().and_then(text)),
+        ("status", value(fact.status.as_token())),
+        ("provenance", value(fact.provenance.as_token())),
+        ("standing", value(fact.standing.as_token())),
+        ("recorded_at", value(fact.recorded_at.to_string())),
+    ];
+    let given = crate::memory::wire::attribute_values(&fact.attributes).into_iter();
+    let given = given.map(|(what, held)| (what, held.map(Told::Value)));
+    let names = [
+        ("edge", fact.edge.as_ref().and_then(edge)),
+        ("refs", value(refs)),
+        (
+            "derived_from",
+            fact.derived_from
+                .as_ref()
+                .and_then(|a| value(a.to_string())),
+        ),
+        ("stands_for", value(sources)),
+    ];
+    side(
+        words.into_iter().chain(given).chain(names),
+        ("field", &fact.fields),
+    )
 }
 
 pub(crate) struct ReceiptChanges {
