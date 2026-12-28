@@ -89,7 +89,7 @@ async fn the_answer_to_the_write_that_opens_a_run_is_charged_to_it() {
     .await;
     jojobot.counting.settle().await;
     let run = crate::session::testing::run_named(&jojobot, before.sid.as_str());
-    assert_eq!(run.served_chars, body.to_string().chars().count() as u64);
+    assert_eq!(run.served, body.to_string().chars().count() as u64);
 }
 
 #[tokio::test]

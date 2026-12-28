@@ -1319,14 +1319,14 @@ mod tests {
             .expect("materialized by the journal write above");
 
         jojobot.counting.settle().await;
-        let handed = jojobot.run_of_card(&handed_card).expect("read ok");
-        let untouched = jojobot.run_of_card(&untouched_card).expect("read ok");
+        let handed = crate::session::testing::run_named(&jojobot, handed_card.as_str());
+        let untouched = crate::session::testing::run_named(&jojobot, untouched_card.as_str());
         assert_eq!(
-            handed.served_chars, 460,
+            handed.served, 460,
             "the two recorded answers total: {handed:?}"
         );
         assert_eq!(
-            untouched.served_chars, 0,
+            untouched.served, 0,
             "a session record_served was never called for reads zero: {untouched:?}"
         );
     }

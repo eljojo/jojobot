@@ -30,7 +30,7 @@ async fn a_compaction_restarts_the_total_after_the_answers_queued_before_it() {
     );
     assert_ne!(reported["status"], "blocked", "{reported}");
     held.settle().await;
-    let served = run_named(&jojobot, &run).served_chars;
+    let served = run_named(&jojobot, &run).served;
     assert!(
         served < 100_000,
         "an answer counted before the compaction survived its reset: {served}"

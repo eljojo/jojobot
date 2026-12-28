@@ -599,8 +599,7 @@ mod tests {
         let runs = crate::session::probes::all_runs(&jojobot);
         assert!(
             runs.iter()
-                .any(|run| run.state == SessionState::Active
-                    && run.sid.as_deref() == Some(holder_run)),
+                .any(|run| run.state == SessionState::Active && run.run.0 == holder_run),
             "the holder was displaced by a code that was not spent: {runs:?}"
         );
         let fields = jojobot.reads.fields(&handle).expect("fields ok");

@@ -485,7 +485,7 @@ async fn latency_accounting_does_not_read_instance_on_answer_path() {
     .await;
     assert!(written["address"].is_string(), "{written}");
     server.counting.settle().await;
-    let before = crate::session::testing::run_named(&server, TEST_RUN).served_chars;
+    let before = crate::session::testing::run_named(&server, TEST_RUN).served;
     let held = server.run_opened(TEST_SID).unwrap();
     assert!(
         held.card.is_some() && held.zone.is_none() && held.day.is_none(),
@@ -511,7 +511,7 @@ async fn latency_accounting_does_not_read_instance_on_answer_path() {
     );
     server.counting.settle().await;
     assert!(
-        crate::session::testing::run_named(&server, TEST_RUN).served_chars > before,
+        crate::session::testing::run_named(&server, TEST_RUN).served > before,
         "the served-character accounting path ran as well as the call counter"
     );
 }

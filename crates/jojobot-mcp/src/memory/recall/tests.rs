@@ -1734,7 +1734,7 @@ async fn a_query_naming_a_displaced_type_names_it_once_in_the_answer() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone());
+    let jojobot = handler_on(&memory);
     memory
         .writes
         .declare_type(
@@ -1778,7 +1778,7 @@ async fn a_query_naming_a_type_never_displaced_names_nothing() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone());
+    let jojobot = handler_on(&memory);
     memory
         .writes
         .declare_type(
@@ -2574,7 +2574,7 @@ mod unlicensed;
 async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
     // Judge PORT: recall_of_a_survivor_names_the_claim_the_merge_did_not_list.
     let memory = crate::harness::Served::plain();
-    let jojobot = handler_on(memory.clone());
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     for handle in [
         "person:milhouse",
@@ -2847,7 +2847,7 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
         AppPrincipal, AppSpec, DeployEvent, RECORD_DEPLOY_EVENT, authorize, hash_token, mint_token,
     };
     let memory = crate::harness::Served::plain();
-    let jojobot = handler_on(memory.clone());
+    let jojobot = handler_on(&memory);
     memory
         .writes
         .add_entity(NewEntity::new(
@@ -3008,7 +3008,7 @@ async fn progress_of_errands(jojobot: &Jojobot) -> Result<serde_json::Value, rmc
 #[tokio::test]
 async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finished_list() {
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone());
+    let jojobot = handler_on(&memory);
     a_list_of_three_linked_works(&jojobot, None).await;
 
     let whole = progress_of_errands(&jojobot)

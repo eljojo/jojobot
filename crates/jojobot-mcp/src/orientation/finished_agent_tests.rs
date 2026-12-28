@@ -273,7 +273,7 @@ async fn p1_agent_is_recorded_before_a_roleless_boot_returns() {
     let runs = crate::session::probes::runs_of(&jojobot, "bot:gamma");
     let run = runs
         .iter()
-        .find(|run| run.sid.as_deref() == booted["session"]["run"].as_str())
+        .find(|run| Some(run.run.0.as_str()) == booted["session"]["run"].as_str())
         .expect("agent boot already persisted its run");
     assert_eq!(run.agent.as_deref(), Some("gamma-agent"));
 }

@@ -36,7 +36,7 @@ mod tests {
         let zone_on_record = async || {
             runs_of(&jojobot, "gamma")
                 .into_iter()
-                .find(|s| s.sid.as_deref() == Some(name.as_str()))
+                .find(|s| s.run.0 == name)
                 .expect("the run is on the record")
                 .timezone
         };
@@ -394,13 +394,15 @@ mod tests {
                 seed_entry(
                     &jojobot,
                     &run,
-                    jojobot_domain::session::JournalEntry::new(
-                        jojobot_domain::session::EntryId::drawn(),
-                        story,
-                        minutes(wrapped_at),
-                        None,
-                    )
-                    .closing(None),
+                    jojobot_domain::session::JournalEntry {
+                        closing: true,
+                        ..jojobot_domain::session::JournalEntry::new(
+                            jojobot_domain::session::EntryId::drawn(),
+                            story,
+                            minutes(wrapped_at),
+                            None,
+                        )
+                    },
                 )
                 .await;
                 close_seeded(&jojobot, &run, SessionState::Wrapped, minutes(wrapped_at)).await;
@@ -730,8 +732,8 @@ mod tests {
             .next()
             .expect("a card");
         assert_eq!(
-            card.sid.as_deref(),
-            Some(run_name(&jojobot, &handle).as_str()),
+            card.run.0,
+            run_name(&jojobot, &handle),
             "the card carries the name the door handed out: {card:?}"
         );
         assert_eq!(
@@ -3951,7 +3953,7 @@ mod tests {
         assert_eq!(compaction_marks(&jojobot, &name), 0);
         held.settle().await;
         // The refused report restarts no running total, so what the run was handed stays on it.
-        assert!(run_named(&jojobot, &name).served_chars >= 100_000);
+        assert!(run_named(&jojobot, &name).served >= 100_000);
 
         jojobot
             .call("start_here", json!({}))

@@ -139,11 +139,8 @@ async fn wrap_session_accepts_story_as_its_closing_text() {
     )
     .await;
     assert_eq!(wrapped["session"]["state"], "wrapped", "{wrapped}");
-    let run = jojobot
-        .run_of_card(&jojobot_domain::session::SessionId(
-            wrapped["session"]["id"].as_str().unwrap().to_string(),
-        ))
-        .unwrap();
+    let run =
+        crate::session::testing::run_named(&jojobot, wrapped["session"]["id"].as_str().unwrap());
     assert_eq!(run.entries.last().unwrap().text, story);
 }
 

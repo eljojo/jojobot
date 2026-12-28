@@ -32,7 +32,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
     let held = 300;
     for content_len in 20..=140 {
         let memory = shared_memory();
-        let jojobot = handler_on(memory.clone());
+        let jojobot = handler_on(&memory);
         let subject = EntityId::new(EntityKind::THING, spread_slug(0));
         memory
             .writes
@@ -71,7 +71,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
     let held = 9;
     for name_len in 2_700..=3_300 {
         let memory = shared_memory();
-        let jojobot = handler_on(memory.clone());
+        let jojobot = handler_on(&memory);
         for i in 0..held {
             let id = EntityId::new(EntityKind::THING, spread_slug(i));
             let added = memory

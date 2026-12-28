@@ -619,7 +619,7 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     let run = jojobot.caller(Some(&sid)).unwrap().unwrap().sid;
     set_search_mode(&jojobot, &sid, "on").await;
     jojobot.counting.settle().await;
-    let before = crate::session::testing::run_named(&jojobot, run.as_str()).served_chars;
+    let before = crate::session::testing::run_named(&jojobot, run.as_str()).served;
     let lean = answer_args(
         &jojobot,
         serde_json::from_value(serde_json::json!({
@@ -635,7 +635,7 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     );
     assert_eq!(lean["results"][0]["content"], "damper stays open\n\nreason");
     jojobot.counting.settle().await;
-    let after = crate::session::testing::run_named(&jojobot, run.as_str()).served_chars;
+    let after = crate::session::testing::run_named(&jojobot, run.as_str()).served;
     assert_eq!(after - before, lean.to_string().chars().count() as u64);
     set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer(&jojobot, "damper", Some(sid.clone())).await;

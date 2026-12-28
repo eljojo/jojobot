@@ -1490,7 +1490,7 @@ mod begin_retry {
 
         let live: Vec<_> = all_runs(&jojobot)
             .into_iter()
-            .filter(|s| s.sid.as_deref() == Some(name.as_str()))
+            .filter(|s| s.run.0 == name)
             .collect();
         assert_eq!(
             live.len(),
