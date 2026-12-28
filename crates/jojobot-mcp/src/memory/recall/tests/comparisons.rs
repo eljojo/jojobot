@@ -29,7 +29,6 @@ fn staged_shipped() -> (Jojobot, Served) {
         crate::MemoryPorts {
             reads: served.reads.clone(),
             writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
             counting: served.counting.clone(),
         },
         Arc::new(InMemoryTeachings::new()),

@@ -802,7 +802,7 @@ mod tests {
             &jojobot
                 .call(
                     "recall",
-                    json!({"subject": format!("session:{}", run.id.0),"prose": true,"sid": sid}),
+                    json!({"subject": format!("session:{}", run.card.0),"prose": true,"sid": sid}),
                 )
                 .await
                 .expect("recall answers"),
@@ -847,7 +847,7 @@ mod tests {
         let run = run_named(&jojobot, &jojobot.run_opened(&sid).expect("the run").sid.0);
         let history = json_of(
             &jojobot
-                .call("recall", json!({"subject": format!("session:{}", run.id.0),"history": "journal","sid": sid}))
+                .call("recall", json!({"subject": format!("session:{}", run.card.0),"history": "journal","sid": sid}))
                 .await
                 .expect("recall answers"),
         )
@@ -1190,11 +1190,10 @@ mod tests {
             "…and no shared Journal document was brought into being"
         );
 
-        let read = jojobot
-            .run_of_card(&SessionId(
-                first["session"].as_str().expect("a session id").to_string(),
-            ))
-            .expect("read ok");
+        let read = crate::session::testing::run_named(
+            &jojobot,
+            first["session"].as_str().expect("a session id"),
+        );
         let texts: Vec<&str> = read.entries.iter().map(|e| e.text.as_str()).collect();
         // The story is stored exactly as written; the closing entry's own
         // field carries the unpublished focus beside it, never folded in.

@@ -712,12 +712,9 @@ mod tests {
                 .expect("wrap answers"),
         );
         let code = wrapped["wrap_code"].as_str().expect("a code").to_string();
-        let card = runs_of(&jojobot, "bot:gamma")[0].id.clone();
+        let card = runs_of(&jojobot, "bot:gamma")[0].card.clone();
         let held = |jojobot: &Jojobot| {
-            let window = jojobot
-                .run_of_card(&SessionId(card.0.clone()))
-                .expect("read")
-                .window;
+            let window = crate::session::testing::run_named(jojobot, &card.0).window;
             format!("{window:?}")
         };
         let offered = held(&jojobot);
@@ -827,7 +824,7 @@ mod tests {
             "the receipt names it too, not only the stored record: {wrapped}"
         );
 
-        let read = jojobot.run_of_card(&session).expect("read ok");
+        let read = crate::session::testing::run_named(&jojobot, session.as_str());
         let told: Vec<&jojobot_domain::session::JournalEntry> =
             read.entries.iter().filter(|e| !e.is_auto()).collect();
         assert_eq!(

@@ -140,7 +140,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
     let held = 300;
     for content_len in (20..=140).step_by(2) {
         let memory = shared_memory();
-        let jojobot = handler_on(memory.clone());
+        let jojobot = handler_on(&memory);
         let subject = EntityId::new(EntityKind::THING, spread_slug(0));
         memory
             .writes
@@ -196,7 +196,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
 async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
     let read = |held: usize| async move {
         let memory = shared_memory();
-        let jojobot = handler_on(memory.clone());
+        let jojobot = handler_on(&memory);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         let subject = EntityId::new(EntityKind::THING, spread_slug(0));
@@ -267,7 +267,7 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
     let held = 9;
     for name_len in (2_700..=3_300).step_by(2) {
         let memory = shared_memory();
-        let jojobot = handler_on(memory.clone());
+        let jojobot = handler_on(&memory);
         for i in 0..held {
             let id = EntityId::new(EntityKind::THING, spread_slug(i));
             memory
@@ -714,7 +714,7 @@ async fn a_very_large_walk_reads_every_record_of_its_subject_by_offset() {
     use jojobot_domain::memory::{Edge, EdgeShape};
     let held = 40;
     let memory = shared_memory();
-    let app = handler_on(memory.clone());
+    let app = handler_on(&memory);
     let target = EntityId::new(EntityKind::THING, spread_slug(0));
     for n in 0..=48 {
         let slug = spread_slug(n);

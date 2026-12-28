@@ -70,7 +70,7 @@ async fn count_reads_show_the_last_flush_without_settling_pending_calls() {
         assert_eq!(listed["runs"][0]["calls"], expected, "{listed}");
         let recalled = json_of(
             &jojobot
-                .call("recall", json!({"subject": format!("session:{}", run_named(&jojobot, &run).id.0),"sid": sid.clone()}))
+                .call("recall", json!({"subject": format!("session:{}", run_named(&jojobot, &run).card.0),"sid": sid.clone()}))
                 .await
                 .unwrap(),
         );

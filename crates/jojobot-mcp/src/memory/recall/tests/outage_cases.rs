@@ -28,7 +28,6 @@ async fn a_cycle_is_blocked_on_both_sides() {
         crate::MemoryPorts {
             reads: world.reads.clone(),
             writes: world.writes.clone(),
-            sessions: world.sessions.clone(),
             counting: world.counting.clone(),
         },
         world.teachings(),
@@ -401,7 +400,7 @@ async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() 
 #[tokio::test]
 async fn field_backing_serves_the_instant_of_its_setting() {
     let memory = shared_memory();
-    let healthy = handler_on(memory.clone());
+    let healthy = handler_on(&memory);
     let sid = writing_as(&healthy);
     capture_ok(
         &healthy,

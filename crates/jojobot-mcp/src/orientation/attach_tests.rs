@@ -759,7 +759,7 @@ mod tests {
             Some(name),
             "the same run, still addressed by the same name: {resumed}"
         );
-        assert_eq!(resumed["session"]["session"]["id"], card.id.0.as_str());
+        assert_eq!(resumed["session"]["session"]["id"], card.card.0.as_str());
         assert_eq!(
             resumed["session"]["session"]["chronology"][0]["text"],
             "read the hand-off"
@@ -861,7 +861,7 @@ mod tests {
                 .run_called(stored.as_str())
                 .expect("held")
                 .card,
-            Some(jojobot_domain::session::SessionId(card.id.0.clone()))
+            Some(jojobot_domain::session::SessionId(card.card.0.clone()))
         );
     }
 

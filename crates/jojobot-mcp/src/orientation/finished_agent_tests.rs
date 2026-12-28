@@ -4,7 +4,6 @@ use super::*;
 use crate::harness::*;
 use jojobot_domain::testing::*;
 
-use jojobot_domain::session::SessionId;
 use serde_json::json;
 
 /// The run a card holds, read off the sessions log.
@@ -12,9 +11,7 @@ fn read_run(
     jojobot: &Jojobot,
     run: &jojobot_domain::log::sessions::Run,
 ) -> jojobot_domain::log::sessions::Run {
-    jojobot
-        .run_of_card(&SessionId(run.id.0.clone()))
-        .expect("the run")
+    crate::session::testing::run_named(jojobot, &run.card.0)
 }
 
 /// Host a run by an agent, as a boot that named one would.
@@ -95,9 +92,10 @@ async fn p1_claim_writes_its_agent_with_its_holder() {
         .caller(sid_of(&booted).as_deref())
         .expect("caller")
         .expect("run");
-    let session = jojobot
-        .run_of_card(&caller.card.expect("claim made a card"))
-        .expect("card");
+    let session = crate::session::testing::run_named(
+        &jojobot,
+        caller.card.expect("claim made a card").as_str(),
+    );
     assert_eq!(session.agent.as_deref(), Some("gamma-agent"));
 }
 

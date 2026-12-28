@@ -347,9 +347,7 @@ mod tests {
         let sid = opened["session"]["sid"].as_str().unwrap();
         let run = jojobot.run_opened(sid).unwrap();
         assert!(
-            jojobot
-                .run_of_card(&run.card.unwrap())
-                .unwrap()
+            crate::session::testing::run_named(&jojobot, run.card.unwrap().as_str())
                 .agent
                 .is_none()
         );

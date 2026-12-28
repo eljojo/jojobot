@@ -7,7 +7,7 @@ use serde_json::json;
 /// Sabotage: treat an unavailable setting image as a readable enabled setting.
 #[tokio::test]
 async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
-    let mut jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let mut jojobot = indexed(vec![fact("damper result", None)]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let faulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -37,7 +37,7 @@ async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
 
 #[tokio::test]
 async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
-    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let jojobot = indexed(vec![fact("damper result", None)]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let strict = answer(&jojobot, "damper", Some(sid.clone())).await;
@@ -148,7 +148,7 @@ fn omissions(body: &serde_json::Value) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn a4_strict_search_names_the_setting_write_for_every_omitted_note() {
-    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let jojobot = indexed(vec![fact("damper result", None)]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let strict = answer(&jojobot, "damper", Some(sid)).await;
@@ -157,7 +157,7 @@ async fn a4_strict_search_names_the_setting_write_for_every_omitted_note() {
 
 #[tokio::test]
 async fn a_normal_search_that_omits_a_note_names_search_alone() {
-    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let jojobot = indexed(vec![fact("damper result", None)]).await;
     let whole = searched_under(&jojobot, jojobot_domain::text::ANSWER_CEILING).await;
     // Normal mode, with the ceiling lowered until the page leaves no room for
     // the mail note.
@@ -198,7 +198,7 @@ fn assert_recovery_writes_the_setting(body: &serde_json::Value, notes: &[&str]) 
 #[tokio::test]
 async fn a4_strict_empty_typed_search_names_the_setting_write_for_its_notes() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-    let jojobot = indexed(vec![]);
+    let jojobot = indexed(vec![]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     jojobot
@@ -240,10 +240,9 @@ async fn a4_strict_document_hit_names_the_setting_write_for_its_note() {
         .remove(0);
     let home = EntityId("document:alpha".into());
     let mut record = fact(&section.first_line, Some(section.body.clone()));
-    record.home = home.clone();
-    record.subject = home.clone();
+    record.subject = home;
     record.fields = document::record_fields(&section, "V");
-    let jojobot = indexed_on(vec![hit(record)], home);
+    let jojobot = indexed(vec![record]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let body = answer(&jojobot, "damper", Some(sid)).await;
@@ -297,7 +296,7 @@ pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &s
 
 #[tokio::test]
 async fn search_lean_setting_on_tightens_layers_and_off_keeps_unspent_notes() {
-    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let jojobot = indexed(vec![fact("damper result", None)]).await;
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let lean = answer(&jojobot, "damper", Some(sid.clone())).await;
@@ -319,7 +318,7 @@ async fn search_lean_setting_on_tightens_layers_and_off_keeps_unspent_notes() {
 
 #[tokio::test]
 async fn search_lean_setting_belongs_to_the_calling_bot_and_defaults_off() {
-    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let jojobot = indexed(vec![fact("damper result", None)]).await;
     let otto = as_bot(&jojobot, "otto");
     let gamma = as_bot(&jojobot, "gamma");
     set_mode(&jojobot, &gamma, "bot:gamma", "on").await;
