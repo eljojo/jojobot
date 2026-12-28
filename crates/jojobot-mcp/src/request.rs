@@ -451,6 +451,11 @@ pub(crate) fn replay_marker_layers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::{Served, TEST_SID, json_of, make_bot};
+    use crate::session::testing::connection;
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::log::testing::InMemoryLog;
+    use jojobot_domain::log::{Append, BatchId, LogStore, Position, SealedBatch};
 
     #[test]
     fn a7c_replay_keeps_the_selected_receipt_including_teaching_and_floor() {
@@ -799,5 +804,146 @@ mod production_wait_tests {
     fn the_wait_a_running_server_uses_is_thirty_seconds() {
         assert_eq!(PRODUCTION_FLIGHT_WAIT, std::time::Duration::from_secs(30));
         assert!(FLIGHT_WAIT <= PRODUCTION_FLIGHT_WAIT);
+    }
+
+    /// The log with one more batch of one event, as the build before this one appended it.
+    async fn append_stored(log: &InMemoryLog, id: &str, event: Value) {
+        let batches = log
+            .read_from(Position(0), usize::MAX)
+            .await
+            .expect("the log reads");
+        let last = batches.last().expect("the world wrote batches");
+        let batch = SealedBatch::seal(
+            BatchId(id.into()),
+            last.range().last,
+            jiff::Timestamp::now(),
+            last.header().representation_version,
+            vec![event.to_string().into_bytes()],
+        )
+        .expect("a batch of one");
+        let appended = log
+            .append(last.range().last, &batch)
+            .await
+            .expect("the log takes it");
+        assert!(matches!(appended, Append::Committed(_)), "{appended:?}");
+    }
+
+    /// A start over what `log` holds, as a restart makes it.
+    async fn started_over(log: &InMemoryLog) -> Jojobot {
+        let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
+            .into_iter()
+            .chain(crate::seed::shipped_types())
+            .collect();
+        let harness = LogHarness::boot_over(log.clone(), &crate::provisions(), &shipped).await;
+        connection(Served::of(harness))
+    }
+
+    /// The envelope the build before this one stored a ledger event in.
+    fn stored_by_the_old_build(kind: &str, part: Option<&str>, payload: Value) -> Value {
+        serde_json::json!({
+            "event_kind": kind, "meaning_version": 1, "actor": null, "run": null,
+            "session_card": null, "request": "alpha", "part": part, "occurred_at": null,
+            "written_at": null, "imported_source_time": null, "payload": payload,
+        })
+    }
+
+    /// **A write the build before this one left half made is not made again.** That build saved a
+    /// write in parts, each under the request id, and one last event closed it. With no closing
+    /// event, the same call sent again writes nothing and says that the write may not be whole.
+    /// With it, the kept answer comes back as a repeat.
+    #[tokio::test]
+    async fn a_request_the_old_build_left_in_parts_is_answered_and_not_made_again() {
+        let log = InMemoryLog::default();
+        let first = started_over(&log).await;
+        make_bot(&first, "otto").await;
+        let call = |id: &str| {
+            serde_json::json!({
+                "subject": "bot:otto", "content": "the flue is cold", "provenance": "inference",
+                "request_id": id, "sid": TEST_SID,
+            })
+        };
+        let claims = |jojobot: Jojobot| async move {
+            let recalled = json_of(
+                &jojobot
+                    .call(
+                        "recall",
+                        serde_json::json!({"subject": "bot:otto", "facts": true, "sid": TEST_SID}),
+                    )
+                    .await
+                    .expect("recall answers"),
+            );
+            recalled.to_string().matches("the flue is cold").count()
+        };
+
+        // The same write under another id gives the request as this build reads it.
+        let made = json_of(
+            &first
+                .call("capture", call("seed"))
+                .await
+                .expect("a capture answers"),
+        );
+        let seed = first
+            .writes
+            .spent(
+                &EntityId("bot:otto".into()),
+                &RequestId::parse("seed").expect("an id"),
+            )
+            .await
+            .expect("the ledger reads")
+            .expect("the seed spent its id");
+        let mut request = seed.request.clone();
+        request.key.id = RequestId::parse("alpha").expect("an id");
+
+        append_stored(
+            &log,
+            "old:part",
+            stored_by_the_old_build(
+                "LedgerRequestPartCommitted",
+                Some("entity"),
+                serde_json::json!({
+                    "request": request, "name": "entity", "landed": "entity", "note": "",
+                    "written_at": seed.written_at, "expires_at": seed.expires_at,
+                }),
+            ),
+        )
+        .await;
+        let half = started_over(&log).await;
+        let repeated = json_of(
+            &half
+                .call("capture", call("alpha"))
+                .await
+                .expect("a repeat answers"),
+        );
+        assert_eq!(repeated["repeat"], true, "{repeated}");
+        assert_eq!(repeated["landed"]["part"], "entity", "{repeated}");
+        let told = repeated["landed"]["unfinished"]
+            .as_str()
+            .unwrap_or_else(|| panic!("it says the write may not be whole: {repeated}"));
+        assert!(!told.contains('\n') && !told.contains("  "), "{told}");
+        assert!(repeated.get("arguments_differed").is_none(), "{repeated}");
+        assert_eq!(claims(half).await, 1, "only the seed's claim");
+
+        let closed = Commit { request, ..seed };
+        append_stored(
+            &log,
+            "old:completed",
+            stored_by_the_old_build(
+                "LedgerRequestCompleted",
+                None,
+                serde_json::json!({"commit": closed, "required_parts": ["entity", "claim"]}),
+            ),
+        )
+        .await;
+        let whole = started_over(&log).await;
+        let repeated = json_of(
+            &whole
+                .call("capture", call("alpha"))
+                .await
+                .expect("a repeat answers"),
+        );
+        assert_eq!(repeated["repeat"], true, "{repeated}");
+        assert_eq!(repeated["address"], made["address"], "{repeated}");
+        assert!(repeated.get("landed").is_none(), "{repeated}");
+        assert_eq!(claims(whole).await, 1, "only the seed's claim");
     }
 }
