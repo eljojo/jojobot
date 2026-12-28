@@ -74,36 +74,6 @@ impl CommitFaults {
     /// The hold the served writes pass through.
     pub fn held_write(&self) -> Arc<HeldWrite> {
         self.held_write.clone()
-<<<<<<< aaac18b7bf
-||||||| edb7deb7bf
-    pub fn assert_failed_mail_commits(&self, kinds: &[&str]) {
-        let failed = self
-            .failed_mail
-            .lock()
-            .expect("the faults are not poisoned");
-        assert_eq!(failed.len(), kinds.len(), "failed mail appends: {failed:?}");
-        for (events, kind) in failed.iter().zip(kinds) {
-            assert!(
-                events.contains(kind),
-                "{kind} was not in the failed append: {events:?}"
-            );
-        }
-=======
-    }
-
-    pub fn assert_failed_mail_commits(&self, kinds: &[&str]) {
-        let failed = self
-            .failed_mail
-            .lock()
-            .expect("the faults are not poisoned");
-        assert_eq!(failed.len(), kinds.len(), "failed mail appends: {failed:?}");
-        for (events, kind) in failed.iter().zip(kinds) {
-            assert!(
-                events.contains(kind),
-                "{kind} was not in the failed append: {events:?}"
-            );
-        }
->>>>>>> 7fc296b069
     }
 
     /// Every batch of session counts fails from now on, or is taken again.
