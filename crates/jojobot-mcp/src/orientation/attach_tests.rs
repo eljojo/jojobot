@@ -831,10 +831,9 @@ mod tests {
             .into_iter()
             .next()
             .expect("a card");
-        let stored = card.sid.as_ref().expect("a card is never born handle-less");
-        assert!(sid::is_readable(stored.as_str()));
+        assert!(sid::is_readable(&card.run.0));
         assert_eq!(
-            stored.as_str(),
+            card.run.0,
             run_name(&client.call(), &door_gave),
             "…and it is the caller's OWN run, because the key rides the write: jojobot no \
              longer has to guess which of several booted agents is writing"

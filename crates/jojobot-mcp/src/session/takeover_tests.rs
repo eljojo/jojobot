@@ -87,11 +87,7 @@ async fn a_swept_run_is_refused_naming_no_displacing_run() {
     journalled(&jojobot, &quiet).await;
     let quiet_run = crate::session::probes::runs_of(&jojobot, "bot:gamma")
         .into_iter()
-        .find(|run| {
-            run.sid
-                .as_ref()
-                .is_some_and(|sid| sid.as_str() == run_name(&jojobot, &quiet))
-        })
+        .find(|run| run.run.0 == run_name(&jojobot, &quiet))
         .expect("the quiet run has a card");
     crate::session::testing::close_seeded(
         &jojobot,

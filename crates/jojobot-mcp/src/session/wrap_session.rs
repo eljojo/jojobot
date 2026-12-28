@@ -825,8 +825,12 @@ mod tests {
         );
 
         let read = crate::session::testing::run_named(&jojobot, session.as_str());
-        let told: Vec<&jojobot_domain::session::JournalEntry> =
-            read.entries.iter().filter(|e| !e.is_auto()).collect();
+        let told: Vec<&jojobot_domain::session::JournalEntry> = read
+            .entries
+            .iter()
+            .map(|e| &e.said)
+            .filter(|e| !e.is_auto())
+            .collect();
         assert_eq!(
             told.len(),
             2,
@@ -1607,7 +1611,7 @@ mod tests {
         journal_entry(&jojobot, &sid, "my second beat").await;
         let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "one card for this run, not two: {live:?}");
-        assert_eq!(live[0].id.0, my_id);
+        assert_eq!(live[0].card.0, my_id);
         assert_eq!(
             live[0].entries.len(),
             2,

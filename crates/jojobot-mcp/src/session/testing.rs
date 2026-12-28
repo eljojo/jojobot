@@ -702,9 +702,9 @@ async fn the_seeds_put_down_what_their_names_say() {
 
     let keyless = seed_run(&jojobot, "gamma", "t002", "no key now", started).await;
     seed_key_taken(&jojobot, &keyless, wrote).await;
-    let retired = run_named(&jojobot, "t002").key_trail.retired;
+    let retired = run_named(&jojobot, "t002").ended;
     assert_eq!(
-        retired.map(|retired| retired.by),
+        retired.map(|(by, _)| by),
         Some(jojobot_domain::session::RetiredBy::Wrapped),
         "the key was taken by a wrap"
     );

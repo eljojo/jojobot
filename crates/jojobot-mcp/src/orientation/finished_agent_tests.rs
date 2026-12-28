@@ -167,11 +167,7 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
     )
     .await;
     let alpha_key = sid_of(&alpha).expect("alpha key");
-    let caller = jojobot.identified(Some(&alpha_key)).expect("alpha caller");
-    jojobot
-        .session_for(&caller, Some("a quiet run"))
-        .await
-        .expect("run record");
+    crate::session::testing::journal_entry(&jojobot, &alpha_key, "a quiet run").await;
     let restored = boot_args(
         &jojobot,
         serde_json::json!({
@@ -360,14 +356,11 @@ async fn p1_unwrapped_restore_and_wrap_code_correction_stay_available() {
     )
     .await;
     let key = sid_of(&booted).expect("key");
-    let caller = jojobot.identified(Some(&key)).expect("caller");
-    let card = jojobot
-        .session_for(&caller, Some("paused"))
-        .await
-        .expect("materialized run");
+    crate::session::testing::journal_entry(&jojobot, &key, "paused").await;
+    let run = run_name(&jojobot, &key);
     crate::session::testing::close_seeded(
         &jojobot,
-        &jojobot_domain::log::RunId(card.as_str().to_string()),
+        &jojobot_domain::log::RunId(run),
         SessionState::Abandoned,
         jiff::Timestamp::now(),
     )

@@ -32,7 +32,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
     let held_names = || {
         held_runs(&handler, &bot)
             .into_iter()
-            .map(|run| run.name)
+            .map(|run| run.run.0)
             .collect::<Vec<_>>()
     };
     let before = crate::session::probes::all_runs(&handler);

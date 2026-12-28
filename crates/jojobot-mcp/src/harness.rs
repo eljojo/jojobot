@@ -481,7 +481,6 @@ impl Served {
     pub(crate) fn fields_past_the_guard(&self, handle: &str, fields: &[(&str, &str)]) {
         let events = staged_fields_events(&self.harness, handle, fields);
         on_a_runtime(self.harness.submit_events(events));
-        self.reindex();
     }
 
     /// A browse fixture's object, bypassing name admission with the two events

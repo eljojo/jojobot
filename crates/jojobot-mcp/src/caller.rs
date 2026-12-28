@@ -942,7 +942,7 @@ mod tests {
         // the failure a handle four characters from a live one would produce.
         let told: Vec<String> = all_runs(&client.call())
             .into_iter()
-            .flat_map(|s| s.entries.into_iter().map(|e| e.text))
+            .flat_map(|s| s.entries.into_iter().map(|e| e.said.text))
             .collect();
         // The positive the negative rests on: there IS a chronology here, so
         // the sweep below is looking at something.

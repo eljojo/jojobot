@@ -1151,7 +1151,7 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
 
-    let (mut handler, world) = mailbox_world();
+    let (mut handler, _world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
     let mut addresses = std::collections::BTreeSet::new();
     for subject in ["thing:alpha", "thing:beta"] {

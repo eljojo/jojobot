@@ -950,7 +950,7 @@ mod tests {
         let journalled = journal_entry(&jojobot, &sid, "read the hand-off").await;
         let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "the first entry materializes the card");
-        assert_eq!(journalled["session"], live[0].id.0.as_str());
+        assert_eq!(journalled["session"], live[0].card.0.as_str());
         assert_eq!(live[0].entries.len(), 1);
         assert_eq!(live[0].entries[0].text, "read the hand-off");
         assert_eq!(
