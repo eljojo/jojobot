@@ -70,52 +70,6 @@ fn text_bytes_details_normalization_keeps_interior_breaks_and_absence() {
     }
 }
 
-/// **A span covers every day from its start through its end; a single day
-/// covers only itself; a claim that says nothing about when covers nothing.**
-/// Both ends are inside the span, the day beside each end is outside it, and an
-/// end with no start (a shape validation refuses, but a stored claim may hold)
-/// covers nothing.
-#[test]
-fn a_claims_span_covers_exactly_the_days_it_names() {
-    //   (start, end, [(day, covered)])
-    type Span = (Option<Date>, Option<Date>, Vec<(Date, bool)>);
-    let table: [Span; 5] = [
-        (
-            Some(day(0)),
-            Some(day(3)),
-            vec![
-                (day(-1), false),
-                (day(0), true),
-                (day(2), true),
-                (day(3), true),
-                (day(4), false),
-            ],
-        ),
-        (
-            Some(day(2)),
-            None,
-            vec![(day(1), false), (day(2), true), (day(3), false)],
-        ),
-        (
-            Some(day(2)),
-            Some(day(2)),
-            vec![(day(1), false), (day(2), true), (day(3), false)],
-        ),
-        (None, None, vec![(day(0), false)]),
-        (None, Some(day(3)), vec![(day(0), false), (day(3), false)]),
-    ];
-    for (start, end, days) in table {
-        let fact = spanning(start, end);
-        for (asked, covered) in days {
-            assert_eq!(
-                fact.happened_covers(asked),
-                covered,
-                "span {start:?}..{end:?} asked of {asked}"
-            );
-        }
-    }
-}
-
 #[test]
 fn happened_span_admits_only_shapes_with_a_start_for_an_end() {
     for (start, end, admitted) in [

@@ -199,6 +199,7 @@ impl Reads {
         })
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn moved_address(&self, address: &FactAddress) -> Result<Option<FactAddress>, MemoryError> {
         self.at(|state| moved_address_in(state, address))?
     }
@@ -296,6 +297,7 @@ impl Reads {
         rendered_facts(state, state.built_on(moved.as_ref().unwrap_or(source)))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.at(|state| {
             read_subject(state, target)?;

@@ -1425,6 +1425,7 @@ dependencies = [
  "base64 0.22.1",
  "http-body",
  "jiff",
+ "jojobot",
  "jojobot-adapters",
  "jojobot-domain",
  "jojobot-exercise",

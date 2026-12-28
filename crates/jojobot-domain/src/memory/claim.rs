@@ -1613,25 +1613,6 @@ impl Fact {
         self.field_links.values().flatten().cloned().collect()
     }
 
-    /// **Whether this claim's own span covers a day** — the read a window
-    /// asking about `happened_at` needs, because a span is not one date to
-    /// compare against, it is every date from [`ClaimAttributes::happened_at`] through
-    /// [`ClaimAttributes::happened_through`].
-    ///
-    /// A single-day claim (`happened_through` absent) covers only that day,
-    /// exactly as it always has. A claim that says nothing about when the
-    /// thing happened covers nothing — there is no date here to ask about.
-    pub fn happened_covers(&self, day: Date) -> bool {
-        match (
-            self.attributes.happened_at,
-            self.attributes.happened_through,
-        ) {
-            (Some(start), Some(end)) => start <= day && day <= end,
-            (Some(start), None) => start == day,
-            (None, _) => false,
-        }
-    }
-
     /// Whether this record IS a retraction — the question [`check_retractable`]
     /// asks to refuse retracting one.
     ///

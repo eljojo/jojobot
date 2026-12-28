@@ -272,6 +272,7 @@ pub async fn ensure_shipped_identities(
 }
 
 /// Make sure the default identity exists.
+#[cfg(any(test, feature = "testing"))]
 pub async fn ensure_default_identity(writes: &Writes, reads: &Reads) -> Seeded {
     ensure_identity(writes, reads, &Clock::default(), DEFAULT_BOT, "Assistant").await
 }

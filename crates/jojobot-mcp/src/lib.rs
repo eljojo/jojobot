@@ -64,15 +64,6 @@ pub fn provisions() -> jojobot_domain::memory::owned::Provisions {
     supplied
 }
 
-/// **Handles an earlier build supplied as records and this one does not.** A
-/// boot records what its build supplies, so the next build finds a dropped
-/// handle there and gives it a row (rule 508). A store that skips the builds in
-/// between never recorded it, so the release that stops supplying a handle adds
-/// it here. No release has dropped one yet.
-pub fn retired_handles() -> Vec<jojobot_domain::memory::EntityId> {
-    Vec::new()
-}
-
 mod held;
 pub mod seed;
 mod seen;
@@ -450,6 +441,7 @@ impl Jojobot {
 
     /// **The same handler, reading memory through `reads`.** The binary hands in the
     /// handle its writer's State and the fold's gate make.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_reads(self, reads: jojobot_domain::log::claims::Reads) -> Self {
         Self { reads, ..self }
@@ -457,6 +449,7 @@ impl Jojobot {
 
     /// **The same handler, writing memory through `writes`.** The binary hands in the
     /// handle it built where it builds the reads.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_writes(self, writes: jojobot_domain::log::claims::Writes) -> Self {
         Self {

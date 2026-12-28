@@ -213,30 +213,6 @@ pub enum Interruption {
     AfterTheChange,
 }
 
-/// `leave_interrupted` over a list of the caller's own.
-async fn leave_interrupted_in(
-    pool: &MySqlPool,
-    migrations: &[Migration],
-    version: &str,
-    how: Interruption,
-) -> Result<(), MigrateError> {
-    let Some(at) = migrations.iter().position(|m| m.version == version) else {
-        return Err(MigrateError::Failed {
-            version: version.to_string(),
-            why: "this build ships no migration of that version".to_string(),
-        });
-    };
-    apply_with(pool, &BASELINE, &migrations[..at]).await?;
-    mark_begun(pool, version).await?;
-    if how == Interruption::AfterTheChange {
-        fail_as(
-            sqlx::raw_sql(migrations[at].sql).execute(pool).await,
-            version,
-        )?;
-    }
-    Ok(())
-}
-
 /// Apply the baseline, then the migrations after it.
 async fn apply_with(
     pool: &MySqlPool,

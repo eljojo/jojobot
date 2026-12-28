@@ -1002,6 +1002,7 @@ impl Dolt {
     /// **What the server itself has said on stderr, the last lines of it.** For a
     /// test or a person reading why a statement was refused; nothing served to
     /// an agent reads it.
+    #[cfg(test)]
     pub fn server_stderr(&self) -> String {
         self.stderr.snapshot()
     }

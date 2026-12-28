@@ -578,22 +578,6 @@ pub fn role_claim_in(
     Some((claimant, now))
 }
 
-/// The id charset, `[a-z0-9-]` — the mailbox context's, for the same reasons.
-fn is_id_byte(b: u8) -> bool {
-    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
-}
-
-/// Validate a session id arriving from a client.
-pub fn validate_session_id(id: &SessionId) -> Result<(), SessionError> {
-    let i = id.as_str();
-    let ok = !i.is_empty() && i.len() <= 64 && i.bytes().all(is_id_byte);
-    if ok {
-        Ok(())
-    } else {
-        Err(SessionError::InvalidId(i.to_string()))
-    }
-}
-
 /// Validate one chronology entry. Multi-line is ordinary — an entry is prose —
 /// so only emptiness is refused, exactly as a message body is.
 ///
@@ -1137,17 +1121,6 @@ mod tests {
         assert!(SessionState::Abandoned.is_terminal());
     }
 
-    #[test]
-    fn a_session_id_is_a_narrow_token() {
-        assert!(validate_session_id(&SessionId("4212".into())).is_ok());
-        for bad in ["", "../42", "4 2", "42;drop", "4\n2"] {
-            assert!(
-                validate_session_id(&SessionId(bad.into())).is_err(),
-                "must reject {bad:?}"
-            );
-        }
-    }
-
     /// An entry is prose; a focus is one line, because it rides above the
     /// machine block and is meant to be read at a glance.
     #[test]
@@ -1189,11 +1162,6 @@ mod tests {
                 confusable as char
             );
         }
-        let whole = String::from_utf8(SID_ALPHABET.to_vec()).expect("ascii");
-        assert!(
-            validate_session_id(&SessionId(whole.clone())).is_ok(),
-            "every symbol must be a legal session id byte: {whole}"
-        );
     }
 
     /// Shape is checked, and a near-miss is refused rather than repaired:

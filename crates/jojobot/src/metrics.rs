@@ -449,6 +449,7 @@ impl Metrics {
 
     /// **The same, reading the store at most once per `every`**, for a case
     /// that has to see a read happen or not happen.
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn refreshing_every(self, every: Duration) -> Self {
         Self {

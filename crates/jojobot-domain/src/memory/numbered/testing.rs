@@ -41,3 +41,20 @@ pub fn derived_formers(
     }
     derived
 }
+
+/// **Resolve a handle through the names a store keeps**, `resolve_handle`'s
+/// one body: a direct match wins, then the handle's own rename history and the
+/// handles the held numbers make.
+pub(in crate::memory) fn resolve_through<'a>(
+    id: &EntityId,
+    known: &'a [Entity],
+    former: &[FormerHandle],
+) -> Option<&'a Entity> {
+    resolve_walk(id, &|id| match known.iter().find(|e| &e.id == id) {
+        Some(direct) => Some(direct),
+        None => {
+            let held = former.iter().find(|f| &f.former == id)?;
+            known.iter().find(|e| e.badge.as_ref() == Some(&held.badge))
+        }
+    })
+}

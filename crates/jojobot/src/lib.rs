@@ -110,6 +110,7 @@ pub fn build_app_serving(
 
 /// [`build_app`] serving the unstable tier from `registry`, **for tests**: an entry
 /// added to it is served at `/app/unstable/NAME` with no other change.
+#[cfg(any(test, feature = "testing"))]
 pub fn build_app_operating(
     state: AppState,
     ct: CancellationToken,
@@ -126,6 +127,7 @@ pub fn build_app_operating(
 
 /// [`build_app`] ending every `subscriptions/listen` after `budget`, **for
 /// tests**: the binary serves the default budget with its jitter.
+#[cfg(any(test, feature = "testing"))]
 pub fn build_app_listening(
     state: AppState,
     ct: CancellationToken,

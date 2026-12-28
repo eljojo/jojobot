@@ -12,5 +12,5 @@ pub fn resolve_handle<'a>(
     known: &'a [Entity],
     former: &[FormerHandle],
 ) -> Option<&'a Entity> {
-    numbered::resolve_through(id, known, former)
+    numbered::testing::resolve_through(id, known, former)
 }

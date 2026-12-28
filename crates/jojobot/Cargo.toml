@@ -85,6 +85,8 @@ name = "boot_measures"
 required-features = ["room-harness"]
 
 [dev-dependencies]
+# The cases start the server through entry points that the product does not use.
+jojobot = { path = ".", features = ["testing"] }
 jojobot-ui = { workspace = true, features = ["testing"] }
 jojobot-mcp = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
