@@ -194,6 +194,8 @@ impl Jojobot {
                 args.sid.as_deref(),
             )
             .await;
+        } else {
+            self.renew_role_claims_of(args.sid.as_deref()).await;
         }
         let closed = |message: &&Message| moved.iter().any(|step| step.message == message.id);
         let kept = messages

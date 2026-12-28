@@ -377,3 +377,33 @@ async fn reading_your_own_message_renews_your_claim_and_reading_anothers_does_no
         }
     }
 }
+
+#[tokio::test]
+async fn closing_an_already_processed_message_renews_the_role_lease() {
+    let world = World::new().await;
+    let holder = world.claimed().await;
+    let start = world.at(0);
+    let posted = json_of(
+        &start
+            .call(
+                "post_message",
+                json!({"to": "gamma", "body": "Room four.", "sid": holder}),
+            )
+            .await
+            .expect("the post answers"),
+    );
+    let id = posted["id"].as_str().expect("an id");
+    let close = json!({"message_id": id, "sid": holder});
+    for server in [start, world.at(2000)] {
+        let closed = json_of(
+            &server
+                .call("mark_processed", close.clone())
+                .await
+                .expect("the close answers"),
+        );
+        assert_eq!(closed["state"], "processed", "{closed}");
+    }
+
+    let rival = world.rival_at(3000).await;
+    assert_lease_was_held(&rival, &run_name(&world.at(0), &holder));
+}
