@@ -6,7 +6,7 @@ use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::{Writes, job};
+use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::mention::MARK;
 use jojobot_domain::memory::{EntityId, Guarded, NewFact};
