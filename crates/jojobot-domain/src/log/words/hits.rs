@@ -12,12 +12,12 @@ use crate::memory::search::{EntityRef, Hit, SearchQuery, SourceStanding};
 use crate::memory::{Edge, EdgeShape, EntityId, Fact, FactStatus, MemoryError, mention};
 use crate::session::SessionId;
 
-/// Where a text stands among those that answer equally well: things, claims, pages, then what was
+/// Where a text stands among those that answer equally well: pages, claims, things, then what was
 /// written at a moment, the oldest first.
 pub(super) fn place(view: FamilyView<'_>, key: &Key) -> (u8, Option<Timestamp>, String) {
     let worn = |object: &ObjectId| view.claims.called(object).0;
     match key {
-        Key::Thing(object) => (0, None, worn(object)),
+        Key::Thing(object) => (2, None, worn(object)),
         Key::Claim(record) => {
             let address = view
                 .claims
@@ -25,7 +25,7 @@ pub(super) fn place(view: FamilyView<'_>, key: &Key) -> (u8, Option<Timestamp>, 
                 .map(|held| format!("{}#{}", worn(&held.claim.home), held.claim.label));
             (1, None, address.unwrap_or_default())
         }
-        Key::Page(object) => (2, None, worn(object)),
+        Key::Page(object) => (0, None, worn(object)),
         Key::Letter(id) => {
             let sent = view.mail.letter(id).map(|letter| letter.posted.sent_at);
             (3, sent, id.to_string())
