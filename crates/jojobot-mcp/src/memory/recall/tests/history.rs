@@ -1035,3 +1035,122 @@ async fn a_page_of_no_changes_is_refused_and_one_moves_forward() {
         "{second}"
     );
 }
+
+/// **An imported entry keeps the numbers its wordings were stored under**, and an edit made
+/// after it counts on from the newest of them.
+#[tokio::test]
+async fn an_imported_entrys_wordings_keep_their_stored_numbers_through_an_edit() {
+    use crate::session::testing::{as_run, connection_sharing};
+    use jojobot_domain::log::sessions::{
+        Imported, ImportedEntry, ImportedWording, SessionEvent, Started, Window,
+    };
+    use jojobot_domain::log::{RunId, SessionCardId};
+    use jojobot_domain::session::{EntryId, JournalEntry, SessionId, SessionState};
+
+    let memory = crate::harness::Served::before_the_sessions_import();
+    let jojobot = connection_sharing(memory.clone(), crate::harness::seeded_registry());
+    seed_bot_in(&memory, "gamma").await;
+    let at = jiff::Timestamp::now();
+    memory
+        .sessions
+        .put(move |_, claims| {
+            let bot = claims.resolve("bot:gamma").cloned().expect("the bot");
+            let wording = |ordinal, text: &str| ImportedWording {
+                ordinal,
+                text: text.into(),
+                touched: None,
+                at,
+            };
+            let image = Imported {
+                started: Started {
+                    run: RunId("kappa".into()),
+                    card: SessionCardId("kappa".into()),
+                    bot,
+                    focus: "alpha".into(),
+                    started_at: at,
+                    timezone: None,
+                    started_on: None,
+                },
+                stored_sid: None,
+                state: SessionState::Active,
+                agent: None,
+                stated_day: None,
+                window: Window::Closed,
+                charter_told: None,
+                displaced_by: None,
+                key: None,
+                entries: vec![ImportedEntry {
+                    ordinal: 1,
+                    entry: JournalEntry::new(EntryId("e1".into()), "beta", at, None),
+                    wordings: vec![wording(3, "alpha"), wording(4, "beta")],
+                }],
+                history: Vec::new(),
+                unreadable: Vec::new(),
+                served_total: 0,
+                served_days: Vec::new(),
+            };
+            vec![
+                SessionEvent::SessionImported(Box::new(image)),
+                SessionEvent::SessionsImportCompleted,
+            ]
+        })
+        .await;
+    let sid = as_run(&jojobot, "gamma", &SessionId("kappa".into()));
+
+    let amended = json_of(
+        &jojobot
+            .call(
+                "amend_journal",
+                json!({"entry": "gamma", "sid": sid.clone()}),
+            )
+            .await
+            .expect("the entry is amended"),
+    );
+    assert_ne!(amended["status"], "blocked", "{amended}");
+    let read = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("session:kappa"),
+            json!({"sid": sid, "history": "journal"}),
+        ),
+    )
+    .await;
+    let entry = &read["objects"][0]["history"]["entries"][0];
+    let wordings: Vec<_> = entry["wordings"]
+        .as_array()
+        .expect("the wordings")
+        .iter()
+        .map(|wording| (wording["revision"].as_u64(), wording["text"].as_str()))
+        .collect();
+    assert_eq!(
+        wordings,
+        [
+            (Some(3), Some("alpha")),
+            (Some(4), Some("beta")),
+            (Some(5), Some("gamma")),
+        ],
+        "{read}"
+    );
+    assert_eq!(entry["count"], 3, "three wordings are held: {read}");
+}
+
+/// **A run that an older build stored under no name is listed by its own id.**
+#[tokio::test]
+async fn a_run_with_no_stored_name_is_listed_by_its_own_id() {
+    use crate::session::testing::{as_run, connection_sharing, import_legacy_run};
+    use jojobot_domain::session::SessionId;
+
+    let memory = crate::harness::Served::before_the_sessions_import();
+    let jojobot = connection_sharing(memory.clone(), crate::harness::seeded_registry());
+    seed_bot_in(&memory, "gamma").await;
+    import_legacy_run(&memory, "gamma", "kappa", "from before handles were stored").await;
+    let sid = as_run(&jojobot, "gamma", &SessionId("kappa".into()));
+
+    let listed = json_of(
+        &jojobot
+            .call("list_runs", json!({"sid": sid}))
+            .await
+            .expect("list_runs answers"),
+    );
+    assert_eq!(listed["runs"][0]["run"], "kappa", "{listed}");
+}

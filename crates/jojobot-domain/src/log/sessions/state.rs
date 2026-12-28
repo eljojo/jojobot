@@ -226,8 +226,8 @@ impl State {
                 let held = self.held(run)?;
                 let found = held.entries.iter_mut().find(|held| held.id == *entry);
                 let entry = found.ok_or_else(|| ApplyError::UnknownEntry(run.clone()))?;
-                entry.wording = *wording_ordinal;
                 entry.before.push(Wording {
+                    revision: std::mem::replace(&mut entry.wording, *wording_ordinal),
                     text: std::mem::replace(&mut entry.said.text, text.clone()),
                     touched: std::mem::replace(&mut entry.said.touched, *touched),
                     written_at: std::mem::replace(&mut entry.worded_at, *at),

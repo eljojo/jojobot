@@ -124,6 +124,9 @@ pub struct SessionChange {
 /// **One wording of a journal entry.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Wording {
+    /// The number the log stores it under. An imported entry keeps the old store's numbers, so
+    /// they need not start at 1.
+    pub revision: u64,
     /// The text the entry held.
     pub text: String,
     /// The moment the entry was marked as moved, for a wording that moved it.

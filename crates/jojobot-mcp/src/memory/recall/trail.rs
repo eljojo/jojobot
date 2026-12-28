@@ -98,11 +98,11 @@ impl Show<'_> {
         if key == JOURNAL {
             for entry in run.entries.iter().filter(|entry| !entry.before.is_empty()) {
                 let of = entry.before.len() + 1;
-                writes.extend(entry.wordings().zip(1..).map(|(wording, revision)| {
+                writes.extend(entry.wordings().map(|wording| {
                     let mut said = json!({
                         "entry": entry.id.as_str(),
                         "of": of,
-                        "revision": revision,
+                        "revision": wording.revision,
                         "text": mention::rendered_in(view.claims, &wording.text),
                         "written_at": wording.written_at.to_string(),
                     });

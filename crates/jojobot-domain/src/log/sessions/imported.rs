@@ -150,6 +150,7 @@ impl Run {
 impl ImportedEntry {
     fn entry(&self) -> Entry {
         let as_worded = |wording: &ImportedWording| Wording {
+            revision: wording.ordinal,
             text: wording.text.clone(),
             touched: wording.touched,
             written_at: wording.at,

@@ -40,6 +40,7 @@ impl Entry {
     /// Every way it was worded, oldest first.
     pub fn wordings(&self) -> impl Iterator<Item = Wording> {
         let now = Wording {
+            revision: self.wording,
             text: self.text.clone(),
             touched: self.touched,
             written_at: self.worded_at,
