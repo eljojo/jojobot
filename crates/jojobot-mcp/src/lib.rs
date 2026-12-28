@@ -107,8 +107,6 @@ use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, Message, MessageId, MessageState, NewMessage,
     box_name,
 };
-#[cfg(test)]
-use jojobot_domain::memory::Guarded;
 use jojobot_domain::memory::{
     ClaimAttributes, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
     FactPatch, FactStatus, MemoryError, NewEntity, NewFact, Provenance, Standing,
