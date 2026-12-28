@@ -492,6 +492,11 @@ async fn a_views_page_answers_what_recall_answers_and_refuses_what_recall_refuse
         .to_string();
     let page = story.page("view:plain-listing").await;
     page.says("cannot be run")
-        .says(&words.replace('\'', "&#39;"))
+        .says(
+            &words
+                .trim_start_matches("Nothing ran: ")
+                .trim_end_matches('.')
+                .replace('\'', "&#39;"),
+        )
         .never_says("work:sigma");
 }

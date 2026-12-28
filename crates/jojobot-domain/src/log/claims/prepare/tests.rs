@@ -315,10 +315,7 @@ fn two_faults_are_told_in_the_order() {
                 derived_from: Some("beta#f1".into()),
                 ..request("alpha")
             },
-            refused: MemoryError::UnknownFact {
-                attempted: "thing:beta#f1".into(),
-                nearest: Vec::new(),
-            },
+            refused: crate::memory::no_such_claim("thing:beta#f1", Vec::new()),
         },
     ];
     for row in rows {
@@ -393,13 +390,7 @@ fn a_role_lease_field_is_told_before_a_key_jojobot_writes_itself() {
         fields: BTreeMap::from([("holder".into(), "x".into()), ("due_on".into(), "v".into())]),
         ..request("role:alpha")
     };
-    assert_eq!(
-        prepare(&state, &declared, &both),
-        Err(MemoryError::RoleFieldGuarded {
-            role: "alpha".into(),
-            key: "holder".into()
-        })
-    );
+    assert!(prepare(&state, &declared, &both).says_no("RoleFieldGuarded", &["alpha", "holder"]));
     let server_only = CaptureRequest {
         fields: BTreeMap::from([("due_on".into(), "v".into())]),
         ..request("alpha")
@@ -539,25 +530,20 @@ fn numbering(subject: &str, number: &str) -> CaptureRequest {
 #[test]
 fn a_member_cannot_take_a_number_another_member_holds() {
     let (state, declared) = numbered_world();
-    let held = |number: u64, holder: &str| {
-        Err(MemoryError::NumberTaken {
-            collection: "thing:piano".into(),
-            key: "num".into(),
-            number,
-            holder: handled(holder),
-            next: 3,
-        })
-    };
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", "1")),
-        held(1, "kettle"),
-        "a live member's number"
-    );
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", "2")),
-        held(2, "m2"),
-        "an archived member's number"
-    );
+    for (number, holder, which) in [
+        ("1", "kettle", "a live member's number"),
+        ("2", "m2", "an archived member's number"),
+    ] {
+        let refused = prepare(&state, &declared, &numbering("m3", number));
+        let held = format!("{} already holds {number}. ", handled(holder));
+        assert!(
+            refused.says_no(
+                "NumberTaken",
+                &["'thing:piano'", "'num'", &held, "number is 3:"]
+            ),
+            "{which}: {refused:?}"
+        );
+    }
     assert!(
         prepare(&state, &declared, &numbering("m3", "3")).is_ok(),
         "a number nobody holds"
@@ -612,11 +598,7 @@ fn a_value_outside_a_closed_set_of_a_kind_is_refused() {
         prepare(&state, &[], &sent(inside)).is_ok(),
         "a member of the set lands"
     );
-    assert!(matches!(
-        prepare(&state, &[], &sent("shipped")),
-        Err(MemoryError::BreaksType { name, key, wanted, .. })
-            if name == "rhythm" && key == "outcome" && wanted.contains(inside)
-    ));
+    assert!(prepare(&state, &[], &sent("shipped")).says_no("BreaksType", &["rhythm", "outcome"]));
 }
 
 /// **A capture that moves only the day a rule runs from is judged against the
@@ -766,22 +748,24 @@ fn a_member_cannot_take_a_number_a_taken_back_claim_held() {
         "a claim that stands holds the number"
     );
     apply(&mut state, &archived("t1", "f1", "m3"));
-    let retired = Err(MemoryError::NumberRetired {
-        collection: "thing:piano".into(),
-        key: "num".into(),
-        number: 4,
-        next: 5,
-    });
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", "4")),
-        retired,
-        "the member that held it"
-    );
-    assert_eq!(
-        prepare(&state, &declared, &numbering("kettle", "4")),
-        retired,
-        "another member"
-    );
+    for (member, which) in [
+        ("m3", "the member that held it"),
+        ("kettle", "another member"),
+    ] {
+        let refused = prepare(&state, &declared, &numbering(member, "4"));
+        assert!(
+            refused.says_no(
+                "NumberRetired",
+                &[
+                    "'thing:piano'",
+                    "'num'",
+                    "4 was issued before",
+                    "number is 5:"
+                ]
+            ),
+            "{which}: {refused:?}"
+        );
+    }
 }
 
 /// **A number a taken-back claim held stays retired when its container is
@@ -817,14 +801,9 @@ fn a_number_stays_retired_after_its_container_is_merged() {
             writes: Vec::new(),
         },
     );
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", "5")),
-        Err(MemoryError::NumberRetired {
-            collection: "thing:piano".into(),
-            key: "num".into(),
-            number: 5,
-            next: 6,
-        })
+    assert!(
+        prepare(&state, &declared, &numbering("m3", "5"))
+            .says_no("NumberRetired", &["thing:piano", "num", "5", "6"])
     );
 }
 
@@ -886,15 +865,22 @@ fn setting(subject: &str, key: &str, value: &str) -> CaptureRequest {
 #[test]
 fn a_capture_is_held_to_its_subjects_kind() {
     let (held, declared) = promise_world(Some("2026-07-01"));
-    assert!(matches!(
-        prepare(&held, &declared, &setting("promise:alpha", "promised_by", "")),
-        Err(MemoryError::BreaksFit { name, keys })
-            if name == "promise" && keys == ["promised_by"]
-    ));
-    assert!(matches!(
-        prepare(&held, &declared, &setting("promise:alpha", "promised_by", "someday")),
-        Err(MemoryError::BreaksType { key, .. }) if key == "promised_by"
-    ));
+    assert!(
+        prepare(
+            &held,
+            &declared,
+            &setting("promise:alpha", "promised_by", "")
+        )
+        .says_no("BreaksFit", &["promise", "promised_by"])
+    );
+    assert!(
+        prepare(
+            &held,
+            &declared,
+            &setting("promise:alpha", "promised_by", "someday")
+        )
+        .says_no("BreaksType", &["promised_by"])
+    );
     assert!(
         prepare(
             &held,
@@ -919,14 +905,14 @@ fn a_capture_is_held_to_its_subjects_kind() {
         prepare(&bare, &declared, &setting("promise:alpha", "note", "")).is_ok(),
         "nothing to protect"
     );
-    assert!(matches!(
+    assert!(
         prepare(
             &bare,
             &declared,
             &setting("promise:alpha", "promised_by", "someday")
-        ),
-        Err(MemoryError::BreaksType { .. })
-    ));
+        )
+        .says_no("BreaksType", &[])
+    );
 }
 
 /// A numbered alias is judged by its target's kind, not its written prefix.
@@ -979,15 +965,13 @@ fn a_capture_is_held_to_its_subjects_kind_through_a_numbered_reference() {
         event,
         ClaimEvent::FieldWritten { targets, .. } if targets == &vec![object("bot:marge")]
     )));
-    assert!(matches!(
-        prepare(
-            &state,
-            &declared,
-            &setting("bot:lisa", "reports_to", "work:alpha-queue/2"),
-        ),
-        Err(MemoryError::BreaksType { name, key, value, .. })
-            if name == "bot" && key == "reports_to" && value == "work:alpha-queue/2"
-    ));
+    let refused = prepare(
+        &state,
+        &declared,
+        &setting("bot:lisa", "reports_to", "work:alpha-queue/2"),
+    );
+    let named = ["bot", "reports_to", "work:alpha-queue/2"];
+    assert!(refused.says_no("BreaksType", &named), "{refused:?}");
 }
 
 /// **A type a caller declares under a kind's name governs nothing of that kind**:
@@ -1028,24 +1012,16 @@ fn a_role_lease_field_is_refused_on_the_verb_and_not_on_the_engine() {
         sets: extra.map(|key| key.to_string()).into_iter().collect(),
         ..request(subject)
     };
-    let refused = Err(MemoryError::RoleFieldGuarded {
-        role: "alpha".into(),
-        key: "holder".into(),
-    });
-    assert_eq!(
-        prepare(&state, &declared, &leased(Route::Verb, "role:alpha", None)),
-        refused,
-        "on a role that nobody has made"
-    );
-    assert_eq!(
-        prepare(
-            &state,
-            &declared,
-            &leased(Route::Verb, "role:alpha", Some("absent"))
-        ),
-        refused,
-        "before a malformed write"
-    );
+    for (extra, which) in [
+        (None, "on a role that nobody has made"),
+        (Some("absent"), "before a malformed write"),
+    ] {
+        let refused = prepare(&state, &declared, &leased(Route::Verb, "role:alpha", extra));
+        assert!(
+            refused.says_no("RoleFieldGuarded", &["alpha", "holder"]),
+            "{which}: {refused:?}"
+        );
+    }
     let engine = prepare(
         &state,
         &declared,
@@ -1219,23 +1195,23 @@ fn a_guarded_key_is_written_only_by_whom_its_declaration_licenses() {
         .is_ok()
     );
     // A bot beside it does not.
-    assert!(matches!(
+    assert!(
         prepare(
             &state,
             &declared,
             &by_bot("bot:bart", "bot:lisa", "reports_to", "bot:lisa")
-        ),
-        Err(crate::memory::MemoryError::KeyNotYours { .. })
-    ));
+        )
+        .says_no("KeyNotYours", &[])
+    );
     // Nobody puts a thing under one of its own reports.
-    assert!(matches!(
+    assert!(
         prepare(
             &state,
             &declared,
             &by_bot("bot:homer", "bot:homer", "reports_to", "bot:bart")
-        ),
-        Err(crate::memory::MemoryError::ChartCycle { .. })
-    ));
+        )
+        .says_no("ChartCycle", &[])
+    );
     // A resend of the value the thing holds is not a change.
     assert!(
         prepare(
@@ -1246,14 +1222,14 @@ fn a_guarded_key_is_written_only_by_whom_its_declaration_licenses() {
         .is_ok()
     );
     // A different identity's key: not the bot's own.
-    assert!(matches!(
+    assert!(
         prepare(
             &state,
             &declared,
             &by_bot("bot:bart", "bot:bart", "rule_seats", "3")
-        ),
-        Err(crate::memory::MemoryError::KeyNotYours { .. })
-    ));
+        )
+        .says_no("KeyNotYours", &[])
+    );
     assert!(
         prepare(
             &state,
@@ -1330,10 +1306,7 @@ fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
         }
     }
     // kettle holds 1; giving it 3 would free 1.
-    assert!(matches!(
-        prepare(&state, &declared, &numbering("kettle", "3")),
-        Err(crate::memory::MemoryError::NumberFreed { number: 1, .. })
-    ));
+    assert!(prepare(&state, &declared, &numbering("kettle", "3")).says_no("NumberFreed", &["1"]));
 }
 
 /// **The numbers end below the largest a machine holds, so the next one always
@@ -1344,15 +1317,9 @@ fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
 fn the_highest_number_a_member_can_hold_still_leaves_a_next() {
     let highest = (u64::MAX - 1).to_string();
     let (state, declared) = numbered_world_holding(&highest);
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", &highest)),
-        Err(MemoryError::NumberTaken {
-            collection: "thing:piano".into(),
-            key: "num".into(),
-            number: u64::MAX - 1,
-            holder: "thing:kettle".into(),
-            next: u64::MAX,
-        }),
+    assert!(
+        prepare(&state, &declared, &numbering("m3", &highest))
+            .says_no("NumberTaken", &["thing:piano", "num", "thing:kettle"]),
         "a held number is refused and the next one does not overflow"
     );
     assert!(matches!(
@@ -1389,10 +1356,7 @@ fn a_collection_is_founded_only_over_members_that_keep_its_promise() {
         sets: BTreeSet::from([NUMBERS_BY.to_string()]),
         ..request("grp")
     };
-    assert!(matches!(
-        prepare(&state, &[], &founding),
-        Err(crate::memory::MemoryError::MembersBreakNumbering { .. })
-    ));
+    assert!(prepare(&state, &[], &founding).says_no("MembersBreakNumbering", &[]));
 }
 
 /// **Taking the key off a collection is judged by the collection as it numbers
@@ -1444,12 +1408,7 @@ fn a_collection_stops_numbering_only_when_no_member_holds_a_number() {
         sets: BTreeSet::from([NUMBERS_BY.to_string()]),
         ..request(subject)
     };
-    assert!(matches!(
-        prepare(&state, &[], &off("held")),
-        Err(
-            crate::memory::MemoryError::NumberFreed { number: 2, holder, .. }
-        ) if holder.ends_with("a1")
-    ));
+    assert!(prepare(&state, &[], &off("held")).says_no("NumberFreed", &["2", "a1"]));
     for control in ["quiet", "empty"] {
         assert!(
             prepare(&state, &[], &off(control)).is_ok(),
@@ -1813,16 +1772,16 @@ fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
         invalid(draft(&|d| d.receipt = Some(Receipt::Check(" ".into())))),
         MemoryError::InvalidFact(_)
     ));
-    assert_eq!(
+    assert!(
         invalid(draft(&|d| {
             d.standing = Standing::Open;
             d.receipt = Some(Receipt::Check("ran it".into()));
-        })),
-        MemoryError::ReceiptWithoutSettling
+        }))
+        .says_no("ReceiptWithoutSettling", &[])
     );
-    assert_eq!(
-        invalid(draft(&|d| d.provenance = Provenance::Observation)),
-        MemoryError::UnsourcedObservation
+    assert!(
+        invalid(draft(&|d| d.provenance = Provenance::Observation))
+            .says_no("UnsourcedObservation", &[])
     );
     assert!(matches!(
         invalid(CaptureRequest {
@@ -1947,18 +1906,16 @@ fn starring(subject: &str) -> CaptureRequest {
 #[test]
 fn a_star_into_full_seats_is_refused() {
     let full = seated_world("1");
-    match prepare(&full, &[], &starring("bot:alpha")) {
-        Err(MemoryError::SeatsFull {
-            seats,
-            starred,
-            seated,
-            ..
-        }) => {
-            assert_eq!((seats, starred), (1, 1));
-            assert_eq!(seated.len(), 1);
-            assert_eq!(seated[0].id.as_str(), "f2");
-        }
-        other => panic!("expected full seats, got {other:?}"),
+    {
+        let refused = prepare(&full, &[], &starring("bot:alpha"));
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.says_no("SeatsFull", &["has 1 seats", "and 1 starred"]),
+            "{refused:?}"
+        );
+        let seated = crate::testing::claims_shown(&refused, "seated");
+        assert_eq!(seated.len(), 1);
+        assert_eq!(seated[0].id.as_str(), "f2");
     }
     let room = seated_world("2");
     assert!(prepare(&room, &[], &starring("bot:alpha")).is_ok());
@@ -1995,11 +1952,10 @@ fn the_named_rules_include_enough_unstars_for_a_bot_over_its_seats() {
         replay(&events)
     };
     let mut starred: Vec<String> = (2..=6).map(|n| format!("f{n}")).collect();
-    let Err(MemoryError::SeatsFull { seated, .. }) =
-        prepare(&world(&starred), &[], &starring("bot:alpha"))
-    else {
-        panic!("expected full seats");
-    };
+    let refused = prepare(&world(&starred), &[], &starring("bot:alpha"));
+    let refused = refused.expect_err("expected full seats");
+    assert!(refused.is("SeatsFull"), "{refused:?}");
+    let seated = crate::testing::claims_shown(&refused, "seated");
     for (at, named) in seated.iter().enumerate() {
         starred.retain(|label| *label != named.id.0);
         if prepare(&world(&starred), &[], &starring("bot:alpha")).is_ok() {
@@ -2073,17 +2029,15 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
     let asking = |floor: Option<BootFloor>, request: CaptureRequest| {
         prepare_with_boot(&state, &request, floor)
     };
-    match floor(budget, budget + 1)
-        .and_then(|floor| floor.refusal("bot:alpha"))
-        .map_or(Ok(()), Err)
     {
-        Err(MemoryError::BootTooHeavy {
-            floor,
-            budget: held,
-            stamp_margin,
-            ..
-        }) => assert_eq!((floor, held, stamp_margin), (budget + 1, budget, 7)),
-        other => panic!("expected a heavy boot, got {other:?}"),
+        let refused = floor(budget, budget + 1)
+            .and_then(|floor| floor.refusal("bot:alpha", false))
+            .map_or(Ok(()), Err);
+        let (floor, held) = ((budget + 1).to_string(), budget.to_string());
+        assert!(
+            refused.says_no("BootTooHeavy", &[&floor, &held, "7"]),
+            "{refused:?}"
+        );
     }
     // Not grown, not over, not measured, or a write that grows no floor.
     for (name, result) in [
@@ -2111,13 +2065,7 @@ fn a_write_that_grows_a_boot_past_its_ceiling_is_refused() {
         fields: BTreeMap::from([(crate::memory::RULE_SEATS.into(), value.into())]),
         ..request("bot:alpha")
     };
-    assert!(matches!(
-        asking(floor(0, budget + 9), seats("4")),
-        Err(MemoryError::BootTooHeavy {
-            stamp_margin: 0,
-            ..
-        })
-    ));
+    assert!(asking(floor(0, budget + 9), seats("4")).says_no("BootTooHeavy", &["0"]));
     assert!(matches!(
         prepare(&state, &[], &seats("many")),
         Err(MemoryError::InvalidFact(_))
@@ -2140,21 +2088,13 @@ fn a_claim_too_big_for_one_answer_is_refused() {
         ..request("alpha")
     };
     assert!(prepare(&state, &declared, &sized(100, None)).is_ok());
-    assert_eq!(
-        prepare(&state, &declared, &sized(101, None)),
-        Err(MemoryError::ClaimTooLarge {
-            subject: "thing:alpha".into(),
-            size: 101,
-            room: 100
-        })
+    assert!(
+        prepare(&state, &declared, &sized(101, None))
+            .says_no("ClaimTooLarge", &["thing:alpha", "101", "100"])
     );
-    assert_eq!(
-        prepare(&state, &declared, &sized(101, Some((150, 100)))),
-        Err(MemoryError::ThingTooLarge {
-            subject: "thing:alpha".into(),
-            size: 150,
-            room: 100
-        })
+    assert!(
+        prepare(&state, &declared, &sized(101, Some((150, 100))))
+            .says_no("ThingTooLarge", &["thing:alpha", "150", "100"])
     );
 }
 
@@ -2188,7 +2128,7 @@ fn the_limits_are_told_in_order() {
         }),
         ..starring("bot:alpha")
     };
-    assert!(matches!(
+    assert!(
         prepare_with_boot(
             &state,
             &both(true),
@@ -2198,18 +2138,12 @@ fn the_limits_are_told_in_order() {
                 parts: Vec::new(),
                 stamp_margin: 0
             })
-        ),
-        Err(MemoryError::SeatsFull { .. })
-    ));
-    assert!(matches!(
-        prepare_with_boot(&state, &both(true), None),
-        Err(MemoryError::SeatsFull { .. })
-    ));
+        )
+        .says_no("SeatsFull", &[])
+    );
+    assert!(prepare_with_boot(&state, &both(true), None).says_no("SeatsFull", &[]));
     let roomy = seated_world("2");
-    assert!(matches!(
-        prepare_with_boot(&roomy, &both(true), None),
-        Err(MemoryError::ClaimTooLarge { .. })
-    ));
+    assert!(prepare_with_boot(&roomy, &both(true), None).says_no("ClaimTooLarge", &[]));
 }
 
 /// A competing late fault must not hide the role's held lease.
@@ -2234,19 +2168,11 @@ fn late_refusals_tell_the_lease_before_the_body_cap() {
         ..request("role:alpha")
     };
     sent.draft.content = "01234567890".into();
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::RoleTaken { .. })
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("RoleTaken", &[]));
     sent.fields.insert("holder".into(), "sa01".into());
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::ThoughtTooLong {
-            len: 11,
-            cap: 10,
-            ..
-        })
-    ));
+    assert!(
+        prepare(&state, &[], &sent).says_no("ThoughtTooLong", &["are 11 characters", "cap of 10"])
+    );
     sent.draft.content = "0123456789".into();
     assert!(prepare(&state, &[], &sent).is_ok());
 }
@@ -2263,23 +2189,11 @@ fn late_refusals_tell_the_body_cap_before_the_room() {
     );
     let mut sent = thinking();
     sent.draft.content = "01234567890".into();
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::ThoughtTooLong {
-            len: 11,
-            cap: 10,
-            ..
-        })
-    ));
+    assert!(
+        prepare(&state, &[], &sent).says_no("ThoughtTooLong", &["are 11 characters", "cap of 10"])
+    );
     sent.draft.content = "0123456789".into();
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::RoomFull {
-            live: 2,
-            capacity: 2,
-            ..
-        })
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("RoomFull", &["already holds 2 of", " of 2. "]));
     sent.drop = Some(("bot:alpha#f2".into(), "no longer earns it".into()));
     assert!(prepare(&state, &[], &sent).is_ok());
 }
@@ -2295,19 +2209,9 @@ fn late_refusals_tell_the_room_before_the_record_ceiling() {
         &write("r0", "bot:alpha", "record_capacity", 1, "3"),
     );
     let mut sent = thinking();
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::RoomFull {
-            live: 2,
-            capacity: 2,
-            ..
-        })
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("RoomFull", &["already holds 2 of", " of 2. "]));
     sent.door.aged_before = Some("2026-04-03T11:00:00Z".parse().unwrap());
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::OverCapacity { limit: 3, adding: 1, records, .. }) if records.len() == 3
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("OverCapacity", &["ceiling is 3 ", "1"]));
     sent.borrow = true;
     assert!(prepare(&state, &[], &sent).is_ok());
 }
@@ -2325,11 +2229,7 @@ fn late_refusals_tell_the_kind_before_the_record_ceiling() {
         ..request("view:alpha")
     };
     sent.borrow = true;
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::BreaksType { key, value, .. })
-            if key == "asks" && value == "wrong"
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("BreaksType", &["asks", "wrong"]));
     sent.fields.insert("asks".into(), "ready".into());
     assert!(prepare(&state, &[], &sent).is_ok());
 }
@@ -2363,23 +2263,23 @@ fn a_merged_survivor_cannot_write_its_own_rule_seats() {
     ]
     .concat();
     let state = replay(&events);
-    assert!(matches!(
+    assert!(
         prepare(
             &state,
             &[],
             &by_bot("bot:beta", "bot:beta", "rule_seats", "3")
-        ),
-        Err(crate::memory::MemoryError::KeyNotYours { .. })
-    ));
+        )
+        .says_no("KeyNotYours", &[])
+    );
     // Reached by the folded spelling, it is the same identity too.
-    assert!(matches!(
+    assert!(
         prepare(
             &state,
             &[],
             &by_bot("bot:alpha", "bot:beta", "rule_seats", "3")
-        ),
-        Err(crate::memory::MemoryError::KeyNotYours { .. })
-    ));
+        )
+        .says_no("KeyNotYours", &[])
+    );
 }
 
 /// **A filler known only by its run still counts among the writers of a thread**,
@@ -2497,10 +2397,7 @@ fn a_number_written_before_it_was_numbered_is_not_issued() {
         "written before the member joined"
     );
     assert!(
-        matches!(
-            prepare(&state, &[], &numbering("m3", "7")),
-            Err(MemoryError::NumberRetired { .. })
-        ),
+        prepare(&state, &[], &numbering("m3", "7")).says_no("NumberRetired", &[]),
         "written and taken back since"
     );
 }
@@ -2547,8 +2444,7 @@ fn a_role_is_taken_only_when_its_lease_has_lapsed_or_is_the_claimants() {
     };
     let refused = prepare(&state, &[], &claim_at("sb01", "2026-04-03T10:10:00Z"));
     assert!(
-        matches!(&refused, Err(MemoryError::RoleTaken { role, holder, .. })
-            if role == "alpha" && holder == "sa01"),
+        refused.says_no("RoleTaken", &["alpha", "sa01"]),
         "{refused:?}"
     );
     assert!(prepare(&state, &[], &claim_at("sa01", "2026-04-03T10:10:00Z")).is_ok());
@@ -2628,18 +2524,14 @@ fn a_thought_over_its_containers_body_cap_is_refused() {
     };
     let own = || Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
     assert!(prepare(&state, &[], &thought("0123456789", own())).is_ok());
-    assert!(matches!(
-        prepare(&state, &[], &thought("01234567890", own())),
-        Err(MemoryError::ThoughtTooLong {
-            len: 11,
-            cap: 10,
-            ..
-        })
-    ));
-    assert!(matches!(
-        prepare(&state, &[], &thought("01234567890", Actor::Operator)),
-        Err(MemoryError::ThoughtTooLong { .. })
-    ));
+    assert!(
+        prepare(&state, &[], &thought("01234567890", own()))
+            .says_no("ThoughtTooLong", &["are 11 characters", "cap of 10"])
+    );
+    assert!(
+        prepare(&state, &[], &thought("01234567890", Actor::Operator))
+            .says_no("ThoughtTooLong", &[])
+    );
     let another = Actor::Bot(crate::memory::EntityId("bot:beta".into()));
     assert!(prepare(&state, &[], &thought("01234567890", another)).is_ok());
     // Details count with the words, as they are stored: trimmed.
@@ -2649,14 +2541,7 @@ fn a_thought_over_its_containers_body_cap_is_refused() {
         prepare(&state, &[], &request)
     };
     assert!(detailed("  y  ").is_ok());
-    assert!(matches!(
-        detailed("yz"),
-        Err(MemoryError::ThoughtTooLong {
-            len: 11,
-            cap: 10,
-            ..
-        })
-    ));
+    assert!(detailed("yz").says_no("ThoughtTooLong", &["are 11 characters", "cap of 10"]));
     // The same details on a claim with no connection edge land at any length.
     let mut plain = thought("012345678", own());
     plain.edge = None;
@@ -2694,16 +2579,17 @@ fn a_thing_holds_no_more_live_records_than_its_ceiling() {
             ("engine", "f12", "engine_record", "x"),
         ],
     ));
-    match prepare(&marked, &[], &request("beta")) {
-        Err(MemoryError::OverCapacity { records, .. }) => assert_eq!(
-            records
-                .iter()
-                .map(|held| held.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["f1", "f2", "f9", "f10",],
+    {
+        let refused = prepare(&marked, &[], &request("beta"));
+        let refused = refused.unwrap_err();
+        assert!(refused.is("OverCapacity"), "{refused:?}");
+        let live = crate::testing::claims_shown(&refused, "records");
+        let live: Vec<_> = live.iter().map(|held| held.id.as_str()).collect();
+        assert_eq!(
+            live,
+            ["f1", "f2", "f9", "f10"],
             "the refusal lists numeric labels, excluding records that take no slot"
-        ),
-        other => panic!("expected a full thing, got {other:?}"),
+        );
     }
     let full = writes(&[("r1", "f2")]);
     let over = writes(&[("r1", "f2"), ("r2", "f3")]);
@@ -2712,25 +2598,21 @@ fn a_thing_holds_no_more_live_records_than_its_ceiling() {
         ..request("beta")
     };
     assert!(prepare(&writes(&[]), &[], &adding(false)).is_ok());
-    match prepare(&full, &[], &adding(false)) {
-        Err(MemoryError::OverCapacity {
-            limit,
-            adding,
-            from_setting,
-            records,
-            ..
-        }) => {
-            assert_eq!((limit, adding, from_setting), (2, 1, true));
-            assert_eq!(records.len(), 2);
-        }
-        other => panic!("expected a full thing, got {other:?}"),
+    {
+        let refused = prepare(&full, &[], &adding(false));
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.says_no(
+                "OverCapacity",
+                &["ceiling is 2 (set on the thing)", "brings 1 more"]
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(crate::testing::claims_shown(&refused, "records").len(), 2);
     }
     // The reserve: exactly full, one record, once.
     assert!(prepare(&full, &[], &adding(true)).is_ok());
-    assert!(matches!(
-        prepare(&over, &[], &adding(true)),
-        Err(MemoryError::OverCapacity { .. })
-    ));
+    assert!(prepare(&over, &[], &adding(true)).says_no("OverCapacity", &[]));
     // A record that takes no slot is exempt, even on a thing over its ceiling.
     let marking = CaptureRequest {
         route: Route::Engine,
@@ -2825,14 +2707,7 @@ fn a_thought_ages_from_its_latest_touch_with_or_without_fields() {
         let answer = prepare(&room, &[], &sent);
         if full {
             assert!(
-                matches!(
-                    answer,
-                    Err(MemoryError::RoomFull {
-                        live: 2,
-                        aged_out,
-                        ..
-                    }) if edited_at.is_none() || aged_out == 0
-                ),
+                answer.says_no("RoomFull", &["already holds 2 of"]),
                 "{edited_at:?} {cutoff}: {answer:?}"
             );
         } else {
@@ -2859,15 +2734,14 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
     let now: jiff::Timestamp = "2026-04-03T10:00:00Z".parse().unwrap();
     let full = roomy(2, own(), now);
     assert!(prepare(&roomy(1, own(), now), &[], &thinking()).is_ok());
-    match prepare(&full, &[], &thinking()) {
-        Err(MemoryError::RoomFull {
-            live,
-            capacity,
-            aged_out,
-            room,
-            ..
-        }) => assert_eq!((live, capacity, aged_out, room.len()), (2, 2, 0, 2)),
-        other => panic!("expected a full room, got {other:?}"),
+    {
+        let refused = prepare(&full, &[], &thinking());
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.says_no("RoomFull", &["already holds 2 of 2. "]),
+            "{refused:?}"
+        );
+        assert_eq!(crate::testing::claims_shown(&refused, "room").len(), 2);
     }
     // The reserve: once, and not over a room already over.
     let borrowing = CaptureRequest {
@@ -2875,14 +2749,10 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
         ..thinking()
     };
     assert!(prepare(&full, &[], &borrowing).is_ok());
-    assert!(matches!(
-        prepare(&roomy(3, own(), now), &[], &borrowing),
-        Err(MemoryError::RoomFull {
-            live: 3,
-            capacity: 2,
-            ..
-        })
-    ));
+    assert!(
+        prepare(&roomy(3, own(), now), &[], &borrowing)
+            .says_no("RoomFull", &["already holds 3 of", " of 2. "])
+    );
     // A drop archives the thought in the same act, ahead of the new claim.
     let dropping = |address: &str| CaptureRequest {
         drop: Some((address.into(), "no longer earns it".into())),
@@ -2916,10 +2786,10 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
         &mut guarded,
         &write("t0", "bot:alpha", "rule_seats", 1, "2"),
     );
-    assert!(matches!(
-        prepare(&guarded, &[], &dropping("bot:alpha#f2")),
-        Err(MemoryError::RoomFull { live: 2, .. })
-    ));
+    assert!(
+        prepare(&guarded, &[], &dropping("bot:alpha#f2"))
+            .says_no("RoomFull", &["already holds 2 of"])
+    );
     let events = prepare(&guarded, &[], &dropping("bot:alpha#f3"))
         .expect("the ordinary thought can still be dropped");
     assert!(matches!(
@@ -2929,14 +2799,8 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
                 && claim.status == FactStatus::Archived
     ));
     // Only a live thought of this room can be dropped.
-    assert!(matches!(
-        prepare(&full, &[], &dropping("bot:alpha#f1")),
-        Err(MemoryError::RoomFull { .. })
-    ));
-    assert!(matches!(
-        prepare(&full, &[], &dropping("bot:alpha#f9")),
-        Err(MemoryError::RoomFull { .. })
-    ));
+    assert!(prepare(&full, &[], &dropping("bot:alpha#f1")).says_no("RoomFull", &[]));
+    assert!(prepare(&full, &[], &dropping("bot:alpha#f9")).says_no("RoomFull", &[]));
     // Gone quiet: still there, outside the count.
     let quiet = CaptureRequest {
         door: Door {
@@ -3002,17 +2866,11 @@ fn a_room_binds_any_thing_that_carries_a_capacity_and_names_it_by_handle() {
 
     let full = world(Some("1"), 1);
     let refusal = prepare(&full, &[], &joining).expect_err("a full room on a pet");
-    let MemoryError::RoomFull {
-        subject,
-        live,
-        capacity,
-        room,
-        ..
-    } = refusal
-    else {
-        panic!("expected a full room");
-    };
-    assert_eq!((subject.as_str(), live, capacity), ("pet:alpha", 1, 1));
+    assert!(
+        refusal.says_no("RoomFull", &["pet:alpha", "already holds 1 of 1. "]),
+        "{refusal:?}"
+    );
+    let room = crate::testing::claims_shown(&refusal, "room");
     assert_eq!(room.len(), 1, "{room:?}");
     assert_eq!(room[0].address().home.as_str(), "pet:alpha");
 
@@ -3029,10 +2887,7 @@ fn a_room_binds_any_thing_that_carries_a_capacity_and_names_it_by_handle() {
         prepare(&full, &[], &dropping).is_ok(),
         "an ordinary thought"
     );
-    assert!(matches!(
-        prepare(&managed, &[], &dropping),
-        Err(MemoryError::RoomFull { live: 1, .. })
-    ));
+    assert!(prepare(&managed, &[], &dropping).says_no("RoomFull", &["already holds 1 of"]));
 }
 
 /// **A thought that holds a request's word (`model`) is no setting of the room**, so
@@ -3169,10 +3024,9 @@ fn a_cap_set_on_a_non_bot_binds_a_bots_connection_claim_there() {
     };
     sent.draft.content = "abcdef".into();
     sent.door.actor = Actor::Bot(crate::memory::EntityId("bot:beta".into()));
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::ThoughtTooLong { len: 6, cap: 5, .. })
-    ));
+    assert!(
+        prepare(&state, &[], &sent).says_no("ThoughtTooLong", &["are 6 characters", "cap of 5"])
+    );
     sent.draft.content = "abcde".into();
     assert!(prepare(&state, &[], &sent).is_ok());
 }
@@ -3210,19 +3064,13 @@ fn a_stored_thoughts_first_run_identifies_its_writer() {
     sent.door
         .runs
         .insert(run, crate::memory::EntityId("bot:alpha".into()));
-    assert!(matches!(
-        prepare(&state, &[], &sent),
-        Err(MemoryError::RoomFull { live: 2, capacity: 2, room, .. }) if room.len() == 2
-    ));
+    assert!(prepare(&state, &[], &sent).says_no("RoomFull", &["already holds 2 of", " of 2. "]));
     // The answer names the room as the facts the State serves.
     let Err(refusal) = prepare(&state, &[], &sent) else {
         panic!("a full room refuses");
     };
-    let MemoryError::RoomFull { room, .. } = refusal else {
-        panic!("a full room is answered as a full room");
-    };
     assert_eq!(
-        room.len(),
+        crate::testing::claims_shown(&refusal, "room").len(),
         2,
         "each thought of the room is served as a fact"
     );
@@ -3250,15 +3098,18 @@ fn a_refusal_is_answered_from_the_state_that_refused() {
         MemoryError::InvalidFact(_)
     ));
     let (state, declared) = numbered_world();
-    assert_eq!(
-        prepare(&state, &declared, &numbering("m3", "1")).unwrap_err(),
-        MemoryError::NumberTaken {
-            collection: "thing:piano".into(),
-            key: "num".into(),
-            number: 1,
-            holder: "thing:kettle".into(),
-            next: 3,
-        }
+    assert!(
+        prepare(&state, &declared, &numbering("m3", "1"))
+            .unwrap_err()
+            .says_no(
+                "NumberTaken",
+                &[
+                    "thing:piano",
+                    "num",
+                    "thing:kettle already holds 1. ",
+                    "number is 3:"
+                ]
+            )
     );
 }
 
@@ -3379,11 +3230,11 @@ fn a_source_names_the_survivors_claim_when_an_unlisted_claim_shares_its_label() 
     assert_eq!(claim.derived_from, Some(record("r1")));
 }
 
-fn bookkeeping_capture_guard(subject: &str, refused: MemoryError) {
+fn bookkeeping_capture_guard(subject: &str, code: &str) {
     let (state, declared) = world();
     let mut sent = request(subject);
     sent.fields.insert("due_on".into(), "forged".into());
-    assert_eq!(prepare(&state, &declared, &sent), Err(refused));
+    assert!(prepare(&state, &declared, &sent).says_no(code, &[subject]));
     sent.route = Route::Engine;
     assert!(
         matches!(prepare(&state, &declared, &sent), Err(MemoryError::Blocked { attempted: home, .. }) if home.as_str() == subject)
@@ -3392,22 +3243,12 @@ fn bookkeeping_capture_guard(subject: &str, refused: MemoryError) {
 
 #[test]
 fn bookkeeping_capture_keeps_vouchers_engine_only() {
-    bookkeeping_capture_guard(
-        "voucher:alpha",
-        MemoryError::VoucherIssued {
-            subject: "voucher:alpha".into(),
-        },
-    );
+    bookkeeping_capture_guard("voucher:alpha", "VoucherIssued");
 }
 
 #[test]
 fn bookkeeping_capture_keeps_challenges_engine_only() {
-    bookkeeping_capture_guard(
-        "challenge:alpha",
-        MemoryError::ChallengeIssued {
-            subject: "challenge:alpha".into(),
-        },
-    );
+    bookkeeping_capture_guard("challenge:alpha", "ChallengeIssued");
 }
 
 /// **A write to a thing whose chain a merge loop damaged is refused, and nothing is

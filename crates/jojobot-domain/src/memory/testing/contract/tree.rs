@@ -232,7 +232,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
         .await
         .expect_err("a claim moved to a machine read with no source is refused");
     assert!(
-        matches!(hardened, MemoryError::UnsourcedObservation),
+        hardened.says_no("UnsourcedObservation", &[]),
         "the refusal is about something else: {hardened:?}",
     );
     assert_eq!(
@@ -463,7 +463,7 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMe
         )
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::ChartCycle { .. })),
+        refused.says_no("ChartCycle", &[]),
         "a merge that leaves the survivor above itself must be the cycle refusal: {refused:?}"
     );
     let still = thing_fields(store, &survivor).await;
@@ -518,7 +518,7 @@ pub async fn a_refused_list_of_columns_leaves_nothing_behind(store: &LogMemory) 
         .await
         .expect_err("a list without 'waiting' is not a superset of the shipped five");
     assert!(
-        matches!(refused, MemoryError::BreaksType { .. }),
+        refused.says_no("BreaksType", &[]),
         "expected BreaksType, got {refused:?}"
     );
     assert!(

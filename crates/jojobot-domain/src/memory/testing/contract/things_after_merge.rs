@@ -191,10 +191,10 @@ pub async fn a_freed_handle_taken_again_names_the_new_thing(store: &LogMemory) {
     )
     .await;
     assert!(
-        matches!(
-            store.claim_history(&hens.address()).await,
-            Err(MemoryError::UnknownFact { .. })
-        ),
+        store
+            .claim_history(&hens.address())
+            .await
+            .says_no("UnknownFact", &[]),
         "the new thing holds nothing at the label yet, and the address does not \
          fall back to the thing that gave the handle up"
     );
@@ -267,10 +267,7 @@ pub async fn an_issued_number_stays_issued_through_merges_and_a_rename(store: &L
     assert_eq!(next(&first), 3, "the taken-back 2 came across");
     let late = thing(store, "decision:contract-issued-kappa", Some(&first)).await;
     let refused = asking(&late, "2").await;
-    assert!(
-        matches!(refused, Err(MemoryError::NumberRetired { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("NumberRetired", &[]), "{refused:?}");
 
     let renamed = id("topic:contract-theta");
     rename(store, &first, &renamed).await;
@@ -279,15 +276,9 @@ pub async fn an_issued_number_stays_issued_through_merges_and_a_rename(store: &L
     fold(store, &renamed, &third).await;
     assert_eq!(next(&third), 6);
     let refused = asking(&late, "2").await;
-    assert!(
-        matches!(refused, Err(MemoryError::NumberRetired { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("NumberRetired", &[]), "{refused:?}");
     let refused = asking(&late, "1").await;
-    assert!(
-        matches!(refused, Err(MemoryError::NumberTaken { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("NumberTaken", &[]), "{refused:?}");
     for collection in [&third, &renamed, &first] {
         let held = store
             .fields(&id(&format!("{collection}/1")))

@@ -176,7 +176,7 @@ impl Jojobot {
                         changed.layers(),
                     ))
                 }
-                Err(refused) => mailbox_declined(refused),
+                Err(refused) => memory_declined("mark_processed", refused),
             };
         }
         let notes = asked.map(str::to_string);
@@ -185,7 +185,7 @@ impl Jojobot {
         });
         let (messages, moved) = match finish.await {
             Ok(finished) => finished,
-            Err(refused) => return mailbox_declined(refused),
+            Err(refused) => return memory_declined("mark_processed", refused),
         };
         if let Some(first) = moved.first() {
             self.beat(

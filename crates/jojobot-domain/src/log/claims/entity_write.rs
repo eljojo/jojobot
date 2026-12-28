@@ -86,17 +86,12 @@ fn locate<'a>(state: &'a State, spelling: &str, by_number: bool) -> Result<Found
         .own_handle_of(object)
         .unwrap_or_else(|| EntityId(spelling.to_string()));
     if state.is_supplied(object) {
-        return Err(MemoryError::SuppliedHandle {
-            attempted: handle.to_string(),
-        });
+        return Err(memory::supplied_handle(handle));
     }
     if let Some(survivor) = state.redirects.get(object) {
-        return Err(MemoryError::AlreadyMerged {
-            attempted: handle.to_string(),
-            into: state
-                .handle_of(survivor)
-                .map_or_else(|| survivor.0.clone(), |handle| handle.0),
-        });
+        let into = state.handle_of(survivor);
+        let into = into.map_or_else(|| survivor.0.clone(), |into| into.0);
+        return Err(memory::forwards_to(handle, into));
     }
     let body = &state.objects[object];
     Ok(Found {
@@ -149,9 +144,12 @@ pub fn prepare_archive(
     held_by_another_app(&found, &request.actor)?;
     held_by_another_bot(state, &found, &request.actor)?;
     if found.body.archived {
-        return Err(MemoryError::AlreadyArchived {
-            attempted: found.handle.to_string(),
-        });
+        let say = format!(
+            "'{}' is already archived, as you asked for, and there was nothing left to write. \
+             Recall it by handle to read why and when it was archived",
+            found.handle
+        );
+        return Err(memory::decline("AlreadyArchived", &found.handle, say).into());
     }
     let mut body = found.body.clone();
     body.archived = true;
@@ -187,9 +185,12 @@ pub fn prepare_restore(
     held_by_another_app(&found, actor)?;
     held_by_another_bot(state, &found, actor)?;
     if !found.body.archived {
-        return Err(MemoryError::NotArchived {
-            attempted: found.handle.to_string(),
-        });
+        let say = format!(
+            "'{}' is not archived: it is already in every default read, and there was nothing to \
+             restore",
+            found.handle
+        );
+        return Err(memory::decline("NotArchived", &found.handle, say).into());
     }
     let mut body = found.body.clone();
     body.archived = false;
@@ -221,13 +222,11 @@ pub fn prepare_update_entity(
 ) -> Result<(Vec<ClaimEvent>, memory::Entity), MemoryError> {
     unwritable(state, handle)?;
     let found = match locate(state, handle, true) {
-        Err(MemoryError::SuppliedHandle {
-            attempted: supplied,
-        }) => {
+        Err(MemoryError::Declined(supplied)) if supplied.code == "SuppliedHandle" => {
             // A record the build supplies is no stored thing, and it offers no near
             // name: the name it was asked by is the one it answers to.
             return Err(MemoryError::UnknownEntity {
-                attempted: supplied,
+                attempted: supplied.about,
                 nearest: Vec::new(),
             });
         }
@@ -377,7 +376,7 @@ pub fn written_about(
 ) -> Result<memory::Entity, MemoryError> {
     match locate(state, handle.as_str(), false) {
         Ok(found) => held_by_another_app(&found, by)?,
-        Err(MemoryError::SuppliedHandle { .. }) => {}
+        Err(refused) if refused.is("SuppliedHandle") => {}
         Err(refused) => return Err(refused),
     }
     entity_named(state, handle.as_str())
@@ -520,9 +519,9 @@ pub fn prepare_set_prose(
     let found = match locate(state, &request.handle, false) {
         // A record the build supplies holds the operator's page on its supply
         // identity, below the build's own (rule 508).
-        Err(MemoryError::SuppliedHandle { attempted: handle }) => {
+        Err(MemoryError::Declined(supplied)) if supplied.code == "SuppliedHandle" => {
             let unknown = || MemoryError::UnknownEntity {
-                attempted: handle.clone(),
+                attempted: supplied.about.clone(),
                 nearest: Vec::new(),
             };
             let object = named(state, &request.handle, false)
@@ -531,7 +530,7 @@ pub fn prepare_set_prose(
             let body = state.objects.get(object).ok_or_else(unknown)?;
             Found {
                 object: object.clone(),
-                handle: EntityId(handle),
+                handle: EntityId(supplied.about),
                 body,
             }
         }

@@ -11,7 +11,6 @@
 
 use super::support::{add, capture, ensure, state, state_patch};
 use super::*;
-use crate::memory::MayWrite;
 use crate::testing::*;
 
 /// **The edit, the retraction and the merge answer the same way.**
@@ -51,15 +50,14 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     let off = build_fact_patch().with_clear_fields(vec![crate::memory::OPERATOR.to_string()]);
     // The refusal, and the bots it names as the ones that may make the write.
     let refused = |err: MemoryError, what: &str| -> Vec<String> {
-        match err {
-            MemoryError::KeyNotYours {
-                key,
-                may: MayWrite::HeadOnceHeld { .. },
-                allowed,
-                ..
-            } if key == crate::memory::OPERATOR => allowed,
-            other => panic!("{what}: expected KeyNotYours for the operator key, got {other:?}"),
-        }
+        assert!(
+            err.says_no(
+                "KeyNotYours",
+                &["'operator' on", "only the bot that heads the chart"]
+            ),
+            "{what}: expected KeyNotYours for the operator key, got {err:?}"
+        );
+        crate::testing::who_may(&err)
     };
     let operator_of = |fold: std::collections::BTreeMap<String, String>| {
         fold.get(crate::memory::OPERATOR).map(|held| {
@@ -180,10 +178,9 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
         .await
         .expect_err("only the head merges a named operator onto a named record");
     assert!(
-        matches!(
-            &err,
-            MemoryError::MergeCarriesGuardedKeys { keys, may: MayWrite::HeadOnceHeld { .. }, .. }
-                if keys.contains(crate::memory::OPERATOR)
+        err.says_no(
+            "MergeCarriesGuardedKeys",
+            &["carries operator", "only the bot that heads the chart"]
         ),
         "expected MergeCarriesGuardedKeys for the operator key, got {err:?}"
     );

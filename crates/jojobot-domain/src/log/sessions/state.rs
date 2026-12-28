@@ -1,5 +1,6 @@
 //! **The runs the log holds**, and the counts of their calls.
 
+use crate::memory::MemoryError;
 use std::collections::BTreeSet;
 
 use jiff::{Timestamp, civil::Date};
@@ -11,7 +12,7 @@ use crate::log::claims::State as Claims;
 use crate::log::shared_map::SharedMap;
 use crate::log::{ObjectId, RunId, SessionCardId};
 use crate::session::history::{ChangeKind, Wording};
-use crate::session::{JournalEntry, MINTED_NOTE_KEPT, RetiredBy, SessionError, SessionState};
+use crate::session::{JournalEntry, MINTED_NOTE_KEPT, RetiredBy, SessionState, no_such_run};
 use crate::usage::{CallOutcome, Reset};
 
 /// Why an event cannot apply. No act makes such an event, so a log that holds one is damaged.
@@ -312,11 +313,9 @@ impl State {
     }
 
     /// The run of this name, once it has written.
-    pub fn written(&self, name: &str) -> Result<&Run, SessionError> {
+    pub fn written(&self, name: &str) -> Result<&Run, MemoryError> {
         let held = self.run(name).filter(|run| run.wrote);
-        held.ok_or_else(|| SessionError::UnknownSession {
-            attempted: name.into(),
-        })
+        held.ok_or_else(|| no_such_run(name))
     }
 
     /// The run `key` opens, or opened until it was taken away.

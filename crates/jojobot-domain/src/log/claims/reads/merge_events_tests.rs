@@ -563,20 +563,17 @@ async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
     ));
     let reads = super::super::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
     let at = |home: &str| crate::memory::FactAddress::new(handle(home), FactId("f999".into()));
-    match reads.claim_history(&at("person:alpha")) {
-        Err(crate::memory::MemoryError::AlreadyMerged { attempted, into }) => {
-            assert_eq!(
-                (attempted.as_str(), into.as_str()),
-                ("person:alpha", "person:beta")
-            );
-        }
-        other => panic!("an address on a folded thing names the survivor: {other:?}"),
+    {
+        let refused = reads.claim_history(&at("person:alpha"));
+        assert!(
+            refused.says_no("AlreadyMerged", &["person:alpha", "person:beta"]),
+            "{refused:?}"
+        );
     }
     assert!(
-        matches!(
-            reads.claim_history(&at("person:beta")),
-            Err(crate::memory::MemoryError::UnknownFact { .. })
-        ),
+        reads
+            .claim_history(&at("person:beta"))
+            .says_no("UnknownFact", &[]),
         "a live thing with no such claim is a claim miss"
     );
 }

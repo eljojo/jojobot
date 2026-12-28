@@ -156,12 +156,6 @@ fn refusal_statistics_every_lane_sample_has_a_code() {
     for (_, error, _) in crate::memory::declined::tests::memory_refusal_rows() {
         answers.push(crate::memory::declined::memory_declined("capture", error));
     }
-    for (_, error, _) in crate::mailboxes::declined::tests::mailbox_refusal_rows() {
-        answers.push(crate::mailboxes::declined::mailbox_declined(error));
-    }
-    for (_, error, _) in crate::session::declined::tests::session_refusal_rows() {
-        answers.push(crate::session::declined::session_declined(error, TEST_SID));
-    }
     assert!(
         context_refusal_codes_are_declared(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")

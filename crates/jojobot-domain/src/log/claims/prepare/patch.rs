@@ -47,10 +47,7 @@ pub(in crate::log::claims) fn no_such_claim(state: &State, address: &str) -> Mem
         .filter_map(|id| state.records.get(id))
         .map(|held| format!("{handle}#{}", held.claim.label))
         .collect();
-    MemoryError::UnknownFact {
-        attempted: address.to_string(),
-        nearest,
-    }
+    memory::no_such_claim(address, nearest)
 }
 
 /// **The bag each key of a claim is held under now**: the class of the key's

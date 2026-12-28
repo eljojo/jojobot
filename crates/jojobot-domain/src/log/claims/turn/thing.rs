@@ -6,6 +6,7 @@ use crate::log::claims::entity_write::{
     prepare_restore, prepare_update_entity, written_about,
 };
 use crate::log::claims::writes_handle::handle_of_revision;
+use crate::log::claims::writes_handle::mail_of;
 use crate::log::claims::{RenameRequest, prepare_rename};
 use crate::log::mail::Post;
 use crate::memory::restore_history::RestoreHistory;
@@ -146,8 +147,12 @@ impl Turn<'_> {
     pub fn rename(&mut self, request: &RenameRequest) -> Result<Entity, MemoryError> {
         let (from, to) = (&request.from, &request.to);
         if Post::from(self.before).changes_readers(from, to) {
-            let (from, to) = (from.clone(), to.clone());
-            return Err(MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to });
+            let say = format!(
+                "{}. Rename it within its kind, or leave it as it is",
+                mail_of(from)
+            );
+            let code = "MailboxRenameWouldChangeWhoMayRead";
+            return Err(memory::decline(code, to, say).into());
         }
         let events = prepare_rename(&self.now, &self.now.declared_types(), request)?;
         self.admit(events);
@@ -182,10 +187,6 @@ impl Turn<'_> {
         if row(was).is_some_and(|(was, _)| size <= was) {
             return Ok(());
         }
-        Err(MemoryError::ThingTooLarge {
-            subject: thing.to_string(),
-            size,
-            room,
-        })
+        Err(super::rules::thing_too_large(thing, size, room))
     }
 }

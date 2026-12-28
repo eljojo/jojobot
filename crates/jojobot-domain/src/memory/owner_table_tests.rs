@@ -161,7 +161,7 @@ fn a_patch_moves_to_testimony_only_with_the_users_confirmation() {
                     && requested == Provenance::Testimony
                     && !confirmed_by_user;
                 if refused {
-                    assert_eq!(answer, Err(MemoryError::UnconfirmedPromotion), "{held:?}");
+                    assert!(answer.says_no("UnconfirmedPromotion", &[]), "{held:?}");
                     assert_eq!(fact, before, "a refused promotion changes nothing");
                 } else {
                     assert_eq!(answer, Ok(()), "{held:?} to {requested:?}");
@@ -199,7 +199,7 @@ fn a_patch_settles_an_open_claim_only_with_a_receipt() {
                     let answer = apply_fact_patch(&mut fact, &patch);
                     let case = format!("{backed:?} {held:?} to {requested:?}, {receipted}");
                     if held == Standing::Open && requested == Standing::Settled && !receipted {
-                        assert_eq!(answer, Err(MemoryError::UnreceiptedSettling), "{case}");
+                        assert!(answer.says_no("UnreceiptedSettling", &[]), "{case}");
                         assert_eq!(fact, before, "{case}: a refused settling changes nothing");
                     } else {
                         assert_eq!(answer, Ok(()), "{case}");
@@ -318,8 +318,10 @@ fn a_rhythm_write_is_refused_by_the_schedule_it_would_leave() {
         match verdict {
             Verdict::Lands => assert!(outcome.is_ok(), "{case}"),
             Verdict::Breaks => assert!(
-                matches!(&outcome, Err(MemoryError::BreaksSchedule { missing, .. })
-                    if missing == "cadence_days"),
+                outcome.says_no(
+                    "BreaksSchedule",
+                    &["cadence_days", "in `sets`", "clear_fields"]
+                ),
                 "{case}"
             ),
             Verdict::Told(named, unnamed) => {
@@ -496,7 +498,7 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
         let case = format!("{} by {caller}: {patch:?}", fact.address());
         let outcome = settle_rewrite(&fact.address(), fact, patch, written_in, &declared);
         assert_eq!(
-            matches!(outcome, Err(MemoryError::TestimonyRewritten { .. })),
+            outcome.says_no("TestimonyRewritten", &[]),
             refused,
             "{case}: {outcome:?}"
         );
@@ -592,11 +594,15 @@ fn a_row_can_be_retracted_once_and_a_retraction_never() {
         let outcome = check_retractable(&row);
         match (verdict, &outcome) {
             (Verdict::Retractable, Ok(())) => {}
-            (Verdict::Already, Err(MemoryError::AlreadyRetracted { attempted }))
-            | (Verdict::Not, Err(MemoryError::NotRetractable { attempted, .. })) => {
-                assert_eq!(attempted, &row.address().to_string());
+            (Verdict::Retractable, Err(refused)) => panic!("{row:?}: {refused:?}"),
+            (verdict, _) => {
+                let code = match verdict {
+                    Verdict::Already => "AlreadyRetracted",
+                    _ => "NotRetractable",
+                };
+                let told = outcome.says_no(code, &[&row.address().to_string()]);
+                assert!(told, "{row:?}: {outcome:?}");
             }
-            _ => panic!("{row:?}: {outcome:?}"),
         }
     }
 }
@@ -644,19 +650,13 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
         Err(MemoryError::InvalidFact(_))
     ));
     let archived = stored("f2", FactStatus::Archived, &[]);
-    assert!(matches!(
-        retraction_of(&archived, Some("why"), day(1)),
-        Err(MemoryError::AlreadyRetracted { .. })
-    ));
+    assert!(retraction_of(&archived, Some("why"), day(1)).says_no("AlreadyRetracted", &[]));
     let retraction = stored(
         "f3",
         FactStatus::Active,
         &[(RETRACTS, "person:milhouse#f1")],
     );
-    assert!(matches!(
-        retraction_of(&retraction, None, day(1)),
-        Err(MemoryError::NotRetractable { .. })
-    ));
+    assert!(retraction_of(&retraction, None, day(1)).says_no("NotRetractable", &[]));
 }
 
 /// **The checks a new claim faces, in the order they are made.** One fault at
@@ -747,8 +747,8 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
                 | (Refused::Fact, Err(MemoryError::InvalidFact(_)))
                 | (Refused::Subject, Err(MemoryError::InvalidSubject(_)))
                 | (Refused::Edge, Err(MemoryError::InvalidEdge(_)))
-                | (Refused::Unsourced, Err(MemoryError::UnsourcedObservation))
-        );
+        ) || matches!(refused, Refused::Unsourced)
+            && outcome.says_no("UnsourcedObservation", &[]);
         assert!(held, "{fact:?} expected {refused:?}, got {outcome:?}");
     }
     // **Faults of one variant are told apart by the refusal each makes alone**:
@@ -765,10 +765,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
         "{two_span_fields:?}"
     );
     let week = build_new_fact(who("usage:alpha"), "keeps the ledger", day(0));
-    assert!(matches!(
-        validate_new_fact(&week),
-        Err(MemoryError::WeekOfUsageWritten(_))
-    ));
+    assert!(validate_new_fact(&week).says_no("WeekOfUsageWritten", &[]));
 }
 
 /// **A new entity is judged by the kinds of the store it is given, not by the
@@ -1222,12 +1219,8 @@ fn a_text_edit_reads_the_newest_write_and_its_revision_first() {
 
     let read = read_text_edit(&chain, &first.address(), &edit("two"), Some(2)).expect("current");
     assert_eq!((read.text.as_str(), read.revision), ("red fish", 2));
-    assert!(matches!(
-        read_text_edit(&chain, &first.address(), &edit("nowhere"), Some(1)),
-        Err(MemoryError::StaleRevision {
-            expected: 1,
-            current: 2,
-            ..
-        })
-    ));
+    assert!(
+        read_text_edit(&chain, &first.address(), &edit("nowhere"), Some(1))
+            .says_no("StaleRevision", &["1", "2"])
+    );
 }

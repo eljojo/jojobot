@@ -129,12 +129,12 @@ pub fn refuses_withdrawing_the_generation(
     claim_fields: &std::collections::BTreeMap<String, String>,
 ) -> Option<super::MemoryError> {
     (is_request(subject) && sets_only_the_generation(claim_fields)).then(|| {
-        super::MemoryError::KeyNotYours {
-            subject: subject.to_string(),
-            key: GENERATION.to_string(),
-            may: super::MayWrite::RequestGeneration,
-            allowed: Vec::new(),
-        }
+        super::licensing::key_not_yours(
+            subject,
+            GENERATION,
+            super::MayWrite::RequestGeneration,
+            &[],
+        )
     })
 }
 

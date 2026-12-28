@@ -49,7 +49,7 @@ pub async fn a_blank_day_on_a_promise_is_refused_like_a_clear(store: &LogMemory)
         .update_fact(&dated.address(), blank("promised_by"), &other_caller())
         .await;
     assert!(
-        matches!(day_blanked, Err(MemoryError::BreaksFit { .. })),
+        day_blanked.says_no("BreaksFit", &[]),
         "a promise that holds its day may not lose it to a blank: {day_blanked:?}",
     );
     assert_eq!(store.recall(&dated.home).await.unwrap(), before);

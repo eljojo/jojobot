@@ -4,9 +4,9 @@
 use super::*;
 use crate::log::SessionCardId;
 use crate::log::sessions::{Change as Changed, Run, SessionEvent, Started, UsageKey, Window};
+use crate::session::no_such_run;
 use crate::session::{
-    EntryId, JournalEntry, SessionError, mention::stored_in, normalize_entry, validate_entry,
-    validate_focus,
+    EntryId, JournalEntry, mention::stored_in, normalize_entry, validate_entry, validate_focus,
 };
 use crate::usage::Call;
 
@@ -19,15 +19,15 @@ pub enum Counted {
 
 impl Turn<'_> {
     /// Make `event` part of this change.
-    pub(in crate::log) fn file(&mut self, event: SessionEvent) -> Result<(), SessionError> {
+    pub(in crate::log) fn file(&mut self, event: SessionEvent) -> Result<(), MemoryError> {
         self.runs
             .apply(&event)
-            .map_err(|error| SessionError::Store(error.to_string()))?;
+            .map_err(|error| MemoryError::Store(error.to_string()))?;
         self.change.beside.push(Member::Sessions(self.said(event)));
         Ok(())
     }
 
-    pub(super) fn set(&mut self, run: &RunId, change: Changed) -> Result<(), SessionError> {
+    pub(super) fn set(&mut self, run: &RunId, change: Changed) -> Result<(), MemoryError> {
         self.file(SessionEvent::SessionChanged {
             run: run.clone(),
             change,
@@ -36,14 +36,14 @@ impl Turn<'_> {
     }
 
     /// The run that writes.
-    pub(super) fn own(&self) -> Result<RunId, SessionError> {
+    pub(super) fn own(&self) -> Result<RunId, MemoryError> {
         self.run
             .clone()
-            .ok_or_else(|| SessionError::Refused("no run is writing".into()))
+            .ok_or_else(|| MemoryError::Refused("no run is writing".into()))
     }
 
     /// `run`, when it takes a write.
-    fn writing(&self, run: &RunId) -> Result<&Run, SessionError> {
+    fn writing(&self, run: &RunId) -> Result<&Run, MemoryError> {
         let held = self.runs.written(&run.0)?;
         held.takes_writes(self.at).map(|()| held)
     }
@@ -56,7 +56,7 @@ impl Turn<'_> {
 
     /// **A new run of `bot` ends the window of every run of it that wrapped**: when it begins, and
     /// again at its first write, because one it began beside can have wrapped since.
-    pub(super) fn end_windows(&mut self, bot: &ObjectId) -> Result<(), SessionError> {
+    pub(super) fn end_windows(&mut self, bot: &ObjectId) -> Result<(), MemoryError> {
         let wrapped = self
             .runs
             .of(bot)
@@ -70,10 +70,8 @@ impl Turn<'_> {
 
     /// **A run's first write makes its record**, which says that the run began when its key was
     /// handed out, so nothing it keeps reads as older than the run.
-    pub fn first_write(&mut self, run: &RunId, focus: &str) -> Result<(), SessionError> {
-        let missing = || SessionError::UnknownSession {
-            attempted: run.0.clone(),
-        };
+    pub fn first_write(&mut self, run: &RunId, focus: &str) -> Result<(), MemoryError> {
+        let missing = || no_such_run(&run.0);
         let held = self.runs.run(&run.0).ok_or_else(missing)?;
         if held.wrote {
             return Ok(());
@@ -100,14 +98,14 @@ impl Turn<'_> {
     }
 
     /// Set what `run` works on.
-    pub(super) fn focus(&mut self, run: &RunId, focus: &str) -> Result<(), SessionError> {
+    pub(super) fn focus(&mut self, run: &RunId, focus: &str) -> Result<(), MemoryError> {
         validate_focus(focus)?;
         self.writing(run)?;
         self.set(run, Changed::Focus(focus.trim().into()))
     }
 
     /// Put `said` at the end of the chronology of `run`.
-    pub(super) fn say(&mut self, run: &RunId, said: JournalEntry) -> Result<EntryId, SessionError> {
+    pub(super) fn say(&mut self, run: &RunId, said: JournalEntry) -> Result<EntryId, MemoryError> {
         validate_entry(&said.text)?;
         let last = self.writing(run)?.entries.last();
         let ordinal = last.map_or(0, |entry| entry.number) + 1;
@@ -142,7 +140,7 @@ impl Turn<'_> {
         entry: EntryId,
         text: &str,
         touched: Option<Timestamp>,
-    ) -> Result<EntryId, SessionError> {
+    ) -> Result<EntryId, MemoryError> {
         validate_entry(text)?;
         let held = self.writing(run)?.entry(&entry);
         let wording_ordinal = held.map_or(1, |held| held.wording) + 1;
@@ -165,7 +163,7 @@ impl Turn<'_> {
         class: &str,
         text: String,
         day: Option<Date>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<(), MemoryError> {
         let at = self.at;
         let new = JournalEntry::new(EntryId::drawn(), text, at, day);
         match held {
@@ -182,12 +180,12 @@ impl Turn<'_> {
     }
 
     /// Keep the moment a run was handed its charter.
-    pub fn charter_told(&mut self, run: &RunId, told: Timestamp) -> Result<(), SessionError> {
+    pub fn charter_told(&mut self, run: &RunId, told: Timestamp) -> Result<(), MemoryError> {
         self.set(run, Changed::CharterTold(told))
     }
 
     /// Count what one call came to.
-    pub fn count(&mut self, counted: Counted) -> Result<(), SessionError> {
+    pub fn count(&mut self, counted: Counted) -> Result<(), MemoryError> {
         match counted {
             Counted::Served { run, chars, day } => self.file(SessionEvent::ServedCounted {
                 run: RunId(run),

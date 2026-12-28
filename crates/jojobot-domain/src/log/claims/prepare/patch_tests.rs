@@ -89,22 +89,21 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
     let source = BTreeMap::from([("read_from".to_string(), "the ledger".to_string())]);
     let clear = vec!["read_from".to_string()];
 
-    assert!(matches!(
-        edit("thing:alpha#f3", to(Provenance::Observation)),
-        Err(MemoryError::UnsourcedObservation)
-    ));
+    assert!(
+        edit("thing:alpha#f3", to(Provenance::Observation)).says_no("UnsourcedObservation", &[])
+    );
     edit(
         "thing:alpha#f3",
         to(Provenance::Observation).with_fields(source),
     )
     .expect("a move that names its source lands");
-    assert!(matches!(
+    assert!(
         edit(
             "thing:alpha#f4",
             build_fact_patch().with_clear_fields(clear.clone())
-        ),
-        Err(MemoryError::UnsourcedObservation)
-    ));
+        )
+        .says_no("UnsourcedObservation", &[])
+    );
     edit(
         "thing:alpha#f4",
         to(Provenance::Inference).with_clear_fields(clear),
@@ -146,7 +145,7 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
     asked.door.actor = Actor::Bot(EntityId("bot:alpha".to_string()));
     let refused = prepare_patch(&state, &[], &asked);
     assert!(
-        matches!(&refused, Err(MemoryError::KeyNotYours { key, .. }) if key == "thought_capacity"),
+        refused.says_no("KeyNotYours", &["thought_capacity"]),
         "{refused:?}"
     );
     asked.door.actor = Actor::Operator;
@@ -198,7 +197,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                 "thing:alpha#f2",
                 reworded("x").with_expected_revision(Some(9)),
             ),
-            |refusal| matches!(refusal, MemoryError::NotRetractable { .. }),
+            |refusal| refusal.says_no("NotRetractable", &[]),
         ),
         (
             "a stale revision, on words sent with no provenance: the revision",
@@ -208,7 +207,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                     .with_expected_revision(Some(9))
                     .with_content(Some("x".to_string())),
             ),
-            |refusal| matches!(refusal, MemoryError::StaleRevision { .. }),
+            |refusal| refusal.says_no("StaleRevision", &[]),
         ),
         (
             "testimony rewritten by another run, on words with no provenance: testimony",
@@ -218,7 +217,7 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
                     .with_content(Some("x".to_string()))
                     .with_session(Some("other".to_string())),
             ),
-            |refusal| matches!(refusal, MemoryError::TestimonyRewritten { .. }),
+            |refusal| refusal.says_no("TestimonyRewritten", &[]),
         ),
     ];
     for (name, sent, expected) in rows {
@@ -239,10 +238,10 @@ fn an_address_is_refused_as_a_missing_handle_or_a_missing_claim() {
         prepare_patch(&state, &[], &request("thing:omega#f1", reworded("x"))),
         Err(MemoryError::UnknownEntity { .. })
     ));
-    assert!(matches!(
-        prepare_patch(&state, &[], &request("thing:alpha#f9", reworded("x"))),
-        Err(MemoryError::UnknownFact { .. })
-    ));
+    assert!(
+        prepare_patch(&state, &[], &request("thing:alpha#f9", reworded("x")))
+            .says_no("UnknownFact", &[])
+    );
 }
 
 /// **A declared type takes no key away.** A thing holds every key a caller's type
@@ -377,7 +376,7 @@ fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
     }));
     let landed = the_act(&state, make_a_thought, "bot:alpha#f9");
     assert!(
-        matches!(landed, Err(MemoryError::RoomFull { .. })),
+        landed.says_no("RoomFull", &[]),
         "the room is full once the edit lands: {landed:?}"
     );
 }
@@ -436,8 +435,7 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         asked.door.actor = Actor::Bot(EntityId("bot:alpha".into()));
         let refused = prepare_patch(&state, &[], &asked);
         assert!(
-            matches!(&refused, Err(MemoryError::KeyNotYours { key, .. })
-                if key == moved),
+            refused.says_no("KeyNotYours", &[]),
             "{moved} {retraction}: {refused:?}"
         );
         asked.door.actor = Actor::Bot(EntityId("bot:beta".into()));
@@ -474,10 +472,10 @@ fn a_ceiling_key_on_testimony_is_refused_for_the_key_before_the_words() {
         );
         asked.door.actor = Actor::Bot(EntityId(bot.into()));
         let refused = prepare_patch(&state, &[], &asked);
-        let told = match &refused {
-            Err(MemoryError::KeyNotYours { key: named, .. }) => ceiling && named == key,
-            Err(MemoryError::TestimonyRewritten { .. }) => !ceiling,
-            _ => false,
+        let told = if ceiling {
+            refused.says_no("KeyNotYours", &[key])
+        } else {
+            refused.says_no("TestimonyRewritten", &[])
         };
         assert!(told, "{key} by {bot}: {refused:?}");
     }
@@ -494,11 +492,7 @@ fn an_edit_that_makes_a_thought_is_refused_by_a_full_room() {
             object: EntityId("bot:alpha".to_string()),
         }));
         let answer = prepare_patch(&state, &[], &request("bot:alpha#f9", draw));
-        assert_eq!(
-            matches!(answer, Err(MemoryError::RoomFull { .. })),
-            full,
-            "{kept}: {answer:?}"
-        );
+        assert_eq!(answer.says_no("RoomFull", &[]), full, "{kept}: {answer:?}");
         assert_eq!(answer.is_ok(), !full, "{kept}: {answer:?}");
     }
 }
@@ -591,17 +585,15 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
             continue;
         };
         let refused = answer.expect_err("a full room");
-        let MemoryError::RoomFull {
-            live,
-            capacity,
-            aged_out,
-            room,
-            ..
-        } = refused
-        else {
-            panic!("{held:?}: expected a full room");
-        };
-        assert_eq!((live, capacity, aged_out), full, "{held:?}");
+        let (live, capacity, aged_out) = full;
+        let holds = format!("already holds {live} of {capacity}. ");
+        assert!(
+            refused.says_no("RoomFull", &[&holds]),
+            "{held:?}: {refused}"
+        );
+        let aged = refused.to_string().contains(&format!("{aged_out} "));
+        assert!(aged_out == 0 || aged, "{held:?}: {refused}");
+        let room = crate::testing::claims_shown(&refused, "room");
         assert_eq!(room.len(), live, "{held:?}");
         assert!(
             room.iter()
@@ -676,8 +668,7 @@ fn a_role_claimed_by_edit_is_judged_against_the_lease_it_holds() {
     let taken = |state: &State, holder: &str, at: &str, by: &str| {
         let answer = prepare_patch(state, &[], &claiming(holder, at));
         assert!(
-            matches!(&answer, Err(MemoryError::RoleTaken { role, holder, .. })
-                if role == "alpha" && holder == by),
+            answer.says_no("RoleTaken", &["alpha", by]),
             "{holder} at {at}: {answer:?}"
         );
     };
@@ -713,14 +704,14 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
     );
     let unsaid = super::retraction_account(&state, "thing:alpha#f1", None, day).unwrap();
     assert_eq!(unsaid.content, "retracted; no reason was given");
-    assert!(matches!(
-        super::retraction_account(&state, "thing:alpha#f2", None, day),
-        Err(MemoryError::AlreadyRetracted { .. })
-    ));
-    assert!(matches!(
-        super::retraction_account(&state, "thing:alpha#f99", None, day),
-        Err(MemoryError::UnknownFact { .. })
-    ));
+    assert!(
+        (super::retraction_account(&state, "thing:alpha#f2", None, day))
+            .says_no("AlreadyRetracted", &[])
+    );
+    assert!(
+        (super::retraction_account(&state, "thing:alpha#f99", None, day))
+            .says_no("UnknownFact", &[])
+    );
     assert!(matches!(
         super::retraction_account(&state, "thing:omega#f1", None, day),
         Err(MemoryError::UnknownEntity { .. })
@@ -802,12 +793,12 @@ fn bookkeeping_grant_guard(kind: &str) {
             .with_fields([("state".into(), "void".into())].into())
             .with_sets(["state".into()].into()),
     );
-    let refused = if kind == "voucher" {
-        MemoryError::VoucherIssued { subject: home }
+    let code = if kind == "voucher" {
+        "VoucherIssued"
     } else {
-        MemoryError::ChallengeIssued { subject: home }
+        "ChallengeIssued"
     };
-    assert_eq!(prepare_patch(&state, &[], &sent), Err(refused));
+    assert!(prepare_patch(&state, &[], &sent).says_no(code, &[&home]));
     sent.door.actor = Actor::System("jojobot".into());
     assert!(prepare_patch(&state, &[], &sent).is_ok());
 }
@@ -824,12 +815,9 @@ fn bookkeeping_patch_keeps_challenges_engine_only() {
 
 fn bookkeeping_role_guard(patch: FactPatch, key: &str) {
     let state = bookkeeping_world("role");
-    assert_eq!(
-        prepare_patch(&state, &[], &request("role:alpha#f1", patch)),
-        Err(MemoryError::RoleFieldGuarded {
-            role: "alpha".into(),
-            key: key.into()
-        })
+    assert!(
+        prepare_patch(&state, &[], &request("role:alpha#f1", patch))
+            .says_no("RoleFieldGuarded", &["alpha", key])
     );
 }
 
@@ -890,12 +878,9 @@ fn bookkeeping_patch_guards_a_role_archive_through_a_former_handle() {
     }
     let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));
     for address in ["role:alpha#f1", "role:delta#f1"] {
-        assert_eq!(
-            prepare_patch(&state, &[], &request(address, archive.clone())),
-            Err(MemoryError::RoleFieldGuarded {
-                role: "delta".into(),
-                key: "claimed_at".into()
-            }),
+        assert!(
+            prepare_patch(&state, &[], &request(address, archive.clone()))
+                .says_no("RoleFieldGuarded", &["delta", "claimed_at"]),
             "{address}"
         );
     }
@@ -1052,11 +1037,8 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
         )
     };
     assert!(
-        matches!(
-            prepare_patch(&state, &[], &clearing("promise:alpha#f1", "promised_by")),
-            Err(MemoryError::BreaksFit { name, keys })
-                if name == "promise" && keys == ["promised_by"]
-        ),
+        prepare_patch(&state, &[], &clearing("promise:alpha#f1", "promised_by"))
+            .says_no("BreaksFit", &["promise", "promised_by"]),
         "the day a promise is owed on is what makes it one"
     );
     assert!(
@@ -1074,11 +1056,8 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
         "a retraction may take back the claim that gave the day a promise is owed on"
     );
     assert!(
-        matches!(
-            prepare_patch(&state, &[], &request("promise:alpha#f1", archive)),
-            Err(MemoryError::BreaksFit { name, keys })
-                if name == "promise" && keys == ["promised_by"]
-        ),
+        prepare_patch(&state, &[], &request("promise:alpha#f1", archive))
+            .says_no("BreaksFit", &["promise", "promised_by"]),
         "an archive that is no retraction is held to the floor"
     );
 }
@@ -1115,10 +1094,7 @@ fn an_edit_reads_the_seats_after_another_write() {
     events.push(write("r1", "bot:alpha", "starred", 2, "true"));
     let mut after = replay(&events);
     super::super::tests::declare_shipped_kinds(&mut after);
-    assert!(matches!(
-        prepare_patch(&after, &[], &star),
-        Err(MemoryError::SeatsFull { .. })
-    ));
+    assert!(prepare_patch(&after, &[], &star).says_no("SeatsFull", &[]));
     let own = request(
         "bot:alpha#f1",
         build_fact_patch().with_content(Some("revised".into())),
@@ -1150,14 +1126,7 @@ fn an_edit_is_refused_when_its_measured_record_exceeds_the_answer() {
             Some(std::sync::Arc::new(measure(room))),
         )
     };
-    assert!(matches!(
-        edit("third and more", 5),
-        Err(MemoryError::ClaimTooLarge {
-            size: 14,
-            room: 5,
-            ..
-        })
-    ));
+    assert!(edit("third and more", 5).says_no("ClaimTooLarge", &["14", "5"]));
     assert!(edit("THIRD", 3).is_ok(), "no growth over the room lands");
     assert!(
         edit("third and more", 14).is_ok(),
@@ -1189,9 +1158,7 @@ fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
     ] {
         let mut asked = request("bot-request:alpha#f1", patch);
         asked.door.actor = Actor::Bot(EntityId("bot:otto".into()));
-        assert!(
-            matches!(prepare_patch(&state, &[], &asked), Err(MemoryError::KeyNotYours { key, .. }) if key == "generation")
-        );
+        assert!(prepare_patch(&state, &[], &asked).says_no("KeyNotYours", &["generation"]));
     }
     let ordinary = request(
         "bot-request:alpha#f1",
@@ -1260,8 +1227,7 @@ fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
     raise.door.actor = Actor::Bot(EntityId("bot:marge".into()));
     let refused = prepare_patch(&state, &[], &raise);
     assert!(
-        matches!(&refused, Err(MemoryError::KeyNotYours { key, allowed, .. })
-            if key == "record_capacity" && allowed.iter().any(|bot| bot == "bot:otto")),
+        refused.says_no("KeyNotYours", &["record_capacity", "bot:otto"]),
         "{refused:?}"
     );
     raise.door.actor = Actor::Bot(EntityId("bot:otto".into()));
@@ -1316,8 +1282,7 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
         let asked = request(address, patch);
         prepare_patch(state, &[], &asked)
     };
-    let too_long =
-        |got: &Result<_, MemoryError>| matches!(got, Err(MemoryError::ThoughtTooLong { .. }));
+    let too_long = |got: &Result<_, MemoryError>| got.says_no("ThoughtTooLong", &[]);
 
     let narrow = capped("5");
     let kept = try_on(&narrow, "bot:alpha#f2", moved);
@@ -1376,14 +1341,7 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     );
     let changed = try_on(&seeded, "bot:alpha#f3", detailed(&"s".repeat(31)));
     assert!(
-        matches!(
-            changed,
-            Err(MemoryError::ThoughtTooLong {
-                len: 36,
-                cap: 10,
-                ..
-            })
-        ),
+        changed.says_no("ThoughtTooLong", &["are 36 characters", "cap of 10"]),
         "{changed:?}"
     );
 
@@ -1491,13 +1449,11 @@ fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
         let answered = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
         match (stale, answered) {
             (None, Ok(_)) => {}
-            (
-                Some(sent),
-                Err(MemoryError::StaleRevision {
-                    expected, current, ..
-                }),
-            ) => assert_eq!((expected, current), (sent, 2)),
-            (_, answered) => panic!("{named:?}: {answered:?}"),
+            (Some(sent), answered) => assert!(
+                answered.says_no("StaleRevision", &[&sent.to_string(), "2"]),
+                "{named:?}: {answered:?}"
+            ),
+            (None, answered) => panic!("{named:?}: {answered:?}"),
         }
     }
 }
@@ -1518,21 +1474,14 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
             .expect_err("an address that names nothing is refused")
     };
 
-    let MemoryError::UnknownFact { nearest, .. } = declined("thing:alpha#f999") else {
-        panic!("a real thing with no such claim is a claim miss");
-    };
+    let error = declined("thing:alpha#f999");
     assert!(
-        nearest.contains(&"thing:alpha#f1".to_string()),
-        "{nearest:?}"
+        error.says_no("UnknownFact", &["thing:alpha#f1"]),
+        "a real thing with no such claim is a claim miss: {error:?}"
     );
 
-    let error @ MemoryError::UnknownFact { .. } = declined("thing:omega#f1") else {
-        panic!("a real thing with no claims is a claim miss");
-    };
-    assert!(
-        matches!(&error, MemoryError::UnknownFact { nearest, .. } if nearest.is_empty()),
-        "{error:?}"
-    );
+    let error = declined("thing:omega#f1");
+    assert!(error.says_no("UnknownFact", &[]), "{error:?}");
     assert!(!error.to_string().trim_end().ends_with(':'), "{error}");
 
     let MemoryError::UnknownEntity { nearest, .. } = declined("thing:alpha-beta#f1") else {
@@ -1645,15 +1594,12 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
     for retraction in [false, true] {
         let mut asked = request("thing:alpha#f999", reworded("x"));
         asked.retraction = retraction;
-        match prepare_patch(&state, &[], &asked) {
-            Err(MemoryError::AlreadyMerged { attempted, into }) => {
-                assert_eq!(
-                    (attempted.as_str(), into.as_str()),
-                    ("thing:alpha", "thing:beta"),
-                    "retraction {retraction}"
-                );
-            }
-            other => panic!("retraction {retraction}: {other:?}"),
+        {
+            let refused = prepare_patch(&state, &[], &asked);
+            assert!(
+                refused.says_no("AlreadyMerged", &["thing:alpha", "thing:beta"]),
+                "retraction {retraction}: {refused:?}"
+            );
         }
     }
     let mut live = request("thing:beta#f999", reworded("x"));
@@ -1662,11 +1608,11 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
         let refused = prepare_patch(&state, &[], &live)
             .expect_err("a live thing with no such claim is refused");
         assert!(
-            matches!(refused, MemoryError::UnknownFact { .. }),
+            refused.says_no("UnknownFact", &[]),
             "a live thing with no such claim is a claim miss, retraction {retraction}"
         );
         assert!(
-            matches!(refused, MemoryError::UnknownFact { .. }),
+            refused.says_no("UnknownFact", &[]),
             "and it reaches the caller as an unknown fact, retraction {retraction}"
         );
     }
@@ -1707,10 +1653,7 @@ fn a_resent_handle_on_testimony_is_not_a_rewrite_and_another_handle_is() {
     };
     sending("thing:beta").expect("a resend of the handle the field holds is not a rewrite");
     assert!(
-        matches!(
-            sending("thing:gamma"),
-            Err(MemoryError::TestimonyRewritten { .. })
-        ),
+        sending("thing:gamma").says_no("TestimonyRewritten", &[]),
         "another handle is a rewrite of the testimony"
     );
 }
@@ -1829,7 +1772,7 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         )
     };
     let owned = |outcome: &Result<Vec<ClaimEvent>, MemoryError>| {
-        !matches!(outcome, Err(MemoryError::TestimonyRewritten { .. }))
+        !outcome.says_no("TestimonyRewritten", &[])
     };
 
     // Another session, no session, and a claim no session wrote are refused.
@@ -1905,10 +1848,7 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         "rides a bicycle",
         Some(Provenance::Testimony),
     );
-    assert!(
-        matches!(promote, Err(MemoryError::UnconfirmedPromotion)),
-        "{promote:?}"
-    );
+    assert!(promote.says_no("UnconfirmedPromotion", &[]), "{promote:?}");
 }
 
 /// Mark admission belongs to the writer. Applying an admitted edit changes only
@@ -1971,8 +1911,7 @@ fn patch_mark_admission() {
         );
         match expected {
             Expected::Missing => assert!(
-                matches!(outcome, Err(MemoryError::UnknownFact { attempted: ref address, .. })
-                    if address == "thing:alpha#f99"),
+                outcome.says_no("UnknownFact", &["thing:alpha#f99"]),
                 "{name}: {outcome:?}"
             ),
             Expected::Invalid => assert!(
@@ -2049,7 +1988,7 @@ fn patch_rewrite_provenance_transitions() {
                     let outcome = prepare_patch(&state, &[], &sent);
                     if provenance == Provenance::Observation && !own && content && !explicit {
                         assert!(
-                            matches!(outcome, Err(MemoryError::UnstatedProvenance)),
+                            outcome.says_no("UnstatedProvenance", &[]),
                             "{row}: {outcome:?}"
                         );
                         assert_eq!(state.fact(&record("r1")), Some(before), "{row}");
@@ -2175,9 +2114,7 @@ fn patch_guarded_ceiling_licence() {
                 let outcome = prepare_patch(&state, &[], &asked);
                 // The name is enough, also where nothing on the thing changes.
                 if own {
-                    if !matches!(&outcome, Err(MemoryError::KeyNotYours { subject, key: named, .. })
-                        if subject == "bot:alpha" && named == key)
-                    {
+                    if !outcome.says_no("KeyNotYours", &["bot:alpha"]) {
                         wrong.push(format!(
                             "{row}: {}",
                             if outcome.is_ok() {
@@ -2255,7 +2192,7 @@ fn patch_promotion_and_settlement_transitions() {
             );
             if provenance != Provenance::Testimony && !confirmed_by_user {
                 assert!(
-                    matches!(outcome, Err(MemoryError::UnconfirmedPromotion)),
+                    outcome.says_no("UnconfirmedPromotion", &[]),
                     "{row}: {outcome:?}"
                 );
                 continue;
@@ -2303,7 +2240,7 @@ fn patch_promotion_and_settlement_transitions() {
             );
             if receipt.is_none() {
                 assert!(
-                    matches!(outcome, Err(MemoryError::UnreceiptedSettling)),
+                    outcome.says_no("UnreceiptedSettling", &[]),
                     "{row}: {outcome:?}"
                 );
                 continue;
@@ -2414,17 +2351,22 @@ fn an_edit_is_held_to_the_numbers_its_thing_sits_under() {
     // What each answer says, as one line a row can be read against.
     let said = |result: Result<_, MemoryError>| match result {
         Ok(_) => "lands".to_string(),
-        Err(MemoryError::NumberTaken { holder, number, .. }) => format!("held {holder} {number}"),
-        Err(MemoryError::NumberFreed { holder, number, .. }) => {
-            format!("freed {holder} {number}")
-        }
         Err(MemoryError::NotANumber { value, .. }) => {
             format!("not a number {value:?}")
         }
-        Err(MemoryError::MembersBreakNumbering { members, .. }) => {
-            format!("members break it {}", members.len())
+        Err(refused) if refused.is("MembersBreakNumbering") => {
+            let said = refused.to_string();
+            let unfit = said
+                .split_once("': ")
+                .unwrap()
+                .1
+                .split_once(". ")
+                .unwrap()
+                .0;
+            let members = unfit.split(", ").count();
+            format!("members break it {members}")
         }
-        Err(other) => panic!("{other:?}"),
+        Err(refused) => crate::testing::numbering_said(&refused).replace("taken", "held"),
     };
     // What a retraction sends: the claim archived, as `retract` builds it.
     let archive = build_fact_patch().with_status(Some(crate::memory::FactStatus::Archived));

@@ -60,7 +60,7 @@ impl Jojobot {
             vouchers_voided,
         } = match wrapped {
             Ok(wrapped) => wrapped,
-            Err(refused) => return self.run_declined("wrap_session", refused, &caller),
+            Err(refused) => return self.run_declined("wrap_session", refused),
         };
         let Told {
             before,

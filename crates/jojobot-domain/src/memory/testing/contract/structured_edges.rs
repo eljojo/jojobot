@@ -180,9 +180,8 @@ pub async fn a_full_rooms_refusal_serves_each_thought_whole(store: &LogMemory) {
         )
         .await
         .expect_err("a full room with no drop named is refused");
-    let MemoryError::RoomFull { room, .. } = refused else {
-        panic!("expected RoomFull, got {refused:?}");
-    };
+    assert!(refused.is("RoomFull"), "expected RoomFull, got {refused:?}");
+    let room = crate::testing::claims_shown(&refused, "room");
     let shown = room
         .iter()
         .find(|f| f.id == held.id)
@@ -333,7 +332,7 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             .await
             .expect_err("a bot cannot name its own ceiling in its own fields");
         assert!(
-            matches!(&refused, MemoryError::KeyNotYours { key: held, .. } if held == key),
+            refused.says_no("KeyNotYours", &[&format!("'{}' on", key)]),
             "expected KeyNotYours naming {key} in the fields bag, got {refused:?}"
         );
         let patch = state_patch(
@@ -345,7 +344,7 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             .await
             .expect_err("a bot cannot set its own ceiling");
         assert!(
-            matches!(&refused, MemoryError::KeyNotYours { key: held, .. } if held == key),
+            refused.says_no("KeyNotYours", &[&format!("'{}' on", key)]),
             "expected KeyNotYours naming {key}, got {refused:?}"
         );
         let kept = store.fields(&bot).await.expect("the settings");
@@ -441,15 +440,11 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
         )
         .await
         .expect_err("capacity one, with the fresh thought still live, must refuse a third");
-    match refused {
-        MemoryError::RoomFull { aged_out, .. } => {
-            assert_eq!(
-                aged_out, 1,
-                "the refusal must say the aged thought is not counted against the room"
-            );
-        }
-        other => panic!("expected RoomFull, got {other:?}"),
-    }
+    let aged = ("aged_out", crate::memory::Shown::Count(1));
+    assert!(
+        matches!(&refused, MemoryError::Declined(no) if no.code == "RoomFull" && no.shown.contains(&aged)),
+        "the refusal must say the aged thought is not counted against the room: {refused:?}"
+    );
     let kept = store.recall(&bot).await.expect("recall ok");
     assert_eq!(
         thought_room(&kept).len(),
@@ -1207,7 +1202,7 @@ pub async fn a_retraction_is_one_way(store: &LogMemory) {
     // did not happen and cannot happen is false about the record and about
     // what to do next.
     assert!(
-        matches!(again, Err(MemoryError::AlreadyRetracted { .. })),
+        again.says_no("AlreadyRetracted", &[]),
         "a second retraction is refused because it is already so: {again:?}"
     );
 
@@ -1221,7 +1216,7 @@ pub async fn a_retraction_is_one_way(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(the_record, Err(MemoryError::NotRetractable { .. })),
+        the_record.says_no("NotRetractable", &[]),
         "a retraction is not itself retractable: {the_record:?}"
     );
 
@@ -1235,7 +1230,7 @@ pub async fn a_retraction_is_one_way(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(edited, Err(MemoryError::NotRetractable { .. })),
+        edited.says_no("NotRetractable", &[]),
         "a retracted row is not editable back to active: {edited:?}"
     );
     assert_eq!(

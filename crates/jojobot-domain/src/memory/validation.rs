@@ -258,7 +258,12 @@ pub(super) fn refuse_unwritable(subject: &EntityId) -> Result<(), MemoryError> {
     // **A week of usage is computed from the history of runs when it is read and
     // held nowhere**, so there is nothing to write to and nothing to create.
     if subject.kind() == Some(EntityKind::USAGE) {
-        return Err(MemoryError::WeekOfUsageWritten(subject.clone()));
+        let say = format!(
+            "'{subject}' is a week of usage, computed from the history of runs when it is read, so \
+             nothing is written to it and no such claim is made. Read it with recall: name the \
+             handle as the subject, or ask view: usage"
+        );
+        return Err(decline("WeekOfUsageWritten", subject, say).into());
     }
     Ok(())
 }
@@ -361,7 +366,12 @@ pub fn validate_provenance_source(
     if named {
         return Ok(());
     }
-    Err(MemoryError::UnsourcedObservation)
+    let say = format!(
+        "a claim read out of a system of record has to name it: give '{READ_FROM}' in `fields` the \
+         system that was read, and '{READ_REF}' what was read there, if you have it (put_document \
+         takes them as `source` and `source_ref`). Or send it with provenance inference"
+    );
+    Err(decline("UnsourcedObservation", "", say).into())
 }
 
 /// **A record's fields may not use the key jojobot writes itself, and a key

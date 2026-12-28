@@ -31,8 +31,9 @@ impl LogWorld for LogHarness {
 #[cfg(test)]
 mod restored_fit_tests {
     use super::*;
+    use jojobot_domain::memory::NewEntity;
     use jojobot_domain::memory::owned::Provisions;
-    use jojobot_domain::memory::{MemoryError, NewEntity};
+    use jojobot_domain::testing::SaysNo;
 
     #[tokio::test]
     async fn a_required_extension_of_the_shipped_trip_is_refused() {
@@ -47,10 +48,10 @@ mod restored_fit_tests {
             .writes
             .declare_type(DeclaredType::new("trip", fields), None)
             .await;
-        let Err(MemoryError::ShippedType { name, .. }) = result else {
-            panic!("the caller cannot extend the shipped declaration: {result:?}");
-        };
-        assert_eq!(name, "trip");
+        assert!(
+            result.says_no("ShippedType", &["trip"]),
+            "the caller cannot extend the shipped declaration: {result:?}"
+        );
         assert_eq!(world.reads.declared_types(), before);
     }
 
@@ -123,11 +124,10 @@ mod restored_fit_tests {
             .writes
             .update_fact(&departure.address(), clear(), &caller)
             .await;
-        let Err(MemoryError::BreaksFit { name, keys }) = refused else {
-            panic!("a fitting trip must keep its departure: {refused:?}");
-        };
-        assert_eq!(name, "trip");
-        assert_eq!(keys, vec!["leaves_on".to_string()]);
+        assert!(
+            refused.says_no("BreaksFit", &["trip", "leaves_on"]),
+            "a fitting trip must keep its departure: {refused:?}"
+        );
         assert_eq!(
             world.reads.fields(&whole).unwrap()["leaves_on"],
             "2026-04-18"

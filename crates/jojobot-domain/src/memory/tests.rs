@@ -3,6 +3,7 @@ use crate::testing::*;
 mod bot_request_rows;
 mod clear_fold;
 mod kind_admission;
+mod refusal_words;
 mod thought_cap_rule;
 
 use super::*;
@@ -82,12 +83,12 @@ fn refuses_role_fields_catches_both_of_a_roles_fields_and_nothing_else() {
 
     let refused = refuses_role_fields(&role, [&holder]);
     assert!(
-        matches!(&refused, Some(MemoryError::RoleFieldGuarded { role, key }) if role == "dev-dispatch" && key == &holder),
+        refused.says_no("RoleFieldGuarded", &["dev-dispatch"]),
         "{refused:?}",
     );
     let refused = refuses_role_fields(&role, [&claimed_at]);
     assert!(
-        matches!(&refused, Some(MemoryError::RoleFieldGuarded { role, key }) if role == "dev-dispatch" && key == &claimed_at),
+        refused.says_no("RoleFieldGuarded", &["dev-dispatch"]),
         "{refused:?}",
     );
     assert!(refuses_role_fields(&role, [&ordinary]).is_none());
@@ -115,7 +116,7 @@ fn a_role_objects_holder_and_moment_are_guarded_on_that_object_alone() {
         let key = key.to_string();
         let refused = refuses_role_fields(&role, [&key]);
         assert!(
-            matches!(&refused, Some(MemoryError::RoleFieldGuarded { role, key: k }) if role == "dev-dispatch" && k == &key),
+            refused.says_no("RoleFieldGuarded", &["dev-dispatch"]),
             "{key}: {refused:?}",
         );
         assert!(
@@ -461,12 +462,7 @@ fn a_creation_is_placed_by_the_manager_it_names_and_an_adoption_only_by_the_assi
     )
     .expect("a bot outside the named manager's line creates nothing under it");
     assert!(
-        matches!(
-            &refused,
-            MemoryError::KeyNotYours { allowed, key, .. }
-                if allowed == &vec!["bot:omega".to_string(), "bot:beta".to_string()]
-                    && key == REPORTS_TO
-        ),
+        refused.says_no("KeyNotYours", &["bot:omega", "bot:beta"]),
         "{refused:?}"
     );
 
@@ -510,17 +506,14 @@ fn a_write_that_puts_a_bot_under_its_own_report_is_refused_whoever_asks() {
         let refused =
             refuses_unlicensed_write(&top, caller, &reporting_to("bot:sigma"), Some(&inverted))
                 .expect("the chart cannot be inverted");
-        assert!(
-            matches!(refused, MemoryError::ChartCycle { .. }),
-            "{caller}: {refused:?}"
-        );
+        assert!(refused.says_no("ChartCycle", &[]), "{caller}: {refused:?}");
     }
     // A bot cannot be its own manager.
     let itself = lineage(&[], Some("bot:sigma"), &[]);
-    assert!(matches!(
-        refuses_unlicensed_write(&line, &line, &reporting_to("bot:sigma"), Some(&itself)),
-        Some(MemoryError::ChartCycle { .. })
-    ));
+    assert!(
+        refuses_unlicensed_write(&line, &line, &reporting_to("bot:sigma"), Some(&itself))
+            .says_no("ChartCycle", &[])
+    );
 }
 
 /// **The head of a chart places itself, and no other bot places it.** A thing
@@ -542,14 +535,7 @@ fn the_head_of_a_chart_places_itself() {
         let refused =
             refuses_unlicensed_write(&alpha, caller, &reporting_to("bot:omega"), Some(&head))
                 .expect("no other bot places the head of a chart");
-        assert!(
-            matches!(
-                &refused,
-                MemoryError::KeyNotYours { allowed, key, .. }
-                    if allowed == &vec![alpha.to_string()] && key == REPORTS_TO
-            ),
-            "{caller}: {refused:?}"
-        );
+        assert!(refused.says_no("KeyNotYours", &[]), "{caller}: {refused:?}");
     }
     assert!(
         refuses_unlicensed_write(&alpha, &alpha, &reporting_to("bot:omega"), Some(&head)).is_none(),
@@ -574,11 +560,7 @@ fn the_head_of_a_chart_places_itself() {
     let refused = refuses_merge_carrying(&omega, &alpha, &twin, &carried, Some(&head), None)
         .expect("a stranger cannot place the head by merging");
     assert!(
-        matches!(
-            &refused,
-            MemoryError::MergeCarriesGuardedKeys { allowed, .. }
-                if allowed == &vec![alpha.to_string()]
-        ),
+        refused.says_no("MergeCarriesGuardedKeys", &[]),
         "{refused:?}"
     );
     assert!(
@@ -600,16 +582,18 @@ fn a_record_ceiling_refused_on_the_assistant_does_not_name_it() {
         ..Lineage::default()
     };
     let after = BTreeMap::from([(capacity::RECORD_CAPACITY.to_string(), "3".to_string())]);
-    let allowed = |subject: &str| match refuses_unlicensed_change_by(
-        &GUARDED_KEYS,
-        &handle(subject),
-        &caller,
-        &BTreeMap::new(),
-        &after,
-        Some(&lineage),
-    ) {
-        Some(MemoryError::KeyNotYours { allowed, .. }) => allowed,
-        other => panic!("{subject}: a writer may not set the number: {other:?}"),
+    let allowed = |subject: &str| {
+        let refused = refuses_unlicensed_change_by(
+            &GUARDED_KEYS,
+            &handle(subject),
+            &caller,
+            &BTreeMap::new(),
+            &after,
+            Some(&lineage),
+        );
+        let refused = refused.expect("a refusal");
+        assert!(refused.is("KeyNotYours"), "{refused:?}");
+        crate::testing::who_may(&refused)
     };
     assert_eq!(allowed("thread:milhouse-moves"), vec!["bot:assistant"]);
     assert!(allowed("bot:assistant").is_empty());
@@ -876,15 +860,7 @@ fn a_real_merge_carrying_a_ceiling_is_refused_for_the_writers_with_who_may() {
     )
     .expect("a writer cannot raise the ceiling by merging");
     assert!(
-        matches!(
-            &refused,
-            MemoryError::MergeCarriesGuardedKeys { duplicate: d, survivor: s, keys, may, allowed, .. }
-                if d == duplicate.as_str()
-                    && s == survivor.as_str()
-                    && &**keys == capacity::RECORD_CAPACITY
-                    && *may == MayWrite::WritersSuperior
-                    && allowed == &vec!["bot:patty".to_string(), "bot:assistant".to_string()]
-        ),
+        refused.says_no("MergeCarriesGuardedKeys", &["bot:patty", "bot:assistant"]),
         "{refused:?}"
     );
     assert!(
@@ -916,18 +892,18 @@ fn a_merge_refusal_names_a_clear_only_when_the_duplicates_lineage_licenses_it() 
         above_writers: vec![handle("bot:patty")],
         ..Default::default()
     };
-    let opens = |duplicates: &Lineage| match refuses_merge_carrying(
-        &handle("bot:sigma"),
-        &survivor,
-        &duplicate,
-        &carried,
-        Some(&survivors),
-        Some(duplicates),
-    )
-    .expect("a writer of the survivor cannot raise its ceiling by merging")
-    {
-        MemoryError::MergeCarriesGuardedKeys { clear_opens, .. } => clear_opens,
-        other => panic!("a different refusal: {other:?}"),
+    let opens = |duplicates: &Lineage| {
+        let refused = refuses_merge_carrying(
+            &handle("bot:sigma"),
+            &survivor,
+            &duplicate,
+            &carried,
+            Some(&survivors),
+            Some(duplicates),
+        )
+        .expect("a writer of the survivor cannot raise its ceiling by merging");
+        assert!(refused.is("MergeCarriesGuardedKeys"), "{refused:?}");
+        refused.to_string().contains("Or archive the claim")
     };
     let no_writers_there = Lineage::default();
     let sigma_writes_there = Lineage {
@@ -1814,18 +1790,12 @@ fn a_write_to_a_role_object_is_refused_by_the_holder_and_the_lease() {
             "the holder's own move: {kind:?}"
         );
         assert!(
-            matches!(
-                refused_move(kind, "epsilon", &held_by_delta),
-                Some(MemoryError::RoleNotHeld { role, claimant })
-                    if role == "gamma" && claimant == "epsilon"
-            ),
+            refused_move(kind, "epsilon", &held_by_delta)
+                .says_no("RoleNotHeld", &["gamma", "epsilon"]),
             "a move by a sid that is not the holder: {kind:?}"
         );
         assert!(
-            matches!(
-                refused_move(kind, "delta", &released),
-                Some(MemoryError::RoleNotHeld { .. })
-            ),
+            refused_move(kind, "delta", &released).says_no("RoleNotHeld", &[]),
             "a move that arrives after the release: {kind:?}"
         );
     }
@@ -1833,11 +1803,7 @@ fn a_write_to_a_role_object_is_refused_by_the_holder_and_the_lease() {
     let inside = claimed + LEASE_FRESHNESS - jiff::SignedDuration::from_secs(1);
     let ends = claimed + LEASE_FRESHNESS;
     assert!(
-        matches!(
-            refused_claim("epsilon", inside, &held_by_delta),
-            Some(MemoryError::RoleTaken { role, holder, until })
-                if role == "gamma" && holder == "delta" && until == ends
-        ),
+        refused_claim("epsilon", inside, &held_by_delta).says_no("RoleTaken", &["gamma", "delta"]),
         "a rival inside the lease is told who holds it and until when"
     );
     assert!(refused_claim("epsilon", ends, &held_by_delta).is_none());
@@ -1932,8 +1898,7 @@ fn a_week_of_usage_is_refused_by_the_write_gate_and_allowed_by_the_read_gate() {
 
     let refused = validate_write_subject(&week).expect_err("nothing is written to a week");
     assert!(
-        matches!(&refused, MemoryError::WeekOfUsageWritten(_))
-            && refused.to_string().contains("recall"),
+        refused.says_no("WeekOfUsageWritten", &[]) && refused.to_string().contains("recall"),
         "the refusal names the read: {refused:?}",
     );
     assert!(
@@ -2438,16 +2403,10 @@ fn a_bot_over_its_seats_keeps_the_newest_rules_by_age_not_by_the_text_of_their_i
 /// and it is refused for the same relation as `rule_seats`.
 #[test]
 fn the_merge_refusal_for_a_different_identitys_key_calls_a_role_no_ceiling() {
-    let said = MemoryError::MergeCarriesGuardedKeys {
-        duplicate: "bot:epsilon".into(),
-        survivor: "bot:psi".into(),
-        keys: "claims_role".into(),
-        may: MayWrite::DifferentIdentity,
-        allowed: Vec::new(),
-        clear_opens: true,
-        judged_on_duplicate: false,
-    }
-    .to_string();
+    let carried = BTreeMap::from([("claims_role".to_string(), "role:alpha".to_string())]);
+    let psi = handle("bot:psi");
+    let refused = refuses_merge_carrying(&psi, &psi, &handle("bot:epsilon"), &carried, None, None);
+    let said = refused.expect("the bot asks for itself").to_string();
     assert!(said.contains("claims_role"), "{said}");
     assert!(said.contains("different identity"), "{said}");
     assert!(!said.contains("ceiling"), "{said}");
@@ -2665,10 +2624,7 @@ fn a_caller_cannot_write_the_stored_mark_into_a_field_value() {
 /// session knows things, and the store's rows are not a word it was taught.
 #[test]
 fn the_supplied_record_refusal_does_not_speak_of_rows() {
-    let moved = MemoryError::SuppliedHandle {
-        attempted: "view:loops".into(),
-    }
-    .to_string();
+    let moved = supplied_handle("view:loops").to_string();
     // "thing" as a whole word: "nothing", which the same refusal says, must not
     // satisfy it.
     assert!(
@@ -2782,7 +2738,8 @@ fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
                     Some(&before),
                     Some(&next),
                     &BTreeSet::from([sign.clone()]),
-                    &blank
+                    &blank,
+                    super::numbered::EDITED,
                 ),
                 Some(MemoryError::NotANumber { .. })
             ),

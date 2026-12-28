@@ -4,6 +4,7 @@ use crate::testing::overlay_contract::{shipped_record, supplied};
 use jiff::civil::{Date, date};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::*;
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 const CORE: &str = "You answer in one line unless asked otherwise.";
@@ -184,7 +185,7 @@ async fn sending_a_read_back_is_refused_and_the_callers_own_text_lands() {
         .await
         .expect_err("a write carrying the build's own half is refused");
     assert!(
-        matches!(refused, MemoryError::RepeatsShipped),
+        refused.says_no("RepeatsShipped", &[]),
         "the refusal says what is wrong rather than failing the store: {refused:?}",
     );
 
@@ -414,7 +415,7 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
         .await
         .expect_err("folding a supplied record away must be refused");
     assert!(
-        matches!(&as_folded, MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"),
+        as_folded.says_no("SuppliedHandle", &["view:loops"]),
         "the refusal says the supplied handle exists and has no row to move: {as_folded:?}",
     );
 
@@ -431,7 +432,7 @@ async fn merging_a_supplied_record_is_refused_and_a_stored_pair_still_merges() {
         .await
         .expect_err("folding a stored thing into a supplied record must be refused");
     assert!(
-        matches!(&as_survivor, MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"),
+        as_survivor.says_no("SuppliedHandle", &["view:loops"]),
         "the refusal says the same when the supplied handle is the survivor: {as_survivor:?}",
     );
 
@@ -642,20 +643,20 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
         Provisions::new(vec![shipped_view_with_inputs("loops")]),
     )
     .await;
-    assert!(matches!(
-        still_supplied
+    assert!(
+        (still_supplied
             .writes
             .archive_entity(&board, "x", None)
-            .await,
-        Err(MemoryError::SuppliedHandle { attempted }) if attempted == board.as_str()
-    ));
-    assert!(matches!(
-        still_supplied
+            .await)
+            .says_no("SuppliedHandle", &[])
+    );
+    assert!(
+        (still_supplied
             .writes
             .restore_entity(&board, None, None)
-            .await,
-        Err(MemoryError::SuppliedHandle { .. })
-    ));
+            .await)
+            .says_no("SuppliedHandle", &[])
+    );
 }
 
 /// Judge PORT: a_stored_row_at_a_supplied_handle_merges_and_takes_a_named_edit_with_a_claim.

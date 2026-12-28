@@ -6,6 +6,7 @@
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 use crate::testing::log_harness::LogHarness;
@@ -780,7 +781,7 @@ async fn a_first_claim_is_licensed_as_a_creation_under_the_named_manager() {
     };
     let beside = create("bot:bart").await;
     assert!(
-        matches!(beside, Err(MemoryError::KeyNotYours { .. })),
+        beside.says_no("KeyNotYours", &[]),
         "a bot beside the named manager places nothing under it: {beside:?}"
     );
     let own = create("bot:omega").await;

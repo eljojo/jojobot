@@ -9,6 +9,7 @@ use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<String, String> {
@@ -103,7 +104,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         )
         .await;
     assert!(
-        matches!(rival, Err(MemoryError::RoleTaken { .. })),
+        rival.says_no("RoleTaken", &[]),
         "the rival took a role whose holder renewed minutes ago: {rival:?}"
     );
     let held = memory
@@ -207,7 +208,7 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
         )
         .await;
     assert!(
-        matches!(rival, Err(MemoryError::RoleTaken { .. })),
+        rival.says_no("RoleTaken", &[]),
         "a rival took a role whose lease was live at the restart: {rival:?}"
     );
 }
@@ -306,7 +307,7 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         )
         .await;
     assert!(
-        matches!(rival, Err(MemoryError::RoleTaken { .. })),
+        rival.says_no("RoleTaken", &[]),
         "a rival took a role whose renewal the home holds: {rival:?}"
     );
 }

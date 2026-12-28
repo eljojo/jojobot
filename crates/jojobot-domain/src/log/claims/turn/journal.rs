@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::log::sessions::{Entry, Run};
+use crate::memory::decline;
 use crate::session::{
-    BEAT_EXAMPLES, EntryId, JournalEntry, SessionError, beat_text, mention::stored_in, parse_beat,
+    BEAT_EXAMPLES, EntryId, JournalEntry, beat_text, mention::stored_in, parse_beat,
 };
 use crate::text::FRESH_FOCUS;
 
@@ -29,7 +30,7 @@ pub struct Told {
 
 impl Turn<'_> {
     /// **A run says one thing**, and what it is working on.
-    pub fn journal(&mut self, said: Said) -> Result<Told, SessionError> {
+    pub fn journal(&mut self, said: Said) -> Result<Told, MemoryError> {
         let run = self.own()?;
         let before = self.record_of(&run);
         let focus = said
@@ -50,23 +51,30 @@ impl Turn<'_> {
     }
 
     /// **The newest thing it said, said again.**
-    pub fn amend(&mut self, text: &str) -> Result<Told, SessionError> {
+    pub fn amend(&mut self, text: &str) -> Result<Told, MemoryError> {
         let run = self.own()?;
         let before = self.record_of(&run);
         let text = stored_in(&self.now, text)?;
         let held = self.runs.written(&run.0)?;
         held.takes_writes(self.at)?;
         let newest = held.entries.iter().rev().find(|entry| !entry.is_auto());
-        let newest = newest.ok_or_else(|| SessionError::NoEntries {
-            attempted: run.0.clone(),
+        let newest = newest.ok_or_else(|| {
+            let say = format!(
+                "run '{run}' has no entry of its own yet, so there is no newest one to amend: \
+                 journal it instead. Only an entry the run wrote is amended, never a line jojobot \
+                 wrote about its calls",
+                run = run.0
+            );
+            MemoryError::from(decline("NoEntries", &run.0, say))
         })?;
         let entry = self.reword(&run, newest.id.clone(), &text, newest.touched)?;
         self.told(before, &entry)
     }
 
-    pub(super) fn told(&self, before: Option<Run>, entry: &EntryId) -> Result<Told, SessionError> {
-        let gone = || SessionError::Unreadable {
-            what: "the entry just written".into(),
+    pub(super) fn told(&self, before: Option<Run>, entry: &EntryId) -> Result<Told, MemoryError> {
+        let gone = || MemoryError::StoredDamage {
+            what: "the entry just written cannot be read back".into(),
+            things: Vec::new(),
         };
         let after = self.record_of(&self.own()?).ok_or_else(gone)?;
         let entry = after.entry(entry).cloned();
@@ -84,7 +92,7 @@ impl Turn<'_> {
         (class, phrase): (&str, &str),
         example: &str,
         day: Option<Date>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<(), MemoryError> {
         let run = self.own()?;
         self.first_write(&run, FRESH_FOCUS)?;
         // A line that a person has rewritten is theirs, and the class starts another.

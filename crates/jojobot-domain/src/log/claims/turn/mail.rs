@@ -4,13 +4,13 @@
 use super::*;
 use crate::log::command::Prepared;
 use crate::log::mail::{MailEvent, Post, Posting};
-use crate::mailbox::{MailboxError, MessageId, NewMessage};
+use crate::mailbox::{MessageId, NewMessage};
 
 impl Turn<'_> {
     pub fn mail<T>(
         &mut self,
-        act: impl FnOnce(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MailboxError>,
-    ) -> Result<T, MailboxError> {
+        act: impl FnOnce(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MemoryError>,
+    ) -> Result<T, MemoryError> {
         let Prepared { events, answer } = act(
             Post {
                 mail: self.before.mail,
@@ -27,7 +27,7 @@ impl Turn<'_> {
     }
 
     /// Leave a message. A sender that `delivers` is handed its own waiting mail with it.
-    pub fn post(&mut self, new: &NewMessage, delivers: bool) -> Result<Posting, MailboxError> {
+    pub fn post(&mut self, new: &NewMessage, delivers: bool) -> Result<Posting, MemoryError> {
         let id = MessageId(crate::handle::draw(16));
         // Pushes and their retries go by the real clock, also on a server set to another day.
         let pushed = self.pushes.then(jiff::Timestamp::now);

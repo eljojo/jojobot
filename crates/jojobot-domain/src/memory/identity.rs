@@ -589,10 +589,7 @@ pub fn already_merged(attempted: &EntityId, entity: &Entity) -> Option<MemoryErr
     entity
         .merged_into
         .as_ref()
-        .map(|into| MemoryError::AlreadyMerged {
-            attempted: attempted.to_string(),
-            into: into.to_string(),
-        })
+        .map(|into| super::forwards_to(attempted, into))
 }
 
 impl Entity {

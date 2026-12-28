@@ -59,10 +59,10 @@ pub fn run_view(
     answer.outcome = match picked_by(now, view, asked, &given, today) {
         Ok((picked, dropped)) => ViewOutcome::Answered(picked, dropped),
         Err(MemoryError::InvalidQuery(words)) => ViewOutcome::Refused(words),
-        Err(MemoryError::ViewNarrowsNothing { view }) => {
-            ViewOutcome::Refused(narrows_nothing_words(&view))
-        }
-        Err(refused @ MemoryError::UnknownEntity { .. }) => {
+        Err(refused)
+            if matches!(refused, MemoryError::UnknownEntity { .. })
+                || refused.is("ViewNarrowsNothing") =>
+        {
             ViewOutcome::Refused(refused.to_string())
         }
         Err(error) => ViewOutcome::Unreadable(error),
@@ -105,19 +105,16 @@ fn picked_by(
     Ok((picked, dropped))
 }
 
-/// **What a view that narrows nothing is told**: the view, every key that would narrow it, and
-/// what else narrows the call. A key written `$name` narrows only when its input is sent.
-pub fn narrows_nothing_words(view: &str) -> String {
-    let refused = MemoryError::ViewNarrowsNothing {
-        view: view.to_string(),
-    };
-    format!(
-        "Nothing was read: {refused}. A view narrows by one of these keys: {}. A key \
-         written `$name` narrows only when its input is sent. Or ask with a subject, \
-         kind, parent, answers_type or fields of your own beside the view, which win \
-         over it.",
+/// **A view that narrows nothing**, with every key that would narrow it and what else narrows the
+/// call. A key written `$name` narrows only when its input is sent.
+pub fn narrows_nothing(view: &EntityId) -> MemoryError {
+    let say = format!(
+        "the view '{view}' narrows nothing as it is asked. A view narrows by one of these keys: {}. \
+         A key written `$name` narrows only when its input is sent. Or ask with a subject, kind, \
+         parent, answers_type or fields of your own beside the view, which win over it",
         graph::Narrowing::view_keys().join(", ")
-    )
+    );
+    jojobot_domain::memory::decline("ViewNarrowsNothing", view, say).into()
 }
 
 /// **What a board of these things is laid out by**: the status words it uses, those the operator

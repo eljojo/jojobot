@@ -60,27 +60,18 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
 
     // The fourth is refused, with the three live records under the handle.
     let refused = refusal(store.capture(note(&thread, "the fourth record")).await);
-    match refused {
-        MemoryError::OverCapacity {
-            subject,
-            live,
-            limit,
-            adding,
-            from_setting,
-            records,
-        } => {
-            assert_eq!(
-                (subject.as_str(), live, limit, adding, from_setting),
-                (thread.as_str(), 3, 3, 1, false)
-            );
-            assert_eq!(records.len(), 3);
-            assert!(
-                records.iter().all(|r| r.address().home == thread),
-                "the records ride on the refusal under the handle the caller used: {records:?}"
-            );
-        }
-        other => panic!("expected OverCapacity, got {other:?}"),
-    }
+    let three = "holds 3 live records, its ceiling is 3 (the default for a thread)";
+    let named = format!("'{thread}'");
+    assert!(
+        refused.says_no("OverCapacity", &[&named, three, "brings 1 more"]),
+        "expected OverCapacity, got {refused:?}"
+    );
+    let records = crate::testing::claims_shown(&refused, "records");
+    assert_eq!(records.len(), 3);
+    assert!(
+        records.iter().all(|r| r.address().home == thread),
+        "the records ride on the refusal under the handle the caller used: {records:?}"
+    );
     let held = store.recall(&thread).await.expect("recall ok");
     assert_eq!(
         held.iter()
@@ -114,10 +105,10 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
         .await
         .expect("archiving lands");
     capture(store, note(&thread, "the fourth record")).await;
-    assert!(matches!(
-        refusal(store.capture(note(&thread, "a fifth record")).await),
-        MemoryError::OverCapacity { live: 3, .. }
-    ));
+    assert!(
+        refusal(store.capture(note(&thread, "a fifth record")).await)
+            .says_no("OverCapacity", &["holds 3 live"])
+    );
 
     // A borrow lands one over; a second is refused while the debt stands.
     let borrowed = store
@@ -127,18 +118,14 @@ pub async fn a_thread_holds_three_live_records_and_refuses_a_fourth(store: &LogM
         .written()
         .expect("nothing blocks a borrow");
     assert_eq!(borrowed.content, "the borrowed record");
-    assert!(matches!(
+    assert!(
         refusal(
             store
                 .capture(note(&thread, "a second borrowed record").with_borrow(true))
                 .await
-        ),
-        MemoryError::OverCapacity {
-            live: 4,
-            limit: 3,
-            ..
-        }
-    ));
+        )
+        .says_no("OverCapacity", &["holds 4 live", "ceiling is 3 "])
+    );
 
     // A thread over its ceiling still reads, edits and archives.
     let live = store.recall(&thread).await.expect("recall ok");
@@ -193,27 +180,20 @@ pub async fn a_threads_own_record_number_replaces_the_default(store: &LogMemory)
     }
 
     capture(store, note(&small, "the second record")).await;
-    assert!(matches!(
-        refusal(store.capture(note(&small, "the third record")).await),
-        MemoryError::OverCapacity {
-            live: 2,
-            limit: 2,
-            from_setting: true,
-            ..
-        }
-    ));
+    assert!(
+        refusal(store.capture(note(&small, "the third record")).await).says_no(
+            "OverCapacity",
+            &["holds 2 live", "ceiling is 2 ", "(set on the thing)"]
+        )
+    );
 
     for n in 2..=5 {
         capture(store, note(&large, &format!("record {n}"))).await;
     }
-    assert!(matches!(
-        refusal(store.capture(note(&large, "record 6")).await),
-        MemoryError::OverCapacity {
-            live: 5,
-            limit: 5,
-            ..
-        }
-    ));
+    assert!(
+        refusal(store.capture(note(&large, "record 6")).await)
+            .says_no("OverCapacity", &["holds 5 live", "ceiling is 5 "])
+    );
 }
 
 /// **A merge cannot bring a thread over its ceiling**, whether the duplicate
@@ -244,14 +224,9 @@ pub async fn a_merge_cannot_bring_a_thread_over_its_record_ceiling(store: &LogMe
         .await
         .expect_err("a merge past the ceiling is refused");
     assert!(
-        matches!(
-            refused,
-            MemoryError::OverCapacity {
-                live: 2,
-                limit: 3,
-                adding: 2,
-                ..
-            }
+        refused.says_no(
+            "OverCapacity",
+            &["holds 2 live", "ceiling is 3 ", "brings 2 more"]
         ),
         "{refused:?}"
     );
@@ -330,14 +305,9 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogM
         .await
         .expect_err("a merge past the lower number is refused");
     assert!(
-        matches!(
-            refused,
-            MemoryError::OverCapacity {
-                live: 5,
-                limit: 3,
-                adding: 3,
-                ..
-            }
+        refused.says_no(
+            "OverCapacity",
+            &["holds 5 live", "ceiling is 3 ", "brings 3 more"]
         ),
         "{refused:?}"
     );
@@ -395,14 +365,8 @@ pub async fn a_merge_at_the_ceiling_leaves_the_survivor_at_the_ceiling(store: &L
 
     // The thread holds exactly three, so a fourth is refused with three live.
     assert!(
-        matches!(
-            refusal(store.capture(note(&survivor, "record 4")).await),
-            MemoryError::OverCapacity {
-                live: 3,
-                limit: 3,
-                ..
-            }
-        ),
+        refusal(store.capture(note(&survivor, "record 4")).await)
+            .says_no("OverCapacity", &["holds 3 live", "ceiling is 3 "]),
         "the account of the merge took a slot"
     );
 }
@@ -435,14 +399,9 @@ pub async fn a_retype_cannot_make_a_thread_past_its_record_ceiling(store: &LogMe
         .await
         .expect_err("a retype past the ceiling is refused");
     assert!(
-        matches!(
-            refused,
-            MemoryError::OverCapacity {
-                live: 4,
-                limit: 3,
-                adding: 0,
-                ..
-            }
+        refused.says_no(
+            "OverCapacity",
+            &["holds 4 live", "ceiling is 3 ", "holding that many"]
         ),
         "{refused:?}"
     );
@@ -491,17 +450,13 @@ pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling(store: &LogM
         ),
     )
     .await;
-    assert!(matches!(
-        refusal(store.capture(note(&thread, "record 4")).await),
-        MemoryError::OverCapacity {
-            live: 3,
-            limit: 3,
-            ..
-        }
-    ));
+    assert!(
+        refusal(store.capture(note(&thread, "record 4")).await)
+            .says_no("OverCapacity", &["holds 3 live", "ceiling is 3 "])
+    );
     // The exemption is the label's: a record that carries only the stamp is an
     // ordinary record, and the thread is full.
-    assert!(matches!(
+    assert!(
         refusal(
             store
                 .capture(
@@ -512,9 +467,9 @@ pub async fn the_review_mark_takes_no_slot_under_the_record_ceiling(store: &LogM
                     )
                 )
                 .await
-        ),
-        MemoryError::OverCapacity { live: 3, .. }
-    ));
+        )
+        .says_no("OverCapacity", &["holds 3 live"])
+    );
 }
 
 /// **A record jojobot wrote about an act of its own takes no slot.** A record
@@ -536,14 +491,10 @@ pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling(store: &Log
         ),
     )
     .await;
-    assert!(matches!(
-        refusal(store.capture(note(&thread, "record 4")).await),
-        MemoryError::OverCapacity {
-            live: 3,
-            limit: 3,
-            ..
-        }
-    ));
+    assert!(
+        refusal(store.capture(note(&thread, "record 4")).await)
+            .says_no("OverCapacity", &["holds 3 live", "ceiling is 3 "])
+    );
 }
 
 /// Every spec above, in one call — see [`base::run_all`].
@@ -640,15 +591,14 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
     assert_eq!(held[2].address(), second.address());
     let refused = refusal(store.capture(note(&thread, "epsilon")).await);
     assert!(
-        matches!(
-            refused,
-            MemoryError::OverCapacity {
-                live: 4,
-                limit: 3,
-                adding: 1,
-                from_setting: false,
-                ..
-            }
+        refused.says_no(
+            "OverCapacity",
+            &[
+                "holds 4 live",
+                "ceiling is 3 ",
+                "brings 1 more",
+                "(the default for a thread)"
+            ]
         ),
         "{refused:?}"
     );

@@ -66,15 +66,6 @@ pub(crate) fn damaged(verb: &str, what: &str) -> String {
     )
 }
 
-/// A record jojobot cannot read, told the same way: logged, not returned.
-pub(crate) fn unreadable(what: &str, detail: &str) -> String {
-    tracing::error!(what, detail, "unreadable record reached the boundary");
-    format!(
-        "{what} exists but cannot be read as a message. How it is stored was \
-         changed by hand, and only a person can put it back."
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,7 +86,6 @@ mod tests {
         for said in [
             store_failed("post_message", leaky),
             conflict("post_message", leaky),
-            unreadable("message gamma-4", leaky),
         ] {
             assert!(
                 !said.contains(leaky),
@@ -147,13 +137,6 @@ mod tests {
             said.contains("tell the operator"),
             "…and the way out when it repeats: {said}"
         );
-
-        let unread = unreadable("message gamma-4", "the state cell is not a state");
-        assert!(unread.contains("message gamma-4"), "{unread}");
-        assert!(
-            unread.contains("only a person"),
-            "the caller must learn a retry is pointless: {unread}"
-        );
     }
 
     use jojobot_adapters::testing::Scratch;
@@ -194,13 +177,6 @@ mod tests {
         );
         assert!(said.contains("post_message"), "{said}");
         assert!(said.contains("Try once more"), "{said}");
-
-        let unread = unreadable("message gamma-4", &captured);
-        assert!(
-            !unread.contains(&captured),
-            "a real driver failure crossed the boundary: {unread}"
-        );
-        assert!(unread.contains("message gamma-4"), "{unread}");
 
         store.stop().await;
     }

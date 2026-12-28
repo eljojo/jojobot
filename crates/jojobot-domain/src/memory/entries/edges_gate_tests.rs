@@ -4,7 +4,7 @@
 //! that wrote the words rewrites them.
 
 use crate::memory::testing::settle_rewrite;
-use crate::memory::{EntityId, Fact, FactId, MemoryError, Provenance, Standing};
+use crate::memory::{EntityId, Fact, FactId, Provenance, Standing};
 use crate::testing::*;
 
 /// A testimony section of a document, written by session `a`: the claim the gate reads.
@@ -45,10 +45,7 @@ fn another_sessions_edges_on_a_testimony_section_are_a_rewrite() {
         Some("a"),
         &[],
     );
-    assert!(
-        matches!(refused, Err(MemoryError::TestimonyRewritten { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("TestimonyRewritten", &[]), "{refused:?}");
     settle_rewrite(
         &section.address(),
         &section,
@@ -88,10 +85,7 @@ fn another_sessions_blank_lead_on_a_testimony_section_is_a_seam_and_passes() {
         ";;\\n;",
     ] {
         assert!(
-            matches!(
-                settled(rewrite),
-                Err(MemoryError::TestimonyRewritten { .. })
-            ),
+            settled(rewrite).says_no("TestimonyRewritten", &[]),
             "{rewrite}: a lead with a character and a changed tail are rewrites"
         );
     }
@@ -118,10 +112,7 @@ fn another_sessions_patch_over_a_lead_that_holds_a_character_is_a_rewrite() {
     };
     patched(";;\\n\\n;").expect("a held lead of nothing is the seam");
     assert!(
-        matches!(
-            patched("\\u{49};;\\n\\n;"),
-            Err(MemoryError::TestimonyRewritten { .. })
-        ),
+        patched("\\u{49};;\\n\\n;").says_no("TestimonyRewritten", &[]),
         "a held lead with a letter in it is rewritten by a blank one"
     );
 }

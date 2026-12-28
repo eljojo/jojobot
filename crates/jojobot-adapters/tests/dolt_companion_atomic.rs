@@ -9,6 +9,7 @@
 //! sequential contract case refuses before the batch and passes on a store that
 //! commits in steps. This case does not.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -123,10 +124,9 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let before = row_counts(&pool).await;
     let refused = made_with(&memory, entity, claims).await;
     assert!(
-        matches!(
-            &refused,
-            Err(MemoryError::OverCapacity { subject, live: 1, limit: 1, adding: 1, .. })
-                if subject.as_str() == "work:theta"
+        refused.says_no(
+            "OverCapacity",
+            &["holds 1 live", "ceiling is 1 ", "1", "work:theta"]
         ),
         "the companion goes over the ceiling of one, inside the batch: {refused:?}"
     );

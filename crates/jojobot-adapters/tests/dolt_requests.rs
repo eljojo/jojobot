@@ -11,7 +11,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::shared_database;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 
 /// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
@@ -52,7 +52,7 @@ fn mail_over(memory: &Store) -> Mail {
 }
 
 /// Finish a message as its reader does.
-async fn finished(mail: &Mail, id: &MessageId) -> Result<(), MailboxError> {
+async fn finished(mail: &Mail, id: &MessageId) -> Result<(), MemoryError> {
     let (id, reader) = ([id.clone()], EntityId("bot:marge".into()));
     let finish = move |post: Post<'_>, at| post.finish(&id, &reader, Some("done"), at);
     mail.writes
@@ -62,7 +62,7 @@ async fn finished(mail: &Mail, id: &MessageId) -> Result<(), MailboxError> {
 }
 
 /// Set a message aside as its reader does.
-async fn put_aside(mail: &Mail, id: &MessageId) -> Result<(), MailboxError> {
+async fn put_aside(mail: &Mail, id: &MessageId) -> Result<(), MemoryError> {
     let (id, reader) = (id.clone(), EntityId("bot:marge".into()));
     let aside = move |post: Post<'_>, at| post.set_aside(&id, &reader, "not for me", at);
     mail.writes
@@ -230,7 +230,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
 use jiff::Timestamp;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::mail::{Post, testing::Mail};
-use jojobot_domain::mailbox::{MailboxError, MessageId};
+use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
 fn request_on(verb: &str, id: &str) -> Request {

@@ -331,9 +331,9 @@ impl Jojobot {
         if let Some(named) = &args.view
             && query.select.narrows_nothing()
         {
-            return Err(query_error(MemoryError::ViewNarrowsNothing {
-                view: view_handle(named).to_string(),
-            }));
+            return Err(query_error(jojobot_query_api::narrows_nothing(
+                &view_handle(named),
+            )));
         }
 
         let question = Question {

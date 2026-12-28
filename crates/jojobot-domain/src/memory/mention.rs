@@ -1355,10 +1355,7 @@ pub fn prepare_edit(
         }
         let newest = chain
             .last()
-            .ok_or_else(|| super::MemoryError::UnknownFact {
-                attempted: address.to_string(),
-                nearest: Vec::new(),
-            })?;
+            .ok_or_else(|| super::no_such_claim(address, Vec::new()))?;
         let (current, beside) = match edit.field {
             TextField::Content => (
                 newest.content.as_str(),

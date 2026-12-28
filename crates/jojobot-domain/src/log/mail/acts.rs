@@ -15,15 +15,16 @@ use crate::log::command;
 use crate::log::projection::FamilyView;
 use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::mailbox::{
-    Delivered, Delivery, Mailbox, MailboxError, Message, MessageEvent, MessageEventKind, MessageId,
-    MessageState, NewMessage, Quarantined, StateCounts, SupersedeRefusal, TakenBy, box_name,
-    normalize_body, normalize_notes, normalize_subject, refuse_quarantine_of, validate_body,
-    validate_message_id, validate_notes, validate_sender, validate_subject,
+    Delivered, Delivery, Mailbox, Message, MessageEvent, MessageEventKind, MessageId, MessageState,
+    NewMessage, Quarantined, StateCounts, TakenBy, box_name, no_message_to_keep, no_reader,
+    no_such_message, normalize_body, normalize_notes, normalize_subject, private_mail,
+    refuse_quarantine_of, validate_body, validate_message_id, validate_notes, validate_sender,
+    validate_subject,
 };
-use crate::memory::{EntityId, EntityKind, mention};
+use crate::memory::{EntityId, EntityKind, MemoryError, Shown, decline, mention};
 use crate::push::Policy;
 
-pub type Decided<T> = Result<command::Prepared<MailEvent, T>, MailboxError>;
+pub type Decided<T> = Result<command::Prepared<MailEvent, T>, MemoryError>;
 
 /// Mail beside the things it names, at one moment.
 #[derive(Clone, Copy)]
@@ -70,9 +71,8 @@ impl<'a> Post<'a> {
         matches!(kind, Some(EntityKind::BOT | EntityKind::PERSON)).then_some(owner)
     }
 
-    fn whose(&self, name: &EntityId) -> Result<&'a ObjectId, MailboxError> {
-        self.owner(name)
-            .ok_or_else(|| MailboxError::NoReader(name.clone()))
+    fn whose(&self, name: &EntityId) -> Result<&'a ObjectId, MemoryError> {
+        self.owner(name).ok_or_else(|| no_reader(name))
     }
 
     /// Whether any mail was ever left for this one.
@@ -271,27 +271,34 @@ impl<'a> Post<'a> {
 
     /// **The message a caller names**, or the refusal it is owed: one set aside or never readable
     /// is there and cannot be acted on, which is not "no such message".
-    pub fn named(&self, id: &MessageId) -> Result<&'a Letter, MailboxError> {
+    pub fn named(&self, id: &MessageId) -> Result<&'a Letter, MemoryError> {
         validate_message_id(id)?;
-        let attempted = id.to_string();
         if let Some(row) = self.mail.unreadable(id) {
-            return Err(MailboxError::Quarantined {
-                attempted,
-                reason: row.why.clone(),
-            });
+            let say = format!(
+                "jojobot holds '{id}' and cannot read it as a message, so no verb acts on it, and \
+                 sending this again will not help. Repairing it takes a person, and it is not \
+                 something you can do from here: tell the operator. Until then treat whatever it \
+                 was carrying as unhandled, and say so rather than reporting it delivered"
+            );
+            let refused = decline("Quarantined", id, say);
+            return Err(refused
+                .showing("why", Shown::Logged(row.why.clone()))
+                .into());
         }
-        let letter = self.mail.letter(id);
-        let letter = letter.ok_or_else(|| MailboxError::UnknownMessage {
-            attempted: attempted.clone(),
-        })?;
-        match &letter.aside {
-            Some(reason) => Err(MailboxError::QuarantinedOnPurpose {
-                attempted,
-                by: self.name_of(self.owner_of(letter)),
-                reason: self.shown(reason),
-            }),
-            None => Ok(letter),
-        }
+        let letter = self.mail.letter(id).ok_or_else(|| no_such_message(id))?;
+        let Some(reason) = &letter.aside else {
+            return Ok(letter);
+        };
+        let (by, reason) = (self.name_of(self.owner_of(letter)), self.shown(reason));
+        let say = format!(
+            "'{by}' quarantined '{id}' on purpose, saying \"{reason}\". That is a decision and \
+             not damage: sending this again will not help, and no call lifts it"
+        );
+        let refused = decline("QuarantinedOnPurpose", id, say);
+        let refused = refused.showing("quarantined_by", Shown::Word(by));
+        Err(refused
+            .showing("quarantine_reason", Shown::Word(reason))
+            .into())
     }
 
     fn served(&self, letter: &Letter) -> Message {
@@ -356,13 +363,13 @@ fn change(id: &MessageId, from: MessageState, to: To, at: Timestamp) -> Transiti
 impl<'a> Post<'a> {
     /// The stored form of a text a caller sent: each mention is a name that does not move.
     /// `beside` is the other text of the same write.
-    fn stored(&self, text: &str, beside: Option<&str>) -> Result<String, MailboxError> {
+    fn stored(&self, text: &str, beside: Option<&str>) -> Result<String, MemoryError> {
         if let Some(told) = mention::forged_refusal(&[text]) {
-            return Err(MailboxError::InvalidMessage(told));
+            return Err(no_message_to_keep(told));
         }
         let (kinds, known) = (self.claims.kind_set(), Written(self.claims));
         mention::resolved_beside(&kinds, text, beside.as_slice(), &known)
-            .map_err(|_| MailboxError::KindsNeverLoaded)
+            .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })
     }
 
     /// **Leave a message.** The same change closes what it answers and the sender's older words on
@@ -380,7 +387,7 @@ impl<'a> Post<'a> {
         validate_body(&new.body)?;
         validate_subject(new.subject.as_deref())?;
         let sender = self.sender(&new.sender).ok_or_else(|| {
-            MailboxError::InvalidMessage(format!(
+            no_message_to_keep(format!(
                 "the sender {:?} names no object or app",
                 new.sender
             ))
@@ -390,9 +397,7 @@ impl<'a> Post<'a> {
         if let Some(answered) = &new.in_reply_to {
             validate_message_id(answered)?;
             if !self.mail.holds(answered) {
-                return Err(MailboxError::UnknownMessage {
-                    attempted: answered.to_string(),
-                });
+                return Err(no_such_message(answered));
             }
         }
         new.supersedes
@@ -470,34 +475,32 @@ impl<'a> Post<'a> {
     }
 
     /// Whether a sender may replace this message with one to the same reader.
-    fn replaces(
-        &self,
-        old: &MessageId,
-        to: &ObjectId,
-        sender: &Sender,
-    ) -> Result<(), MailboxError> {
+    fn replaces(&self, old: &MessageId, to: &ObjectId, sender: &Sender) -> Result<(), MemoryError> {
         let held = self.named(old)?;
-        let attempted = old.to_string();
         // A merged bot's message is replaced by the bot that stays only while nobody has read it.
         let unread = self.mail.state_of(held) == Some(MessageState::New);
         let own = held.posted.sender == *sender || self.author(held) == *sender && unread;
-        Err(MailboxError::CannotSupersede(if !own {
-            SupersedeRefusal::OtherSender { attempted }
+        let say = if !own {
+            format!(
+                "message '{old}' was sent by somebody else, and only a sender replaces their own \
+                 message. To answer it, post a new message with in_reply_to naming it"
+            )
         } else if self.owner_of(held) != to {
-            let (sits_in, posting_into) = (self.name_of(self.owner_of(held)), self.name_of(to));
-            SupersedeRefusal::OtherBox {
-                attempted,
-                sits_in,
-                posting_into,
-            }
+            let (sits_in, going) = (self.name_of(self.owner_of(held)), self.name_of(to));
+            format!(
+                "message '{old}' was sent to '{sits_in}' and this post goes to '{going}', and a \
+                 message is replaced where it was sent. To replace it, post the new message to \
+                 the same bot; to send something elsewhere, drop supersedes"
+            )
         } else if let Some(by) = self.mail.replaced_by(old) {
-            SupersedeRefusal::AlreadySuperseded {
-                attempted,
-                by: by.to_string(),
-            }
+            format!(
+                "message '{old}' was already replaced by '{by}', and a second replacement would \
+                 leave two. Replace '{by}' instead, which is the newest"
+            )
         } else {
             return Ok(());
-        }))
+        };
+        Err(decline("CannotSupersede", old, say).into())
     }
 
     /// **What a post closes**: the message it answers, when that is the poster's own mail, and the
@@ -630,19 +633,21 @@ impl<'a> Post<'a> {
             .is_some_and(|owner| self.is(owner, EntityKind::PERSON))
     }
 
-    fn own(&self, id: &MessageId, owner: &ObjectId) -> Result<&'a Letter, MailboxError> {
+    fn own(&self, id: &MessageId, owner: &ObjectId) -> Result<&'a Letter, MemoryError> {
         if self.is_private(id) && !self.is(owner, EntityKind::PERSON) {
-            return Err(MailboxError::Private(id.clone()));
+            return Err(private_mail(id));
         }
         let letter = self.named(id)?;
         let sits_in = self.owner_of(letter);
         if sits_in != owner {
             let (mailbox, by) = (self.name_of(sits_in), self.name_of(owner));
-            return Err(MailboxError::NotYourMessage {
-                attempted: id.to_string(),
-                mailbox,
-                by,
-            });
+            let say = format!(
+                "message '{id}' is in '{mailbox}', not '{by}', and only the owner of a box \
+                 finishes its messages or sets them aside. To reach that owner, post_message \
+                 writes to it without reading its mail"
+            );
+            let refused = decline("NotYourMessage", id, say);
+            return Err(refused.showing("mailbox", Shown::Word(mailbox)).into());
         }
         Ok(letter)
     }

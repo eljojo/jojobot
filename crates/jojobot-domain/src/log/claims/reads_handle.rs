@@ -565,14 +565,8 @@ impl Reads {
                 let scan = state
                     .document_scan(object, declared)
                     .ok_or_else(|| contradicted(&address.home))?;
-                return Err(MemoryError::UnknownFact {
-                    attempted: address.to_string(),
-                    nearest: scan
-                        .facts
-                        .iter()
-                        .map(|fact| fact.address().to_string())
-                        .collect(),
-                });
+                let held = scan.facts.iter().map(|fact| fact.address().to_string());
+                return Err(memory::no_such_claim(address, held.collect()));
             }
             Ok(state.keys_kept_off(object, &address.local))
         })
@@ -809,10 +803,8 @@ pub(super) fn record_in(
         let scan = state
             .document_scan(object, declared)
             .ok_or_else(|| contradicted(&address.home))?;
-        Err(MemoryError::UnknownFact {
-            attempted: address.to_string(),
-            nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
-        })
+        let held = scan.facts.iter().map(|fact| fact.address().to_string());
+        Err(memory::no_such_claim(address, held.collect()))
     })
 }
 

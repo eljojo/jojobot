@@ -76,7 +76,7 @@ impl Jojobot {
             .mail(|post| post.is_private(&id))
             .map_err(crate::answer::lane_error)?
         {
-            return Ok(super::private::private_box(&id));
+            return memory_declined("read_message", mailbox::private_mail(&id));
         }
         let caller = match self.caller(args.sid.as_deref()) {
             Ok(Some(caller)) => caller,
@@ -131,7 +131,7 @@ impl Jojobot {
                     .await;
                 Ok(Answer::new(rendered, Vec::new()))
             }
-            Err(e) => mailbox_declined(e),
+            Err(e) => memory_declined("read_message", e),
         }
     }
 }

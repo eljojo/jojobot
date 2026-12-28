@@ -119,28 +119,11 @@ pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
 
 pub(crate) fn listed_refusal_code(code: &str) -> bool {
     CONTEXT_REFUSAL_CODES.contains(&code)
-        || crate::memory::declined::MEMORY_REFUSAL_CODES.contains(&code)
-        || crate::mailboxes::declined::MAILBOXES_REFUSAL_CODES.contains(&code)
-        || crate::session::declined::SESSION_REFUSAL_CODES.contains(&code)
+        || jojobot_domain::memory::DECLINED_CODES
+            .iter()
+            .any(|(listed, _)| *listed == code)
+        || crate::memory::declined::KIND_CODES.contains(&code)
 }
-
-macro_rules! lane_refusal_codes {
-    ($function:ident, $catalog:ident, $error:ident; $( $variant:ident $(($($tuple:tt)*))? $({$($fields:tt)*})? ),* $(,)?) => {
-        pub(crate) const $catalog: &[&str] = &[$(stringify!($variant)),*];
-        pub(crate) fn $function(error: &$error) -> &'static str {
-            match error { $( $error::$variant $(($($tuple)*))? $({$($fields)*})? => stringify!($variant) ),* }
-        }
-    };
-    ($function:ident, $catalog:ident, $lane:ident, $error:ident; $( $variant:ident $(($($tuple:tt)*))? $({$($fields:tt)*})? => $word:ident, $side:ident; )*) => {
-        $crate::answer::lane_refusal_codes! {
-            $function, $catalog, $error; $( $variant $(($($tuple)*))? $({$($fields)*})? ),*
-        }
-        pub(crate) fn $lane(error: &$error) -> (Option<$crate::answer::FixBy>, rmcp::model::ErrorCode) {
-            match error { $( $error::$variant $(($($tuple)*))? $({$($fields)*})? => ($word, $side) ),* }
-        }
-    };
-}
-pub(crate) use lane_refusal_codes;
 
 /// **What a refusal unlocks — never a deficit to avoid** (decision log 261,
 /// 262). Every `status: "blocked"` body on this surface carries one, built
@@ -161,39 +144,7 @@ pub(crate) struct WayForward {
     refusal_code: Option<&'static str>,
 }
 
-/// **Who fixes a refusal, in one word a caller reads before the prose.** A
-/// caller that cannot tell a transient failure from a refusal that will never
-/// change retries the second forever, or gives up on the first. Every refusal
-/// carries one of three words: in the body of a blocked answer, written by
-/// [`WayForward::write_into`], and in the `data` of a protocol error, written
-/// by [`protocol_error`]. Each error type picks its word in ONE exhaustive match,
-/// so a kind added without a word does not compile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FixBy {
-    /// Transient: the same call may succeed, as after a write conflict.
-    Retry,
-    /// The call itself must change, and the refusal names what to change. The
-    /// common case, and the one a bare sentence means.
-    Change,
-    /// Stored damage, or a decision only a person can make. Sending the call
-    /// again will not help, and neither will changing it.
-    Person,
-}
-
-impl FixBy {
-    /// The key the word is served under. It sorts ahead of `how_to_proceed`,
-    /// so the word is read before the prose.
-    pub(crate) const KEY: &'static str = "fix_by";
-
-    /// The word on the wire.
-    pub(crate) fn as_token(self) -> &'static str {
-        match self {
-            FixBy::Retry => "retry",
-            FixBy::Change => "change",
-            FixBy::Person => "person",
-        }
-    }
-}
+pub(crate) use jojobot_domain::memory::FixBy;
 
 impl WayForward {
     fn with(fix_by: Option<FixBy>, text: impl Into<String>) -> Self {
@@ -271,78 +222,20 @@ pub(crate) fn protocol_error(
     McpError::new(rpc_code, message, Some(data.into()))
 }
 
-/// **The words and sides a lane's refusal table is written in.**
-pub(crate) mod lane {
-    use super::FixBy;
-    use rmcp::model::ErrorCode;
-
-    /// The call itself has to change.
-    pub(crate) const CHANGE: Option<FixBy> = Some(FixBy::Change);
-    /// Damage, or a decision only a person can make.
-    pub(crate) const PERSON: Option<FixBy> = Some(FixBy::Person);
-    /// The same call may get past it.
-    pub(crate) const RETRY: Option<FixBy> = Some(FixBy::Retry);
-    /// Not a refusal: the write landed, or whether it landed is not known.
-    pub(crate) const LANDED_OR_UNKNOWN: Option<FixBy> = None;
-    /// The error inside says the word, and the two readers of the table ask that error.
-    pub(crate) const CARRIED: Option<FixBy> = None;
-    /// A mistake in the call.
-    pub(crate) const CLIENT: ErrorCode = ErrorCode::INVALID_PARAMS;
-    /// A failure on this side of the call.
-    pub(crate) const SERVER: ErrorCode = ErrorCode::INTERNAL_ERROR;
-}
-
-/// **A fault of the store, as the boundary words it.** The adapter's own account
-/// is logged and never returned; the sentence says who acts next.
-pub(crate) enum Fault<'a> {
-    /// The store could not be reached or failed: try once more, then a person.
-    Store(&'a str),
-    /// The store answered and what it holds is damaged: only a person repairs it.
-    Damaged(&'a str),
-    /// The store answered and refused on a rule: the call has to change.
-    Refused(&'a str),
-    /// A write collided with another: the same call may be sent again.
-    Conflict,
-}
-
-/// **What a lane's error says about itself, once**, for the one mapper that
-/// raises it as a protocol error when a verb surfaces it without going through
-/// its declined path. Each lane's table gives the code, the word and the side;
-/// a kind added to the table with no row does not compile.
-pub(crate) trait LaneError: std::fmt::Display + Sized {
-    fn refusal_code(&self) -> &'static str;
-    fn fix_by(&self) -> Option<FixBy>;
-    /// Which side of the call the failure is on.
-    fn side(&self) -> rmcp::model::ErrorCode;
-    /// The store's fault this error is, when it is one.
-    fn fault(&self) -> Option<Fault<'_>>;
-    /// An error that carries another lane's error answers as that one.
-    fn handed_on(self) -> Result<Self, McpError> {
-        Ok(self)
-    }
-}
-
-/// **The one backstop for a lane's error.** Every kind that is no fault of the
-/// store says its own words; a fault says the boundary's.
-pub(crate) fn lane_error<E: LaneError>(error: E) -> McpError {
-    let error = match error.handed_on() {
-        Ok(error) => error,
-        Err(raised) => return raised,
+/// **The one backstop for a domain error** that a verb surfaces as a protocol error. A fault of
+/// the store says the boundary's words, and its own account is logged; every other kind says its
+/// own.
+pub(crate) fn lane_error(error: MemoryError) -> McpError {
+    use crate::boundary;
+    let message = match &error {
+        MemoryError::Store(why) => boundary::store_failed("this call", why),
+        MemoryError::StoredDamage { what, .. } => boundary::damaged("this call", what),
+        MemoryError::Refused(rule) => boundary::refused("this call", rule),
+        MemoryError::Conflict => boundary::conflict("this call", &error.to_string()),
+        _ => error.to_string(),
     };
-    let message = match error.fault() {
-        Some(Fault::Store(why)) => crate::boundary::store_failed("this call", why),
-        Some(Fault::Damaged(what)) => crate::boundary::damaged("this call", what),
-        Some(Fault::Refused(rule)) => crate::boundary::refused("this call", rule),
-        Some(Fault::Conflict) => crate::boundary::conflict("this call", &error.to_string()),
-        None => error.to_string(),
-    };
-    protocol_error(
-        error.side(),
-        message,
-        None,
-        error.refusal_code(),
-        error.fix_by(),
-    )
+    let (code, word, side) = crate::memory::declined::kind_of(&error);
+    protocol_error(side, message, None, code, word)
 }
 
 /// The SDK's parameter failure stays an error result with its original text.

@@ -23,7 +23,6 @@ mod operator_boxes_tests;
 #[cfg(test)]
 mod poll_gate_tests;
 pub mod post_message;
-pub mod private;
 pub mod quote;
 pub mod read_mailbox;
 pub mod read_message;
@@ -58,7 +57,7 @@ impl Jojobot {
         &self,
         caller: &Caller,
         act: impl Fn(Post<'_>, jiff::Timestamp) -> Decided<T> + Send + 'static,
-    ) -> Result<T, MailboxError> {
+    ) -> Result<T, MemoryError> {
         let (by, run) = (
             Actor::Bot(caller.bot.clone()),
             caller.sid.as_str().to_string(),

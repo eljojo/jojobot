@@ -3,6 +3,7 @@
 //! measure is taken on the State the job finds, not on one before it.
 
 use jojobot_domain::log::LogStore;
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +16,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
 use jojobot_domain::log::claims::{BootFloor, ClaimEvent, ClaimSize, KindId, ObjectBody, State};
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId};
-use jojobot_domain::memory::{EntityId, Fact, Guarded, MemoryError, NewFact, Provenance, Standing};
+use jojobot_domain::memory::{EntityId, Fact, Guarded, NewFact, Provenance, Standing};
 
 use crate::dolt::Dolt;
 use crate::ledger_seam::Seam;
@@ -726,7 +727,7 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
         .await
     };
     assert!(
-        matches!(refused, Err(MemoryError::BootTooHeavy { .. })),
+        refused.says_no("BootTooHeavy", &[]),
         "an over-budget star is refused: {refused:?}"
     );
     assert_eq!(

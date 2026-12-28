@@ -862,7 +862,7 @@ pub(crate) fn unreadable_things_json(
                 "unreadable": why.to_string(),
                 // Stored damage is a person's to repair; an outage heals itself
                 // and the same read may get past it.
-                "fix_by": crate::memory::declined::memory_fix_by(why)
+                "fix_by": crate::memory::declined::kind_of(why).1
                     .unwrap_or(crate::answer::FixBy::Person)
                     .as_token(),
             })
@@ -1423,20 +1423,15 @@ impl Jojobot {
                     }
                     None => missing_record(asked, "the record holds no write"),
                 },
-                Err(
-                    miss @ (MemoryError::UnknownEntity { .. } | MemoryError::UnknownFact { .. }),
-                ) => missing_record(asked, &miss.to_string()),
-                // **A thing merged away that maps nothing at this address** is
-                // named where it was asked, with the survivor to read, like a
-                // thing that is not there. A looped chain is stored damage and
-                // still refuses the call.
-                Err(MemoryError::AlreadyMerged { attempted, into }) => missing_record(
-                    asked,
-                    &format!(
-                        "'{attempted}' was merged into '{into}', and the merge maps no \
-                         record to this address: read '{into}' for what it holds now"
-                    ),
-                ),
+                // What is not there, or was merged away, is named where it was asked. A looped chain
+                // is stored damage and still refuses the call.
+                Err(miss)
+                    if matches!(miss, MemoryError::UnknownEntity { .. })
+                        || miss.is("UnknownFact")
+                        || miss.is("AlreadyMerged") =>
+                {
+                    missing_record(asked, &miss.to_string())
+                }
                 Err(error) => return Err(refusal::query_error(error)),
             };
             answered.push(record);

@@ -723,7 +723,7 @@ pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anythi
         .await
         .expect_err("a cap set on a non-bot binds a bot's claim there");
     assert!(
-        matches!(refused, MemoryError::ThoughtTooLong { cap: 5, .. }),
+        refused.says_no("ThoughtTooLong", &["cap of 5"]),
         "{refused:?}"
     );
     capture(store, claim(&person, &beta, "abcde")).await;
@@ -734,7 +734,7 @@ pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anythi
         .await
         .expect_err("a bot's own claim faces its cap");
     assert!(
-        matches!(refused, MemoryError::ThoughtTooLong { cap: 5, .. }),
+        refused.says_no("ThoughtTooLong", &["cap of 5"]),
         "{refused:?}"
     );
     capture(store, claim(&alpha, &beta, "abcdefgh")).await;

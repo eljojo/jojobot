@@ -15,18 +15,14 @@
 //!
 //! **The behaviour of a right lives in the build, never in a record.** The
 //! rights are a shipped named set, [`SHIPPED_RIGHTS`]. An instance cannot add
-//! a right yet, so only the shipped five issue: a voucher naming any other
-//! word is refused by `refuses_unknown_right` when it is issued, not accepted
-//! and ignored.
+//! a right yet, so only the shipped five issue.
 //!
 //! Nothing here gates an act. A gate reads these types in a later slice.
 
 use std::collections::BTreeMap;
 
+use crate::memory::decline;
 use crate::memory::{EntityId, EntityKind, MemoryError};
-
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
 
 /// The key a voucher holds its right under: which act it permits.
 pub const RIGHT: &str = "right";
@@ -148,20 +144,26 @@ pub fn refuses_engine_only_write(subject: &EntityId) -> Option<MemoryError> {
     // The prefix is read off the handle rather than through `kind()`, which
     // answers from the loaded kind set: a guard must not depend on a load.
     let (kind, _) = subject.as_str().split_once(':')?;
-    if kind == EntityKind::VOUCHER.as_token() {
-        return Some(MemoryError::VoucherIssued {
-            subject: subject.to_string(),
-        });
-    }
-    (kind == EntityKind::CHALLENGE.as_token()).then(|| MemoryError::ChallengeIssued {
-        subject: subject.to_string(),
-    })
+    let (code, why) = if kind == EntityKind::VOUCHER.as_token() {
+        let why = "a voucher, which is issued by the engine and never written: a session gets one \
+                   by booting with the operator's code (start_here with ask_for_code), and it ends \
+                   when the run wraps";
+        ("VoucherIssued", why)
+    } else if kind == EntityKind::CHALLENGE.as_token() {
+        let why = "a challenge, which is issued by the engine and never written: it holds the hash \
+                   of a code jojobot sent to the operator. Ask for a new code with start_here's \
+                   ask_for_code";
+        ("ChallengeIssued", why)
+    } else {
+        return None;
+    };
+    Some(decline(code, subject, format!("'{subject}' is {why}")).into())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::refuses_unknown_right;
     use super::*;
+    use crate::testing::SaysNo;
 
     fn id(handle: &str) -> EntityId {
         EntityId(handle.to_string())
@@ -174,12 +176,12 @@ mod tests {
     fn a_write_to_a_voucher_is_refused_and_to_anything_else_is_not() {
         let refused = refuses_engine_only_write(&id("voucher:boot-as-patty"));
         assert!(
-            matches!(&refused, Some(MemoryError::VoucherIssued { subject }) if subject == "voucher:boot-as-patty"),
+            refused.says_no("VoucherIssued", &["voucher:boot-as-patty"]),
             "{refused:?}",
         );
         let refused = refuses_engine_only_write(&id("challenge:abcd"));
         assert!(
-            matches!(&refused, Some(MemoryError::ChallengeIssued { subject }) if subject == "challenge:abcd"),
+            refused.says_no("ChallengeIssued", &["challenge:abcd"]),
             "{refused:?}",
         );
         for other in ["role:dev-dispatch", "bot:marge", "topic:widgets"] {
@@ -199,37 +201,6 @@ mod tests {
         assert_eq!(words, ["issued", "held", "escrow", "spent", "void"]);
         assert_eq!(VoucherState::from_token("Held"), None);
         assert_eq!(VoucherState::from_token("expired"), None);
-    }
-
-    /// **The four shipped rights are known, an instance's word is known beside
-    /// them, and any other word is refused with the words that are known.**
-    #[test]
-    fn a_right_no_code_knows_is_refused_and_a_known_one_is_not() {
-        for right in SHIPPED_RIGHTS {
-            assert!(refuses_unknown_right(right, &[]).is_none(), "{right}");
-        }
-        assert_eq!(
-            SHIPPED_RIGHTS,
-            [
-                "boot-as",
-                "claim-role",
-                "change-charter",
-                "create-bot",
-                "root"
-            ],
-        );
-        let instance = vec!["read-ledger".to_string()];
-        assert!(refuses_unknown_right("read-ledger", &instance).is_none());
-        let refused = refuses_unknown_right("read-ledger", &[]);
-        assert!(
-            matches!(&refused, Some(MemoryError::UnknownRight { right, known }) if right == "read-ledger" && known.len() == 5),
-            "{refused:?}",
-        );
-        let refused = refuses_unknown_right("fly", &instance);
-        assert!(
-            matches!(&refused, Some(MemoryError::UnknownRight { known, .. }) if known.contains(&"read-ledger".to_string()) && known.contains(&"boot-as".to_string())),
-            "{refused:?}",
-        );
     }
 
     /// **A voucher is written whole, under the six keys, and the root has no

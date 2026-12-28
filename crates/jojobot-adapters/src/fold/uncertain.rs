@@ -2,9 +2,7 @@
 
 use crate::writer::LOCK_HELD;
 use crate::writer::sql::StoreError;
-use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::session::SessionError;
 use jojobot_domain::teaching::TeachingError;
 
 macro_rules! classify {
@@ -40,24 +38,12 @@ fn unreached(why: &str, store: &str) -> String {
 }
 
 classify!(MemoryError, |why| unreached(&why, "memory"));
-classify!(MailboxError, |why| unreached(&why, "mailbox"));
-classify!(SessionError, |why| unreached(&why, "session"));
 classify!(TeachingError, |why| why);
 classify!(jojobot_domain::log::LogError, |why| why);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What a port error holds after the classifier, whichever of the four classes.
-    fn said(class: &str, why: &str) -> String {
-        let why = why.to_string();
-        match class {
-            "memory" => format!("{:?}", MemoryError::store_native(why)),
-            "mailbox" => format!("{:?}", MailboxError::store_native(why)),
-            _ => format!("{:?}", SessionError::store_native(why)),
-        }
-    }
 
     /// **A lock held elsewhere is named; every other cause keeps the sentence for a
     /// store that could not be reached.** The cause also arrives wrapped by the
@@ -67,24 +53,22 @@ mod tests {
         let wrapped = format!(
             "encountered unexpected or invalid data: the ledger could not reach the log: {LOCK_HELD}"
         );
-        for class in ["memory", "mailbox", "session"] {
-            for held in [LOCK_HELD.to_string(), wrapped.clone()] {
-                let said = said(class, &held);
-                assert!(said.contains(LOCK_HELD), "{class}: {said}");
-                assert!(!said.contains("could not be reached"), "{class}: {said}");
-            }
-            for other in [
-                "pool timed out while waiting for an open connection",
-                "connection reset by peer",
-                "",
-            ] {
-                let said = said(class, other);
-                assert!(
-                    said.contains(&format!("the {class} store could not be reached")),
-                    "{class}: {other}: {said}"
-                );
-                assert!(!said.contains(LOCK_HELD), "{class}: {other}: {said}");
-            }
+        for held in [LOCK_HELD.to_string(), wrapped] {
+            let said = format!("{:?}", MemoryError::store_native(held));
+            assert!(said.contains(LOCK_HELD), "{said}");
+            assert!(!said.contains("could not be reached"), "{said}");
+        }
+        for other in [
+            "pool timed out while waiting for an open connection",
+            "connection reset by peer",
+            "",
+        ] {
+            let said = format!("{:?}", MemoryError::store_native(other.to_string()));
+            assert!(
+                said.contains("the memory store could not be reached"),
+                "{other}: {said}"
+            );
+            assert!(!said.contains(LOCK_HELD), "{other}: {said}");
         }
     }
 }

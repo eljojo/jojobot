@@ -10,6 +10,7 @@
 //! Sending one of the two writes around the writer, to the store directly,
 //! lets the two transactions overlap, and the cases go red.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -22,9 +23,7 @@ use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::testing::contract as memory;
-use jojobot_domain::memory::{
-    EntityId, FactAddress, FactPatch, MemoryError, NewEntity, Provenance,
-};
+use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, NewEntity, Provenance};
 use tokio::time::timeout;
 
 /// **How many times a race is run.** One run can pass by luck on a store that
@@ -144,14 +143,7 @@ async fn stale_revision() {
             .find_map(Result::err)
             .expect("one edit lost");
         assert!(
-            matches!(
-                loser,
-                MemoryError::StaleRevision {
-                    expected: 1,
-                    current: 2,
-                    ..
-                }
-            ),
+            loser.says_no("StaleRevision", &["1", "2"]),
             "round {round}: the loser is told its revision is stale, not to retry: {loser:?}"
         );
         // Read last, so a write sent around the writer fails on the outcome first.
@@ -268,7 +260,7 @@ async fn chain_change() {
             "round {round}: otto's change lands: {moved:?}"
         );
         assert!(
-            matches!(retracted, Err(MemoryError::KeyNotYours { .. })),
+            retracted.says_no("KeyNotYours", &[]),
             "round {round}: the retraction is judged against the new chain: {retracted:?}"
         );
         let fields = served.reads.fields(&bot).expect("the fields read");

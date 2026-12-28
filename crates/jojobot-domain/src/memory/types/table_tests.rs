@@ -2,6 +2,7 @@
 //! Tables pin variants and names, never refusal prose.
 
 use super::*;
+use crate::testing::SaysNo;
 
 fn declared(name: &str, origin: Origin) -> DeclaredType {
     let mut declared = DeclaredType::new(name, vec![Field::new("note", ValueType::Text)]);
@@ -10,8 +11,8 @@ fn declared(name: &str, origin: Origin) -> DeclaredType {
 }
 
 /// **A caller's declaration may not land on a type the software ships**; every
-/// other pairing lands. The name is reported trimmed, and no displaced record
-/// is attached here: the store that meets the refusal attaches it.
+/// other pairing lands. The name is reported trimmed, and a caller whose own
+/// declaration was taken over is handed its keys back.
 #[test]
 fn only_a_callers_declaration_over_a_shipped_type_is_refused() {
     //   (incoming, held, refused)
@@ -24,9 +25,9 @@ fn only_a_callers_declaration_over_a_shipped_type_is_refused() {
         (Origin::Shipped, None, false),
     ];
     for (incoming, held, refused) in table {
-        let outcome = guard_replacement(&declared("snacking", incoming), held);
+        let outcome = guard_replacement(&declared("snacking", incoming), held, |_| None);
         assert_eq!(
-            matches!(outcome, Err(MemoryError::ShippedType { .. })),
+            outcome.says_no("ShippedType", &[]),
             refused,
             "{incoming:?} over {held:?}: {outcome:?}"
         );
@@ -35,12 +36,20 @@ fn only_a_callers_declaration_over_a_shipped_type_is_refused() {
     let named = guard_replacement(
         &declared("  snacking  ", Origin::Declared),
         Some(Origin::Shipped),
+        |_| None,
     );
-    assert!(
-        matches!(
-            &named,
-            Err(MemoryError::ShippedType { name, displaced: None }) if name == "snacking"
-        ),
-        "{named:?}"
+    assert!(named.says_no("ShippedType", &["snacking"]), "{named:?}");
+    let taken_over = guard_replacement(
+        &declared("snacking", Origin::Declared),
+        Some(Origin::Shipped),
+        |name| {
+            Some(Displaced {
+                name: name.into(),
+                fields: vec![Field::new("donuts", ValueType::Number)],
+                replaced_on: jiff::civil::date(2026, 4, 10),
+            })
+        },
     );
+    let back = ["donuts", "2026-04-10", "gone from 'snacking'"];
+    assert!(taken_over.says_no("ShippedType", &back), "{taken_over:?}");
 }

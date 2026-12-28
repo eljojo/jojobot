@@ -1,14 +1,14 @@
 //! **What each act on mail decides**, over a memory of three bots and one person.
 
+use crate::memory::MemoryError;
+use crate::testing::SaysNo;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::log::claims::State as Claims;
 use crate::log::claims::tests::{Thing, state_of};
 use crate::log::command::Prepared;
-use crate::mailbox::{
-    MailboxError, MessageId, MessageState, NewMessage, SupersedeRefusal, TakenBy,
-};
+use crate::mailbox::{MessageId, MessageState, NewMessage, TakenBy};
 use crate::memory::EntityId;
 use crate::push::Policy;
 use crate::testing::build_new_message;
@@ -56,7 +56,7 @@ impl World {
     fn act<T>(
         &mut self,
         act: impl FnOnce(Post<'_>, Timestamp) -> Decided<T>,
-    ) -> Result<(T, Vec<MailEvent>), MailboxError> {
+    ) -> Result<(T, Vec<MailEvent>), MemoryError> {
         self.now += 1;
         let Prepared { events, answer } = act(
             Post {
@@ -79,7 +79,7 @@ impl World {
         from: &str,
         to: &str,
         shape: impl FnOnce(&mut NewMessage),
-    ) -> Result<(Posting, Vec<MailEvent>), MailboxError> {
+    ) -> Result<(Posting, Vec<MailEvent>), MemoryError> {
         let mut new = build_new_message(EntityId(to.into()), "a body", from, at(self.now));
         shape(&mut new);
         self.act(|post, now| post.post(id(name), &new, now, Some(now), true))
@@ -123,31 +123,19 @@ fn moved(changes: &[Transition]) -> Vec<(&str, To)> {
 fn a_post_is_refused_for_a_reader_a_sender_a_body_or_an_answer_that_is_not_there() {
     let mut world = World::new();
     let to_a_thing = world.try_post("m1", "bot:alpha", "thing:kettle", |_| {});
-    assert!(
-        matches!(to_a_thing, Err(MailboxError::NoReader(_))),
-        "{to_a_thing:?}"
-    );
+    assert!(to_a_thing.says_no("NoReader", &[]), "{to_a_thing:?}");
     let to_nobody = world.try_post("m1", "bot:alpha", "bot:omega", |_| {});
-    assert!(
-        matches!(to_nobody, Err(MailboxError::NoReader(_))),
-        "{to_nobody:?}"
-    );
+    assert!(to_nobody.says_no("NoReader", &[]), "{to_nobody:?}");
     let from_nobody = world.try_post("m1", "bot:omega", "bot:beta", |_| {});
     assert!(
-        matches!(from_nobody, Err(MailboxError::InvalidMessage(_))),
+        from_nobody.says_no("InvalidMessage", &[]),
         "{from_nobody:?}"
     );
     let empty = world.try_post("m1", "bot:alpha", "bot:beta", |new| new.body = "  ".into());
-    assert!(
-        matches!(empty, Err(MailboxError::InvalidMessage(_))),
-        "{empty:?}"
-    );
+    assert!(empty.says_no("InvalidMessage", &[]), "{empty:?}");
     let answers = |new: &mut NewMessage| new.in_reply_to = Some(id("m9"));
     let to_nothing = world.try_post("m1", "bot:alpha", "bot:beta", answers);
-    assert!(
-        matches!(to_nothing, Err(MailboxError::UnknownMessage { .. })),
-        "{to_nothing:?}"
-    );
+    assert!(to_nothing.says_no("UnknownMessage", &[]), "{to_nothing:?}");
     assert!(world.mail.all().is_empty(), "nothing refused was kept");
 }
 
@@ -208,7 +196,7 @@ fn no_post_moves_a_persons_mail_and_each_to_a_person_is_owed_a_push() {
     let answered = world.reply("m2", "bot:alpha", "person:milhouse", "m1");
     assert_eq!(moved(&answered.changes), []);
     let own = world.act(|post, now| post.finish(&[id("m1")], &bot("alpha"), None, now));
-    assert!(matches!(own, Err(MailboxError::Private(_))), "{own:?}");
+    assert!(own.says_no("PrivateBox", &[]), "{own:?}");
     let person = EntityId("person:milhouse".into());
     world
         .act(|post, now| post.finish(&[id("m1")], &person, None, now))
@@ -249,27 +237,24 @@ fn a_replacement_stands_in_for_what_nobody_has_read_and_only_its_sender_makes_on
     let mut world = World::new();
     world.post("m1", "bot:alpha", "bot:beta");
     let replaces = |old: &'static str| move |new: &mut NewMessage| new.supersedes = Some(id(old));
-    let refusal = |answer: Result<_, MailboxError>| match answer {
-        Err(MailboxError::CannotSupersede(refused)) => refused,
-        other => panic!("it is refused: {:?}", other.map(|_: (Posting, _)| ())),
+    let told = |answer: Result<(Posting, _), MemoryError>, why| {
+        let refused = answer.map(|_| ());
+        assert!(refused.says_no("CannotSupersede", &[why]), "{refused:?}");
     };
-    let other = refusal(world.try_post("m2", "bot:gamma", "bot:beta", replaces("m1")));
-    assert!(
-        matches!(other, SupersedeRefusal::OtherSender { .. }),
-        "{other:?}"
+    told(
+        world.try_post("m2", "bot:gamma", "bot:beta", replaces("m1")),
+        "sent by somebody else",
     );
-    let elsewhere = refusal(world.try_post("m2", "bot:alpha", "bot:gamma", replaces("m1")));
-    assert!(
-        matches!(elsewhere, SupersedeRefusal::OtherBox { .. }),
-        "{elsewhere:?}"
+    told(
+        world.try_post("m2", "bot:alpha", "bot:gamma", replaces("m1")),
+        "where it was sent",
     );
     world
         .try_post("m2", "bot:alpha", "bot:beta", replaces("m1"))
         .expect("it replaces");
-    let twice = refusal(world.try_post("m3", "bot:alpha", "bot:beta", replaces("m1")));
-    assert!(
-        matches!(twice, SupersedeRefusal::AlreadySuperseded { .. }),
-        "{twice:?}"
+    told(
+        world.try_post("m3", "bot:alpha", "bot:beta", replaces("m1")),
+        "already replaced by",
     );
 
     assert_eq!(world.state("m1"), Some(MessageState::Superseded));
@@ -312,10 +297,7 @@ fn finishing_is_all_or_none_and_leaves_a_finished_one_as_it_is() {
     world.post("m3", "bot:alpha", "bot:gamma");
     let one_is_not_theirs = [id("m1"), id("m3")];
     let refused = world.act(|post, now| post.finish(&one_is_not_theirs, &bot("beta"), None, now));
-    assert!(
-        matches!(refused, Err(MailboxError::NotYourMessage { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("NotYourMessage", &[]), "{refused:?}");
     assert_eq!(world.state("m1"), Some(MessageState::New));
 
     let first = [id("m1")];
@@ -348,8 +330,7 @@ fn a_message_set_aside_is_named_and_acted_on_by_nobody() {
         .unwrap();
     let read = world.act(|post, now| post.read_one(&id("m1"), now));
     assert!(
-        matches!(&read, Err(MailboxError::QuarantinedOnPurpose { by, reason, .. })
-            if by == "beta" && reason == "not mine"),
+        read.says_no("QuarantinedOnPurpose", &["'beta'", "not mine"]),
         "{read:?}"
     );
     let post = Post {
@@ -580,7 +561,7 @@ fn mail_from_before_the_log_is_its_owners_also_after_the_box_moved() {
     assert_eq!(world.take_all("gamma"), []);
     let read = world.act(|post, now| post.read_one(&id("bad"), now));
     assert!(
-        matches!(&read, Err(MailboxError::Quarantined { reason, .. }) if reason == "no body"),
+        read.says_no("Quarantined", &["cannot read it as a message"]),
         "{read:?}"
     );
     let post = Post {

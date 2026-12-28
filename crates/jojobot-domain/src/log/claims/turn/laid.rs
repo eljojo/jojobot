@@ -33,8 +33,8 @@ pub(in crate::log::claims) struct Laid {
     pub refused: Option<MemoryError>,
 }
 
-pub(super) fn told(refused: Option<MemoryError>) -> Result<(), MemoryError> {
-    refused.map_or(Ok(()), Err)
+pub(super) fn told(refused: Option<impl Into<MemoryError>>) -> Result<(), MemoryError> {
+    refused.map_or(Ok(()), |refused| Err(refused.into()))
 }
 
 impl Laid {
@@ -84,7 +84,9 @@ impl Laid {
         let source = |source: &FactAddress| {
             let spelled = source.to_string();
             located(state, &spelled).map_err(|refused| match refused {
-                MemoryError::AlreadyMerged { .. } => prepare::patch::no_such_claim(state, &spelled),
+                folded if folded.is("AlreadyMerged") => {
+                    prepare::patch::no_such_claim(state, &spelled)
+                }
                 refused => refused,
             })
         };
@@ -167,12 +169,11 @@ impl Laid {
             ))?;
         }
         if before.status == FactStatus::Archived {
-            return Err(MemoryError::NotRetractable {
-                attempted: spelled,
-                why: "it is archived, and an archived record is not editable — archiving is \
-                      one-way. Capture what is so now as a new record"
-                    .to_string(),
-            });
+            let say = format!(
+                "'{spelled}' is archived, and an archived record is not editable: archiving is \
+                 one-way. Capture what is so now as a new record"
+            );
+            return Err(memory::decline("NotRetractable", spelled, say).into());
         }
         let revision = held.history.len();
         told(memory::refuses_a_stale_revision(

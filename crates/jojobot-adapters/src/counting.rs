@@ -15,8 +15,8 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::claims::turn::{Counted, Turn};
-use jojobot_domain::log::claims::{Unkept, Writes};
 use jojobot_domain::memory::instance::frame_of_state;
 use jojobot_domain::usage::{Call, CountDay, Counter};
 use tokio::sync::{mpsc, oneshot};
@@ -135,10 +135,10 @@ async fn flush(writes: &Writes, clock: Clock, batch: Vec<Work>) {
                 tracing::warn!(%error, "a count was refused by the sessions State");
             }
         }
-        Ok::<_, Unkept>(((), String::new()))
+        Ok(())
     };
     if let Err(error) = writes
-        .decide(Actor::System("jojobot".into()), None, count)
+        .keep(Actor::System("jojobot".into()), None, count)
         .await
     {
         tracing::warn!(%error, "a batch of counts was not written");

@@ -23,8 +23,10 @@
 use std::collections::BTreeMap;
 
 use super::review::is_review_mark;
+use super::seats::ORGANIZING_POINTER;
 use super::{
-    EntityId, EntityKind, Fact, FactStatus, MemoryError, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
+    Declined, EntityId, EntityKind, Fact, FactStatus, MemoryError, Shown, THOUGHT_BODY_CAP,
+    THOUGHT_CAPACITY, decline,
 };
 
 /// **The key a thing's own record ceiling is read from.** An ordinary field,
@@ -223,15 +225,66 @@ pub fn admit(container: Container<'_>, live: &[Fact], adding: usize, borrow: boo
             live: live.len() + 1,
             limit: ceiling.limit,
         },
-        Fits::No => Admission::Refused(MemoryError::OverCapacity {
-            subject: container.handle.to_string(),
-            live: live.len(),
-            limit: ceiling.limit,
-            adding,
-            from_setting: ceiling.from == CeilingFrom::Setting,
-            records: live.to_vec(),
-        }),
+        Fits::No => {
+            let handle = container.handle;
+            Admission::Refused(
+                past_its_ceiling(handle, ceiling, live.to_vec(), adding, false).into(),
+            )
+        }
     }
+}
+
+/// **A thing holds as many live claims as its ceiling allows**, and the write would add past it.
+/// The claims ride on the refusal. A capture may take the one-claim reserve, and a merge may not.
+pub fn past_its_ceiling(
+    subject: &EntityId,
+    Ceiling { limit, from }: Ceiling,
+    held: Vec<Fact>,
+    adding: usize,
+    merging: bool,
+) -> Box<Declined> {
+    let (live, excess) = (held.len(), (held.len() + adding).saturating_sub(limit));
+    let (ours, whose) = match from {
+        CeilingFrom::Setting => ("setting", "set on the thing"),
+        CeilingFrom::Default => ("default", "the default for a thread"),
+    };
+    let brings = match adding {
+        0 => "this change would make it a thread holding that many".to_string(),
+        more if merging => format!(
+            "this merge brings {more} more. The merged thing folds to the lower of the two \
+             things' own numbers, and the ceiling named here is that one"
+        ),
+        more => format!("this call brings {more} more"),
+    };
+    let borrow = match !merging && adding == 1 && live == limit {
+        true => {
+            " Or send this capture again with `borrow: true`, which lands the one claim over \
+                 the ceiling, once; archive one afterwards to repay it."
+        }
+        false => "",
+    };
+    let say = format!(
+        "'{subject}' holds {live} live records, its ceiling is {limit} ({whose}), and {brings}. \
+         Make room by one of four routes. REWRITE: edit one of the records above in place with \
+         update_fact, because an edit adds no record. ARCHIVE: archive {} of the records above \
+         with update_fact (status: archived, and details saying why it no longer earns its slot), \
+         then send this call again. SPLIT: when what is held has grown into a second line, make a \
+         child of '{subject}' with add_entity (its parent set to '{subject}') and capture the \
+         detail there. DOCUMENT: when the weight is long text, put it in a document with \
+         put_document and keep one short record here that points at it. Raising `record_capacity` \
+         (a bot above the writers into '{subject}' sets it) is for a thing whose job has grown, \
+         never a way around these four routes.{borrow} {ORGANIZING_POINTER}",
+        excess.max(1)
+    );
+    let routes = ["rewrite", "archive", "split", "document"].map(String::from);
+    decline("OverCapacity", subject, say)
+        .showing("live", Shown::Count(live))
+        .showing("ceiling", Shown::Count(limit))
+        .showing("ceiling_from", Shown::Word(ours.to_string()))
+        .showing("adding", Shown::Count(adding))
+        .showing("archive_needed", Shown::Count(excess))
+        .showing("records", Shown::Claims(held))
+        .showing("routes", Shown::Words(routes.into()))
 }
 
 /// What [`fits`] decides.
@@ -332,21 +385,21 @@ mod tests {
         let none = held(&[]);
         assert!(lands(ask(thread(), &none, &active(2), 1, false)));
         assert!(lands(ask(thread(), &none, &active(3), 0, false)));
-        let Admission::Refused(MemoryError::OverCapacity {
-            live,
-            limit,
-            adding,
-            from_setting,
-            records,
-            ..
-        }) = ask(thread(), &none, &active(3), 1, false)
-        else {
+        let Admission::Refused(refused) = ask(thread(), &none, &active(3), 1, false) else {
             panic!("the fourth record must be refused");
         };
-        assert_eq!(
-            (live, limit, adding, from_setting, records.len()),
-            (3, 3, 1, false, 3)
+        assert!(
+            refused.says_no(
+                "OverCapacity",
+                &[
+                    "holds 3 live",
+                    "brings 1 more",
+                    "ceiling is 3 (the default for a thread)"
+                ]
+            ),
+            "{refused}"
         );
+        assert_eq!(claims_shown(&refused, "records").len(), 3);
     }
 
     /// A thread's own setting bounds it instead of the default, both ways.
@@ -354,15 +407,13 @@ mod tests {
     fn a_threads_own_setting_replaces_the_default() {
         let five = held(&[(RECORD_CAPACITY, "5")]);
         assert!(lands(ask(thread(), &five, &active(4), 1, false)));
-        let Admission::Refused(MemoryError::OverCapacity {
-            limit,
-            from_setting,
-            ..
-        }) = ask(thread(), &five, &active(5), 1, false)
-        else {
+        let Admission::Refused(refused) = ask(thread(), &five, &active(5), 1, false) else {
             panic!("the sixth record must be refused");
         };
-        assert_eq!((limit, from_setting), (5, true));
+        assert!(
+            refused.says_no("OverCapacity", &["ceiling is 5 (set on the thing)"]),
+            "{refused}"
+        );
         let two = held(&[(RECORD_CAPACITY, "2")]);
         assert!(matches!(
             ask(thread(), &two, &active(2), 1, false),
@@ -384,11 +435,8 @@ mod tests {
         assert_eq!(live.len(), 3);
         assert!(matches!(
             ask(thread(), &held(&[]), &live, 1, false),
-            Admission::Refused(MemoryError::OverCapacity {
-                live: 3,
-                limit: 3,
-                ..
-            })
+            Admission::Refused(refused)
+                if refused.says_no("OverCapacity", &["holds 3 live", "ceiling is 3 "])
         ));
         assert!(lands(ask(thread(), &held(&[]), &live[..2], 1, false)));
     }

@@ -384,14 +384,7 @@ fn a_merge_of_numbered_collections_lands_when_no_number_was_issued_by_both() {
     }
     let refusal = prepare(&state, &[], &capture("thing:theta", "3"));
     assert!(
-        matches!(
-            refusal,
-            Err(MemoryError::NumberRetired {
-                number: 3,
-                next: 6,
-                ..
-            })
-        ),
+        refusal.says_no("NumberRetired", &["3", "6"]),
         "3 was issued and taken back, and the next number is 6: {refusal:?}"
     );
 }
@@ -404,13 +397,12 @@ fn a_merge_is_refused_when_both_collections_hold_one_number() {
         &[("zeta", "1", false)],
         Some("num"),
     );
-    match refused(merging(&state)) {
-        MemoryError::NumberTaken {
-            number: 1, holder, ..
-        } => {
-            assert_eq!(holder, "thing:zeta");
-        }
-        other => panic!("expected NumberTaken, got {other:?}"),
+    {
+        let refused = refused(merging(&state));
+        assert!(
+            refused.says_no("NumberTaken", &["thing:zeta already holds 1. "]),
+            "{refused:?}"
+        );
     }
 }
 
@@ -423,11 +415,12 @@ fn a_merge_is_refused_when_one_collection_took_back_what_the_other_holds() {
         &[("zeta", "4", false)],
         Some("num"),
     );
-    match refused(merging(&state)) {
-        MemoryError::NumberTaken {
-            number: 4, holder, ..
-        } => assert_eq!(holder, "thing:zeta"),
-        other => panic!("expected NumberTaken, got {other:?}"),
+    {
+        let refused = refused(merging(&state));
+        assert!(
+            refused.says_no("NumberTaken", &["thing:zeta already holds 4. "]),
+            "{refused:?}"
+        );
     }
 }
 
@@ -439,10 +432,7 @@ fn a_merge_is_refused_when_both_collections_took_back_one_number() {
         &[("zeta", "5", false), ("eta", "4", true)],
         Some("num"),
     );
-    assert!(matches!(
-        refused(merging(&state)),
-        MemoryError::NumberRetired { number: 4, .. }
-    ));
+    assert!(refused(merging(&state)).says_no("NumberRetired", &["4"]));
 }
 
 /// **B numbers by another key, or by none**: refused, naming A's member.
@@ -450,13 +440,12 @@ fn a_merge_is_refused_when_both_collections_took_back_one_number() {
 fn a_merge_is_refused_when_the_survivor_numbers_by_another_key_or_none() {
     for key in [Some("rank"), None] {
         let state = world(&[("gamma", "1", false)], &[("zeta", "4", false)], key);
-        match refused(merging(&state)) {
-            MemoryError::NumberFreed {
-                number: 1, holder, ..
-            } => {
-                assert_eq!(holder, "thing:gamma", "{key:?}");
-            }
-            other => panic!("expected NumberFreed for {key:?}, got {other:?}"),
+        {
+            let refused = refused(merging(&state));
+            assert!(
+                refused.says_no("NumberFreed", &["thing:gamma without 1. "]),
+                "{key:?}: {refused:?}"
+            );
         }
     }
 }
@@ -568,10 +557,7 @@ fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
         "the placement alone is refused as a placement"
     );
     assert!(
-        matches!(
-            refused(request(&documents(true))),
-            MemoryError::NumberFreed { number: 1, .. }
-        ),
+        refused(request(&documents(true))).says_no("NumberFreed", &["1"]),
         "the numbering comes first"
     );
 }
@@ -919,13 +905,12 @@ fn a_merge_into_an_unnumbered_survivor_under_a_numbering_root_frees_the_duplicat
     events.extend(holds("alpha", NUMBERS_BY, "num", false));
     events.extend(holds("gamma", "num", "1", false));
     let state = replay(&events);
-    match refused(merging(&state)) {
-        MemoryError::NumberFreed {
-            number: 1,
-            collection,
-            ..
-        } => assert_eq!(collection, "thing:alpha"),
-        other => panic!("expected NumberFreed of the duplicate's own numbering, got {other:?}"),
+    {
+        let refused = refused(merging(&state));
+        assert!(
+            refused.says_no("NumberFreed", &["'thing:alpha' numbers", "without 1. "]),
+            "{refused:?}"
+        );
     }
 }
 
@@ -1057,12 +1042,12 @@ fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
         );
     }
     for (folded, survivor) in [("alpha", "delta"), ("delta", "alpha")] {
-        match refused(prepare_merge(&state, &[], &request(folded, survivor))) {
-            MemoryError::AlreadyMerged { attempted, into } => {
-                assert_eq!(attempted, "thing:alpha", "merging {folded} into {survivor}");
-                assert_eq!(into, "thing:beta", "merging {folded} into {survivor}");
-            }
-            other => panic!("expected AlreadyMerged, got {other:?}"),
+        {
+            let refused = refused(prepare_merge(&state, &[], &request(folded, survivor)));
+            assert!(
+                refused.says_no("AlreadyMerged", &["thing:alpha", "thing:beta"]),
+                "{folded} into {survivor}: {refused:?}"
+            );
         }
     }
 }
@@ -1235,9 +1220,9 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
         EntityId("bot:lisa".into()),
     )]);
     asking(named).expect("another bot's thought takes no seat, so the merge lands");
-    match refused(asking(BTreeMap::new())) {
-        MemoryError::MergeOverfillsRoom { .. } => {}
-        other => panic!("a thought of no known writer counts and fills the room: {other:?}"),
+    {
+        let refused = refused(asking(BTreeMap::new()));
+        assert!(refused.says_no("MergeOverfillsRoom", &[]), "{refused:?}");
     }
 }
 
@@ -1263,35 +1248,29 @@ fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
         apply(&mut state, &created("r-new", thought("bot:eta", arriving)));
         folding(&state, "bot:eta", "bot:beta")
     };
-    match refused(merged("thought_capacity", "1", true, "arriving")) {
-        MemoryError::MergeOverfillsRoom {
-            subject,
-            live,
-            capacity,
-            incoming,
-            room,
-        } => {
-            assert_eq!(
-                (subject.as_str(), live, capacity, incoming),
-                ("bot:beta", 1, 1, 1)
-            );
-            let served: Vec<String> = room.iter().map(|f| f.address().to_string()).collect();
-            assert_eq!(served, ["bot:beta#f1"]);
-        }
-        other => panic!("expected an overfilled room, got {other:?}"),
+    {
+        let refused = refused(merged("thought_capacity", "1", true, "arriving"));
+        assert!(
+            refused.says_no(
+                "MergeOverfillsRoom",
+                &["bot:beta", "holds 1 of", " of 1, and", "brings 1 more"]
+            ),
+            "{refused:?}"
+        );
+        let room = crate::testing::claims_shown(&refused, "room");
+        let served: Vec<_> = room.iter().map(|f| f.address().to_string()).collect();
+        assert_eq!(served, ["bot:beta#f1"]);
     }
     merged("thought_capacity", "1", false, "arriving").expect("a free slot takes it");
-    match refused(merged("thought_body_cap", "5", false, "abcdef")) {
-        MemoryError::MergeThoughtTooLong {
-            subject,
-            thought,
-            len,
-            cap,
-        } => assert_eq!(
-            (subject.as_str(), thought.as_str(), len, cap),
-            ("bot:beta", "bot:eta#f1", 6, 5)
-        ),
-        other => panic!("expected a thought over the cap, got {other:?}"),
+    {
+        let refused = refused(merged("thought_body_cap", "5", false, "abcdef"));
+        assert!(
+            refused.says_no(
+                "MergeThoughtTooLong",
+                &["bot:beta", "bot:eta#f1", ", 6 characters long", "cap of 5"]
+            ),
+            "{refused:?}"
+        );
     }
     merged("thought_body_cap", "5", false, "abcde").expect("at the cap it lands");
 }
@@ -1399,17 +1378,12 @@ fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a
         other => panic!("a missing side is an unknown entity: {other:?}"),
     }
     assert!(
-        matches!(
-            refused(folding(&state, "thing:alpha", "thing:alpha")),
-            MemoryError::NothingToMerge { .. }
-        ),
+        refused(folding(&state, "thing:alpha", "thing:alpha")).says_no("NothingToMerge", &[]),
         "a thing folded into itself is nothing to merge"
     );
     assert!(
-        matches!(
-            refused(folding(&state, "thing:beta", "document:alpha")),
-            MemoryError::DocumentMergedWithAThing { .. }
-        ),
+        refused(folding(&state, "thing:beta", "document:alpha"))
+            .says_no("DocumentMergedWithAThing", &[]),
         "a document is not folded into a thing"
     );
     folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
@@ -1432,10 +1406,8 @@ fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a
     );
     for (folded, survivor) in [("view:loops", "view:beta"), ("view:beta", "view:loops")] {
         assert!(
-            matches!(
-                refused(folding(&supplied, folded, survivor)),
-                MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"
-            ),
+            refused(folding(&supplied, folded, survivor))
+                .says_no("SuppliedHandle", &["view:loops"]),
             "{folded} into {survivor}"
         );
     }
@@ -1474,11 +1446,12 @@ fn a_duplicates_ceiling_is_refused_when_the_survivor_is_the_callers_own_bot() {
         &mut state,
         &write("r-ceiling", "bot:eta", "thought_capacity", 1, "5"),
     );
-    match refused(merging_into_own(&state, "eta")) {
-        MemoryError::MergeCarriesGuardedKeys { keys, .. } => {
-            assert!(keys.to_string().contains("thought_capacity"), "{keys}")
-        }
-        other => panic!("a ceiling reached the caller's own bot: {other:?}"),
+    {
+        let refused = refused(merging_into_own(&state, "eta"));
+        assert!(
+            refused.says_no("MergeCarriesGuardedKeys", &["thought_capacity"]),
+            "{refused:?}"
+        );
     }
     merging_into_own(&state, "lisa").expect("a duplicate that holds none still merges");
 }
@@ -1742,13 +1715,7 @@ fn a_merge_of_members_is_held_to_the_numbers_of_the_collection() {
         );
         let said = match &answer {
             Ok(_) => None,
-            Err(MemoryError::NumberTaken { holder, number, .. }) => {
-                Some(format!("taken {holder} {number}"))
-            }
-            Err(MemoryError::NumberFreed { holder, number, .. }) => {
-                Some(format!("freed {holder} {number}"))
-            }
-            Err(other) => panic!("{rule}: not a numbering refusal: {other:?}"),
+            Err(refused) => Some(crate::testing::numbering_said(refused)),
         };
         assert_eq!(said.as_deref(), expected, "{rule}");
     }
@@ -1791,17 +1758,12 @@ fn a_folded_things_child_is_held_to_the_survivors_numbers() {
         ..super::super::tests::request("thing:eta")
     };
     assert!(
-        matches!(
-            prepare(&state, &[], &writing(&[("num", "5")])),
-            Err(MemoryError::NumberTaken { number: 5, holder, .. }) if holder == "thing:beta"
-        ),
+        prepare(&state, &[], &writing(&[("num", "5")]))
+            .says_no("NumberTaken", &["thing:beta already holds 5. "]),
         "a number the collection holds is refused on the child"
     );
     assert!(
-        matches!(
-            prepare(&state, &[], &writing(&[("num", "13")])),
-            Err(MemoryError::NumberFreed { number: 12, .. })
-        ),
+        prepare(&state, &[], &writing(&[("num", "13")])).says_no("NumberFreed", &["12"]),
         "the number the child holds cannot be freed"
     );
     for kept in [&[("num", "12")][..], &[("note", "no number here")][..]] {
@@ -1831,14 +1793,12 @@ fn a_merge_that_removes_the_day_a_promise_requires_is_refused() {
     events.extend(of_kind("thing", "sigma"));
     let mut state = crate::log::claims::tests::shipped_state();
     apply_stamped(&mut state, &events, 0);
-    match folding(&state, "thing:omega", "promise:alpha") {
-        Err(MemoryError::BreaksFit { name, keys }) => {
-            assert_eq!(
-                (name.as_str(), keys.as_slice()),
-                ("promise", ["promised_by".to_string()].as_slice())
-            );
-        }
-        other => panic!("the day is removed: {:?}", other.err()),
+    {
+        let refused = folding(&state, "thing:omega", "promise:alpha");
+        assert!(
+            refused.says_no("BreaksFit", &["promise", "promised_by"]),
+            "{refused:?}"
+        );
     }
     assert!(
         folding(&state, "thing:sigma", "promise:alpha").is_ok(),
@@ -1895,14 +1855,11 @@ fn empty_collection_collision(withdrawn: bool, reverse: bool) {
     ));
     if !reverse && !withdrawn {
         assert!(
-            matches!(error, MemoryError::NumberTaken { number: 9, ref holder, .. } if holder == "thing:zeta"),
+            error.says_no("NumberTaken", &["thing:zeta already holds 9. "]),
             "{error:?}"
         );
     } else {
-        assert!(
-            matches!(error, MemoryError::NumberRetired { number: 9, .. }),
-            "{error:?}"
-        );
+        assert!(error.says_no("NumberRetired", &["9"]), "{error:?}");
     }
 }
 

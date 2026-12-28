@@ -22,6 +22,7 @@
 //!
 //! **This is user-agnostic software: no user PII, fixtures included.**
 
+use crate::memory::MemoryError;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -30,7 +31,7 @@ use jiff::Timestamp;
 use crate::actor::Actor;
 use crate::log::claims::{Reads, Writes};
 use crate::log::mail::{Due, PushEnd};
-use crate::mailbox::{MailboxError, Message, MessageId};
+use crate::mailbox::{Message, MessageId};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -146,7 +147,7 @@ pub struct Pushing<'a> {
 }
 
 impl Pushing<'_> {
-    pub async fn drain(&self, now: Timestamp) -> Result<Drained, MailboxError> {
+    pub async fn drain(&self, now: Timestamp) -> Result<Drained, MemoryError> {
         let mut drained = Drained::default();
         let due = self.reads.mail(|post| {
             post.mail
@@ -173,7 +174,7 @@ impl Pushing<'_> {
         id: &MessageId,
         now: Timestamp,
         drained: &mut Drained,
-    ) -> Result<(), MailboxError> {
+    ) -> Result<(), MemoryError> {
         let by = || Actor::System("jojobot".into());
         let (looked, policy) = (id.clone(), self.policy);
         let start = self.writes.mail(by(), None, move |post, _| {

@@ -18,8 +18,8 @@ const FORM: &str = "To quote the operator, write the address of a claim they sai
                     @kind:slug#fN, where the claim's provenance is testimony. To mention \
                     something without quoting it, leave the #fN off";
 
-fn refused(address: &FactAddress, why: &str) -> MailboxError {
-    MailboxError::InvalidMessage(format!(
+fn refused(address: &FactAddress, why: &str) -> MemoryError {
+    mailbox::no_message_to_keep(format!(
         "nothing was written: '@{}#{}' {why}. {FORM}.",
         address.home, address.local
     ))
@@ -43,7 +43,7 @@ impl Jojobot {
     /// `body` with every quoted address expanded, or the refusal that names the
     /// first address that cannot be quoted. A body with no address comes back as
     /// it was.
-    pub(crate) async fn quotes_expanded(&self, body: &str) -> Result<String, MailboxError> {
+    pub(crate) async fn quotes_expanded(&self, body: &str) -> Result<String, MemoryError> {
         let kinds = self.reads.kind_set();
         let quoted = quoted_addresses(&kinds, body);
         if quoted.is_empty() {

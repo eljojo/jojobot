@@ -2,13 +2,14 @@
 //! 525, 579, 731). Each case asks `refuses_unlicensed_write` as the stores do,
 //! with the chart a store would have read.
 
+use crate::testing::{SaysNo, who_may};
 use std::collections::BTreeMap;
 
 use super::refuses_unlicensed_write;
 use crate::memory::bot_request::{
     BOUND_APP, DESIRED, GENERATION, MACHINE, MODEL, OBSERVED_STATE, TARGET_BOT,
 };
-use crate::memory::{EntityId, Lineage, MemoryError, refuses_merge_carrying};
+use crate::memory::{EntityId, Lineage, refuses_merge_carrying};
 
 fn handle(text: &str) -> EntityId {
     EntityId(text.into())
@@ -40,14 +41,14 @@ fn held_for_homer() -> Lineage {
     }
 }
 
-fn refused(caller: &str, keys: &[&str], lineage: &Lineage) -> Option<(String, Vec<String>)> {
+fn refused(caller: &str, keys: &[&str], lineage: &Lineage) -> Option<Vec<String>> {
     match refuses_unlicensed_write(
         &handle(REQUEST),
         &handle(caller),
         &writing(keys),
         Some(lineage),
     ) {
-        Some(MemoryError::KeyNotYours { key, allowed, .. }) => Some((key, allowed)),
+        Some(refused) if refused.is("KeyNotYours") => Some(who_may(&refused)),
         Some(other) => panic!("a different refusal: {other:?}"),
         None => None,
     }
@@ -64,7 +65,7 @@ fn a_request_is_created_by_a_bot_above_its_target() {
         None,
         "marge is above homer"
     );
-    let (_, allowed) = refused("bot:bart", &spec, &lineage).expect("bart is not above homer");
+    let allowed = refused("bot:bart", &spec, &lineage).expect("bart is not above homer");
     assert_eq!(
         allowed,
         vec!["bot:marge".to_string()],
@@ -396,11 +397,10 @@ fn a_refused_fold_of_a_request_names_the_chart_that_judged_it() {
         Some(&survivor_chart),
         Some(&request_chart),
     );
-    match refused {
-        Some(MemoryError::MergeCarriesGuardedKeys { allowed, .. }) => {
-            assert_eq!(allowed, vec!["bot:marge".to_string()]);
-        }
-        other => panic!("not the merge refusal: {other:?}"),
+    {
+        let refused = refused.expect("a refusal");
+        assert!(refused.is("MergeCarriesGuardedKeys"), "{refused:?}");
+        assert_eq!(who_may(&refused), ["bot:marge"]);
     }
 }
 
@@ -414,19 +414,20 @@ fn a_refused_fold_says_whether_the_request_was_the_side_that_judged() {
         holds: [TARGET_BOT.to_string()].into(),
         ..Lineage::default()
     };
-    let judged_on_duplicate = |survivor: &str, duplicate: &str| match refuses_merge_carrying(
-        &handle("bot:lisa"),
-        &handle(survivor),
-        &handle(duplicate),
-        &writing(&[DESIRED]),
-        Some(&chart),
-        Some(&chart),
-    ) {
-        Some(MemoryError::MergeCarriesGuardedKeys {
-            judged_on_duplicate,
-            ..
-        }) => judged_on_duplicate,
-        other => panic!("not the merge refusal: {other:?}"),
+    let judged_on_duplicate = |survivor: &str, duplicate: &str| {
+        let refused = refuses_merge_carrying(
+            &handle("bot:lisa"),
+            &handle(survivor),
+            &handle(duplicate),
+            &writing(&[DESIRED]),
+            Some(&chart),
+            Some(&chart),
+        );
+        assert!(
+            refused.says_no("MergeCarriesGuardedKeys", &[]),
+            "{refused:?}"
+        );
+        refused.says_no("MergeCarriesGuardedKeys", &["is a bot request"])
     };
     assert!(judged_on_duplicate("topic:scrapbook", REQUEST));
     assert!(!judged_on_duplicate(REQUEST, "topic:scrapbook"));

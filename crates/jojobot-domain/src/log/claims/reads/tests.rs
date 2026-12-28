@@ -315,7 +315,7 @@ async fn read_handle_case(operation: &str) {
         .claim_history(&FactAddress::new(home, FactId("f99".into())))
         .unwrap_err();
     assert!(
-        matches!(unknown_claim, MemoryError::UnknownFact { .. }),
+        unknown_claim.says_no("UnknownFact", &[]),
         "{unknown_claim:?}"
     );
 }
@@ -356,7 +356,7 @@ async fn read_handles_claim_history_keeps_hits_and_candidates() {
 
 #[tokio::test]
 async fn read_handles_hit_and_unknown_claim_control() {
-    use crate::memory::{EntityId, FactAddress, MemoryError};
+    use crate::memory::{EntityId, FactAddress};
     let reads = read_handle_fixture();
     let home = EntityId("work:alpha".into());
     assert_eq!(reads.fields(&home).unwrap()["due_on"], "2026-09-14");
@@ -364,10 +364,7 @@ async fn read_handles_hit_and_unknown_claim_control() {
     let absent = reads
         .claim_history(&FactAddress::new(home, FactId("f99".into())))
         .unwrap_err();
-    assert!(
-        matches!(absent, MemoryError::UnknownFact { .. }),
-        "{absent:?}"
-    );
+    assert!(absent.says_no("UnknownFact", &[]), "{absent:?}");
 }
 
 /// A State that supplies `view:loops` as the boot writes it (kinds, shipped

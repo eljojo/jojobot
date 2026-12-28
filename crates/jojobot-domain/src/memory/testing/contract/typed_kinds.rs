@@ -208,7 +208,7 @@ async fn reference(store: &LogMemory, edit: bool) {
         store.capture(write(&w.guest_number)).await
     };
     assert!(
-        matches!(refused, Err(MemoryError::BreaksType { .. })),
+        refused.says_no("BreaksType", &[]),
         "a person member cannot satisfy reference:decision: {refused:?}"
     );
     assert_eq!(
@@ -298,7 +298,7 @@ pub async fn b5_numbered_rename(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(former, Err(MemoryError::HandleMoved { .. })),
+        former.says_no("HandleMoved", &[]),
         "a literal former handle remains refused: {former:?}"
     );
     let missing = EntityId("place:contract-typed-guests/999".into());

@@ -81,10 +81,12 @@ impl RenameRequest {
             return Err(refused);
         }
         if to.kind() != Some(EntityKind::PERSON) && state.is_the_operator(from, declared) {
-            return Err(MemoryError::RenameWouldUnseatTheOperator {
-                from: from.clone(),
-                to: to.clone(),
-            });
+            let say = format!(
+                "'{from}' is the instance's operator, and the operator is a person, so moving it out \
+                 of the person kind would leave the instance with none. Rename it within the \
+                 person kind, or name another person as operator first"
+            );
+            return Err(memory::decline("RenameWouldUnseatTheOperator", to, say).into());
         }
         Ok(())
     }
@@ -131,10 +133,7 @@ pub fn prepare_rename(
         // A spelling a thing gave up is told where the thing went; any other is
         // a name nothing holds.
         return Err(match state.canonical_handle(&from.0) {
-            Some(now) => MemoryError::HandleMoved {
-                attempted: from.to_string(),
-                now: now.to_string(),
-            },
+            Some(now) => moved(from, &now),
             None => MemoryError::UnknownEntity {
                 attempted: from.to_string(),
                 nearest: candidates::of(state, &from.0),
@@ -143,26 +142,17 @@ pub fn prepare_rename(
     };
     // A record the build supplies is real and has no row of its own to move.
     if state.is_supplied(&object) {
-        return Err(MemoryError::SuppliedHandle {
-            attempted: from.to_string(),
-        });
+        return Err(memory::supplied_handle(from));
     }
     if state.survivor(&object) != &object {
         let into = state
             .canonical_handle(&from.0)
             .unwrap_or_else(|| from.clone());
-        return Err(MemoryError::AlreadyMerged {
-            attempted: from.to_string(),
-            into: into.to_string(),
-        });
+        return Err(memory::forwards_to(from, into));
     }
     let Some(entity) = state.entity(from) else {
-        return Err(MemoryError::HandleMoved {
-            attempted: from.to_string(),
-            now: state
-                .canonical_handle(&from.0)
-                .map_or_else(String::new, |now| now.to_string()),
-        });
+        let now = state.canonical_handle(&from.0);
+        return Err(moved(from, &now.unwrap_or_else(|| from.clone())));
     };
     // An object bound to an app stays in its kind: the app declared it as one.
     if let Some(owner) = state
@@ -182,9 +172,11 @@ pub fn prepare_rename(
             .unwrap_or_else(|| spelled.clone())
     });
     if from == to && unchanged(state, &entity, parent.as_ref()) {
-        return Err(MemoryError::NothingToRename {
-            attempted: from.to_string(),
-        });
+        let say = format!(
+            "'{from}' names no change: give a different handle, or a parent that differs from the \
+             one it already has"
+        );
+        return Err(memory::decline("NothingToRename", from, say).into());
     }
     let effective_parent = parent.clone().or_else(|| entity.parent.clone());
     if from != to {
@@ -275,6 +267,12 @@ fn screens(
     Ok(())
 }
 
+/// **Not gone, it moved**: the caller's evidence is real and out of date (rules 261, 262).
+fn moved(from: &EntityId, now: &EntityId) -> MemoryError {
+    let say = format!("'{from}' was renamed to '{now}': send the call again with '{now}'");
+    memory::decline("HandleMoved", from, say).into()
+}
+
 /// **A retype faces the ceiling of the kind it becomes.**
 fn retype_fits(
     state: &State,
@@ -343,15 +341,15 @@ fn reparent_numbers(
     let after = after.as_ref().unwrap_or(state);
     let mut subtree = vec![object.clone()];
     subtree.extend(state.members_below(object));
-    for (container, key) in scopes {
+    for scope in &scopes {
         if let Some(refused) = numbering::compare(
             state,
             after,
             declared,
-            &container,
-            &key,
+            scope,
             &subtree,
             &Default::default(),
+            crate::memory::numbered::MOVED,
         ) {
             return Err(refused);
         }

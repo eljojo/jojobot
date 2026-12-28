@@ -80,7 +80,7 @@ pub async fn a_record_setting_a_request_key_makes_its_filer_a_writer_of_the_thre
             .await
             .expect_err("an outsider does not set the capacity of a thread a bot filled");
         assert!(
-            matches!(refused, MemoryError::KeyNotYours { key: ref held, .. } if held == RECORD_CAPACITY),
+            refused.says_no("KeyNotYours", &[&format!("'{}' on", RECORD_CAPACITY)]),
             "{key}: {refused:?}"
         );
         store

@@ -49,7 +49,7 @@ pub async fn another_sessions_blank_lead_on_a_testimony_section_lands_and_nothin
             .update_fact(&section.address(), patch(rewrite), &other_caller())
             .await;
         assert!(
-            matches!(refused, Err(MemoryError::TestimonyRewritten { .. })),
+            refused.says_no("TestimonyRewritten", &[]),
             "{rewrite}: a lead with a character and a changed tail are rewrites: {refused:?}"
         );
     }

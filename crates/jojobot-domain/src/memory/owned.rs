@@ -348,7 +348,11 @@ const THE_LAYER_BELOW: &str = "**Above is what this build ships, and it moves wh
 /// what is being added.
 pub fn guard_extension(shipped: &str, incoming: &str) -> Result<(), MemoryError> {
     if carries(incoming, shipped) {
-        return Err(MemoryError::RepeatsShipped);
+        let say = "this text repeats what the software already says here, so storing it would keep \
+                   today's wording after the software has moved on. Send only the part you are \
+                   adding: what you write is kept beside what is already there, and a read hands \
+                   back both";
+        return Err(super::decline("RepeatsShipped", "", say).into());
     }
     Ok(())
 }

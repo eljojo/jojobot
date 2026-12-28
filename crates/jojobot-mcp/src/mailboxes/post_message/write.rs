@@ -47,7 +47,7 @@ impl Jojobot {
     /// Who a post is for, once its title is one that can be shown.
     pub(crate) async fn message_recipient(&self, args: &MessageWrite) -> Result<Recipient, Halt> {
         if let Err(e) = mailbox::validate_subject(args.subject.as_deref()) {
-            return Err(subject_declined(args.subject.as_deref().unwrap_or_default(), &e).into());
+            return Err(memory_declined("post_message", e).into());
         }
         self.addressee(&args.to).await
     }
@@ -168,7 +168,7 @@ impl Jojobot {
         recipient: &Recipient,
         caller: Option<&Caller>,
     ) -> Result<Posting, Halt> {
-        let declined = |e| Halt::from(mailbox_declined(e));
+        let declined = |e| Halt::from(memory_declined("post_message", e));
         let to = &recipient.addressee;
         let mut body = args.body;
         if recipient.is_the_operator() {
@@ -177,7 +177,7 @@ impl Jojobot {
         }
         let Some(sender) = actor.sender() else {
             let why = "this actor does not send messages yet";
-            return Err(declined(MailboxError::InvalidMessage(why.into())));
+            return Err(declined(mailbox::no_message_to_keep(why)));
         };
         let named = |id: Option<String>| {
             let id = id.map(|id| id.trim().to_string());
@@ -198,7 +198,7 @@ impl Jojobot {
         };
         // Refused here and not when it is read, because then nobody could mend it.
         if let Some(room) = body_room_beyond(&new) {
-            return Err(declined(MailboxError::InvalidMessage(format!(
+            return Err(declined(mailbox::no_message_to_keep(format!(
                 "this body is {} characters and the largest a reader can be handed whole is \
                  about {room}. Split it into several messages, or put the long text on a document \
                  with put_document and send its address",
@@ -211,8 +211,7 @@ impl Jojobot {
                 .decide(actor.clone(), run.clone().map(|run| run.0), move |turn| {
                     if let Some(run) = run {
                         // A run that has nothing on its record gets one with its first message.
-                        turn.first_write(&run, FRESH_FOCUS)
-                            .map_err(|error| MailboxError::Store(error.to_string()))?;
+                        turn.first_write(&run, FRESH_FOCUS)?;
                     }
                     let posting = turn.post(&new, true)?;
                     let landed = posting.posted.id.to_string();

@@ -6,6 +6,7 @@
 //! writer, which runs one write at a time. This case sends the race through
 //! that mechanism, so it goes red when the writer stops serialising.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -15,7 +16,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, FactStatus, MemoryError, NewEntity};
+use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
 use tokio::sync::Barrier;
 use tokio::time::timeout;
 
@@ -156,7 +157,7 @@ async fn the_race() {
         .find_map(Result::err)
         .expect("one racer lost");
     assert!(
-        matches!(loser, MemoryError::OverCapacity { .. }),
+        loser.says_no("OverCapacity", &[]),
         "the loser is told the thread is full, not to retry: {loser:?}"
     );
     // Read from the claims State, which the writes decided, and not from the rows.

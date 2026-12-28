@@ -3,8 +3,9 @@
 use super::*;
 use crate::actor::Actor;
 use crate::log::claims::{Reads, Writes};
-use crate::mailbox::{Delivered, MailboxError, Message, MessageId, NewMessage, StateCounts};
+use crate::mailbox::{Delivered, Message, MessageId, NewMessage, StateCounts};
 use crate::memory::EntityId;
+use crate::memory::MemoryError;
 
 #[derive(Clone)]
 pub struct Mail {
@@ -17,7 +18,7 @@ impl Mail {
         self.reads.mail(ask).expect("the mail is read")
     }
 
-    pub async fn try_leave(&self, new: NewMessage) -> Result<Posting, MailboxError> {
+    pub async fn try_leave(&self, new: NewMessage) -> Result<Posting, MemoryError> {
         let run = new.posted_by_session.clone();
         self.writes
             .decide(Actor::System("jojobot".into()), run, move |turn| {

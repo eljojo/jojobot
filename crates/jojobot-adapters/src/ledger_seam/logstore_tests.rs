@@ -3,6 +3,7 @@
 //! involved: the log is the domain's in-memory one, the same that holds the shared
 //! log contract, with its fault controls.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -2613,10 +2614,7 @@ async fn a_retraction_of_a_role_claim_goes_through_the_log() {
             None,
         )
         .await;
-    assert!(
-        matches!(refused, Err(MemoryError::RoleFieldGuarded { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("RoleFieldGuarded", &[]), "{refused:?}");
     assert_eq!(batches().await, before + 1, "the refusal appended nothing");
     assert_eq!(home.told(), told, "the refusal told the home nothing");
 }

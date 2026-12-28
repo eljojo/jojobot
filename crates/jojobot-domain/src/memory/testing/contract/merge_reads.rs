@@ -174,7 +174,7 @@ pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor(store: 
     };
     let refused = move_to_elsewhere(stranger.clone()).await;
     assert!(
-        matches!(refused, Err(MemoryError::KeyNotYours { .. })),
+        refused.says_no("KeyNotYours", &[]),
         "a stranger moves the bot: {:?}",
         refused.map(|_| ())
     );

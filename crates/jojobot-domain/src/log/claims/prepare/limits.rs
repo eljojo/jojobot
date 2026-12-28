@@ -10,7 +10,7 @@
 
 use super::super::{ClaimEvent, HeldRecord, ObjectId, State};
 use crate::actor::Actor;
-use crate::memory::{self, EntityKind, MemoryError, RULE_SEATS, seats};
+use crate::memory::{self, EntityKind, MemoryError, RULE_SEATS, Shown, seats};
 
 /// **The claim as a read would serve it, and the room one answer has for it.**
 /// `row` is the thing's own row and the room one answer has for it, when the row
@@ -42,16 +42,59 @@ pub struct BootSize {
 
 impl BootFloor {
     /// A bot already over its ceiling must remain repairable without growth.
-    pub fn refusal(&self, subject: &str) -> Option<MemoryError> {
-        let budget = crate::text::BOOT_ANSWER.budget;
-        (self.after > budget && self.after > self.before).then(|| MemoryError::BootTooHeavy {
-            subject: subject.to_string(),
-            floor: self.after,
-            budget,
-            parts: self.parts.clone(),
-            stamp_margin: self.stamp_margin,
-            purpose_cap: None,
-        })
+    /// `long_purpose` says that a shorter purpose would have let the rule be filed.
+    pub fn refusal(self, subject: &str, long_purpose: bool) -> Option<MemoryError> {
+        let (floor, budget) = (self.after, crate::text::BOOT_ANSWER.budget);
+        if floor <= budget || floor <= self.before {
+            return None;
+        }
+        let over = floor - budget;
+        let largest = (self.parts.first()).map(|(part, n)| format!("{part} ({n} characters)"));
+        let way = match self.before {
+            0 => {
+                "Send a shorter name, shorter aliases or a shorter source: they are what the boot \
+                  of a new bot carries"
+                    .to_string()
+            }
+            _ => format!(
+                "If this call sends a charter, a name, aliases or a source, send a shorter one: a \
+                 rule that binds at one moment is better carried by a skill than by the charter. {}",
+                seats::ways_down(subject)
+            ),
+        };
+        let mut say = format!(
+            "this would leave the boot of '{subject}' with {floor} characters it cannot cut, over \
+             the {budget} a boot may carry by {over}. The largest part of the floor is {}; \
+             floor_parts lists every part. {way}",
+            largest.unwrap_or_default(),
+        );
+        let mut shown = vec![
+            ("floor", Shown::Count(floor)),
+            ("budget", Shown::Count(budget)),
+            ("over", Shown::Count(over)),
+            ("floor_parts", Shown::Sizes(self.parts)),
+        ];
+        // A rule about this many characters short of the ceiling is refused for room its stamp
+        // may not use.
+        if self.stamp_margin > 0 {
+            say += &format!(
+                " The check holds back {} characters for the timestamp the store gives a new \
+                 starred rule, so a rule that short of the ceiling is refused.",
+                self.stamp_margin
+            );
+            shown.push(("stamp_margin", Shown::Count(self.stamp_margin)));
+        }
+        if long_purpose {
+            say = format!(
+                "the purpose you sent is over {PURPOSE_FILING_MAX} characters, the most a rule \
+                 may be filed under while the boot is over its ceiling: send one of \
+                 {PURPOSE_FILING_MAX} or fewer, a few words that name the area. As sent, {say}"
+            );
+            shown.push(("purpose_cap", Shown::Count(PURPOSE_FILING_MAX)));
+        }
+        let mut refused = memory::decline("BootTooHeavy", subject, say);
+        refused.shown = shown;
+        Some(refused.into())
     }
 }
 
@@ -224,13 +267,8 @@ pub fn refuses_boot(
                 0
             },
         };
-        if let Some(mut refused) = floor.refusal(handle.as_str()) {
-            if before > crate::text::BOOT_ANSWER.budget
-                && filing.is_some_and(|length| length > PURPOSE_FILING_MAX)
-                && let MemoryError::BootTooHeavy { purpose_cap, .. } = &mut refused
-            {
-                *purpose_cap = Some(PURPOSE_FILING_MAX);
-            }
+        let long_purpose = before > crate::text::BOOT_ANSWER.budget && filing.is_some();
+        if let Some(refused) = floor.refusal(handle.as_str(), long_purpose) {
             return Some(refused);
         }
     }

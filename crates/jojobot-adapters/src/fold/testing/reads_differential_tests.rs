@@ -2,6 +2,7 @@
 //! Judge report row 29: values, missing records, versions and archive reasons remain
 //! asserted independently of the complete replay comparisons.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -256,10 +257,11 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         home: claim.home.clone(),
         local: jojobot_domain::memory::FactId("f999999".into()),
     };
-    assert!(matches!(
-        reads.keys_kept_off_the_thing(&missing),
-        Err(jojobot_domain::memory::MemoryError::UnknownFact { .. })
-    ));
+    assert!(
+        reads
+            .keys_kept_off_the_thing(&missing)
+            .says_no("UnknownFact", &[])
+    );
 
     let mut by_port = cold.claim_history(&claim).expect("the port reads a chain");
     let mut by_reads = reads

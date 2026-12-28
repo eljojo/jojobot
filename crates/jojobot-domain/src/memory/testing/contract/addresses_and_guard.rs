@@ -65,7 +65,7 @@ pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemo
         .await
         .expect_err("a content replacement naming no provenance must be refused");
     assert!(
-        matches!(err, MemoryError::UnstatedProvenance),
+        err.says_no("UnstatedProvenance", &[]),
         "expected UnstatedProvenance, got {err:?}"
     );
     assert_eq!(

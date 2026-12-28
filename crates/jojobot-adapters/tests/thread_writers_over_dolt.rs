@@ -9,6 +9,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database, start_run};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 /// **lisa wrote a note on one duplicate and not on the other**: the merge refusal
@@ -16,7 +17,6 @@ use jojobot_domain::testing::*;
 /// bot that set a ceiling and took it off again is not made a writer by it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_judged_by() {
-    use jojobot_domain::memory::MemoryError;
     let pool = shared_database("recordwriters")
         .await
         .expect("a database of its own");
@@ -97,19 +97,22 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let clear_opens = |duplicate: &'static str| {
         let (memory, lisa, survivor) = (&memory, lisa.clone(), survivor.clone());
         async move {
-            match memory
-                .merge(
-                    &EntityId(duplicate.into()),
-                    &survivor,
-                    None,
-                    date(2026, 10, 2),
-                    &lisa,
-                    None,
-                )
-                .await
             {
-                Err(MemoryError::MergeCarriesGuardedKeys { clear_opens, .. }) => clear_opens,
-                other => panic!("the merge was expected to be refused: {:?}", other.is_ok()),
+                let refused = memory
+                    .merge(
+                        &EntityId(duplicate.into()),
+                        &survivor,
+                        None,
+                        date(2026, 10, 2),
+                        &lisa,
+                        None,
+                    )
+                    .await;
+                assert!(
+                    refused.says_no("MergeCarriesGuardedKeys", &[]),
+                    "{refused:?}"
+                );
+                refused.says_no("MergeCarriesGuardedKeys", &["Or archive the claim"])
             }
         }
     };

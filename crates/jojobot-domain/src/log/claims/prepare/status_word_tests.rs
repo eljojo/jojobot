@@ -5,8 +5,8 @@
 use super::super::tests::{apply, body, claim, created, object, shipped_state, write};
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{CaptureRequest, prepare};
-use crate::memory::MemoryError;
 use crate::memory::kinds::WORK_STATUSES;
+use crate::testing::SaysNo;
 
 /// A project with a board of its own and a work item and a project under it, a project and a work item
 /// that stand alone, and a topic.
@@ -124,29 +124,22 @@ fn a_list_that_drops_a_shipped_status_and_a_bad_mapping_are_refused() {
         ),
         ("topic:alpha", "status_word/pondering", "elsewhere", "topic"),
     ] {
-        match refused(subject, key, value) {
-            MemoryError::BreaksType {
-                name,
-                key: named,
-                wanted,
-                value: given,
-                ..
-            } => {
-                assert_eq!(
-                    (name.as_str(), named.as_str(), given.as_str()),
-                    (kind, key, value)
-                );
-                names_the_five(&wanted);
-            }
-            other => panic!("{key}={value}: {other:?}"),
+        {
+            let refused = refused(subject, key, value);
+            assert!(
+                refused.says_no("BreaksType", &[kind, key, value]),
+                "{refused:?}"
+            );
+            names_the_five(&refused.to_string());
         }
     }
     for shipped in WORK_STATUSES {
-        match refused("topic:alpha", &format!("status_word/{shipped}"), "someday") {
-            MemoryError::RemapsShippedWord { word, value } => {
-                assert_eq!((word.as_str(), value.as_str()), (shipped, "someday"));
-            }
-            other => panic!("{shipped}: {other:?}"),
+        {
+            let refused = refused("topic:alpha", &format!("status_word/{shipped}"), "someday");
+            assert!(
+                refused.says_no("RemapsShippedWord", &[shipped, "someday"]),
+                "{refused:?}"
+            );
         }
     }
 }

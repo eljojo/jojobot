@@ -114,10 +114,7 @@ pub async fn an_app_claim_is_not_rewritten_in_place(store: &LogMemory) {
             .update_fact(&written.address(), patch, &other_caller())
             .await
             .expect_err("an app's claim is not rewritten in place");
-        assert!(
-            matches!(refused, MemoryError::AppClaimRewritten { .. }),
-            "{refused:?}"
-        );
+        assert!(refused.says_no("AppClaimRewritten", &[]), "{refused:?}");
     }
     let untouched = read_back(store, &subject, &written.id).await;
     assert_eq!(untouched.content, "deploy event: host host-alpha");

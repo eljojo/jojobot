@@ -129,28 +129,12 @@ fn an_archive_is_refused_by_the_first_guard_it_meets() {
         Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
     // 2. A record the build supplies has no row to archive.
-    assert_eq!(
-        told("view:loops", "why"),
-        Err(MemoryError::SuppliedHandle {
-            attempted: "view:loops".into()
-        })
-    );
+    assert!(told("view:loops", "why").says_no("SuppliedHandle", &["view:loops"]));
     // 2. A thing folded into another names where it went.
-    assert_eq!(
-        told("person:lisa", "why"),
-        Err(MemoryError::AlreadyMerged {
-            attempted: "person:lisa".into(),
-            into: "person:homer".into(),
-        })
-    );
+    assert!(told("person:lisa", "why").says_no("AlreadyMerged", &["person:lisa", "person:homer"]));
     // 3. A second archive is refused, and keeps the first reason.
     let again = prepare_archive(&archived_world(), &archive("person:marge", "why"), at());
-    assert_eq!(
-        again,
-        Err(MemoryError::AlreadyArchived {
-            attempted: "person:marge".into()
-        })
-    );
+    assert!(again.says_no("AlreadyArchived", &["person:marge"]));
 }
 
 #[test]
@@ -160,25 +144,18 @@ fn a_restore_is_refused_by_the_first_guard_it_meets() {
         prepare_restore(&state, "session:alpha", &bot()),
         Err(MemoryError::InvalidSubject(_))
     ));
-    assert_eq!(
-        prepare_restore(&state, "view:loops", &bot()),
-        Err(MemoryError::SuppliedHandle {
-            attempted: "view:loops".into()
-        })
+    assert!(
+        prepare_restore(&state, "view:loops", &bot()).says_no("SuppliedHandle", &["view:loops"])
     );
     assert!(matches!(
         prepare_restore(&state, "person:maggie", &bot()),
         Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
-    assert!(matches!(
-        prepare_restore(&state, "person:lisa", &bot()),
-        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
-    ));
-    assert_eq!(
-        prepare_restore(&state, "person:marge", &bot()),
-        Err(MemoryError::NotArchived {
-            attempted: "person:marge".into()
-        })
+    assert!(
+        prepare_restore(&state, "person:lisa", &bot()).says_no("AlreadyMerged", &["person:homer"])
+    );
+    assert!(
+        prepare_restore(&state, "person:marge", &bot()).says_no("NotArchived", &["person:marge"])
     );
 }
 
@@ -189,10 +166,7 @@ fn a_restore_at_a_supplied_handle_is_refused_and_writes_nothing() {
     let refusal = prepare_restore(&world(), "view:loops", &bot())
         .map(|(events, _)| events)
         .expect_err("a supplied record has no row to restore");
-    assert!(matches!(
-        refusal,
-        MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"
-    ));
+    assert!(refusal.says_no("SuppliedHandle", &["view:loops"]));
 }
 
 /// An archive writes the object with the reason, trimmed, and the moment, and
@@ -343,10 +317,10 @@ fn a_replacement_of_prose_is_refused_by_the_first_guard_it_meets() {
         events.as_slice(),
         [ClaimEvent::ObjectRevised { object, .. }] if object.0 == "supplied/view:loops"
     ));
-    assert!(matches!(
-        prepare_set_prose(&state, &prose("person:lisa", "words")),
-        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
-    ));
+    assert!(
+        prepare_set_prose(&state, &prose("person:lisa", "words"))
+            .says_no("AlreadyMerged", &["person:homer"])
+    );
 }
 
 /// The page is replaced whole by the text as the store keeps it, which is handed
@@ -393,10 +367,7 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
         edit("view:loops", &rename_to("Loops")),
         Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "view:loops"
     ));
-    assert!(matches!(
-        edit("person:lisa", &rename_to("Lisa")),
-        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
-    ));
+    assert!(edit("person:lisa", &rename_to("Lisa")).says_no("AlreadyMerged", &["person:homer"]));
     // The write guard is asked before the patch is validated: a name that collides
     // with another thing's is blocked even though the same patch carries a crm
     // that is no reference.
@@ -852,15 +823,13 @@ fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
     );
     // The control: the same object, asked by the app that owns it, is refused for its state,
     // so the state refusal exists to be sat behind the ownership one.
-    assert_eq!(
+    assert!(
         prepare_restore(
             &bound_world(false),
             "person:marge",
             &Actor::App(app("alpha"))
         )
-        .map(|(events, _)| events),
-        Err(MemoryError::NotArchived {
-            attempted: "person:marge".into()
-        })
+        .map(|(events, _)| events)
+        .says_no("NotArchived", &["person:marge"])
     );
 }

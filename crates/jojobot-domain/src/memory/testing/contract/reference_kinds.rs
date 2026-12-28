@@ -35,12 +35,12 @@ pub async fn waiting_on_naming_work_is_refused_toward_depends_on(store: &LogMemo
         .capture(sets_key(&waiter, "waiting_on", other.as_str()))
         .await
     {
-        Err(MemoryError::BreaksType { key, instead, .. }) => {
-            assert_eq!(key, "waiting_on");
-            assert_eq!(
-                &*instead,
-                ["depends_on".to_string()],
-                "the refusal names the reference list that takes a work handle"
+        Err(refused) if refused.is("BreaksType") => {
+            let said = refused.to_string();
+            assert!(said.contains("'waiting_on' holds"), "{said}");
+            assert!(
+                said.contains("fits `depends_on` on"),
+                "the refusal names the reference list that takes a work handle: {said}"
             );
         }
         other => panic!("a work handle under waiting_on must be refused, got {other:?}"),

@@ -24,7 +24,7 @@ pub use question::{Question, parse_date};
 pub use recalled::RecalledView;
 pub use runs::{Listed, runs_of};
 pub use search::{SearchQuestion, Searched};
-pub use view::{Board, ViewAnswer, ViewOutcome, narrows_nothing_words, run_view};
+pub use view::{Board, ViewAnswer, ViewOutcome, narrows_nothing, run_view};
 pub use working_on::{Declaration, declarations};
 
 use std::sync::Arc;

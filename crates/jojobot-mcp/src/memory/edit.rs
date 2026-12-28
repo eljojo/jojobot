@@ -233,10 +233,9 @@ impl Jojobot {
                     .or(patch.provenance.take());
             }
             match lay(turn, &mut patch) {
-                Err(
-                    refused @ (MemoryError::UnsourcedObservation
-                    | MemoryError::UnconfirmedPromotion),
-                ) => {
+                Err(refused)
+                    if refused.is("UnsourcedObservation") || refused.is("UnconfirmedPromotion") =>
+                {
                     turn.back_to(&start);
                     patch.provenance = Some(Provenance::Inference);
                     let laid = lay(turn, &mut patch);

@@ -166,7 +166,7 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
     };
     let refused = store.capture(number("4")).await;
     assert!(
-        matches!(refused, Err(MemoryError::NumberTaken { .. })),
+        refused.says_no("NumberTaken", &[]),
         "a held number is refused: {refused:?}"
     );
     assert_eq!(next().await, 5, "a refused capture wrote nothing");
@@ -196,7 +196,7 @@ pub async fn numbers_are_held_as_stored(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::NumberTaken { .. })),
+        refused.says_no("NumberTaken", &[]),
         "an edit onto a held number is refused: {refused:?}"
     );
     assert_eq!(
@@ -320,7 +320,7 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(merged, Err(MemoryError::NumberTaken { .. })),
+        merged.says_no("NumberTaken", &[]),
         "a merge that would give two members one number is refused: {merged:?}"
     );
     let moved = store
@@ -334,13 +334,13 @@ pub async fn a_write_the_numbering_refuses_changes_nothing(store: &LogMemory) {
         )
         .await;
     assert!(
-        matches!(moved, Err(MemoryError::NumberTaken { .. })),
+        moved.says_no("NumberTaken", &[]),
         "a move under the collection with a held number is refused: {moved:?}"
     );
     let counter = DeclaredType::new("contract-atomic-counter", vec![Field::summing("number")]);
     let declared = store.declare_type(counter, None).await;
     assert!(
-        matches!(declared, Err(MemoryError::NumberTaken { .. })),
+        declared.says_no("NumberTaken", &[]),
         "a counter that makes parking hold 4 is refused: {declared:?}"
     );
     assert_eq!(

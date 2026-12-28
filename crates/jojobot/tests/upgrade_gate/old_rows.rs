@@ -8,9 +8,10 @@ use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{Letter, MailEvent, Post, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
-use jojobot_domain::mailbox::{MailboxError, MessageState, StateCounts, box_name};
+use jojobot_domain::mailbox::{MessageState, StateCounts, box_name};
 use jojobot_domain::memory::testing::resolve_handle;
 use jojobot_domain::memory::{EntityId, mention};
+use jojobot_domain::testing::SaysNo;
 use sqlx::{Column, Row};
 use std::collections::BTreeMap;
 
@@ -653,11 +654,12 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             let refused = reads
                 .mail(|post| post.named(&id).map(drop))
                 .expect("the memory is lent");
-            let Err(MailboxError::QuarantinedOnPurpose { by, reason, .. }) = refused else {
-                panic!("a message set aside is named as that: {refused:?}");
-            };
-            assert_eq!(Some(by.as_str()), row["quarantined_by"].as_deref());
-            assert_eq!(Some(reason.as_str()), row["quarantine_reason"].as_deref());
+            let words = ["quarantined_by", "quarantine_reason"].map(|key| row[key].as_deref());
+            let words = words.map(|word| word.expect("who set it aside, and why"));
+            assert!(
+                refused.says_no("QuarantinedOnPurpose", &words),
+                "{refused:?}"
+            );
             let decided = letter.steps.last().map(|step| step.at);
             assert_eq!(
                 decided,

@@ -1,5 +1,6 @@
 //! A capture decides over the booted State and only appends to the real log.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::{
     Arc,
@@ -12,7 +13,7 @@ use jojobot_domain::log::claims::{ClaimEvent, State};
 use jojobot_domain::log::{
     Append, BatchId, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
 };
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
 use super::Seam;
 use super::fixtures::{at, event};
@@ -184,16 +185,16 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
                 .any(|fact| fact.content == body)
         );
     }
-    assert!(matches!(
-        writes
+    assert!(
+        (writes
             .capture(build_new_fact(
                 capped,
                 "beta",
                 jiff::civil::date(2026, 11, 2)
             ))
-            .await,
-        Err(MemoryError::OverCapacity { .. })
-    ));
+            .await)
+            .says_no("OverCapacity", &[])
+    );
     assert_eq!(log.appends.load(Ordering::SeqCst), 4);
     assert_eq!(log.other.load(Ordering::SeqCst), 0);
     assert!(

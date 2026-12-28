@@ -87,10 +87,10 @@ fn citation_table(edit: bool) {
             None => {
                 let refused = answered.expect_err("a missing source writes no events");
                 match refused {
-                    MemoryError::UnknownFact { attempted, nearest } => {
-                        assert_eq!(attempted, "thing:alpha#f99");
-                        assert!(nearest.contains(&"thing:alpha#f1".to_string()));
-                    }
+                    MemoryError::Declined(_) => assert!(
+                        refused.says_no("UnknownFact", &["thing:alpha#f99", "thing:alpha#f1"]),
+                        "{refused:?}"
+                    ),
                     MemoryError::UnknownEntity { attempted, .. } => {
                         assert_eq!(attempted, "thing:gamma");
                     }

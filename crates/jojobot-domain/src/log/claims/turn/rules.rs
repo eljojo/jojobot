@@ -4,15 +4,15 @@
 use std::collections::BTreeMap;
 
 use super::super::job::SizeMeasure;
-use super::super::prepare::{self, chart::Chart, limits};
+use super::super::prepare::{self, chart::Chart, limits, limits::ClaimSize};
 use super::super::{ClaimBody, ClaimEvent, HeldRecord, KeyId, State};
 use super::Fields;
 use super::laid::{Laid, told};
 use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
 use crate::memory::{
-    self, EntityId, EntityKind, Fact, FactStatus, GUARDED_KEYS, MayWrite, MemoryError, authorship,
-    capacity, readiness, seats, types::DeclaredType,
+    self, EntityId, EntityKind, Fact, FactStatus, GUARDED_KEYS, MayWrite, MemoryError, Shown,
+    authorship, capacity, readiness, seats, types::DeclaredType,
 };
 
 /// One write, and what it is judged by.
@@ -200,12 +200,8 @@ impl Rules<'_> {
         {
             return Ok(());
         }
-        Err(MemoryError::SeatsFull {
-            subject: laid.handle.to_string(),
-            seats,
-            starred: held.len(),
-            seated: held.iter().filter_map(|record| was.fact(record)).collect(),
-        })
+        let seated = held.iter().filter_map(|record| was.shown(record));
+        Err(seats::seats_are_full(&laid.handle, seats, seated.collect()).into())
     }
 
     /// **A thought fits its room**: by its length, and by the live ones beside it. In a full room
@@ -256,13 +252,8 @@ impl Rules<'_> {
             None if laid.borrow && room.len() == capacity => return Ok(None),
             None => {}
         }
-        Err(MemoryError::RoomFull {
-            subject: laid.handle.to_string(),
-            live: room.len(),
-            capacity,
-            aged_out: aged.len(),
-            room: self.facts(room),
-        })
+        let (room, edit) = (self.facts(room), laid.before.is_some());
+        Err(memory::room_is_full(&laid.handle, room, capacity, aged.len(), edit).into())
     }
 
     /// The archive of the thought at `address`, when the room holds it and it holds no key that
@@ -285,7 +276,7 @@ impl Rules<'_> {
     fn facts(&self, records: Vec<HeldRecord>) -> Vec<Fact> {
         records
             .iter()
-            .filter_map(|held| self.was.fact(&held.record))
+            .filter_map(|held| self.was.shown(&held.record))
             .collect()
     }
 
@@ -308,14 +299,11 @@ impl Rules<'_> {
             !matches!(given_up, Some(ClaimEvent::RecordRevised { record, .. }) if *record == held.record)
         });
         let fits = capacity::fits(ceiling.limit, live.len(), adding, laid.borrow);
-        matches!(fits, capacity::Fits::No).then(|| MemoryError::OverCapacity {
-            subject: laid.handle.to_string(),
-            live: live.len(),
-            limit: ceiling.limit,
-            adding,
-            from_setting: ceiling.from == capacity::CeilingFrom::Setting,
-            records: self.facts(live),
-        })
+        let refused = || {
+            let held = self.facts(live);
+            capacity::past_its_ceiling(&laid.handle, ceiling, held, adding, false).into()
+        };
+        matches!(fits, capacity::Fits::No).then(refused)
     }
 
     /// **A need may not close a loop** (rule 768): the things it names, followed through what each
@@ -357,17 +345,59 @@ pub(in crate::log::claims) fn fits_an_answer(
     if now.size <= now.room || was.is_some_and(|was| now.size <= was.size) {
         return Ok(());
     }
-    let subject = fact.home.to_string();
-    Err(match now.row {
-        Some((size, room)) => MemoryError::ThingTooLarge {
-            subject,
-            size,
-            room,
-        },
-        None => MemoryError::ClaimTooLarge {
-            subject,
-            size: now.size,
-            room: now.room,
-        },
-    })
+    let ClaimSize { size, room, row } = now;
+    if let Some((size, room)) = row {
+        return Err(thing_too_large(&fact.home, size, room));
+    }
+    let say = format!(
+        "this claim would be {size} characters as a read serves it, and the most one answer can \
+         carry of a claim on '{}' is {room}. Shorten it ({} characters over); or split it into \
+         claims that each say one thing; or keep the long text on a document (add_entity of kind \
+         document, then put_document) and write a pointer claim that names it",
+        fact.home,
+        size - room
+    );
+    Err(too_large(
+        "ClaimTooLarge",
+        &fact.home,
+        "the claim",
+        say,
+        size,
+        room,
+    ))
+}
+
+/// **A thing's own row cannot be read back whole**, so no claim on it could be served either.
+pub(in crate::log::claims) fn thing_too_large(
+    thing: &EntityId,
+    size: usize,
+    room: usize,
+) -> MemoryError {
+    let say = format!(
+        "'{thing}' would be {size} characters as a read serves it before any claim on it, and the \
+         most one answer can carry of it is {room}. The thing's own name, aliases and keys are \
+         what is over ({} characters), not a claim. Make them smaller: send a shorter name, fewer \
+         or shorter aliases, or fewer keys in `sets`. On a thing that stands, shorten its name or \
+         aliases with update_entity, take keys off with update_fact and clear_fields, or keep the \
+         long text on a document (put_document) behind a pointer claim on another thing",
+        size - room
+    );
+    let what = "the thing's name, aliases and keys";
+    too_large("ThingTooLarge", thing, what, say, size, room)
+}
+
+fn too_large(
+    code: &'static str,
+    subject: &EntityId,
+    what: &str,
+    say: String,
+    size: usize,
+    room: usize,
+) -> MemoryError {
+    memory::decline(code, subject, say)
+        .showing("what_is_over", Shown::Word(what.to_string()))
+        .showing("size", Shown::Count(size))
+        .showing("room", Shown::Count(room))
+        .showing("over", Shown::Count(size - room))
+        .into()
 }

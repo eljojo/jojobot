@@ -46,13 +46,11 @@ pub async fn stands_for_must_name_facts_that_exist(store: &LogMemory) {
             &other_caller(),
         )
         .await;
-    let Err(MemoryError::UnknownFact { attempted, nearest }) = &refused else {
-        panic!("a mark naming no claim must be refused as a miss, got {refused:?}");
-    };
-    assert_eq!(attempted, &missing.to_string());
+    let (missing, there) = (format!("'{missing}'"), beta.address().to_string());
     assert!(
-        nearest.contains(&beta.address().to_string()),
-        "the addresses that DO exist are what makes it repairable: {nearest:?}"
+        refused.says_no("UnknownFact", &[&missing, &there]),
+        "a mark naming no claim is a miss, and the addresses that DO exist are what makes it \
+         repairable: {refused:?}"
     );
 
     // A home nobody has heard of is an entity miss, not a fact miss — the

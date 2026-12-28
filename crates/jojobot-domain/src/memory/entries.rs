@@ -1043,13 +1043,7 @@ mod tests {
             Some("writer"),
             &[],
         );
-        assert!(
-            matches!(
-                refused,
-                Err(crate::memory::MemoryError::TestimonyRewritten { .. })
-            ),
-            "{refused:?}"
-        );
+        assert!(refused.says_no("TestimonyRewritten", &[]), "{refused:?}");
     }
 
     /// **One predicate says a record is placed by an order key**: a claim on a

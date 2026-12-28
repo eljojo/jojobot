@@ -9,7 +9,7 @@ use crate::memory::EntityKind;
 use crate::memory::bot_request::{self, RequestBinding, request_binding};
 use crate::memory::filter::Test;
 use crate::session::role_agent::claim_lacks_required_agent;
-use crate::session::{self, RetiredBy, SessionError, SessionState};
+use crate::session::{self, RetiredBy, SessionState};
 use crate::text::FRESH_FOCUS;
 use crate::voucher::Voucher;
 
@@ -91,8 +91,6 @@ pub enum How {
 pub enum Refused {
     #[error(transparent)]
     Memory(#[from] MemoryError),
-    #[error(transparent)]
-    Run(#[from] SessionError),
     #[error("the name is no name of a run")]
     NoName,
     #[error("no run goes by that name")]
@@ -335,7 +333,7 @@ impl Turn<'_> {
     }
 
     /// Hand out the first key of a run, or another one of a run that has none.
-    fn open(&mut self, run: &RunId, bot: ObjectId, key: &str) -> Result<(), SessionError> {
+    fn open(&mut self, run: &RunId, bot: ObjectId, key: &str) -> Result<(), MemoryError> {
         let (run, verifier) = (run.clone(), Verifier::of(key));
         self.file(SessionEvent::SessionKeyIssued {
             run,
@@ -454,7 +452,7 @@ impl Turn<'_> {
 
     /// **A run lost its context, and stays the run it was**: it is taught anew, its chronology says
     /// so, and what it was handed is counted from here.
-    fn forget_context(&mut self, run: &RunId) -> Result<(), SessionError> {
+    fn forget_context(&mut self, run: &RunId) -> Result<(), MemoryError> {
         self.forget_teachings(run);
         self.first_write(run, "reported a compaction")?;
         let held = self.runs.written(&run.0)?;

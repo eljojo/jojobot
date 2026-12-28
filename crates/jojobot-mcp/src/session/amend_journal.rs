@@ -70,7 +70,7 @@ impl Jojobot {
             entry,
         } = match self.in_the_run(&caller, amend).await {
             Ok(told) => told,
-            Err(refused) => return self.run_declined("amend_journal", refused, &caller),
+            Err(refused) => return self.run_declined("amend_journal", refused),
         };
         let (session, said) = (after.card.0.as_str(), entry.text.as_str());
         let before =

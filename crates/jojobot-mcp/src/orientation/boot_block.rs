@@ -279,12 +279,10 @@ pub(super) fn claim_block(
             taken
         }
         Claim::Held { holder, until } => {
-            let renewed = (*until - jojobot_domain::session::LEASE_FRESHNESS).to_string();
-            let until = until.to_string();
-            let how = crate::memory::role_taken_way_forward(role, holder, &until, &renewed);
+            let how = jojobot_domain::session::role_taken(role, holder, *until).say;
             refused(
-                WayForward::retry(how),
-                serde_json::json!({ "holder": holder, "until": until }),
+                WayForward::retry(how + "."),
+                serde_json::json!({ "holder": holder, "until": until.to_string() }),
             )
         }
         Claim::Owned(owner) => refused(
@@ -359,25 +357,10 @@ impl Jojobot {
             ))
         };
         match refused {
-            Refused::Run(SessionError::Unreadable { what }) => {
-                tracing::warn!(%bot, what, "a run of the bot could not be read to list its runs");
-                Err(crate::answer::refuse(
-                    "BoardUnread",
-                    WayForward::person(crate::boundary::damaged(
-                        "start_here",
-                        &format!("a run of {bot}: {what}"),
-                    )),
-                    Some(serde_json::json!(bot.as_str())),
-                    serde_json::json!({}),
-                ))
-            }
             // Another write landed first, or a run could not be told that it lost its context: the
             // same call sent again is decided anew.
-            Refused::Memory(MemoryError::Conflict) | Refused::Run(SessionError::Conflict) => {
-                Err(unanswered())
-            }
-            Refused::Memory(MemoryError::Store(_) | MemoryError::Indeterminate)
-            | Refused::Run(SessionError::Store(_) | SessionError::Indeterminate) => {
+            Refused::Memory(MemoryError::Conflict) => Err(unanswered()),
+            Refused::Memory(MemoryError::Store(_) | MemoryError::Indeterminate) => {
                 tracing::warn!(error = %refused, %bot, "a start could not be decided or saved");
                 // A fresh run waits, and the rest of the boot serves; what a caller asked about a
                 // run it had is asked again.
@@ -399,9 +382,6 @@ impl Jojobot {
             }
             Refused::Memory(error) => Err(crate::memory::memory_declined("start_here", error)
                 .unwrap_or_else(|_| unanswered())),
-            Refused::Run(error) => {
-                Err(crate::session::session_declined(error, "").unwrap_or_else(|_| unanswered()))
-            }
             Refused::NoName => started(format!(
                 "That is not a run name jojobot mints, and a name is not a key either. jojobot \
                  will not correct one, because correcting it means guessing which session you \

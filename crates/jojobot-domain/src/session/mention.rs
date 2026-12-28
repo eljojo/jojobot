@@ -16,12 +16,13 @@
 use crate::log::claims::Written;
 use crate::memory::mention;
 
-use super::SessionError;
+use super::no_entry_to_keep;
+use crate::memory::MemoryError;
 
 /// **The refusal a session's text gets when it carries the stored mark** (see
 /// [`mention::forged_refusal`]).
-fn refuse_forged(text: &[&str]) -> Result<(), SessionError> {
-    mention::forged_refusal(text).map_or(Ok(()), |told| Err(SessionError::InvalidEntry(told)))
+fn refuse_forged(text: &[&str]) -> Result<(), MemoryError> {
+    mention::forged_refusal(text).map_or(Ok(()), |told| Err(no_entry_to_keep(told)))
 }
 
 /// **The text as the chronology reads it back once it is stored.** A mention in
@@ -30,23 +31,22 @@ fn refuse_forged(text: &[&str]) -> Result<(), SessionError> {
 /// since reads back as the new one: the words come back different from the words
 /// sent. A caller that must recognise an entry it wrote compares with this, made
 /// of the two steps the session verbs take on a write and on a read.
-pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, SessionError> {
-    let store = |e: crate::memory::MemoryError| SessionError::Store(e.to_string());
+pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, MemoryError> {
     reads
         .at(|claims| {
             let kinds = claims.kind_set();
             let stored = mention::resolved(&kinds, text, &Written(claims))
-                .map_err(|_| SessionError::KindsNeverLoaded)?;
+                .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })?;
             Ok(mention::rendered(&kinds, &stored, claims))
         })
-        .map_err(store)?
+        .and_then(|read| read)
 }
 
 /// **The text as it is stored**: each mention resolved to the badge its row wears.
-pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, SessionError> {
+pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, MemoryError> {
     refuse_forged(&[text])?;
     mention::resolved(&claims.kind_set(), text, &Written(claims))
-        .map_err(|_| SessionError::KindsNeverLoaded)
+        .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })
 }
 
 /// **The text as a reader sees it**: each stored mention becomes the handle its

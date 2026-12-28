@@ -2,7 +2,7 @@
 //! thought's content and details together, in characters, against the
 //! container's own cap or the default one.
 
-use crate::memory::{DEFAULT_THOUGHT_BODY_CAP, EntityId, MemoryError, refuses_thought_over_cap};
+use crate::memory::{DEFAULT_THOUGHT_BODY_CAP, EntityId, refuses_thought_over_cap};
 
 /// The length and the cap the refusal names, or `None` when the thought lands.
 fn refused(
@@ -18,7 +18,15 @@ fn refused(
         cap,
         capacity,
     ) {
-        Some(MemoryError::ThoughtTooLong { len, cap, .. }) => Some((len, cap)),
+        Some(refused) if refused.code == "ThoughtTooLong" => {
+            let said = refused.to_string();
+            let after = |word: &str| {
+                let rest = said.split_once(word).expect(word).1;
+                let digits = rest.split(|c: char| !c.is_ascii_digit()).next();
+                digits.unwrap().parse().unwrap()
+            };
+            Some((after(" are "), after("cap of ")))
+        }
         Some(other) => panic!("expected ThoughtTooLong, got {other:?}"),
         None => None,
     }

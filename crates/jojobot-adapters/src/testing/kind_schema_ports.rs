@@ -5,6 +5,7 @@ use jojobot_domain::memory::types::{DeclaredType, Field, Kinds, Origin, ValueTyp
 use jojobot_domain::memory::{
     Boot, EntityId, EntityKind, MemoryError, NewEntity, Provenance, graph, kinds,
 };
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 /// The retained kind identity is an import fixture, since no caller declares
@@ -752,20 +753,12 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
             &caller,
         )
         .await;
-    let Err(MemoryError::BreaksType {
-        name,
-        key,
-        wanted,
-        value,
-        ..
-    }) = &refused
-    else {
-        panic!("a handle of the wrong kind must be refused, got {refused:?}");
-    };
-    assert_eq!(name, "booked-stay", "the refusal names the kind");
-    assert_eq!(key, "stay_venue", "and the key");
-    assert_eq!(wanted, "reference:place", "and what the key wanted");
-    assert_eq!(value, &person.to_string(), "and what was sent");
+    let sent = person.to_string();
+    let named = ["booked-stay", "stay_venue", "reference:place", &sent];
+    assert!(
+        refused.says_no("BreaksType", &named),
+        "the refusal names the kind, the key, what the key wanted and what was sent: {refused:?}"
+    );
 
     // ② The refused record is as it was.
     let held = store.reads.fields(&stay).expect("fields read");
@@ -806,7 +799,7 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
         )
         .await;
     assert!(
-        matches!(&wrong_on_sketch, Err(MemoryError::BreaksType { key, .. }) if key == "stay_venue"),
+        wrong_on_sketch.says_no("BreaksType", &["stay_venue"]),
         "the wrong kind is refused on a thing that fits nothing, got {wrong_on_sketch:?}"
     );
 
@@ -838,7 +831,7 @@ async fn a_write_cannot_put_a_value_the_kind_refuses() {
             .capture(said(&[("stay_venue", person.as_str())], "moved it", on))
             .await;
         assert!(
-            matches!(&captured, Err(MemoryError::BreaksType { key, .. }) if key == "stay_venue"),
+            captured.says_no("BreaksType", &["stay_venue"]),
             "a capture carrying the wrong kind is refused, got {captured:?}"
         );
     }
@@ -924,25 +917,19 @@ async fn a_closed_set_refuses_a_write_outside_it() {
         .writes
         .update_fact(&opened.address(), setting("shipped"), &caller)
         .await;
-    let Err(MemoryError::BreaksType {
-        name,
-        key,
-        wanted,
-        value,
-        ..
-    }) = &refused
-    else {
-        panic!("a value outside the set must be refused, got {refused:?}");
-    };
-    assert_eq!(name, "design-job", "the refusal names the kind");
-    assert_eq!(key, "job_stage", "and the key");
-    for allowed in ["draft", "building", "done"] {
-        assert!(
-            wanted.contains(allowed),
-            "and every value the caller may write: {wanted:?}"
-        );
-    }
-    assert_eq!(value, "shipped", "and what was sent");
+    let named = [
+        "design-job",
+        "job_stage",
+        "draft",
+        "building",
+        "done",
+        "shipped",
+    ];
+    assert!(
+        refused.says_no("BreaksType", &named),
+        "the refusal names the kind, the key, every value the caller may write and what was sent: \
+         {refused:?}"
+    );
 
     // ③ The record is as it was.
     let kept = store.reads.fields(&sketchbook).expect("fields read");
@@ -1031,11 +1018,10 @@ async fn a_supersede_that_breaks_a_fit_is_refused_and_a_retraction_is_not() {
             &caller,
         )
         .await;
-    let Err(MemoryError::BreaksFit { name, keys }) = &refused else {
-        panic!("moving a record past must cost what a clear costs, got {refused:?}");
-    };
-    assert_eq!(name, "stall-run");
-    assert!(keys.contains(&"season".to_string()), "{keys:?}");
+    assert!(
+        refused.says_no("BreaksFit", &["stall-run", "season"]),
+        "moving a record past must cost what a clear costs, got {refused:?}"
+    );
     assert_eq!(
         status_of(&store, &held, &seasonal.id).await,
         FactStatus::Active,
@@ -1180,7 +1166,7 @@ async fn a_boot_does_not_destroy_a_schema_named_like_a_shipped_kind() {
         )
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::ShippedType { .. })),
+        refused.says_no("ShippedType", &[]),
         "a shipped kind's name holds its own type: {refused:?}"
     );
 

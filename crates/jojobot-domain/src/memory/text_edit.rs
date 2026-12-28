@@ -97,11 +97,22 @@ pub fn apply_text_edit(
         .filter(|at| current[*at..].starts_with(edit.find.as_str()))
         .collect();
     let [start] = starts[..] else {
-        return Err(MemoryError::TextEditMatches {
-            address: address.to_string(),
-            field: edit.field.as_str().to_string(),
-            found: starts.len(),
-        });
+        let (found, field, home) = (starts.len(), edit.field.as_str(), &address.home);
+        let way = match found {
+            0 => format!(
+                "Read the {field} with recall (subject: \"{home}\", facts: true), then send \
+                 `find` with words that occur in it. The match is exact and case-sensitive"
+            ),
+            _ => "Send a longer `find`, with the words around the place you mean".to_string(),
+        };
+        let say = format!(
+            "the text to find occurs {found} times in the {field} of {address}, and it has to \
+             occur exactly once. {way}"
+        );
+        let refused = super::decline("TextEditMatches", address, say);
+        return Err(refused
+            .showing("matches", super::Shown::Count(found))
+            .into());
     };
     let end = start + edit.find.len();
     let text = format!("{}{}{}", &current[..start], edit.replace, &current[end..]);
@@ -148,10 +159,7 @@ pub fn read_text_edit(
     edit: &TextEdit,
     expected_revision: Option<usize>,
 ) -> Result<TextRead, MemoryError> {
-    let newest = chain.last().ok_or_else(|| MemoryError::UnknownFact {
-        attempted: address.to_string(),
-        nearest: Vec::new(),
-    })?;
+    let newest = (chain.last()).ok_or_else(|| super::no_such_claim(address, Vec::new()))?;
     if let Some(refused) = super::refuses_a_stale_revision(address, expected_revision, chain.len())
     {
         return Err(refused);
@@ -171,6 +179,7 @@ pub fn read_text_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::SaysNo;
 
     fn address() -> FactAddress {
         FactAddress::new(
@@ -206,21 +215,23 @@ mod tests {
     #[test]
     fn a_find_that_matches_twice_is_refused_with_the_count() {
         let refused = apply_text_edit(&address(), "one two one", &edit("one", "1"));
-        match refused {
-            Err(MemoryError::TextEditMatches { found, field, .. }) => {
-                assert_eq!(found, 2);
-                assert_eq!(field, "details");
-            }
-            other => panic!("two occurrences were {other:?}"),
+        {
+            assert!(
+                refused.says_no("TextEditMatches", &["occurs 2 times", "details"]),
+                "{refused:?}"
+            );
         }
     }
 
     /// **Occurrences that overlap count.** `aa` starts at two places in `aaa`.
     #[test]
     fn occurrences_that_overlap_are_counted() {
-        match apply_text_edit(&address(), "aaa", &edit("aa", "b")) {
-            Err(MemoryError::TextEditMatches { found, .. }) => assert_eq!(found, 2),
-            other => panic!("overlapping occurrences were {other:?}"),
+        {
+            let refused = apply_text_edit(&address(), "aaa", &edit("aa", "b"));
+            assert!(
+                refused.says_no("TextEditMatches", &["occurs 2 times"]),
+                "{refused:?}"
+            );
         }
     }
 
@@ -228,9 +239,12 @@ mod tests {
     /// so a different case is no occurrence.
     #[test]
     fn a_find_that_matches_nothing_is_refused_with_a_count_of_zero() {
-        match apply_text_edit(&address(), "Typo here", &edit("typo", "fix")) {
-            Err(MemoryError::TextEditMatches { found, .. }) => assert_eq!(found, 0),
-            other => panic!("no occurrence was {other:?}"),
+        {
+            let refused = apply_text_edit(&address(), "Typo here", &edit("typo", "fix"));
+            assert!(
+                refused.says_no("TextEditMatches", &["occurs 0 times"]),
+                "{refused:?}"
+            );
         }
     }
 

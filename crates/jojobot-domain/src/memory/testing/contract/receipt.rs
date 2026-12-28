@@ -56,7 +56,7 @@ pub async fn settling_an_inference_needs_a_receipt(store: &LogMemory) {
             .await
             .expect_err("a settling with no receipt must be refused");
         assert!(
-            matches!(err, MemoryError::UnreceiptedSettling),
+            err.says_no("UnreceiptedSettling", &[]),
             "expected UnreceiptedSettling (confirmed_by_user {confirmed_by_user}), got {err:?}"
         );
     }
@@ -194,7 +194,7 @@ pub async fn reopening_takes_the_receipt_off_and_the_history_keeps_it(store: &Lo
         .update_fact(&guess.address(), settle(None), &other_caller())
         .await
         .expect_err("a second settling needs a receipt of its own");
-    assert!(matches!(err, MemoryError::UnreceiptedSettling), "{err:?}");
+    assert!(err.says_no("UnreceiptedSettling", &[]), "{err:?}");
 }
 
 /// **An edit that says nothing about the receipt leaves it**, and a capture
@@ -267,7 +267,7 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMem
         .await
         .expect_err("a receipt on a claim left open must be refused");
     assert!(
-        matches!(err, MemoryError::ReceiptWithoutSettling),
+        err.says_no("ReceiptWithoutSettling", &[]),
         "expected ReceiptWithoutSettling, got {err:?}"
     );
     let untouched = read_back(store, &guess.subject, &guess.id).await;
@@ -287,7 +287,7 @@ pub async fn a_receipt_goes_only_with_a_claim_that_stands_settled(store: &LogMem
         .await
         .expect_err("a receipt beside a reopening must be refused");
     assert!(
-        matches!(err, MemoryError::ReceiptWithoutSettling),
+        err.says_no("ReceiptWithoutSettling", &[]),
         "expected ReceiptWithoutSettling, got {err:?}"
     );
     let held = read_back(store, &guess.subject, &guess.id).await;
@@ -331,7 +331,7 @@ pub async fn a_capture_that_lands_open_is_refused_a_receipt(store: &LogMemory) {
             .await
             .expect_err("a receipt on a capture that lands open must be refused");
         assert!(
-            matches!(err, MemoryError::ReceiptWithoutSettling),
+            err.says_no("ReceiptWithoutSettling", &[]),
             "expected ReceiptWithoutSettling (standing {standing:?}), got {err:?}"
         );
     }

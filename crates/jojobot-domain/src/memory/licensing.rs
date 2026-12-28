@@ -677,7 +677,7 @@ pub(super) fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> Strin
     match may {
         MayWrite::Subject => format!("only '{subject}' itself may write it"),
         MayWrite::DifferentIdentity => {
-            "only a different identity may raise or lower it".to_string()
+            "only a different identity may raise or lower it: ask another bot, or the operator".to_string()
         }
         MayWrite::Head { .. } if allowed.is_empty() =>
             "only a bot that heads the chart may write it, including its first value; no bot heads the chart yet".to_string(),
@@ -708,7 +708,8 @@ pub(super) fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> Strin
         ),
         MayWrite::RequestSpec if allowed.is_empty() => format!(
             "no bot is recorded above the target of '{subject}' to write it, or the request \
-             already holds its target_bot, which is fixed once set"
+             already holds its target_bot, which is fixed once set. Name a target_bot that has a \
+             manager recorded, or place that bot under a manager first"
         ),
         MayWrite::RequestSpec => format!(
             "only a bot above the target of '{subject}' may write it: {}",
@@ -722,7 +723,10 @@ pub(super) fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> Strin
             "no one writes it: jojobot works it out from each write of the spec of '{subject}'"
         ),
         MayWrite::Ancestor | MayWrite::Superior if allowed.is_empty() => {
-            format!("no bot is recorded above '{subject}' to write it")
+            format!(
+                "no bot is recorded above '{subject}' to write it. To give it a first manager, \
+                 send the handle of the bot it reports to"
+            )
         }
         MayWrite::Ancestor => format!("only a bot above '{subject}' may write it: {}", bots()),
         MayWrite::Superior => format!(
@@ -732,38 +736,40 @@ pub(super) fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> Strin
     }
 }
 
-/// The text of [`MemoryError::KeyNotYours`]. The different-identity relation
-/// keeps the words the four ceilings have always had.
-pub(super) fn key_not_yours(subject: &str, key: &str, may: MayWrite, allowed: &[String]) -> String {
-    match may {
-        MayWrite::DifferentIdentity => format!(
-            "'{subject}' cannot set its own {key}: only a different identity may raise or lower it"
-        ),
-        _ => format!(
-            "'{subject}' cannot write {key}: {}",
-            who_may(may, subject, allowed)
-        ),
-    }
-}
-
-/// The text of [`MemoryError::MergeCarriesGuardedKeys`].
-pub(super) fn merge_carries(
-    duplicate: &str,
-    survivor: &str,
-    keys: &str,
+/// **A key somebody else has to write** (rule 261): whose it is, and what opens the way when
+/// nobody holds it.
+pub(super) fn key_not_yours(
+    subject: &EntityId,
+    key: &str,
     may: MayWrite,
     allowed: &[String],
-) -> String {
-    match may {
-        MayWrite::DifferentIdentity => format!(
-            "merging '{duplicate}' into '{survivor}', the caller's own bot, would carry {keys} \
-             onto it: only a different identity may set it"
-        ),
-        _ => format!(
-            "merging '{duplicate}' into '{survivor}' would carry {keys} onto it, and {}",
-            who_may(may, survivor, allowed)
-        ),
+) -> MemoryError {
+    let who = who_may(may, subject.as_str(), allowed);
+    let mut say = format!("'{key}' on '{subject}' is not yours to write: {who}");
+    if matches!(allowed, [head] if head == subject.as_str()) {
+        say += &format!(
+            ". Others report to it already, so it heads a chart, and a head is placed by itself: \
+             make it without {key}, then write {key} as that bot"
+        );
     }
+    // A thought's ceiling is there on purpose.
+    if [THOUGHT_CAPACITY, THOUGHT_BODY_CAP, THOUGHT_AGES_AFTER_RUNS].contains(&key) {
+        say += &format!(". Ask for a change only when the job of '{subject}' has changed");
+    }
+    let named = Shown::Words(allowed.to_vec());
+    let refused = decline("KeyNotYours", subject, say);
+    refused.showing("who_may", named).into()
+}
+
+/// **A chart write that would put a bot under one of its own reports**, refused whoever asks
+/// (decision log 381).
+fn chart_cycle(subject: &EntityId, manager: impl std::fmt::Display) -> MemoryError {
+    let say = format!(
+        "naming '{manager}' as the manager of '{subject}' would put '{subject}' under one of its \
+         own reports. Name a manager that is not at or below it, or move '{manager}' out from under \
+         '{subject}' first"
+    );
+    decline("ChartCycle", subject, say).into()
 }
 
 /// **The refusal for a key `caller` may not write about `subject`.**
@@ -774,16 +780,13 @@ pub(super) fn refusal(
     lineage: Managers,
 ) -> MemoryError {
     match why {
-        Why::Cycle(manager) => MemoryError::ChartCycle {
-            subject: subject.to_string(),
-            manager,
-        },
-        Why::NotLicensed => MemoryError::KeyNotYours {
-            subject: subject.to_string(),
-            key: rule.key.to_string(),
-            may: worded_for(rule.may, subject.as_str(), rule.key, lineage),
-            allowed: who_may_write(rule.may, rule.key, subject, lineage),
-        },
+        Why::Cycle(manager) => chart_cycle(subject, manager),
+        Why::NotLicensed => key_not_yours(
+            subject,
+            rule.key,
+            worded_for(rule.may, subject.as_str(), rule.key, lineage),
+            &who_may_write(rule.may, rule.key, subject, lineage),
+        ),
     }
 }
 
@@ -861,10 +864,7 @@ pub fn refuses_merge_below_the_duplicate(
 ) -> Option<MemoryError> {
     above_survivor
         .contains(duplicate)
-        .then(|| MemoryError::ChartCycle {
-            subject: survivor.to_string(),
-            manager: duplicate.to_string(),
-        })
+        .then(|| chart_cycle(survivor, duplicate))
 }
 
 /// [`refuses_merge_carrying`] against a table of the caller's choosing.
@@ -913,18 +913,33 @@ pub fn refuses_merge_carrying_by(
     let clear_opens = barred
         .iter()
         .all(|rule| licensed(rule.may, rule.key, duplicate, caller, duplicate_lineage).is_ok());
-    Some(MemoryError::MergeCarriesGuardedKeys {
-        duplicate: duplicate.to_string(),
-        survivor: survivor.to_string(),
-        keys: barred
-            .iter()
-            .map(|rule| rule.key)
-            .collect::<Vec<_>>()
-            .join(", ")
-            .into(),
-        may: worded_for(first.may, judged.as_str(), first.key, chart),
-        allowed: who_may_write(first.may, first.key, judged, chart),
-        clear_opens,
-        judged_on_duplicate: judged == duplicate,
-    })
+    let keys: Vec<_> = barred.iter().map(|rule| rule.key).collect();
+    let keys = keys.join(", ");
+    let allowed = who_may_write(first.may, first.key, judged, chart);
+    let may = worded_for(first.may, judged.as_str(), first.key, chart);
+    let who = who_may(may, judged.as_str(), &allowed);
+    let ask = match allowed.is_empty() {
+        true => "",
+        false => ". Ask one who may to make this merge",
+    };
+    let mut say = format!(
+        "'{duplicate}' carries {keys}, and merging it into '{survivor}' would write that there: \
+         {who}{ask}"
+    );
+    if judged == duplicate {
+        say = format!(
+            "'{duplicate}' is a bot request and carries {keys}, which no bot may move onto \
+             '{survivor}': its target_bot is fixed, jojobot writes its generation and the bound app \
+             its status. Leave '{duplicate}' where it is, or make a new request for the bot"
+        );
+    } else if clear_opens {
+        // Archived and not cleared: the merge judges every key a claim wrote, and a clear is a
+        // write.
+        say += &format!(
+            ". Or archive the claim that sets {keys} on '{duplicate}' first: update_fact it with \
+             status archived, then merge again"
+        );
+    }
+    let refused = decline("MergeCarriesGuardedKeys", duplicate, say);
+    Some(refused.showing("who_may", Shown::Words(allowed)).into())
 }

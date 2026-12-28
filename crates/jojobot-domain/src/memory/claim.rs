@@ -342,10 +342,8 @@ pub fn refuses_role_write(
 ) -> Option<MemoryError> {
     if let Some(role_move) = role_move {
         return (state.holder.as_deref() != Some(role_move.claimant.as_str())).then(|| {
-            MemoryError::RoleNotHeld {
-                role: role.to_string(),
-                claimant: role_move.claimant.clone(),
-            }
+            let say = format!("'{role}' is not held by '{}'", role_move.claimant);
+            decline("RoleNotHeld", role, say).into()
         });
     }
     let (claimant, now) = crate::session::role_claim_in(fields)?;
@@ -356,11 +354,9 @@ pub fn refuses_role_write(
         now,
         crate::session::LEASE_FRESHNESS,
     ) {
-        crate::session::LeaseClaim::Refused { holder, until } => Some(MemoryError::RoleTaken {
-            role: role.to_string(),
-            holder,
-            until,
-        }),
+        crate::session::LeaseClaim::Refused { holder, until } => {
+            Some(crate::session::role_taken(role, &holder, until).into())
+        }
         crate::session::LeaseClaim::Taken => None,
     }
 }
@@ -383,7 +379,10 @@ pub fn check_promotion(
     // a correction, and refusing it would keep the wrong answer.
     let promoting = current != Provenance::Testimony && requested == Provenance::Testimony;
     if promoting && !confirmed_by_user {
-        return Err(MemoryError::UnconfirmedPromotion);
+        let say = "promoting a claim to testimony requires the user's explicit confirmation. This is \
+                   not a malformed call, and sending it again will not change the answer: ask, and \
+                   send it with confirmed_by_user only once they have actually said so";
+        return Err(decline("UnconfirmedPromotion", "", say).into());
     }
     Ok(())
 }
@@ -544,7 +543,12 @@ pub fn check_standing(
 ) -> Result<(), MemoryError> {
     let settling = current == Standing::Open && requested == Standing::Settled;
     if settling && receipt.is_none() {
-        return Err(MemoryError::UnreceiptedSettling);
+        let say = "settling an open claim requires a receipt: send `receipt` set to `{check: ...}` \
+                   (what was checked, written so another agent can run it again) or `{confirmed: \
+                   {on: YYYY-MM-DD, at: ...}}` (the operator confirmed it: the day, and where, a \
+                   message id or the session). Settling never changes who backs the claim, and \
+                   confirmed_by_user does not settle one: it only moves a claim to testimony";
+        return Err(decline("UnreceiptedSettling", "", say).into());
     }
     Ok(())
 }
@@ -955,12 +959,24 @@ pub fn settled_rewrite(
         (patch.session.as_deref(), written_in),
         (Some(caller), Some(writer)) if caller == writer
     );
-    let address = address.to_string();
+    let not_yours = |code, whose| {
+        let say = format!(
+            "{address} {whose}, so its words, its details and its fields are not rewritten in \
+             place: archive it with a reason (update_fact, status: archived, details), then capture \
+             the corrected claim with derived_from naming it. The original stays readable: recall \
+             the subject with history_record: {address}"
+        );
+        Some(decline(code, address, say).into())
+    };
     if fact.app_stamp.is_some() {
-        return (patch, Some(MemoryError::AppClaimRewritten { address }));
+        return (
+            patch,
+            not_yours("AppClaimRewritten", "was recorded by an app"),
+        );
     }
     if fact.provenance == Provenance::Testimony && !own {
-        return (patch, Some(MemoryError::TestimonyRewritten { address }));
+        let whose = "is testimony from an earlier session";
+        return (patch, not_yours("TestimonyRewritten", whose));
     }
     if rewrites_words {
         receipt::keep_on_rewrite(fact, &mut patch, own);
@@ -992,7 +1008,10 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     // validation is told about the missing provenance, the one thing no
     // amount of editing the words can fix.
     if patch.content.is_some() && patch.provenance.is_none() {
-        return Err(MemoryError::UnstatedProvenance);
+        let say = "another session cannot replace a claim's words without saying how they are known: \
+                   give 'provenance' — testimony, observation or inference — even to say it is known \
+                   as before. Only an inference you rewrite keeps its provenance when you send none";
+        return Err(decline("UnstatedProvenance", "", say).into());
     }
     if let Some(content) = &patch.content {
         validate_content(content)?;

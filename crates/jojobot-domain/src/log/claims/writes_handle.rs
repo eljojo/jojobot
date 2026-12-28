@@ -26,7 +26,6 @@ use crate::log::mail::{MailEvent, Post};
 use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::log::watch::{End, Landed, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
-use crate::mailbox::MailboxError;
 use crate::memory::{
     self as memory, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, mention, types,
@@ -102,9 +101,6 @@ fn answered<T>(decided: Result<T, MemoryError>) -> Result<Guarded<T>, MemoryErro
 
 /// What a write of the memory is refused with, by the rules here or by its caller's own.
 pub trait Refuses: From<MemoryError> + Send + 'static {
-    /// What a call that can answer this wrote, for who counts the writes.
-    const RAIL: Rail = Rail::Memory;
-
     /// How a call that answered this ended, as [`End`] tells it of the log's own errors.
     fn end(&self) -> End {
         End::Refused
@@ -120,31 +116,6 @@ impl Refuses for MemoryError {
             _ => End::Refused,
         }
     }
-}
-
-impl Refuses for MailboxError {
-    const RAIL: Rail = Rail::Mailboxes;
-
-    fn end(&self) -> End {
-        match self {
-            Self::Store(_) | Self::Indeterminate | Self::Conflict => End::StoreError,
-            _ => End::Refused,
-        }
-    }
-}
-
-/// **Why a piece of bookkeeping was not kept**: a count, or the moment a charter was read. No caller
-/// asked for it, so it is counted apart from what callers write.
-#[derive(Debug, thiserror::Error)]
-pub enum Unkept {
-    #[error(transparent)]
-    Memory(#[from] MemoryError),
-    #[error(transparent)]
-    Run(#[from] crate::session::SessionError),
-}
-
-impl Refuses for Unkept {
-    const RAIL: Rail = Rail::Bookkeeping;
 }
 
 /// The handle the object an admitted decision revised wears now.
@@ -294,8 +265,29 @@ impl Writes {
         run: Option<String>,
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
     ) -> Result<T, E> {
+        self.decide_as(Rail::Memory, by, run, decide).await
+    }
+
+    /// [`Self::decide`] of a piece of bookkeeping that no caller asked for, counted apart.
+    pub async fn keep(
+        &self,
+        by: Actor,
+        run: Option<String>,
+        keep: impl FnOnce(&mut Turn<'_>) -> Result<(), MemoryError> + Send + 'static,
+    ) -> Result<(), MemoryError> {
+        let keep = move |turn: &mut Turn<'_>| Ok((keep(turn)?, String::new()));
+        self.decide_as(Rail::Bookkeeping, by, run, keep).await
+    }
+
+    async fn decide_as<T: Send + 'static, E: Refuses>(
+        &self,
+        rail: Rail,
+        by: Actor,
+        run: Option<String>,
+        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), E> + Send + 'static,
+    ) -> Result<T, E> {
         let me = self.clone();
-        self.run(E::RAIL, Operation::Write, async move {
+        self.run(rail, Operation::Write, async move {
             me.port.settle().await.map_err(MemoryError::from)?;
             me.decided(by, run, decide).await
         })
@@ -308,22 +300,21 @@ impl Writes {
         &self,
         by: Actor,
         run: Option<String>,
-        act: impl Fn(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MailboxError>
+        act: impl Fn(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MemoryError>
         + Send
         + 'static,
-    ) -> Result<T, MailboxError> {
+    ) -> Result<T, MemoryError> {
         let (at, began) = (self.clock().now(), std::time::Instant::now());
         let looked = self.lent().families(|view| act(view.into(), at));
-        let looked = looked.map_err(MailboxError::from).and_then(|looked| looked);
+        let looked = looked.and_then(|looked| looked);
         if looked
             .as_ref()
             .is_ok_and(|looked| !looked.events.is_empty())
         {
-            return self
-                .decide(by, run, move |turn| Ok((turn.mail(act)?, String::new())))
-                .await;
+            let act = move |turn: &mut Turn<'_>| Ok((turn.mail(act)?, String::new()));
+            return self.decide_as(Rail::Mailboxes, by, run, act).await;
         }
-        let end = looked.as_ref().map_or_else(MailboxError::end, |_| End::Ok);
+        let end = looked.as_ref().map_or_else(MemoryError::end, |_| End::Ok);
         self.watched
             .ended(Rail::Mailboxes, Operation::Write, end, began);
         looked.map(|looked| looked.answer)
@@ -582,12 +573,21 @@ impl Writes {
                 .now
                 .is_the_operator(&request.folded, &turn.now.declared_types())
             {
-                let (folded, survivor) = (request.folded, request.survivor);
-                return Err(MemoryError::MergeWouldUnseatTheOperator { folded, survivor });
+                let say = format!(
+                    "'{}' is the instance's operator, a person of their own, so folding it into \
+                     another thing would leave the instance with none. Merge the other one into \
+                     it, or name another person as operator first",
+                    request.folded
+                );
+                let code = "MergeWouldUnseatTheOperator";
+                return Err(memory::decline(code, request.survivor, say).into());
             }
             if Post::from(turn.before).changes_readers(&request.folded, &into) {
-                let (folded, survivor) = (request.folded, request.survivor);
-                return Err(MemoryError::MergeWouldChangeWhoMayReadMail { folded, survivor });
+                let mail = mail_of(&request.folded);
+                let say =
+                    format!("{mail}. Merge it into one of its own kind, or leave both as they are");
+                let code = "MergeWouldChangeWhoMayReadMail";
+                return Err(memory::decline(code, request.survivor, say).into());
             }
             if memory::role_named_by(&request.folded).is_some() {
                 turn.change.folded_role = Some(storage_key_in(&turn.now, &plan.folded));
@@ -736,9 +736,7 @@ impl Writes {
             let patch = RoleWrite::Renew { claimant: run, at }.patch(address.home.slug());
             match self.update_fact(address, patch, &address.home).await {
                 Err(MemoryError::Conflict) if std::mem::take(&mut again) => {}
-                Err(MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }) => {
-                    return Ok(());
-                }
+                Err(no) if no.is("RoleTaken") || no.is("RoleNotHeld") => return Ok(()),
                 renewed => return renewed.map(drop),
             }
         }
@@ -841,13 +839,13 @@ impl Writes {
                     && (token != Some(expected.as_str())
                         || memory::guard::kept_override_reason(token, reason).is_none())
                 {
-                    return Err(MemoryError::RefusalForFoldMoves {
-                        incoming: Box::new(declared),
-                        moved,
-                        token: expected,
-                        reason_owed: token.is_some()
-                            && reason.is_none_or(|reason| reason.trim().is_empty()),
-                    });
+                    let owed = reason.is_none_or(|reason| reason.trim().is_empty());
+                    return Err(type_change::moves_a_fold(
+                        &declared.name,
+                        &moved,
+                        &expected,
+                        token.is_some() && owed,
+                    ));
                 }
             }
             let (declared, events) =
@@ -937,4 +935,12 @@ fn merge_decided(
         .chain([merged])
         .collect();
     Ok((plan, events))
+}
+
+/// Why a thing with mail stays in its kind.
+pub(super) fn mail_of(who: &EntityId) -> String {
+    format!(
+        "'{who}' has mail, and who may read mail goes by the kind of the one it was left for: a \
+         person's is private, a bot's is read by that bot, and nothing else has any"
+    )
 }

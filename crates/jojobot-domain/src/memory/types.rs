@@ -1472,17 +1472,38 @@ fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
 ///
 /// `held` is what the store has under this name now, or nothing when the name
 /// is free.
-pub fn guard_replacement(incoming: &DeclaredType, held: Option<Origin>) -> Result<(), MemoryError> {
-    if incoming.origin == Origin::Declared && held == Some(Origin::Shipped) {
-        return Err(MemoryError::ShippedType {
-            name: incoming.name.trim().to_string(),
-            // This function has no store to read one back from. A caller
-            // meeting this refusal is met again, by the store, with the
-            // displaced record attached when one exists.
-            displaced: None,
-        });
+///
+/// `displaced` is what a caller's own declaration of the name held when the software's took it over.
+pub fn guard_replacement(
+    incoming: &DeclaredType,
+    held: Option<Origin>,
+    displaced: impl FnOnce(&str) -> Option<Displaced>,
+) -> Result<(), MemoryError> {
+    if incoming.origin != Origin::Declared || held != Some(Origin::Shipped) {
+        return Ok(());
     }
-    Ok(())
+    let name = incoming.name.trim();
+    let mut say = format!(
+        "'{name}' is a type that ships with the software, and a shipped type is closed to callers: \
+         it cannot be extended, shrunk or replaced from here, so sending this call again will not \
+         change the answer. To see the keys '{name}' already has, call recall with answers_type: \
+         '{name}'. To declare a type of your own, call declare_type with a different name."
+    );
+    if let Some(Displaced {
+        fields,
+        replaced_on,
+        ..
+    }) = displaced(name)
+    {
+        let keys: Vec<_> = fields.iter().map(|field| field.key.as_str()).collect();
+        say += &format!(
+            " Before this: '{name}' held keys {}, declared by a caller, until {replaced_on}, when \
+             the software's own declaration took the name over. Those keys are gone from '{name}': \
+             declare them under a name of your own to keep them.",
+            keys.join(", ")
+        );
+    }
+    Err(super::decline("ShippedType", name, say).into())
 }
 
 /// One plain label: a name or a key. Both are stored as one cell and read back

@@ -74,7 +74,7 @@ impl Jojobot {
             ));
         }
         if let Some(Err(refused)) = focus.map(jojobot_domain::session::validate_focus) {
-            return session_declined(refused, caller.sid.as_str());
+            return memory_declined("journal", refused);
         }
         let pointed = args
             .working_on
@@ -122,7 +122,7 @@ impl Jojobot {
             unpointed,
         ) = match self.in_the_run(&caller, journal).await {
             Ok(told) => told,
-            Err(refused) => return self.run_declined("journal", refused, &caller),
+            Err(refused) => return self.run_declined("journal", refused),
         };
         let (session, now) = (after.card.0.as_str(), after.focus.as_str());
         if let Some(unread) = unpointed {
@@ -190,12 +190,10 @@ impl Jojobot {
         &self,
         verb: &'static str,
         refused: Refused,
-        caller: &Caller,
     ) -> Result<Answer, McpError> {
         match refused {
-            Refused::Run(refused) => session_declined(refused, caller.sid.as_str()),
             Refused::Memory(refused) => memory_declined(verb, refused),
-            other => Err(crate::answer::lane_error(SessionError::Store(
+            other => Err(crate::answer::lane_error(MemoryError::Store(
                 other.to_string(),
             ))),
         }

@@ -134,11 +134,29 @@ impl<'a> Chart<'a> {
         }
         let mut allowed: Vec<_> = role.parent.into_iter().collect();
         allowed.extend(heads);
-        Some(memory::MemoryError::HandleDeclined {
-            role: handle.clone(),
-            act: act.to_string(),
-            allowed,
-        })
+        let names: Vec<_> = allowed.iter().map(EntityId::as_str).collect();
+        let (say, fix_by) = match names.is_empty() {
+            true => (
+                format!(
+                    "this role object has no parent and the chart has no head, so no bot may \
+                     {act}. A person has to decide"
+                ),
+                memory::FixBy::Person,
+            ),
+            false => (
+                format!(
+                    "only the bot this role object belongs to or a bot heading the chart may \
+                     {act}: {}",
+                    names.join(", ")
+                ),
+                memory::FixBy::Change,
+            ),
+        };
+        Some(
+            memory::decline("HandleDeclined", handle, say)
+                .fixed_by(fix_by)
+                .into(),
+        )
     }
 
     /// **The bots that write into `subject`**: those that kept a thought in a

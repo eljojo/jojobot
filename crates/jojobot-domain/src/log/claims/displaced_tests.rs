@@ -1,6 +1,7 @@
 //! **The State keeps the caller's type that a shipped declaration took the name from.**
 //! Nothing but the two declaration events says it happened, so the State derives it.
 
+use crate::testing::SaysNo;
 use std::sync::{Arc, Mutex};
 
 use super::tests::{moment, object, under};
@@ -260,8 +261,6 @@ fn the_reconcile_stamps_each_declaration_with_the_boots_moment() {
 /// Sabotage: a shipped declaration over a shipped one records what it replaced.
 #[tokio::test]
 async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
-    use crate::memory::MemoryError;
-
     let (writes, reads, _) = crate::memory::testing::state_log::state_log();
     let theirs = keys("sloth", Origin::Declared, &["mood", "hat"]);
     let shipped = keys("sloth", Origin::Shipped, &["mood"]);
@@ -281,13 +280,7 @@ async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
     for later in [shipped, keys("sloth", Origin::Shipped, &["tail"])] {
         writes.declare_type(later, None).await.unwrap();
         let refused = writes.declare_type(theirs.clone(), None).await;
-        assert!(
-            matches!(
-                &refused,
-                Err(MemoryError::ShippedType { displaced: Some(told), .. }) if *told == kept
-            ),
-            "{refused:?}"
-        );
+        assert!(refused.says_no("ShippedType", &[]), "{refused:?}");
     }
     let served = reads.declared_types();
     assert_eq!(

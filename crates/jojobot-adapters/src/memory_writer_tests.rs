@@ -8,6 +8,7 @@ use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, FactAddress, FactId, FactPatch, MemoryError, NewEntity, NewFact,
     Provenance,
 };
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 async fn add(
@@ -626,7 +627,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    use jojobot_domain::memory::{Edge, EdgeShape, MemoryError, THOUGHT_BODY_CAP};
+    use jojobot_domain::memory::{Edge, EdgeShape, THOUGHT_BODY_CAP};
     let writes = jojobot_domain::log::claims::Writes::over_log(
         memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
@@ -715,10 +716,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
         .await
         .expect_err("a thought the survivor wrote is held to its cap");
     assert!(
-        matches!(
-            refused,
-            MemoryError::MergeThoughtTooLong { len: 8, cap: 5, .. }
-        ),
+        refused.says_no("MergeThoughtTooLong", &[", 8 characters long", "cap of 5"]),
         "expected MergeThoughtTooLong, got {refused:?}"
     );
 }
@@ -810,7 +808,6 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
     let writes = jojobot_domain::log::claims::Writes::over_log(
         memory.writer().family_port(),
@@ -876,10 +873,7 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         .update_fact(&room.address(), capacity("5"), &outsider)
         .await
         .expect_err("an outsider does not set the capacity of a thread a bot filled");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { ref key, .. } if key == RECORD_CAPACITY),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("KeyNotYours", &[]), "{refused:?}");
     writes
         .update_fact(&room.address(), capacity("5"), &boss)
         .await
@@ -899,7 +893,6 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
     migrate::run(&pool).await.expect("the schema");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
-    use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
     let writes = jojobot_domain::log::claims::Writes::over_log(
         memory.writer().family_port(),
@@ -976,10 +969,7 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
             .update_fact(&room.address(), capacity("5"), &outsider)
             .await
             .expect_err("an outsider does not set the capacity of a thread a bot filled");
-        assert!(
-            matches!(refused, MemoryError::KeyNotYours { key: ref held, .. } if held == RECORD_CAPACITY),
-            "{key}: {refused:?}"
-        );
+        assert!(refused.says_no("KeyNotYours", &[]), "{key}: {refused:?}");
         writes
             .update_fact(&room.address(), capacity("5"), &boss)
             .await

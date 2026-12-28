@@ -149,8 +149,7 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
     };
     let refused_in_other_bag = |outcome: Result<Vec<ClaimEvent>, MemoryError>, key: &str| {
         assert!(
-            matches!(&outcome, Err(MemoryError::KeyInOtherBag { key: named, .. })
-                if named == key),
+            outcome.says_no("KeyInOtherBag", &[]),
             "{key} is refused by name: {outcome:?}"
         );
     };

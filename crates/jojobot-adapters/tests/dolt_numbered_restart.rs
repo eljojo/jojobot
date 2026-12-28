@@ -1,5 +1,6 @@
 //! Numbered collections over the real store, across a restart.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::collections::BTreeMap;
 
@@ -7,9 +8,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, TestStore, booted, free_port, migrated_database};
-use jojobot_domain::memory::{
-    Entity, EntityId, Fact, Guarded, MemoryError, NewEntity, NewFact, guard,
-};
+use jojobot_domain::memory::{Entity, EntityId, Fact, Guarded, NewEntity, NewFact, guard};
 
 fn state(mut fact: NewFact) -> NewFact {
     fact.sets = fact.fields.keys().cloned().collect();
@@ -193,8 +192,7 @@ async fn prepare(store: &TestStore) {
         ))
         .await;
     assert!(
-        matches!(&refused, Err(MemoryError::NumberRetired { number: 5, next: 6, key, .. })
-            if key == "number"),
+        refused.says_no("NumberRetired", &["5", "6", "number"]),
         "a number issued and taken back is refused, naming the next: {refused:?}"
     );
     assert_eq!(
@@ -252,14 +250,7 @@ async fn dolt_keeps_a_retracted_members_number_issued_across_a_restart() {
         ))
         .await;
     assert!(
-        matches!(
-            &refused,
-            Err(MemoryError::NumberRetired {
-                number: 5,
-                next: 7,
-                ..
-            })
-        ),
+        refused.says_no("NumberRetired", &["5", "7"]),
         "the retracted number is refused after a restart: {refused:?}"
     );
 

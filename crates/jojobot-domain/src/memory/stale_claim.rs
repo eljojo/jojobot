@@ -16,9 +16,13 @@ pub fn refuses_a_stale_revision(
 ) -> Option<MemoryError> {
     expected
         .filter(|expected| *expected != current)
-        .map(|expected| MemoryError::StaleRevision {
-            address: address.to_string(),
-            expected,
-            current,
+        .map(|expected| {
+            let say = format!(
+                "{address} is at revision {current}, and this edit was made against revision \
+                 {expected}. Read the claim again with recall (history_record: \"{address}\") to \
+                 see what changed, then send the edit again with expected_revision: {current} if \
+                 it still stands"
+            );
+            decline("StaleRevision", address, say).into()
         })
 }

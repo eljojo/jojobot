@@ -8,12 +8,13 @@
 //! made now writes events and no row.
 
 use jiff::civil::date;
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::shared_database;
 
-use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, Provenance};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, Provenance};
 
 /// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
 /// writer's seam in its queue, and `Reads` answer from the State the seam holds.
@@ -133,7 +134,7 @@ async fn the_children_of_a_fold_are_served_under_its_survivor() {
         })
         .await;
     assert!(
-        matches!(&taken, Err(MemoryError::NumberTaken { holder, .. }) if holder == "person:lisa"),
+        taken.says_no("NumberTaken", &["person:lisa"]),
         "a number held under a folded parent stays held: {taken:?}"
     );
 }

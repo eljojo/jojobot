@@ -654,17 +654,19 @@ pub fn refuses_a_merge_of_a_document_and_a_thing(
     survivor: &EntityId,
 ) -> Option<MemoryError> {
     let is_document = |side: &EntityId| side.kind() == Some(EntityKind::DOCUMENT);
-    match (is_document(folded), is_document(survivor)) {
-        (true, false) => Some(MemoryError::DocumentMergedWithAThing {
-            document: folded.to_string(),
-            other: survivor.to_string(),
-        }),
-        (false, true) => Some(MemoryError::DocumentMergedWithAThing {
-            document: survivor.to_string(),
-            other: folded.to_string(),
-        }),
-        _ => None,
-    }
+    let (document, other) = match (is_document(folded), is_document(survivor)) {
+        (true, false) => (folded, survivor),
+        (false, true) => (survivor, folded),
+        _ => return None,
+    };
+    let say = format!(
+        "'{document}' is a document and '{other}' is not: a document merges only into another \
+         document. To bring the two together anyway, carry over by hand what you want: read \
+         '{document}' with read_document and capture what is wanted on '{other}', or write what is \
+         wanted from '{other}' into '{document}' with put_document. Then put the one you no longer \
+         need away with archive_entity"
+    );
+    Some(super::decline("DocumentMergedWithAThing", document, say).into())
 }
 
 /// **The records an order key places, in order**: every record that carries the

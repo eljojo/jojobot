@@ -520,8 +520,7 @@ async fn status_note(doc: &mut Doc) {
 async fn refusals(doc: &mut Doc) {
     doc.heading(2, "Refusals");
     doc.prose(
-        "One row per error kind in each of the three lanes, built from the sample the lane's own \
-         table of kinds holds: the error as it reads, then the answer the caller gets. The sample \
+        "One row per error kind, built from the sample the table of kinds holds: the error as it reads, then the answer the caller gets. The sample \
          data is placeholder text. **Not here:** a refusal written inline at the verb that raises \
          it, from data it only has at that moment. Its words appear in this file only where the \
          same words are in a description or an error kind's template.",
@@ -531,12 +530,12 @@ async fn refusals(doc: &mut Doc) {
         let reads = error.to_string();
         // **The three gated moves can only be raised by `update_fact`**, so the
         // sample is rendered as that verb answers it, not as `capture` would.
-        let verb = if matches!(
-            error,
-            jojobot_domain::memory::MemoryError::UnstatedProvenance
-                | jojobot_domain::memory::MemoryError::UnreceiptedSettling
-                | jojobot_domain::memory::MemoryError::UnconfirmedPromotion
-        ) {
+        let gated = [
+            "UnstatedProvenance",
+            "UnreceiptedSettling",
+            "UnconfirmedPromotion",
+        ];
+        let verb = if gated.iter().any(|code| error.is(code)) {
             "update_fact"
         } else {
             "capture"
@@ -545,29 +544,6 @@ async fn refusals(doc: &mut Doc) {
         doc.text(
             3,
             &format!("Memory refusal `{label}`"),
-            "text",
-            &format!("reads: {}\nanswer: {said}", sentence_per_line(&reads)),
-        );
-    }
-    for (label, error, _) in crate::mailboxes::declined::tests::mailbox_refusal_rows() {
-        let reads = error.to_string();
-        let said = answered(crate::mailboxes::declined::mailbox_declined(error));
-        doc.text(
-            3,
-            &format!("Mailbox refusal `{label}`"),
-            "text",
-            &format!("reads: {}\nanswer: {said}", sentence_per_line(&reads)),
-        );
-    }
-    for (label, error, _) in crate::session::declined::tests::session_refusal_rows() {
-        let reads = error.to_string();
-        let said = answered(
-            crate::session::declined::session_declined(error, "a1b2")
-                .map(crate::orientation::in_flight::testing::unmarked),
-        );
-        doc.text(
-            3,
-            &format!("Session refusal `{label}`"),
             "text",
             &format!("reads: {}\nanswer: {said}", sentence_per_line(&reads)),
         );
@@ -773,10 +749,10 @@ async fn corpus_origins_cover_rendered_surfaces() {
         1,
         "{charter}"
     );
-    let rows = crate::mailboxes::declined::tests::mailbox_refusal_rows();
+    let rows = crate::memory::declined::tests::memory_refusal_rows();
     assert!(!rows.is_empty());
     for (label, error, _) in rows {
-        let source = format!("Mailbox refusal `{label}`");
+        let source = format!("Memory refusal `{label}`");
         let entry = all
             .iter()
             .find(|entry| entry.origin == Origin::Refusal && entry.source == source)
@@ -834,9 +810,6 @@ async fn corpus_origins_cover_rendered_surfaces() {
     let mut expected_refusals = Vec::new();
     for (label, _, _) in crate::memory::declined::tests::memory_refusal_rows() {
         expected_refusals.push(format!("Memory refusal `{label}`"));
-    }
-    for (label, _, _) in crate::session::declined::tests::session_refusal_rows() {
-        expected_refusals.push(format!("Session refusal `{label}`"));
     }
     for source in expected_refusals {
         let entries: Vec<_> = all
@@ -921,7 +894,7 @@ async fn wrap_window_is_filled_at_every_served_origin() {
 #[tokio::test]
 async fn a8_the_corpus_reaches_the_real_refusal_rows() {
     let texts = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
-    let rows = crate::mailboxes::declined::tests::mailbox_refusal_rows();
+    let rows = crate::memory::declined::tests::memory_refusal_rows();
     assert!(!rows.is_empty());
     for (label, error, _) in rows {
         let rendered = error.to_string();
@@ -930,7 +903,7 @@ async fn a8_the_corpus_reaches_the_real_refusal_rows() {
             texts
                 .iter()
                 .any(|(_, text)| words(text).contains(&words(&rendered))),
-            "mailbox refusal {label} is missing"
+            "refusal {label} is missing"
         );
     }
 }

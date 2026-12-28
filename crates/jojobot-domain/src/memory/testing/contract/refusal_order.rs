@@ -169,7 +169,7 @@ pub async fn a_thought_over_its_cap_is_refused_before_a_full_room(store: &LogMem
     let too_long = build_new_fact(owner, "far too long for five", date(2026, 7, 3))
         .with_edge(Some(Edge::new(EdgeShape::Connection, second)));
     match store.capture(too_long).await {
-        Err(MemoryError::ThoughtTooLong { .. }) => {}
+        Err(refused) if refused.is("ThoughtTooLong") => {}
         other => panic!("the cap is judged before the room, got {other:?}"),
     }
 }
@@ -200,7 +200,7 @@ pub async fn a_full_room_is_refused_before_a_full_thread(store: &LogMemory) {
     let both = build_new_fact(thread, "breaks both limits", date(2026, 7, 4))
         .with_edge(Some(Edge::new(EdgeShape::Connection, second)));
     match store.capture(both).await {
-        Err(MemoryError::RoomFull { .. }) => {}
+        Err(refused) if refused.is("RoomFull") => {}
         other => panic!("the room is judged before the thread's records, got {other:?}"),
     }
 }
@@ -248,7 +248,8 @@ pub async fn a_missing_source_is_refused_before_a_held_role(store: &LogMemory) {
         .expect("the first claim lands");
     let rival = claim("epsilon").with_derived_from(Some(cited.clone()));
     match store.capture(rival).await {
-        Err(MemoryError::UnknownFact { attempted, .. }) if attempted == cited.to_string() => {}
+        Err(MemoryError::Declined(no))
+            if no.code == "UnknownFact" && no.about == cited.to_string() => {}
         other => panic!("the missing source is judged before the held role, got {other:?}"),
     }
 }

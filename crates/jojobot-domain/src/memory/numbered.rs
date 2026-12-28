@@ -208,6 +208,7 @@ pub fn refuses_numbering(
     after: Option<&Numbered>,
     touched: &BTreeSet<EntityId>,
     blank: &BTreeSet<EntityId>,
+    way: &str,
 ) -> Option<MemoryError> {
     let same_key = before
         .zip(after)
@@ -220,12 +221,7 @@ pub fn refuses_numbering(
                 .filter_map(|member| Some((member, whole_number(member.value.as_deref()?)?)))
                 .min_by(|a, b| a.0.handle.cmp(&b.0.handle))
         {
-            return Some(MemoryError::NumberFreed {
-                collection: old.collection.to_string(),
-                key: old.key.clone(),
-                number,
-                holder: member.handle.to_string(),
-            });
+            return Some(old.freed(number, &member.handle, way));
         }
         let new = after?;
         let mut unfit: Vec<String> = new
@@ -244,10 +240,16 @@ pub fn refuses_numbering(
             })
             .collect();
         unfit.sort();
-        return (!unfit.is_empty()).then(|| MemoryError::MembersBreakNumbering {
-            collection: new.collection.to_string(),
-            key: new.key.clone(),
-            members: unfit,
+        return (!unfit.is_empty()).then(|| {
+            let (of, key, unfit) = (&new.collection, &new.key, unfit.join(", "));
+            let say = format!(
+                "'{of}' cannot number its members by '{key}': {unfit}. Every member would hold a \
+                 positive whole number under {key}, and no two the same one. Give each of these a \
+                 number nobody else holds (a number given by mistake is taken back by retracting \
+                 the claim that gave it), or number {of} by a key they do not hold (numbers_by \
+                 names it), and then send this call again"
+            );
+            super::decline("MembersBreakNumbering", "", say).into()
         });
     }
     let old = before?;
@@ -297,13 +299,7 @@ pub fn refuses_numbering(
             .find(|other| !touched.contains(&other.handle))
             .or(rivals.first())
         {
-            return Some(MemoryError::NumberTaken {
-                collection: old.collection.to_string(),
-                key: old.key.clone(),
-                number,
-                holder: holder.handle.to_string(),
-                next: new.next(),
-            });
+            return Some(new.taken(number, &holder.handle, way));
         }
     }
     for handle in touched {
@@ -319,12 +315,7 @@ pub fn refuses_numbering(
         if old.withdrawn.contains(&number)
             && old_value(handle).and_then(whole_number) != Some(number)
         {
-            return Some(MemoryError::NumberRetired {
-                collection: old.collection.to_string(),
-                key: old.key.clone(),
-                number,
-                next: new.next(),
-            });
+            return Some(new.retired(number, way));
         }
     }
     for member in &old.members {
@@ -332,12 +323,7 @@ pub fn refuses_numbering(
             continue;
         };
         if new.holder_of(number).is_none() {
-            return Some(MemoryError::NumberFreed {
-                collection: old.collection.to_string(),
-                key: old.key.clone(),
-                number,
-                holder: member.handle.to_string(),
-            });
+            return Some(old.freed(number, &member.handle, way));
         }
     }
     None
@@ -347,32 +333,72 @@ pub fn refuses_numbering(
 pub fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<MemoryError> {
     folded.withdrawn.iter().copied().find_map(|number| {
         if let Some(holder) = survivor.holder_of(number) {
-            return Some(MemoryError::NumberTaken {
-                collection: survivor.collection.to_string(),
-                key: survivor.key.clone(),
-                number,
-                holder: holder.handle.to_string(),
-                next: survivor.next(),
-            });
+            return Some(survivor.taken(number, &holder.handle, ISSUED_TWICE));
         }
         survivor
             .withdrawn
             .contains(&number)
-            .then(|| MemoryError::NumberRetired {
-                collection: survivor.collection.to_string(),
-                key: survivor.key.clone(),
-                number,
-                next: survivor.next(),
-            })
+            .then(|| survivor.retired(number, ISSUED_TWICE))
     })
 }
 
-/// A held number keeps its holder in the collection through every write.
-pub fn freed_words(collection: &str, key: &str, number: &u64, holder: &str) -> String {
-    format!(
-        "'{collection}' numbers its members by '{key}', and this write would leave {holder} \
-         without {number}"
-    )
+/// How a write that would free a number goes on, for each kind of write.
+pub const EDITED: &str = "Send the number it holds, or change something else. An archived member \
+                          keeps its number. A number given by mistake is taken back with retract \
+                          on the claim that gave it, and then the right one can be given";
+pub const MOVED: &str = "Leave it where it is: send the rename again without the new `parent`. Or, \
+                         if it is retired, archive it with archive_entity: an archived member \
+                         keeps its number and its place";
+pub const MERGED: &str = "Archive the duplicate with archive_entity: an archived member keeps its \
+                          number. Or take back the claim that gave the number with retract, and \
+                          send the merge again: the survivor then holds what the duplicate \
+                          carried, and the number is not issued again";
+const ISSUED_TWICE: &str = "Leave both as they are, or archive the duplicate with \
+                            archive_entity: two collections that both issued a number do not merge";
+
+/// **A number names one member for ever**, and no token overrides that (rule 472).
+impl Numbered {
+    /// A write gives a number and can give another. A thing that moves or merges keeps the one it
+    /// has.
+    fn other_way(&self, way: &str) -> String {
+        match way == EDITED {
+            true => format!("The next free number is {}: send that", self.next()),
+            false => way.to_string(),
+        }
+    }
+
+    /// Another member holds it.
+    fn taken(&self, number: u64, holder: &EntityId, way: &str) -> MemoryError {
+        let (of, key, way) = (&self.collection, &self.key, self.other_way(way));
+        let say = format!(
+            "'{of}' numbers its members by '{key}', and {holder} already holds {number}. A number \
+             is never reused, even when its holder is archived, and no token overrides this. {way}. \
+             To read the holder, recall {of}/{number}"
+        );
+        super::decline("NumberTaken", "", say).into()
+    }
+
+    /// It was given once, and the claim that gave it was taken back.
+    fn retired(&self, number: u64, way: &str) -> MemoryError {
+        let (of, key, way) = (&self.collection, &self.key, self.other_way(way));
+        let say = format!(
+            "'{of}' numbers its members by '{key}', and {number} was issued before and taken back. \
+             A number is never reused, and no token overrides this. {way}. To see the numbers in \
+             use, recall {of}"
+        );
+        super::decline("NumberRetired", "", say).into()
+    }
+
+    /// The write would leave it with nobody.
+    fn freed(&self, number: u64, holder: &EntityId, way: &str) -> MemoryError {
+        let (of, key) = (&self.collection, &self.key);
+        let say = format!(
+            "'{of}' numbers its members by '{key}', and this write would leave {holder} without \
+             {number}. The number stays with {holder} while it is a member of {of}, and no token \
+             overrides this. {way}. To read the holder, recall {of}/{number}"
+        );
+        super::decline("NumberFreed", "", say).into()
+    }
 }
 
 /// The day every derived former handle carries. **No rename happened**: the
@@ -434,6 +460,7 @@ impl From<&Numbered> for Numbering {
 mod tests {
     use super::*;
     use crate::memory::Archived;
+    use crate::testing::SaysNo;
 
     fn handle(raw: &str) -> EntityId {
         EntityId(raw.to_string())
@@ -592,7 +619,7 @@ mod tests {
                 }
             }
         }
-        super::refuses_numbering(Some(before), Some(&after), &touched, &blank)
+        super::refuses_numbering(Some(before), Some(&after), &touched, &blank, EDITED)
     }
 
     #[derive(Default)]
@@ -613,6 +640,7 @@ mod tests {
                 self.new.as_ref(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
+                EDITED,
             )
         }
     }
@@ -710,11 +738,7 @@ mod tests {
     /// One line that names the refusal's variant, its holder and its number, so a
     /// row pins which refusal it is and not only whom it names.
     fn refusal_line(answer: Option<&MemoryError>) -> Option<String> {
-        answer.map(|refusal| match refusal {
-            MemoryError::NumberTaken { holder, number, .. } => format!("taken {holder} {number}"),
-            MemoryError::NumberFreed { holder, number, .. } => format!("freed {holder} {number}"),
-            other => panic!("not a numbering refusal: {other:?}"),
-        })
+        answer.map(crate::testing::numbering_said)
     }
 
     /// **Where a thing sits decides which numbers hold it, and a number moves
@@ -847,14 +871,7 @@ mod tests {
             value: Some("9".into()),
         }];
         assert!(
-            matches!(
-                refuses_numbering(&after, &again),
-                Some(MemoryError::NumberRetired {
-                    number: 9,
-                    next: 10,
-                    ..
-                })
-            ),
+            refuses_numbering(&after, &again).says_no("NumberRetired", &["9", "10"]),
             "9 stays issued after the fold"
         );
     }
@@ -936,16 +953,14 @@ mod tests {
         for (rule, founding, said) in rows {
             match (said, founding.refuses()) {
                 (Said::Lands, None) => {}
-                (Said::Breaks(named), Some(MemoryError::MembersBreakNumbering { members, .. })) => {
-                    for member in named {
-                        assert!(
-                            members.iter().any(|m| m.starts_with(member)),
-                            "{rule}: {members:?}"
-                        );
-                    }
+                (Said::Breaks(named), Some(refused)) => {
+                    let named: Vec<&str> = named.iter().map(|member| member.as_ref()).collect();
+                    let told = refused.says_no("MembersBreakNumbering", &named);
+                    assert!(told, "{rule}: {refused:?}");
                 }
-                (Said::Frees(holder), Some(MemoryError::NumberFreed { holder: named, .. })) => {
-                    assert_eq!(named, holder, "{rule}");
+                (Said::Frees(holder), Some(refused)) => {
+                    let told = refused.says_no("NumberFreed", &[holder]);
+                    assert!(told, "{rule}: {refused:?}");
                 }
                 (_, answer) => panic!("{rule}: {answer:?}"),
             }
@@ -978,14 +993,7 @@ mod tests {
             )
         };
         assert!(
-            matches!(
-                asking("9"),
-                Some(MemoryError::NumberRetired {
-                    number: 9,
-                    next: 10,
-                    ..
-                })
-            ),
+            asking("9").says_no("NumberRetired", &["9", "10"]),
             "9 stays issued: {:?}",
             asking("9")
         );

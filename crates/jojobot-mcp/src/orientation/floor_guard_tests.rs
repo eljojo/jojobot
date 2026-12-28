@@ -6,6 +6,7 @@ use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::{EntityId, FactAddress};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -464,10 +465,7 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
             }),
     )
     .await;
-    assert!(
-        matches!(refused, Err(MemoryError::BootTooHeavy { .. })),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
     assert_eq!(jojobot.reads.recall(&bot).unwrap(), before);
 }
 

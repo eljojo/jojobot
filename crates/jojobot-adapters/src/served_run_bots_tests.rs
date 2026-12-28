@@ -4,7 +4,8 @@
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::job;
-use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 fn day() -> jiff::civil::Date {
@@ -68,8 +69,7 @@ async fn a_fill_written_inside_a_run_is_the_runs_bots_by_the_sessions_state() {
         .update_fact(&address, raise(), &EntityId("bot:marge".into()))
         .await;
     assert!(
-        matches!(&refused, Err(MemoryError::KeyNotYours { key, allowed, .. })
-            if key == "record_capacity" && allowed.iter().any(|bot| bot == "bot:otto")),
+        refused.says_no("KeyNotYours", &["record_capacity", "bot:otto"]),
         "{refused:?}"
     );
     let admitted = writes

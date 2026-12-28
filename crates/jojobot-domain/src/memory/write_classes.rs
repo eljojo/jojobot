@@ -142,11 +142,14 @@ pub fn classes_for_write(
                 WriteClass::Sets
             }
             (Some(WriteClass::Sets), false) => {
-                return Err(MemoryError::KeyInOtherBag {
-                    key: key.to_string(),
-                    held: "a setting on the thing",
-                    named: "one of the record's own fields",
-                });
+                let say = format!(
+                    "'{key}' on this record is held as a setting on the thing, and this call names \
+                     it as one of the record's own fields. To change its value, send the same call \
+                     with '{key}' under `sets` and not under `fields`. To hold it as an own field \
+                     instead, clear it with clear_fields, which takes a key off whichever bag \
+                     holds it, then write it under `fields`"
+                );
+                return Err(decline("KeyInOtherBag", key, say).into());
             }
             // **An own field named as a setting MOVES to the setting bag in this
             // write.** It is the same key on the same record with the value the
@@ -338,15 +341,18 @@ pub fn guard_fit_resolved(
                                 resolved.get(&id).unwrap_or(&id).kind()
                             })
                     })
-                    .map(|other| other.key.clone())
-                    .collect::<Box<[String]>>();
-                return Err(MemoryError::BreaksType {
-                    name: declaration.name.clone(),
-                    instead,
-                    key: bad.key.clone(),
-                    wanted: bad.wanted(),
-                    value: bad.value,
-                });
+                    .map(|other| format!("`{}`", other.key))
+                    .collect::<Vec<_>>();
+                let mut refused =
+                    breaks_type(&declaration.name, &bad.key, &bad.wanted(), &bad.value);
+                if !instead.is_empty() {
+                    refused.say += &format!(
+                        ". This value fits {} on a '{}': send it there",
+                        instead.join(" or "),
+                        declaration.name
+                    );
+                }
+                return Err(refused.into());
             }
         }
         // **② The floor, and it is the REQUIRED keys alone.** A thing that held
@@ -368,10 +374,14 @@ pub fn guard_fit_resolved(
             .filter(|key| !after.contains_key(key))
             .collect();
         if !lost.is_empty() {
-            return Err(MemoryError::BreaksFit {
-                name: declaration.name.clone(),
-                keys: lost,
-            });
+            let say = format!(
+                "this would leave '{}' incomplete on this thing: it needs {}. Leave the key where \
+                 it is, or write what you meant under a key of your own: adding keys is never \
+                 refused, and a thing may carry anything beyond what a type asks for",
+                declaration.name,
+                lost.join(", ")
+            );
+            return Err(decline("BreaksFit", "", say).into());
         }
     }
     // **A project's list of columns has to hold every shipped status.** A board
@@ -391,16 +401,9 @@ pub fn guard_fit_resolved(
             .iter()
             .any(|shipped| !listed.iter().any(|column| column == shipped))
     {
-        return Err(MemoryError::BreaksType {
-            name: kind.to_string(),
-            instead: Box::default(),
-            key: kinds::COLUMNS.to_string(),
-            wanted: format!(
-                "a list holding every one of {}",
-                kinds::WORK_STATUSES.join(", ")
-            ),
-            value: value.clone(),
-        });
+        let every = kinds::WORK_STATUSES.join(", ");
+        let wanted = format!("a list holding every one of {every}");
+        return Err(breaks_type(kind, kinds::COLUMNS, &wanted, value).into());
     }
     // **A thing is not finished with an entry still open on a list hung on it.**
     // The store gathers `open_entries` only for a write that moves the thing to
@@ -423,22 +426,22 @@ pub fn guard_fit_resolved(
                 continue;
             }
             if kinds::WORK_STATUSES.contains(&word.trim()) {
-                return Err(MemoryError::RemapsShippedWord {
-                    word: word.trim().to_string(),
-                    value: value.clone(),
-                });
+                let say = format!(
+                    "'{}' is a shipped status word and means itself on every instance, so it cannot \
+                     be mapped to '{value}'. Map a word of your own instead: write `{}<your word>` \
+                     in `sets`, set to the shipped word it should mean, one of {}",
+                    word.trim(),
+                    kinds::STATUS_WORD,
+                    kinds::WORK_STATUSES.join(", ")
+                );
+                return Err(decline("RemapsShippedWord", "", say).into());
             }
             // **A mapping to a word the software does not ship maps nothing**
             // ([`kinds::meaning_of`] reads it as no meaning), so it is refused
             // when it is set and the five are named.
             if !kinds::WORK_STATUSES.contains(&value.trim()) {
-                return Err(MemoryError::BreaksType {
-                    name: kind.to_string(),
-                    instead: Box::default(),
-                    key: key.clone(),
-                    wanted: format!("one of {}", kinds::WORK_STATUSES.join(", ")),
-                    value: value.clone(),
-                });
+                let wanted = format!("one of {}", kinds::WORK_STATUSES.join(", "));
+                return Err(breaks_type(kind, key, &wanted, value).into());
             }
         }
     }
@@ -448,13 +451,8 @@ pub fn guard_fit_resolved(
     if kind == EntityKind::VIEW.as_token()
         && let Some((key, wanted)) = view_inputs::breaks_a_view(before, after)
     {
-        return Err(MemoryError::BreaksType {
-            name: kind.to_string(),
-            instead: Box::default(),
-            value: after.get(&key).cloned().unwrap_or_default(),
-            key,
-            wanted,
-        });
+        let value = after.get(&key).map_or("", String::as_str);
+        return Err(breaks_type(kind, &key, &wanted, value).into());
     }
     // **A loop that cannot say when its next cycle falls due is refused when it
     // is made.** It is the loop kind's own rule and not a declaration's, so it
@@ -489,11 +487,29 @@ pub fn guard_fit_resolved(
             )));
         }
         if crate::attention::leaves_advances_from_without_a_cadence(before, after) {
-            return Err(MemoryError::BreaksSchedule {
-                held: crate::attention::ADVANCES_FROM.to_string(),
-                missing: crate::attention::CADENCE_DAYS.to_string(),
-            });
+            use crate::attention::{ADVANCES_FROM, CADENCE_DAYS, RRULE};
+            let say = format!(
+                "this would leave a rhythm holding '{ADVANCES_FROM}' and no cadence, so nothing \
+                 could say when its next cycle falls due. Send '{CADENCE_DAYS}' in `sets` in the \
+                 same call, as a number of days, or '{RRULE}', as a calendar rule such as \
+                 FREQ=MONTHLY;BYMONTHDAY=1 (the rhythms skill has examples). To switch the \
+                 schedule off, call update_fact with clear_fields naming '{ADVANCES_FROM}': a \
+                 loop with no schedule at all is allowed"
+            );
+            return Err(decline("BreaksSchedule", "", say).into());
         }
     }
     Ok(())
+}
+
+/// **A key would hold what its type does not take**, on a thing that fits the type. The key stays
+/// and the value has to change.
+fn breaks_type(name: &str, key: &str, wanted: &str, value: &str) -> Box<Declined> {
+    let say = format!(
+        "'{key}' holds {wanted} on anything that is a '{name}', and '{value}' is not one, \
+         so sending the same again will not change the answer. \
+         Write a value that holds {wanted}, or say what you meant under a key of your own: only \
+         the keys a type names are held to what it declared"
+    );
+    decline("BreaksType", "", say)
 }

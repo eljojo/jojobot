@@ -24,7 +24,7 @@ use crate::log::RecordId;
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
 use crate::memory::{
-    self, ClaimAttributes, EntityId, Fact, FactId, MemoryError, WriteClass, capacity,
+    self, ClaimAttributes, EntityId, Fact, FactId, MemoryError, Shown, WriteClass, capacity,
 };
 
 #[cfg(test)]
@@ -268,9 +268,10 @@ pub fn prepare_merge(
         }
     }
     if folded == survivor {
-        return Err(MemoryError::NothingToMerge {
-            attempted: folded.to_string(),
-        });
+        let say = format!(
+            "'{folded}' cannot be folded into itself: name a survivor that differs from it"
+        );
+        return Err(memory::decline("NothingToMerge", folded, say).into());
     }
     let folded_object = side_object(state, folded)?;
     let survivor_object = side_object(state, survivor)?;
@@ -278,10 +279,12 @@ pub fn prepare_merge(
         .members_below(&folded_object)
         .contains(&survivor_object)
     {
-        return Err(MemoryError::MergeIntoDescendant {
-            folded: folded.to_string(),
-            survivor: survivor.to_string(),
-        });
+        let say = format!(
+            "'{survivor}' sits below '{folded}', and a thing is not folded into its own \
+             descendant. Fold '{survivor}' into '{folded}' instead, or first move '{survivor}' out \
+             from under it with rename_entity and a parent outside '{folded}'"
+        );
+        return Err(memory::decline("MergeIntoDescendant", folded, say).into());
     }
     if let Some(refused) =
         memory::document::refuses_a_merge_of_a_document_and_a_thing(folded, survivor)
@@ -522,10 +525,11 @@ fn refuses_what_the_merge_leaves(
             scopes.push(own);
         }
     }
-    for (container, key) in scopes {
-        if container == plan.folded && survivor_key.as_ref() == Some(&key) {
-            let folded = super::numbering::collection(state, declared, &plan.folded, &key);
-            let survivor = super::numbering::collection(state, declared, survivor, &key);
+    for scope in &scopes {
+        let (container, key) = scope;
+        if *container == plan.folded && survivor_key.as_ref() == Some(key) {
+            let folded = super::numbering::collection(state, declared, &plan.folded, key);
+            let survivor = super::numbering::collection(state, declared, survivor, key);
             if let Some(refused) =
                 crate::memory::numbered::refuses_issued_by_both(&folded, &survivor)
             {
@@ -537,10 +541,10 @@ fn refuses_what_the_merge_leaves(
             state,
             &after,
             declared,
-            &container,
-            &key,
+            scope,
             &touched,
             &Default::default(),
+            crate::memory::numbered::MERGED,
         ) {
             return Err(refused);
         }
@@ -559,9 +563,7 @@ fn refuses_what_the_merge_leaves(
 /// to mark (rule 234), and it must not forward.
 fn side_object(state: &State, side: &EntityId) -> Result<ObjectId, MemoryError> {
     if is_supplied_handle(state, &side.0) {
-        return Err(MemoryError::SuppliedHandle {
-            attempted: side.to_string(),
-        });
+        return Err(memory::supplied_handle(side));
     }
     let Some(object) = state
         .address_object(&side.0)
@@ -573,10 +575,7 @@ fn side_object(state: &State, side: &EntityId) -> Result<ObjectId, MemoryError> 
         });
     };
     match state.redirects.get(object) {
-        Some(into) => Err(MemoryError::AlreadyMerged {
-            attempted: side.to_string(),
-            into: state.handle_worn_by(into).to_string(),
-        }),
+        Some(into) => Err(memory::forwards_to(side, state.handle_worn_by(into))),
         None => Ok(object.clone()),
     }
 }
@@ -647,7 +646,7 @@ fn refuses_what_the_duplicate_brings(
     let facts = |records: &[HeldRecord]| -> Vec<Fact> {
         records
             .iter()
-            .filter_map(|held| state.fact(&held.record))
+            .filter_map(|held| state.shown(&held.record))
             .collect()
     };
     // **Read against the survivor**: the duplicate's claims are thoughts of the
@@ -662,15 +661,19 @@ fn refuses_what_the_duplicate_brings(
         let details = state
             .record(&thought.record)
             .and_then(|record| record.claim.details.as_deref());
-        if let Some(MemoryError::ThoughtTooLong { len, cap, .. }) =
-            memory::refuses_thought_over_cap(survivor, &thought.content, details, cap, capacity)
-        {
-            return Err(MemoryError::MergeThoughtTooLong {
-                subject: survivor.to_string(),
-                thought: format!("{folded}#{}", thought.label),
-                len,
-                cap,
-            });
+        if let Some((len, cap)) = memory::over_its_cap(&thought.content, details, cap, capacity) {
+            let (thought, deliberate) = (
+                format!("{folded}#{}", thought.label),
+                memory::CAP_IS_DELIBERATE,
+            );
+            let say = format!(
+                "'{survivor}' would hold the thought {thought}, {len} characters long and over its \
+                 cap of {cap}. Move the substance of {thought} onto the thing it points at with \
+                 capture, archive {thought} with update_fact (status: archived, details saying \
+                 where the substance went), and capture a pointer at or under {cap} characters \
+                 with {thought} as its derived_from. Then merge again. {deliberate}"
+            );
+            return Err(memory::decline("MergeThoughtTooLong", survivor, say).into());
         }
     }
     // The request names the runs of the duplicate's claims only.
@@ -679,13 +682,20 @@ fn refuses_what_the_duplicate_brings(
         && !arriving.is_empty()
         && room.len() + arriving.len() > capacity
     {
-        return Err(MemoryError::MergeOverfillsRoom {
-            subject: survivor.to_string(),
-            live: room.len(),
-            capacity,
-            incoming: arriving.len(),
-            room: facts(&room),
-        });
+        let (live, incoming) = (room.len(), arriving.len());
+        let archive = live + incoming - capacity;
+        let way = memory::make_room(survivor, capacity, archive);
+        let say = format!(
+            "'{survivor}'s room holds {live} of {capacity}, and this merge brings {incoming} more \
+             thoughts. {way}"
+        );
+        let mut refused = memory::decline("MergeOverfillsRoom", survivor, say)
+            .showing("room", Shown::Claims(facts(&room)))
+            .showing("incoming", Shown::Count(incoming));
+        if capacity > 0 {
+            refused = refused.showing("archive_needed", Shown::Count(archive));
+        }
+        return Err(refused.into());
     }
     // **Against the ceiling the merged thing will hold**: it folds to the
     // survivor's number or the duplicate's, so the lower of the two counts.
@@ -696,14 +706,8 @@ fn refuses_what_the_duplicate_brings(
             if capacity::fits(ceiling.limit, standing.len(), incoming.len(), false)
                 == capacity::Fits::No =>
         {
-            Err(MemoryError::OverCapacity {
-                subject: survivor.to_string(),
-                live: standing.len(),
-                limit: ceiling.limit,
-                adding: incoming.len(),
-                from_setting: ceiling.from == capacity::CeilingFrom::Setting,
-                records: facts(&standing),
-            })
+            let (held, adding) = (facts(&standing), incoming.len());
+            Err(capacity::past_its_ceiling(survivor, ceiling, held, adding, true).into())
         }
         _ => Ok(()),
     }

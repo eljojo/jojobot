@@ -7,6 +7,7 @@
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -172,13 +173,7 @@ async fn a_boot_check_of_a_write_that_does_not_plan_is_not_a_pass() {
     let checked = healthy
         .edit_boot_check(&address, &patch, &gamma(), &unread())
         .await;
-    assert!(
-        matches!(
-            checked,
-            Some(jojobot_domain::memory::MemoryError::UnknownFact { .. })
-        ),
-        "{checked:?}"
-    );
+    assert!(checked.says_no("UnknownFact", &[]), "{checked:?}");
 }
 
 fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool {

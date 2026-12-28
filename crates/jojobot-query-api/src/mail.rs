@@ -4,7 +4,7 @@
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::{Mailbox, MailboxError, Message, MessageId};
+use jojobot_domain::mailbox::{Mailbox, Message, MessageId, no_reader};
 use jojobot_domain::memory::{EntityId, EntityKind, INSTANCE_RECORD, MemoryError, OPERATOR};
 
 /// What the instance's record makes of its operator.
@@ -66,11 +66,9 @@ impl MailPage {
     }
 
     /// The mail of one bot or person, oldest first, and how much there is in each state.
-    pub fn of(&self, owner: &EntityId) -> Result<(Mailbox, Vec<Message>), MailboxError> {
+    pub fn of(&self, owner: &EntityId) -> Result<(Mailbox, Vec<Message>), MemoryError> {
         self.reads.mail(|post| {
-            let owner = post
-                .owner(owner)
-                .ok_or_else(|| MailboxError::NoReader(owner.clone()))?;
+            let owner = post.owner(owner).ok_or_else(|| no_reader(owner))?;
             let mail = post
                 .mail_of(owner)
                 .into_iter()

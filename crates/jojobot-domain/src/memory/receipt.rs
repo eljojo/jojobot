@@ -22,7 +22,10 @@ pub fn rides_only_settled(
     standing: Standing,
 ) -> Result<(), MemoryError> {
     if receipt.is_some() && standing != Standing::Settled {
-        return Err(MemoryError::ReceiptWithoutSettling);
+        let say = "a receipt records why a claim is settled: send it with `standing` set to \
+                   `settled`, or send neither. A claim that is settled already takes a new receipt \
+                   without naming standing";
+        return Err(super::decline("ReceiptWithoutSettling", "", say).into());
     }
     Ok(())
 }

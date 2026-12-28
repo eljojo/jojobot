@@ -105,10 +105,9 @@ pub async fn a_second_capture_racing_the_first_is_refused(store: &LogMemory) {
         ))
         .await;
     assert!(
-        matches!(
-            &refused,
-            Err(MemoryError::RoleTaken { role, holder, .. })
-                if *role == seat.name && holder == "delta"
+        refused.says_no(
+            "RoleTaken",
+            &["Run 'delta' holds", &format!("'{}'", seat.name)]
         ),
         "a second capture while the lease is fresh must be refused, naming the first holder: \
          {refused:?}",
@@ -177,10 +176,7 @@ pub async fn two_concurrent_captures_race_and_exactly_one_wins(store: &LogMemory
     );
     let loser = if a_won { &b } else { &a };
     assert!(
-        matches!(
-            loser,
-            Err(MemoryError::RoleTaken { .. }) | Err(MemoryError::Conflict)
-        ),
+        loser.says_no("RoleTaken", &[]) || matches!(loser, Err(MemoryError::Conflict)),
         "the side that did not win must be told RoleTaken or Conflict — the store's own \
          signal that a concurrent write landed on the same instant, asking the caller to \
          retry — never any other answer: {loser:?}",
@@ -296,7 +292,7 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory
         .update_fact(&claimed.address(), rival(inside), &seat.bot)
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::RoleTaken { ref holder, .. }) if holder == "delta"),
+        refused.says_no("RoleTaken", &["Run 'delta' holds"]),
         "the lease the renewals kept alive refuses a rival: {refused:?}"
     );
     let past = last + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
@@ -803,7 +799,7 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
         )
         .await;
     assert!(
-        matches!(noted, Err(MemoryError::RoleFieldGuarded { .. })),
+        noted.says_no("RoleFieldGuarded", &[]),
         "a renewal that carries a note is refused as a write of the guarded moment: {noted:?}"
     );
     assert_eq!(

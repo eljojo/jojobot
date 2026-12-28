@@ -62,6 +62,21 @@ impl Jojobot {
         today: Date,
     ) -> Result<Answer, McpError> {
         let declined = |text: String| Ok(handle_declined(bot.as_str(), text));
+        let failed = |error: MemoryError| {
+            tracing::warn!(%error, %bot, "a code could not be asked for");
+            let way = match error {
+                MemoryError::StoredDamage { .. } => WayForward::person(
+                    "Nothing was made: something stored about this bot or the operator is damaged, \
+                     so asking again meets the same damage. Only a person can repair it: tell the \
+                     operator.",
+                ),
+                _ => WayForward::memory_store_failure(
+                    "Nothing was made: the store could not be read or written just now. Ask again \
+                     in a moment.",
+                ),
+            };
+            Ok(handle_declined(bot.as_str(), way))
+        };
         let operator = match instance_zone::operator_of(&self.reads) {
             Ok(OperatorIs::Person(operator)) => operator,
             Ok(OperatorIs::NotAPerson(held)) => {
@@ -77,7 +92,7 @@ impl Jojobot {
                     instance_zone::no_operator_yet(),
                 ));
             }
-            Err(e) => return Ok(self.ask_failed(bot, &e)),
+            Err(e) => return failed(e),
         };
         match self.reads.fields(bot) {
             Ok(_) if bot.kind() == Some(EntityKind::BOT) => {}
@@ -87,7 +102,7 @@ impl Jojobot {
                      Name a bot from the snapshot start_here returns."
                 ));
             }
-            Err(e) => return Ok(self.ask_failed(bot, &e)),
+            Err(e) => return failed(e),
         }
         let code = jojobot_domain::handle::draw(CODE_LEN);
         let minutes = WINDOW.as_secs() / 60;
@@ -136,7 +151,7 @@ impl Jojobot {
                     },
                 }),
             )),
-            Err(error) => Ok(self.ask_failed(bot, &error)),
+            Err(error) => failed(error),
         }
     }
 
@@ -191,18 +206,6 @@ impl Jojobot {
                 ),
             }),
         )]
-    }
-
-    /// The refusal for a store that could not be read while a code was asked for.
-    fn ask_failed(&self, bot: &EntityId, e: &MemoryError) -> Answer {
-        tracing::warn!(error = %e, %bot, "a code could not be asked for");
-        handle_declined(
-            bot.as_str(),
-            WayForward::memory_store_failure(
-                "Nothing was made: the store could not be read or written just now. Ask again \
-                 in a moment.",
-            ),
-        )
     }
 }
 

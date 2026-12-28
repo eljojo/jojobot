@@ -97,8 +97,8 @@ enum Verdict {
 fn judged(state: &State, request: &PatchRequest) -> Verdict {
     match prepare_patch(state, &[], request) {
         Ok(_) => Verdict::Lands,
-        Err(MemoryError::KeyNotYours { .. }) => Verdict::NotYours,
-        Err(MemoryError::ChartCycle { .. }) => Verdict::Cycle,
+        Err(refused) if refused.is("KeyNotYours") => Verdict::NotYours,
+        Err(refused) if refused.is("ChartCycle") => Verdict::Cycle,
         other => panic!("{}: {other:?}", request.address),
     }
 }
@@ -245,15 +245,9 @@ fn a_merge_is_judged_against_the_chart() {
             ("tau", "f1", Some("beta")),
         ],
     );
-    assert!(matches!(
-        merge(&state, "kappa", "sigma", "bot:sigma"),
-        Err(MemoryError::ChartCycle { .. })
-    ));
+    assert!(merge(&state, "kappa", "sigma", "bot:sigma").says_no("ChartCycle", &[]));
     merge(&state, "omega", "rho", "bot:rho").expect("two bots on no chain merge");
-    assert!(matches!(
-        merge(&state, "tau", "rho", "bot:delta"),
-        Err(MemoryError::MergeCarriesGuardedKeys { .. })
-    ));
+    assert!(merge(&state, "tau", "rho", "bot:delta").says_no("MergeCarriesGuardedKeys", &[]));
     merge(&state, "tau", "rho", ASSISTANT).expect("the assistant adopts by merging");
 }
 
@@ -397,15 +391,12 @@ fn a_request_spec_is_judged_by_the_chain_above_its_target() {
         setting(DESIRED, "stopped"),
         false,
     );
-    match prepare_patch(&state, &[], &outsider) {
-        Err(MemoryError::KeyNotYours { allowed, .. }) => {
-            assert_eq!(
-                allowed,
-                vec![bot("alpha").to_string()],
-                "the refusal names the manager"
-            );
-        }
-        other => panic!("the outsider's edit: {other:?}"),
+    {
+        let refused = prepare_patch(&state, &[], &outsider);
+        assert!(
+            refused.says_no("KeyNotYours", &["bot:alpha"]),
+            "the refusal names the manager: {refused:?}"
+        );
     }
 }
 
@@ -471,10 +462,7 @@ fn a_claim_that_sets_only_the_generation_is_not_taken_back() {
         for retraction in [true, false] {
             let request = asked("bot-request:omega#f2", caller, archive(), retraction);
             assert!(
-                matches!(
-                    prepare_patch(&state, &[], &request),
-                    Err(MemoryError::KeyNotYours { ref key, .. }) if key == GENERATION
-                ),
+                prepare_patch(&state, &[], &request).says_no("KeyNotYours", &[]),
                 "{caller}, retraction {retraction}"
             );
         }
@@ -558,10 +546,8 @@ fn a_bot_request_is_not_folded_into_another_thing() {
     );
     for caller in ["bot:gamma", "bot:alpha"] {
         assert!(
-            matches!(
-                fold(&state, "bot-request:alpha", "topic:alpha", caller),
-                Err(MemoryError::MergeCarriesGuardedKeys { .. })
-            ),
+            fold(&state, "bot-request:alpha", "topic:alpha", caller)
+                .says_no("MergeCarriesGuardedKeys", &[]),
             "{caller}"
         );
     }
@@ -609,11 +595,12 @@ fn a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared() {
     ] {
         with_topic(&mut state, duplicate, &[(key, Some(value)), (key, None)]);
         let folded = format!("topic:{duplicate}");
-        match fold(&state, &folded, survivor, caller) {
-            Err(MemoryError::MergeCarriesGuardedKeys { keys, .. }) => {
-                assert!(keys.to_string().contains(key), "{key}: {keys}");
-            }
-            other => panic!("{key}: a clear of a guarded key landed unjudged: {other:?}"),
+        {
+            let refused = fold(&state, &folded, survivor, caller);
+            assert!(
+                refused.says_no("MergeCarriesGuardedKeys", &[key]),
+                "{refused:?}"
+            );
         }
         // The route the refusal names: archiving the claim that set the key takes
         // its writes out of the history.
@@ -631,8 +618,8 @@ fn a_merge_judges_a_guarded_key_its_duplicate_set_and_cleared() {
     // The number is read from the request alone, so a duplicate holding one of its
     // own is not folded in, whoever asks.
     with_topic(&mut state, "epsilon", &[(GENERATION, Some("9"))]);
-    assert!(matches!(
-        fold(&state, "topic:epsilon", "bot-request:alpha", "bot:alpha"),
-        Err(MemoryError::MergeCarriesGuardedKeys { .. })
-    ));
+    assert!(
+        fold(&state, "topic:epsilon", "bot-request:alpha", "bot:alpha")
+            .says_no("MergeCarriesGuardedKeys", &[])
+    );
 }

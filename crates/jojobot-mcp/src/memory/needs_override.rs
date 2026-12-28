@@ -79,7 +79,7 @@ pub(crate) fn declined_or_lifted(
         )
     };
     Ok(blocked_body(
-        super::declined::memory_refusal_code(&refused),
+        super::declined::kind_of(&refused).0,
         &EntityId(String::new()),
         &[],
         how_to,

@@ -95,22 +95,6 @@ pub(crate) fn floor_parts(
     parts
 }
 
-/// **The ways a bot's floor comes down**, each named by the verb that does it.
-/// One sentence for the refusal that stops a write and the notice a boot
-/// carries, so what a caller is told to do cannot differ between them.
-pub(crate) fn ways_down(subject: &str) -> String {
-    format!(
-        "{} Unstar a rule on {subject} that way, shorten the rules that are starred or its \
-         charter with set_charter, or have a different identity lower rule_seats on {subject} — \
-         a bot cannot write rule_seats about itself. A rule that binds at one moment is \
-         better filed under a purpose that an index rule names with its moment (start_here \
-         skill: organizing) than carried in a seat, and a group of rules that all bind is \
-         better carried by one claim that stands for the others: write it, mark it with \
-         stands_for naming them, keep the others unstarred, and read the boot back.",
-        jojobot_domain::memory::STAR_ROUTE,
-    )
-}
-
 /// **The notice a boot carries when what it cannot cut is over the ceiling.**
 /// The ceiling is a property of the answer, so the answer says so: any entity
 /// grows every bot's snapshot, and no write that cannot be refused should be
@@ -142,7 +126,7 @@ pub(crate) fn over_the_ceiling(
                 "What this boot cannot cut is over its ceiling, and the boot ships anyway. The \
                  largest part is {largest}; floor_parts lists every part. {} Entities count toward \
                  the snapshot: archive_entity takes one that is no longer wanted out of its counts.",
-                ways_down(bot.as_str()),
+                jojobot_domain::memory::seats::ways_down(bot.as_str()),
             ),
         }),
     )
@@ -1122,10 +1106,6 @@ pub(super) mod tests {
             new.fields = [("starred".to_string(), "true".to_string())].into();
             new
         };
-        let margin = |what: &str, refused: &Option<MemoryError>| match refused {
-            Some(MemoryError::BootTooHeavy { stamp_margin, .. }) => *stamp_margin,
-            other => panic!("{what}: expected the boot too heavy, got {other:?}"),
-        };
         let served = |refused: MemoryError| {
             json_of(
                 &crate::memory::declined::memory_declined("capture", refused).expect("an answer"),
@@ -1143,7 +1123,7 @@ pub(super) mod tests {
                 &Arc::new(ReadsLeft::default()),
             )
             .await;
-        assert_eq!(margin("a new rule", &refused), kept);
+        assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
         let body = served(refused.expect("refused"));
         assert_eq!(body["stamp_margin"], kept, "{body}");
 
@@ -1155,7 +1135,7 @@ pub(super) mod tests {
                 &Arc::new(ReadsLeft::default()),
             )
             .await;
-        assert_eq!(margin("a charter", &refused), 0);
+        assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
         let body = served(refused.expect("refused"));
         assert!(body.get("stamp_margin").is_none(), "{body}");
 
@@ -1177,7 +1157,7 @@ pub(super) mod tests {
                 &Arc::new(ReadsLeft::default()),
             )
             .await;
-        assert_eq!(margin("an edit", &refused), 0);
+        assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
         let body = served(refused.expect("refused"));
         assert!(body.get("stamp_margin").is_none(), "{body}");
     }

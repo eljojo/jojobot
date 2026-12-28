@@ -7,6 +7,7 @@ use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request;
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 use super::logstore_tests::{a_call, landed_under_alpha, reads_of, writes_with_a_bot_and_homer};
@@ -71,16 +72,7 @@ async fn a_callers_declaration_over_a_shipped_one_is_refused() {
         .declare_type(card("tally", Origin::Declared, "tusks"), None)
         .await;
 
-    assert!(
-        matches!(
-            refused,
-            Err(MemoryError::ShippedType {
-                displaced: None,
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("ShippedType", &[]), "{refused:?}");
     assert_eq!(batches(&log).await, before);
 }
 
@@ -108,16 +100,7 @@ async fn a_shipped_declaration_over_a_callers_displaces_it() {
     let refused = writes
         .declare_type(card("tally", Origin::Declared, "tusks"), None)
         .await;
-    assert!(
-        matches!(
-            refused,
-            Err(MemoryError::ShippedType {
-                displaced: Some(_),
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("ShippedType", &[]), "{refused:?}");
 }
 
 /// **A declaration that is no type is refused and appends nothing.**

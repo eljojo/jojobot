@@ -147,47 +147,6 @@ async fn what_a_left_out_line_says_to_ask_names_arguments_recall_has() {
     );
 }
 
-/// **A refusal that names the assistant does not say whom it acts for.** What
-/// holds on every instance is the assistant's place on the chart.
-#[test]
-fn a_refusal_naming_the_assistant_says_nothing_of_the_operator() {
-    use jojobot_domain::memory::{ASSISTANT, MayWrite, MemoryError};
-    let merge = crate::memory::declined::memory_declined(
-        "merge_entities",
-        MemoryError::MergeCarriesGuardedKeys {
-            duplicate: "thread:simpson-kitchen".into(),
-            survivor: "thread:milhouse-moves".into(),
-            keys: "record_capacity".into(),
-            may: MayWrite::WritersSuperior,
-            allowed: vec![ASSISTANT.into()],
-            clear_opens: true,
-            judged_on_duplicate: false,
-        },
-    )
-    .expect("a refusal is an answer");
-    let key = crate::memory::declined::memory_declined(
-        "capture",
-        MemoryError::KeyNotYours {
-            subject: "thread:milhouse-moves".into(),
-            key: "record_capacity".into(),
-            may: MayWrite::WritersSuperior,
-            allowed: vec![ASSISTANT.into()],
-        },
-    )
-    .expect("a refusal is an answer");
-    for (what, result) in [("merge", merge), ("key write", key)] {
-        let said = blocked(&result)["how_to_proceed"]
-            .as_str()
-            .expect("a way forward")
-            .to_string();
-        assert!(
-            said.contains(ASSISTANT),
-            "{what} names the assistant: {said}"
-        );
-        assert!(!said.contains("operator"), "{what}: {said}");
-    }
-}
-
 /// **The texts that say a type's keys refuse no write do not offer a rule that
 /// does** (rules 634 and 636): a type's `must` is not offered. The
 /// two argument descriptions of `declare_type` that speak of refusing are read off

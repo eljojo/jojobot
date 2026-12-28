@@ -49,7 +49,7 @@ pub async fn an_empty_columns_list_is_the_default_and_a_short_one_is_refused(sto
         .await
         .expect_err("a list without 'waiting' is still refused");
     assert!(
-        matches!(refused, MemoryError::BreaksType { .. }),
+        refused.says_no("BreaksType", &[]),
         "expected BreaksType, got {refused:?}"
     );
     let held = store.fields(&board).await.expect("the store answers");

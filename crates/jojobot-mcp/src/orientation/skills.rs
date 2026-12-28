@@ -37,11 +37,6 @@
 
 use jojobot_domain::memory::EntityId;
 
-/// **The sentence a full container's refusal ends with**: the organizing
-/// skill, as the call that reads it (rule 593).
-pub(crate) const ORGANIZING_POINTER: &str =
-    "To fit more than this holds, read start_here skill: organizing.";
-
 /// **An act a session can make that a skill covers.** The server notices the
 /// act and offers the skill once; it never decides that a skill applies to
 /// anything else.

@@ -632,6 +632,7 @@ mod tests {
     use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     use jojobot_domain::memory::{EntityId, NewEntity};
+    use jojobot_domain::testing::SaysNo;
 
     use super::*;
 
@@ -758,7 +759,7 @@ mod tests {
         };
         let refused = harness.writes.capture(naming("bot:gamma")).await;
         assert!(
-            matches!(refused, Err(MemoryError::BreaksType { .. })),
+            refused.says_no("BreaksType", &[]),
             "the kind refuses a bot as the operator: {refused:?}"
         );
 
@@ -787,7 +788,7 @@ mod tests {
         );
         let again = harness.writes.capture(naming("bot:delta")).await;
         assert!(
-            matches!(again, Err(MemoryError::BreaksType { .. })),
+            again.says_no("BreaksType", &[]),
             "the verbs still refuse it after the plant: {again:?}"
         );
     }

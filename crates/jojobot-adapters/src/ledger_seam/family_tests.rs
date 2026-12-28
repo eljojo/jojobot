@@ -10,8 +10,9 @@ use jojobot_domain::log::mail::{MailEvent, Posted, Sender};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{Event, LogStore, Position};
-use jojobot_domain::mailbox::{MailboxError, Message, MessageId, MessageState};
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::mailbox::{Message, MessageId, MessageState};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
+use jojobot_domain::testing::SaysNo;
 
 use super::Seam;
 use super::fixtures::{actor, at, claims_events, homer, request_id, spent};
@@ -190,7 +191,7 @@ async fn mail_world() -> LogHarness {
 async fn post_as_a_run(
     mail: &Mail,
     new: jojobot_domain::mailbox::NewMessage,
-) -> Result<jojobot_domain::log::mail::Posting, MailboxError> {
+) -> Result<jojobot_domain::log::mail::Posting, MemoryError> {
     let actor = Actor::Bot(EntityId(new.sender.clone()));
     mail.writes
         .decide(actor, Some("run-alpha".into()), move |turn| {
@@ -205,7 +206,7 @@ async fn finish_as_a_run(
     ids: Vec<MessageId>,
     owner: &str,
     notes: &str,
-) -> Result<(), MailboxError> {
+) -> Result<(), MemoryError> {
     let (owner, notes) = (EntityId(owner.into()), notes.to_string());
     let actor = Actor::Bot(owner.clone());
     mail.writes
@@ -296,8 +297,6 @@ async fn restored_mail_notes_that_fit_are_untouched() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one() {
-    use jojobot_domain::mailbox::SupersedeRefusal;
-
     let world = mail_world().await;
     let original = world.mail.leave(message("bot:beta", "bot:alpha")).await;
     let ready = Arc::new(tokio::sync::Barrier::new(4));
@@ -320,15 +319,10 @@ async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one
     let written: Vec<&Message> = answers.iter().filter_map(|a| a.as_ref().ok()).collect();
     assert_eq!(written.len(), 1, "{answers:?}");
     for answer in &answers {
-        match answer {
-            Ok(_) => {}
-            Err(MailboxError::CannotSupersede(SupersedeRefusal::AlreadySuperseded {
-                by, ..
-            })) => {
-                assert_eq!(by, written[0].id.as_str());
-            }
-            other => panic!("unexpected replacement result: {other:?}"),
-        }
+        assert!(
+            answer.is_ok() || answer.says_no("CannotSupersede", &[written[0].id.as_str()]),
+            "{answer:?}"
+        );
     }
     let counted = world.mail.counts("bot:beta");
     assert_eq!((counted.total(), counted.superseded), (2, 1));
@@ -497,7 +491,7 @@ async fn mail_history_survives_live_replay_and_snapshot() {
             )
             .await;
         if lost_acknowledgement {
-            assert!(matches!(read, Err(MailboxError::Indeterminate)));
+            assert!(matches!(read, Err(MemoryError::Indeterminate)));
         } else {
             read.unwrap();
         }
@@ -641,7 +635,7 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
                     let new = message("bot:beta", "bot:alpha");
                     writes
                         .decide(by, None, move |turn| {
-                            Ok::<_, MailboxError>((turn.post(&new, false)?, String::new()))
+                            Ok::<_, MemoryError>((turn.post(&new, false)?, String::new()))
                         })
                         .await?;
                 }
@@ -673,7 +667,7 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
                 }
                 _ => unreachable!(),
             }
-            Ok::<(), MailboxError>(())
+            Ok::<(), MemoryError>(())
         });
         tokio::time::timeout(Duration::from_secs(5), port.committed.notified())
             .await
@@ -754,31 +748,23 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
     let logged = world.log().read_from(Position(0), 256).await.unwrap().len();
     let mut forged = new.clone();
     forged.body = emitted.clone();
-    assert!(matches!(
-        world.mail.try_leave(forged).await,
-        Err(MailboxError::InvalidMessage(_))
-    ));
+    let refused = world.mail.try_leave(forged).await;
+    assert!(refused.says_no("InvalidMessage", &[]));
     let mut forged = new.clone();
     forged.subject = Some(emitted.clone());
-    assert!(matches!(
-        world.mail.try_leave(forged).await,
-        Err(MailboxError::InvalidMessage(_))
-    ));
-    assert!(matches!(
-        finish_as_a_run(&world.mail, vec![first.id.clone()], "bot:bart", &emitted).await,
-        Err(MailboxError::InvalidMessage(_))
-    ));
+    let refused = world.mail.try_leave(forged).await;
+    assert!(refused.says_no("InvalidMessage", &[]));
+    let refused = finish_as_a_run(&world.mail, vec![first.id.clone()], "bot:bart", &emitted).await;
+    assert!(refused.says_no("InvalidMessage", &[]));
     let (id, to, reason) = (first.id.clone(), owner.clone(), emitted.clone());
-    assert!(matches!(
-        world
-            .mail
-            .writes
-            .mail(Actor::System("jojobot".into()), None, move |post, at| {
-                post.set_aside(&id, &to, &reason, at)
-            })
-            .await,
-        Err(MailboxError::InvalidMessage(_))
-    ));
+    let refused = world
+        .mail
+        .writes
+        .mail(Actor::System("jojobot".into()), None, move |post, at| {
+            post.set_aside(&id, &to, &reason, at)
+        })
+        .await;
+    assert!(refused.says_no("InvalidMessage", &[]));
     assert_eq!(
         world.log().read_from(Position(0), 256).await.unwrap().len(),
         logged

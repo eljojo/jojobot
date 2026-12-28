@@ -4,6 +4,7 @@ use jiff::civil::date;
 use jojobot_domain::log::LogStore;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, Override};
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 
 use crate::dolt::Dolt;
@@ -501,7 +502,6 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
     use jojobot_domain::log::claims::{BootSize, capture_write, job};
-    use jojobot_domain::memory::MemoryError;
     let mut world = world("rename-inputs-writer").await;
     let memory = world.writes().await;
     world
@@ -545,7 +545,7 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
     )
     .await;
     assert!(
-        matches!(&result, Err(MemoryError::BootTooHeavy { subject, .. }) if subject == "bot:beta"),
+        result.says_no("BootTooHeavy", &["bot:beta"]),
         "the owned writer returned {result:?}"
     );
     let seam = world.writer.seam().expect("the seam is open");

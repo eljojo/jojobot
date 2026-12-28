@@ -9,6 +9,7 @@
 //! does — it points the existing cases at the store and lets them say whether
 //! it behaves.
 
+use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -290,7 +291,7 @@ async fn a_retract_hit_answers_with_no_full_listing_and_both_misses_still_build_
         .await
         .expect_err("an address with no fact must not resolve");
     assert!(
-        matches!(err, MemoryError::UnknownFact { .. }),
+        err.says_no("UnknownFact", &[]),
         "expected UnknownFact, got {err:?}"
     );
 }
@@ -767,7 +768,7 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
             assert!(merged.is_ok(), "when {what} the merge lands: {merged:?}");
         } else {
             assert!(
-                matches!(merged, Err(MemoryError::ChartCycle { .. })),
+                merged.says_no("ChartCycle", &[]),
                 "when {what} the merge is the cycle refusal: {merged:?}"
             );
             let sigma = memory
@@ -1374,16 +1375,14 @@ async fn two_writes_of_one_number_at_once_land_one_and_refuse_the_other_naming_i
         (false, true) => (&members[1], first),
         other => panic!("exactly one of two writes of 7 must land, got {other:?}"),
     };
-    let Err(MemoryError::NumberTaken {
-        holder,
-        number,
-        next,
-        ..
-    }) = loser
-    else {
-        panic!("the loser must be refused for the number, got {loser:?}");
-    };
-    assert_eq!((holder.as_str(), number), (winner.as_str(), 7));
+    let held = format!("{winner} already holds 7. ");
+    assert!(
+        loser.says_no("NumberTaken", &[&held]),
+        "the loser must be refused for the number, got {loser:?}"
+    );
+    let said = loser.unwrap_err().to_string();
+    let next = said.split_once("next free number is ").unwrap().1;
+    let next: u64 = next.split_once(':').unwrap().0.parse().unwrap();
     assert!(
         next >= 8,
         "7 is held, so the next free number is above it; whether the 8 beside it had landed yet is the scheduler's: {next}"
@@ -2932,7 +2931,7 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
         .update_fact(&claims[0].address(), rewrite("session-b"), &caller)
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::TestimonyRewritten { .. })),
+        refused.says_no("TestimonyRewritten", &[]),
         "another session's rewrite is refused: {:?}",
         refused.map(|_| ())
     );
@@ -4317,14 +4316,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .await
         .expect_err("a full room refuses the bot's own thought");
     assert!(
-        matches!(
-            refused,
-            MemoryError::RoomFull {
-                live: 2,
-                capacity: 2,
-                ..
-            }
-        ),
+        refused.says_no("RoomFull", &["already holds 2 of", " of 2. "]),
         "{refused:?}"
     );
 
@@ -4339,10 +4331,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         ))
         .await
         .expect_err("a claim whose run is unknown is weighed as a thought");
-    assert!(
-        matches!(refused, MemoryError::RoomFull { .. }),
-        "{refused:?}"
-    );
+    assert!(refused.says_no("RoomFull", &[]), "{refused:?}");
 
     // ── an edit by the owner does not adopt it ───────────────────────────────
     memory
@@ -4392,10 +4381,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect_err("the bot's own claim on the duplicate would overfill the room");
-    assert!(
-        matches!(blocked, MemoryError::MergeOverfillsRoom { .. }),
-        "{blocked:?}"
-    );
+    assert!(blocked.says_no("MergeOverfillsRoom", &[]), "{blocked:?}");
     memory
         .writes
         .capture(thought(

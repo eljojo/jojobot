@@ -33,7 +33,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::memory::EntityId;
+use crate::memory::{EntityId, MemoryError, Shown, decline};
 
 pub mod history;
 pub mod mention;
@@ -375,6 +375,23 @@ pub const OFFER_ABANDONED_WITHIN: jiff::SignedDuration = jiff::SignedDuration::f
 /// refused its own role again within minutes of picking the work back up.
 pub const LEASE_FRESHNESS: jiff::SignedDuration = jiff::SignedDuration::from_secs(45 * 60);
 
+/// **A role somebody else holds**, in one place for the refusal of a write and for a claim at the
+/// boot door. It frees when the lease ends, so the same call may land later.
+pub fn role_taken(role: &str, holder: &str, until: Timestamp) -> Box<crate::memory::Declined> {
+    use crate::memory::{Shown, decline};
+    let say = format!(
+        "Run '{holder}' holds '{role}'; its lease was last renewed at {} (a write renews it, at \
+         most once every 4 minutes 30 seconds) and runs until {until}. The role changes hands \
+         when '{holder}' wraps its session, or at {until} if it writes nothing more, or when the \
+         operator's code is presented: ask for one with start_here's ask_for_code, then boot again \
+         with the challenge, the code and this claim",
+        until - LEASE_FRESHNESS
+    );
+    decline("RoleTaken", role, say)
+        .showing("holder", Shown::Word(holder.to_string()))
+        .showing("until", Shown::Word(until.to_string()))
+}
+
 /// **How long a lease has to be old before a write renews it**: a tenth of
 /// [`LEASE_FRESHNESS`], 4 minutes 30 seconds.
 ///
@@ -586,9 +603,9 @@ pub fn role_claim_in(
 /// judgement about what is worth recording and no length check can make it: a
 /// two-line entry can be noise and a paragraph can be the one thing that
 /// mattered.
-pub fn validate_entry(entry: &str) -> Result<(), SessionError> {
+pub fn validate_entry(entry: &str) -> Result<(), MemoryError> {
     if entry.trim().is_empty() {
-        return Err(SessionError::InvalidEntry("an entry is empty".into()));
+        return Err(no_entry_to_keep("an entry is empty"));
     }
     Ok(())
 }
@@ -596,18 +613,18 @@ pub fn validate_entry(entry: &str) -> Result<(), SessionError> {
 /// Validate a focus line — what the session is working on now. One plain line:
 /// it rides in the card's description above the machine block, and it is meant
 /// to be read at a glance.
-pub fn validate_focus(focus: &str) -> Result<(), SessionError> {
+pub fn validate_focus(focus: &str) -> Result<(), MemoryError> {
     let f = focus.trim();
     if f.is_empty() {
-        return Err(SessionError::InvalidEntry("a focus is empty".into()));
+        return Err(no_entry_to_keep("a focus is empty"));
     }
     if f.contains('\n') || f.contains('\r') || f.contains('`') || f.chars().any(char::is_control) {
-        return Err(SessionError::InvalidEntry(
-            "a focus must be one plain line (no newline, no backtick)".into(),
+        return Err(no_entry_to_keep(
+            "a focus must be one plain line (no newline, no backtick)",
         ));
     }
     if f.chars().count() > 200 {
-        return Err(SessionError::InvalidEntry(format!(
+        return Err(no_entry_to_keep(format!(
             "a focus may be 200 characters and this one is {}",
             f.chars().count()
         )));
@@ -730,100 +747,55 @@ pub fn told_in_words(stored: &str) -> String {
     }
 }
 
-/// Why a session operation failed. Adapters map their transport/parse errors
-/// into these; the domain and the MCP layer speak only this vocabulary.
-#[derive(Debug, thiserror::Error)]
-pub enum SessionError {
-    /// The commit may have landed, but no result can be reconstructed.
-    #[error("{}", crate::request::INDETERMINATE_WRITE)]
-    Indeterminate,
-    /// The session id is not a well-formed token.
-    #[error("invalid session id '{0}': ids are [a-z0-9-]+")]
-    InvalidId(String),
-    /// The entry or focus is malformed for storage.
-    #[error("invalid entry: {0}")]
-    InvalidEntry(String),
-    /// The addressed session doesn't exist. Never created, never guessed at.
-    #[error("no session '{attempted}': no bot's sessions carry a run with that id")]
-    UnknownSession {
-        /// The id that missed.
-        attempted: String,
-    },
-    /// **The closed-session rule.** The session takes no more entries and cannot
-    /// be closed again. Its own variant, because it is the answer a caller most
-    /// needs told apart from "no such session": the id is real, the record is
-    /// right there and readable, and the only thing that is over is writing to
-    /// it.
-    ///
-    /// Also what [`Sessions::reopen`] returns for a `wrapped` session — the one
-    /// end that is the last word. The message stays true of both states by
-    /// saying only what closed means for writes; which end this is, and whether
-    /// it can be picked back up, is `state`, and the layer talking to a caller
-    /// is where that difference gets spelled out.
-    #[error(
-        "session '{attempted}' is {state} — closed, so it takes no entry, no amend and no focus \
-         change. Its chronology is the account of what happened. A wrapped session is the \
-         last word; an abandoned one can be picked back up by resuming it"
-    )]
-    Closed {
-        /// The id that was addressed.
-        attempted: String,
-        /// Which end it reached.
-        state: SessionState,
-        /// The run that took this run's role over, when that closed it.
-        displaced_by: Option<crate::log::RunId>,
-    },
-    /// An amend that had nothing to amend. Refused rather than turned into an
-    /// append: a caller who meant to correct a beat and silently wrote a new one
-    /// has a chronology saying something they did not mean.
-    #[error(
-        "session '{attempted}' has no entry of its own yet, so there is no most-recent one to \
-         amend — journal it instead. Only an entry the session wrote can be amended, \
-         never a line jojobot wrote about its calls"
-    )]
-    NoEntries {
-        /// The id that was addressed.
-        attempted: String,
-    },
-    /// The underlying store failed.
-    #[error("store error: {0}")]
-    Store(String),
-    /// **The store answered and what it holds cannot be read.** A stored moment,
-    /// day or state that does not parse: damage a person repairs, which sending
-    /// the same call again meets again. Told apart from [`SessionError::Store`], a
-    /// store that could not be reached, which a retry can outlast. The words name
-    /// the field and never carry the damaged cell.
-    #[error("a run's stored record cannot be read: {what}")]
-    Unreadable {
-        /// Which field of the record, and why it does not read.
-        what: String,
-    },
-    /// **The store was reached and refused the write** on a rule it enforces
-    /// itself: see [`crate::memory::MemoryError::Refused`], the same distinction
-    /// on this rail. The word is the rule's kind and nothing of the server's own
-    /// account.
-    #[error(
-        "the store refused this write on a rule it enforces ({0}); nothing was written, and \
-         sending the same call again will meet the same refusal"
-    )]
-    Refused(String),
-    /// **A write collided with another that landed the same instant** — see
-    /// [`crate::memory::MemoryError::Conflict`], the same distinction on
-    /// this rail: the store answered correctly and promptly, so this is not
-    /// the escalate-to-a-person failure [`SessionError::Store`] is.
-    #[error(
-        "this write collided with another that landed the same instant; nothing was written \
-         here — the store is working, and retrying the same call is the right response to a \
-         transient conflict rather than a mistake in what was sent"
-    )]
-    Conflict,
-    /// **A mention this process cannot tell from an ordinary word**, because
-    /// it has loaded no kinds at all. The same failure
-    /// [`crate::memory::MemoryError::KindsNeverLoaded`] names on the memory
-    /// rail, carried here because a session's focus and its chronology hold
-    /// mentions on the same terms a claim's words do.
-    #[error("{}", crate::memory::kinds::NotAKind::SetNeverLoaded)]
-    KindsNeverLoaded,
+/// An entry or a focus that cannot be kept as it was sent.
+fn no_entry_to_keep(why: impl std::fmt::Display) -> MemoryError {
+    decline("InvalidEntry", "", format!("invalid entry: {why}")).into()
+}
+
+/// No run of this name has written.
+pub fn no_such_run(name: &str) -> MemoryError {
+    let say = format!(
+        "no bot has a run '{name}'. A run is named by jojobot, and start_here hands you the sid \
+         that opens yours: send that one"
+    );
+    decline("UnknownSession", name, say).into()
+}
+
+/// **A closed run takes no write.** One that stopped, or that another displaced, is taken up again
+/// by its name; one that wrapped told its story, and only its wrap code reopens it.
+pub fn closed(run: &str, state: SessionState, displaced_by: Option<&str>) -> MemoryError {
+    let resume = format!(
+        "Call start_here with your bot name and resume set to this run's name, '{run}', and it goes \
+         on where it left off"
+    );
+    let say = match (state, displaced_by) {
+        (SessionState::Abandoned, Some(by)) => {
+            let (by, whose) = match by.strip_prefix("op:") {
+                Some(by) => (by, " at the operator's word"),
+                None => (by, ""),
+            };
+            format!(
+                "run '{run}' was displaced: run {by} of your bot claimed a role this run \
+                 held{whose}, which closed this one. {resume}, without the role: run {by} \
+                 keeps it until it releases it or its lease ends. Or boot a run of your own"
+            )
+        }
+        (SessionState::Abandoned, None) => format!(
+            "run '{run}' is abandoned: it stopped without being wrapped up. That is not the end \
+             of it. {resume}"
+        ),
+        _ => format!(
+            "run '{run}' is {state}: its story has been told. If you hold the wrap_code its wrap \
+             handed back, call start_here with your bot name and resume set to that code within \
+             {WRAP_WINDOW_HOURS} hours of the wrap, and the run takes writes again until those \
+             hours end, a second wrap or a newer run of your bot. Otherwise there is more to say only in a new run: call start_here with your bot name and no \
+             resume"
+        ),
+    };
+    let refused = decline("Closed", run, say);
+    refused
+        .showing("state", Shown::Word(state.to_string()))
+        .into()
 }
 
 /// A running tally of one verb class, as one chronology entry.
@@ -1162,6 +1134,13 @@ mod tests {
                 confusable as char
             );
         }
+        let whole = String::from_utf8(SID_ALPHABET.to_vec()).expect("ascii");
+        assert!(
+            whole
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "a sid is lower-case letters and digits: {whole}"
+        );
     }
 
     /// Shape is checked, and a near-miss is refused rather than repaired:

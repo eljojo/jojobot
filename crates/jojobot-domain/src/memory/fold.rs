@@ -427,29 +427,27 @@ impl Total {
 /// outright. A rule that only lives in a tool description is a rule until the
 /// first caller who did not read it.
 pub fn check_retractable(fact: &Fact) -> Result<(), MemoryError> {
-    let refuse = |why: String| {
-        Err(MemoryError::NotRetractable {
-            attempted: fact.address().to_string(),
-            why,
-        })
-    };
     // **Its own variant, because it is not the same refusal.** The other two
     // say the act cannot be performed on this row; this one says it has been
     // — archived already, whether by this verb or by an ordinary edit that
     // marked it so — and the caller is asking for a state jojobot is already
     // holding.
     if fact.status == FactStatus::Archived {
-        return Err(MemoryError::AlreadyRetracted {
-            attempted: fact.address().to_string(),
-        });
+        let attempted = fact.address();
+        let say = format!(
+            "'{attempted}' is already archived: the claim jojobot holds is the one you asked for, \
+             and there was nothing left to write. Archiving is one-way, so nothing takes a claim \
+             back out of it. If that was itself a mistake, capture what is so now as a new claim"
+        );
+        return Err(decline("AlreadyRetracted", attempted, say).into());
     }
     if fact.is_retraction() {
-        return refuse(
-            "it is itself a retraction. A retraction is the last word on what it takes back; \
-             retracting one would be the reversal the one-way rule exists to forbid. If the \
-             retraction was a mistake, capture what is so now as a new record"
-                .to_string(),
+        let attempted = fact.address();
+        let say = format!(
+            "'{attempted}' cannot be retracted: it is itself a retraction, the last word on what it \
+             takes back. If the retraction was a mistake, capture what is so now as a new record"
         );
+        return Err(decline("NotRetractable", attempted, say).into());
     }
     Ok(())
 }

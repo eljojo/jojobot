@@ -93,10 +93,11 @@ async fn the_key_is_set_only_above_the_bots_that_write_into_the_thread(
     let clear = build_fact_patch().with_clear_fields(vec![ceiling_key.to_string()]);
     // The bots a refusal names as the ones that may make the write.
     let refused = |err: MemoryError, what: &str| -> Vec<String> {
-        match err {
-            MemoryError::KeyNotYours { key, allowed, .. } if key == ceiling_key => allowed,
-            other => panic!("{what}: expected KeyNotYours for the ceiling, got {other:?}"),
-        }
+        assert!(
+            err.says_no("KeyNotYours", &[&format!("'{ceiling_key}' on")]),
+            "{what}: expected KeyNotYours for the ceiling, got {err:?}"
+        );
+        crate::testing::who_may(&err)
     };
     let held_on = |id: EntityId| async move {
         store

@@ -412,13 +412,16 @@ impl Jojobot {
         };
         // **An observation that names no source stands only when the day this write moves is
         // worked out**, which makes it an inference. Which it is shows after the write.
-        let mut unsourced = false;
+        let mut unsourced = None;
         let mut record = match say(turn, &mut fact) {
-            Err(MemoryError::UnsourcedObservation) => {
-                unsourced = true;
+            Err(refused) if refused.is("UnsourcedObservation") => {
                 turn.back_to(&start);
                 fact.provenance = Provenance::Inference;
-                say(turn, &mut fact).map_err(|_| MemoryError::UnsourcedObservation)?
+                let Ok(said) = say(turn, &mut fact) else {
+                    return Err(refused.into());
+                };
+                unsourced = Some(refused);
+                said
             }
             said => said?,
         };
@@ -438,8 +441,8 @@ impl Jojobot {
                     turn.capture(schedule(&turn.now, &fact, &record, turned))?;
                 } else {
                     if attention::due_is_derived(&self.carriers(), &held(turn)) {
-                        derives = std::mem::take(&mut unsourced)
-                            || fact.provenance != Provenance::Inference;
+                        derives =
+                            unsourced.take().is_some() || fact.provenance != Provenance::Inference;
                         fact.provenance = Provenance::Inference;
                     }
                     fact.derived.insert(due.0.clone());
@@ -450,8 +453,8 @@ impl Jojobot {
             }
             attention::DueMove::Cleared => turn.clear_due(&subject)?,
         }
-        if unsourced {
-            return Err(MemoryError::UnsourcedObservation.into());
+        if let Some(refused) = unsourced {
+            return Err(refused.into());
         }
         let mut done = Written {
             body,
@@ -594,9 +597,7 @@ fn of_an_item(refused: Refused, at: usize, count: usize, label: &str) -> Refused
     match refused {
         Refused::By(MemoryError::Store(why)) => Refused::By(MemoryError::Store(numbered(&why))),
         // A failure of ours stays one, so the caller is not told to change its call.
-        Refused::By(ours)
-            if crate::answer::LaneError::fix_by(&ours) != Some(crate::answer::FixBy::Change) =>
-        {
+        Refused::By(ours) if kind_of(&ours).1 != Some(crate::answer::FixBy::Change) => {
             Refused::By(ours)
         }
         refused => bad(numbered(&refused.why("capture"))),
@@ -818,7 +819,7 @@ mod tests {
             let Refused::By(told) = told else {
                 panic!("an error is told");
             };
-            assert_eq!(crate::answer::LaneError::refusal_code(&told), code);
+            assert_eq!(kind_of(&told).0, code);
         }
     }
 }

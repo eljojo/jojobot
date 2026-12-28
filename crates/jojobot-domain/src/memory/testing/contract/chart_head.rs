@@ -50,12 +50,9 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
                 .to_string()
         })
     };
-    let names_only = |err: &MemoryError, head: &EntityId| match err {
-        MemoryError::KeyNotYours { allowed, key, .. } => {
-            allowed == &vec![head.to_string()] && key == crate::memory::REPORTS_TO
-        }
-        MemoryError::MergeCarriesGuardedKeys { allowed, .. } => allowed == &vec![head.to_string()],
-        _ => false,
+    let names_only = |err: &MemoryError, head: &EntityId| {
+        (err.says_no("KeyNotYours", &["'reports_to' on"]) || err.is("MergeCarriesGuardedKeys"))
+            && crate::testing::who_may(err) == [head.to_string()]
     };
 
     // Beta reports to alpha, and alpha reports to none: alpha heads the chart.

@@ -1,5 +1,6 @@
 //! **A run**: one sitting of a bot, from the key it is opened with to the story it ends on.
 
+use crate::memory::MemoryError;
 use std::collections::BTreeMap;
 use std::ops::Deref;
 
@@ -12,9 +13,7 @@ use crate::log::claims::State as Claims;
 use crate::log::shared_map::SharedMap;
 use crate::log::{ObjectId, RunId, SessionCardId};
 use crate::session::history::{ChangeKind, SessionChange, Wording};
-use crate::session::{
-    self, EntryId, JournalEntry, RetiredBy, SessionError, SessionState, mention::rendered_in,
-};
+use crate::session::{self, EntryId, JournalEntry, RetiredBy, SessionState, mention::rendered_in};
 use crate::usage::{CallOutcome, Reset};
 
 /// What a run said, with how it said it before.
@@ -185,7 +184,7 @@ impl Run {
     }
 
     /// Whether it takes a write at `now`, or why it does not.
-    pub fn takes_writes(&self, now: Timestamp) -> Result<(), SessionError> {
+    pub fn takes_writes(&self, now: Timestamp) -> Result<(), MemoryError> {
         let state = self.read_state(now, None);
         let reopened = state == SessionState::Wrapped && matches!(self.window, Window::Open(_));
         if state == SessionState::Active
@@ -193,12 +192,8 @@ impl Run {
         {
             return Ok(());
         }
-        let (attempted, displaced_by) = (self.run.0.clone(), self.displaced_by.clone());
-        Err(SessionError::Closed {
-            attempted,
-            state,
-            displaced_by,
-        })
+        let displaced_by = self.displaced_by.as_ref().map(|by| by.0.as_str());
+        Err(session::closed(&self.run.0, state, displaced_by))
     }
 
     /// The story it ended on. A run from before stories were marked has it on the entry that

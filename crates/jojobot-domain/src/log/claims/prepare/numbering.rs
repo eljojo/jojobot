@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::{ObjectId, State};
-use crate::memory::numbered::{Member, Numbered, refuses_numbering};
+use crate::memory::numbered::{EDITED, Member, Numbered, refuses_numbering};
 use crate::memory::{EntityId, MemoryError, types::DeclaredType};
 
 fn handle(state: &State, object: &ObjectId) -> EntityId {
@@ -45,15 +45,16 @@ fn collection_named(
     }
 }
 
-/// Compare one unchanged collection using the same names on both sides of a rename.
+/// Compare one unchanged collection, and the key it numbers by, using the same names on both
+/// sides of a rename.
 pub(super) fn compare(
     before: &State,
     after: &State,
     declared: &[DeclaredType],
-    container: &ObjectId,
-    key: &str,
+    (container, key): &(ObjectId, String),
     touched: &[ObjectId],
     written: &BTreeMap<String, String>,
+    way: &str,
 ) -> Option<MemoryError> {
     let old = collection(before, declared, container, key);
     let new = (after.survivor(container) == container)
@@ -70,7 +71,7 @@ pub(super) fn compare(
     } else {
         BTreeSet::new()
     };
-    refuses_numbering(Some(&old), new.as_ref(), &touched, &blank)
+    refuses_numbering(Some(&old), new.as_ref(), &touched, &blank, way)
 }
 
 /// A capture or edit can also change the collection's own numbering key.
@@ -84,15 +85,15 @@ pub(in crate::log::claims) fn refuses(
     if let Some(refused) = own_change(before, after, declared, home) {
         return Some(refused);
     }
-    for (container, key) in before.numbering_scopes(home) {
+    for scope in &before.numbering_scopes(home) {
         if let Some(mut refused) = compare(
             before,
             after,
             declared,
-            &container,
-            &key,
+            scope,
             std::slice::from_ref(home),
             written,
+            EDITED,
         ) {
             written_words(&mut refused, written, declared);
             return Some(refused);
@@ -131,6 +132,7 @@ pub(super) fn own_change(
         new.as_ref(),
         &BTreeSet::new(),
         &BTreeSet::new(),
+        EDITED,
     )
 }
 

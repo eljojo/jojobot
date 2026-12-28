@@ -9,7 +9,7 @@ use super::import::live;
 use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
 use crate::memory::kinds::KindSet;
-use crate::memory::numbered::refuses_numbering;
+use crate::memory::numbered::{EDITED, refuses_numbering};
 use crate::memory::types::{DeclaredType, Kinds};
 use crate::memory::{MemoryError, types};
 
@@ -148,12 +148,8 @@ pub fn prepare_declare_type(
     }
     let kind = ObjectId(declared.name.clone());
     let held = state.declared(&kind).cloned();
-    if let Err(MemoryError::ShippedType { name, .. }) =
-        types::guard_replacement(&declared, held.as_ref().map(|held| held.origin))
-    {
-        let displaced = state.displaced_type(&name);
-        return Err(MemoryError::ShippedType { name, displaced });
-    }
+    let origin = held.as_ref().map(|held| held.origin);
+    types::guard_replacement(&declared, origin, |name| state.displaced_type(name))?;
     // **A declaration over a name a kind holds keys under may not drop them.** The State keeps
     // one declaration for a name and a declaration replaces it whole, so one that leaves out a
     // key the name holds would take the kind's key away without a word. The State cannot say
@@ -205,9 +201,13 @@ pub fn prepare_declare_type(
                 .iter()
                 .flat_map(|scope| scope.members.iter().map(|member| member.handle.clone()))
                 .collect();
-            if let Some(refusal) =
-                refuses_numbering(Some(&scope), next.as_ref(), &touched, &Default::default())
-            {
+            if let Some(refusal) = refuses_numbering(
+                Some(&scope),
+                next.as_ref(),
+                &touched,
+                &Default::default(),
+                EDITED,
+            ) {
                 return Err(refusal);
             }
         }
@@ -215,10 +215,51 @@ pub fn prepare_declare_type(
     Ok((declared, events))
 }
 
+/// **A declaration that changes how a key already held reads back** (rule 472): each key, how it
+/// reads now and would read, how many things would change, and what lifts the refusal.
+pub(in crate::log::claims) fn moves_a_fold(
+    name: &str,
+    moved: &[(types::FoldMove, usize)],
+    token: &str,
+    reason_owed: bool,
+) -> MemoryError {
+    let words = |fold| match fold {
+        types::Fold::Sum => "a total of its writes",
+        _ => "its newest write",
+    };
+    let keys = moved.iter().map(|(change, things)| {
+        let things = match things {
+            1 => "1 thing".to_string(),
+            _ => format!("{things} things"),
+        };
+        format!(
+            "`{}` reads {} now and would read {}: {things} would change",
+            change.key,
+            words(change.from),
+            words(change.to)
+        )
+    });
+    let keys = keys.collect::<Vec<_>>().join("; ");
+    let why = match reason_owed {
+        true => "The override_token was not enough: lifting this takes a reason".to_string(),
+        false => format!(
+            "A key folds one way for the whole instance, whichever type names it, so declaring \
+             '{name}' would change what things that already hold a key read back: {keys}. That \
+             token belongs to THIS refusal and lifts no other"
+        ),
+    };
+    let say = format!(
+        "{why}. If that is what you mean, re-call declare_type with override_token: \"{token}\" and \
+         override_reason: \"<why these things should read differently>\""
+    );
+    crate::memory::decline("RefusalForFoldMoves", format!("type:{name}"), say).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::memory::types::{Field, ValueType};
+    use crate::testing::SaysNo;
 
     fn declared(keys: &[&str]) -> DeclaredType {
         DeclaredType::new(
@@ -417,7 +458,7 @@ mod tests {
         let refused =
             declare(&state, counter("slots", "slot")).expect_err("two members would hold 2");
         assert!(
-            matches!(refused, MemoryError::NumberTaken { number: 2, .. }),
+            refused.says_no("NumberTaken", &["already holds 2. "]),
             "the counter is refused for the number two members would share: {refused:?}"
         );
         let (declared, events) =

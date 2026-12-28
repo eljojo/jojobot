@@ -15,7 +15,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{EntityId, MemoryError};
+use crate::memory::{EntityId, MemoryError, decline};
 use crate::text;
 
 pub mod quote;
@@ -162,16 +162,21 @@ fn is_slug_byte(b: u8) -> bool {
 /// quarantine, so quarantining one would make a finished record unreadable for
 /// good. Every store calls this after it has found the message and judged the
 /// box, so the real store and the double answer alike (rule 498).
-pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), MailboxError> {
-    match state {
-        MessageState::Processed => Err(MailboxError::AlreadyProcessed {
-            attempted: id.to_string(),
-        }),
-        MessageState::Superseded => Err(MailboxError::AlreadySuperseded {
-            attempted: id.to_string(),
-        }),
-        MessageState::New | MessageState::Read => Ok(()),
-    }
+pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), MemoryError> {
+    let (code, end) = match state {
+        MessageState::New | MessageState::Read => return Ok(()),
+        MessageState::Processed => ("AlreadyProcessed", "is already processed and archived"),
+        MessageState::Superseded => (
+            "AlreadySuperseded",
+            "was replaced by a later message from its sender before anybody took it, so it is \
+             superseded",
+        ),
+    };
+    let say = format!(
+        "message '{id}' {end}: there is nothing left to quarantine, and it stays readable. \
+         read_message returns it"
+    );
+    Err(decline(code, id, say).into())
 }
 
 /// Validate a message id arriving from a client. Same narrow token as a mailbox
@@ -181,10 +186,10 @@ pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), M
 /// **Length is checked apart from the charset**, for the same reason
 /// [`validate_mailbox_name`] does: a caller past the cap gets told the cap and
 /// the length it sent, not the charset rule alone.
-pub fn validate_message_id(id: &MessageId) -> Result<(), MailboxError> {
+pub fn validate_message_id(id: &MessageId) -> Result<(), MemoryError> {
     let i = id.as_str();
     if i.chars().count() > 64 {
-        return Err(MailboxError::InvalidMessage(format!(
+        return Err(no_message_to_keep(format!(
             "a message id may be 64 characters and this one is {}",
             i.chars().count()
         )));
@@ -193,7 +198,8 @@ pub fn validate_message_id(id: &MessageId) -> Result<(), MailboxError> {
     if ok {
         Ok(())
     } else {
-        Err(MailboxError::InvalidMessageId(i.to_string()))
+        let say = format!("invalid message id '{i}': ids are [a-z0-9-]+");
+        Err(decline("InvalidMessageId", i, say).into())
     }
 }
 
@@ -208,20 +214,20 @@ fn breaks_the_line(value: &str) -> bool {
 /// message** — a message with no attributable origin is one nobody can reply to
 /// or hold to account — so it is non-empty, and one plain line because it rides
 /// in the machine block *and* in the card's title.
-pub fn validate_sender(sender: &str) -> Result<(), MailboxError> {
+pub fn validate_sender(sender: &str) -> Result<(), MemoryError> {
     let s = sender.trim();
     if s.is_empty() {
-        return Err(MailboxError::InvalidMessage("sender is empty".into()));
+        return Err(no_message_to_keep("sender is empty"));
     }
     if s.chars().count() > 120 {
-        return Err(MailboxError::InvalidMessage(format!(
+        return Err(no_message_to_keep(format!(
             "a sender may be 120 characters and this one is {}",
             s.chars().count()
         )));
     }
     if breaks_the_line(s) || s.contains('`') || s.chars().any(char::is_control) {
-        return Err(MailboxError::InvalidMessage(
-            "sender must be one plain line (no newline, no backtick)".into(),
+        return Err(no_message_to_keep(
+            "sender must be one plain line (no newline, no backtick)",
         ));
     }
     Ok(())
@@ -229,9 +235,9 @@ pub fn validate_sender(sender: &str) -> Result<(), MailboxError> {
 
 /// Validate a message body. Multi-line is the ordinary case here — a message is
 /// prose, not a table cell — so only emptiness is refused.
-pub fn validate_body(body: &str) -> Result<(), MailboxError> {
+pub fn validate_body(body: &str) -> Result<(), MemoryError> {
     if body.trim().is_empty() {
-        return Err(MailboxError::InvalidMessage("body is empty".into()));
+        return Err(no_message_to_keep("body is empty"));
     }
     Ok(())
 }
@@ -247,25 +253,30 @@ pub fn validate_body(body: &str) -> Result<(), MailboxError> {
 ///
 /// One plain line, for the reason `sender` is: it rides in the machine block
 /// *and* in the card's title.
-pub fn validate_subject(subject: Option<&str>) -> Result<(), MailboxError> {
+pub fn validate_subject(subject: Option<&str>) -> Result<(), MemoryError> {
     let Some(subject) = subject else {
         return Ok(());
     };
     if subject.trim().is_empty() {
         return Ok(());
     }
-    if breaks_the_line(subject) || subject.contains('`') || subject.chars().any(char::is_control) {
-        return Err(MailboxError::InvalidMessage(
-            "subject must be one plain line (no newline, no backtick)".into(),
-        ));
-    }
-    if subject.chars().count() > 120 {
-        return Err(MailboxError::InvalidMessage(format!(
-            "a subject may be 120 characters and this one is {}",
-            subject.chars().count()
-        )));
-    }
-    Ok(())
+    let held = subject.chars().count();
+    let why = if breaks_the_line(subject)
+        || subject.contains('`')
+        || subject.chars().any(char::is_control)
+    {
+        "subject must be one plain line (no newline, no backtick)".to_string()
+    } else if held > 120 {
+        format!("a subject may be 120 characters and this one is {held}")
+    } else {
+        return Ok(());
+    };
+    let say = format!(
+        "{why}. It is shown as a title rather than rendered. Send the message again with the same \
+         body and a plain-text subject, naming a tool or a field in plain words; or leave \
+         `subject` off, and the opening of the body stands in as the title"
+    );
+    Err(decline("SubjectDeclined", subject, say).into())
 }
 
 /// Validate the outcome notes a consumer records when it marks a message
@@ -275,14 +286,14 @@ pub fn validate_subject(subject: Option<&str>) -> Result<(), MailboxError> {
 /// [`normalize_notes`] makes it. What is refused is what a one-line field
 /// genuinely cannot carry: a newline, a backtick, a control character. Those
 /// are shapes the caller can fix; being long is not.
-pub fn validate_notes(notes: Option<&str>) -> Result<(), MailboxError> {
+pub fn validate_notes(notes: Option<&str>) -> Result<(), MemoryError> {
     let Some(notes) = notes else { return Ok(()) };
     if notes.trim().is_empty() {
         return Ok(());
     }
     if breaks_the_line(notes) || notes.contains('`') || notes.chars().any(char::is_control) {
-        return Err(MailboxError::InvalidMessage(
-            "notes must be one plain line (no newline, no backtick)".into(),
+        return Err(no_message_to_keep(
+            "notes must be one plain line (no newline, no backtick)",
         ));
     }
     Ok(())
@@ -411,7 +422,7 @@ pub struct NewMessage {
     /// The message this one answers, when it answers one.
     ///
     /// **A reference like any other, so it must already exist**: a link to a
-    /// message jojobot does not hold is [`MailboxError::UnknownMessage`] and
+    /// message jojobot does not hold is refused ([`no_such_message`]) and
     /// nothing is written. It carries no semantics beyond itself — it does not
     /// mark the original handled, does not deliver it, and does not oblige
     /// anybody. It says these two messages are one exchange, which is the thing
@@ -575,232 +586,39 @@ impl Delivery {
     }
 }
 
-/// Why a mailbox operation failed. Adapters map their transport/parse errors
-/// into these; the domain and the MCP layer speak only this vocabulary.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum MailboxError {
-    /// The commit may have landed, but no result can be reconstructed.
-    #[error("{}", crate::request::INDETERMINATE_WRITE)]
-    Indeterminate,
-    /// The message id is not a well-formed token.
-    #[error("invalid message id '{0}': ids are [a-z0-9-]+")]
-    InvalidMessageId(String),
-    /// The message is malformed for storage.
-    #[error("invalid message: {0}")]
-    InvalidMessage(String),
-    /// The addressed message doesn't exist in any mailbox jojobot manages.
-    /// Never created, never guessed at.
-    #[error("no message '{attempted}' in any mailbox jojobot manages")]
-    UnknownMessage {
-        /// The id that missed.
-        attempted: String,
-    },
-    /// The addressed id is **quarantined**: jojobot can see that something with
-    /// that id is on a mailbox, and cannot read it as a message — so no verb may
-    /// act on it. It is reported wherever a box's counts are (a boot's snapshot,
-    /// and `read_mailbox` counting), because it is invisible everywhere else.
-    ///
-    /// Distinct from [`MailboxError::UnknownMessage`] on purpose. Answering
-    /// "no such message" here is a false statement about something jojobot is
-    /// looking straight at, and it sends the caller hunting a lost message
-    /// instead of reporting the damage that is sitting right there.
-    ///
-    /// The text says what is wrong and who fixes it, never where it lives —
-    /// it must not describe repair in the store's own vocabulary, which
-    /// leaks store internals to an agent that must never learn them.
-    #[error(
-        "message '{attempted}' cannot be read: {reason}. jojobot will not act on a message it \
-         cannot parse, and no retry will change that — a person must repair it. Treat whatever \
-         it carried as unhandled and say so"
-    )]
-    Quarantined {
-        /// The id that was addressed.
-        attempted: String,
-        /// Why the card cannot be read.
-        reason: String,
-    },
-    /// **The addressed id was quarantined ON PURPOSE** — a decision a bot
-    /// made about its own mail, never damage. Every path that serves
-    /// [`MailboxError::Quarantined`] serves this the same way — hidden,
-    /// never acted on — but the words are different on purpose: nothing
-    /// here is broken, nobody has to repair anything, and the caller reads
-    /// who decided and why rather than being told to fetch a person.
-    #[error(
-        "message '{attempted}' is quarantined: {by} quarantined it, saying \"{reason}\". This \
-         was a decision, not damage — there is nothing here to repair."
-    )]
-    QuarantinedOnPurpose {
-        /// The id that was addressed.
-        attempted: String,
-        /// The box that made the decision.
-        by: String,
-        /// The reason it gave.
-        reason: String,
-    },
-    /// **A bot tried to quarantine a message that is not in its own box.**
-    /// The same ownership `read_mailbox` already enforces by construction —
-    /// there is no box argument to get wrong there — enforced here because
-    /// `mark_processed` addresses a message by id and a caller could name
-    /// one it does not own.
-    #[error(
-        "message '{attempted}' is in the '{mailbox}' box, not '{by}' — a message is finished or \
-         set aside only by the owner of the box it is in"
-    )]
-    NotYourMessage {
-        /// The id that was addressed.
-        attempted: String,
-        /// The box the message is actually in.
-        mailbox: String,
-        /// The box that tried.
-        by: String,
-    },
-    /// **A processed message cannot be set aside.** Processed is terminal and its
-    /// archive stays readable for ever; no verb lifts a quarantine, so setting
-    /// one aside would make a finished record unreadable for good. The one check
-    /// is [`refuse_quarantine_of`], which every store calls.
-    #[error(
-        "message '{attempted}' is already processed and archived: there is nothing left to \
-         quarantine, and it stays readable"
-    )]
-    AlreadyProcessed {
-        /// The id that was addressed.
-        attempted: String,
-    },
-    /// **A superseded message cannot be set aside.** It was replaced before anybody
-    /// took it, which is final, like processed (rule 763); setting it aside would
-    /// make a finished record unreadable for good. The one check is
-    /// [`refuse_quarantine_of`], which every store calls.
-    #[error(
-        "message '{attempted}' was replaced by a later message from its sender before anybody \
-         took it, so it is superseded: there is nothing left to quarantine, and it stays \
-         readable"
-    )]
-    AlreadySuperseded {
-        /// The id that was addressed.
-        attempted: String,
-    },
-    /// **A message cannot be replaced by this post.** The reason names which
-    /// rule held and what to send instead.
-    #[error("{0}")]
-    CannotSupersede(SupersedeRefusal),
-    /// The underlying store failed — it, or the layer that carries and parses
-    /// its answers.
-    #[error("store error: {0}")]
-    Store(String),
-    /// **The store was reached and refused the write** on a rule it enforces
-    /// itself: see [`crate::memory::MemoryError::Refused`], the same distinction
-    /// on this rail. The word is the rule's kind and nothing of the server's own
-    /// account.
-    #[error(
-        "the store refused this write on a rule it enforces ({0}); nothing was written, and \
-         sending the same call again will meet the same refusal"
-    )]
-    Refused(String),
-    /// **A write collided with another that landed the same instant** — see
-    /// [`crate::memory::MemoryError::Conflict`], the same distinction on
-    /// this rail: the store answered correctly and promptly, so this is not
-    /// the escalate-to-a-person failure [`MailboxError::Store`] is.
-    #[error(
-        "this write collided with another that landed the same instant; nothing was written \
-         here — the store is working, and retrying the same call is the right response to a \
-         transient conflict rather than a mistake in what was sent"
-    )]
-    Conflict,
-    /// The message is a person's, and only that person opens or moves it.
-    #[error("message '{0}' is not one any bot reads")]
-    Private(MessageId),
-    /// Nobody of this name has mail.
-    #[error("nobody who has mail answers to '{0}'")]
-    NoReader(EntityId),
-    /// **A mention this process cannot tell from an ordinary word**, because
-    /// it has loaded no kinds at all. The same failure
-    /// [`crate::memory::MemoryError::KindsNeverLoaded`] names on the memory
-    /// rail, carried here because a message body, subject and notes hold
-    /// mentions on the same terms a claim's words do.
-    #[error("{}", crate::memory::kinds::NotAKind::SetNeverLoaded)]
-    KindsNeverLoaded,
+/// A message that cannot be kept as it was sent.
+pub fn no_message_to_keep(why: impl std::fmt::Display) -> MemoryError {
+    decline("InvalidMessage", "", format!("invalid message: {why}")).into()
 }
 
-/// What the save of a change answers, as mail says it.
-impl From<MemoryError> for MailboxError {
-    fn from(error: MemoryError) -> Self {
-        match error {
-            MemoryError::Indeterminate => Self::Indeterminate,
-            MemoryError::Conflict => Self::Conflict,
-            MemoryError::Refused(reason) => Self::Refused(reason),
-            MemoryError::Store(why) => Self::Store(why),
-            other => Self::Store(other.to_string()),
-        }
-    }
+/// No message has this id.
+pub fn no_such_message(id: &MessageId) -> MemoryError {
+    let say = format!(
+        "no message jojobot holds has the id '{id}'. Ids are minted by jojobot and handed back by \
+         search, read_mailbox and post_message: use one of those"
+    );
+    decline("UnknownMessage", id, say).into()
 }
 
-/// **Why a post may not replace the message it names.** The id names a message
-/// that exists, so the other refusals are the rules about whose message it is
-/// and where it sits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SupersedeRefusal {
-    /// Another sender sent it. Only a sender replaces their own message.
-    OtherSender {
-        /// The message named.
-        attempted: String,
-    },
-    /// It sits in another box. A message is replaced in the box it was sent to.
-    OtherBox {
-        /// The message named.
-        attempted: String,
-        /// The box it sits in.
-        sits_in: String,
-        /// The box this post goes to.
-        posting_into: String,
-    },
-    /// A message already replaced it, so a second replacement would leave two.
-    AlreadySuperseded {
-        /// The message named.
-        attempted: String,
-        /// The message that replaced it.
-        by: String,
-    },
+/// Nobody of this name has mail.
+pub fn no_reader(name: &EntityId) -> MemoryError {
+    decline(
+        "NoReader",
+        name,
+        format!("nobody who has mail answers to '{name}'"),
+    )
+    .into()
 }
 
-impl SupersedeRefusal {
-    /// The id of the message the post tried to replace.
-    pub fn attempted(&self) -> &str {
-        match self {
-            SupersedeRefusal::OtherSender { attempted }
-            | SupersedeRefusal::OtherBox { attempted, .. }
-            | SupersedeRefusal::AlreadySuperseded { attempted, .. } => attempted,
-        }
-    }
-}
-
-impl std::fmt::Display for SupersedeRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SupersedeRefusal::OtherSender { attempted } => write!(
-                f,
-                "message '{attempted}' was sent by somebody else, and only a sender replaces \
-                 their own message. Nothing was written. To answer it, post a new message with \
-                 in_reply_to naming it"
-            ),
-            SupersedeRefusal::OtherBox {
-                attempted,
-                sits_in,
-                posting_into,
-            } => write!(
-                f,
-                "message '{attempted}' sits in the '{sits_in}' box and this post goes to \
-                 '{posting_into}'. A message is replaced in the box it was sent to. Nothing was \
-                 written. To replace it, post the new message to the same bot; to send something \
-                 elsewhere, drop supersedes"
-            ),
-            SupersedeRefusal::AlreadySuperseded { attempted, by } => write!(
-                f,
-                "message '{attempted}' was already replaced by '{by}', and a second replacement \
-                 would leave two. Nothing was written. Replace '{by}' instead, which is the \
-                 newest"
-            ),
-        }
-    }
+/// **A message in a person's mail**, which no bot reads. Nothing is told about it but the id the
+/// caller sent.
+pub fn private_mail(id: &MessageId) -> MemoryError {
+    let say = format!(
+        "message '{id}' is not one any bot reads. Mail written to a person is read by that person \
+         alone, on a surface that is not this one, and no verb here opens it, in any state. To \
+         reach that person, post_message to their handle"
+    );
+    decline("PrivateBox", id, say).into()
 }
 
 /// **What kind of change a message event records.**

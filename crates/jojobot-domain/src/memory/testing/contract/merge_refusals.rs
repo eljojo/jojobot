@@ -61,8 +61,10 @@ pub async fn a_merge_judges_each_side_in_turn_so_an_already_folded_side_is_refus
         .await
         .expect_err("a folded side is refused");
     assert!(
-        matches!(&refused, MemoryError::AlreadyMerged { attempted, into }
-            if attempted == alpha.as_str() && into == beta.as_str()),
+        refused.says_no(
+            "AlreadyMerged",
+            &[&format!("'{alpha}' was already folded into '{beta}'")]
+        ),
         "the already-folded side is the refusal, not the missing survivor: {refused:?}"
     );
     // And the other order: a missing duplicate into a live survivor.
@@ -122,8 +124,10 @@ pub async fn a_parent_cannot_be_folded_into_its_own_descendant(store: &LogMemory
             .await
             .expect_err("a parent does not fold into its own descendant");
         assert!(
-            matches!(&refused, MemoryError::MergeIntoDescendant { folded, survivor }
-                if folded == parent.as_str() && survivor == below.as_str()),
+            refused.says_no(
+                "MergeIntoDescendant",
+                &[&format!("'{below}' sits below '{parent}'")]
+            ),
             "the refusal names both sides and says the survivor sits below: {refused:?}"
         );
     }
@@ -167,8 +171,10 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
         .await
         .expect_err("a folded row takes no page");
     assert!(
-        matches!(&refused, MemoryError::AlreadyMerged { attempted, into }
-            if attempted == spare.as_str() && into == kept.as_str()),
+        refused.says_no(
+            "AlreadyMerged",
+            &[&format!("'{spare}' was already folded into '{kept}'")]
+        ),
         "set_prose names the survivor: {refused:?}"
     );
     let renamed = build_entity_patch().with_name(Some("Spare Of Writes Again".into()));
@@ -177,8 +183,10 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
         .await
         .expect_err("a folded row takes no edit");
     assert!(
-        matches!(&refused, MemoryError::AlreadyMerged { attempted, into }
-            if attempted == spare.as_str() && into == kept.as_str()),
+        refused.says_no(
+            "AlreadyMerged",
+            &[&format!("'{spare}' was already folded into '{kept}'")]
+        ),
         "update_entity names the survivor: {refused:?}"
     );
     // **The edit composed with a claim takes the same road**: it is refused for the
@@ -196,8 +204,10 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
         .await
         .expect_err("a folded row takes no edit with a claim either");
     assert!(
-        matches!(&refused, MemoryError::AlreadyMerged { attempted, into }
-            if attempted == spare.as_str() && into == kept.as_str()),
+        refused.says_no(
+            "AlreadyMerged",
+            &[&format!("'{spare}' was already folded into '{kept}'")]
+        ),
         "update_entity_with_claim names the survivor: {refused:?}"
     );
     // No read shows whether the refused claim was written: a claim homed on a folded
@@ -286,7 +296,7 @@ pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store
         .await
         .expect_err("a fold that earns two refusals is refused");
     assert!(
-        matches!(&refused, MemoryError::MergeCarriesGuardedKeys { .. }),
+        refused.says_no("MergeCarriesGuardedKeys", &[]),
         "the ceiling is weighed before the chart: {refused:?}"
     );
 
@@ -303,7 +313,7 @@ pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store
         .await
         .expect_err("the chart refuses the loop");
     assert!(
-        matches!(&refused, MemoryError::ChartCycle { .. }),
+        refused.says_no("ChartCycle", &[]),
         "with the ceiling out of the way the loop is the refusal: {refused:?}"
     );
 }

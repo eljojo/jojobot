@@ -68,7 +68,18 @@ impl Show<'_> {
                 let readable: Vec<_> = docs.iter().filter_map(|doc| doc.entity.clone()).collect();
                 let attempted = name.to_string();
                 return Err(match there {
-                    true => MemoryError::NotYours { attempted },
+                    true => {
+                        let whose = match of_runs {
+                            true => "A session's chronology is its own bot's",
+                            false => {
+                                "A week of usage is read by its own bot, by the bots above \
+                                      it on the chart, and by the assistant"
+                            }
+                        };
+                        let say =
+                            format!("'{name}' is there, and it is not yours to read. {whose}");
+                        jojobot_domain::memory::decline("NotYours", attempted, say).into()
+                    }
                     false => MemoryError::UnknownEntity {
                         nearest: guard::screen(name, &[], &readable),
                         attempted,

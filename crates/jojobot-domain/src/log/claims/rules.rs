@@ -21,6 +21,13 @@ pub struct HeldRecord {
 }
 
 impl State {
+    /// A claim as a refusal shows it, its links under the names they wear now.
+    pub(super) fn shown(&self, record: &RecordId) -> Option<memory::Fact> {
+        let mut fact = self.fact(record)?;
+        memory::mention::serve_read(self, [&mut fact]);
+        Some(fact)
+    }
+
     /// **The live records of a thing**, in the order of their labels: the active
     /// claims homed on it that take a slot under a record ceiling. The review
     /// mark and a record jojobot wrote about an act of its own take none.

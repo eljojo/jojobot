@@ -103,7 +103,7 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &
         .await
         .expect_err("a bot's own thought faces its cap");
     assert!(
-        matches!(refused, MemoryError::ThoughtTooLong { cap: 5, .. }),
+        refused.says_no("ThoughtTooLong", &["cap of 5"]),
         "{refused:?}"
     );
 }
@@ -176,7 +176,7 @@ pub async fn a_run_with_no_session_row_that_filled_a_thread_is_a_writer_of_it(st
         .await
         .expect_err("an outsider does not set the capacity of a thread a bot filled");
     assert!(
-        matches!(refused, MemoryError::KeyNotYours { ref key, .. } if key == RECORD_CAPACITY),
+        refused.says_no("KeyNotYours", &[&format!("'{}' on", RECORD_CAPACITY)]),
         "{refused:?}"
     );
     store
@@ -333,10 +333,7 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
         .await
         .expect_err("a thought the survivor wrote is held to its cap");
     assert!(
-        matches!(
-            refused,
-            MemoryError::MergeThoughtTooLong { len: 8, cap: 5, .. }
-        ),
+        refused.says_no("MergeThoughtTooLong", &[", 8 characters long", "cap of 5"]),
         "expected MergeThoughtTooLong, got {refused:?}"
     );
 }

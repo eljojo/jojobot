@@ -190,7 +190,9 @@ async fn a_ceiling_that_is_not_a_whole_number_of_one_or_more_is_refused_on_every
     )
     .await
     .number("/live", 5)
-    .number("/ceiling", 5);
+    .number("/ceiling", 5)
+    // The claims it lists carry their links under the names they wear.
+    .never_says("@#");
 }
 
 /// Three live notes on a thread, so it holds its number.

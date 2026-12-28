@@ -1,21 +1,3 @@
-/// **What to do about a role somebody else holds** — said once, for the
-/// refusal a write gets and for the `refused` outcome of a claim at the boot
-/// door, so the two cannot come to say different things.
-pub(crate) fn role_taken_way_forward(
-    role: &str,
-    holder: &str,
-    until: &str,
-    renewed_at: &str,
-) -> String {
-    format!(
-        "Run '{holder}' holds '{role}'; its lease was last renewed at {renewed_at} (a write \
-         renews it, at most once every 4 minutes 30 seconds) and runs until {until}. The role \
-         changes hands when '{holder}' wraps its session, or at {until} if it writes nothing \
-         more, or when the operator's code is presented: ask for one with start_here's \
-         ask_for_code, then boot again with the challenge, the code and this claim."
-    )
-}
-
 /// **Whether a claim's name builds no role handle by its own spelling.** The shape
 /// of the handle is judged alone: a refusal of the kind itself, on an instance that
 /// does not hold it, says nothing about the name, so the refusal for the caller to

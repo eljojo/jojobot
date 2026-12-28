@@ -471,7 +471,7 @@ impl Jojobot {
         caller.card.as_ref()?;
         match self.seen(|view| view.sessions.written(&caller.run.0)?.takes_writes(now)) {
             Some(Ok(())) => None,
-            Some(Err(refused)) => session_declined(refused, caller.sid.as_str()).ok(),
+            Some(Err(refused)) => memory_declined("journal", refused).ok(),
             None => Some(handle_declined(
                 caller.sid.as_str(),
                 WayForward::memory_store_failure(

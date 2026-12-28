@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use super::capacity::{Fits, fits};
-use super::{Fact, MemoryError, STAR_ROUTE};
+use super::{Declined, EntityId, Fact, MemoryError, STAR_ROUTE, Shown, decline};
 
 /// **How many of a bot's in-force rules are marked to ride the boot, and the
 /// one sentence about it**, shown by the boot once the seats are full.
@@ -107,25 +107,41 @@ pub fn seat_count_written(written: Option<&str>) -> Result<Option<usize>, Memory
     }
 }
 
-/// **What a refused star says to do**, in one place so the skill that shows a
-/// bot how to fit more rules than seats can be named here too (rule 593).
-pub fn seats_full_how_to_proceed(
-    subject: &str,
-    seats: usize,
-    starred: usize,
-    verb: &str,
-) -> String {
-    let unstar = starred + 1 - seats;
-    let which = match unstar {
-        1 => "one of the starred rules above".to_string(),
-        n => format!("{n} of the starred rules above, each"),
-    };
+/// The sentence a full container's refusal ends with: the skill that shows how to fit more than
+/// it holds (rule 593).
+pub const ORGANIZING_POINTER: &str =
+    "To fit more than this holds, read start_here skill: organizing.";
+
+/// **A star into full seats (rule 591).** No rule is pushed off by itself, and the seated rules
+/// ride on the refusal, so the choice costs no second read.
+pub fn seats_are_full(subject: &EntityId, seats: usize, seated: Vec<Fact>) -> Box<Declined> {
+    let starred = seated.len();
+    let say = format!(
+        "'{subject}' has {seats} seats and {starred} starred rules, and a star never pushes a \
+         rule off by itself. Unstar {} of the starred rules above with update_fact on its address \
+         and fields {{starred: \"false\"}}, then send this call again. A seat is for a rule that \
+         binds on every turn; a rule that binds at one moment belongs where that moment is. \
+         {ORGANIZING_POINTER}",
+        starred + 1 - seats
+    );
+    decline("SeatsFull", subject, say)
+        .showing("seats", Shown::Count(seats))
+        .showing("starred", Shown::Count(starred))
+        .showing("seated", Shown::Claims(seated))
+}
+
+/// **The ways a bot's floor comes down**, each named by the verb that does it.
+/// One sentence for the refusal that stops a write and the notice a boot
+/// carries, so what a caller is told to do cannot differ between them.
+pub fn ways_down(subject: &str) -> String {
     format!(
-        "Nothing was written: '{subject}' has {seats} seats and {starred} starred rules, and a \
-         star never pushes a rule off by itself. Unstar {which} with update_fact on its \
-         address and fields {{starred: \"false\"}}, then re-call {verb}. A seat is for a rule \
-         that binds on every turn; a rule that binds at one moment belongs where that moment \
-         is."
+        "{STAR_ROUTE} Unstar a rule on {subject} that way, shorten the rules that are starred or \
+         its charter with set_charter, or have a different identity lower rule_seats on {subject} \
+         — a bot cannot write rule_seats about itself. A rule that binds at one moment is \
+         better filed under a purpose that an index rule names with its moment (start_here \
+         skill: organizing) than carried in a seat, and a group of rules that all bind is \
+         better carried by one claim that stands for the others: write it, mark it with \
+         stands_for naming them, keep the others unstarred, and read the boot back."
     )
 }
 

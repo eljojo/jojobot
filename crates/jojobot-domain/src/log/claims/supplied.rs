@@ -762,10 +762,7 @@ mod tests {
             actor: crate::actor::Actor::Operator,
         };
         let repeated = prepare_set_prose(&state, &request(shipped));
-        assert!(
-            matches!(repeated, Err(crate::memory::MemoryError::RepeatsShipped)),
-            "{repeated:?}"
-        );
+        assert!(repeated.says_no("RepeatsShipped", &[]), "{repeated:?}");
         assert!(prepare_set_prose(&state, &request("Mine, and different.")).is_ok());
     }
 
@@ -1110,10 +1107,7 @@ mod tests {
             doc.prose
         );
         assert!(
-            matches!(
-                prepare_set_prose(&state, &request(&doc.prose)),
-                Err(crate::memory::MemoryError::RepeatsShipped)
-            ),
+            prepare_set_prose(&state, &request(&doc.prose)).says_no("RepeatsShipped", &[]),
             "writing back the whole served page is refused"
         );
     }

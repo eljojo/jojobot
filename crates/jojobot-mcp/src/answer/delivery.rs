@@ -6,7 +6,7 @@ use std::{
 };
 
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::{Unkept, turn::Turn};
+use jojobot_domain::log::claims::turn::Turn;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use serde_json::Value;
 
@@ -95,10 +95,8 @@ impl Jojobot {
     /// Keep the moment `caller` was handed its charter, which a charter change is told against.
     async fn acknowledge_charter(&self, caller: &Caller, at: jiff::Timestamp) {
         let run = caller.run.clone();
-        let told = move |turn: &mut Turn<'_>| {
-            Ok::<_, Unkept>((turn.charter_told(&run, at)?, String::new()))
-        };
-        let told = self.writes.decide(
+        let told = move |turn: &mut Turn<'_>| turn.charter_told(&run, at);
+        let told = self.writes.keep(
             Actor::Bot(caller.bot.clone()),
             Some(caller.run.0.clone()),
             told,

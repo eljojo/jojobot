@@ -104,8 +104,7 @@ use jojobot_domain::log::sessions::Run;
 use jojobot_domain::memory::Guarded;
 // The cases that still build state on the port name these through the crate root.
 use jojobot_domain::mailbox::{
-    self, Delivered, Delivery, Mailbox, MailboxError, Message, MessageId, MessageState, NewMessage,
-    box_name,
+    self, Delivered, Delivery, Mailbox, Message, MessageId, MessageState, NewMessage, box_name,
 };
 use jojobot_domain::memory::{
     ClaimAttributes, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
@@ -116,7 +115,7 @@ use jojobot_domain::memory::{
     types::{DeclaredType, Displaced, Field, Fold, ValueType},
     validate_edge,
 };
-use jojobot_domain::session::{BEAT_CLASSES, JournalEntry, SessionError, SessionId, SessionState};
+use jojobot_domain::session::{BEAT_CLASSES, JournalEntry, SessionId, SessionState};
 use jojobot_domain::text::{self, FRESH_FOCUS, Kept};
 // **The args types keep their crate-root path.** They were `pub` here before
 // the split and something outside may name them; where a type LIVES is this
@@ -143,7 +142,6 @@ use rmcp::{
     service::{NotificationContext, RequestContext, SubscriptionContext},
     tool_handler,
 };
-use session::declined::*;
 use session::wire::*;
 
 // --- mailboxes ---------------------------------------------------------------

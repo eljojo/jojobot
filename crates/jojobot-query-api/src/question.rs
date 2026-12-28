@@ -54,9 +54,7 @@ impl Question {
             ..graph::Selection::default()
         };
         if select.narrows_nothing() {
-            return Err(MemoryError::ViewNarrowsNothing {
-                view: view.to_string(),
-            });
+            return Err(crate::narrows_nothing(view));
         }
         let query = graph::GraphQuery {
             select,

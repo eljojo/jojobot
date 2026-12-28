@@ -5,6 +5,7 @@ use super::super::super::{ClaimEvent, KindId, State};
 use super::{RenameRequest, prepare_rename};
 use crate::memory::types::DeclaredType;
 use crate::memory::{EntityId, MemoryError, marked_stored_handle};
+use crate::testing::SaysNo;
 
 fn heavy_boot() -> super::super::BootFloor {
     super::super::BootFloor {
@@ -77,21 +78,11 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
     );
     let mut request = rename("role:alpha", "voucher:beta");
     request.caller = Some(id("bot:beta"));
-    assert_eq!(
-        refused(&state, &request),
-        MemoryError::HandleDeclined {
-            role: id("role:alpha"),
-            act: "rename or retype it".to_string(),
-            allowed: vec![id("bot:alpha")],
-        }
+    assert!(
+        refused(&state, &request).says_no("HandleDeclined", &["rename or retype it: bot:alpha"])
     );
     request.caller = Some(id("bot:alpha"));
-    assert_eq!(
-        refused(&state, &request),
-        MemoryError::VoucherIssued {
-            subject: "voucher:beta".into()
-        }
-    );
+    assert!(refused(&state, &request).says_no("VoucherIssued", &["voucher:beta"]));
     apply(
         &mut state,
         &created("r-manager", claim("f1", "k-alpha", "reports to beta", 1)),
@@ -111,12 +102,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
             ),
         );
         request.caller = Some(id("bot:beta"));
-        assert_eq!(
-            refused(&state, &request),
-            MemoryError::VoucherIssued {
-                subject: "voucher:beta".into()
-            }
-        );
+        assert!(refused(&state, &request).says_no("VoucherIssued", &["voucher:beta"]));
     }
 }
 
@@ -141,13 +127,7 @@ fn who_the_operator_is_comes_before_who_may_read_their_mail() {
         ),
     );
     let request = rename("person:homer", "bot:alpha");
-    assert_eq!(
-        refused(&state, &request),
-        MemoryError::RenameWouldUnseatTheOperator {
-            from: id("person:homer"),
-            to: id("bot:alpha"),
-        }
-    );
+    assert!(refused(&state, &request).says_no("RenameWouldUnseatTheOperator", &["person:homer"]));
 }
 
 #[test]
@@ -157,9 +137,7 @@ fn growing_the_boot_past_its_ceiling_is_refused_before_any_write() {
         apply(&mut state, &event);
     }
     let request = rename("bot:alpha", "bot:beta");
-    assert!(
-        matches!(refused_with_boot(&state, &request), MemoryError::BootTooHeavy { subject, .. } if subject == "bot:beta")
-    );
+    assert!(refused_with_boot(&state, &request).says_no("BootTooHeavy", &["bot:beta"]));
     assert!(state.resolve("bot:alpha").is_some());
     assert!(state.resolve("bot:beta").is_none());
 }
@@ -325,13 +303,12 @@ fn a_numbered_source_faces_its_members_role_ownership_guard() {
     );
     let mut request = rename("bot:alpha/2", "role:delta");
     request.caller = Some(id("bot:beta"));
-    let expected = MemoryError::HandleDeclined {
-        role: id("role:gamma"),
-        act: "rename or retype it".to_string(),
-        allowed: vec![id("bot:alpha")],
-    };
-    assert_eq!(request.check_context(&state, &[]), Err(expected.clone()));
-    assert_eq!(refused(&state, &request), expected);
+    let first = request.check_context(&state, &[]);
+    assert!(
+        first.says_no("HandleDeclined", &["rename or retype it: bot:alpha"]),
+        "{first:?}"
+    );
+    assert_eq!(first, Err(refused(&state, &request)));
 }
 
 #[test]
@@ -419,12 +396,9 @@ fn a_rename_of_a_thing_named_a_thousand_times_writes_three_events() {
     let served = state.fields_served(&object("k-lisa"), &[]);
     assert_eq!(served.len(), 1000);
     assert!(served.values().all(|value| value == "person:bart"));
-    assert_eq!(
-        refused(&state, &rename("person:homer", "person:marge")),
-        MemoryError::HandleMoved {
-            attempted: "person:homer".into(),
-            now: "person:bart".into(),
-        },
+    assert!(
+        refused(&state, &rename("person:homer", "person:marge"))
+            .says_no("HandleMoved", &["person:homer", "person:bart"]),
         "the old spelling still says where the thing went"
     );
 }
@@ -449,11 +423,9 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
         refused(&state, &rename("person:apu", "person:bart")),
         MemoryError::UnknownEntity { attempted, .. } if attempted == "person:apu"
     ));
-    assert_eq!(
-        refused(&state, &rename("person:homer", "person:homer")),
-        MemoryError::NothingToRename {
-            attempted: "person:homer".into()
-        }
+    assert!(
+        refused(&state, &rename("person:homer", "person:homer"))
+            .says_no("NothingToRename", &["person:homer"])
     );
     // A numbered handle names the member that holds the number, so a thing
     // renamed to one would be found before the member.
@@ -486,11 +458,9 @@ fn a_rename_of_a_supplied_record_is_refused_as_one() {
     for event in thing("supplied/view:loops", "view:loops", "Loops") {
         apply(&mut state, &event);
     }
-    assert_eq!(
-        refused(&state, &rename("view:loops", "view:beta")),
-        MemoryError::SuppliedHandle {
-            attempted: "view:loops".into()
-        }
+    assert!(
+        refused(&state, &rename("view:loops", "view:beta"))
+            .says_no("SuppliedHandle", &["view:loops"])
     );
 }
 
@@ -520,12 +490,7 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
         parent: Some(id(parent)),
         ..rename("person:bart", "person:bart")
     };
-    assert_eq!(
-        refused(&state, &under("person:homer")),
-        MemoryError::NothingToRename {
-            attempted: "person:bart".into()
-        }
-    );
+    assert!(refused(&state, &under("person:homer")).says_no("NothingToRename", &["person:bart"]));
     let moved = prepare_rename(&state, &[], &under("person:lisa")).expect("another parent moves");
     assert_eq!(shapes(&moved), ["revised"]);
     // A parent nothing holds is a parent asked for, even on a thing with none.
@@ -603,19 +568,15 @@ fn engine_issued_handles_are_refused_before_entity_lookup_on_both_sides() {
         ("person:homer", "voucher:alpha", "voucher:alpha", true),
         ("person:homer", "challenge:alpha", "challenge:alpha", false),
     ] {
-        let expected = if voucher {
-            MemoryError::VoucherIssued {
-                subject: subject.into(),
-            }
+        let code = if voucher {
+            "VoucherIssued"
         } else {
-            MemoryError::ChallengeIssued {
-                subject: subject.into(),
-            }
+            "ChallengeIssued"
         };
-        assert_eq!(
-            refused(&state, &rename(from, to)),
-            expected,
-            "{from} -> {to}"
+        let refused = refused(&state, &rename(from, to));
+        assert!(
+            refused.says_no(code, &[subject]),
+            "{from} -> {to}: {refused:?}"
         );
     }
 }
@@ -631,25 +592,13 @@ fn a_folded_source_is_refused_and_its_survivor_can_be_renamed() {
         &Default::default(),
     ));
     let folded = rename("person:lisa", "person:bart");
-    assert_eq!(
-        refused(&state, &folded),
-        MemoryError::AlreadyMerged {
-            attempted: "person:lisa".into(),
-            into: "person:homer".into(),
-        }
-    );
+    assert!(refused(&state, &folded).says_no("AlreadyMerged", &["person:lisa", "person:homer"]));
     let moved = prepare_rename(&state, &[], &rename("person:homer", "person:bart"))
         .expect("the survivor may be renamed");
     for event in &moved {
         apply(&mut state, event);
     }
-    assert_eq!(
-        refused(&state, &folded),
-        MemoryError::AlreadyMerged {
-            attempted: "person:lisa".into(),
-            into: "person:bart".into(),
-        }
-    );
+    assert!(refused(&state, &folded).says_no("AlreadyMerged", &["person:lisa", "person:bart"]));
 }
 
 /// **A survivor renamed after a fold is not a near miss of its folded side**, and the
@@ -753,17 +702,13 @@ fn a_move_is_held_to_the_numbers_of_the_collection() {
         ..rename(thing, thing)
     };
     assert!(
-        matches!(
-            refused(&state, &moving("person:homer", "bot:alpha")),
-            MemoryError::NumberTaken { number: 2, holder, .. } if holder == "person:bart"
-        ),
+        refused(&state, &moving("person:homer", "bot:alpha"))
+            .says_no("NumberTaken", &["person:bart already holds 2. "]),
         "a thing holding a number the collection holds cannot move in"
     );
     assert!(
-        matches!(
-            refused(&state, &moving("person:bart", "person:homer")),
-            MemoryError::NumberFreed { number: 2, holder, .. } if holder == "person:bart"
-        ),
+        refused(&state, &moving("person:bart", "person:homer"))
+            .says_no("NumberFreed", &["2", "person:bart"]),
         "a member cannot take its number out of the collection"
     );
     assert!(

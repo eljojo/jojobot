@@ -8,20 +8,65 @@
 //! they should never have to parse a failure.
 
 use super::*;
+use jojobot_domain::memory::{Declined, Shown};
 
-mod codes;
-pub(crate) use codes::{MEMORY_REFUSAL_CODES, memory_lane, memory_refusal_code};
+/// The codes of the refusals that say no word of their own.
+pub(crate) const KIND_CODES: &[&str] = &[
+    "Blocked",
+    "Conflict",
+    "Indeterminate",
+    "InvalidAddress",
+    "InvalidEdge",
+    "InvalidEntity",
+    "InvalidFact",
+    "InvalidQuery",
+    "InvalidSubject",
+    "InvalidType",
+    "KindsNeverLoaded",
+    "NotANumber",
+    "Refused",
+    "Store",
+    "StoredDamage",
+    "UnknownEntity",
+    "UnmetNeeds",
+];
 
-mod numbers;
-use numbers::{number_freed_advice, number_retired_advice};
+/// **Each refusal's code, the word that says who fixes it, and the side of the call a protocol
+/// error puts it on.** A kind with no row does not compile. No word means that the write landed,
+/// or that nobody can say whether it did.
+pub(crate) fn kind_of(e: &MemoryError) -> (&'static str, Option<FixBy>, rmcp::model::ErrorCode) {
+    const CLIENT: rmcp::model::ErrorCode = rmcp::model::ErrorCode::INVALID_PARAMS;
+    const SERVER: rmcp::model::ErrorCode = rmcp::model::ErrorCode::INTERNAL_ERROR;
+    let (code, word, side) = match e {
+        MemoryError::Declined(declined) => (declined.code, declined.fix_by, CLIENT),
+        MemoryError::Indeterminate => return ("Indeterminate", None, SERVER),
+        // A verb that can be blocked answers a block, so no caller meets this as an error.
+        MemoryError::Blocked { .. } => ("Blocked", FixBy::Change, CLIENT),
+        MemoryError::InvalidFact(_) => ("InvalidFact", FixBy::Change, CLIENT),
+        MemoryError::InvalidSubject(_) => ("InvalidSubject", FixBy::Change, CLIENT),
+        MemoryError::InvalidAddress(_) => ("InvalidAddress", FixBy::Change, CLIENT),
+        MemoryError::InvalidEntity(_) => ("InvalidEntity", FixBy::Change, CLIENT),
+        MemoryError::InvalidEdge(_) => ("InvalidEdge", FixBy::Change, CLIENT),
+        MemoryError::InvalidQuery(_) => ("InvalidQuery", FixBy::Change, CLIENT),
+        MemoryError::InvalidType(_) => ("InvalidType", FixBy::Change, CLIENT),
+        MemoryError::UnmetNeeds { .. } => ("UnmetNeeds", FixBy::Change, CLIENT),
+        MemoryError::NotANumber { .. } => ("NotANumber", FixBy::Change, CLIENT),
+        MemoryError::UnknownEntity { .. } => ("UnknownEntity", FixBy::Change, CLIENT),
+        // A kind set that nothing reads again.
+        MemoryError::KindsNeverLoaded { .. } => ("KindsNeverLoaded", FixBy::Person, CLIENT),
+        MemoryError::StoredDamage { .. } => ("StoredDamage", FixBy::Person, SERVER),
+        // A store that answered and refused: the same call meets it again. Not an outage.
+        MemoryError::Refused(_) => ("Refused", FixBy::Change, SERVER),
+        MemoryError::Store(_) => ("Store", FixBy::Retry, SERVER),
+        MemoryError::Conflict => ("Conflict", FixBy::Retry, SERVER),
+    };
+    (code, Some(word), side)
+}
+
 mod role_ways;
-mod room_advice;
 pub(crate) use role_ways::{
     names_no_role_handle, role_archived_way_forward, role_name_way_forward,
-    role_needs_agent_way_forward, role_owned_way_forward, role_taken_way_forward,
-};
-use room_advice::{
-    naming_organizing, thought_ceiling_note, thoughts_to_archive, thoughts_to_archive_count,
+    role_needs_agent_way_forward, role_owned_way_forward,
 };
 
 /// **A verb whose own `Args` genuinely carries an `override_token` field.**
@@ -423,10 +468,8 @@ struct Says {
 
 impl Says {
     fn of(e: &MemoryError) -> Self {
-        Says {
-            code: memory_refusal_code(e),
-            word: memory_fix_by(e),
-        }
+        let (code, word, _) = kind_of(e);
+        Says { code, word }
     }
 
     /// A refusal that names the thing attempted and has no candidates.
@@ -447,48 +490,47 @@ impl Says {
             text.into().classified(self.word),
         )
     }
-
-    /// A refusal with a body of its own.
-    fn refuse(
-        self,
-        way: impl Into<WayForward>,
-        attempted: serde_json::Value,
-        extra: serde_json::Value,
-    ) -> Answer {
-        crate::answer::refuse(
-            self.code,
-            way.into().classified(self.word),
-            Some(attempted),
-            extra,
-        )
-    }
 }
 
-/// **The refusal for something no reader could be handed whole**, with the
-/// numbers as keys: what it would measure as a read serves it, the most one
-/// answer can carry of it, and the overage, so a caller cuts by the amount that
-/// is needed instead of guessing.
-fn too_big_to_read(
-    says: Says,
-    subject: &str,
-    what_is_over: &str,
-    size: usize,
-    room: usize,
-    how_to_proceed: impl Into<WayForward>,
-) -> Answer {
-    says.refuse(
-        how_to_proceed,
-        serde_json::json!(subject),
-        serde_json::json!({
-            "candidates": [],
-            // **Which one is over**, as a word a caller branches on: the record being
-            // written, or the thing's own name, aliases and keys, which no claim written on it can fix.
-            "what_is_over": what_is_over,
-            "size": size,
-            "room": room,
-            "over": size - room,
-        }),
-    )
+/// **A rule's refusal as a caller reads it.** The rule wrote all of it; the edge says whether
+/// anything ran.
+fn declined_answer(verb: &str, declined: Declined) -> Answer {
+    let mut body = serde_json::json!({"candidates": []});
+    for (key, what) in declined.shown {
+        body[key] = match what {
+            Shown::Count(count) => count.into(),
+            Shown::Word(word) => word.into(),
+            Shown::Words(words) if words.is_empty() => continue,
+            Shown::Words(words) => words.into(),
+            Shown::Claims(claims) => (claims.iter())
+                .map(|claim| serde_json::json!({"address": claim.address().to_string(), "content": claim.content}))
+                .collect(),
+            Shown::Logged(why) => {
+                let about = &declined.about;
+                tracing::error!(about, why, "an unreadable record reached the boundary");
+                continue;
+            }
+            Shown::Sizes(parts) => (parts.iter())
+                .map(|(part, size)| serde_json::json!({"part": part, "characters": size}))
+                .collect(),
+        };
+    }
+    let way = WayForward::from(format!(
+        "{}: {}.",
+        nothing_for(verb),
+        declined.say.trim_end_matches('.')
+    ));
+    let way = way.classified(Some(declined.fix_by));
+    // A closed run's refusal is marked, so `finish` lists what is in flight beside it.
+    let closed = body
+        .get("state")
+        .and_then(|state| state.as_str())
+        .map(String::from);
+    let answer = crate::answer::refuse(declined.code, way, Some(declined.about.into()), body);
+    match closed.filter(|_| declined.code == "Closed") {
+        Some(state) => crate::orientation::in_flight::mark_ended_key(answer, &state),
+        None => answer,
+    }
 }
 
 /// **Whether a read of a thing failed**, as opposed to finding nothing there: an
@@ -496,30 +538,6 @@ fn too_big_to_read(
 /// miss for "no such thing" must not take any of these for one (rule 130).
 pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
     matches!(e, MemoryError::Store(_) | MemoryError::StoredDamage { .. })
-}
-
-/// **The word every memory refusal wears**, from its row in the lane table
-/// ([`memory_lane`]), which is exhaustive: a kind added to [`MemoryError`] without
-/// a word does not compile, so a refusal cannot ship without one. The arms here are
-/// the kinds whose word depends on what they carry. [`memory_declined`] and
-/// `lane_error` stamp this word on whatever they answer, and the cases below
-/// check what is served against it.
-///
-/// `change` is the call itself; `person` is damage or a decision only a person
-/// can make; `retry` is a failure the same call may get past. `None` is not a
-/// refusal: a fold that is behind says the write LANDED.
-pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
-    match e {
-        MemoryError::LookupFailed(error) => memory_fix_by(error),
-        MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
-        _ => memory_lane(e).0,
-    }
-}
-
-/// The answer for a refusal: the arms below build the body and the word comes
-/// from [`memory_fix_by`], applied before each body is serialized.
-pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
-    memory_declined_arms(verb, e)
 }
 
 /// **A miss and a block speak one shape.** An id, handle or address that names
@@ -536,140 +554,15 @@ pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answ
 /// Everything that is genuinely a caller mistake (a malformed address, an
 /// unknown kind token) or genuinely a failure (the store is down) stays an
 /// error. `Ok` here is the refusal; `Err` is still an error.
-fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
+pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
     let says = Says::of(&e);
     match e {
-        MemoryError::LookupFailed(error) => memory_declined(verb, *error),
-        MemoryError::HandleDeclined { role, act, allowed } => {
-            let way: WayForward = if allowed.is_empty() {
-                WayForward::person(format!(
-                    "This role object has no parent and the chart has no head, so no \
-                     bot may {act}. A person has to decide. Nothing was written."
-                ))
-            } else {
-                format!(
-                    "Only the bot this role object belongs to or a bot heading the chart may \
-                     {act}: {}. Nothing was written.",
-                    allowed
-                        .iter()
-                        .map(EntityId::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-                .into()
-            };
-            Ok(crate::caller::handle_declined(
-                role.as_str(),
-                way.classified(says.word).coded(says.code),
-            ))
-        }
-        MemoryError::RenameWouldUnseatTheOperator { from, to } => Ok(says.blocked(&to, WayForward::from(format!(
-                "Nothing was renamed. '{from}' is the instance's operator, and the operator \
-                 is a person, so moving it out of the person kind would leave the instance \
-                 with no operator and a later post to it in an ordinary bot's box. Rename \
-                 it within the person kind, or name another person as operator first."
-            ))
-            )),
-        MemoryError::MergeWouldUnseatTheOperator { folded, survivor } => Ok(says.blocked(&survivor, WayForward::from(format!(
-                "Nothing was merged. '{folded}' is the instance's operator, and the operator \
-                 is a person of their own, so folding it into another thing would leave the \
-                 instance with no operator and a later post to it in another's box. Merge the \
-                 other one into it, or name another person as operator first."
-            ))
-            )),
-        MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to } => Ok(says.blocked(&to, WayForward::from(format!(
-                "Nothing was renamed. '{from}' has mail, and who may read mail goes by the kind of \
-                 the one it was left for: a person's is private, a bot's is read by that bot, and \
-                 nothing else has any. Keep the kind: rename it within its kind, or leave it \
-                 as it is."
-            ))
-            )),
-        MemoryError::MergeWouldChangeWhoMayReadMail { folded, survivor } => Ok(says.blocked(&survivor, WayForward::from(format!(
-                "Nothing was merged. '{folded}' has mail, and who may read mail goes by the kind of \
-                 the one it was left for: a person's is private, a bot's is read by that bot, and \
-                 nothing else has any. Merge it into one of its own kind, or leave both as they are."
-            ))
-            )),
+        MemoryError::Declined(declined) => Ok(declined_answer(verb, *declined)),
         MemoryError::UnknownEntity { attempted, nearest } => {
             let attempted = EntityId(attempted);
             let (_, way) = blocked_advice(&attempted, &nearest, Blocked::MustExist(verb));
             Ok(says.blocked_among(&attempted, &nearest, way))
         }
-        // A fact miss has no entity candidates — its near misses are the live
-        // addresses in the same doc, which is what makes it repairable.
-        MemoryError::UnknownFact { attempted, nearest } => {
-            let live = if nearest.is_empty() {
-                "That entity holds no claims yet, so there is nothing here to edit — \
-                 capture one first."
-                    .to_string()
-            } else {
-                format!(
-                    "The addresses that do exist here are: {}.",
-                    nearest.join(", ")
-                )
-            };
-            Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                    "Nothing was written. '{attempted}' addresses no claim jojobot holds, and this \
-                     verb creates none. {live} Recall the entity if none of them is what you \
-                     meant — every claim comes back with the address that edits it."
-                )))
-        }
-        // **A refusal, not a failure**: the row is there and the caller named
-        // it correctly — jojobot is declining to do this to THAT row. The
-        // domain already wrote the sentence that says which of the three
-        // reasons it is and what to do instead, so it is carried through
-        // rather than re-worded here, where it would drift from the rule it
-        // describes.
-        // **Already done is not the same answer as cannot be done.** The
-        // record the caller asked to take back is archived already, whether
-        // by this verb or by an ordinary edit; what this call wrote is
-        // nothing, because there was nothing left to write. Saying "cannot
-        // be retracted" here denies a state the store is holding, and a
-        // caller who believes it treats an archived record as live.
-        MemoryError::AlreadyRetracted { attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "'{attempted}' is already archived — the claim jojobot holds is the one you \
-                 asked for. This call wrote nothing because there was nothing left to write, and \
-                 a further attempt would say the same. Archiving is one-way: nothing takes a \
-                 claim back out of it. If that was itself a mistake, capture what is so now as \
-                 a new claim."
-            ))),
-        // **Already done is not the same answer as cannot be done**, the same
-        // split `AlreadyRetracted` draws for a claim. The entity jojobot
-        // holds is already archived, whichever call did it, so a second
-        // archive writes nothing rather than overwriting the reason already
-        // on record.
-        MemoryError::AlreadyArchived { attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "'{attempted}' is already archived — the entity jojobot holds is the one you \
-                 asked for. This call wrote nothing because there was nothing left to write, and \
-                 a further attempt would say the same. Recall it by handle to read why and \
-                 when it was archived."
-            ))),
-        // **The mirror of the answer above:** the entity jojobot holds is
-        // already the one the caller wanted back.
-        MemoryError::NotArchived { attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "'{attempted}' is not archived — it is already in every default read. This call \
-                 wrote nothing because there was nothing to restore, and a further attempt \
-                 would say the same."
-            ))),
-        // **Half an attribution is what is missing, and the caller has both
-        // ways out** (rule 68): name where it was read, or file it as the
-        // derivation it would otherwise be.
-        MemoryError::UnsourcedObservation => Ok(says.blocked(&EntityId(String::new()), // **Worded by the verb**: put_document takes the system as `source`
-            // and stores it as `read_from`, so naming `read_from` there tells
-            // the caller to send an argument the verb does not have.
-            if verb == "put_document" {
-                "Nothing was written: a claim read out of a system of record has to name it: \
-                 give `source` the system that was read — and `source_ref` what was read there, \
-                 if you have it — or put it as an inference instead. The claim itself is fine — \
-                 send it again with source naming the system, or with provenance inference."
-                    .to_string()
-            } else {
-                format!(
-                    "Nothing was written: {e}. The claim itself is fine — send it again with \
-                     `read_from` in `fields` naming the system, or with provenance inference."
-                )
-            })),
-        MemoryError::NotRetractable { attempted, why } => Ok(says.blocked(&EntityId(attempted.clone()), format!("Nothing was written. '{attempted}' cannot be retracted: {why}."))),
         // **A malformed argument is a caller mistake, so it is an answer**
         // (rule 68). A thrown error is not a value: the model on the other end
         // gets a failure where it should get a next move, and the sentence
@@ -684,1219 +577,49 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
         // every other malformed call gets — send it again with that fixed —
         // is advice that cannot succeed here, and a model follows it round a
         // loop with no end. This says who repairs it instead.
-        MemoryError::KindsNeverLoaded { .. } => Ok(says.blocked(&EntityId(String::new()), format!(
+        MemoryError::KindsNeverLoaded { .. } => Ok(says.blocked(
+            &EntityId(String::new()),
+            format!(
                 "Nothing was written: {e}. The call is not what is wrong, and sending it again \
                  will not help: jojobot loaded no kinds when it started, and nothing a caller \
                  does re-reads them. This one needs the operator."
-            ))),
-        // **The way forward is a different pair of calls, not this one again**: the
-        // key stays in the bag it was first written under until it is cleared.
-        MemoryError::KeyInOtherBag { ref key, .. } => Ok(says.blocked(&EntityId(key.clone()), format!(
-                "Nothing was written: {e}. Nothing is missing from the store and nothing here \
-                 needs the operator."
-            ))),
-        // **The way forward is a different call, not this one again.** The words
-        // are not rewritten in place, so "send it again" would loop; the sentence
-        // names the two calls that do it and says the original stays readable, so
-        // a caller can tell the operator so.
-        // **The caller named no revision, so the sentence does not talk about one.**
-        // It says the text changed under the edit and names the read.
-        MemoryError::TextChangedWhileEditing { ref address, .. } => Ok(says.blocked(&EntityId(address.clone()), WayForward::retry(format!(
-                "Nothing was written: {e}. Read the claim again with recall (history_record: \
-                 \"{address}\") to see what changed, then send the edit again."
-            )))),
-        // **The count is a key**, so a caller branches on a number and does not read
-        // a sentence for it. Two or more means the words name more than one place;
-        // none means the text is not what the caller thinks it is.
-        MemoryError::TextEditMatches {
-            ref address,
-            ref field,
-            found,
-        } => {
-            let way = if found == 0 {
-                let subject = address.split('#').next().unwrap_or(address);
-                format!(
-                    "Nothing was written: {e}. Read the {field} with recall (subject: \
-                     \"{subject}\", facts: true) to see the text as it stands, then send `find` \
-                     with words that occur in it. The match is exact and case-sensitive."
-                )
-            } else {
-                format!(
-                    "Nothing was written: {e}. Send a longer `find`, with the words around the \
-                     place you mean, so it names one place."
-                )
-            };
-
-            Ok(says.refuse(WayForward::from(way), serde_json::json!(address), serde_json::json!({
-                    "candidates": [],
-                    "matches": found,
-                })))
-        }
-        // **The way forward is the read, then the same edit against the revision the
-        // read shows.** The sentence names the revision the claim is at now and the
-        // call that returns what the other write changed.
-        MemoryError::StaleRevision {
-            ref address,
-            current,
-            ..
-        } => Ok(says.blocked(&EntityId(address.clone()), WayForward::retry(format!(
-                "Nothing was written: {e}. Read the claim again with recall (history_record: \
-                 \"{address}\") to see what changed, then send the edit again with \
-                 expected_revision: {current} if it still stands."
-            )))),
-        MemoryError::TestimonyRewritten { ref address }
-        | MemoryError::AppClaimRewritten { ref address } => Ok(says.blocked(&EntityId(address.clone()), format!(
-                "Nothing was written: {e}. Nothing is missing from the store and nothing here \
-                 needs the operator."
-            ))),
+            ),
+        )),
         MemoryError::InvalidFact(_)
         | MemoryError::InvalidSubject(_)
         | MemoryError::InvalidAddress(_)
         | MemoryError::InvalidEntity(_)
         | MemoryError::InvalidEdge(_)
         | MemoryError::InvalidQuery(_)
-        | MemoryError::InvalidType(_)
-        | MemoryError::UnstatedProvenance => Ok(says.blocked(&EntityId(String::new()), format!(
+        | MemoryError::InvalidType(_) => Ok(says.blocked(
+            &EntityId(String::new()),
+            format!(
                 "{}: {e}. Nothing is missing from the store and nothing here \
                  needs the operator — the call itself is what jojobot cannot carry out. Send the \
                  same {verb} call again with that fixed.",
                 nothing_for(verb)
-            ))),
-        // **A write onto a week of usage is answered with the read and nothing
-        // else.** The message names the route; the tail every other malformed
-        // call gets would tell the caller to send this one again.
-        MemoryError::WeekOfUsageWritten(ref subject) => Ok(says.blocked(subject, format!("{}: {e}.", nothing_for(verb)))),
-        // **A well-formed call against a name that is not the caller's.** Not
-        // a malformed declaration and not a missing one: the type is there and
-        // the software owns it.
-        //
-        // So the way forward cannot be "send it again with that fixed" —
-        // nothing the caller can put in this call reaches a shipped type, and
-        // advice that implies otherwise sends a model round a loop with no
-        // end. What it can do is declare under a name of its own, and the
-        // sentence says so and names the verb to do it with (rule 68).
-        // **The caller does not know a mechanism is here, so the sentence does
-        // not name one.** No layer, no core, no composition: what they did is
-        // send back text that repeats what is already there, and what they can
-        // do is send only the part they are adding. A reader who has never
-        // heard of any of this can act on that, which is the whole bar.
-        //
-        // The address is on the answer because a caller writing several things
-        // needs to know which one came back.
-        // **Refused because it is somebody else's, which is not the same
-        // answer as absent.** A caller told a handle names nothing cannot tell
-        // a typo from a thing it may not read, and would retry the first
-        // forever. This says which it is and that retrying will not help.
-        MemoryError::NotYours { ref attempted, .. } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing was read: {e}. It is there, and it is not yours — sending this \
-                 again will not change the answer. {}",
-                if is_a_week_of_usage(&EntityId(attempted.clone())) {
-                    "A week of usage is read by its own bot, by the bots above that bot on \
-                     the chart, and by the assistant."
-                } else {
-                    "A session's chronology is its own bot's, and yours is what your own \
-                     handle reaches."
-                }
-            ))),
-        MemoryError::RepeatsShipped => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. Sending this again will not change the answer. Send \
-                 only the part you are adding — what you write is kept beside what is already \
-                 there, and a read hands back both."
-            ))),
-        MemoryError::RefusalForFoldMoves {
-            incoming,
-            moved,
-            token,
-            reason_owed,
-        } => Ok(super::declare_type::refusal_for_fold_moves(
-            &incoming,
-            &moved,
-            &token,
-            reason_owed,
+            ),
         )),
-        MemoryError::ShippedType {
-            ref name,
-            ref displaced,
-        } => Ok(says.blocked(&EntityId(name.clone()), format!(
-                "Nothing was written: {e}. A shipped type cannot be extended, shrunk or replaced \
-                 from here, so sending this call again will not change the answer — changing one \
-                 is a change to the software. To see the keys '{name}' already has, call recall \
-                 with answers_type: '{name}'. To declare a type of your own instead, call {verb} \
-                 with a different name, and that type is yours to declare and redeclare as you \
-                 like.{}",
-                match displaced {
-                    None => String::new(),
-                    Some(d) => format!(
-                        " Before this: '{name}' held keys {}, declared by a caller, until {}, \
-                         when the software's own declaration took the name over. Those keys are \
-                         gone from '{name}'; declare them under a name of your own to keep them.",
-                        d.fields
-                            .iter()
-                            .map(|f| f.key.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        d.replaced_on,
-                    ),
-                }
-            ))),
-        // **The write is well formed and the record is real** — what it would
-        // cost is a key the thing needs to go on being what it is. Re-sending
-        // it cannot change that, so the way forward is the choice the caller
-        // actually has: leave the key, or say the same thing somewhere the
-        // type can still see it.
-        MemoryError::BreaksFit { ref name, ref keys } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. This thing answers '{name}' now, and {verb} would take \
-                 {} off it, so sending this call again will not change the answer. Leave the key \
-                 where it is, or write what you meant under a key of your own — adding keys is \
-                 never refused, and a thing may carry anything beyond what a type asks for.",
-                keys.join(", ")
-            ))),
         // **The write would finish a thing while what it needs is unmet.** The thing
         // stays as it is. A verb that takes no override names the verbs that do.
-        MemoryError::UnmetNeeds { .. } => Ok(says.blocked(&EntityId(String::new()), format!(
+        MemoryError::UnmetNeeds { .. } => Ok(says.blocked(
+            &EntityId(String::new()),
+            format!(
                 "Nothing was written: {e}. Finish each need, then set the thing done again. To \
                  finish it anyway, write it with `capture`, or edit it with `update_fact`: the \
                  refusal there carries an override_token that a written override_reason lifts."
-            ))),
-        MemoryError::BootTooHeavy {
-            ref subject,
-            floor,
-            budget,
-            ref parts,
-            stamp_margin,
-            purpose_cap,
-        } => {
-            let largest = parts
-                .first()
-                .map(|(part, n)| format!("{part} ({n} characters)"))
-                .unwrap_or_default();
-            let mut how_to_proceed = match verb {
-                "set_charter" => format!(
-                    "Nothing was written: {e}. Send a shorter charter. The largest part of \
-                         the floor is {largest}; floor_parts lists every part. A rule that \
-                         binds at one moment is better carried by a skill than by the charter."
-                ),
-                // **A creation made nothing, so there is nothing to unstar.**
-                // What a new bot's boot carries from the call is its name, its
-                // aliases and its source; what the call sets does not ride in
-                // it. So those are the three to shorten.
-                "add_entity" => format!(
-                    "Nothing was created: {e}. The largest part of the floor is {largest}; \
-                         floor_parts lists every part. Send a shorter name, shorter aliases or a \
-                         shorter source in the same call: they are what the new bot's boot \
-                         carries."
-                ),
-                // **An edit to a bot may carry a name, aliases, a star or a
-                // seat count**, so it is told the cheaper cut first and the
-                // rest after.
-                "update_entity" => format!(
-                    "Nothing was written: {e}. The largest part of the floor is {largest}; \
-                         floor_parts lists every part. Send a shorter name or shorter aliases, \
-                         or: {}",
-                    crate::orientation::floor::ways_down(subject),
-                ),
-                // **Three ways down, and the caller picks the one that
-                // costs least.** Which rules are starred and how many seats
-                // a bot has are data, so none of them is chosen for the
-                // caller.
-                _ => format!(
-                    "Nothing was written: {e}. The largest part of the floor is {largest}; \
-                         floor_parts lists every part. {}",
-                    crate::orientation::floor::ways_down(subject),
-                ),
-            };
-            let mut body = serde_json::json!({
-                "candidates": [],
-                "floor": floor,
-                "budget": budget,
-                "over": floor - budget,
-                // **What the floor is made of, largest first**, so the cut is
-                // made where it helps rather than where it is easy.
-                "floor_parts": parts
-                    .iter()
-                    .map(|(part, n)| serde_json::json!({"part": part, "characters": n}))
-                    .collect::<Vec<_>>(),
-            });
-            // **Said only when the write was measured with a stamp.** The check
-            // holds back room for the timestamp the store gives a new record, so
-            // a writer about this many characters short of the ceiling is refused
-            // for room the record may not use. A charter or an edit measures no
-            // new stamp, and a margin there would be untrue.
-            if stamp_margin > 0
-                && let Some(object) = body.as_object_mut()
-            {
-                object.insert("stamp_margin".into(), stamp_margin.into());
-                how_to_proceed = format!(
-                    "{how_to_proceed} The check holds back {stamp_margin} characters for the \
-                         timestamp the store gives a new starred rule, so a rule that short \
-                         of the ceiling is refused."
-                );
-            }
-            // **Said only when the purpose is the part to cut.** A filing is let
-            // through over the ceiling with a short purpose and refused with a long
-            // one, and the floor's advice above says nothing of it.
-            if let Some(cap) = purpose_cap
-                && let Some(object) = body.as_object_mut()
-            {
-                object.insert("purpose_cap".into(), cap.into());
-                how_to_proceed = format!(
-                    "The purpose you sent is over {cap} characters, the most a rule may be \
-                         filed under while the boot is over its ceiling: send one of {cap} or \
-                         fewer, a few words that name the area. {how_to_proceed}"
-                );
-            }
-            Ok(says.refuse(WayForward::from(how_to_proceed), serde_json::json!(subject), body))
-        }
-        // **The way forward is a cadence in the SAME call, or both keys gone.**
-        // What is missing is the cadence, and there are two: a number of days or a
-        // calendar rule. A caller who sends one now makes the loop whole in one
-        // write instead of two. A loop with no schedule at all is allowed.
-        MemoryError::BreaksSchedule { ref missing, .. } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. Send '{missing}' in `sets` in the same call, as a \
-                 number of days, or '{}' in `sets`, as a calendar rule such as \
-                 FREQ=MONTHLY;BYMONTHDAY=1 (the rhythms skill has examples). To switch the \
-                 schedule off, call update_fact with clear_fields naming '{}'. On capture, \
-                 add_entity or update_entity the way through is to send the cadence. A loop \
-                 with no schedule at all is allowed and needs neither.",
-                jojobot_domain::attention::RRULE,
-                jojobot_domain::attention::ADVANCES_FROM,
-            ))),
-        // **The way forward is something that narrows, on the view or beside
-        // it.** The view is named, and so is every key that would narrow it,
-        // built from the one list a recall's own refusal reads
-        // (`graph::Narrowing`). A key written `$name` narrows only when its input
-        // is sent, which is how a view that does narrow comes to be refused.
-        MemoryError::ViewNarrowsNothing { ref view } => Ok(says.blocked(&EntityId(view.clone()), jojobot_query_api::narrows_nothing_words(view))),
-        // **The number is held and stays held**, archived or not, so the way
-        // forward is a different number, and the refusal hands the caller the
-        // next free one and the handle that reads the holder. There is no
-        // override: this is an integrity guard (rule 472).
-        MemoryError::NumberTaken {
-            ref collection,
-            ref holder,
-            number,
-            next,
-            ..
-        } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. A number is never reused, even when its holder is \
-                 archived, and no token overrides this. The next free number is {next}: send \
-                 that. To read the holder, recall {collection}/{number} (it is {holder})."
-            ))),
-        // **A number issued once is never issued again**, so the way forward is
-        // a different number, and the refusal hands the caller the next one. No
-        // override: the same integrity guard as the ones around it (rule 472).
-        MemoryError::NumberRetired {
-            ref collection,
-            next,
-            ..
-        } => Ok(says.blocked(&EntityId(String::new()), number_retired_advice(&e.to_string(), collection, next))),
-        // **The number stays with its holder**, so the way forward is a write that
-        // leaves the member holding it. No override: this is the same integrity
-        // guard as the one above (rule 472).
-        MemoryError::NumberFreed {
-            ref collection,
-            ref holder,
-            number,
-            ..
-        } => Ok(says.blocked(&EntityId(String::new()), number_freed_advice(verb, &e.to_string(), collection, holder, number))),
-        MemoryError::NotANumber { ref collection, .. } => Ok(says.blocked(&EntityId(String::new()), format!(
+            ),
+        )),
+        MemoryError::NotANumber { ref collection, .. } => Ok(says.blocked(
+            &EntityId(String::new()),
+            format!(
                 "Nothing was written: {e}. Members of {collection} hold a positive whole \
                  number written in digits, with no sign, no point and no leading zero, such as \
                  5, and below 18446744073709551615. Send one. To see which number is free, \
                  recall {collection}: it says next_number."
-            ))),
-        // **The members are repaired first**, so the way forward is a write on each
-        // member named, or another key. No override: the same integrity guard as
-        // the ones above (rule 472).
-        MemoryError::MembersBreakNumbering {
-            ref collection,
-            ref key,
-            ..
-        } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. {collection} would promise that every member holds \
-                 a positive whole number under {key} and that no two hold the same one, and \
-                 the members named already break that. Give each a number nobody else holds \
-                 (a number given by mistake is taken back by retracting the claim that gave \
-                 it), or number {collection} by a key they do not hold, and then send \
-                 numbers_by again."
-            ))),
-        // **The key stays and the value has to change**, which is what makes
-        // this a different way forward from the one above. The caller is told
-        // what the key holds in the words a declaration uses, so the repair is
-        // a value it can write rather than a rule it has to infer.
-        MemoryError::BreaksType {
-            ref name,
-            ref key,
-            ref wanted,
-            ref instead,
-            ..
-        } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. This thing is a '{name}' now, so '{key}' has to go on \
-                 holding {wanted} — sending the same value again will not change the answer. \
-                 Write a value that holds {wanted}, or say what you meant under a key of your \
-                 own: adding keys is never refused, and only the keys a type names are held to \
-                 what it declared.{}",
-                if instead.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " This value fits {} on a '{name}': send it there.",
-                        instead
-                            .iter()
-                            .map(|other| format!("`{other}`"))
-                            .collect::<Vec<_>>()
-                            .join(" or ")
-                    )
-                }
-            ))),
-        // **A shipped word means itself, so the way forward is a word of the
-        // caller's own** (rule 261). The five are named so the mapping can be
-        // written whole in the next call.
-        MemoryError::RemapsShippedWord { ref word, .. } => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. '{word}' is one of the five words the software ships \
-                 and it means itself on every instance, so sending this again will not change \
-                 the answer. Map a word of your own instead: write `{}<your word>` in `sets`, set to the \
-                 shipped word it should mean, one of {}.",
-                jojobot_domain::memory::kinds::STATUS_WORD,
-                jojobot_domain::memory::kinds::WORK_STATUSES.join(", "),
-            ))),
-        // **A receipt without the move it records is a call that must change**: the
-        // standing is what the receipt is for.
-        MemoryError::ReceiptWithoutSettling => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. The claim is unchanged. Send {verb} again with \
-                 `standing` set to `settled` beside the receipt, or without the receipt."
-            ))),
-        // **Settling is a call that must change, not a decision for a person**:
-        // a check that ran is the caller's to record, and the operator's word is
-        // recorded the same way, as the `confirmed` shape.
-        MemoryError::UnreceiptedSettling => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. The claim is unchanged. Send {verb} again with \
-                 `receipt` set to `{{check: ...}}` or `{{confirmed: {{on: YYYY-MM-DD, at: ...}}}}`."
-            ))),
-        // **A different refusal, so a different way forward.** This is not a
-        // malformed call: the arguments are well-formed and jojobot is declining
-        // to bless a claim the operator has not blessed. Telling a caller to fix
-        // the call would invite them to set the confirmation flag themselves,
-        // which is the one thing the gate exists to stop.
-        MemoryError::UnconfirmedPromotion => Ok(says.blocked(&EntityId(String::new()), format!(
-                "Nothing was written: {e}. This is not a malformed call and re-sending it will \
-                 not change the answer — what is missing is the operator's word. Ask, and re-call \
-                 {verb} with confirmed_by_user only once they have actually said so."
-            ))),
-        // **Three of `rename_entity`'s own misses**, each a caller mistake
-        // and none of them a resemblance or an ordinary absence, so none of
-        // them fits `blocked_result`'s gates. Answered here instead of
-        // falling through to `lane_error`, which turned all three into a
-        // plain protocol error — false against this verb's own argument
-        // documentation, which promises a stale handle comes back "with the
-        // name it moved to, rather than a bare miss."
-        //
-        // **Two sides of one handle** is not a resemblance: the destination
-        // is fine, it names exactly what the source already answers to.
-        MemoryError::NothingToRename { ref attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing was renamed: {e}. Sending this again with the same handle, the same \
-                 parent and nothing else different will not change the answer — name a \
-                 destination that differs from '{attempted}', or a parent that differs from the \
-                 one it already has."
-            ))),
-        // **Stale, not absent** (rule 261): the caller's evidence is real, it
-        // is just out of date. The way forward is the handle it wears now,
-        // never a bare miss that reads the same as a handle that never
-        // existed.
-        MemoryError::HandleMoved {
-            ref attempted,
-            ref now,
-        } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing was renamed: {e}. Re-call {verb} with handle: \"{now}\" — that is what \
-                 '{attempted}' answers to now."
-            ))),
-        // **Real, and with nothing stored underneath it.** Neither a create
-        // (it already exists) nor an ordinary miss (it is not gone): a
-        // build-supplied record has nothing for `rename_entity` or `merge`
-        // to move, on either side of a fold.
-        MemoryError::SuppliedHandle { ref attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing changed: {e}. Sending this again will not change the answer — \
-                 '{attempted}' is part of the software rather than something stored that \
-                 {verb} could move. Claims and settings written to this thing with capture \
-                 stay on top of what the build ships; only renaming, archiving or \
-                 merging the thing itself is refused."
-            ))),
-        // **Two of `merge`'s own misses**, answered here for the same reason
-        // `rename_entity`'s three are: neither is a resemblance or an
-        // ordinary absence, and the tool's own published description
-        // promises both come back `status: blocked` naming a way forward —
-        // a promise the code was breaking rather than the description
-        // (rule 199).
-        //
-        // **Two sides of one handle** is not a resemblance: the survivor is
-        // fine, it names exactly what the duplicate already answers to.
-        MemoryError::NothingToMerge { ref attempted } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing was merged: {e}. Sending this again with the same handle on both \
-                 sides will not change the answer — name a survivor that differs from \
-                 '{attempted}'."
-            ))),
-        // **A document merges only into another document.** Both handles are
-        // real; the call has to change, and the route is named: keep the two as
-        // they are, or carry the words over by hand and put one away.
-        MemoryError::DocumentMergedWithAThing {
-            ref document,
-            ref other,
-        } => Ok(says.blocked(&EntityId(document.clone()), format!(
-                "Nothing was merged: {e}. Merge two documents to get one that holds both. To \
-                 bring '{other}' and '{document}' together anyway, carry over by hand what you \
-                 want, in whichever direction: read '{document}' with read_document and \
-                 capture what is wanted as claims on '{other}', or write what is wanted from \
-                 '{other}' into '{document}' with put_document. Then put the one you no longer \
-                 need away with archive_entity."
-            ))),
-        // **A thing does not fold into its own descendant.** Both handles are
-        // real; the call has to change. Fold the other way, or move the
-        // survivor out from under the thing first and fold after.
-        MemoryError::MergeIntoDescendant {
-            ref folded,
-            ref survivor,
-        } => Ok(says.blocked(&EntityId(folded.clone()), format!(
-                "Nothing was merged: {e}. To fold them anyway, either call {verb} the other \
-                 way, folding '{survivor}' into '{folded}', or move '{survivor}' out from \
-                 under '{folded}' first with rename_entity and its parent argument, then fold."
-            ))),
-        // **Stale, not absent** (rule 261): the row named is real — it is a
-        // forwarding row rather than a side to fold or a survivor to fold
-        // into — so the way forward is the handle it forwards to, on
-        // whichever side it was named.
-        MemoryError::AlreadyMerged {
-            ref attempted,
-            ref into,
-        } => Ok(says.blocked(&EntityId(attempted.clone()), format!(
-                "Nothing was merged: {e}. Re-call {verb} naming '{into}' instead of \
-                 '{attempted}' — that is where it resolves now."
-            ))),
-        // **The room rides on the refusal**, structured rather than folded
-        // into prose, so naming a drop never costs a second round trip to
-        // see what is in it. `blocked_body`'s fixed shape has no room for
-        // this, so this is its own small body rather than a fourth
-        // parameter every other caller would carry and never use.
-        MemoryError::RoomFull {
-            ref subject,
-            live,
-            capacity,
-            ref room,
-            aged_out,
-        } => {
-            let empty_room_without_capacity = live == 0 && capacity == 0;
-            let how_to_proceed =
-                WayForward::from(naming_organizing(if empty_room_without_capacity {
-                    // **A room with no capacity holds nothing, so there is no
-                    // thought to archive or to drop** — naming either points at
-                    // nothing. What is true is that the ceiling has to move
-                    // first, and it is not this caller's to move.
-                    if verb == "update_fact" {
-                        format!(
-                            "Nothing was written: '{subject}'s room has a capacity of 0, so it \
-                             holds no thoughts and {verb} cannot make this claim one. A \
-                             different identity has to give '{subject}' a thought_capacity above \
-                             0 first — ask another bot, or the operator — then re-call {verb}."
-                        )
-                    } else {
-                        format!(
-                            "Nothing was written: '{subject}'s room has a capacity of 0, so no \
-                             thought can be written in it and there is none to give up. A \
-                             different identity has to give '{subject}' a thought_capacity above \
-                             0 — ask another bot, or the operator — then re-call {verb}. Once \
-                             and only once, borrow: true lets this one land over the ceiling \
-                             anyway."
-                        )
-                    }
-                } else if verb == "update_fact" {
-                    // **An edit has no drop and no borrow**, so naming either
-                    // would send the caller round a loop (rule 68). Archiving a
-                    // live thought is the move it has. Writing the thought
-                    // through capture is the other, but only while the room is
-                    // not over its capacity: over it, capture can only swap one
-                    // thought for another, which leaves the debt where it was.
-                    //
-                    // **How many, because one is not always enough.** The edit
-                    // adds a thought, so the room has to end below its
-                    // capacity first. A room an earlier borrow left over its
-                    // capacity needs more than one archived, and the count is
-                    // the same arithmetic in every case.
-                    let archive = thoughts_to_archive(live, capacity);
-                    let through_capture = if live > capacity {
-                        ""
-                    } else {
-                        " — or write this thought through capture, which can archive one \
-                         thought as it writes this one"
-                    };
-                    format!(
-                        "Nothing was written: '{subject}'s room already holds {live} of \
-                         {capacity}, and {verb} cannot make room in it. Archive {archive} with \
-                         update_fact (status: archived, and details saying why it no longer \
-                         earns its slot), then re-call {verb}{through_capture}. The \
-                         room's size is deliberate: choosing what to give up is the work."
-                    )
-                } else if live > capacity {
-                    // **Only archiving repays the debt.** A drop swaps one thought
-                    // for the one written and leaves the room as far over as it
-                    // was, so it is not on offer here.
-                    let archive = thoughts_to_archive(live, capacity);
-                    format!(
-                        "Nothing was written: '{subject}'s room already holds {live} of \
-                         {capacity} — its emergency reserve is already spent. Archive \
-                         {archive} with update_fact (status: archived, and details saying why \
-                         it no longer earns its slot), then re-call {verb}. Borrowing again is \
-                         not on offer while this debt stands. The room's size is deliberate: \
-                         choosing what to give up is the work."
-                    )
-                } else {
-                    format!(
-                        "Nothing was written: '{subject}'s room already holds {live} of \
-                         {capacity}. Re-call {verb} naming drop (one of the addresses above) and \
-                         drop_because (why it no longer earns its slot) — or, once and only \
-                         once, borrow: true to let this one land over the ceiling anyway — or \
-                         wait, and let this one go unwritten for now. The room's size is \
-                         deliberate: choosing what to give up is the work."
-                    )
-                }));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(subject), serde_json::json!({
-                    "room": room
-                        .iter()
-                        .map(|f| serde_json::json!({
-                            "address": f.address().to_string(),
-                            "content": f.content,
-                        }))
-                        .collect::<Vec<_>>(),
-                    // **Said, not silently withheld** — a thought aged out of
-                    // this count is still there and still active, just not
-                    // counted against the room. A caller weighing whether to
-                    // wait instead of dropping needs to know that count is
-                    // already excluding some.
-                    "aged_out": aged_out,
-                    // **Where that count's threshold comes from.** The number of
-                    // runs a thought may go untouched is the bot's own setting,
-                    // which a different identity writes, and the default when it
-                    // carries none.
-                    "ageing": {
-                        "setting": jojobot_domain::memory::THOUGHT_AGES_AFTER_RUNS,
-                        "default": jojobot_domain::memory::AGES_AFTER_RUNS,
-                    },
-                    // **How many thoughts an edit has to archive before it can
-                    // land**, as a number a caller does not have to read out of
-                    // a sentence. `null` for a verb that has other ways forward.
-                    "archive_needed": ((verb == "update_fact" || live > capacity)
-                        && !empty_room_without_capacity)
-                        .then(|| thoughts_to_archive_count(live, capacity)),
-                    // **The offer names the state it is actually in.** A room
-                    // already OVER its capacity is a borrow already outstanding
-                    // — offering another would stack debt the ceiling exists to
-                    // bound, so the way forward is repaying it, never spending
-                    // the reserve again. Exactly at capacity is the one moment
-                    // `borrow` is genuinely on the table, so it is the one
-                    // moment the refusal names it.
-                })))
-        }
-        // **A star into full seats (rule 591).** The seated rules ride on the
-        // refusal, as a room's thoughts do, so choosing which to unstar costs no
-        // second read. The words are the domain's, in one place.
-        MemoryError::SeatsFull {
-            ref subject,
-            seats,
-            starred,
-            ref seated,
-        } => Ok(says.refuse(WayForward::from(naming_organizing(
-                jojobot_domain::memory::seats::seats_full_how_to_proceed(
-                    subject, seats, starred, verb,
-                ),
-            ))
-            , serde_json::json!(subject), serde_json::json!({
-                "seats": seats,
-                "starred": starred,
-                "seated": seated
-                    .iter()
-                    .map(|f| serde_json::json!({
-                        "address": f.address().to_string(),
-                        "content": f.content,
-                    }))
-                    .collect::<Vec<_>>(),
-            }))),
-        // **A thing holds as many live records as its ceiling allows**, and the
-        // write would add past it. The live records ride on the refusal, so the
-        // choice costs no second read, and the four routes are named as
-        // identifiers a caller branches on beside the sentence that explains them.
-        MemoryError::OverCapacity {
-            ref subject,
-            live,
-            limit,
-            adding,
-            from_setting,
-            ref records,
-        } => {
-            let did = match verb {
-                "merge_entities" => "Nothing was merged",
-                "rename_entity" => "Nothing was renamed",
-                _ => "Nothing was written",
-            };
-            let excess = (live + adding).saturating_sub(limit);
-            let archive = match excess {
-                0 | 1 => "one of the records above".to_string(),
-                n => format!("{n} of the records above"),
-            };
-            let how_to_proceed = WayForward::from(naming_organizing(format!(
-                "{did}: '{subject}' holds {live} live records, its ceiling is {limit}{}, and {} \
-                Make room by one of four routes. REWRITE: edit one of the records above in \
-                place with update_fact, because an edit adds no record. ARCHIVE: archive \
-                {archive} with update_fact (status: archived, and details saying why it no \
-                longer earns its slot), then re-call {verb}. SPLIT: when what is held has grown \
-                into a second line, make a child of '{subject}' with add_entity (its parent \
-                set to '{subject}') and capture the detail there. DOCUMENT: when the weight is \
-                long text, put it in a document with put_document and keep one short record \
-                here that points at it. Raising `record_capacity` (a bot above the writers \
-                into '{subject}' sets it) is for a thing whose job has grown, never a way \
-                around these four routes.{}",
-                if from_setting {
-                    " (set on the thing)"
-                } else {
-                    " (the default for a thread)"
-                },
-                match verb {
-                    "merge_entities" => format!(
-                        "this merge brings {adding} more. The merged thing folds to the lower \
-                         of the two things' own numbers, and the ceiling named here is that one."
-                    ),
-                    "rename_entity" =>
-                        "this change would make it a thread holding that many.".to_string(),
-                    _ => format!("this write adds {adding} more."),
-                },
-                // **The reserve is on offer at the one moment it lands**: a
-                // capture that adds one record to a thing exactly full.
-                if verb == "capture" && adding == 1 && live == limit {
-                    " Or send this capture again with `borrow: true`, which lands the one \
-                     record over the ceiling, once; archive a record afterwards to repay it."
-                } else {
-                    ""
-                },
-            )));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(subject), serde_json::json!({
-                    "live": live,
-                    "ceiling": limit,
-                    "ceiling_from": if from_setting { "setting" } else { "default" },
-                    "adding": adding,
-                    "archive_needed": excess,
-                    "records": records
-                        .iter()
-                        .map(|f| serde_json::json!({
-                            "address": f.address().to_string(),
-                            "content": f.content,
-                        }))
-                        .collect::<Vec<_>>(),
-                    "routes": ["rewrite", "archive", "split", "document"],
-                })))
-        }
-        // **A merge that would overfill the survivor's room.** The room rides
-        // on the refusal exactly as `RoomFull`'s does. A merge has no drop and
-        // no borrow, so the way forward is archiving, and the count says how
-        // many: the room has to end with space for everything that arrives.
-        MemoryError::MergeOverfillsRoom {
-            ref subject,
-            live,
-            capacity,
-            incoming,
-            ref room,
-        } => {
-            // **A room with no capacity holds nothing**, so there is no thought
-            // to archive. The ceiling has to move first, and it is not this
-            // caller's to move — the branch `RoomFull` takes for the same room.
-            let empty_room_without_capacity = live == 0 && capacity == 0;
-            let archive_needed = live + incoming - capacity;
-            let how_to_proceed = WayForward::from(if empty_room_without_capacity {
-                format!(
-                    "Nothing was merged: '{subject}'s room has a capacity of 0, so it holds \
-                         no thoughts and this merge brings {incoming}. There is none to archive. \
-                         A different identity has to give '{subject}' a thought_capacity above \
-                         0 — ask another bot, or the operator — then re-call {verb}."
-                )
-            } else {
-                format!(
-                    "Nothing was merged: '{subject}'s room holds {live} of {capacity}, and \
-                         this merge brings {incoming} more thoughts. Archive {archive_needed} of \
-                         the thoughts above with update_fact (status: archived, and details \
-                         saying why it no longer earns its slot), then re-call {verb}."
-                )
-            });
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(subject), serde_json::json!({
-                    "room": room
-                        .iter()
-                        .map(|f| serde_json::json!({
-                            "address": f.address().to_string(),
-                            "content": f.content,
-                        }))
-                        .collect::<Vec<_>>(),
-                    "incoming": incoming,
-                    "archive_needed": (!empty_room_without_capacity).then_some(archive_needed),
-                })))
-        }
-        // **A record no reader could be handed whole.** The three ways to say it
-        // are all the caller's to choose between, so the refusal names them and
-        // picks none: shorter, several claims that each say one thing, or the long
-        // text kept outside the store behind a claim that points at it.
-        MemoryError::ClaimTooLarge {
-            ref subject,
-            size,
-            room,
-        } => Ok(too_big_to_read(
-            says,
-            subject,
-            "the claim",
-            size,
-            room,
-            format!(
-                "Nothing was written: {e}. Shorten it ({} characters over); or split it into \
-                 claims that each say one thing, which {verb} can write one after another; or \
-                 keep the long text on a document (add_entity of kind document, then \
-                 put_document) and write a pointer claim that names it.",
-                size - room
             ),
         )),
-        // **A thing whose own row cannot be read whole.** What grows a row is
-        // its aliases and the keys its claims set, so the refusal names both.
-        MemoryError::ThingTooLarge {
-            ref subject,
-            size,
-            room,
-        } => Ok(too_big_to_read(
-            says,
-            subject,
-            "the thing's name, aliases and keys",
-            size,
-            room,
-            // **The thing's own name, aliases and keys are what is over, so nothing about the claim
-            // being written helps.** Every route named here shrinks them, and
-            // the last sentence says why no claim is written until they have shrunk.
-            match verb {
-                "add_entity" => format!(
-                    "Nothing was created: {e}. Send a shorter name, fewer or shorter aliases, or \
-                     fewer keys in `sets` ({} characters over).",
-                    size - room
-                ),
-                _ => format!(
-                    "Nothing was written: {e}. The thing's own name, aliases and keys are what is over ({} \
-                     characters), not the claim you sent, and a read could not serve any claim \
-                     on it until they are smaller. Shrink them: shorten its name or \
-                     aliases with update_entity, take keys off with update_fact and \
-                     clear_fields, move detail to the thing it is about, or keep the long text \
-                     on a document (put_document) behind a pointer claim on another thing. Then \
-                     send {verb} again.",
-                    size - room
-                ),
-            },
-        )),
-        // **A merge that would bring a thought over the survivor's body cap.**
-        // The way forward names where the thought is now, because the caller
-        // never wrote it on the survivor.
-        MemoryError::MergeThoughtTooLong {
-            ref subject,
-            ref thought,
-            len,
-            cap,
-        } => Ok(says.blocked(&EntityId(subject.clone()), format!(
-                "Nothing was merged: {e}. Move the substance of {thought} onto the thing it \
-                 points at with capture, archive {thought} with update_fact (status: archived, \
-                 details saying where the substance went), and capture a pointer at or under \
-                 {cap} characters (it is {len}) with {thought} as its derived_from. Then \
-                 re-call {verb}. The cap is deliberate, because a thought is a pointer: do not \
-                 ask for a bigger cap or spread the text over several thoughts."
-            ))),
-        // **A thought earns its place by staying a pointer.** The way
-        // forward names the repair the brief itself describes: the
-        // substance belongs on the thing the thought points at, and the
-        // thought stays a short claim naming that it is live.
-        MemoryError::ThoughtTooLong {
-            ref subject,
-            len,
-            cap,
-        } => Ok(says.blocked(&EntityId(subject.clone()), format!(
-                "Nothing was written: {e}. Re-call {verb} with the substance captured onto the \
-                 thing this thought points at, and the thought as a pointer, content and details \
-                 together, at or under {cap} characters (this one was {len}). If you were editing a thought that already \
-                 stands, a shorter edit in place with update_fact lands, except over another \
-                 session's testimony; or archive it (status: archived) and capture the pointer \
-                 as a new claim with the old one as its derived_from. The cap is deliberate, because a thought is a pointer: do not ask \
-                 for a bigger cap or spread the text over several thoughts."
-            ))),
-        // **The thing a ceiling binds cannot write that ceiling.** A
-        // refusal, not a failure — the caller named a real subject and a
-        // real key, and jojobot is declining to let it raise or lower its
-        // own bound rather than reporting anything wrong with the call's
-        // shape.
-        MemoryError::KeyNotYours {
-            ref subject,
-            ref key,
-            may,
-            ref allowed,
-        } => Ok(says.blocked(&EntityId(subject.clone()), // **The bots that may make the write are named** (rule 261), and
-            // the operator never is: the operator acts through the assistant, // which is above every bot that has a chain. The four ceilings keep
-            // the words they have always had.
-            thought_ceiling_note(
-                key,
-                subject,
-                match may {
-                    jojobot_domain::memory::MayWrite::DifferentIdentity => format!(
-                        "Nothing was written: {e}. A different identity has to set '{key}' on \
-                     '{subject}' — ask another bot, or the operator, to raise or lower it \
-                     instead."
-                    ),
-                    jojobot_domain::memory::MayWrite::Subject => {
-                        format!(
-                            "Nothing was written: {e}. '{subject}' has to write '{key}' itself."
-                        )
-                    }
-                    // **Set already, and no bot of this caller's standing changes
-                    // it.** The way forward is the head of the chart, or making one.
-                    jojobot_domain::memory::MayWrite::Head { .. }
-                    | jojobot_domain::memory::MayWrite::HeadOnceHeld { .. } => {
-                        match allowed.is_empty() {
-                            true => format!(
-                                "Nothing was written: {e}. A bot has to be placed at the top of the chart \
-                         first, a bot with reports and nothing above it; then that bot can write \
-                         '{key}' on '{subject}'."
-                            ),
-                            false => format!(
-                                "Nothing was written: {e}. Ask {} to write '{key}' on '{subject}'.",
-                                allowed.join(" or ")
-                            ),
-                        }
-                    }
-                    // **A thread's ceiling binds the bots that write into it**, so
-                    // the way forward is a bot above one of them, never the writer.
-                    jojobot_domain::memory::MayWrite::WritersSuperior => match allowed.is_empty() {
-                        true => format!(
-                            "Nothing was written: {e}. None of the bots that write into '{subject}' \
-                         has a manager recorded, so '{key}' on it cannot be set yet: place one of \
-                         them under a manager first."
-                        ),
-                        false => format!(
-                            "Nothing was written: {e}. Ask {} to write '{key}' on '{subject}'.",
-                            allowed.join(" or ")
-                        ),
-                    },
-                    // **A bot request's spec is its manager's**, and the target
-                    // never moves once the request is made.
-                    jojobot_domain::memory::MayWrite::RequestSpec => match allowed.is_empty() {
-                        true => format!(
-                            "Nothing was written: {e}. The target_bot of a request is fixed once it \
-                         is set, so a request that holds one stays with it. For any other write, \
-                         name a target_bot that has a manager recorded, or place that bot under \
-                         a manager first: a request whose target has no manager has no writer."
-                        ),
-                        false => format!(
-                            "Nothing was written: {e}. Ask {} to write '{key}' on '{subject}'.",
-                            allowed.join(" or ")
-                        ),
-                    },
-                    // **The status is the bound app's, and the generation is
-                    // jojobot's.** No bot is the way forward.
-                    jojobot_domain::memory::MayWrite::RequestStatus => format!(
-                        "Nothing was written: {e}. Only the app named in the bound_app of \
-                         '{subject}' writes '{key}', through its own grant."
-                    ),
-                    jojobot_domain::memory::MayWrite::RequestGeneration => format!(
-                        "Nothing was written: {e}. Change the spec of '{subject}' and jojobot \
-                         raises '{key}' itself."
-                    ),
-                    jojobot_domain::memory::MayWrite::Ancestor
-                    | jojobot_domain::memory::MayWrite::Superior => match allowed.is_empty() {
-                        // **Nobody may make this write**: it names no bot as the
-                        // manager, and the thing has none to change, so no bot is
-                        // above it and none is named. The way on is the handle.
-                        true => format!(
-                            "Nothing was written: {e}. The value sent for '{key}' on '{subject}' \
-                         names no bot and '{subject}' has no manager recorded to change, so no \
-                         bot may write it: send the handle of the bot it reports to."
-                        ),
-                        // **A creation that would head a chart.** Existing records
-                        // already name the new bot as their manager, so it heads a
-                        // chart, and the head is the only one who may place it. It
-                        // does not exist yet to do so: make it bare, then place it.
-                        false
-                            if verb == "add_entity" && allowed.as_slice() == [subject.clone()] =>
-                        {
-                            format!(
-                                "Nothing was written: {e}. Existing records already name '{subject}' \
-                             as their manager, so it heads a chart, and a head is placed by \
-                             itself: create it without {key}, then write {key} on it as itself."
-                            )
-                        }
-                        false => format!(
-                            "Nothing was written: {e}. Ask {} to write '{key}' on '{subject}'.",
-                            allowed.join(" or ")
-                        ),
-                    },
-                },
-            ))),
-        // **A chart write that would put a bot under one of its own reports.**
-        // Refused whoever asks, so the way forward is a different manager, not a
-        // different caller.
-        MemoryError::ChartCycle {
-            ref subject,
-            ref manager,
-        } => Ok(says.blocked(&EntityId(subject.clone()), format!(
-                "Nothing was written: {e}. '{manager}' is at or below '{subject}' in the chart. \
-                 Name a manager that is not, or move '{manager}' out from under '{subject}' \
-                 first."
-            ))),
-        // **A merge into the caller's own bot that would carry a ceiling onto
-        // it.** The refusal says the MERGE was refused and why, not that the
-        // caller tried to set a key: it sent no fields. The ways forward are
-        // the bots that may make the merge, and taking the key off the
-        // duplicate first when the caller may.
-        MemoryError::MergeCarriesGuardedKeys {
-            ref duplicate,
-            ref survivor,
-            ref keys,
-            may,
-            ref allowed,
-            clear_opens,
-            judged_on_duplicate,
-        } => Ok(says.blocked(&EntityId(duplicate.clone()), {
-                // **The route of taking the keys off the duplicate is named only
-                // when the caller may take them off**: the domain asked the
-                // licence a clear meets. Named to a caller it refuses, the route
-                // would loop back here (rule 68). **The route is archiving, not
-                // clearing**: the merge judges every key the duplicate wrote, and a
-                // clear is a write, while an archived claim's writes no longer count.
-                let clear = if clear_opens {
-                    format!(
-                        " Or archive the claim that sets {keys} on '{duplicate}' first: \
-                         update_fact it with status archived, then merge again."
-                    )
-                } else {
-                    String::new()
-                };
-                let who = allowed.join(" or ");
-                // **The assistant holds the head of the chart**, so a refusal that
-                // names it says so: that is true on every instance, whoever it
-                // acts for.
-                let operator = if allowed
-                    .iter()
-                    .any(|bot| bot == jojobot_domain::memory::ASSISTANT)
-                {
-                    " The assistant holds the head of the chart."
-                } else {
-                    ""
-                };
-                match may {
-                    jojobot_domain::memory::MayWrite::Head { .. } => format!(
-                        "Nothing was written. Merging '{duplicate}' into '{survivor}' would \
-                         write {keys}, which only the bot that heads the chart may do. Ask \
-                         that bot to make this merge.{clear}"
-                    ),
-                    jojobot_domain::memory::MayWrite::HeadOnceHeld { .. } => format!(
-                        "Nothing was written. '{duplicate}' carries {keys}, and '{survivor}' \
-                         already holds it, so merging them would change it, which only the bot \
-                         that heads the chart may do. Ask that bot to make this merge.{clear}"
-                    ),
-                    // **A thread, judged by the bots that write into it.** The
-                    // survivor's key is the writers' superiors', and on a record
-                    // ceiling the assistant's too, so they are the ones named. A
-                    // different identity is not enough here, and the survivor is
-                    // not the caller's own bot.
-                    jojobot_domain::memory::MayWrite::WritersSuperior if allowed.is_empty() => {
-                        format!(
-                            "Nothing was written. '{duplicate}' carries {keys}, and no bot is \
-                             recorded above the bots that write into '{survivor}', so no bot may \
-                             make this merge yet. Place one of them under a manager, and that \
-                             manager can.{clear}"
-                        )
-                    }
-                    jojobot_domain::memory::MayWrite::WritersSuperior => format!(
-                        "Nothing was written. '{duplicate}' carries {keys}, and merging it into \
-                         '{survivor}' would set it there, which none of the bots that write into \
-                         '{survivor}' may do, only {who}. Ask {who} to make this merge.\
-                         {operator}{clear}"
-                    ),
-                    // **The chart, not a ceiling.** The merge would change who the
-                    // survivor reports to, which only the bots that may place it
-                    // may do, so they are the ones named.
-                    jojobot_domain::memory::MayWrite::Ancestor
-                    | jojobot_domain::memory::MayWrite::Superior
-                        if allowed.is_empty() =>
-                    {
-                        format!(
-                            "Nothing was written. '{duplicate}' carries {keys}, which names no \
-                             bot, and '{survivor}' has no manager recorded to change, so no bot \
-                             may make this merge yet. Place '{survivor}' under a manager first: \
-                             reports_to is set by the manager it names or by a bot above that \
-                             one. Then merge again.{clear}"
-                        )
-                    }
-                    jojobot_domain::memory::MayWrite::Ancestor
-                    | jojobot_domain::memory::MayWrite::Superior => format!(
-                        "Nothing was written. '{duplicate}' carries {keys}, and merging it into \
-                         '{survivor}' would change who '{survivor}' reports to, which only {who} \
-                         may do. Ask {who} to make this merge.{clear}"
-                    ),
-                    // **A bot request is not folded into another thing.** Its
-                    // target is fixed, jojobot writes its generation and the bound
-                    // app its status, so no bot can move them onto the survivor.
-                    // The route of clearing the keys first would loop back here.
-                    jojobot_domain::memory::MayWrite::RequestSpec
-                    | jojobot_domain::memory::MayWrite::RequestStatus
-                    | jojobot_domain::memory::MayWrite::RequestGeneration
-                        if judged_on_duplicate =>
-                    {
-                        format!(
-                            "Nothing was written. '{duplicate}' is a bot request and carries \
-                             {keys}, which no bot may move onto '{survivor}': its target_bot is \
-                             fixed, jojobot writes its generation and the bound app its status. \
-                             Leave '{duplicate}' where it is, or make a new request for the bot."
-                        )
-                    }
-                    // **A spec key is the manager's to write**, so the bots above the
-                    // request's target may make this merge, and they are named. Only
-                    // when every key the duplicate carries is a spec key: a status
-                    // key beside it is no bot's, and the merge stays barred.
-                    jojobot_domain::memory::MayWrite::RequestSpec
-                        if !allowed.is_empty()
-                            && keys.split(", ").all(|key| {
-                                jojobot_domain::memory::bot_request::SPEC_KEYS.contains(&key)
-                            }) =>
-                    {
-                        format!(
-                            "Nothing was written. '{duplicate}' carries {keys}, and \
-                             '{survivor}' is a bot request, whose spec only {who} may write. Ask \
-                             {who} to make this merge.{clear}"
-                        )
-                    }
-                    // **The duplicate is an ordinary thing and the survivor is the
-                    // request**, which is what judged the key. The key cannot land
-                    // on a request, but the caller may take it off the duplicate.
-                    jojobot_domain::memory::MayWrite::RequestSpec
-                    | jojobot_domain::memory::MayWrite::RequestStatus
-                    | jojobot_domain::memory::MayWrite::RequestGeneration => format!(
-                        "Nothing was written. '{duplicate}' carries {keys}, and '{survivor}' is \
-                         a bot request, which no bot may set it on: its target_bot is fixed, \
-                         jojobot writes its generation and the bound app its status.{clear}"
-                    ),
-                    _ => format!(
-                        "Nothing was written. '{duplicate}' carries {keys}, and merging it into \
-                         '{survivor}', your own bot, would set {keys} on it, which only a \
-                         different identity may do. Ask a different identity to make this \
-                         merge.{clear}"
-                    ),
-                }
-            })),
-        // **A role's own two fields, named on the ordinary surface.** The
-        // subject named here is not an entity handle — `blocked_body` wants
-        // one to check for candidates, and a role has none — so this is its
-        // own small body, the same shape `RoomFull`'s is for the same
-        // reason: what it carries has no `EntityId` to hang the shared
-        // shape on.
-        MemoryError::RoleFieldGuarded { ref role, ref key } => {
-            let how_to_proceed = WayForward::from(format!(
-                "Nothing was written: {e}. Claim the '{role}' role through start_here's own \
-                     claim argument; only a claim, a renewal or a wrap writes either field."
-            ));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(key), serde_json::json!({})))
-        }
-        // **A voucher is issued, never written.** The subject is a voucher's
-        // handle, which may not exist as an entity, so this is its own small
-        // body for the reason the role refusal above gives.
-        MemoryError::VoucherIssued { ref subject } => {
-            let how_to_proceed = WayForward::from(format!(
-                "Nothing was written: {e}. A voucher is a grant the engine issues for the \
-                 operator's code; no claim a caller writes is a grant. '{subject}' stays as \
-                 it is, and nothing here creates, edits or takes one back. A session that needs \
-                 one asks for a code with start_here's ask_for_code and boots with the code the \
-                 operator types in."
-            ));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(subject), serde_json::json!({})))
-        }
-        // **A challenge is issued, never written**, for the reason a voucher is.
-        MemoryError::ChallengeIssued { ref subject } => {
-            let how_to_proceed = WayForward::from(format!(
-                "Nothing was written: {e}. A challenge holds the hash of a code jojobot sent to \
-                 the operator, and only the engine writes it. '{subject}' stays as it is; ask \
-                 for a new code with start_here's ask_for_code."
-            ));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(subject), serde_json::json!({})))
-        }
-        // **A right no code knows.** Names the words that are known, so the way
-        // forward is in the refusal.
-        MemoryError::UnknownRight {
-            ref right,
-            ref known,
-        } => {
-            let how_to_proceed = WayForward::from(format!(
-                "Nothing was written: {e}. A right grants only what code gives it. \
-                 The rights known here are: {}.",
-                known.join(", ")
-            ));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(right), serde_json::json!({})))
-        }
-        // **The claim path's own refusal, not a caller mistake about shape.**
-        // A second claimant told no while the lease is fresh — the same
-        // information `start_here`'s own `claim` answer carries when this is
-        // reached through the boot door, served here for whatever other
-        // path reaches this refusal.
-        MemoryError::RoleTaken {
-            ref role,
-            ref holder,
-            until,
-        } => {
-            let how_to_proceed = WayForward::from(format!(
-                "Nothing was written: {e}. {}",
-                role_taken_way_forward(
-                    role,
-                    holder,
-                    &until.to_string(),
-                    &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
-                )
-            ));
-
-            Ok(says.refuse(how_to_proceed, serde_json::json!(role), serde_json::json!({
-                    "holder": holder,
-                    "until": until.to_string(),
-                })))
-        }
         other => Err(crate::answer::lane_error(other)),
-    }
-}
-
-impl crate::answer::LaneError for MemoryError {
-    fn refusal_code(&self) -> &'static str {
-        memory_refusal_code(self)
-    }
-    fn fix_by(&self) -> Option<FixBy> {
-        memory_fix_by(self)
-    }
-    fn side(&self) -> rmcp::model::ErrorCode {
-        memory_lane(self).1
-    }
-    fn fault(&self) -> Option<crate::answer::Fault<'_>> {
-        use crate::answer::Fault;
-        match self {
-            MemoryError::Store(why) => Some(Fault::Store(why)),
-            // **Damage is not an outage.** The store answered and what it holds is
-            // wrong; the sentence names the damage and says a person must repair it,
-            // and never says to try again.
-            MemoryError::StoredDamage { what, .. } => Some(Fault::Damaged(what)),
-            MemoryError::Refused(rule) => Some(Fault::Refused(rule)),
-            MemoryError::Conflict => Some(Fault::Conflict),
-            _ => None,
-        }
-    }
-    /// A lookup that failed answers as the error inside.
-    fn handed_on(self) -> Result<Self, McpError> {
-        match self {
-            MemoryError::LookupFailed(error) => Err(crate::answer::lane_error(*error)),
-            e => Ok(e),
-        }
     }
 }
 
@@ -1985,460 +708,6 @@ pub(crate) mod tests {
                     .is_some_and(|advice| !advice.is_empty()),
                 "{what} came back with no way forward: {body}"
             );
-        }
-    }
-
-    /// **A refused key write names the bots that may make it** (rule 261), for
-    /// every relation a key can declare, and never "the operator": the
-    /// operator acts through the assistant, which is above every bot that has a
-    /// chain. The two relations no ordinary caller reaches by a key of its own
-    /// are reached here, and the cycle refusal beside them.
-    #[test]
-    fn a_refused_key_write_names_the_bots_that_may_make_it_for_every_relation() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |may, allowed: &[&str]| {
-            let result = memory_declined(
-                "capture",
-                MemoryError::KeyNotYours {
-                    subject: "bot:sigma".into(),
-                    key: "a_key".into(),
-                    may,
-                    allowed: allowed.iter().map(|m| m.to_string()).collect(),
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        for may in [MayWrite::Ancestor, MayWrite::Superior] {
-            // The bots that may are named in the way forward, and the operator
-            // is not named at all.
-            let said = refused(may, &["bot:gamma", "bot:omega"]);
-            for who in ["bot:gamma", "bot:omega"] {
-                assert!(said.contains(who), "{who} may make it: {said}");
-            }
-            assert!(!said.contains("operator"), "{said}");
-            // Nobody may make the write: said in one line, with the reason and
-            // the way on, and never an unnamed somebody to go and find.
-            let none = refused(may, &[]);
-            assert!(
-                none.contains("a_key") && none.contains("bot:sigma"),
-                "{none}"
-            );
-            assert!(none.contains("handle"), "the way on is a handle: {none}");
-            assert!(!none.contains("whoever"), "no unnamed somebody: {none}");
-            assert!(!none.contains("operator"), "{none}");
-            assert!(!none.contains('\n'), "one line: {none}");
-        }
-        // The thing itself, and a different identity (whose words are the four
-        // ceilings' own and are unchanged).
-        assert!(refused(MayWrite::Subject, &[]).contains("bot:sigma"));
-        assert!(refused(MayWrite::DifferentIdentity, &[]).contains("different identity"));
-    }
-
-    /// **A merge refused for a chart key names the bots that may make it, and a
-    /// merge refused for a ceiling still says a different identity must.** The
-    /// two keys have different relations, and the refusal for the second was
-    /// worded for the first: a stranger folding in a duplicate that holds a
-    /// manager was told the merge would raise its own ceiling, and nobody was
-    /// named. Paired, so neither wording stands in for the other.
-    #[test]
-    fn a_merge_refused_for_a_chart_key_names_who_may_make_it() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |may: MayWrite, allowed: &[&str]| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: "bot:epsilon".into(),
-                    survivor: "bot:psi".into(),
-                    keys: "reports_to".into(),
-                    may,
-                    allowed: allowed.iter().map(ToString::to_string).collect(),
-                    clear_opens: true,
-                    judged_on_duplicate: false,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        let chart = refused(MayWrite::Superior, &["bot:omega", "bot:sigma"]);
-        for who in ["bot:omega", "bot:sigma", "bot:epsilon", "bot:psi"] {
-            assert!(chart.contains(who), "{who}: {chart}");
-        }
-        assert!(
-            !chart.contains("your own ceiling"),
-            "the chart is not a ceiling: {chart}"
-        );
-        // Nobody may make the merge: it carries no manager that names a bot,
-        // and the survivor has none to change. The way on is the one that
-        // always exists, taking the key off the duplicate, and no unnamed
-        // somebody is sent for.
-        let none = refused(MayWrite::Superior, &[]);
-        for named in ["bot:epsilon", "bot:psi", "reports_to", "archived"] {
-            assert!(none.contains(named), "{named}: {none}");
-        }
-        assert!(!none.contains("whoever"), "no unnamed somebody: {none}");
-        assert!(!none.contains("operator"), "{none}");
-        assert!(!none.contains('\n'), "one line: {none}");
-        // A list of nobody rendered as a gap reads like a sentence with a word
-        // missing, so a double space is the tell.
-        assert!(!none.contains("  "), "no empty list of bots: {none}");
-        let ceiling = refused(MayWrite::DifferentIdentity, &[]);
-        assert!(ceiling.contains("different identity"), "{ceiling}");
-    }
-
-    /// **A merge refused for a key that is not a ceiling does not call it one.**
-    /// `claims_role` needs a different identity as `rule_seats` does, and it is a
-    /// role the bot claims, so the refusal for it must not say the merge would
-    /// raise a ceiling. Paired with `rule_seats`, which names its own key the same
-    /// way.
-    #[test]
-    fn a_merge_refused_for_claims_role_does_not_call_it_a_ceiling() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |keys: &str| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: "bot:epsilon".into(),
-                    survivor: "bot:psi".into(),
-                    keys: keys.into(),
-                    may: MayWrite::DifferentIdentity,
-                    allowed: Vec::new(),
-                    clear_opens: true,
-                    judged_on_duplicate: false,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        for key in ["claims_role", "rule_seats"] {
-            let said = refused(key);
-            assert!(said.contains(key), "{said}");
-            assert!(said.contains("different identity"), "{said}");
-            assert!(!said.contains("ceiling"), "{said}");
-        }
-    }
-
-    /// **A merge into a thread, refused for the thread's writers, names the bots
-    /// above them and does not send for "a different identity".** The relation is
-    /// the writers', so any other bot is not enough, and the caller's own bot is
-    /// not what is merged into. With no bot above the writers, nobody is sent for
-    /// and the way on is the key taken off the duplicate.
-    #[test]
-    fn a_merge_into_a_thread_refused_for_its_writers_names_who_may_make_it() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |allowed: &[&str], clear_opens: bool| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: "thread:simpson-kitchen".into(),
-                    survivor: "thread:milhouse-moves".into(),
-                    keys: "record_capacity".into(),
-                    may: MayWrite::WritersSuperior,
-                    allowed: allowed.iter().map(ToString::to_string).collect(),
-                    clear_opens,
-                    judged_on_duplicate: false,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        let named = refused(&["bot:otto", "bot:lisa"], true);
-        for who in [
-            "bot:otto",
-            "bot:lisa",
-            "thread:milhouse-moves",
-            "record_capacity",
-        ] {
-            assert!(named.contains(who), "{who}: {named}");
-        }
-        assert!(!named.contains("different identity"), "{named}");
-        assert!(!named.contains("your own bot"), "{named}");
-        let nobody = refused(&[], true);
-        for word in ["thread:milhouse-moves", "record_capacity", "archived"] {
-            assert!(nobody.contains(word), "{word}: {nobody}");
-        }
-        assert!(!nobody.contains("different identity"), "{nobody}");
-        assert!(!nobody.contains('\n'), "one line: {nobody}");
-        assert!(!nobody.contains("  "), "no empty list of bots: {nobody}");
-        // **No clear the caller may not make**: the arm with nobody allowed
-        // names the way on, a manager, and no clear.
-        let closed = refused(&[], false);
-        for word in ["thread:milhouse-moves", "record_capacity", "manager"] {
-            assert!(closed.contains(word), "{word}: {closed}");
-        }
-        assert!(!closed.contains("archived"), "{closed}");
-        assert!(!closed.contains("  "), "no empty list of bots: {closed}");
-    }
-
-    /// **A merge that would change who the survivor reports to, with no bot
-    /// allowed, names the route that opens** (rule 68): a manager placed first,
-    /// by the manager it names or a bot above it. It never ends on "no bot may"
-    /// with nothing to do. Paired with the arm that names the bots, which sends
-    /// for them and not for a manager.
-    #[test]
-    fn a_chart_merge_refused_for_want_of_a_manager_names_the_route_that_opens() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |may: MayWrite, allowed: &[&str]| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: "bot:marge".into(),
-                    survivor: "bot:lisa".into(),
-                    keys: "reports_to".into(),
-                    may,
-                    allowed: allowed.iter().map(ToString::to_string).collect(),
-                    clear_opens: false,
-                    judged_on_duplicate: false,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        for may in [MayWrite::Ancestor, MayWrite::Superior] {
-            let nobody = refused(may, &[]);
-            for word in ["bot:lisa", "reports_to", "manager", "Then merge again"] {
-                assert!(nobody.contains(word), "{may:?} {word}: {nobody}");
-            }
-            // The phrase the arm below must not carry is carried here, so its
-            // absence there is the arm and not a phrase that moved.
-            assert!(
-                nobody.contains("Place 'bot:lisa' under a manager"),
-                "{may:?}: {nobody}"
-            );
-            assert!(!nobody.contains("archived"), "{nobody}");
-            assert!(!nobody.contains("  "), "{nobody}");
-        }
-        let named = refused(MayWrite::Superior, &["bot:otto"]);
-        assert!(named.contains("bot:otto"), "{named}");
-        assert!(
-            !named.contains("Place 'bot:lisa' under a manager"),
-            "{named}"
-        );
-    }
-
-    /// **The refusal of a request's key says the route that opens, apart from the
-    /// words the error itself carries.** The error names the subject and the key,
-    /// so a needle that is a handle passes whatever route follows. The route is
-    /// what comes after the error's own words, and each arm of the bot request is
-    /// read there: a spec with nobody allowed, a status and a generation.
-    #[test]
-    fn a_refused_request_key_names_its_route_after_the_errors_own_words() {
-        use jojobot_domain::memory::MayWrite;
-        let key_not_yours = |may, key: &str, allowed: &[&str]| MemoryError::KeyNotYours {
-            subject: "bot-request:theta".into(),
-            key: key.into(),
-            may,
-            allowed: allowed.iter().map(|who| who.to_string()).collect(),
-        };
-        let route = |may, key: &str, allowed: &[&str]| {
-            let own_words = key_not_yours(may, key, allowed).to_string();
-            let result = memory_declined("capture", key_not_yours(may, key, allowed))
-                .expect("a refusal is an answer");
-            let said = blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string();
-            let prefix = format!("Nothing was written: {own_words}.");
-            let rest = said
-                .strip_prefix(&prefix)
-                .unwrap_or_else(|| panic!("the way forward starts with the error: {said}"))
-                .to_string();
-            assert!(!rest.trim().is_empty(), "a route follows the error: {said}");
-            rest
-        };
-        let spec = route(MayWrite::RequestSpec, "target_bot", &[]);
-        // "recorded" is in the route and not in the sentence that states the rule.
-        for word in ["target_bot", "recorded"] {
-            assert!(spec.contains(word), "{word}: {spec}");
-        }
-        let named = route(MayWrite::RequestSpec, "desired", &["bot:marge"]);
-        assert!(named.contains("bot:marge"), "{named}");
-        let status = route(MayWrite::RequestStatus, "observed_state", &[]);
-        for word in ["bound_app", "grant"] {
-            assert!(status.contains(word), "{word}: {status}");
-        }
-        let generation = route(MayWrite::RequestGeneration, "generation", &[]);
-        assert!(generation.contains("spec"), "{generation}");
-        assert!(!generation.contains("grant"), "{generation}");
-    }
-
-    /// **A merge of an ordinary thing into a bot request names the archive route**
-    /// when the domain says it opens, and the request as the survivor. The same
-    /// key on a request as the duplicate is the request's own refusal, which names
-    /// no archive (rule 68). Every key of a request is driven, and the arm that
-    /// fired is told by its output, not by a word in it: all three keys give the
-    /// same text, and that text is not the one the fall-through arm gives. A key
-    /// dropped from either arm falls through, which also names the archive route.
-    #[test]
-    fn an_ordinary_duplicate_merged_into_a_request_is_told_to_archive_the_claim() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |may: MayWrite,
-                       duplicate: &str,
-                       survivor: &str,
-                       clear_opens: bool,
-                       judged_on_duplicate: bool| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: duplicate.into(),
-                    survivor: survivor.into(),
-                    keys: "observed_state".into(),
-                    may,
-                    allowed: vec![],
-                    clear_opens,
-                    judged_on_duplicate,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        let keys = [
-            MayWrite::RequestSpec,
-            MayWrite::RequestStatus,
-            MayWrite::RequestGeneration,
-        ];
-        let ordinary_into_request = ("topic:scrapbook", "bot-request:beta", true, false);
-        let barred_into_request = ("topic:scrapbook", "bot-request:beta", false, false);
-        let request_into_ordinary = ("bot-request:alpha", "topic:scrapbook", false, true);
-        let mut arms = Vec::new();
-        for (duplicate, survivor, clear_opens, judged) in [
-            ordinary_into_request,
-            barred_into_request,
-            request_into_ordinary,
-        ] {
-            let fallthrough = refused(
-                MayWrite::DifferentIdentity,
-                duplicate,
-                survivor,
-                clear_opens,
-                judged,
-            );
-            let arm = refused(keys[0], duplicate, survivor, clear_opens, judged);
-            assert_ne!(arm, fallthrough, "{duplicate} into {survivor}: {arm}");
-            for may in keys {
-                let said = refused(may, duplicate, survivor, clear_opens, judged);
-                assert_eq!(said, arm, "{may:?}: {duplicate} into {survivor}");
-            }
-            arms.push(arm);
-        }
-        let [ordinary, barred, request] = &arms[..] else {
-            unreachable!("three cases were run")
-        };
-        // The side that judged picks the arm, whatever the clear says.
-        assert_ne!(
-            refused(keys[0], "topic:scrapbook", "bot-request:beta", false, true),
-            *barred,
-            "the flag, not the handles, picks the arm"
-        );
-        for word in [
-            "topic:scrapbook",
-            "bot-request:beta",
-            "observed_state",
-            "archived",
-        ] {
-            assert!(ordinary.contains(word), "{word}: {ordinary}");
-        }
-        assert!(!ordinary.contains("  "), "{ordinary}");
-        assert!(!barred.contains("archived"), "{barred}");
-        for word in ["bot-request:alpha", "observed_state"] {
-            assert!(request.contains(word), "{word}: {request}");
-        }
-        assert!(!request.contains("archived"), "{request}");
-    }
-
-    /// **An ordinary thing carrying a request's spec key is told who may merge
-    /// it into the request.** The spec is the manager's, so the bots above the
-    /// target are named, while the status and the generation are nobody's and
-    /// name no bot. The refusal that names nobody is the one a request with no
-    /// writer gets.
-    #[test]
-    fn a_spec_key_merged_into_a_request_names_the_bots_that_may_write_it() {
-        use jojobot_domain::memory::MayWrite;
-        let refused = |may: MayWrite, keys: &str, allowed: Vec<String>, clear_opens: bool| {
-            let result = memory_declined(
-                "merge_entities",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: "topic:scrapbook".into(),
-                    survivor: "bot-request:beta".into(),
-                    keys: keys.into(),
-                    may,
-                    allowed,
-                    clear_opens,
-                    judged_on_duplicate: false,
-                },
-            )
-            .expect("a refusal is an answer");
-            blocked(&result)["how_to_proceed"]
-                .as_str()
-                .expect("a way forward")
-                .to_string()
-        };
-        let manager = vec!["bot:marge".to_string()];
-        let spec = MayWrite::RequestSpec;
-        let named = refused(spec, "desired", manager.clone(), true);
-        assert!(named.contains("bot:marge"), "{named}");
-        assert!(
-            named.contains("archived"),
-            "the archive route opens: {named}"
-        );
-        assert!(!named.contains("  "), "{named}");
-        // The archive route is named only when it opens.
-        let barred = refused(spec, "desired", manager.clone(), false);
-        assert!(barred.contains("bot:marge"), "{barred}");
-        assert!(!barred.contains("archived"), "{barred}");
-        // A request whose spec has no writer names nobody: the guard on the new
-        // arm keeps an empty list out of a sentence that has a gap for it.
-        let nobody = refused(spec, "desired", vec![], true);
-        assert!(!nobody.contains("bot:marge"), "{nobody}");
-        assert!(!nobody.contains("  "), "no gap where a name goes: {nobody}");
-        assert!(nobody.contains("archived"), "{nobody}");
-        assert_ne!(named, nobody);
-        // A duplicate that also carries a status key cannot be merged by the
-        // manager, so the manager is not named, whichever key comes first.
-        let mixed = refused(spec, "desired, observed_state", manager.clone(), true);
-        assert!(!mixed.contains("bot:marge"), "{mixed}");
-        // The status is the bound app's: no bot is the way forward, whoever is
-        // listed.
-        let status = refused(MayWrite::RequestStatus, "observed_state", manager, true);
-        assert!(!status.contains("bot:marge"), "{status}");
-    }
-
-    /// **A chart cycle is refused with a way forward that names a different
-    /// manager**, since no different caller helps.
-    #[test]
-    fn a_chart_cycle_is_refused_naming_both_bots() {
-        let result = memory_declined(
-            "capture",
-            MemoryError::ChartCycle {
-                subject: "bot:assistant".into(),
-                manager: "bot:sigma".into(),
-            },
-        )
-        .expect("a refusal is an answer");
-        let said = blocked(&result)["how_to_proceed"]
-            .as_str()
-            .expect("a way forward")
-            .to_string();
-        for who in ["bot:assistant", "bot:sigma"] {
-            assert!(said.contains(who), "{who}: {said}");
         }
     }
 
@@ -2549,81 +818,25 @@ pub(crate) mod tests {
         );
     }
     /// One row per refusal kind: its name, an error the domain raises for it,
-    /// and the word it wears. `memory_fix_by` is an exhaustive match, so a kind
+    /// and the word it wears. `kind_of` is an exhaustive match, so a kind
     /// added without a word does not compile; the rows are what the served
     /// answers are held against.
     pub(crate) fn memory_refusal_rows() -> Vec<(&'static str, MemoryError, Option<&'static str>)> {
-        use jojobot_domain::memory::MayWrite;
-        use jojobot_domain::memory::types::{DeclaredType, Field, Fold, FoldMove};
+        use jojobot_domain::memory::decline;
 
         let s = |text: &str| text.to_string();
         let rows: Vec<(&str, MemoryError, Option<&str>)> = vec![
             (
-                "RefusalForFoldMoves",
-                MemoryError::RefusalForFoldMoves {
-                    incoming: Box::new(DeclaredType::new("tally", vec![Field::summing("visits")])),
-                    moved: vec![(
-                        FoldMove {
-                            key: s("visits"),
-                            from: Fold::Newest,
-                            to: Fold::Sum,
-                        },
-                        1,
-                    )],
-                    token: s("alpha"),
-                    reason_owed: false,
-                },
+                "Declined",
+                decline("ChartCycle", "bot:alpha", "bot:beta is below bot:alpha").into(),
                 Some("change"),
             ),
             (
-                "HandleDeclined",
-                MemoryError::HandleDeclined {
-                    role: EntityId(s("role:alpha")),
-                    act: s("rename or retype it"),
-                    allowed: vec![EntityId(s("bot:alpha"))],
-                },
-                Some("change"),
-            ),
-            (
-                "HandleDeclinedWithoutOwner",
-                MemoryError::HandleDeclined {
-                    role: EntityId(s("role:alpha")),
-                    act: s("move it to another bot"),
-                    allowed: Vec::new(),
-                },
+                "DeclinedForAPerson",
+                decline("HandleDeclined", "role:alpha", "nobody may move role:alpha")
+                    .fixed_by(FixBy::Person)
+                    .into(),
                 Some("person"),
-            ),
-            (
-                "RenameWouldUnseatTheOperator",
-                MemoryError::RenameWouldUnseatTheOperator {
-                    from: EntityId(s("person:homer")),
-                    to: EntityId(s("bot:alpha")),
-                },
-                Some("change"),
-            ),
-            (
-                "MergeWouldUnseatTheOperator",
-                MemoryError::MergeWouldUnseatTheOperator {
-                    folded: EntityId(s("person:homer")),
-                    survivor: EntityId(s("person:marge")),
-                },
-                Some("change"),
-            ),
-            (
-                "MailboxRenameWouldChangeWhoMayRead",
-                MemoryError::MailboxRenameWouldChangeWhoMayRead {
-                    from: EntityId(s("person:homer")),
-                    to: EntityId(s("bot:alpha")),
-                },
-                Some("change"),
-            ),
-            (
-                "MergeWouldChangeWhoMayReadMail",
-                MemoryError::MergeWouldChangeWhoMayReadMail {
-                    folded: EntityId(s("person:homer")),
-                    survivor: EntityId(s("bot:alpha")),
-                },
-                Some("change"),
             ),
             (
                 "InvalidFact",
@@ -2633,11 +846,6 @@ pub(crate) mod tests {
             (
                 "InvalidSubject",
                 MemoryError::InvalidSubject(s("x")),
-                Some("change"),
-            ),
-            (
-                "WeekOfUsageWritten",
-                MemoryError::WeekOfUsageWritten(EntityId(s("usage:bart-2026-w41"))),
                 Some("change"),
             ),
             (
@@ -2666,126 +874,10 @@ pub(crate) mod tests {
                 Some("change"),
             ),
             (
-                "UnstatedProvenance",
-                MemoryError::UnstatedProvenance,
-                Some("change"),
-            ),
-            (
                 "UnknownEntity",
                 MemoryError::UnknownEntity {
                     attempted: s("person:lisa"),
                     nearest: Vec::new(),
-                },
-                Some("change"),
-            ),
-            (
-                "UnknownFact",
-                MemoryError::UnknownFact {
-                    attempted: s("person:alpha#f9"),
-                    nearest: Vec::new(),
-                },
-                Some("change"),
-            ),
-            (
-                "NotYours",
-                MemoryError::NotYours {
-                    attempted: s("zz99"),
-                },
-                Some("change"),
-            ),
-            (
-                "AlreadyRetracted",
-                MemoryError::AlreadyRetracted {
-                    attempted: s("person:alpha#f1"),
-                },
-                Some("change"),
-            ),
-            (
-                "AlreadyArchived",
-                MemoryError::AlreadyArchived {
-                    attempted: s("person:alpha"),
-                },
-                Some("change"),
-            ),
-            (
-                "NotArchived",
-                MemoryError::NotArchived {
-                    attempted: s("person:alpha"),
-                },
-                Some("change"),
-            ),
-            (
-                "UnsourcedObservation",
-                MemoryError::UnsourcedObservation,
-                Some("change"),
-            ),
-            (
-                "NotRetractable",
-                MemoryError::NotRetractable {
-                    attempted: s("person:alpha#f1"),
-                    why: s("a rule"),
-                },
-                Some("change"),
-            ),
-            (
-                "TextChangedWhileEditing",
-                MemoryError::TextChangedWhileEditing {
-                    address: s("person:alpha#f1"),
-                    field: s("details"),
-                    current: 2,
-                },
-                Some("retry"),
-            ),
-            (
-                "TextEditMatches",
-                MemoryError::TextEditMatches {
-                    address: s("person:alpha#f1"),
-                    field: s("details"),
-                    found: 2,
-                },
-                Some("change"),
-            ),
-            (
-                "StaleRevision",
-                MemoryError::StaleRevision {
-                    address: s("person:alpha#f1"),
-                    expected: 1,
-                    current: 2,
-                },
-                Some("retry"),
-            ),
-            (
-                "TestimonyRewritten",
-                MemoryError::TestimonyRewritten {
-                    address: s("person:alpha#f1"),
-                },
-                Some("change"),
-            ),
-            (
-                "AppClaimRewritten",
-                MemoryError::AppClaimRewritten {
-                    address: s("person:alpha#f1"),
-                },
-                Some("change"),
-            ),
-            (
-                "RepeatsShipped",
-                MemoryError::RepeatsShipped,
-                Some("change"),
-            ),
-            (
-                "ShippedType",
-                MemoryError::ShippedType {
-                    name: s("entitlement"),
-                    displaced: None,
-                },
-                Some("change"),
-            ),
-            (
-                "BreaksFit",
-                MemoryError::BreaksFit {
-                    name: s("pet"),
-                    keys: vec![s("owner")],
                 },
                 Some("change"),
             ),
@@ -2798,292 +890,11 @@ pub(crate) mod tests {
                 Some("change"),
             ),
             (
-                "BreaksSchedule",
-                MemoryError::BreaksSchedule {
-                    held: s("advances_from"),
-                    missing: s("cadence_days"),
-                },
-                Some("change"),
-            ),
-            (
-                "ViewNarrowsNothing",
-                MemoryError::ViewNarrowsNothing {
-                    view: s("view:plain-listing"),
-                },
-                Some("change"),
-            ),
-            (
-                "BreaksType",
-                MemoryError::BreaksType {
-                    name: s("journey"),
-                    instead: Box::default(),
-                    key: s("starts"),
-                    wanted: s("date"),
-                    value: s("soon"),
-                },
-                Some("change"),
-            ),
-            (
-                "RemapsShippedWord",
-                MemoryError::RemapsShippedWord {
-                    word: s("done"),
-                    value: s("someday"),
-                },
-                Some("change"),
-            ),
-            (
-                "ThingTooLarge",
-                MemoryError::ThingTooLarge {
-                    subject: s("thing:gamma"),
-                    size: 29_000,
-                    room: 27_000,
-                },
-                Some("change"),
-            ),
-            (
-                "ClaimTooLarge",
-                MemoryError::ClaimTooLarge {
-                    subject: s("thing:gamma"),
-                    size: 30_000,
-                    room: 27_000,
-                },
-                Some("change"),
-            ),
-            (
-                "BootTooHeavy",
-                MemoryError::BootTooHeavy {
-                    subject: s("bot:gamma"),
-                    floor: 30_000,
-                    budget: 28_000,
-                    parts: vec![(s("charter"), 20_000)],
-                    stamp_margin: 0,
-                    purpose_cap: None,
-                },
-                Some("change"),
-            ),
-            (
-                "KeyNotYours",
-                MemoryError::KeyNotYours {
-                    subject: s("bot:gamma"),
-                    key: s("reports_to"),
-                    may: MayWrite::Subject,
-                    allowed: Vec::new(),
-                },
-                Some("change"),
-            ),
-            (
-                "ChartCycle",
-                MemoryError::ChartCycle {
-                    subject: s("bot:gamma"),
-                    manager: s("bot:delta"),
-                },
-                Some("change"),
-            ),
-            (
-                "MergeCarriesGuardedKeys",
-                MemoryError::MergeCarriesGuardedKeys {
-                    duplicate: s("bot:gamma"),
-                    survivor: s("bot:delta"),
-                    keys: "rule_seats".into(),
-                    may: MayWrite::DifferentIdentity,
-                    allowed: Vec::new(),
-                    clear_opens: true,
-                    judged_on_duplicate: false,
-                },
-                Some("change"),
-            ),
-            (
-                "RoleFieldGuarded",
-                MemoryError::RoleFieldGuarded {
-                    role: s("dev"),
-                    key: s("holder"),
-                },
-                Some("change"),
-            ),
-            (
-                "VoucherIssued",
-                MemoryError::VoucherIssued {
-                    subject: s("voucher:boot-as-patty"),
-                },
-                Some("change"),
-            ),
-            (
-                "ChallengeIssued",
-                MemoryError::ChallengeIssued {
-                    subject: s("challenge:abcd"),
-                },
-                Some("change"),
-            ),
-            (
-                "UnknownRight",
-                MemoryError::UnknownRight {
-                    right: s("fly"),
-                    known: vec![s("boot-as")],
-                },
-                Some("change"),
-            ),
-            (
-                "RoomFull",
-                MemoryError::RoomFull {
-                    subject: s("bot:gamma"),
-                    live: 3,
-                    capacity: 3,
-                    room: Vec::new(),
-                    aged_out: 0,
-                },
-                Some("change"),
-            ),
-            (
-                "MergeOverfillsRoom",
-                MemoryError::MergeOverfillsRoom {
-                    subject: s("bot:gamma"),
-                    live: 3,
-                    capacity: 3,
-                    incoming: 1,
-                    room: Vec::new(),
-                },
-                Some("change"),
-            ),
-            (
-                "ThoughtTooLong",
-                MemoryError::ThoughtTooLong {
-                    subject: s("bot:gamma"),
-                    len: 900,
-                    cap: 500,
-                },
-                Some("change"),
-            ),
-            (
-                "MergeThoughtTooLong",
-                MemoryError::MergeThoughtTooLong {
-                    subject: s("bot:gamma"),
-                    thought: s("x"),
-                    len: 900,
-                    cap: 500,
-                },
-                Some("change"),
-            ),
-            (
-                "NothingToMerge",
-                MemoryError::NothingToMerge {
-                    attempted: s("person:alpha"),
-                },
-                Some("change"),
-            ),
-            (
-                "DocumentMergedWithAThing",
-                MemoryError::DocumentMergedWithAThing {
-                    document: s("document:alpha"),
-                    other: s("thing:handcart"),
-                },
-                Some("change"),
-            ),
-            (
-                "NumberFreed",
-                MemoryError::NumberFreed {
-                    collection: s("topic:widgets"),
-                    key: s("number"),
-                    number: 2,
-                    holder: s("thing:handcart"),
-                },
-                Some("change"),
-            ),
-            (
-                "NumberRetired",
-                MemoryError::NumberRetired {
-                    collection: s("topic:widgets"),
-                    key: s("number"),
-                    number: 2,
-                    next: 3,
-                },
-                Some("change"),
-            ),
-            (
-                "MembersBreakNumbering",
-                MemoryError::MembersBreakNumbering {
-                    collection: s("topic:widgets"),
-                    key: s("number"),
-                    members: vec![s("thing:handcart (5)"), s("thing:handcart-2 (5)")],
-                },
-                Some("change"),
-            ),
-            (
-                "NothingToRename",
-                MemoryError::NothingToRename {
-                    attempted: s("person:alpha"),
-                },
-                Some("change"),
-            ),
-            (
-                "MergeIntoDescendant",
-                MemoryError::MergeIntoDescendant {
-                    folded: s("org:springfield-town-council"),
-                    survivor: s("org:springfield-cyclery"),
-                },
-                Some("change"),
-            ),
-            (
-                "AlreadyMerged",
-                MemoryError::AlreadyMerged {
-                    attempted: s("person:alpha"),
-                    into: s("person:beta"),
-                },
-                Some("change"),
-            ),
-            (
-                "HandleMoved",
-                MemoryError::HandleMoved {
-                    attempted: s("person:alpha"),
-                    now: s("person:beta"),
-                },
-                Some("change"),
-            ),
-            (
-                "SuppliedHandle",
-                MemoryError::SuppliedHandle {
-                    attempted: s("view:colleagues"),
-                },
-                Some("change"),
-            ),
-            (
-                "UnreceiptedSettling",
-                MemoryError::UnreceiptedSettling,
-                Some("change"),
-            ),
-            (
-                "ReceiptWithoutSettling",
-                MemoryError::ReceiptWithoutSettling,
-                Some("change"),
-            ),
-            // Damage no caller can repair, a kind set nothing re-reads, and
-            // claims only the operator can bless.
-            (
                 "KindsNeverLoaded",
                 MemoryError::KindsNeverLoaded { attempted: None },
                 Some("person"),
             ),
-            (
-                "UnconfirmedPromotion",
-                MemoryError::UnconfirmedPromotion,
-                Some("person"),
-            ),
-            // A held role frees when its lease ends; a collision clears on the
-            // next try; a storage failure is a retry while the store-failure
-            // switch is on.
-            (
-                "RoleTaken",
-                MemoryError::RoleTaken {
-                    role: s("dev"),
-                    holder: s("4nfx"),
-                    until: jiff::Timestamp::UNIX_EPOCH,
-                },
-                Some("retry"),
-            ),
             ("Conflict", MemoryError::Conflict, Some("retry")),
-            // **A store that could not be reached is an outage, so the same call
-            // may get past it; a store that answered and refused is a constraint
-            // the caller's input broke, and the same call meets it again.** The
-            // two words are pinned as words, not through the switch.
             (
                 "Refused",
                 MemoryError::Refused(s("a key held twice")),
@@ -3094,7 +905,6 @@ pub(crate) mod tests {
                 MemoryError::Store(s("connection refused")),
                 Some("retry"),
             ),
-            // **Damage a person repairs, set beside the outage it is not.**
             (
                 "StoredDamage",
                 MemoryError::StoredDamage {
@@ -3109,35 +919,6 @@ pub(crate) mod tests {
         rows
     }
 
-    /// 🚨 **The refusal of half a schedule says where the other half goes.** A
-    /// caller told only to send the key "in the same call" sent it under
-    /// `fields`, where it stays on the claim and the loop is still half a loop.
-    /// The refusal names `sets` and both ways to give a schedule.
-    #[test]
-    fn the_refusal_of_half_a_schedule_says_to_send_the_key_in_sets() {
-        let refused = memory_declined(
-            "capture",
-            MemoryError::BreaksSchedule {
-                held: "advances_from".into(),
-                missing: "cadence_days".into(),
-            },
-        )
-        .expect("an answer");
-        let body = json_of(&refused);
-        let way = body["how_to_proceed"].as_str().expect("a way forward");
-        assert!(way.contains("`sets`"), "{way}");
-        assert!(
-            way.contains("cadence_days") && way.contains("rrule"),
-            "{way}"
-        );
-        // **"Clear it" names the verb that clears.** Only `update_fact` takes
-        // `clear_fields`; on the other verbs a key cannot be cleared.
-        assert!(
-            way.contains("update_fact") && way.contains("clear_fields"),
-            "the way to switch the schedule off names its verb: {way}"
-        );
-    }
-
     /// 🚨 **Every refusal kind this lane answers wears the word its fix needs.**
     /// One row per kind, each reddening alone: the row names the kind, builds
     /// the error the domain raises for it, and asserts the word on the answer
@@ -3149,7 +930,7 @@ pub(crate) mod tests {
     fn every_refusal_kind_in_the_memory_lane_wears_its_word() {
         for (label, error, word) in memory_refusal_rows() {
             assert_eq!(
-                memory_fix_by(&error).map(FixBy::as_token),
+                kind_of(&error).1.map(FixBy::as_token),
                 word,
                 "{label}: the match and the row disagree"
             );
@@ -3167,46 +948,6 @@ pub(crate) mod tests {
             let raised = crate::answer::lane_error(error);
             assert_error_word(label, &raised, word);
         }
-        assert!(memory_refusal_rows().iter().any(|(label, error, _)| {
-            *label == "RefusalForFoldMoves"
-                && matches!(error, MemoryError::RefusalForFoldMoves { .. })
-        }));
-    }
-
-    /// **The advice for a document merged with a thing is true whichever side was
-    /// folded.** The error carries the document and the other side, not the
-    /// direction, so the advice names each by its handle, names only verbs the
-    /// surface serves, and never calls the thing a document.
-    #[test]
-    fn the_advice_for_a_document_merged_with_a_thing_is_true_in_both_directions() {
-        let answered = json_of(
-            &memory_declined(
-                "merge_entities",
-                MemoryError::DocumentMergedWithAThing {
-                    document: "document:alpha".into(),
-                    other: "thing:handcart".into(),
-                },
-            )
-            .expect("a blocked answer"),
-        );
-        let how = answered["how_to_proceed"].as_str().expect("advice");
-        assert!(
-            how.contains("document:alpha") && how.contains("thing:handcart"),
-            "{how}"
-        );
-        let served: Vec<String> = crate::Jojobot::tool_router()
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        for verb in ["read_document", "put_document", "archive_entity", "capture"] {
-            assert!(how.contains(verb), "the advice does not name {verb}: {how}");
-            assert!(
-                served.iter().any(|name| name == verb),
-                "{verb} is not served"
-            );
-        }
-        assert!(!how.contains("the other document"), "{how}");
     }
 
     /// **A refusal for a thing that is not there opens as the verb that asked
@@ -3229,115 +970,6 @@ pub(crate) mod tests {
         assert!(read.starts_with("Nothing ran"), "{read}");
         assert!(!read.contains("add_entity"), "{read}");
         assert!(how("capture").starts_with("Nothing was written"));
-    }
-
-    /// **A number a write would free is answered in the words of the verb that
-    /// asked.** An edit is sent back to the number the member holds. A merge has
-    /// no number to send, so it is told the two ways that work, each by a verb the
-    /// surface serves. The two answers read the same facts, so they name the same
-    /// collection, holder and number.
-    #[test]
-    fn a_number_a_write_would_free_is_answered_in_the_words_of_the_verb() {
-        let freed = || MemoryError::NumberFreed {
-            collection: "topic:widgets".into(),
-            key: "number".into(),
-            number: 2,
-            holder: "thing:handcart".into(),
-        };
-        let advice = |verb: &'static str| {
-            json_of(&memory_declined(verb, freed()).expect("a blocked answer"))["how_to_proceed"]
-                .as_str()
-                .expect("advice")
-                .to_string()
-        };
-        let (merge, edit, moved) = (
-            advice("merge_entities"),
-            advice("capture"),
-            advice("rename_entity"),
-        );
-        for how in [&merge, &edit, &moved] {
-            assert!(
-                how.contains("topic:widgets/2") && how.contains("thing:handcart"),
-                "{how}"
-            );
-        }
-        let served: Vec<String> = crate::Jojobot::tool_router()
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        for verb in ["retract", "archive_entity"] {
-            assert!(
-                merge.contains(verb),
-                "the merge advice does not name {verb}"
-            );
-            assert!(
-                served.iter().any(|name| name == verb),
-                "{verb} is not served"
-            );
-        }
-        // A move leaves the member where it is or archives it; it is not told to
-        // retract, and it names the `parent` to leave off.
-        assert!(
-            moved.contains("archive_entity") && moved.contains("`parent`"),
-            "the move advice does not name archive_entity and the parent: {moved}"
-        );
-        assert!(
-            !moved.contains("retract"),
-            "a move is not told to retract: {moved}"
-        );
-        assert!(
-            !edit.contains("archive_entity"),
-            "an edit is not told to archive: {edit}"
-        );
-        assert_eq!(advice("update_fact"), edit, "the edit verbs share one text");
-    }
-
-    /// **A thought too long is moved, never compressed.** Both refusals that
-    /// name a thought over its cap say how to relocate it: the substance goes
-    /// onto the thing the thought points at as a new claim, the original is
-    /// archived, and a short pointer is captured in its place. Rewriting the
-    /// same words shorter in place is the one repair they must not offer.
-    #[test]
-    fn a_thought_over_its_cap_is_told_to_relocate_and_archive() {
-        let refusals = [
-            MemoryError::ThoughtTooLong {
-                subject: "bot:gamma".into(),
-                len: 900,
-                cap: 500,
-            },
-            MemoryError::MergeThoughtTooLong {
-                subject: "bot:gamma".into(),
-                thought: "bot:gamma#f1".into(),
-                len: 900,
-                cap: 500,
-            },
-        ];
-        let mut closings = Vec::new();
-        for error in refusals {
-            let answered = json_of(&memory_declined("capture", error).expect("a blocked answer"));
-            let how = answered["how_to_proceed"].as_str().expect("advice");
-            assert!(
-                how.contains("archived") && how.contains("capture"),
-                "the advice has to name archiving the thought and capturing its replacement: {how}"
-            );
-            assert!(
-                !how.contains("Shorten") && !how.contains("shortened"),
-                "the advice must not offer compressing the thought in place: {how}"
-            );
-            closings.push(
-                how.rsplit(". ")
-                    .next()
-                    .expect("a last sentence")
-                    .to_string(),
-            );
-        }
-        // Both refusals close on the one sentence that says the cap is on purpose, so a
-        // caller meets the same word whichever way it ran into the cap.
-        assert!(
-            closings.len() == 2 && closings[0] == closings[1] && !closings[0].is_empty(),
-            "the two thought refusals share their closing sentence: {closings:?}"
-        );
     }
 
     #[tokio::test]
@@ -3384,51 +1016,6 @@ pub(crate) mod tests {
                 "{answer}"
             );
         }
-    }
-
-    /// **A limit that exists on purpose says so, and a room that holds nothing
-    /// does not.** The three rooms that hold thoughts (an edit, a debt, a full
-    /// room) say their size is deliberate and keep the moves they had. The room
-    /// of capacity 0 says the ceiling has to move first, so it does not claim
-    /// its size is the point. The pair is what makes the word mean something.
-    #[test]
-    fn a_full_room_says_its_size_is_deliberate_and_an_empty_one_does_not() {
-        let room = |live, capacity| MemoryError::RoomFull {
-            subject: "bot:gamma".into(),
-            live,
-            capacity,
-            room: Vec::new(),
-            aged_out: 0,
-        };
-        let advice = |verb, error| {
-            json_of(&memory_declined(verb, error).expect("a blocked answer"))["how_to_proceed"]
-                .as_str()
-                .expect("advice")
-                .to_string()
-        };
-        for (what, how) in [
-            ("a full room", advice("capture", room(3, 3))),
-            ("a room in debt", advice("capture", room(4, 3))),
-            (
-                "an edit into a full room",
-                advice("update_fact", room(3, 3)),
-            ),
-        ] {
-            assert!(
-                how.contains("deliberate"),
-                "{what} says its size is on purpose: {how}"
-            );
-        }
-        let full = advice("capture", room(3, 3));
-        assert!(
-            full.contains("drop") && full.contains("borrow") && full.contains("wait"),
-            "the moves a full room had stay: {full}"
-        );
-        let none = advice("capture", room(0, 0));
-        assert!(
-            !none.contains("deliberate"),
-            "a room that holds nothing is not told its size is the point: {none}"
-        );
     }
 
     /// **A record ceiling keeps its four routes and says raising it is not one of
@@ -3482,58 +1069,6 @@ pub(crate) mod tests {
             assert!(
                 how.contains("job has grown") && how.contains("never a way around"),
                 "raising the ceiling is for a grown job and never a way around the routes: {how}"
-            );
-        }
-    }
-
-    /// **A write to a thought ceiling is sent to the route the refusal itself
-    /// names, and a write to another guarded key is not.** The three thought
-    /// ceilings carry the sentence; `rule_seats` has the same guard and does not.
-    /// **It holds on a first attempt**: no earlier refusal is claimed, because
-    /// there may have been none.
-    #[test]
-    fn a_refused_thought_ceiling_points_at_its_own_route_and_other_keys_do_not() {
-        use jojobot_domain::memory::{
-            MayWrite, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
-        };
-        let advice = |key: &str, may| {
-            json_of(
-                &memory_declined(
-                    "capture",
-                    MemoryError::KeyNotYours {
-                        subject: "bot:gamma".into(),
-                        key: key.into(),
-                        may,
-                        allowed: vec!["bot:delta".into()],
-                    },
-                )
-                .expect("a blocked answer"),
-            )["how_to_proceed"]
-                .as_str()
-                .expect("advice")
-                .to_string()
-        };
-        // The key's own name is the only thing a refusal spells from the key, so the
-        // advice is compared with it taken out.
-        let keyless = |key: &str, may| advice(key, may).replace(key, "<key>");
-        for key in [THOUGHT_CAPACITY, THOUGHT_BODY_CAP, THOUGHT_AGES_AFTER_RUNS] {
-            for may in [MayWrite::DifferentIdentity, MayWrite::WritersSuperior] {
-                let base = keyless("rule_seats", may);
-                let how = keyless(key, may);
-                let tail = how.strip_prefix(base.as_str()).unwrap_or_else(|| {
-                    panic!("{key}: the advice is another key's advice and a sentence more: {how}")
-                });
-                assert!(
-                    tail.contains("bot:gamma"),
-                    "{key}: the added sentence names the subject: {tail:?}"
-                );
-            }
-        }
-        for may in [MayWrite::DifferentIdentity, MayWrite::WritersSuperior] {
-            assert_eq!(
-                keyless("rule_seats", may),
-                keyless("bot_seats", may),
-                "another guarded key keeps the words it had"
             );
         }
     }

@@ -522,7 +522,7 @@ pub async fn merged_testimony_is_rewritten_only_by_the_session_that_made_it(stor
         )
         .await;
     assert!(
-        matches!(refused, Err(MemoryError::TestimonyRewritten { .. })),
+        refused.says_no("TestimonyRewritten", &[]),
         "another session's rewrite is refused: {:?}",
         refused.map(|_| ()),
     );

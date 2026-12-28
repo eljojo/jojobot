@@ -21,7 +21,6 @@
 
 use super::*;
 use jojobot_domain::memory::kinds;
-use jojobot_domain::memory::types::FoldMove;
 
 /// One key of a type, and what it holds.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -438,55 +437,6 @@ fn loggable(reason: &str) -> String {
         .collect::<String>()
         .escape_debug()
         .to_string()
-}
-
-/// **The refusal**: each key, how it reads now and would read, how many things
-/// would change, and what lifts it.
-pub(super) fn refusal_for_fold_moves(
-    incoming: &DeclaredType,
-    moved: &[(FoldMove, usize)],
-    token: &str,
-    reason_owed: bool,
-) -> Answer {
-    let words = |fold: Fold| match fold {
-        Fold::Sum => "a total of its writes",
-        _ => "its newest write",
-    };
-    let keys = moved
-        .iter()
-        .map(|(change, things)| {
-            format!(
-                "`{}` reads {} now and would read {}: {things} {} would change",
-                change.key,
-                words(change.from),
-                words(change.to),
-                if *things == 1 { "thing" } else { "things" },
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    let advice = if reason_owed {
-        format!(
-            "Nothing was written. The override_token was not enough: lifting this takes a \
-             reason. Re-call declare_type with override_token: \"{token}\" and \
-             override_reason: \"<why these things should read differently>\"."
-        )
-    } else {
-        format!(
-            "Nothing was written. A key folds one way for the whole instance, whichever type \
-             names it, so declaring '{}' would change what things that already hold a key read \
-             back: {keys}. If that is what you mean, re-call declare_type with override_token: \
-             \"{token}\" and override_reason: \"<why these things should read differently>\". \
-             That token belongs to THIS refusal and lifts no other.",
-            incoming.name,
-        )
-    };
-    blocked_body(
-        "RefusalForFoldMoves",
-        &EntityId(format!("type:{}", incoming.name)),
-        &[],
-        advice,
-    )
 }
 
 /// **Why a `holds` token is no field**, in the token's own terms.
