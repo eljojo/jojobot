@@ -461,9 +461,9 @@ async fn a_writer_sends_the_record_number_that_stands() {
     assert_eq!(held(&gamma, "bot:nelson").await["record_capacity"], "9");
 }
 
-/// The older name of a manager is another word than the one held, and it is judged as written.
+/// The manager that stands, spelled with a space, is another word than the one held.
 #[tokio::test]
-async fn a_bot_does_not_set_a_manager_by_the_name_it_wore_before() {
+async fn a_bot_does_not_set_the_manager_that_stands_in_other_words() {
     let (story, s) = Story::begin_with_session("bot:alpha").await;
     s.add("bot:gamma", "Gamma").await;
     s.call(
@@ -472,20 +472,16 @@ async fn a_bot_does_not_set_a_manager_by_the_name_it_wore_before() {
                "sets": {"reports_to": "bot:alpha"}}),
     )
     .await;
-    s.call(
-        "rename_entity",
-        json!({"handle": "bot:alpha", "to": "bot:kappa"}),
-    )
-    .await;
     let gamma = story.as_bot("bot:gamma").await;
     let note = written(&gamma, "bot:beta", "a note by gamma", json!({})).await;
 
-    gamma
+    let refused = gamma
         .refused(
             "update_fact",
-            json!({"address": note, "sets": {"reports_to": "bot:alpha"}}),
+            json!({"address": note, "sets": {"reports_to": "bot:alpha "}}),
         )
         .await;
+    assert_eq!(refused.json()["refusal_code"], "KeyNotYours");
 }
 
 /// An archive names no status, so it finishes no work, whatever it uncovers.
