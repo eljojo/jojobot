@@ -22,7 +22,7 @@ mod held;
 mod testing;
 use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::memory::{
     self as memory, ClaimWrite, Damaged, Entity, EntityId, EntityVersion, Fact, FactAddress,
