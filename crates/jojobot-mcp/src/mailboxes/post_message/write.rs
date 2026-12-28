@@ -80,9 +80,10 @@ impl Jojobot {
                 let why = instance_zone::operator_is_not_a_person(held);
                 return Err(refused("RefusesANonPersonOperator", format!(": {why}.")));
             }
-            // The memory's own lookup: it answers a merge loop as damage.
+            // Mail uses the handle the addressed bot still wears. A folded row keeps
+            // that handle and forwards to its survivor.
             let reader = self.reads.moment(self.clock().now(), None).and_then(|now| {
-                let known = now.found(&named)?.is_some();
+                let known = now.found(&named)?.is_some_and(|bot| bot.row.id == named);
                 Ok(known
                     .then(|| now.canonical_handle(named.as_str()))
                     .flatten())

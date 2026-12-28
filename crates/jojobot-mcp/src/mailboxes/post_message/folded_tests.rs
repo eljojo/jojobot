@@ -199,6 +199,62 @@ async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_t
     assert_eq!(waiting(&counts(&jojobot, "delta").await), 2);
 }
 
+#[tokio::test]
+async fn mail_addressing_refuses_a_renamed_bot_by_its_former_handle() {
+    let jojobot = mailbox_handler();
+    let marge = owning(&jojobot, "marge").await;
+    let bart = owning(&jojobot, "bart").await;
+    let retained = send(&jojobot, "marge", "bart", "The kiln is ready.").await;
+    let renamed = json_of(
+        &jojobot
+            .call(
+                "rename_entity",
+                json!({"handle": "bot:marge", "to": "bot:delta", "sid": marge}),
+            )
+            .await
+            .expect("rename answers"),
+    );
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+
+    let post = json_of(
+        &jojobot
+            .call(
+                "post_message",
+                json!({"to": "marge", "body": "The kiln has cooled.", "sid": bart}),
+            )
+            .await
+            .expect("post answers"),
+    );
+    let sent = json_of(
+        &jojobot
+            .call("list_sent", json!({"to": "marge", "sid": bart}))
+            .await
+            .expect("list answers"),
+    );
+    for answer in [&post, &sent] {
+        assert_eq!(
+            answer["refusal_code"], "NoSuchAddressee",
+            "post: {post} list: {sent}"
+        );
+        assert!(
+            answer["how_to_proceed"]
+                .as_str()
+                .unwrap()
+                .contains("bot:delta"),
+            "{answer}"
+        );
+    }
+
+    let current = json_of(
+        &jojobot
+            .call("list_sent", json!({"to": "delta", "sid": bart}))
+            .await
+            .expect("list answers"),
+    );
+    assert_eq!(current["count"], 1, "{current}");
+    assert_eq!(current["messages"][0]["id"], retained["id"], "{current}");
+}
+
 /// **A bot archived, not folded, is answered as before**: the mail lands in its
 /// own box and the receipt names no fold.
 #[tokio::test]
