@@ -204,10 +204,66 @@ impl Jojobot {
             Ok(None) => {}
             Err(_) => return unreadable(),
         }
+<<<<<<< aaac18b7bf
         // Only a compaction report keeps its answer at the boot door: a start's answer holds a
         // session key, and nothing stores that.
         if verb == "start_here" && arguments.get("compacted") != Some(&Value::Bool(true)) {
             return Begun::Absent;
+||||||| edb7deb7bf
+        // **A write that commits in parts may have written some of them under
+        // this id.** The call that finishes it must be the call that began it: a
+        // different verb or different arguments would finish a plan it does not
+        // hold, so it is refused and the parts that stand are named.
+        let written = match ledger.parts(&caller.bot, &id).await {
+            Ok(written) => written,
+            Err(_) => return unreadable(),
+        };
+        if let Some(first) = written.first()
+            && (first.verb != verb || first.digest != digest)
+        {
+            return Begun::Refused(handle_declined(
+                verb,
+                format!(
+                    "This request_id began a {} that wrote {} and did not finish, and this call \
+                     is not the same call, so nothing was written. Send the first call again \
+                     unchanged to finish it, or send this one under a new request_id.",
+                    first.verb,
+                    crate::answer::counted(written.len(), "part", "parts"),
+                ),
+            ));
+        }
+        if !written.is_empty() && !finishes_parts(verb, &written) {
+            return Begun::Refused(unfinished_by_former_writer(verb));
+        }
+=======
+        // **A write that commits in parts may have written some of them under
+        // this id.** The call that finishes it must be the call that began it: a
+        // different verb or different arguments would finish a plan it does not
+        // hold, so it is refused and the parts that stand are named.
+        let written = match ledger.parts(&caller.bot, &id).await {
+            Ok(written) => written,
+            Err(_) => return unreadable(),
+        };
+        // Asked first: parts nothing can finish are not finished by the first call either.
+        if let Some(first) = written.first()
+            && !finishes_parts(&first.verb, &written)
+        {
+            return Begun::Refused(unfinished_by_former_writer(verb));
+        }
+        if let Some(first) = written.first()
+            && (first.verb != verb || first.digest != digest)
+        {
+            return Begun::Refused(handle_declined(
+                verb,
+                format!(
+                    "This request_id began a {} that wrote {} and did not finish, and this call \
+                     is not the same call, so nothing was written. Send the first call again \
+                     unchanged to finish it, or send this one under a new request_id.",
+                    first.verb,
+                    crate::answer::counted(written.len(), "part", "parts"),
+                ),
+            ));
+>>>>>>> 7fc296b069
         }
         let request = Request {
             bot: caller.bot,
@@ -288,6 +344,123 @@ fn drop_key(body: &mut Value) -> bool {
         .is_some()
 }
 
+<<<<<<< aaac18b7bf
+||||||| edb7deb7bf
+/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
+/// claims is one of them by the name of its part.
+const IN_PARTS: [&str; 4] = [
+    "archive_entity",
+    "post_message",
+    "put_document",
+    "set_charter",
+];
+
+fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
+    IN_PARTS.contains(&verb) || written.iter().all(|row| row.part.starts_with("chunk-"))
+}
+
+/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
+/// one save now, so no later call finishes them.
+fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
+    handle_declined(
+        verb,
+        WayForward::person(
+            "This request_id holds a write the former writer began in parts and did not finish. \
+             Read the thing back to see which parts landed, then send only what is missing under \
+             a new request_id.",
+        ),
+    )
+}
+
+/// **The marks of an answer built by a call that skipped parts an earlier call
+/// wrote.** The answer is marked as a repeat and names the parts that were
+/// already written, so a caller reads that this call finished the write rather
+/// than made it. No layer when no part was skipped.
+pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    let skipped = jojobot_domain::request::skipped();
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
+        Layer::new(
+            "parts_already_written",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            skipped.into(),
+        ),
+        Layer::new(
+            "repeat_note",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            "This request id began a write that commits in parts and did not \
+        finish. The parts named in `parts_already_written` were written by an earlier call and \
+        were not written again; this call wrote the rest."
+                .into(),
+        ),
+    ]
+}
+
+=======
+/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
+/// claims is one of them by the name of its part. A put names its parts the same way and is one
+/// save, so its parts are never finished.
+const IN_PARTS: [&str; 2] = ["post_message", "set_charter"];
+
+fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
+    let chunks = written.iter().all(|row| row.part.starts_with("chunk-"));
+    IN_PARTS.contains(&verb) || (verb != "put_document" && chunks)
+}
+
+/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
+/// one save now, so no later call finishes them.
+fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
+    handle_declined(
+        verb,
+        WayForward::person(
+            "This request_id holds a write the former writer began in parts and did not finish. \
+             Read the thing back to see which parts landed, then send only what is missing under \
+             a new request_id.",
+        ),
+    )
+}
+
+/// **The marks of an answer built by a call that skipped parts an earlier call
+/// wrote.** The answer is marked as a repeat and names the parts that were
+/// already written, so a caller reads that this call finished the write rather
+/// than made it. No layer when no part was skipped.
+pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    let skipped = jojobot_domain::request::skipped();
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
+        Layer::new(
+            "parts_already_written",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            skipped.into(),
+        ),
+        Layer::new(
+            "repeat_note",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            "This request id began a write that commits in parts and did not \
+        finish. The parts named in `parts_already_written` were written by an earlier call and \
+        were not written again; this call wrote the rest."
+                .into(),
+        ),
+    ]
+}
+
+>>>>>>> 7fc296b069
 /// **The arguments of a call as one text, the same for the same arguments**: keys
 /// in order at every depth, and without `sid` and `request_id`, which differ
 /// between two sends of one call.

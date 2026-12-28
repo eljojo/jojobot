@@ -407,7 +407,11 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         &[],
     )?;
 
+<<<<<<< aaac18b7bf
+||||||| edb7deb7bf
+=======
     turn.writes_back_what_was_stored();
+>>>>>>> 7fc296b069
     let before = scan(&turn.now, &subject)?;
     let (mut rewritten, mut recreated, mut archived) = (Vec::new(), Vec::new(), Vec::new());
     let mut heading_record: Option<String> = None;

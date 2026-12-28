@@ -32,10 +32,112 @@ fn change_naming_the_rule(sent: &Answer) {
     );
 }
 
+<<<<<<< aaac18b7bf
 /// **The claim itself is refused, not the request ledger's commit.** The restore is
 /// written before the claim is, so only a store that takes it back leaves the entity
 /// archived. The reason spans two lines, which a claim's words
 /// cannot carry.
+||||||| edb7deb7bf
+#[tokio::test]
+async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_resend() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    let args = json!({
+        "bot": "bot:gamma", "prose": "Holds the plan and does not implement.",
+        "request_id": "charter-9",
+    });
+
+    story.refuses_every_commit_of("charter_change", RULE);
+    change_naming_the_rule(&delta.refused("set_charter", args.clone()).await);
+    // The positive the negative rests on: the first part is there.
+    let held = gamma
+        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
+        .await;
+    assert_eq!(
+        held.json()["objects"][0]["prose"],
+        "Holds the plan and does not implement.",
+        "{}",
+        held.raw()
+    );
+    change_naming_the_rule(&delta.refused("set_charter", args).await);
+}
+
+#[tokio::test]
+async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.call(
+        "archive_entity",
+        json!({ "handle": "person:milhouse", "reason": "listed twice" }),
+    )
+    .await;
+    let args = json!({
+        "handle": "person:milhouse", "reason": "it was real", "restore": true,
+        "request_id": "restore-9",
+    });
+
+    story.refuses_every_commit_of("restore", RULE);
+    change_naming_the_rule(&s.refused("archive_entity", args.clone()).await);
+    // The positive the negative rests on: the entity is still archived, with its reason.
+    s.recall("person:milhouse").await.says("listed twice");
+    change_naming_the_rule(&s.refused("archive_entity", args).await);
+}
+
+/// **The claim itself is refused, not the request ledger's commit.** The restore is
+/// written before the claim is, so only a store that takes it back leaves the entity
+/// archived. The reason spans two lines, which a claim's words
+/// cannot carry.
+=======
+#[tokio::test]
+async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_resend() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    let args = json!({
+        "bot": "bot:gamma", "prose": "Holds the plan and does not implement.",
+        "request_id": "charter-9",
+    });
+
+    story.refuses_every_commit_of("charter_change", RULE);
+    change_naming_the_rule(&delta.refused("set_charter", args.clone()).await);
+    // The positive the negative rests on: the first part is there.
+    let held = gamma
+        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
+        .await;
+    assert_eq!(
+        held.json()["objects"][0]["prose"],
+        "Holds the plan and does not implement.",
+        "{}",
+        held.raw()
+    );
+    change_naming_the_rule(&delta.refused("set_charter", args).await);
+}
+
+#[tokio::test]
+async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.call(
+        "archive_entity",
+        json!({ "handle": "person:milhouse", "reason": "listed twice" }),
+    )
+    .await;
+    let args = json!({
+        "handle": "person:milhouse", "reason": "it was real", "restore": true,
+        "request_id": "restore-9",
+    });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&s.refused("archive_entity", args.clone()).await);
+    // The positive the negative rests on: the entity is still archived, with its reason.
+    s.recall("person:milhouse").await.says("listed twice");
+    change_naming_the_rule(&s.refused("archive_entity", args).await);
+}
+
+/// **A reason that spans two lines is refused**, and the entity stays archived with no claim of a
+/// restore.
+>>>>>>> 7fc296b069
 #[tokio::test]
 async fn a_restore_with_a_reason_on_two_lines_leaves_the_entity_archived() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;

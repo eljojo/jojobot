@@ -5,13 +5,13 @@
 
 use super::claim_room::RecordRoom;
 use super::declined::TokenSlot;
-use super::documents::{live_sections, run_of};
+use super::documents::{document_receipt, keys_behind, live_sections, run_of};
 use super::writing::{Halt, Writing};
 use super::written::{Refused, scan};
 use super::*;
 use crate::changed::Changed;
 use jojobot_domain::log::RecordId;
-use jojobot_domain::log::claims::{Reads, turn::Turn};
+use jojobot_domain::log::claims::{Reads, State, turn::Turn};
 use jojobot_domain::memory::document::{self, Section};
 use jojobot_domain::memory::{mention, numbered};
 
@@ -134,28 +134,18 @@ impl Jojobot {
         let call = self.writing("put_document", args.sid.as_deref()).await?;
         match (args.markdown.as_deref(), args.restore_to.as_deref()) {
             (Some(markdown), None) => self.put_markdown(&call, &args, markdown).await,
-            (_, restore_to) => {
-                let subject = match self.current_handle(&EntityId::person(&args.document)).await {
-                    Ok(subject) => subject,
-                    Err(e) => return Err(call.declined(e)),
-                };
-                if subject.kind() != Some(EntityKind::DOCUMENT) {
-                    return Err(call.declined(not_a_document(&args.document)));
-                }
-                let (None, Some(asked)) = (&args.markdown, restore_to) else {
-                    return Err(call.declined(MemoryError::InvalidFact(
-                        "put_document writes a markdown file onto a document, or puts the \
-                         document back as it stood with `restore_to`: send `markdown` or \
-                         `restore_to`, not both and not neither"
-                            .into(),
-                    )));
-                };
+            (None, Some(asked)) => {
                 let day = call.day(args.recorded_at.as_deref()).await?;
                 let confirmed = args.confirmed_by_user.unwrap_or(false);
-                Ok(self
-                    .restore_document(&subject, asked, confirmed, day, &call.caller)
-                    .await?)
+                self.restore_document(&call, &args.document, asked, confirmed, day)
+                    .await
             }
+            _ => Err(call.declined(MemoryError::InvalidFact(
+                "put_document writes a markdown file onto a document, or puts the \
+                 document back as it stood with `restore_to`: send `markdown` or \
+                 `restore_to`, not both and not neither"
+                    .into(),
+            ))),
         }
     }
 
@@ -194,12 +184,6 @@ impl Jojobot {
             recorded_at: call.day(args.recorded_at.as_deref()).await?,
             session: call.caller.sid.as_str().to_string(),
         };
-        // **A move still reads the places of a document before its own turn**, so a put holds
-        // the lock the move holds.
-        let _placing = match self.hold_placing(&EntityId::person(&args.document)).await {
-            Ok(guard) => guard,
-            Err(e) => return Err(call.declined(e)),
-        };
         let me = self.clone();
         let put = self
             .in_a_turn(call, move |turn| me.sections_put(turn, asked))
@@ -217,36 +201,27 @@ impl Jojobot {
         if put.cut_for_size > 0 {
             body["cut_for_size"] = put.cut_for_size.into();
         }
-        let mut layers = put.changed.layers();
-        layers.extend(crate::answer::postcondition_layers(format!(
+        let holds = format!(
             "{} written on {}, in order, at the `addresses` listed. read_document returns the \
              file; update_fact on a section's address edits that section alone, and with \
              `after` moves it.",
             crate::answer::counted(put.addresses.len(), "section", "sections"),
             put.subject
-        )));
-        Ok(call.receipt(body, layers))
+        );
+        Ok(document_receipt(call, body, put.changed, holds))
     }
 
     /// The decision of a put: see [`Self::put_markdown`].
     fn sections_put(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Put, String), Refused> {
-        let sent = EntityId::person(&asked.document);
-        // A member's number names the member that holds it.
-        let subject = match jojobot_domain::memory::numbered::numbered_handle(&sent) {
-            Some(_) => turn.now.resolved_entity(&sent).map(|held| held.id),
-            None => turn.now.canonical_handle(sent.as_str()),
-        }
-        .unwrap_or(sent);
-        if subject.kind() != Some(EntityKind::DOCUMENT) {
-            return Err(not_a_document(&asked.document).into());
-        }
+        let subject = document_named(&turn.now, &asked.document)?;
         let held = Reads::recall_from(&turn.now, &subject)?;
         let live = live_sections(&held);
         // What the new sections sit behind and before: the order keys, and the edges whose
         // seams the put joins.
         let mut behind: Option<(document::Edges, Option<String>)> = None;
-        let (lower, upper) = match &asked.after {
-            None if live.is_empty() => (None, None),
+        // Which section they follow, `None` for a document that holds none.
+        let follows = match &asked.after {
+            None if live.is_empty() => None,
             None => {
                 return Err(MemoryError::InvalidFact(format!(
                     "{} already has {} live sections, and putting a file onto it with no \
@@ -346,7 +321,7 @@ impl Jojobot {
             chunks.extend(pieces);
         }
         let orders =
-            order::spread(lower.as_deref(), upper.as_deref(), chunks.len()).map_err(|e| {
+            keys_behind(&live.iter().collect::<Vec<_>>(), follows, chunks.len()).map_err(|e| {
                 MemoryError::InvalidFact(format!(
                     "no room is left to place the new sections there: {e}"
                 ))
@@ -362,17 +337,7 @@ impl Jojobot {
             .flat_map(|new| std::iter::once(&new.content).chain(new.details.as_ref()))
             .map(String::as_str)
             .collect();
-        for new in &facts {
-            if let Some(refused) = jojobot_domain::memory::mention::refusal_for_words(
-                &turn.now.kind_set(),
-                &new.content,
-                new.details.as_deref(),
-                &words,
-                &jojobot_domain::log::claims::Written(&turn.now),
-            ) {
-                return Err(refused.into());
-            }
-        }
+        words_resolve(&turn.now, &facts, &words)?;
         // The sections of one put are one write.
         let together = words.iter().map(ToString::to_string).collect();
         turn.holds_together(together);
@@ -451,11 +416,44 @@ struct Put {
     changed: Changed,
 }
 
-fn not_a_document(sent: &str) -> MemoryError {
-    MemoryError::InvalidFact(format!(
-        "'{sent}' is not a document: put_document writes onto a `document:homer` thing, \
-         made with add_entity (kind document)"
-    ))
+/// **The document a caller named**, under the handle it wears now: a former
+/// name or a member's number lands on it, and any other kind of thing is refused.
+pub(super) fn document_named(state: &State, named: &str) -> Result<EntityId, MemoryError> {
+    let sent = EntityId::person(named);
+    // A member's number names the member that holds it.
+    let subject = match numbered::numbered_handle(&sent) {
+        Some(_) => state.resolved_entity(&sent).map(|held| held.id),
+        None => state.canonical_handle(sent.as_str()),
+    }
+    .unwrap_or(sent);
+    if subject.kind() != Some(EntityKind::DOCUMENT) {
+        return Err(MemoryError::InvalidFact(format!(
+            "'{named}' is not a document: put_document writes onto a `document:homer` thing, \
+             made with add_entity (kind document)"
+        )));
+    }
+    Ok(subject)
+}
+
+/// **Every mention in the words of these new records names a thing**, asked
+/// of all of them before the first is written.
+pub(super) fn words_resolve<'a>(
+    state: &State,
+    facts: impl IntoIterator<Item = &'a NewFact>,
+    beside: &[&str],
+) -> Result<(), MemoryError> {
+    facts
+        .into_iter()
+        .find_map(|new| {
+            mention::refusal_for_words(
+                &state.kind_set(),
+                &new.content,
+                new.details.as_deref(),
+                beside,
+                &jojobot_domain::log::claims::Written(state),
+            )
+        })
+        .map_or(Ok(()), Err)
 }
 
 fn section_too_big(

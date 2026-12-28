@@ -1145,6 +1145,834 @@ async fn two_merges_under_one_id_leave_one_event() {
     );
 }
 
+<<<<<<< aaac18b7bf
+||||||| edb7deb7bf
+// ── a write that commits in parts ───────────────────────────────────────────
+
+/// One capture as one named part of a verb, in the dispatch's scope. Returns
+/// whether the store stored it and whether the scope holds the part afterwards.
+async fn captured_as_part(
+    memory: &Store,
+    scope: &Arc<Scope>,
+    part: &str,
+    note: Option<&str>,
+    fact: NewFact,
+) -> (bool, bool) {
+    let stored = within(
+        Arc::clone(scope),
+        jojobot_domain::request::armed_part(
+            part,
+            note.map(str::to_string),
+            memory.writes.capture(fact),
+        ),
+    )
+    .await
+    .is_ok();
+    (stored, scope.recorded(part).is_some())
+}
+
+async fn part_rows(pool: &sqlx::MySqlPool) -> i64 {
+    use jojobot_domain::request::events::LedgerEvent;
+    jojobot_adapters::testing::ledger_events(pool)
+        .await
+        .into_iter()
+        .filter(|event| matches!(event, LedgerEvent::RequestPartCommitted(_)))
+        .count() as i64
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_finishes() {
+    let pool = shared_database("requests_parts")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+
+    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let first = request("bot:sigma", "parts-1");
+
+    // ── the first part lands with its row, and spends nothing of the whole ──
+    let scope = Scope::new(first.clone());
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &scope,
+            "one",
+            Some("plan"),
+            claim_about(&milhouse, "wears glasses")
+        )
+        .await,
+        (true, true)
+    );
+    assert_eq!(part_rows(&pool).await, 1);
+    assert_eq!(
+        rows(&pool).await,
+        0,
+        "the whole write is not spent by a part"
+    );
+    assert!(!scope.was_spent());
+    let held = ledger
+        .parts(&first.bot, &first.id)
+        .await
+        .expect("the part ledger is readable");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].part, "one");
+    assert_eq!(held[0].verb, "capture");
+    assert_eq!(held[0].digest, first.digest);
+    assert_eq!(held[0].key, scope.receipt().key);
+    assert_eq!(held[0].recorded.note.as_deref(), Some("plan"));
+    assert_eq!(
+        scope.recorded("one"),
+        Some(held[0].recorded.clone()),
+        "the call in flight holds what the row holds"
+    );
+    assert!(
+        held[0].recorded.landed.contains("person:milhouse#"),
+        "the row says what the store returned: {}",
+        held[0].recorded.landed
+    );
+
+    // ── the second part, in the same call, lands with a row of its own ──────
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &scope,
+            "two",
+            None,
+            claim_about(&milhouse, "wears a hat")
+        )
+        .await,
+        (true, true)
+    );
+    assert_eq!(part_rows(&pool).await, 2);
+
+    // ── a part another call wrote stores nothing, and its claim is rolled back
+    let again = Scope::new(first.clone());
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &again,
+            "one",
+            None,
+            claim_about(&milhouse, "owns a radio")
+        )
+        .await,
+        (false, false),
+        "a part with a row stores nothing"
+    );
+    assert_eq!(
+        memory.reads.recall(&milhouse).expect("recall").len(),
+        2,
+        "the repeated part was rolled back with its row"
+    );
+    assert_eq!(part_rows(&pool).await, 2);
+
+    // ── another bot's parts under the same id are its own ───────────────────
+    // **The other bot exists and writes a part of its own under the same id**: a bot
+    // the store does not know is answered with no parts before any key is read, which
+    // would hold even if parts were keyed by the request id alone.
+    thing(&memory, "bot:omega", "Omega").await;
+    let homer = thing(&memory, "person:homer", "Homer").await;
+    let others = request("bot:omega", "parts-1");
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &Scope::new(others.clone()),
+            "one",
+            Some("omega plan"),
+            claim_about(&homer, "owns a donut")
+        )
+        .await,
+        (true, true),
+        "the other bot's part lands under the same id"
+    );
+    let theirs = ledger
+        .parts(&others.bot, &others.id)
+        .await
+        .expect("readable");
+    assert_eq!(theirs.len(), 1, "its own part: {theirs:?}");
+    assert_eq!(theirs[0].recorded.note.as_deref(), Some("omega plan"));
+    assert_ne!(theirs[0].key, held[0].key, "a key of its own");
+    assert_eq!(
+        ledger
+            .parts(&first.bot, &first.id)
+            .await
+            .expect("readable")
+            .len(),
+        2,
+        "the first bot's two parts are not the other's"
+    );
+
+    // ── finishing spends the id, with the receipt ────────────────────────────
+    let resumed = Scope::resuming(
+        first.clone(),
+        held[0].key.clone(),
+        held.into_iter()
+            .map(|row| (row.part, row.recorded))
+            .collect(),
+    );
+    assert!(
+        ledger
+            .lookup(&first.bot, &first.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    ledger
+        .finish(&resumed.receipt(), "{\"ok\":true}")
+        .await
+        .expect("finished");
+    let spent = ledger
+        .lookup(&first.bot, &first.id)
+        .await
+        .expect("readable")
+        .expect("spent now");
+    assert_eq!(spent.receipt.as_deref(), Some("{\"ok\":true}"));
+    assert_eq!(spent.verb, "capture");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&spent.landed)
+            .expect("the completion holds JSON"),
+        serde_json::json!({ "parts": ["one", "two"] })
+    );
+    assert_eq!(rows(&pool).await, 1);
+    ledger
+        .finish(&scope.receipt(), "{\"ok\":2}")
+        .await
+        .expect("finishing again is no error");
+    assert_eq!(rows(&pool).await, 1, "one row for one id");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it() {
+    let pool = shared_database("requests_restore")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
+    memory
+        .writes
+        .archive_entity(&milhouse, "listed \"twice\"", None)
+        .await
+        .expect("archived");
+    let first = request_on("archive_entity", "restore-part-1");
+    let scope = Scope::new(first.clone());
+
+    let (_, was, _) = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "restore",
+            None,
+            memory.writes.restore_entity(&milhouse, None, None),
+        ),
+    )
+    .await
+    .expect("restored");
+
+    let parts = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(parts.len(), 1);
+    let landed: serde_json::Value =
+        serde_json::from_str(&parts[0].recorded.landed).expect("the row holds JSON");
+    assert_eq!(landed["archived_reason"], "listed \"twice\"");
+    assert_eq!(landed["archived_reason"], was.reason.as_str());
+    assert_eq!(landed["archived_at"], was.at.to_string());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
+    let pool = shared_database("requests_rename")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    let delta = thing(&memory, "bot:delta", "Delta").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
+    mail.create_mailbox(&MailboxName("delta".into()), &delta, None)
+        .await
+        .expect("the box opens");
+    let epsilon = EntityId("bot:epsilon".into());
+    let first = request_on("rename_entity", "rename-part-1");
+    let scope = Scope::new(first.clone());
+
+    let renamed = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "rename",
+            None,
+            memory.writes.rename_entity(
+                &delta,
+                &epsilon,
+                None,
+                date(2026, 9, 1),
+                jojobot_domain::memory::Override::new(None, None),
+                None,
+            ),
+        ),
+    )
+    .await
+    .expect("renamed");
+    assert!(renamed.written().is_some());
+    let moved = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part("box", None, mail.repoint_owner(&delta, &epsilon)),
+    )
+    .await
+    .expect("repointed")
+    .expect("the box was found");
+    assert_eq!(moved.name.as_str(), "epsilon");
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(
+        held.iter().map(|row| row.part.as_str()).collect::<Vec<_>>(),
+        ["rename", "box"]
+    );
+    assert!(
+        held[1].recorded.landed.contains("epsilon"),
+        "the box part says where the box went: {}",
+        held[1].recorded.landed
+    );
+    assert_eq!(rows(&pool).await, 0, "the whole write waits for the verb");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_opened_twice() {
+    let pool = shared_database("requests_bot")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let delta = EntityId("bot:delta".into());
+    let first = request_on("add_entity", "bot-part-1");
+    let scope = Scope::new(first.clone());
+
+    within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "entity",
+            None,
+            memory
+                .writes
+                .add_entity(NewEntity::new(delta.clone(), "Delta", "fixture")),
+        ),
+    )
+    .await
+    .expect("the bot is made");
+    let name = MailboxName("delta".into());
+    within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part("box", None, mail.create_mailbox(&name, &delta, None)),
+    )
+    .await
+    .expect("the box opens");
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(
+        held.iter().map(|row| row.part.as_str()).collect::<Vec<_>>(),
+        ["entity", "box"]
+    );
+    assert!(held[1].recorded.landed.contains("delta"), "{held:?}");
+
+    // A second call under the same id that tries the box part again stores
+    // nothing: the part has its row, so the insert of the box is rolled back.
+    let again = Scope::new(first.clone());
+    let refused = within(
+        Arc::clone(&again),
+        jojobot_domain::request::armed_part(
+            "box",
+            None,
+            mail.create_mailbox(&MailboxName("omega-box".into()), &delta, None),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MailboxError::Conflict)),
+        "the part another call wrote is a conflict: {refused:?}"
+    );
+    let boxes = mail.list_mailboxes().await.expect("readable");
+    assert_eq!(
+        boxes.iter().filter(|held| held.owner == delta).count(),
+        1,
+        "the second box was rolled back with its row"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it() {
+    use jojobot_domain::mailbox::{Acting, TakenBy};
+
+    let pool = shared_database("requests_mail")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let inbox = MailboxName("sigma".into());
+    mail.create_mailbox(&inbox, &EntityId("bot:sigma".into()), None)
+        .await
+        .expect("a box")
+        .written()
+        .expect("not blocked");
+    thing(&memory, "bot:omega", "Omega").await;
+    let waiting = mail
+        .post_message(build_new_message(
+            inbox.clone(),
+            "waiting".to_string(),
+            "bot:omega".to_string(),
+            Timestamp::now(),
+        ))
+        .await
+        .expect("post")
+        .written()
+        .expect("not blocked");
+    let first = request_on("post_message", "mail-part-1");
+    let scope = Scope::new(first.clone());
+
+    let taken = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "delivery",
+            None,
+            mail.read_mailbox(&inbox, TakenBy::Posting, Acting::unnamed(Timestamp::now())),
+        ),
+    )
+    .await
+    .expect("read")
+    .written()
+    .expect("not blocked");
+    assert_eq!(taken.messages.len(), 1);
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(held.len(), 1);
+    let landed: serde_json::Value =
+        serde_json::from_str(&held[0].recorded.landed).expect("the row holds JSON");
+    assert_eq!(landed["ids"], serde_json::json!([waiting.id.as_str()]));
+    assert_eq!(rows(&pool).await, 0, "the whole write waits for the verb");
+}
+
+=======
+// ── a write that commits in parts ───────────────────────────────────────────
+
+/// One capture as one named part of a verb, in the dispatch's scope. Returns
+/// whether the store stored it and whether the scope holds the part afterwards.
+async fn captured_as_part(
+    memory: &Store,
+    scope: &Arc<Scope>,
+    part: &str,
+    note: Option<&str>,
+    fact: NewFact,
+) -> (bool, bool) {
+    let stored = within(
+        Arc::clone(scope),
+        jojobot_domain::request::armed_part(
+            part,
+            note.map(str::to_string),
+            memory.writes.capture(fact),
+        ),
+    )
+    .await
+    .is_ok();
+    (stored, scope.recorded(part).is_some())
+}
+
+async fn part_rows(pool: &sqlx::MySqlPool) -> i64 {
+    use jojobot_domain::request::events::LedgerEvent;
+    jojobot_adapters::testing::ledger_events(pool)
+        .await
+        .into_iter()
+        .filter(|event| matches!(event, LedgerEvent::RequestPartCommitted(_)))
+        .count() as i64
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_finishes() {
+    let pool = shared_database("requests_parts")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+
+    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let first = request("bot:sigma", "parts-1");
+
+    // ── the first part lands with its row, and spends nothing of the whole ──
+    let scope = Scope::new(first.clone());
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &scope,
+            "one",
+            Some("plan"),
+            claim_about(&milhouse, "wears glasses")
+        )
+        .await,
+        (true, true)
+    );
+    assert_eq!(part_rows(&pool).await, 1);
+    assert_eq!(
+        rows(&pool).await,
+        0,
+        "the whole write is not spent by a part"
+    );
+    assert!(!scope.was_spent());
+    let held = ledger
+        .parts(&first.bot, &first.id)
+        .await
+        .expect("the part ledger is readable");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].part, "one");
+    assert_eq!(held[0].verb, "capture");
+    assert_eq!(held[0].digest, first.digest);
+    assert_eq!(held[0].key, scope.receipt().key);
+    assert_eq!(held[0].recorded.note.as_deref(), Some("plan"));
+    assert_eq!(
+        scope.recorded("one"),
+        Some(held[0].recorded.clone()),
+        "the call in flight holds what the row holds"
+    );
+    assert!(
+        held[0].recorded.landed.contains("person:milhouse#"),
+        "the row says what the store returned: {}",
+        held[0].recorded.landed
+    );
+
+    // ── the second part, in the same call, lands with a row of its own ──────
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &scope,
+            "two",
+            None,
+            claim_about(&milhouse, "wears a hat")
+        )
+        .await,
+        (true, true)
+    );
+    assert_eq!(part_rows(&pool).await, 2);
+
+    // ── a part another call wrote stores nothing, and its claim is rolled back
+    let again = Scope::new(first.clone());
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &again,
+            "one",
+            None,
+            claim_about(&milhouse, "owns a radio")
+        )
+        .await,
+        (false, false),
+        "a part with a row stores nothing"
+    );
+    assert_eq!(
+        memory.reads.recall(&milhouse).expect("recall").len(),
+        2,
+        "the repeated part was rolled back with its row"
+    );
+    assert_eq!(part_rows(&pool).await, 2);
+
+    // ── another bot's parts under the same id are its own ───────────────────
+    // **The other bot exists and writes a part of its own under the same id**: a bot
+    // the store does not know is answered with no parts before any key is read, which
+    // would hold even if parts were keyed by the request id alone.
+    thing(&memory, "bot:omega", "Omega").await;
+    let homer = thing(&memory, "person:homer", "Homer").await;
+    let others = request("bot:omega", "parts-1");
+    assert_eq!(
+        captured_as_part(
+            &memory,
+            &Scope::new(others.clone()),
+            "one",
+            Some("omega plan"),
+            claim_about(&homer, "owns a donut")
+        )
+        .await,
+        (true, true),
+        "the other bot's part lands under the same id"
+    );
+    let theirs = ledger
+        .parts(&others.bot, &others.id)
+        .await
+        .expect("readable");
+    assert_eq!(theirs.len(), 1, "its own part: {theirs:?}");
+    assert_eq!(theirs[0].recorded.note.as_deref(), Some("omega plan"));
+    assert_ne!(theirs[0].key, held[0].key, "a key of its own");
+    assert_eq!(
+        ledger
+            .parts(&first.bot, &first.id)
+            .await
+            .expect("readable")
+            .len(),
+        2,
+        "the first bot's two parts are not the other's"
+    );
+
+    // ── finishing spends the id, with the receipt ────────────────────────────
+    let resumed = Scope::resuming(
+        first.clone(),
+        held[0].key.clone(),
+        held.into_iter()
+            .map(|row| (row.part, row.recorded))
+            .collect(),
+    );
+    assert!(
+        ledger
+            .lookup(&first.bot, &first.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    ledger
+        .finish(&resumed.receipt(), "{\"ok\":true}")
+        .await
+        .expect("finished");
+    let spent = ledger
+        .lookup(&first.bot, &first.id)
+        .await
+        .expect("readable")
+        .expect("spent now");
+    assert_eq!(spent.receipt.as_deref(), Some("{\"ok\":true}"));
+    assert_eq!(spent.verb, "capture");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&spent.landed)
+            .expect("the completion holds JSON"),
+        serde_json::json!({ "parts": ["one", "two"] })
+    );
+    assert_eq!(rows(&pool).await, 1);
+    ledger
+        .finish(&scope.receipt(), "{\"ok\":2}")
+        .await
+        .expect("finishing again is no error");
+    assert_eq!(rows(&pool).await, 1, "one row for one id");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
+    let pool = shared_database("requests_rename")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    let delta = thing(&memory, "bot:delta", "Delta").await;
+    thing(&memory, "bot:sigma", "Sigma").await;
+    mail.create_mailbox(&MailboxName("delta".into()), &delta, None)
+        .await
+        .expect("the box opens");
+    let epsilon = EntityId("bot:epsilon".into());
+    let first = request_on("rename_entity", "rename-part-1");
+    let scope = Scope::new(first.clone());
+
+    let renamed = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "rename",
+            None,
+            memory.writes.rename_entity(
+                &delta,
+                &epsilon,
+                None,
+                date(2026, 9, 1),
+                jojobot_domain::memory::Override::new(None, None),
+                None,
+            ),
+        ),
+    )
+    .await
+    .expect("renamed");
+    assert!(renamed.written().is_some());
+    let moved = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part("box", None, mail.repoint_owner(&delta, &epsilon)),
+    )
+    .await
+    .expect("repointed")
+    .expect("the box was found");
+    assert_eq!(moved.name.as_str(), "epsilon");
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(
+        held.iter().map(|row| row.part.as_str()).collect::<Vec<_>>(),
+        ["rename", "box"]
+    );
+    assert!(
+        held[1].recorded.landed.contains("epsilon"),
+        "the box part says where the box went: {}",
+        held[1].recorded.landed
+    );
+    assert_eq!(rows(&pool).await, 0, "the whole write waits for the verb");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_opened_twice() {
+    let pool = shared_database("requests_bot")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let delta = EntityId("bot:delta".into());
+    let first = request_on("add_entity", "bot-part-1");
+    let scope = Scope::new(first.clone());
+
+    within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "entity",
+            None,
+            memory
+                .writes
+                .add_entity(NewEntity::new(delta.clone(), "Delta", "fixture")),
+        ),
+    )
+    .await
+    .expect("the bot is made");
+    let name = MailboxName("delta".into());
+    within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part("box", None, mail.create_mailbox(&name, &delta, None)),
+    )
+    .await
+    .expect("the box opens");
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(
+        held.iter().map(|row| row.part.as_str()).collect::<Vec<_>>(),
+        ["entity", "box"]
+    );
+    assert!(held[1].recorded.landed.contains("delta"), "{held:?}");
+
+    // A second call under the same id that tries the box part again stores
+    // nothing: the part has its row, so the insert of the box is rolled back.
+    let again = Scope::new(first.clone());
+    let refused = within(
+        Arc::clone(&again),
+        jojobot_domain::request::armed_part(
+            "box",
+            None,
+            mail.create_mailbox(&MailboxName("omega-box".into()), &delta, None),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(MailboxError::Conflict)),
+        "the part another call wrote is a conflict: {refused:?}"
+    );
+    let boxes = mail.list_mailboxes().await.expect("readable");
+    assert_eq!(
+        boxes.iter().filter(|held| held.owner == delta).count(),
+        1,
+        "the second box was rolled back with its row"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it() {
+    use jojobot_domain::mailbox::{Acting, TakenBy};
+
+    let pool = shared_database("requests_mail")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    let memory = Store::of(
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
+    );
+    let mail = mail_over(&memory);
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
+    thing(&memory, "bot:sigma", "Sigma").await;
+    let inbox = MailboxName("sigma".into());
+    mail.create_mailbox(&inbox, &EntityId("bot:sigma".into()), None)
+        .await
+        .expect("a box")
+        .written()
+        .expect("not blocked");
+    thing(&memory, "bot:omega", "Omega").await;
+    let waiting = mail
+        .post_message(build_new_message(
+            inbox.clone(),
+            "waiting".to_string(),
+            "bot:omega".to_string(),
+            Timestamp::now(),
+        ))
+        .await
+        .expect("post")
+        .written()
+        .expect("not blocked");
+    let first = request_on("post_message", "mail-part-1");
+    let scope = Scope::new(first.clone());
+
+    let taken = within(
+        Arc::clone(&scope),
+        jojobot_domain::request::armed_part(
+            "delivery",
+            None,
+            mail.read_mailbox(&inbox, TakenBy::Posting, Acting::unnamed(Timestamp::now())),
+        ),
+    )
+    .await
+    .expect("read")
+    .written()
+    .expect("not blocked");
+    assert_eq!(taken.messages.len(), 1);
+
+    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
+    assert_eq!(held.len(), 1);
+    let landed: serde_json::Value =
+        serde_json::from_str(&held[0].recorded.landed).expect("the row holds JSON");
+    assert_eq!(landed["ids"], serde_json::json!([waiting.id.as_str()]));
+    assert_eq!(rows(&pool).await, 0, "the whole write waits for the verb");
+}
+
+>>>>>>> 7fc296b069
 /// **A log that holds a kind of the ledger's own family this build does not know
 /// stops the writer.** A later build wrote it; this build cannot read what the log
 /// holds, so it must not serve a ledger that has it wrong. The first write is

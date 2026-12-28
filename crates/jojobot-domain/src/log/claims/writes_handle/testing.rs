@@ -4,6 +4,7 @@ use super::*;
 use crate::memory::EntityPatch;
 
 impl Writes {
+<<<<<<< aaac18b7bf
     /// **A thing made with its first claim**, and what is written with it, in one append.
     pub async fn add_entity_with_first_claim(
         &self,
@@ -12,6 +13,40 @@ impl Writes {
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let made = self.made(new, Some(first)).await;
         answered(made.map(|(entity, fact)| (entity, fact.expect("a claim was sent"))))
+||||||| edb7deb7bf
+=======
+    /// A thing put away.
+    pub async fn archive_entity(
+        &self,
+        id: &EntityId,
+        reason: &str,
+        session: Option<&str>,
+    ) -> Result<Entity, MemoryError> {
+        let (id, reason) = (id.clone(), reason.to_string());
+        self.decide(by(None), session.map(str::to_string), move |turn| {
+            let archived = turn.archive(&id, &reason)?;
+            let landed = landed(Some(&archived.id), None);
+            Ok((archived, landed))
+        })
+        .await
+    }
+
+    /// A thing brought back.
+    pub async fn restore_entity(
+        &self,
+        id: &EntityId,
+        history: Option<&crate::memory::restore_history::RestoreHistory>,
+        session: Option<&str>,
+    ) -> Result<(Entity, crate::memory::Archived, Option<Fact>), MemoryError> {
+        let (id, history) = (id.clone(), history.cloned());
+        self.decide(by(None), session.map(str::to_string), move |turn| {
+            let mut restored = turn.restore(&id, history.as_ref())?;
+            restored.1.reason = mention::rendered_reason_in(&turn.now, &restored.1.reason)?;
+            let landed = landed(Some(&restored.0.id), restored.2.as_ref());
+            Ok((restored, landed))
+        })
+        .await
+>>>>>>> 7fc296b069
     }
 
     /// A thing's metadata edited.

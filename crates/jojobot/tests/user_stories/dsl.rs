@@ -974,6 +974,67 @@ impl Story {
         let nudge = runner
             .clone()
             .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, runner));
+<<<<<<< aaac18b7bf
+||||||| edb7deb7bf
+        let log_requests = stack
+            .harness
+            .requests_over(faults.over(stack.harness.port()));
+        let (reads, writes, search, ledger): (_, _, _, Arc<jojobot_domain::request::Ledger>) = {
+            let stack = served_stack;
+            (
+                stack.harness.reads.clone(),
+                {
+                    let writes = stack
+                        .harness
+                        .writes_over(faults.over(stack.harness.port()), clock);
+                    let writes = match hand {
+                        Some(hand) => writes.on_a_clock_that_moves(hand),
+                        None => writes,
+                    };
+                    match after {
+                        Some(after) => {
+                            writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
+                        }
+                        None => writes,
+                    }
+                },
+                search,
+                log_requests.clone(),
+            )
+        };
+=======
+        let log_requests = stack
+            .harness
+            .requests_over(faults.over(stack.harness.port()));
+        let (reads, writes, search, ledger): (_, _, _, Arc<jojobot_domain::request::Ledger>) = {
+            let stack = served_stack;
+            (
+                stack.harness.reads.clone(),
+                {
+                    let writes = stack
+                        .harness
+                        .writes_over(faults.over(stack.harness.port()), clock);
+                    let held = faults.held_write();
+                    let writes = writes.with_before_write(move || {
+                        let held = held.clone();
+                        async move { held.pass().await }
+                    });
+                    let writes = match hand {
+                        Some(hand) => writes.on_a_clock_that_moves(hand),
+                        None => writes,
+                    };
+                    match after {
+                        Some(after) => {
+                            writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
+                        }
+                        None => writes,
+                    }
+                },
+                search,
+                log_requests.clone(),
+            )
+        };
+>>>>>>> 7fc296b069
         let state = AppState {
             apps,
             metrics: None,

@@ -76,6 +76,7 @@ impl Jojobot {
                     clock: *self.clock(),
                 })
             }
+<<<<<<< aaac18b7bf
             return self.restore(call, &handle, args.reason).await;
         }
         call.watch(&handle).await;
@@ -90,6 +91,57 @@ impl Jojobot {
         )
         .await
         .map_err(|e| call.declined(e))?;
+||||||| edb7deb7bf
+            return self.restore(call, &handle, args.reason).await;
+        }
+        call.watch(&handle).await;
+        let job = self.capture_job(
+            &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+            std::sync::Arc::clone(&call.reads),
+        );
+        let entity = jojobot_domain::log::claims::job::within(
+            job,
+            jojobot_domain::request::armed(self.writes.archive_entity(
+                &handle,
+                &args.reason,
+                Some(call.caller.sid.as_str()),
+            )),
+        )
+        .await
+        .map_err(|e| call.declined(e))?;
+=======
+        };
+        let restored = restore.is_some();
+        let (named, reason) = (EntityId::person(&args.handle), args.reason);
+        let decide = move |turn: &mut Turn<'_>| {
+            let change = changing(turn, &named, Unread::IsSaid, |turn, thing| {
+                let (entity, was, fact) = match &restore {
+                    None => (turn.archive(thing, &reason)?, None, None),
+                    Some(history) => {
+                        let (entity, was, fact) = turn.restore(thing, Some(history))?;
+                        (entity, Some(was), fact)
+                    }
+                };
+                Ok((entity.id.clone(), (entity, was, fact)))
+            })?;
+            let (entity, was, fact) = change.done;
+            // What answers a resend whose receipt was lost: the row of a restore also holds
+            // the claim that records it and the archive it cleared.
+            let mut landed = serde_json::json!({"handle": entity.id.as_str()});
+            if let Some(was) = was {
+                if let Some(fact) = &fact {
+                    landed["address"] = fact.address().to_string().into();
+                }
+                landed["archived_at"] = was.at.to_string().into();
+                landed["archived_reason"] = was.reason.into();
+            }
+            Ok(((entity, fact, change.changed), landed.to_string()))
+        };
+        let done = self.in_a_turn(&call, decide).await;
+        let (entity, fact, changed) =
+            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        call.beat(entity.id.as_str()).await;
+>>>>>>> 7fc296b069
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
@@ -101,6 +153,7 @@ impl Jojobot {
                 entity.id.as_str(),
             )),
         };
+<<<<<<< aaac18b7bf
         let history = jojobot_domain::memory::restore_history::RestoreHistory {
             reason,
             day,
@@ -111,6 +164,57 @@ impl Jojobot {
         let restored = self.writes.restore_entity(handle, Some(&history), run);
         let (entity, _, fact) = restored.await.map_err(|e| call.declined(e))?;
         let recorded_as = fact.map(|fact| fact.address().to_string());
+||||||| edb7deb7bf
+        let history = jojobot_domain::memory::restore_history::RestoreHistory {
+            reason,
+            day,
+            zone,
+            clock: *self.clock(),
+        };
+        // **One part, written once under a `request_id`**: the restore and the claim
+        // that records it are one act, so a resend finds both or neither.
+        use jojobot_domain::request::{Part, part};
+        let (entity, recorded_as) = match part(
+            "restore",
+            None,
+            self.writes
+                .restore_entity(handle, Some(&history), Some(call.caller.sid.as_str())),
+        )
+        .await
+        {
+            Part::Ran(Ok((entity, _, fact))) => (
+                entity,
+                fact.map_or_else(
+                    || "the claim recording it".to_string(),
+                    |fact| fact.address().to_string(),
+                ),
+            ),
+            Part::Ran(Err(e)) => return Err(call.declined(e)),
+            // The store wrote both and said what it wrote in `landed`; the thing
+            // is read as it stands.
+            Part::Recorded(recorded) => {
+                match self.restored_before(handle, &recorded.landed).await {
+                    Some((entity, _)) => (
+                        entity,
+                        landed_address(&recorded.landed)
+                            .unwrap_or_else(|| "the claim recording it".to_string()),
+                    ),
+                    None => {
+                        return Err(Halt::Refused(crate::caller::handle_declined(
+                            "archive_entity",
+                            crate::answer::WayForward::person(
+                                "The restore was written under this request_id, but the entity \
+                             cannot be read back. Read it with list_entities.",
+                            ),
+                        )));
+                    }
+                }
+            }
+        };
+        jojobot_domain::request::finished();
+=======
+        layers.extend(changed.layers());
+>>>>>>> 7fc296b069
         let mut body = entity_json(&entity);
         if let (Some(fact), Some(object)) = (fact, body.as_object_mut()) {
             object.insert("restored".into(), true.into());
