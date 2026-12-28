@@ -400,7 +400,7 @@ mod tests {
                         minutes(wrapped_at),
                         None,
                     )
-                        .closing(None),
+                    .closing(None),
                 )
                 .await;
                 close_seeded(&jojobot, &run, SessionState::Wrapped, minutes(wrapped_at)).await;
