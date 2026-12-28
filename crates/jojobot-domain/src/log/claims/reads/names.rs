@@ -42,17 +42,39 @@ impl Named for State {
     fn holds(&self, handle: &EntityId) -> bool {
         if let Some(collection) = handle.as_str().strip_suffix("/#") {
             return self.wearer_of(collection).is_some_and(|object| {
-                self.objects.get(object).is_some_and(|held| !held.archived)
+                self.own_handle_str(object) == Some(collection)
+                    && self.objects.get(object).is_some_and(|held| !held.archived)
                     && !self.redirects.contains_key(object)
                     && self.numbers_by(object).is_some()
             });
         }
         self.row_named(handle).is_some()
     }
+}
+
+/// **The names a message is read with.** A number nobody held when it was sent wears no mark, so
+/// it follows its collection through a rename here, and through no merge. Any other text keeps
+/// the spelling it was typed with.
+pub(in crate::log) struct MailNames<'a>(pub(in crate::log) &'a State);
+
+impl Named for MailNames<'_> {
+    fn wearer(&self, badge: &str) -> Option<EntityId> {
+        self.0.wearer(badge)
+    }
+
+    fn holds(&self, handle: &EntityId) -> bool {
+        let gave_up = |collection: &str| {
+            let object = self.0.wearer_of(collection);
+            let own = object.and_then(|object| self.0.own_handle_of(object));
+            own.is_some_and(|own| self.0.holds(&EntityId(format!("{own}/#"))))
+        };
+        let collection = handle.as_str().strip_suffix("/#");
+        self.0.holds(handle) || collection.is_some_and(gave_up)
+    }
 
     fn renumbered(&self, handle: &EntityId) -> Option<EntityId> {
         let (collection, number) = numbered_handle(handle)?;
-        let now = self.own_handle_of(self.wearer_of(&collection.0)?)?;
+        let now = self.0.own_handle_of(self.0.wearer_of(&collection.0)?)?;
         (now != collection).then(|| EntityId(format!("{now}/{number}")))
     }
 }

@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use super::events::*;
 use super::state::{Letter, State};
 use crate::log::ObjectId;
-use crate::log::claims::{Reads, State as Claims, Written};
+use crate::log::claims::{MailNames, Reads, State as Claims, Written};
 use crate::log::command;
 use crate::log::projection::FamilyView;
 use crate::mailbox::{
@@ -286,7 +286,7 @@ impl<'a> Post<'a> {
 
     /// A stored text as a reader is served it: each mention as the handle its thing wears now.
     fn shown(&self, text: &str) -> String {
-        mention::rendered(&self.claims.kind_set(), text, self.claims)
+        mention::rendered(&self.claims.kind_set(), text, &MailNames(self.claims))
     }
 
     /// Every change of state a message went through, in order.
