@@ -270,6 +270,29 @@ fn without_the_cut_of_a_row_history(before: &mut Value, after: &mut Value) {
     }
 }
 
+/// A private mail history refusal uses the common read envelope (mail without a box, line 36).
+/// The explanation after the opening and all other fields must still agree.
+fn without_the_private_mail_envelope_change(before: &Value, after: &mut Value) {
+    let was = before["how_to_proceed"]
+        .as_str()
+        .and_then(|text| text.strip_prefix("Nothing was delivered and nothing moved. Message "));
+    let now = after["how_to_proceed"]
+        .as_str()
+        .and_then(|text| text.strip_prefix("Nothing ran: message "));
+    if before["refusal_code"] == "PrivateBox"
+        && after["refusal_code"] == "PrivateBox"
+        && before.get("candidates").is_none()
+        && after["candidates"].as_array().is_some_and(Vec::is_empty)
+        && was.zip(now).is_some_and(|(was, now)| was == now)
+    {
+        after["how_to_proceed"] = before["how_to_proceed"].clone();
+        after
+            .as_object_mut()
+            .expect("the refusal has fields")
+            .remove("candidates");
+    }
+}
+
 /// One line for each field that differs, so a reader of a red gate sees the field and not
 /// the two whole answers. A long value is cut.
 fn parts(path: &str, was: &Value, now: &Value) -> String {
@@ -313,6 +336,9 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
                 if key.starts_with("thing-history/") {
                     without_the_row_writes(&mut before, &mut after);
                     without_the_cut_of_a_row_history(&mut before, &mut after);
+                }
+                if key.starts_with("message-history/") {
+                    without_the_private_mail_envelope_change(&before, &mut after);
                 }
                 if records(old).any(|record| record == key) {
                     without_the_new_note(&before, &mut after);
@@ -410,6 +436,41 @@ fn only_a_release_note_and_its_record_may_be_added() {
     after.insert("message/zeta".into(), json!({"sender": "bot:alpha"}));
     after.insert("claim/thing:alpha#f2".into(), json!({"content": "eta"}));
     assert_eq!(differences(&held(), &after).len(), 2);
+}
+
+#[test]
+fn a_private_mail_history_refusal_may_gain_only_the_common_read_envelope() {
+    let key = "message-history/delta";
+    let mut before = held();
+    let mut after = held();
+    let old = json!({
+        "status": "blocked",
+        "refusal_code": "PrivateBox",
+        "wrote": false,
+        "attempted": "delta",
+        "how_to_proceed": "Nothing was delivered and nothing moved. Message 'delta' is not one any bot reads."
+    });
+    let mut new = old.clone();
+    new["how_to_proceed"] = "Nothing ran: message 'delta' is not one any bot reads.".into();
+    new["candidates"] = json!([]);
+    before.insert(key.into(), old);
+    after.insert(key.into(), new.clone());
+    assert!(differences(&before, &after).is_empty());
+
+    for (field, changed) in [
+        ("candidates", json!(["gamma"])),
+        ("attempted", json!("gamma")),
+        ("refusal_code", json!("UnknownMessage")),
+        (
+            "how_to_proceed",
+            json!("Nothing ran: message 'delta' has no history."),
+        ),
+    ] {
+        let mut changed_answer = new.clone();
+        changed_answer[field] = changed;
+        after.insert(key.into(), changed_answer);
+        assert_eq!(differences(&before, &after).len(), 1, "{field}");
+    }
 }
 
 /// **A release may ship any number of notes**, and a record then lists each of them.
