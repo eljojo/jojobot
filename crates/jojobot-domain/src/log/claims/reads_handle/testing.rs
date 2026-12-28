@@ -67,7 +67,9 @@ impl Reads {
                 .values()
                 .any(|held| held.contains_key(memory::numbered::NUMBERS_BY))
             {
-                former.extend(memory::numbered::derived_formers(&listing, &fields));
+                former.extend(memory::numbered::testing::derived_formers(
+                    &listing, &fields,
+                ));
             }
             former
         })
