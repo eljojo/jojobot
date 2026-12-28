@@ -121,6 +121,27 @@ pub(crate) fn session_unbound() -> Answer {
     )
 }
 
+/// What one lend of the State says a key opens.
+enum KeyOpens {
+    Run(Caller),
+    /// The run it opened until it was taken away, how, and when.
+    Closed(Caller, RetiredBy, jiff::Timestamp),
+    Nothing,
+}
+
+/// The caller a run is, read off the view that holds it.
+fn caller_of(view: FamilyView<'_>, held: &Run) -> Caller {
+    Caller {
+        sid: Sid(held.run.0.clone()),
+        bot: view.claims.called(&held.bot),
+        card: held.wrote.then(|| SessionId(held.card.0.clone())),
+        run: held.run.clone(),
+        zone: held.timezone.clone(),
+        day: held.day(),
+        charter_told: held.charter_told(),
+    }
+}
+
 /// **A session handle that addresses nothing.** The guards' own shape, so a
 /// caller branches on `status` here exactly as everywhere else — and `wrote:
 /// false` says the thing that matters most: a boot jojobot refused started no
@@ -289,18 +310,7 @@ impl Jojobot {
         find: impl for<'a> FnOnce(&'a Runs, jiff::Timestamp) -> Option<&'a Run>,
     ) -> Option<Caller> {
         let now = self.clock().now();
-        self.seen(|view| {
-            let held = find(view.sessions, now)?;
-            Some(Caller {
-                sid: Sid(held.run.0.clone()),
-                bot: view.claims.called(&held.bot),
-                card: held.wrote.then(|| SessionId(held.card.0.clone())),
-                run: held.run.clone(),
-                zone: held.timezone.clone(),
-                day: held.day(),
-                charter_told: held.charter_told(),
-            })
-        })?
+        self.seen(|view| Some(caller_of(view, find(view.sessions, now)?)))?
     }
 
     /// The run `key` opens.
@@ -329,19 +339,32 @@ impl Jojobot {
         let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        if let Some(run) = self.run_opened(raw) {
-            return Ok(Some(run));
-        }
-        if self.seen(|_| ()).is_none() {
-            let unread = format!(
-                "{NOTHING_RAN}. jojobot could not read its log, so it cannot say which run this key \
-                 opens. Send the same call again."
-            );
-            return Err(handle_declined("", WayForward::retry(unread)));
-        }
+        // **One lend of the State answers all of it.** A read that fails says nothing about
+        // the key, so a second read after it could tell a live session that it has none.
+        let now = self.clock().now();
+        let found = self.seen(|view| {
+            if let Some(held) = view.sessions.opened_by(raw, now) {
+                return KeyOpens::Run(caller_of(view, held));
+            }
+            match view.sessions.closed_to(raw, now) {
+                Some((held, by, at)) => KeyOpens::Closed(caller_of(view, held), by, at),
+                None => KeyOpens::Nothing,
+            }
+        });
         // **Nothing the caller sent is repeated in any refusal here**: a refusal names no session.
-        if let Some((run, by, at)) = self.run_closed_to(raw) {
-            return Err(retired_key_declined(&run, by, at));
+        match found {
+            Some(KeyOpens::Run(run)) => return Ok(Some(run)),
+            Some(KeyOpens::Closed(run, by, at)) => {
+                return Err(retired_key_declined(&run, by, at));
+            }
+            Some(KeyOpens::Nothing) => {}
+            None => {
+                let unread = format!(
+                    "{NOTHING_RAN}. jojobot could not read its log, so it cannot say which run \
+                     this key opens. Send the same call again."
+                );
+                return Err(handle_declined("", WayForward::retry(unread)));
+            }
         }
         let how = if jojobot_domain::session::is_key(raw) {
             "That key opens no session: jojobot is not holding it."
@@ -570,6 +593,26 @@ mod tests {
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
     use serde_json::json;
+
+    /// **A key lookup that cannot read answers retry, and never that the key opens
+    /// nothing.** That answer makes a caller give up a session that is live.
+    #[test]
+    fn a_key_lookup_whose_read_fails_once_says_to_send_the_call_again() {
+        let (healthy, blind, _) =
+            crate::memory::testing::healthy_and_failing_reads(|read| read == 0);
+        let sid = crate::harness::writing_as(&healthy);
+
+        let refused = blind
+            .caller(Some(&sid))
+            .expect_err("the lookup cannot read");
+
+        let said = format!("{refused:?}");
+        assert!(said.contains("retry"), "{said}");
+        assert!(
+            blind.caller(Some(&sid)).expect("the next read").is_some(),
+            "live"
+        );
+    }
 
     /// **A State that cannot answer refuses a call at its entry** (decision 292),
     /// whatever verb it names, and `ping` stays answerable.

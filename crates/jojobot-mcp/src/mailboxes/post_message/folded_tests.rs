@@ -246,13 +246,13 @@ async fn mail_to_a_bot_folded_twice_reaches_the_last_survivor() {
 
 /// **A post to a folded bot over a State that cannot answer is refused with retry**
 /// (rule 130). It is never read as a bot that was not folded, which would post to the
-/// folded bot's own box. Each turn of the sweep fails every read of the State from one on,
-/// so one turn begins at the read that looks the bot up.
+/// folded bot's own box. Each turn of the sweep fails one read of the State, so one of
+/// them fails the read that looks the bot up.
 #[tokio::test]
 async fn a_post_to_a_folded_bot_with_a_read_that_fails_reaches_the_survivor_or_writes_nothing() {
     let (mut landed, mut refused) = (0, 0);
     for failing in 0..30 {
-        let (jojobot, blind, _) = healthy_and_failing_reads(move |read| read >= failing);
+        let (jojobot, blind, _) = healthy_and_failing_reads(move |read| read == failing);
         for bot in ["lisa", "delta", "bart"] {
             owning(&jojobot, bot).await;
         }
