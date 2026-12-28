@@ -94,11 +94,16 @@ async fn offered(s: &Session, subject: &str) -> Vec<String> {
         .collect()
 }
 
+/// The name of a thing that is called by its handle.
+fn name_of(thing: &str) -> &str {
+    thing.split_once(':').expect("a handle").1
+}
+
 /// Adds each thing with one claim on it, and gives the address of each claim.
 async fn things(s: &Session, held: &[(&str, &str)]) -> Vec<String> {
     let mut claims = Vec::new();
     for (thing, says) in held {
-        s.add(thing, "Quuxwort").await;
+        s.add(thing, name_of(thing)).await;
         claims.push(s.fact(thing, says).await);
     }
     claims
@@ -111,13 +116,13 @@ async fn the_thing_that_shares_the_rarer_word_is_offered_first() {
     things(
         &s,
         &[
-            ("thing:alpha", "kettle lantern"),
-            ("thing:delta", "lantern"),
-            ("thing:gamma", "kettle"),
+            ("thing:alpha", "quuxwort zarbleflux"),
+            ("thing:delta", "zarbleflux"),
+            ("thing:gamma", "quuxwort"),
         ],
     )
     .await;
-    s.fact("thing:delta", "lantern again").await;
+    s.fact("thing:delta", "zarbleflux again").await;
 
     assert_eq!(
         offered(&s, "thing:alpha").await,
@@ -131,9 +136,9 @@ async fn things_that_are_alike_in_every_way_are_offered_in_the_order_of_their_na
     things(
         &s,
         &[
-            ("thing:alpha", "kettle lantern"),
-            ("thing:kappa", "kettle"),
-            ("thing:delta", "lantern"),
+            ("thing:alpha", "quuxwort zarbleflux"),
+            ("thing:kappa", "quuxwort"),
+            ("thing:delta", "zarbleflux"),
         ],
     )
     .await;
@@ -149,13 +154,13 @@ async fn things_that_are_alike_in_every_way_are_offered_in_the_order_of_their_na
 async fn a_tenth_rare_word_is_not_asked_for() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     let nine = "quuxwort zarbleflux mimblewort plonkett drizzlecog snurfle gribblet \
-                vermilion damper";
+                vorpalin squeedle";
     things(
         &s,
         &[
-            ("thing:alpha", &format!("{nine} {nine} kiln")),
+            ("thing:alpha", &format!("{nine} {nine} trundlefax")),
             ("thing:gamma", nine),
-            ("thing:delta", "kiln"),
+            ("thing:delta", "trundlefax"),
         ],
     )
     .await;
@@ -169,10 +174,10 @@ async fn a_word_that_many_hold_relates_nothing_until_fewer_hold_it() {
     let claims = things(
         &s,
         &[
-            ("thing:alpha", "kettle"),
-            ("thing:gamma", "kettle"),
-            ("thing:delta", "kettle"),
-            ("thing:kappa", "kettle"),
+            ("thing:alpha", "quuxwort"),
+            ("thing:gamma", "quuxwort"),
+            ("thing:delta", "quuxwort"),
+            ("thing:kappa", "quuxwort"),
         ],
     )
     .await;
@@ -181,7 +186,7 @@ async fn a_word_that_many_hold_relates_nothing_until_fewer_hold_it() {
     for claim in &claims[2..] {
         s.call(
             "update_fact",
-            serde_json::json!({"address": claim, "content": "lantern"}),
+            serde_json::json!({"address": claim, "content": "zarbleflux"}),
         )
         .await;
     }
@@ -196,13 +201,13 @@ async fn a_claim_that_was_replaced_relates_nothing() {
     let claims = things(
         &s,
         &[
-            ("thing:alpha", "kettle"),
-            ("thing:gamma", "kettle"),
-            ("thing:delta", "lantern"),
+            ("thing:alpha", "quuxwort"),
+            ("thing:gamma", "quuxwort"),
+            ("thing:delta", "zarbleflux"),
         ],
     )
     .await;
-    let lantern = s.fact("thing:alpha", "lantern").await;
+    let zarbleflux = s.fact("thing:alpha", "zarbleflux").await;
     assert_eq!(
         offered(&s, "thing:alpha").await,
         ["thing:delta", "thing:gamma"]
@@ -211,7 +216,7 @@ async fn a_claim_that_was_replaced_relates_nothing() {
     s.supersede(&claims[1]).await;
     assert_eq!(offered(&s, "thing:alpha").await, ["thing:delta"]);
 
-    s.supersede(&lantern).await;
+    s.supersede(&zarbleflux).await;
     assert_eq!(offered(&s, "thing:alpha").await, Vec::<String>::new());
 }
 
@@ -224,16 +229,16 @@ async fn a_thing_that_is_already_joined_is_not_offered() {
     for (handle, parent) in [("alpha", "thing:gamma"), ("delta", "thing:alpha")] {
         s.call(
             "add_entity",
-            serde_json::json!({"kind": "thing", "handle": handle, "name": "Quuxwort",
-                               "source": "user-named", "parent": parent}),
+            serde_json::json!({"kind": "thing", "handle": handle, "name": handle, "source": "user-named", "parent": parent}),
         )
         .await;
     }
     s.add("thing:kappa", "Kappa").await;
-    s.fact("thing:alpha", "kettle lantern damper").await;
-    s.fact("thing:gamma", "kettle").await;
-    s.fact("thing:delta", "lantern").await;
-    s.fact("thing:kappa", "damper").await;
+    s.fact("thing:alpha", "quuxwort zarbleflux mimblewort")
+        .await;
+    s.fact("thing:gamma", "quuxwort").await;
+    s.fact("thing:delta", "zarbleflux").await;
+    s.fact("thing:kappa", "mimblewort").await;
     assert_eq!(offered(&s, "thing:alpha").await, ["thing:kappa"]);
 
     s.fact_about("thing:alpha", "goes with it", "about", "thing:kappa")
@@ -247,13 +252,13 @@ async fn a_thing_that_is_already_joined_is_not_offered() {
 async fn of_two_things_alike_in_the_same_degree_the_newer_one_is_offered_first() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("event:wagstaff-fair", "Wagstaff Fair").await;
-    s.fact("event:wagstaff-fair", "kettle lantern").await;
+    s.fact("event:wagstaff-fair", "quuxwort zarbleflux").await;
     // The older one leads by name, so only the day can put the other first.
     for (thing, word, day) in [
-        ("person:alpha", "kettle", "2026-01-10"),
-        ("person:gamma", "lantern", "2026-03-10"),
+        ("person:alpha", "quuxwort", "2026-01-10"),
+        ("person:gamma", "zarbleflux", "2026-03-10"),
     ] {
-        s.add(thing, "Quuxwort").await;
+        s.add(thing, name_of(thing)).await;
         s.call(
             "capture",
             serde_json::json!({"subject": thing, "content": word,
