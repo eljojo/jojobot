@@ -19,15 +19,14 @@ fn read_run(
 
 /// Host a run by an agent, as a boot that named one would.
 async fn host_run(jojobot: &Jojobot, run: &jojobot_domain::log::sessions::Run, agent: &str) {
-    let (run, agent, at) = (run.run.clone(), agent.to_string(), jiff::Timestamp::now());
-    on_a_turn(jojobot, move |turn| {
-        let hosted =
-            |runs: &_| jojobot_domain::log::sessions::prepare_agent(runs, &run, &agent, at);
-        turn.to_runs(hosted)
-            .map_err(|e| MemoryError::Store(e.to_string()))
-    })
-    .await
-    .expect("the run is hosted by the agent");
+    let hosted = jojobot_domain::log::sessions::SessionEvent::SessionChanged {
+        run: run.run.clone(),
+        change: jojobot_domain::log::sessions::Change::Agent(agent.to_string()),
+        at: jiff::Timestamp::now(),
+    };
+    crate::harness::runs(jojobot)
+        .put(move |_, _| vec![hosted])
+        .await;
 }
 
 async fn boot_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {

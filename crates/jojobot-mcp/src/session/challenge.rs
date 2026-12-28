@@ -215,7 +215,6 @@ mod tests {
     use jojobot_domain::testing::*;
 
     use serde_json::json;
-    use std::sync::Arc;
 
     fn boot_with_code(bot: &str, challenge: &str, code: &str) -> serde_json::Value {
         json!({"bot": bot,"challenge": challenge,"code": code})

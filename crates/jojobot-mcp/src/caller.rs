@@ -1079,8 +1079,6 @@ mod tests {
     /// build that turns everybody away.
     #[tokio::test]
     async fn a_bad_sid_is_refused_by_the_reads_that_publish_it() {
-        use jojobot_domain::memory::Boot;
-
         /// The three reads, each called the way a caller reaches it, with the
         /// key its payload arrives under.
         async fn reads(

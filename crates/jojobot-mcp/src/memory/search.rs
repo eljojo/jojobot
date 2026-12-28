@@ -1934,7 +1934,7 @@ mod tests {
             "a claim with its day",
             jiff::civil::date(2026, 7, 1),
         );
-        dated.happened_at = Some(jiff::civil::date(2026, 6, 1));
+        dated.attributes.happened_at = Some(jiff::civil::date(2026, 6, 1));
         jojobot
             .writes
             .capture(dated)

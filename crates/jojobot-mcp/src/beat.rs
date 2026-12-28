@@ -356,16 +356,17 @@ mod tests {
         // Somebody edits that comment on the board, in their own words.
         let theirs = "I checked these myself — they are right";
         let now = jiff::Timestamp::now();
-        let (run, line) = (live[0].run.clone(), beat.id.clone());
-        on_a_turn(&first, move |turn| {
-            let edited = |runs: &_| {
-                jojobot_domain::log::sessions::prepare_amend_beat(runs, &run, &line, theirs, now)
-            };
-            turn.to_runs(edited)
-                .map_err(|e| jojobot_domain::memory::MemoryError::Store(e.to_string()))
-        })
-        .await
-        .expect("amend ok");
+        let edit = jojobot_domain::log::sessions::SessionEvent::JournalEntryRevised {
+            run: live[0].run.clone(),
+            entry: beat.id.clone(),
+            wording_ordinal: beat.wording + 1,
+            text: theirs.into(),
+            touched: Some(now),
+            at: now,
+        };
+        crate::harness::runs(&first)
+            .put(move |_, _| vec![edit])
+            .await;
 
         let after_the_edit = runs_of(&first, "bot:gamma");
         assert!(

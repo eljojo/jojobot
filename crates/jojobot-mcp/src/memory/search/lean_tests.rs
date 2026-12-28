@@ -35,20 +35,16 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
     let jojobot = handler_on(&mail_world);
     let sid = writing_as(&jojobot);
     let shared = "damper ".repeat(100);
-    let passage = |at| {
-        let text = format!("ending {at:02} {shared}");
-        jojobot_domain::memory::search::excerpt::snippet(
-            &text,
-            &jojobot_domain::memory::search::excerpt::literal_matches(&text, "damper"),
-        )
-    };
-    assert_eq!(passage(0), passage(41), "the shown passage is identical");
     for at in 0..2 {
         crate::session::testing::journal_entry(&jojobot, &sid, &format!("ending {at:02} {shared}"))
             .await;
     }
     let body = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(body["results"].as_array().unwrap().len(), 2, "{body}");
+    assert_eq!(
+        body["results"][0]["snippet"], body["results"][1]["snippet"],
+        "the two passages are shown alike: {body}"
+    );
     assert_eq!(
         body["total"], 2,
         "two beats with different text are two passages, though one window shows both alike"

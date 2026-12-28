@@ -657,7 +657,7 @@ async fn a_walk_charges_neighbours_only_for_their_visible_rows() {
     use jojobot_domain::memory::{Edge, EdgeShape};
     async fn walk(details: bool) -> serde_json::Value {
         let memory = shared_memory();
-        let app = handler_on(memory.clone());
+        let app = handler_on(&memory);
         let target = EntityId::new(EntityKind::THING, spread_slug(0));
         for n in 0..=48 {
             let slug = spread_slug(n);

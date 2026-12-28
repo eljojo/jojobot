@@ -17,7 +17,7 @@ use jojobot_domain::testing::*;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::harness::{Served, json_of, writing_as};
+use crate::harness::{Served, handler_on, json_of, writing_as};
 use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};

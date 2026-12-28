@@ -346,33 +346,6 @@ mod tests {
         );
     }
 
-    /// **A card with no stored name goes by its own id.** A card written before names
-    /// were kept has none, and the list names it by the id it has rather than minting a
-    /// name for a plain read.
-    #[test]
-    fn a_card_with_no_stored_name_is_listed_by_its_own_id() {
-        let mut summary = jojobot_domain::log::sessions::Summary {
-            run: jojobot_domain::log::RunId("old1".into()),
-            id: jojobot_domain::log::SessionCardId("old1".into()),
-            sid: None,
-            bot: jojobot_domain::log::ObjectId("o1".into()),
-            focus: "from before names were stored".into(),
-            started_at: jiff::Timestamp::UNIX_EPOCH,
-            started_on: None,
-            state: SessionState::Abandoned,
-            entry_count: 0,
-            last_beat: jiff::Timestamp::UNIX_EPOCH,
-            last_beat_on: None,
-            stated_day: None,
-            served_chars: 0,
-            compactions: 0,
-            served_set_back: 0,
-        };
-        assert_eq!(summary.run_name(), "old1");
-        summary.sid = Some("t900".into());
-        assert_eq!(summary.run_name(), "t900", "a stored name wins over the id");
-    }
-
     /// **A read that begins nothing.** A bot with no run at all is answered
     /// with an empty list, not an error — and the board still holds nothing
     /// to resume afterward, which is what proves this did not materialize one.

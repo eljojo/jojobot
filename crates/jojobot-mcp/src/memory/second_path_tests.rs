@@ -45,15 +45,12 @@ async fn real_store(name: &str) -> World {
         .expect("the schema");
     let world =
         jojobot_adapters::testing::TestStore::knowing(store.pool(), crate::provisions()).await;
-    let sessions = jojobot_domain::log::sessions::Sessions::over_log(world.writer().family_port())
-        .serialised_by(world.writer().serial());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: world.reads.clone(),
             writes: world.writes.clone(),
-            sessions: sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                sessions.clone(),
+                world.writes.clone(),
                 Clock::Real,
             )),
         },

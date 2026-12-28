@@ -2285,19 +2285,16 @@ async fn a_parent_selects_its_direct_children_and_combines_with_a_kind() {
 async fn a_field_filtered_recall_answers_the_carriers(
     reads: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
-    writer: jojobot_adapters::writer::Writer,
+    _writer: jojobot_adapters::writer::Writer,
 ) {
     use jojobot_domain::memory::NewEntity;
 
-    let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
-        .serialised_by(writer.serial());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: reads.clone(),
             writes: writes.clone(),
-            sessions: sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                sessions.clone(),
+                writes.clone(),
                 jojobot_domain::clock::Clock::Real,
             )),
         },
