@@ -833,3 +833,58 @@ fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
         .says_no("NotArchived", &["person:marge"])
     );
 }
+
+/// **A bot that comes back is not weighed.** A start is weighed when a write makes it bigger, and a
+/// restore puts back what was there, however heavy the start is by now. A new name is weighed.
+#[test]
+fn a_restore_is_never_refused_for_the_weight_of_a_start() {
+    use crate::log::projection::{FamilyView, State as Projection};
+    let mut state = world();
+    let marge = object("k-bot");
+    let made = [
+        ClaimEvent::ObjectCreated {
+            object: marge.clone(),
+            body: body("bot", "Marge"),
+        },
+        ClaimEvent::AddressBound {
+            object: marge.clone(),
+            address: "bot:marge".into(),
+        },
+    ];
+    made.iter().for_each(|event| apply(&mut state, event));
+    let away = prepare_archive(&state, &archive("bot:marge", "she rests"), at());
+    let away = away.expect("an archive is admitted");
+    away.iter().for_each(|event| apply(&mut state, event));
+
+    let (back, _) = prepare_restore(&state, "bot:marge", &bot()).expect("a restore is admitted");
+    let image = Projection {
+        claims: state.clone(),
+        ..Default::default()
+    };
+    let weighed = |events: &[ClaimEvent]| {
+        let live = |event: &ClaimEvent| super::super::import::live(event.clone(), at(), None);
+        let events: Vec<_> = events.iter().map(live).collect();
+        let (marge, before) = (marge.clone(), state.clone());
+        let heavier = move |view: FamilyView<'_>, _: &EntityId| {
+            let grown = view.claims.object(&marge)? != before.object(&marge)?;
+            Some(super::super::BootSize {
+                total: crate::text::BOOT_ANSWER.budget + usize::from(grown),
+                parts: Vec::new(),
+            })
+        };
+        let view = image.family_view(crate::log::Position(0));
+        super::super::refuses_boot(view, &events, at(), &heavier)
+    };
+    assert!(weighed(&back).is_none());
+    let renamed: Vec<_> = (back.into_iter())
+        .map(|event| match event {
+            ClaimEvent::ObjectRevised { object, mut body } => {
+                body.name = "Marjorie".into();
+                ClaimEvent::ObjectRevised { object, body }
+            }
+            other => other,
+        })
+        .collect();
+    let refused = weighed(&renamed).expect("a longer name is weighed");
+    assert!(refused.says_no("BootTooHeavy", &["bot:marge"]), "{refused}");
+}

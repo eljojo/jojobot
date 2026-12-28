@@ -237,15 +237,20 @@ fn the_chain_goes_on_through_a_folded_manager() {
 fn a_merge_is_judged_against_the_chart() {
     let state = chart(
         &[
-            "kappa", "lambda", "sigma", "omega", "rho", "tau", "beta", "delta",
+            "kappa", "lambda", "sigma", "omega", "rho", "tau", "beta", "delta", "zeta",
         ],
         &[
+            ("zeta", "f1", Some("sigma")),
             ("lambda", "f1", Some("kappa")),
             ("sigma", "f1", Some("lambda")),
             ("tau", "f1", Some("beta")),
         ],
     );
-    assert!(merge(&state, "kappa", "sigma", "bot:sigma").says_no("ChartCycle", &[]));
+    // A merge names no manager, so none of its refusals sends for another one.
+    let other_way = ["Merge 'bot:sigma' into 'bot:kappa' instead"];
+    assert!(merge(&state, "kappa", "sigma", "bot:sigma").says_no("ChartCycle", &other_way));
+    let out = ["in the chart. Move 'bot:sigma' out from under 'bot:lambda' first"];
+    assert!(merge(&state, "zeta", "lambda", "bot:kappa").says_no("ChartCycle", &out));
     merge(&state, "omega", "rho", "bot:rho").expect("two bots on no chain merge");
     assert!(merge(&state, "tau", "rho", "bot:delta").says_no("MergeCarriesGuardedKeys", &[]));
     merge(&state, "tau", "rho", ASSISTANT).expect("the assistant adopts by merging");
@@ -553,6 +558,36 @@ fn a_bot_request_is_not_folded_into_another_thing() {
     }
     fold(&state, "topic:beta", "topic:alpha", "bot:gamma")
         .expect("an ordinary record folds with the same words");
+    // The manager may write the one key and nobody the other, so the merge is nobody's.
+    let refused = fold(&state, "topic:beta", "bot-request:alpha", "bot:gamma");
+    let refused = refused.expect_err("no bot writes the state of a request");
+    let words = [
+        "no bot writes it",
+        "archive the claim that sets observed_state, desired",
+    ];
+    assert!(
+        refused.says_no("MergeCarriesGuardedKeys", &words),
+        "{refused}"
+    );
+    assert!(crate::testing::who_may(&refused).is_empty(), "{refused}");
+}
+
+/// **A merge that would take away a manager that nobody set is told what to do first**: the
+/// survivor gets one, and then the merge goes on.
+#[test]
+fn a_merge_that_nobody_may_make_yet_says_what_comes_first() {
+    let mut state = chart(&["alpha", "beta"], &[]);
+    with_topic(
+        &mut state,
+        "gamma",
+        &[(REPORTS_TO, Some("alpha")), (REPORTS_TO, None)],
+    );
+    let refused = fold(&state, "topic:gamma", "bot:beta", "bot:alpha");
+    let words = ["write reports_to on it with the handle", "Then merge again"];
+    assert!(
+        refused.says_no("MergeCarriesGuardedKeys", &words),
+        "{refused:?}"
+    );
 }
 
 /// **A merge judges the keys a duplicate wrote, not only the keys it holds.** A

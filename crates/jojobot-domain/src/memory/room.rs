@@ -111,9 +111,7 @@ pub fn room_is_full(
 /// Checked against a set of field KEYS rather than a `NewFact`/`FactPatch`,
 /// so the same call covers a write naming them (`fields`) and a write
 /// dropping them (`clear_fields`) alike — the two halves of the same
-/// mistake, and the reason a ceiling's own guard (`refuses_unlicensed_write`)
-/// only ever checked the first is what makes a bot able to clear its own
-/// capacity by patch.
+/// mistake.
 ///
 /// On a role object, the keys `holder` and `claimed_at` are the role's own; the
 /// role is named by the object's handle. The same keys on anything else are
@@ -124,8 +122,7 @@ pub fn room_is_full(
 /// The claim path (`orientation::orient::decide_role_claim`) and the
 /// renewal path write these fields directly through the `Memory` trait,
 /// never through this call — it guards the ordinary, caller-facing surface
-/// only, the same split `refuses_unlicensed_write` already draws between a
-/// verb's own guard and what the trait itself allows.
+/// only.
 pub fn refuses_role_fields<'a>(
     subject: &EntityId,
     keys: impl IntoIterator<Item = &'a String>,

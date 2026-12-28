@@ -30,7 +30,7 @@ impl Seam {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
-        let members = self.admit(members, at).await?;
+        let members = self.admit(members).await?;
         let head = self.rows()?.head_in(tx).await.map_err(refused)?;
         let batch = Self::seal(head, &members, at, None)?;
         let staged = self

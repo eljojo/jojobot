@@ -21,6 +21,7 @@ use super::super::{
 use super::chart::Chart;
 use super::{candidates, limits};
 use crate::log::RecordId;
+use crate::log::claims::who::{self, Asked, Barred};
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
 use crate::memory::{
@@ -580,6 +581,84 @@ fn side_object(state: &State, side: &EntityId) -> Result<ObjectId, MemoryError> 
     }
 }
 
+/// **A merge cannot carry a guarded key onto a thing the caller may not write it on**: it folds
+/// everything the duplicate holds onto the survivor, and so would set the key through another door.
+/// A request's own keys are judged on the request, whatever the survivor is, so no request that
+/// holds its number is folded.
+fn refuses_the_keys_it_brings(
+    chart: &Chart<'_>,
+    request: &MergeRequest,
+    judged: &BTreeMap<String, String>,
+    folded_object: &ObjectId,
+    survivor_object: &ObjectId,
+) -> Option<MemoryError> {
+    let (folded, survivor, caller) = (&request.folded, &request.survivor, &request.caller);
+    let on = |thing, home, named| Asked {
+        chart,
+        thing,
+        home,
+        named,
+        creating: false,
+    };
+    let from = on(folded, folded_object, None);
+    let onto = on(
+        survivor,
+        survivor_object,
+        memory::named_in(survivor, judged),
+    );
+    let side = |key: &str| match memory::bot_request::is_request(folded) && !memory::binds(key) {
+        true => &from,
+        false => &onto,
+    };
+    let mut barred = Vec::new();
+    for key in who::guarded().filter(|key| judged.contains_key(*key)) {
+        match side(key).bars(key, caller) {
+            // A merge that would invert the chart is the chart's own refusal.
+            Some(Barred::Cycle(manager)) => {
+                return Some(memory::chart_cycle(survivor, &manager, true));
+            }
+            Some(Barred::NotYours { key, who, say }) => barred.push((key, who, say)),
+            None => {}
+        }
+    }
+    let (first, allowed, who) = barred.first()?;
+    let keys: Vec<_> = barred.iter().map(|(key, ..)| *key).collect();
+    // **The route of taking the keys off the duplicate is named only when it
+    // opens**: the clear meets the same licence, asked of the duplicate.
+    let clear_opens = keys.iter().all(|key| from.bars(key, caller).is_none());
+    let keys = keys.join(", ");
+    let ask = match allowed.is_empty() {
+        true if *first == memory::REPORTS_TO => ". Then merge again",
+        true => "",
+        false => ". Ask one who may to make this merge",
+    };
+    let mut say = format!(
+        "'{folded}' carries {keys}, and merging it into '{survivor}' would write that there: \
+         {who}{ask}"
+    );
+    if side(first).thing == folded {
+        say = format!(
+            "'{folded}' is a bot request and carries {keys}, which no bot may move onto \
+             '{survivor}': its target_bot is fixed, jojobot writes its generation and the bound app \
+             its status. Leave '{folded}' where it is, or make a new request for the bot"
+        );
+    } else if clear_opens {
+        // Archived and not cleared: the merge judges every key a claim wrote, and a clear is a
+        // write.
+        say += &format!(
+            ". Or archive the claim that sets {keys} on '{folded}' first: update_fact it with \
+             status archived, then merge again"
+        );
+    }
+    let refused = memory::decline("MergeCarriesGuardedKeys", folded, say);
+    let allowed = allowed.iter().map(ToString::to_string).collect();
+    Some(
+        refused
+            .showing("who_may", memory::Shown::Words(allowed))
+            .into(),
+    )
+}
+
 /// **The guards over what the duplicate carries, in their one order, each asked only
 /// after the one before it let the merge through.** Its keys are weighed against the
 /// caller; then the survivor must not sit above the duplicate in the chart; then its
@@ -604,22 +683,9 @@ fn refuses_what_the_duplicate_brings(
             judged.entry(key.0).or_insert_with(|| "-".to_string());
         }
     }
-    let (lineage, duplicate_lineage) = memory::needs_the_chart(survivor, &judged)
-        .map(|named| {
-            (
-                chart.lineage(survivor, survivor_object, named),
-                chart.lineage(folded, folded_object, None),
-            )
-        })
-        .unzip();
-    if let Some(refused) = memory::refuses_merge_carrying(
-        &request.caller,
-        survivor,
-        folded,
-        &judged,
-        lineage.as_ref(),
-        duplicate_lineage.as_ref(),
-    ) {
+    if let Some(refused) =
+        refuses_the_keys_it_brings(chart, request, &judged, folded_object, survivor_object)
+    {
         return Err(refused);
     }
     let above = chart.chain_above(survivor);

@@ -2,7 +2,7 @@
 //! proven against any [`Memory`] adapter.
 //!
 //! The keys that guard a bot request mean something on a request alone, so the
-//! ceiling keys leave them out ([`crate::memory::ceiling_keys`]). Each store reads
+//! ceiling keys leave them out ([`crate::memory::binds`]). Each store reads
 //! the writes of a thread's ceiling keys to tell the setting of a ceiling from a
 //! fill; a store that counted a request key there would take a filing bot for a
 //! setter, and the thread would have no writer to bind.

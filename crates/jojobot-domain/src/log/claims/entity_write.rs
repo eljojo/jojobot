@@ -131,6 +131,16 @@ fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), MemoryErr
     }
 }
 
+/// A role object is put away and brought back by its owner or a head of the chart.
+fn a_strangers_role(state: &State, found: &Found<'_>, by: &Actor) -> Result<(), MemoryError> {
+    let (declared, runs) = (state.declared_types(), Default::default());
+    let chart = super::prepare::chart::Chart::new(state, &declared, &runs);
+    let refused = by.bot().and_then(|caller| {
+        chart.refuses_role_change(&found.handle, caller, "archive or restore it", true)
+    });
+    refused.map_or(Ok(()), Err)
+}
+
 /// **Decide an archive.** The object is rewritten archived, with the reason and
 /// the moment; nothing else of it changes.
 pub fn prepare_archive(
@@ -142,7 +152,7 @@ pub fn prepare_archive(
     memory::validate_field("reason", &request.reason)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
-    held_by_another_bot(state, &found, &request.actor)?;
+    a_strangers_role(state, &found, &request.actor)?;
     if found.body.archived {
         let say = format!(
             "'{}' is already archived, as you asked for, and there was nothing left to write. \
@@ -162,16 +172,6 @@ pub fn prepare_archive(
     }])
 }
 
-/// **A role object is put away and brought back by its owner or a head of the chart.**
-fn held_by_another_bot(state: &State, found: &Found<'_>, actor: &Actor) -> Result<(), MemoryError> {
-    let Some(caller) = actor.bot() else {
-        return Ok(());
-    };
-    super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
-        .refuses_role_change(&found.handle, caller, "archive or restore it", true)
-        .map_or(Ok(()), Err)
-}
-
 /// **Decide a restore.** The object is rewritten not archived, and the archive
 /// it cleared is handed back: the row no longer says it, and the claim that
 /// records the restore needs it.
@@ -183,7 +183,7 @@ pub fn prepare_restore(
     unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
-    held_by_another_bot(state, &found, actor)?;
+    a_strangers_role(state, &found, actor)?;
     if !found.body.archived {
         let say = format!(
             "'{}' is not archived: it is already in every default read, and there was nothing to \

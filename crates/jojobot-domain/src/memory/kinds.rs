@@ -325,8 +325,8 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         // there is a link and a piece of work that waits on the operator holds
         // the same handle under `waiting_on`. Optional: an instance is whole
         // before anybody has made the operator an entity. It decides whose box
-        // operator mail lands in, so the build guards who may write it: see
-        // `GUARDED_KEYS`.
+        // operator mail lands in, so the build guards who may write it, in the
+        // one rule in `log/claims/who.rs`.
         //
         // **The same record lists the instance's own `columns`**, the words its
         // work may hold beside the shipped five, and maps those words onto

@@ -1124,12 +1124,9 @@ fn only_the_bound_app_writes_what_it_observed() {
         };
         let got = prepare(&state, &declared, &sent);
         assert_eq!(got.is_ok(), lands, "{name}: {got:?}");
-        let words = format!(
-            "'{key}' on {subject} belongs to the app the thing is bound to, and only that app \
-             writes it"
-        );
+        let told = [key, subject, "only the app named in the bound_app"];
         assert!(
-            lands || got == Err(MemoryError::InvalidFact(words)),
+            lands || got.says_no("KeyNotYours", &told),
             "{name}: {got:?}"
         );
     }

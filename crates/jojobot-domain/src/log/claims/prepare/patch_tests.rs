@@ -2112,7 +2112,7 @@ fn patch_guarded_ceiling_licence() {
                 let mut asked = request("bot:alpha#f1", patch);
                 asked.door.actor = Actor::Bot(EntityId(caller.to_string()));
                 let outcome = prepare_patch(&state, &[], &asked);
-                // The name is enough, also where nothing on the thing changes.
+                // A bot does not name its own ceiling, even where nothing moves.
                 if own {
                     if !outcome.says_no("KeyNotYours", &["bot:alpha"]) {
                         wrong.push(format!(

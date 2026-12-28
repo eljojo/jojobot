@@ -1,5 +1,5 @@
-//! **Who may act on a role object**: the bot it is filed under, and the bots that head the chart.
-//! The lease on a role is one decision of the domain ([`jojobot_domain::log::claims::turn`]).
+//! Cases of who may act on a role object: the bot it is filed under, and the bots that head the
+//! chart (`log/claims/prepare/chart.rs` in the domain).
 
 #[cfg(test)]
 mod tests {
@@ -536,18 +536,16 @@ mod tests {
         make_bot(&jojobot, "beta").await;
         let beta = EntityId("bot:beta".into());
         let sid = sid_of(&booted(&jojobot, "alpha", None).await).expect("a handle");
+        let archived = |role: &'static str| {
+            let args = json!({"handle": role, "reason": "made by mistake", "sid": sid});
+            jojobot.call("archive_entity", args)
+        };
 
         let owned = EntityId("role:omega".into());
         made_under(&jojobot, &beta, &owned)
             .await
             .expect("the owned object is made");
-        let refused = jojobot
-            .call(
-                "archive_entity",
-                serde_json::json!({"handle": owned.as_str(), "reason": "retired", "sid": sid}),
-            )
-            .await
-            .expect("a stranger is refused");
+        let refused = archived("role:omega").await.expect("a stranger is refused");
         assert_fix_by("a stranger to an owned role object", &refused, "change");
 
         let orphan = EntityId("role:sigma".into());
@@ -556,13 +554,7 @@ mod tests {
             .add_entity(NewEntity::new(orphan.clone(), "sigma", "jojobot"))
             .await
             .expect("the parentless object is made");
-        let refused = jojobot
-            .call(
-                "archive_entity",
-                serde_json::json!({"handle": orphan.as_str(), "reason": "retired", "sid": sid}),
-            )
-            .await
-            .expect("a stranger is refused");
+        let refused = archived("role:sigma").await.expect("nobody may act on it");
         assert_fix_by("a role object nobody may act on", &refused, "person");
         let body = json_of(&refused);
         let advice = body["how_to_proceed"].as_str().expect("a way forward");

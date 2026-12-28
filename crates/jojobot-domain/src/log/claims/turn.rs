@@ -22,6 +22,7 @@ use crate::attention::DUE_ON;
 use crate::log::projection::{FamilyView, Member};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
+use crate::memory::bot_request::{self, GENERATION};
 use crate::memory::{
     self, EntityId, FactAddress, FactPatch, FactStatus, Guarded, MemoryError, NewFact, mention,
     types::DeclaredType,
@@ -237,25 +238,65 @@ impl<'a> Turn<'a> {
         self.numbered(|turn| turn.lay(address, patch, false))
     }
 
-    /// **One act, and the number of the request it changes**: what the act wrote is asked as a
-    /// whole whether it makes a new generation.
-    fn numbered<T>(
+    /// **One act, and the number of each request it changes.** The app of a request acts on a new
+    /// number alone, so a spec that changed takes the next one, and so does a number that fell with
+    /// a claim taken back. It is one past the highest ever written, so no number names two specs.
+    pub(super) fn numbered<T>(
         &mut self,
         act: impl FnOnce(&mut Self) -> Result<T, MemoryError>,
     ) -> Result<T, MemoryError> {
         let (was, from) = (self.now.clone(), self.change.events.len());
         let done = act(self)?;
-        let wrote = &self.change.events[from..];
-        let wrote: Vec<ClaimEvent> = wrote.iter().map(|event| event.payload.clone()).collect();
-        let day = wrote.iter().rev().find_map(|event| match event {
-            ClaimEvent::RecordCreated { claim, .. } | ClaimEvent::RecordRevised { claim, .. } => {
-                Some(claim.recorded_at)
+        let touched = self.change.events[from..]
+            .iter()
+            .filter_map(|event| match &event.payload {
+                ClaimEvent::RecordCreated { record, claim }
+                | ClaimEvent::RecordRevised { record, claim } => {
+                    let home = self.now.survivor(&claim.home).clone();
+                    Some((home, (record.clone(), claim.recorded_at)))
+                }
+                _ => None,
+            });
+        let touched: BTreeMap<_, _> = touched.collect();
+        for (home, (record, day)) in touched {
+            let handle = self.now.called(&home);
+            if !bot_request::is_request(&handle) {
+                continue;
             }
-            _ => None,
-        });
-        if let Some(day) = day {
-            let declared = was.declared_types();
-            self.admit(was.generation_events(&wrote, &declared, day, job::fresh_record));
+            let key = KeyId(GENERATION.into());
+            let read = |value: &str| value.trim().parse::<u64>().ok();
+            let (spec, number) = (
+                |state: &State| bot_request::spec_of(&state.fields(&home, &state.declared_types())),
+                |state: &State| read(&state.served_value(&home, GENERATION)?),
+            );
+            if spec(&was) == spec(&self.now) && number(&self.now) >= number(&was) {
+                continue;
+            }
+            let written = self.now.key_writes_of(&home, &key).into_iter();
+            let highest = written.filter_map(|write| read(&write.value?)).max();
+            let next = (highest.unwrap_or(0) + 1).to_string();
+            let live = |held: &super::Record| held.claim.status == FactStatus::Active;
+            if self.now.record(&record).is_some_and(live) {
+                self.admit(vec![ClaimEvent::FieldWritten {
+                    record,
+                    ordinal: self.now.next_ordinal(&home, &key),
+                    subject: home,
+                    key,
+                    class: memory::WriteClass::Sets,
+                    write: FieldValue::Set(next),
+                    targets: Vec::new(),
+                }]);
+                continue;
+            }
+            let own = std::collections::BTreeSet::from([GENERATION.to_string()]);
+            let words = format!("Set generation on @{handle}.");
+            let account = NewFact {
+                fields: BTreeMap::from([(GENERATION.to_string(), next)]),
+                sets: own.clone(),
+                derived: own,
+                ..NewFact::about(handle, words, day)
+            };
+            self.write(account, true, false)?;
         }
         Ok(done)
     }
@@ -486,3 +527,6 @@ impl<'a> Turn<'a> {
             .map_or(Ok(()), Err)
     }
 }
+
+#[cfg(test)]
+mod numbered_tests;

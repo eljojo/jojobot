@@ -1,0 +1,326 @@
+//! Every rule on a key, one row each: the chart is `alpha` over `beta` over `gamma`, `delta` beside
+//! it alone, and `omega` heading a chart of its own over `sigma`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::actor::Actor;
+use crate::log::claims::State;
+use crate::log::claims::tests::{Thing, apply, claim, created, object, state_of, write};
+use crate::memory::{
+    CLAIMS_ROLE, MAX_CHAIN, RULE_SEATS, THOUGHT_BODY_CAP, marked_stored_handle, named_in,
+};
+use crate::session::role_agent::REQUIRES_AGENT;
+
+const ALPHA: &str = "bot:alpha";
+const BETA: &str = "bot:beta";
+const GAMMA: &str = "bot:gamma";
+const DELTA: &str = "bot:delta";
+const OMEGA: &str = "bot:omega";
+const EVERYBODY: [&str; 6] = [ALPHA, BETA, GAMMA, DELTA, OMEGA, ASSISTANT];
+
+fn world() -> State {
+    let bot = |handle| Thing {
+        handle,
+        ..Thing::default()
+    };
+    let mut state = state_of(&[
+        bot(ALPHA),
+        bot(BETA),
+        bot(GAMMA),
+        bot(DELTA),
+        bot(OMEGA),
+        bot("bot:sigma"),
+        bot(ASSISTANT),
+        bot("thread:milhouse-moves"),
+        bot("thread:simpson-kitchen"),
+        bot("place:leftorium"),
+        bot("bot-request:kappa"),
+        bot("bot-request:lambda"),
+        bot("topic:scrapbook"),
+        bot(INSTANCE_RECORD),
+    ]);
+    for (number, (home, key, value)) in (1..).zip([
+        (BETA, REPORTS_TO, "bot:alpha"),
+        (GAMMA, REPORTS_TO, "bot:beta"),
+        ("bot:sigma", REPORTS_TO, "bot:omega"),
+        ("bot-request:kappa", TARGET_BOT, "bot:gamma"),
+        (INSTANCE_RECORD, OPERATOR, "person:lisa"),
+    ]) {
+        let record = format!("r-{number}");
+        apply(
+            &mut state,
+            &created(&record, claim("f1", home, "a claim", 1)),
+        );
+        let stored = marked_stored_handle(value);
+        apply(&mut state, &write(&record, home, key, 1, &stored));
+    }
+    state
+}
+
+/// Who of everybody may write `key` on `thing`, when the write leaves `named` under it.
+fn takers(state: &State, thing: &str, key: &str, named: &str, creating: bool) -> Vec<&'static str> {
+    let thing = EntityId(thing.into());
+    let key = guarded().find(|held| *held == key).expect("a guarded key");
+    let runs = BTreeMap::new();
+    let chart = Chart::new(state, &[], &runs);
+    let asked = Asked {
+        chart: &chart,
+        home: &object(thing.as_str()),
+        thing: &thing,
+        named: named_in(&thing, &[(key.to_string(), named.to_string())].into()),
+        creating,
+    };
+    let bars = |bot: &str| asked.bars(key, &EntityId(bot.into()));
+    let mut bots = EVERYBODY.to_vec();
+    bots.retain(|bot| bars(bot).is_none());
+    bots.sort();
+    // **The refusal names the bots that may**, and never one that may not; it sends for no
+    // "whoever", and for the operator only where another bot will do as well.
+    for barred in EVERYBODY.iter().filter_map(|bot| bars(bot)) {
+        let Barred::NotYours { who, say, .. } = &barred else {
+            continue;
+        };
+        let known = who.iter().map(EntityId::as_str);
+        let known: BTreeSet<_> = known.filter(|bot| EVERYBODY.contains(bot)).collect();
+        let known: Vec<_> = known.into_iter().collect();
+        assert!(known.is_empty() || known == bots, "{key} on {thing}: {say}");
+        assert!(who.iter().all(|bot| say.contains(bot.as_str())), "{say}");
+        for word in ["whoever", "  ", "\n"] {
+            assert!(!say.contains(word), "{key} on {thing} says {word:?}: {say}");
+        }
+        let free = say.contains("a different identity");
+        assert_eq!(
+            say.contains("or the operator"),
+            free,
+            "{key} on {thing}: {say}"
+        );
+        let refused = asked.refuses(barred).to_string();
+        assert!(
+            refused.contains(key) && refused.contains(thing.as_str()),
+            "{refused}"
+        );
+    }
+    bots
+}
+
+#[test]
+fn each_key_says_who_may_write_it() {
+    let state = world();
+    let but = |bot: &str| {
+        let mut bots = EVERYBODY.to_vec();
+        bots.retain(|held| *held != bot);
+        bots.sort();
+        bots
+    };
+    // A bot does not move what binds it.
+    for key in [
+        THOUGHT_CAPACITY,
+        THOUGHT_BODY_CAP,
+        THOUGHT_AGES_AFTER_RUNS,
+        RULE_SEATS,
+        CLAIMS_ROLE,
+        REQUIRES_AGENT,
+        RECORD_CAPACITY,
+    ] {
+        assert_eq!(takers(&state, GAMMA, key, "5", false), but(GAMMA), "{key}");
+    }
+    let everybody = but("nobody");
+    let nobody: Vec<&str> = Vec::new();
+    let (kappa, lambda) = ("bot-request:kappa", "bot-request:lambda");
+    for (thing, key, named, creating, expected) in [
+        // The chain above a bot moves it, whoever is named.
+        (GAMMA, REPORTS_TO, OMEGA, false, vec![ALPHA, BETA]),
+        // One with no manager is adopted by the assistant, and a head places itself.
+        (DELTA, REPORTS_TO, BETA, false, vec![ASSISTANT]),
+        (ALPHA, REPORTS_TO, OMEGA, false, vec![ALPHA]),
+        // One being made is placed by the manager it names or a bot above that one.
+        (DELTA, REPORTS_TO, BETA, true, vec![ALPHA, BETA]),
+        (DELTA, REPORTS_TO, "", false, nobody.clone()),
+        // Nobody puts a bot under itself or under one of its reports.
+        (ALPHA, REPORTS_TO, GAMMA, false, nobody.clone()),
+        (GAMMA, REPORTS_TO, GAMMA, false, nobody.clone()),
+        // The operator is moved by the heads.
+        (
+            INSTANCE_RECORD,
+            OPERATOR,
+            "person:milhouse",
+            false,
+            vec![ALPHA, OMEGA],
+        ),
+        (
+            INSTANCE_RECORD,
+            OPERATOR_POSTERS,
+            BETA,
+            false,
+            vec![ALPHA, OMEGA],
+        ),
+        (
+            "topic:scrapbook",
+            OPERATOR_POSTERS,
+            BETA,
+            false,
+            everybody.clone(),
+        ),
+        // A request is written by those above its target, and the target stays.
+        (
+            kappa,
+            bot_request::DESIRED,
+            "running",
+            false,
+            vec![ALPHA, BETA],
+        ),
+        (kappa, TARGET_BOT, DELTA, false, nobody.clone()),
+        (lambda, TARGET_BOT, BETA, true, vec![ALPHA]),
+        (lambda, TARGET_BOT, DELTA, true, nobody.clone()),
+        (kappa, GENERATION, "7", false, nobody.clone()),
+        (kappa, bot_request::OBSERVED_STATE, "up", false, nobody),
+        // The same words on another thing are anybody's.
+        (
+            "topic:scrapbook",
+            bot_request::DESIRED,
+            "running",
+            false,
+            everybody.clone(),
+        ),
+        ("topic:scrapbook", GENERATION, "7", false, everybody),
+    ] {
+        let may = takers(&state, thing, key, named, creating);
+        assert_eq!(may, expected, "{key} on {thing}");
+    }
+}
+
+/// **A ceiling binds the bots that write into the thing.** `gamma` wrote a claim of the thread, so
+/// the bots above it set its ceilings; the assistant sets the one on its claims whatever it wrote.
+/// The claim that set a ceiling makes no writer, and a thread nobody wrote into binds nobody.
+#[test]
+fn a_ceiling_is_set_above_the_bots_it_binds() {
+    let mut state = world();
+    let writes = |state: &mut State, thing: &str, label: &str, bot: &str, sets: Option<&str>| {
+        let record = format!("{thing}-{label}");
+        let event = created(&record, claim(label, thing, "a note", 1));
+        let by = crate::log::Event::new("", 0, Some(Actor::Bot(EntityId(bot.into()))), event);
+        let _ = state.apply(&by);
+        if let Some(key) = sets {
+            apply(state, &write(&record, thing, key, 1, "5"));
+        }
+    };
+    let (thread, place) = ("thread:milhouse-moves", "place:leftorium");
+    writes(&mut state, thread, "f1", DELTA, Some(THOUGHT_CAPACITY));
+    let free = takers(&state, thread, THOUGHT_CAPACITY, "9", false);
+    assert_eq!(
+        free.len(),
+        EVERYBODY.len(),
+        "nobody wrote into it: {free:?}"
+    );
+    writes(&mut state, thread, "f2", GAMMA, None);
+    writes(&mut state, place, "f1", GAMMA, None);
+    for (thing, key, expected) in [
+        (thread, THOUGHT_CAPACITY, vec![ALPHA, BETA]),
+        (thread, THOUGHT_AGES_AFTER_RUNS, vec![ALPHA, BETA]),
+        (thread, RECORD_CAPACITY, vec![ALPHA, ASSISTANT, BETA]),
+        (place, RECORD_CAPACITY, vec![ALPHA, ASSISTANT, BETA]),
+    ] {
+        let may = takers(&state, thing, key, "9", false);
+        assert_eq!(may, expected, "{key} on {thing}");
+    }
+    // The assistant sets the one on claims although it wrote there itself, and not its own.
+    writes(&mut state, thread, "f3", ASSISTANT, None);
+    let may = takers(&state, thread, RECORD_CAPACITY, "9", false);
+    assert_eq!(may, [ALPHA, ASSISTANT, BETA]);
+    assert!(!takers(&state, ASSISTANT, RECORD_CAPACITY, "9", false).contains(&ASSISTANT));
+    // Elsewhere a thought's ceiling binds the thing alone.
+    let free = takers(&state, place, THOUGHT_CAPACITY, "9", false);
+    assert_eq!(free.len(), EVERYBODY.len(), "{free:?}");
+}
+
+#[test]
+fn a_walk_up_the_chart_ends_at_the_top_and_where_it_loops() {
+    let mut state = world();
+    let runs = BTreeMap::new();
+    let above = |state: &State, bot: &str| {
+        let chart = Chart::new(state, &[], &runs);
+        let above = chart.chain_above(&EntityId(bot.into())).into_iter();
+        above.map(|bot| bot.0).collect::<Vec<_>>()
+    };
+    assert_eq!(above(&state, GAMMA), [BETA, ALPHA]);
+    assert!(above(&state, ALPHA).is_empty() && above(&state, "bot:nobody").is_empty());
+    apply(
+        &mut state,
+        &created("r-9", claim("f1", ALPHA, "a claim", 1)),
+    );
+    let stored = marked_stored_handle(GAMMA);
+    apply(&mut state, &write("r-9", ALPHA, REPORTS_TO, 1, &stored));
+    assert_eq!(above(&state, GAMMA), [BETA, ALPHA]);
+    // A value that names no bot ends the walk.
+    apply(
+        &mut state,
+        &write("r-9", ALPHA, REPORTS_TO, 2, "whoever is free"),
+    );
+    assert_eq!(above(&state, GAMMA), [BETA, ALPHA]);
+
+    // A chart is read so far up and no further.
+    let links: Vec<_> = (0..2 * MAX_CHAIN).map(|n| format!("bot:{n}")).collect();
+    let things: Vec<_> = (links.iter())
+        .map(|handle| Thing {
+            handle,
+            ..Thing::default()
+        })
+        .collect();
+    let mut long = state_of(&things);
+    for (number, pair) in links.windows(2).enumerate() {
+        let record = format!("l-{number}");
+        apply(
+            &mut long,
+            &created(&record, claim("f1", &pair[0], "a claim", 1)),
+        );
+        let over = marked_stored_handle(&pair[1]);
+        apply(&mut long, &write(&record, &pair[0], REPORTS_TO, 1, &over));
+    }
+    assert_eq!(above(&long, &links[0]), links[1..=MAX_CHAIN]);
+}
+
+/// **The way on fits the act.** A head that stands is asked, and one that is being made is made bare
+/// first. With no head, the way to one is said.
+#[test]
+fn a_refusal_of_a_place_in_the_chart_fits_the_act() {
+    let state = world();
+    let runs = BTreeMap::new();
+    let chart = Chart::new(&state, &[], &runs);
+    let said = |chart: &Chart<'_>, thing: &str, key: &'static str, named: &str, creating: bool| {
+        let thing = EntityId(thing.into());
+        let asked = Asked {
+            chart,
+            home: &object(thing.as_str()),
+            thing: &thing,
+            named: named_in(&thing, &[(key.to_string(), named.to_string())].into()),
+            creating,
+        };
+        let barred = asked.bars(key, &EntityId(DELTA.into()));
+        asked.refuses(barred.expect("delta may not")).to_string()
+    };
+    let bare = "make it without reports_to";
+    let standing = said(&chart, ALPHA, REPORTS_TO, OMEGA, false);
+    assert!(
+        standing.contains(ALPHA) && !standing.contains(bare),
+        "{standing}"
+    );
+    let making = said(&chart, ALPHA, REPORTS_TO, OMEGA, true);
+    assert!(making.contains(bare) && making.contains(ALPHA), "{making}");
+    // The operator acts through the assistant, so a refusal that names it sends for nobody else.
+    let adopted = said(&chart, DELTA, REPORTS_TO, BETA, false);
+    assert!(
+        adopted.contains(ASSISTANT) && !adopted.contains("operator"),
+        "{adopted}"
+    );
+    let alone = state_of(&[Thing {
+        handle: INSTANCE_RECORD,
+        ..Thing::default()
+    }]);
+    let nobody = Chart::new(&alone, &[], &runs);
+    let headless = said(&nobody, INSTANCE_RECORD, OPERATOR_POSTERS, BETA, false);
+    assert!(
+        headless.contains("place a bot at the top of it"),
+        "{headless}"
+    );
+}

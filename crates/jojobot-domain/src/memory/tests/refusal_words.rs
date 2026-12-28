@@ -1,59 +1,15 @@
 //! What a refusal has to say whatever its wording: who may make the write, and the way on.
 
-use std::collections::BTreeMap;
-
 use crate::memory::document::refuses_a_merge_of_a_document_and_a_thing;
 use crate::memory::licensing::key_not_yours;
 use crate::memory::room::{CAP_IS_DELIBERATE, refuses_thought_over_cap, room_is_full};
 use crate::memory::{
-    EntityId, FactId, Lineage, MayWrite, MemoryError, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP,
-    THOUGHT_CAPACITY, refuses_merge_carrying,
+    EntityId, FactId, MemoryError, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
 };
 use crate::testing::build_fact;
 
 fn handle(text: &str) -> EntityId {
     EntityId(text.into())
-}
-
-/// **A refused key write names the bots that may make it** (rule 261), and when nobody may, the
-/// way on. It sends for no "whoever" and never for the operator, who acts through the assistant.
-#[test]
-fn a_refused_key_write_names_who_may_and_nobody_unnamed() {
-    let said = |may, allowed: &[&str]| {
-        let allowed: Vec<_> = allowed.iter().map(ToString::to_string).collect();
-        key_not_yours(&handle("bot:sigma"), "a_key", may, &allowed).to_string()
-    };
-    let rows = [
-        (
-            MayWrite::Superior,
-            &["bot:gamma", "bot:omega"][..],
-            &["bot:gamma", "bot:omega"][..],
-        ),
-        (MayWrite::Ancestor, &["bot:gamma"], &["bot:gamma"]),
-        (
-            MayWrite::Superior,
-            &[],
-            &["the handle of the bot it reports to"],
-        ),
-        (MayWrite::Subject, &[], &["only 'bot:sigma' itself"]),
-        (MayWrite::DifferentIdentity, &[], &["different identity"]),
-        (MayWrite::WritersSuperior, &[], &["under a manager"]),
-        (MayWrite::RequestSpec, &[], &["target_bot", "recorded"]),
-        (MayWrite::RequestSpec, &["bot:marge"], &["bot:marge"]),
-        (MayWrite::RequestStatus, &[], &["bound_app", "grant"]),
-        (MayWrite::RequestGeneration, &[], &["spec"]),
-    ];
-    for (may, allowed, words) in rows {
-        let said = said(may, allowed);
-        for word in words.iter().chain(&["a_key", "bot:sigma"]) {
-            assert!(said.contains(word), "{may:?} {word}: {said}");
-        }
-        for word in ["whoever", "  ", "\n"] {
-            assert!(!said.contains(word), "{may:?} says {word:?}: {said}");
-        }
-        let to_a_person = matches!(may, MayWrite::DifferentIdentity);
-        assert_eq!(said.contains("operator"), to_a_person, "{may:?}: {said}");
-    }
 }
 
 /// **A ceiling on thoughts is there on purpose, and its refusal says when to ask for a change.**
@@ -62,55 +18,13 @@ fn a_refused_key_write_names_who_may_and_nobody_unnamed() {
 fn only_a_ceiling_on_thoughts_is_told_when_it_may_change() {
     let gamma = handle("bot:gamma");
     let told = |key: &str| {
-        let refused = key_not_yours(&gamma, key, MayWrite::DifferentIdentity, &[]);
+        let refused = key_not_yours(&gamma, key, &[], "another bot may");
         refused.to_string().contains("the job of 'bot:gamma'")
     };
     for key in [THOUGHT_CAPACITY, THOUGHT_BODY_CAP, THOUGHT_AGES_AFTER_RUNS] {
         assert!(told(key), "{key}");
     }
     assert!(!told("rule_seats"));
-}
-
-/// **A refused merge sends for a bot only when one may make it**, and offers to archive the claim
-/// only when that opens the way. A request is told to stay where it is.
-#[test]
-fn a_refused_merge_offers_only_what_opens() {
-    let above = |bots: &[&str]| Lineage {
-        above: bots.iter().map(|bot| handle(bot)).collect(),
-        holds: ["reports_to", "target_bot"].map(String::from).into(),
-        ..Lineage::default()
-    };
-    let said = |duplicate: &str, survivor: &str, key: &str, lineage: &Lineage, own: &Lineage| {
-        let carried = BTreeMap::from([(key.to_string(), "x".to_string())]);
-        let (duplicate, survivor) = (handle(duplicate), handle(survivor));
-        let caller = handle("bot:lisa");
-        let refused = refuses_merge_carrying(
-            &caller,
-            &survivor,
-            &duplicate,
-            &carried,
-            Some(lineage),
-            Some(own),
-        );
-        refused.expect("lisa may not").to_string()
-    };
-    let (otto, nobody, lisa) = (above(&["bot:otto"]), above(&[]), above(&["bot:lisa"]));
-    let (scrapbook, theta) = ("topic:scrapbook", "bot-request:theta");
-    let named = said(scrapbook, theta, "desired", &otto, &lisa);
-    assert!(
-        named.contains("bot:otto") && named.contains("Ask one who may"),
-        "{named}"
-    );
-    let unnamed = said(scrapbook, theta, "desired", &nobody, &lisa);
-    assert!(!unnamed.contains("Ask one who may"), "{unnamed}");
-    let request = said(theta, scrapbook, "desired", &otto, &otto);
-    assert!(
-        request.contains("Leave 'bot-request:theta' where it is"),
-        "{request}"
-    );
-    for said in [&named, &unnamed, &request] {
-        assert!(!said.contains("  ") && !said.contains("ceiling"), "{said}");
-    }
 }
 
 /// **A document merged with a thing is told how to bring the two together by hand**, whichever

@@ -65,7 +65,6 @@ pub mod seats;
 mod stale_claim;
 pub use stale_claim::refuses_a_stale_revision;
 pub mod text_edit;
-pub mod thread_writers;
 pub mod types;
 pub mod unmapped;
 pub mod view_inputs;

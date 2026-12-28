@@ -1,4 +1,4 @@
-//! Who may write which key: the guarded-key table, the chart a license walks, and the refusals that follow.
+//! The keys that bind a bot, the chart, and who may move a bot in it.
 
 use super::*;
 
@@ -71,78 +71,6 @@ pub fn ages_after_runs_setting(fields: &BTreeMap<String, String>) -> Option<usiz
         .filter(|runs| *runs > 0)
 }
 
-/// **Who may write a key, relative to the thing it is written about.** A key
-/// the build ships declares one of these, and one predicate
-/// ([`refuses_unlicensed_write`] and its two twins) judges every write against
-/// it. There is no second mechanism: a key that needs a new relation adds an
-/// arm here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MayWrite {
-    /// **Only the thing itself.** A bot's own account of itself.
-    Subject,
-    /// **Only a different identity.** The thing a key binds cannot write it: a
-    /// ceiling only holds if raising it costs something other than asking.
-    DifferentIdentity,
-    /// **Only a bot above the thing on its chain.**
-    Ancestor,
-    /// **The chart's own relation.** A managed bot is moved only by its chain;
-    /// an unmanaged leaf is adopted only by the operator's assistant. A chart
-    /// head places itself. Nobody puts a thing under its own report, whoever
-    /// asks (decision log 381).
-    Superior,
-    /// **On a thread: only a bot above the bots that write into it; on anything
-    /// else: only a different identity.** A thread's ceiling binds the bots that
-    /// write into it, by a thought or by a live record, and a ceiling holds only if raising it
-    /// costs those bots something other than asking. So none of them sets it, and
-    /// a bot above one of them on the chart does. A thread nobody has written into
-    /// binds nobody yet, so any bot sets its first ceiling. A write that read no
-    /// chart is one nobody may make, as for the other chart relations.
-    ///
-    /// **A record ceiling binds the bots that wrote the records of any thing**,
-    /// not only a thread's thoughts: a caller that read those bots into the
-    /// lineage's `writers` has the same rule applied to a thing of any kind, and
-    /// a caller that did not has the different-identity rule off a thread.
-    WritersSuperior,
-    /// On the named record, only a chart head may write, including the first value.
-    Head {
-        /// The record this rule guards.
-        on: &'static str,
-    },
-    /// **On the record `on` names: anybody while the key is unheld; once it is
-    /// held, only the bot that heads the chart.** A key every instance needs
-    /// once, whose first writer cannot be told from any other bot, and whose
-    /// later value decides where mail lands. A bot heads the chart when nothing
-    /// is above it and something reports to it. With nobody at the head, a held
-    /// value is changed by nobody (rule 349: the way forward is a head, and the
-    /// refusal says so). **On any other record the key is nobody's business**:
-    /// the same word may mean something else on another thing.
-    HeadOnceHeld {
-        /// The handle of the one record this applies to.
-        on: &'static str,
-    },
-    /// **On a bot request: only a bot above its target, and the target never
-    /// moves.** On anything else the key is nobody's business, because the same
-    /// word may mean something else there ([`bot_request`]).
-    RequestSpec,
-    /// **On a bot request: no bot.** The app named in the request's
-    /// `bound_app` writes it, through its own grant ([`bot_request`]).
-    RequestStatus,
-    /// **On a bot request: nobody.** jojobot works it out from each write of the
-    /// spec ([`bot_request`]).
-    RequestGeneration,
-}
-
-/// **A key the build guards, and who may write it.** The table is the build's
-/// own and nothing a caller can reach: a declaration an MCP call could make
-/// would let a bot lock the others out of a key (rule 360).
-#[derive(Debug, Clone, Copy)]
-pub struct GuardedKey {
-    /// The key, as it is spelled on a record.
-    pub key: &'static str,
-    /// Who may write it, relative to the thing it is written about.
-    pub may: MayWrite,
-}
-
 /// **The key a bot's manager is written under.** The chart is a chain of these.
 pub const REPORTS_TO: &str = "reports_to";
 
@@ -168,17 +96,9 @@ pub const OPERATOR_POSTERS: &str = "operator_posters";
 pub const ASSISTANT: &str = "bot:assistant";
 
 /// **Whether this writer is the operator's assistant**, which adopts unmanaged
-/// bots and is exempt from the container writers' rule ([`MayWrite::WritersSuperior`]).
+/// bots and is exempt from the writers' rule on a record ceiling (rule 383).
 pub fn is_the_assistant(writer: &EntityId) -> bool {
     writer.as_str() == ASSISTANT
-}
-
-/// **The one bot exempt from the writers' rule on `key`**: the assistant on a
-/// record ceiling (rule 383), and nobody on any other key. The licence and the
-/// refusals that name who may both read it, so the two cannot disagree (rule
-/// 498).
-pub fn exempt_from_the_writers(key: &str) -> Option<&'static str> {
-    (key == capacity::RECORD_CAPACITY).then_some(ASSISTANT)
 }
 
 /// **The record the instance holds about itself**, the one [`OPERATOR`] is
@@ -186,104 +106,26 @@ pub fn exempt_from_the_writers(key: &str) -> Option<&'static str> {
 /// this process declares it, so a case pins the literal.
 pub const INSTANCE_RECORD: &str = "topic:instance";
 
-/// **The keys this build guards.** Its own room's capacity, its own thoughts'
-/// body cap, how long a thought of its own may go untouched, its own boot seats
-/// and the role its boot claims: each binds the thing it is read off, so each
-/// is a different-identity key. The capacity, the record capacity and the ageing
-/// of a thread are the exceptions: they bind the bots that write into the
-/// thread, so each is written by a bot above one of them. The record capacity
-/// binds the same way on any other kind that carries it. And the chart: who a bot reports to is changed only by a
-/// superior. And who the operator is:
-/// named by any bot while nobody is, changed afterwards only by the head of the
-/// chart.
-pub const GUARDED_KEYS: [GuardedKey; 20] = [
-    GuardedKey {
-        key: THOUGHT_CAPACITY,
-        may: MayWrite::WritersSuperior,
-    },
-    GuardedKey {
-        key: capacity::RECORD_CAPACITY,
-        may: MayWrite::WritersSuperior,
-    },
-    GuardedKey {
-        key: THOUGHT_BODY_CAP,
-        may: MayWrite::DifferentIdentity,
-    },
-    GuardedKey {
-        key: THOUGHT_AGES_AFTER_RUNS,
-        may: MayWrite::WritersSuperior,
-    },
-    GuardedKey {
-        key: RULE_SEATS,
-        may: MayWrite::DifferentIdentity,
-    },
-    GuardedKey {
-        key: CLAIMS_ROLE,
-        may: MayWrite::DifferentIdentity,
-    },
-    // A bot says its role claims need an agent. Like `claims_role` it binds the
-    // bot it is written on, so that bot cannot write it.
-    GuardedKey {
-        key: crate::session::role_agent::REQUIRES_AGENT,
-        may: MayWrite::DifferentIdentity,
-    },
-    GuardedKey {
-        key: REPORTS_TO,
-        may: MayWrite::Superior,
-    },
-    GuardedKey {
-        key: OPERATOR_POSTERS,
-        may: MayWrite::Head {
-            on: INSTANCE_RECORD,
-        },
-    },
-    GuardedKey {
-        key: OPERATOR,
-        may: MayWrite::HeadOnceHeld {
-            on: INSTANCE_RECORD,
-        },
-    },
-    GuardedKey {
-        key: bot_request::TARGET_BOT,
-        may: MayWrite::RequestSpec,
-    },
-    GuardedKey {
-        key: bot_request::DESIRED,
-        may: MayWrite::RequestSpec,
-    },
-    GuardedKey {
-        key: bot_request::MACHINE,
-        may: MayWrite::RequestSpec,
-    },
-    GuardedKey {
-        key: bot_request::MODEL,
-        may: MayWrite::RequestSpec,
-    },
-    GuardedKey {
-        key: bot_request::BOUND_APP,
-        may: MayWrite::RequestSpec,
-    },
-    GuardedKey {
-        key: bot_request::GENERATION,
-        may: MayWrite::RequestGeneration,
-    },
-    GuardedKey {
-        key: bot_request::OBSERVED_STATE,
-        may: MayWrite::RequestStatus,
-    },
-    GuardedKey {
-        key: bot_request::OBSERVED_GENERATION,
-        may: MayWrite::RequestStatus,
-    },
-    GuardedKey {
-        key: bot_request::RUNTIME_REF,
-        may: MayWrite::RequestStatus,
-    },
-    GuardedKey {
-        key: bot_request::LAST_RESULT,
-        may: MayWrite::RequestStatus,
-    },
+/// **The keys that bind the bots they are read off**: a room, seats, a role. Who may write each is
+/// an arm of the one rule in `log/claims/who.rs`, and nothing a caller can reach (rule 360).
+pub const CEILINGS: [&str; 7] = [
+    THOUGHT_CAPACITY,
+    capacity::RECORD_CAPACITY,
+    THOUGHT_BODY_CAP,
+    THOUGHT_AGES_AFTER_RUNS,
+    RULE_SEATS,
+    CLAIMS_ROLE,
+    crate::session::role_agent::REQUIRES_AGENT,
 ];
+
+/// The guarded keys of the chart, and of who the operator is.
+pub const OF_THE_CHART: [&str; 3] = [REPORTS_TO, OPERATOR_POSTERS, OPERATOR];
+
+/// **Whether a key binds a ceiling or the chart on every kind.** The keys of a bot request mean
+/// something on a request alone, so a record that sets one is no setting of a ceiling.
+pub fn binds(key: &str) -> bool {
+    CEILINGS.contains(&key) || OF_THE_CHART.contains(&key)
+}
 
 /// **Whether a fold, served as handles, names `subject` as its manager.** The
 /// one comparison every store's question "does anything report to this" makes,
@@ -291,18 +133,6 @@ pub const GUARDED_KEYS: [GuardedKey; 20] = [
 pub fn reports_to(fold: &BTreeMap<String, String>, subject: &EntityId) -> bool {
     fold.get(REPORTS_TO)
         .is_some_and(|manager| manager.trim() == subject.as_str())
-}
-
-/// **The guarded keys that bind a ceiling or the chart on every kind**, which
-/// are all of them but the rows that guard a bot request. Those mean something
-/// on a request alone, so a record that sets one is no setting of a ceiling.
-pub fn ceiling_keys() -> impl Iterator<Item = &'static GuardedKey> {
-    GUARDED_KEYS.iter().filter(|rule| {
-        !matches!(
-            rule.may,
-            MayWrite::RequestSpec | MayWrite::RequestStatus | MayWrite::RequestGeneration
-        )
-    })
 }
 
 /// **How far up a chain is read.** A chart deeper than this is a loop or a
@@ -325,28 +155,7 @@ pub struct Lineage {
     /// Whether another thing reports to the subject, making it a chart head
     /// when it has no manager. Asked only when giving an unmanaged thing a manager.
     pub has_reports: bool,
-    /// **The guarded keys the subject holds now.** Read for a write that touches
-    /// a key whose relation asks whether it is already held.
-    pub holds: std::collections::BTreeSet<String>,
-    /// **The bots that head the chart**: nothing above them, and something
-    /// reports to them. Read only for a write whose subject holds a key only the
-    /// head may change, because that is the one question that asks, and it is
-    /// what a refusal names.
-    pub heads: Vec<EntityId>,
-    /// **The bots that write into the subject**, decided once by
-    /// [`thread_writers`]: those that kept a thought in a thread (a claim on the
-    /// bot that draws a `connection` edge at it, whatever its status, because
-    /// archiving a thought is how a full room makes way and must not free the bot
-    /// from the ceiling), and those that wrote a live record of the subject.
-    pub writers: Vec<EntityId>,
-    /// **The bots above any of [`writers`](Self::writers) on their chains.**
-    pub above_writers: Vec<EntityId>,
 }
-
-/// What a write is judged against when its key's relation needs the chart.
-/// `None` is "not read", which such a key treats as "nobody may": a write that
-/// forgot to read the lineage fails closed.
-pub type Managers<'a> = Option<&'a Lineage>;
 
 /// **A walk up a chain, one read at a time.** The caller reads the manager of
 /// [`at`](Self::at), hands it to [`step`](Self::step), and repeats until `at`
@@ -396,68 +205,17 @@ pub fn manager_in(value: &str) -> Option<EntityId> {
     validate_form(&named).is_ok().then_some(named)
 }
 
-/// **Whether a write touches a key whose relation needs the chart read**, and
-/// the manager it names, if it names one. `Some` means the caller has to build
-/// a [`Lineage`] before asking; `None` means none of the keys here need one.
-pub fn chart_wanted(
-    subject: &EntityId,
-    keys: &[&GuardedKey],
-    written: &BTreeMap<String, String>,
-) -> Option<Option<EntityId>> {
-    keys.iter()
-        .any(|rule| {
-            matches!(
-                rule.may,
-                MayWrite::Ancestor
-                    | MayWrite::Superior
-                    | MayWrite::Head { .. }
-                    | MayWrite::HeadOnceHeld { .. }
-                    | MayWrite::WritersSuperior
-                    | MayWrite::RequestSpec
-            )
-        })
-        .then(|| {
-            // **A request has no manager of its own, so the bot it names is its
-            // target and nothing else**: a `reports_to` beside it would pick the
-            // chain that judges the target.
-            let named = match bot_request::is_request(subject) {
-                true => written.get(bot_request::TARGET_BOT),
-                false => written
-                    .get(REPORTS_TO)
-                    .or_else(|| written.get(bot_request::TARGET_BOT)),
-            };
-            named.and_then(|value| manager_in(value))
-        })
-}
-
-/// **The guarded keys a fold holds now**: a key with a value that is not blank.
-/// The one reading every store's [`Lineage::holds`] comes from, so they cannot
-/// come to disagree about what "held" means.
-pub fn held_guarded_keys(fold: &BTreeMap<String, String>) -> std::collections::BTreeSet<String> {
-    GUARDED_KEYS
-        .iter()
-        .filter(|rule| fold.get(rule.key).is_some_and(|v| !v.trim().is_empty()))
-        .map(|rule| rule.key.to_string())
-        .collect()
-}
-
-/// **Whether the bots that head the chart must be read** for a subject that
-/// holds `holds`: some key it holds is one only the head may change.
-/// A head-only key needs that answer before its first value too.
-pub fn heads_wanted(subject: &EntityId, holds: &std::collections::BTreeSet<String>) -> bool {
-    GUARDED_KEYS.iter().any(|rule| match rule.may {
-        MayWrite::Head { on } => subject.as_str() == on,
-        MayWrite::HeadOnceHeld { .. } => holds.contains(rule.key),
-        _ => false,
-    })
-}
-
-/// **Whether a write naming `fields` needs the chart read first.**
-pub fn needs_the_chart(
-    subject: &EntityId,
-    fields: &BTreeMap<String, String>,
-) -> Option<Option<EntityId>> {
-    chart_wanted(subject, &guarded_keys_in(fields), fields)
+/// **The bot a write names**: the manager, else the target of a request. A request has no manager
+/// of its own, so the bot it names is its target and nothing else: a `reports_to` beside it would
+/// pick the chain that judges the target.
+pub fn named_in(subject: &EntityId, written: &BTreeMap<String, String>) -> Option<EntityId> {
+    let named = match bot_request::is_request(subject) {
+        true => written.get(bot_request::TARGET_BOT),
+        false => written
+            .get(REPORTS_TO)
+            .or_else(|| written.get(bot_request::TARGET_BOT)),
+    };
+    named.and_then(|value| manager_in(value))
 }
 
 /// **The things folded into `survivor`, directly or through other folds.** Their
@@ -522,327 +280,107 @@ pub fn with_manager_served(
 }
 
 /// **Why a chart write is refused.**
-pub(super) enum Why {
+pub enum Why {
     /// The caller is not licensed.
     NotLicensed,
     /// The write would put `subject` under one of its own reports.
     Cycle(String),
 }
 
-/// **Whether the bots that write into a thing license `caller`**: not one of them,
-/// and, when there are any, above one of them on the chart.
-pub(super) fn writers_license(lineage: &Lineage, caller: &EntityId) -> bool {
-    !lineage.writers.contains(caller)
-        && (lineage.writers.is_empty() || lineage.above_writers.contains(caller))
-}
-
-/// **Whether `caller` may write a key declared as `may` about `subject`.**
-pub(super) fn licensed(
-    may: MayWrite,
-    key: &str,
-    subject: &EntityId,
-    caller: &EntityId,
-    lineage: Managers,
-) -> Result<(), Why> {
-    let yes = match may {
-        MayWrite::Subject => caller == subject,
-        MayWrite::DifferentIdentity => caller != subject,
-        // **Fails closed on a thread**, like the chart relations. Elsewhere the
-        // key is a different identity's, except a record ceiling, which also
-        // binds the bots that wrote the records of the thing when the caller
-        // read them into the lineage (see `Jojobot::refuses_a_filler_widening`).
-        MayWrite::WritersSuperior
-            if subject.kind() != Some(EntityKind::THREAD) && key != capacity::RECORD_CAPACITY =>
-        {
-            caller != subject
-        }
-        // **The assistant is exempt from the writers' rule on a record ceiling**,
-        // a thread's thought writers included, and from nothing else: a thing
-        // still does not set its own ceiling.
-        MayWrite::WritersSuperior if subject.kind() != Some(EntityKind::THREAD) => {
-            caller != subject
-                && (exempt_from_the_writers(key) == Some(caller.as_str())
-                    || lineage.is_none_or(|l| writers_license(l, caller)))
-        }
-        MayWrite::WritersSuperior => lineage.is_some_and(|l| {
-            writers_license(l, caller) || exempt_from_the_writers(key) == Some(caller.as_str())
-        }),
-        MayWrite::Ancestor => lineage.is_some_and(|l| l.above.contains(caller)),
-        // **Fails closed**: a write that forgot to read the lineage is one
-        // nobody may make, as for the other chart relations. A record the key
-        // is not guarded on is nobody's business, with or without a lineage.
-        MayWrite::Head { on } => {
-            subject.as_str() != on || lineage.is_some_and(|l| l.heads.contains(caller))
-        }
-        MayWrite::HeadOnceHeld { on } => {
-            subject.as_str() != on
-                || lineage.is_some_and(|l| !l.holds.contains(key) || l.heads.contains(caller))
-        }
-        MayWrite::RequestSpec => bot_request::spec_licensed(key, subject, caller, lineage),
-        MayWrite::RequestStatus | MayWrite::RequestGeneration => !bot_request::is_request(subject),
-        MayWrite::Superior => {
-            let Some(l) = lineage else {
-                return Err(Why::NotLicensed);
-            };
-            // **Nobody puts a thing under its own report, whoever asks.** The
-            // manager named may not be the thing, nor sit below it.
-            if let Some(named) = &l.named
-                && (named == subject || l.above_named.contains(subject))
-            {
-                return Err(Why::Cycle(named.to_string()));
-            }
-            match (l.above.is_empty(), &l.named) {
-                // A thing with a manager: only the bots above it change that.
-                (false, _) => l.above.contains(caller),
-                // A head places itself. Only the operator's assistant adopts
-                // an unmanaged leaf: adoption also grants its mailbox.
-                (true, Some(named)) => {
-                    if l.has_reports {
-                        caller == subject
-                    } else if l.creating {
-                        caller == named || l.above_named.contains(caller)
-                    } else {
-                        is_the_assistant(caller)
-                    }
-                }
-                // Nothing to change: no manager, and none named.
-                (true, None) => false,
+/// **Who may move a bot in the chart.** A managed bot is moved only by its chain; an unmanaged leaf
+/// is adopted only by the operator's assistant. A chart head places itself. Nobody puts a thing
+/// under its own report, whoever asks (decision log 381).
+pub fn may_place(subject: &EntityId, caller: &EntityId, l: &Lineage) -> Result<(), Why> {
+    // **Nobody puts a thing under its own report, whoever asks.** The
+    // manager named may not be the thing, nor sit below it.
+    if let Some(named) = &l.named
+        && (named == subject || l.above_named.contains(subject))
+    {
+        return Err(Why::Cycle(named.to_string()));
+    }
+    let yes = match (l.above.is_empty(), &l.named) {
+        // A thing with a manager: only the bots above it change that.
+        (false, _) => l.above.contains(caller),
+        // A head places itself. Only the operator's assistant adopts
+        // an unmanaged leaf: adoption also grants its mailbox.
+        (true, Some(named)) => {
+            if l.has_reports {
+                caller == subject
+            } else if l.creating {
+                caller == named || l.above_named.contains(caller)
+            } else {
+                is_the_assistant(caller)
             }
         }
+        // Nothing to change: no manager, and none named.
+        (true, None) => false,
     };
     yes.then_some(()).ok_or(Why::NotLicensed)
 }
 
-/// **The bots that may make a write**, for a refusal to name (rule 261).
-pub(super) fn who_may_write(
-    may: MayWrite,
-    key: &str,
-    subject: &EntityId,
-    lineage: Managers,
-) -> Vec<String> {
-    let names = |bots: &[EntityId]| bots.iter().map(ToString::to_string).collect::<Vec<_>>();
-    match (may, lineage) {
-        (MayWrite::Ancestor, Some(l)) => names(&l.above),
-        (MayWrite::Head { .. } | MayWrite::HeadOnceHeld { .. }, Some(l)) => names(&l.heads),
-        (MayWrite::WritersSuperior, Some(l)) => l
-            .above_writers
-            .iter()
-            .filter(|bot| !l.writers.contains(bot))
-            .map(ToString::to_string)
-            // **The exempt bot is named unless it is the thing itself**: a thing
-            // does not set its own ceiling, so naming it would name a bot the
-            // licence refuses.
-            .chain(
-                exempt_from_the_writers(key)
-                    .filter(|bot| *bot != subject.as_str())
-                    .filter(|bot| !l.above_writers.iter().any(|above| above.as_str() == *bot))
-                    .map(str::to_string),
-            )
-            .collect(),
-        (MayWrite::RequestSpec, Some(l)) => bot_request::who_may_spec(key, l),
-        (MayWrite::Superior, Some(l)) if !l.above.is_empty() => names(&l.above),
+/// **The bots that may place `subject`**, and the sentence that says so (rule 261). The operator is
+/// never named: the assistant holds the head of the chart, above every bot that has a chain.
+pub fn who_may_place(subject: &EntityId, l: &Lineage) -> (Vec<EntityId>, String) {
+    let allowed = match &l.named {
+        _ if !l.above.is_empty() => l.above.clone(),
         // The head of a chart places itself, so it is the one the refusal names.
-        (MayWrite::Superior, Some(l)) if l.has_reports && l.named.is_some() => {
-            vec![subject.to_string()]
-        }
-        (MayWrite::Superior, Some(l)) if l.creating => l
-            .named
-            .iter()
-            .chain(&l.above_named)
-            .map(ToString::to_string)
-            .collect(),
-        (MayWrite::Superior, Some(l)) if l.named.is_some() => vec![ASSISTANT.to_string()],
-        _ => Vec::new(),
-    }
-}
-
-/// **The relation a refusal is worded for.** A key licensed to the writers'
-/// superiors reads as a different identity's on anything but a thread, which is
-/// how it is judged there. A record ceiling reads as the writers' when the
-/// lineage names the bots that wrote the records of the thing.
-pub(super) fn worded_for(may: MayWrite, subject: &str, key: &str, lineage: Managers) -> MayWrite {
-    let judged_by_writers = subject.starts_with("thread:")
-        || (key == capacity::RECORD_CAPACITY && lineage.is_some_and(|l| !l.writers.is_empty()));
-    match may {
-        MayWrite::WritersSuperior if !judged_by_writers => MayWrite::DifferentIdentity,
-        other => other,
-    }
-}
-
-/// **Who may write, in words**, for a refusal to name them. The bots are
-/// named, and the operator never is: the assistant holds the head of the chart,
-/// above every bot that has a chain.
-pub(super) fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> String {
-    let bots = || allowed.join(", ");
-    match may {
-        MayWrite::Subject => format!("only '{subject}' itself may write it"),
-        MayWrite::DifferentIdentity => {
-            "only a different identity may raise or lower it: ask another bot, or the operator".to_string()
-        }
-        MayWrite::Head { .. } if allowed.is_empty() =>
-            "only a bot that heads the chart may write it, including its first value; no bot heads the chart yet".to_string(),
-        MayWrite::Head { .. } => format!("only the bot that heads the chart may write it: {}", bots()),
-        MayWrite::HeadOnceHeld { .. } if allowed.is_empty() => format!(
-            "it is already set on '{subject}', and only the bot that heads the chart may change \
-             or remove it. No bot heads the chart yet: place a bot at the top of it, a bot with \
-             reports and nothing above it, and that bot can make the change"
+        Some(_) if l.has_reports => vec![subject.clone()],
+        Some(named) if l.creating => [vec![named.clone()], l.above_named.clone()].concat(),
+        Some(_) => vec![EntityId(ASSISTANT.to_string())],
+        None => Vec::new(),
+    };
+    let say = match allowed.as_slice() {
+        [] => format!(
+            "no bot is recorded above '{subject}' to write it. To give it a first manager, write \
+             {REPORTS_TO} on it with the handle of the bot it reports to"
         ),
-        MayWrite::HeadOnceHeld { .. } => format!(
-            "it is already set on '{subject}', and only the bot that heads the chart may change \
-             or remove it: {}",
-            bots()
+        [head] if l.creating && head == subject => format!(
+            "others report to it already, so it heads a chart, and a head is placed by itself: make \
+             it without {REPORTS_TO}, then write {REPORTS_TO} as '{subject}'"
         ),
-        MayWrite::WritersSuperior if allowed.is_empty() => format!(
-            "no bot is recorded above the bots that write into '{subject}', and none of them \
-             may write it: place one of them under a manager, and that manager can"
-        ),
-        MayWrite::WritersSuperior if allowed.iter().any(|bot| bot == ASSISTANT) => format!(
-            "none of the bots that write into '{subject}' may write it, only a bot above one of \
-             them or the assistant, which holds the head of the chart: {}",
-            bots()
-        ),
-        MayWrite::WritersSuperior => format!(
-            "none of the bots that write into '{subject}' may write it, only a bot above one of \
-             them: {}",
-            bots()
-        ),
-        MayWrite::RequestSpec if allowed.is_empty() => format!(
-            "no bot is recorded above the target of '{subject}' to write it, or the request \
-             already holds its target_bot, which is fixed once set. Name a target_bot that has a \
-             manager recorded, or place that bot under a manager first"
-        ),
-        MayWrite::RequestSpec => format!(
-            "only a bot above the target of '{subject}' may write it: {}",
-            bots()
-        ),
-        MayWrite::RequestStatus => format!(
-            "no bot writes it: only the app named in the bound_app of '{subject}' does, through \
-             its own grant"
-        ),
-        MayWrite::RequestGeneration => format!(
-            "no one writes it: jojobot works it out from each write of the spec of '{subject}'"
-        ),
-        MayWrite::Ancestor | MayWrite::Superior if allowed.is_empty() => {
-            format!(
-                "no bot is recorded above '{subject}' to write it. To give it a first manager, \
-                 send the handle of the bot it reports to"
-            )
-        }
-        MayWrite::Ancestor => format!("only a bot above '{subject}' may write it: {}", bots()),
-        MayWrite::Superior => format!(
+        bots => format!(
             "only the bots that may place '{subject}' in the chart may write it: {}",
-            bots()
+            listed(bots)
         ),
-    }
+    };
+    (allowed, say)
+}
+
+pub fn listed(bots: &[EntityId]) -> String {
+    let names: Vec<_> = bots.iter().map(EntityId::as_str).collect();
+    names.join(", ")
 }
 
 /// **A key somebody else has to write** (rule 261): whose it is, and what opens the way when
 /// nobody holds it.
-pub(super) fn key_not_yours(
+pub fn key_not_yours(
     subject: &EntityId,
     key: &str,
-    may: MayWrite,
-    allowed: &[String],
+    allowed: &[EntityId],
+    who: &str,
 ) -> MemoryError {
-    let who = who_may(may, subject.as_str(), allowed);
     let mut say = format!("'{key}' on '{subject}' is not yours to write: {who}");
-    if matches!(allowed, [head] if head == subject.as_str()) {
-        say += &format!(
-            ". Others report to it already, so it heads a chart, and a head is placed by itself: \
-             make it without {key}, then write {key} as that bot"
-        );
-    }
     // A thought's ceiling is there on purpose.
     if [THOUGHT_CAPACITY, THOUGHT_BODY_CAP, THOUGHT_AGES_AFTER_RUNS].contains(&key) {
         say += &format!(". Ask for a change only when the job of '{subject}' has changed");
     }
-    let named = Shown::Words(allowed.to_vec());
+    let named = Shown::Words(allowed.iter().map(ToString::to_string).collect());
     let refused = decline("KeyNotYours", subject, say);
     refused.showing("who_may", named).into()
 }
 
 /// **A chart write that would put a bot under one of its own reports**, refused whoever asks
-/// (decision log 381).
-fn chart_cycle(subject: &EntityId, manager: impl std::fmt::Display) -> MemoryError {
+/// (decision log 381). A write names the manager, and a merge brings the one the duplicate had.
+pub fn chart_cycle(subject: &EntityId, manager: &str, merging: bool) -> MemoryError {
+    let way = match merging {
+        true => "Move",
+        false => "Name a manager that is not at or below it, or move",
+    };
     let say = format!(
-        "naming '{manager}' as the manager of '{subject}' would put '{subject}' under one of its \
-         own reports. Name a manager that is not at or below it, or move '{manager}' out from under \
-         '{subject}' first"
+        "this would make '{manager}' the manager of '{subject}', and '{manager}' is at or below \
+         '{subject}' in the chart. {way} '{manager}' out from under '{subject}' first"
     );
     decline("ChartCycle", subject, say).into()
-}
-
-/// **The refusal for a key `caller` may not write about `subject`.**
-pub(super) fn refusal(
-    why: Why,
-    rule: &GuardedKey,
-    subject: &EntityId,
-    lineage: Managers,
-) -> MemoryError {
-    match why {
-        Why::Cycle(manager) => chart_cycle(subject, manager),
-        Why::NotLicensed => key_not_yours(
-            subject,
-            rule.key,
-            worded_for(rule.may, subject.as_str(), rule.key, lineage),
-            &who_may_write(rule.may, rule.key, subject, lineage),
-        ),
-    }
-}
-
-/// **The guarded keys a bag of fields names**, in the table's order.
-pub fn guarded_keys_in(fields: &BTreeMap<String, String>) -> Vec<&'static GuardedKey> {
-    GUARDED_KEYS
-        .iter()
-        .filter(|rule| fields.contains_key(rule.key))
-        .collect()
-}
-
-/// **A key may only be moved by whom it declares.** `moved` is the guarded keys the write moves on
-/// `subject`, and `caller` is who moves them.
-pub fn refuses_unlicensed(
-    moved: &[&GuardedKey],
-    subject: &EntityId,
-    caller: &EntityId,
-    lineage: Managers,
-) -> Option<MemoryError> {
-    moved.iter().find_map(|rule| {
-        let why = licensed(rule.may, rule.key, subject, caller, lineage).err()?;
-        Some(refusal(why, rule, subject, lineage))
-    })
-}
-
-/// **A merge cannot carry a guarded key onto a thing the caller may not write
-/// it on.**
-///
-/// A merge folds everything the duplicate holds onto the survivor, so merging a
-/// thing that carries a guarded key into a survivor the caller is not licensed
-/// to write it on sets that key through a door [`refuses_unlicensed_write`]
-/// does not watch. `survivor` and `duplicate` are both handles as they answer
-/// now, and `carried` is what the duplicate holds, read in the same act as the
-/// merge: a read taken before it leaves a gap a second session of the same bot
-/// can write a key into.
-///
-/// `None` is not "allowed" so much as "not this merge's business": a duplicate
-/// carrying no guarded key, or a survivor the caller may write it on, has
-/// nothing here to refuse.
-pub fn refuses_merge_carrying(
-    caller: &EntityId,
-    survivor: &EntityId,
-    duplicate: &EntityId,
-    carried: &BTreeMap<String, String>,
-    lineage: Managers,
-    duplicate_lineage: Managers,
-) -> Option<MemoryError> {
-    refuses_merge_carrying_by(
-        &GUARDED_KEYS,
-        caller,
-        survivor,
-        duplicate,
-        carried,
-        lineage,
-        duplicate_lineage,
-    )
 }
 
 /// **A merge cannot fold a bot into one that sits below it in the chart.**
@@ -851,8 +389,7 @@ pub fn refuses_merge_carrying(
 /// bot's manager included. A bot that reports to the duplicate then reports to
 /// the survivor, so when the survivor is itself that bot's report, directly or
 /// through the chain, the survivor becomes its own manager. No key the duplicate
-/// carries says so, which is why [`refuses_merge_carrying`] cannot see it: the
-/// loop is made by the forwarding alone. `above_survivor` is the chain above the
+/// carries says so: the loop is made by the forwarding alone. `above_survivor` is the chain above the
 /// survivor, read in the same act as the merge, and the merge is refused with
 /// the cycle refusal when the duplicate is on it. `None` is not "allowed" so much
 /// as "not this check's business": a duplicate on nobody's chain above the
@@ -862,84 +399,12 @@ pub fn refuses_merge_below_the_duplicate(
     duplicate: &EntityId,
     above_survivor: &[EntityId],
 ) -> Option<MemoryError> {
-    above_survivor
-        .contains(duplicate)
-        .then(|| chart_cycle(survivor, duplicate))
-}
-
-/// [`refuses_merge_carrying`] against a table of the caller's choosing.
-pub fn refuses_merge_carrying_by(
-    table: &[GuardedKey],
-    caller: &EntityId,
-    survivor: &EntityId,
-    duplicate: &EntityId,
-    carried: &BTreeMap<String, String>,
-    lineage: Managers,
-    duplicate_lineage: Managers,
-) -> Option<MemoryError> {
-    if duplicate == survivor {
-        return None;
-    }
-    // **A request's own keys are judged on the request**, whatever the
-    // survivor is: a survivor that is no request licenses them for anyone,
-    // so a spec would land on it unjudged. The generation and the status
-    // are nobody's, which refuses the fold of a request for every caller.
-    // The refusal names the same thing and chart that judged the key.
-    let judged_on = |rule: &GuardedKey| {
-        let on_the_request = bot_request::is_request(duplicate)
-            && matches!(
-                rule.may,
-                MayWrite::RequestSpec | MayWrite::RequestStatus | MayWrite::RequestGeneration
-            );
-        match on_the_request {
-            true => (duplicate, duplicate_lineage),
-            false => (survivor, lineage),
-        }
-    };
-    let mut barred: Vec<&GuardedKey> = Vec::new();
-    for rule in table.iter().filter(|rule| carried.contains_key(rule.key)) {
-        let (judged, chart) = judged_on(rule);
-        match licensed(rule.may, rule.key, judged, caller, chart) {
-            Ok(()) => {}
-            // A merge that would invert the chart is the chart's own refusal.
-            Err(why @ Why::Cycle(_)) => return Some(refusal(why, rule, survivor, lineage)),
-            Err(Why::NotLicensed) => barred.push(rule),
-        }
-    }
-    let first = barred.first()?;
-    let (judged, chart) = judged_on(first);
-    // **The route of taking the keys off the duplicate is named only when it
-    // opens**: the clear meets the same licence, asked of the duplicate.
-    let clear_opens = barred
-        .iter()
-        .all(|rule| licensed(rule.may, rule.key, duplicate, caller, duplicate_lineage).is_ok());
-    let keys: Vec<_> = barred.iter().map(|rule| rule.key).collect();
-    let keys = keys.join(", ");
-    let allowed = who_may_write(first.may, first.key, judged, chart);
-    let may = worded_for(first.may, judged.as_str(), first.key, chart);
-    let who = who_may(may, judged.as_str(), &allowed);
-    let ask = match allowed.is_empty() {
-        true => "",
-        false => ". Ask one who may to make this merge",
-    };
-    let mut say = format!(
-        "'{duplicate}' carries {keys}, and merging it into '{survivor}' would write that there: \
-         {who}{ask}"
-    );
-    if judged == duplicate {
-        say = format!(
-            "'{duplicate}' is a bot request and carries {keys}, which no bot may move onto \
-             '{survivor}': its target_bot is fixed, jojobot writes its generation and the bound app \
-             its status. Leave '{duplicate}' where it is, or make a new request for the bot"
+    above_survivor.contains(duplicate).then(|| {
+        let say = format!(
+            "'{duplicate}' is above '{survivor}' in the chart, so this merge would put '{survivor}' \
+             above itself. Merge '{survivor}' into '{duplicate}' instead, or move '{survivor}' out \
+             from under '{duplicate}' first"
         );
-    } else if clear_opens {
-        // Archived and not cleared: the merge judges every key a claim wrote, and a clear is a
-        // write.
-        say += &format!(
-            ". Or archive the claim that sets {keys} on '{duplicate}' first: update_fact it with \
-             status archived, then merge again"
-        );
-    }
-    let refused = decline("MergeCarriesGuardedKeys", duplicate, say);
-    Some(refused.showing("who_may", Shown::Words(allowed)).into())
+        decline("ChartCycle", survivor, say).into()
+    })
 }

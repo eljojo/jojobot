@@ -13,7 +13,7 @@ use super::super::{ObjectId, Record, RunId, State};
 use crate::actor::Actor;
 use crate::memory::{
     self, ChainWalk, EdgeShape, EntityId, EntityKind, FactStatus, Lineage, REPORTS_TO, capacity,
-    review, thread_writers, types::DeclaredType,
+    review, types::DeclaredType,
 };
 
 pub(in crate::log::claims) struct Chart<'a> {
@@ -78,7 +78,7 @@ impl<'a> Chart<'a> {
     }
 
     /// The bots above `start` on its `reports_to` chain, nearest first.
-    pub(super) fn chain_above(&self, start: &EntityId) -> Vec<EntityId> {
+    pub(in crate::log::claims) fn chain_above(&self, start: &EntityId) -> Vec<EntityId> {
         let mut walk = ChainWalk::from(start);
         while let Some(at) = walk.at().cloned() {
             let held = self.fold(&at);
@@ -97,7 +97,7 @@ impl<'a> Chart<'a> {
 
     /// **The bots that head the chart**: each manager something reports to that
     /// has no manager of its own; the `live` reading leaves archived things out.
-    pub(super) fn heads(&self, live: bool) -> Vec<EntityId> {
+    pub(in crate::log::claims) fn heads(&self, live: bool) -> Vec<EntityId> {
         let counts = |o: &ObjectId| !live || self.state.object(o).is_some_and(|b| !b.archived);
         let managers: BTreeSet<EntityId> = self
             .state
@@ -159,75 +159,56 @@ impl<'a> Chart<'a> {
         )
     }
 
-    /// **The bots that write into `subject`**: those that kept a thought in a
-    /// thread (a claim on the bot, written by the bot, drawing a connection at
-    /// it, whatever became of it), then those that first wrote a live fill of
-    /// it. A fill is a live record that takes a slot and sets no guarded key,
-    /// now or once.
-    fn writers(&self, subject: &EntityId, home: &ObjectId) -> Vec<EntityId> {
-        let mut thoughts = Vec::new();
-        if subject.kind() == Some(EntityKind::THREAD) {
-            for (_, record) in self.state.all_records() {
-                let claim = &record.claim;
-                let Some(bot) = self.state.handle_of(&claim.home) else {
-                    continue;
-                };
-                let points_at_it = claim.edge.as_ref().is_some_and(|(shape, object)| {
-                    shape == EdgeShape::Connection.as_token()
-                        && self.state.survivor(object) == self.state.survivor(home)
-                });
-                // A thought is a claim the bot wrote itself: one no bot is known to
-                // have written is its own.
-                let by_itself =
-                    !super::limits::record_by_another(self.state, &claim.home, record, self.runs);
-                // **An archived bot writes nothing**, so its thought makes no writer.
-                let stands = self
-                    .state
-                    .object(self.state.survivor(&claim.home))
-                    .is_some_and(|body| !body.archived);
-                if points_at_it
-                    && by_itself
-                    && stands
-                    && bot.kind() == Some(EntityKind::BOT)
-                    && !thoughts.contains(&bot)
-                {
-                    thoughts.push(bot);
-                }
-            }
-        }
-        let mut fills = Vec::new();
-        for record_id in self.state.active_records(home) {
-            let Some(record) = self.state.record(record_id) else {
-                continue;
-            };
-            if record.claim.status != FactStatus::Active {
-                continue;
-            }
-            let streams = self.state.streams_written_by(record_id);
-            let sets_a_guarded_key = streams.iter().any(|(object, key)| {
-                self.state.survivor(object) == self.state.survivor(home)
-                    && memory::ceiling_keys().any(|rule| rule.key == key.0)
+    /// **The bots a ceiling of `subject` binds**: on a thread, those that kept a thought in it, one
+    /// they wrote on themselves that draws a connection at it, whatever became of it; and those that
+    /// wrote one of its live claims. A claim that takes no slot, or that set a guarded key, now or
+    /// once, makes no writer. An archived bot writes nothing.
+    pub(in crate::log::claims) fn writers(
+        &self,
+        subject: &EntityId,
+        home: &ObjectId,
+    ) -> Vec<EntityId> {
+        let state = self.state;
+        let home = state.survivor(home);
+        let a_thread = subject.kind() == Some(EntityKind::THREAD);
+        let kept = a_thread.then(|| state.all_records()).into_iter().flatten();
+        let thoughts = kept.filter_map(|(_, held)| {
+            let claim = &held.claim;
+            let bot = state.handle_of(&claim.home)?;
+            let drawn = claim.edge.as_ref().is_some_and(|(shape, object)| {
+                shape == EdgeShape::Connection.as_token() && state.survivor(object) == home
             });
-            let takes_no_slot = streams
-                .iter()
-                .any(|(_, key)| key.0 == capacity::ENGINE_RECORD || key.0 == review::REVIEW_MARK);
-            if sets_a_guarded_key || takes_no_slot {
-                continue;
-            }
-            if let Some(writer) = self.writer_of(record)
-                && !fills.contains(&writer)
-            {
-                fills.push(writer);
+            let stands = |bot: &ObjectId| state.object(bot).is_some_and(|body| !body.archived);
+            let writes = drawn
+                && bot.kind() == Some(EntityKind::BOT)
+                && stands(state.survivor(&claim.home))
+                && !super::limits::record_by_another(state, &claim.home, held, self.runs);
+            writes.then_some(bot)
+        });
+        let fills = state.active_records(home).into_iter().filter_map(|record| {
+            let held = state.record(record)?;
+            let counts = |(object, key): &(ObjectId, _)| {
+                let key: &crate::log::claims::KeyId = key;
+                let sets = state.survivor(object) == home && memory::binds(&key.0);
+                !sets && ![capacity::ENGINE_RECORD, review::REVIEW_MARK].contains(&key.0.as_str())
+            };
+            let fills = held.claim.status == FactStatus::Active
+                && state.streams_written_by(record).iter().all(counts);
+            fills.then(|| self.writer_of(held))?
+        });
+        let mut writers = Vec::new();
+        for bot in thoughts.chain(fills) {
+            if !writers.contains(&bot) {
+                writers.push(bot);
             }
         }
-        thread_writers::thread_writers(&thoughts, &fills)
+        writers
     }
 
     /// **The lineage of a write about `subject`** that names `named` as manager.
     pub(in crate::log::claims) fn lineage(
         &self,
         subject: &EntityId,
-        home: &ObjectId,
         named: Option<EntityId>,
     ) -> Lineage {
         // A request is judged by its target's chain, not its own.
@@ -240,26 +221,19 @@ impl<'a> Chart<'a> {
             .map(|manager| self.chain_above(manager))
             .unwrap_or_default();
         let has_reports = above.is_empty() && named.is_some() && self.has_reports(subject);
-        let holds = memory::held_guarded_keys(&self.fold(subject));
-        let heads = if memory::heads_wanted(subject, &holds) {
-            self.heads(false)
-        } else {
-            Vec::new()
-        };
-        let writers = self.writers(subject, home);
-        let above_writers = thread_writers::above_the_writers(
-            writers.iter().map(|writer| self.chain_above(writer)),
-        );
         Lineage {
             creating: false,
             above,
             named,
             above_named,
             has_reports,
-            holds,
-            heads,
-            writers,
-            above_writers,
         }
+    }
+}
+
+impl State {
+    /// **The bots that head the chart**, for whoever asks outside a write ([`Chart::heads`]).
+    pub fn chart_heads(&self, live: bool) -> Vec<EntityId> {
+        Chart::new(self, &self.declared_types(), &Default::default()).heads(live)
     }
 }

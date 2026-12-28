@@ -187,12 +187,7 @@ fn decided(
         creating: door.creating,
     }
     .hold()?;
-    let day = now
-        .fact(&laid.record)
-        .expect("the claim stands")
-        .recorded_at;
-    let numbered = state.generation_events(&laid.events, declared, day, job::fresh_record);
-    Ok([given_up.into_iter().collect(), laid.events, numbered].concat())
+    Ok([given_up.into_iter().collect(), laid.events].concat())
 }
 
 pub fn prepare(

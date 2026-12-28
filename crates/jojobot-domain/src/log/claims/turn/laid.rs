@@ -264,6 +264,12 @@ impl Laid {
         self.targets = targets;
     }
 
+    /// Whether the write names `key`, to set it or to take it off, in either bag.
+    pub fn names(&self, key: &str) -> bool {
+        let mut sent = self.patch.fields.keys().chain(&self.patch.clear_fields);
+        sent.any(|sent| sent.trim() == key)
+    }
+
     /// Whether the thing itself holds `key` by this write.
     pub fn sets(&self, key: &str) -> bool {
         self.classes

@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 
 use super::super::job::SizeMeasure;
 use super::super::prepare::{self, chart::Chart, limits, limits::ClaimSize};
+use super::super::who::{self, Asked};
 use super::super::{ClaimBody, ClaimEvent, HeldRecord, KeyId, State};
 use super::Fields;
 use super::laid::{Laid, told};
 use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
 use crate::memory::{
-    self, EntityId, EntityKind, Fact, FactStatus, GUARDED_KEYS, MayWrite, MemoryError, Shown,
-    authorship, capacity, readiness, seats, types::DeclaredType,
+    self, EntityId, EntityKind, Fact, FactStatus, MemoryError, Shown, authorship, bot_request,
+    capacity, readiness, seats, types::DeclaredType,
 };
 
 /// One write, and what it is judged by.
@@ -51,15 +52,7 @@ impl Rules<'_> {
             let lease = crate::session::role_state(Some(&was.fields(home, declared)));
             memory::refuses_role_write(&role, patch.role_move.as_ref(), &patch.fields, &lease)
         }))?;
-        // The number of a request is jojobot's own, so nobody takes it back.
-        let withdrawn = laid
-            .before
-            .as_ref()
-            .filter(|_| fact.status == FactStatus::Archived);
-        told(withdrawn.and_then(|claim| {
-            memory::bot_request::refuses_withdrawing_the_generation(&laid.handle, &claim.fields)
-        }))?;
-        told(self.the_apps_own())?;
+        told(self.no_callers(&fact))?;
         told(self.licence(&before, &after))?;
         told(laid.refused.clone())?;
         self.has_a_seat(&fact, &before)?;
@@ -102,54 +95,48 @@ impl Rules<'_> {
         Chart::new(state, self.declared, self.runs)
     }
 
-    /// **What an app saw is that app's to say.** On a request bound to an app, nobody else writes
-    /// or takes off the keys of its status. An app whose grant is gone is stopped at its own door.
-    fn the_apps_own(&self) -> Option<MemoryError> {
-        let (laid, bound) = (
-            self.laid,
-            self.was.object(&self.laid.home)?.bound_to.as_ref()?,
-        );
-        let keys = laid
-            .patch
-            .fields
-            .keys()
-            .chain(&laid.patch.clear_fields)
-            .map(|key| key.trim());
-        let own = |key: &&str| memory::bot_request::STATUS_KEYS.contains(key);
-        let key = keys.into_iter().find(own)?;
-        let theirs =
-            memory::bot_request::is_request(&laid.handle) && *self.by != Actor::App(bound.clone());
-        theirs.then(|| {
-            MemoryError::InvalidFact(format!(
-                "'{key}' on {} belongs to the app the thing is bound to, and only that app writes it",
-                laid.handle
-            ))
-        })
+    /// **What no caller writes of a bot request.** jojobot works out its number, so nobody takes the
+    /// claim that holds only the number back; and what a bound app saw is that app's to say, so
+    /// nobody else names those keys. An app whose grant is gone is stopped at its own door.
+    fn no_callers(&self, fact: &Fact) -> Option<MemoryError> {
+        let laid = self.laid;
+        if !bot_request::is_request(&laid.handle) {
+            return None;
+        }
+        let withdrawn = laid.before.as_ref().is_some_and(|claim| {
+            fact.status == FactStatus::Archived
+                && bot_request::sets_only_the_generation(&claim.fields)
+        });
+        let bound = self.was.object(&laid.home)?.bound_to.clone();
+        let theirs = bound.is_some_and(|app| *self.by != Actor::App(app));
+        let status = bot_request::STATUS_KEYS.into_iter();
+        let mut status = status.filter(|key| theirs && laid.names(key));
+        let key = withdrawn
+            .then_some(bot_request::GENERATION)
+            .or_else(|| status.next())?;
+        Some(
+            self.asked(&self.chart(self.was), &Fields::new())
+                .not_yours(key),
+        )
+    }
+
+    /// The write, asked about who may write its keys. `written` is where the bot it names stands.
+    fn asked<'s>(&'s self, chart: &'s Chart<'s>, written: &Fields) -> Asked<'s> {
+        Asked {
+            chart,
+            thing: &self.laid.handle,
+            home: &self.laid.home,
+            named: memory::named_in(&self.laid.handle, written),
+            creating: self.creating,
+        }
     }
 
     /// **Who may move the keys this write moves.** A key the caller names with another value than
-    /// the thing holds counts as moved, whatever bag it came in, and the number of a request is
-    /// never a caller's to name.
+    /// the thing holds counts as moved, whatever bag it came in. The number of a request, and a
+    /// bot's own ceilings, are refused by the name alone, where nothing moves.
     fn licence(&self, before: &Fields, after: &Fields) -> Option<MemoryError> {
         let (laid, chart) = (self.laid, self.chart(self.was));
         let caller = &chart.canonical(self.by.bot()?);
-        // **A bot that names one of its own ceilings is refused by the name**, in a new claim as
-        // in an edit, even with the value it holds or as the claim's own field, where nothing
-        // moves.
-        if *caller == laid.handle {
-            let named = |rule: &&memory::GuardedKey| {
-                let mut keys = laid.patch.fields.keys().chain(&laid.patch.clear_fields);
-                matches!(
-                    rule.may,
-                    MayWrite::DifferentIdentity | MayWrite::WritersSuperior
-                ) && keys.any(|key| key.trim() == rule.key)
-            };
-            let own: Vec<_> = GUARDED_KEYS.iter().filter(named).collect();
-            let refused = memory::refuses_unlicensed(&own, &laid.handle, caller, None);
-            if refused.is_some() {
-                return refused;
-            }
-        }
         let sent = memory::writes_of(&laid.patch, before);
         let sent: Fields = (sent.into_iter())
             .filter(|(key, _)| !laid.patch.derived.contains(key))
@@ -159,29 +146,25 @@ impl Rules<'_> {
         // key it sets is moved when the words differ, even if they name what is held. The record
         // number is judged by its name: a bot that writes into a thing does not name it.
         let new = laid.before.is_none();
-        let moved = |rule: &&memory::GuardedKey| {
-            let (held, named) = (before.get(rule.key), sent.get(rule.key));
-            match rule.may {
-                MayWrite::RequestGeneration => {
-                    let mut cleared = laid.patch.clear_fields.iter();
-                    named.is_some() || cleared.any(|key| key.trim() == rule.key)
-                }
-                _ => {
-                    let other = |value: &String| Some(value) != held;
-                    let ends = laid.sets(rule.key) && after.contains_key(rule.key);
-                    let by_name = new || ends || rule.key == capacity::RECORD_CAPACITY;
-                    held != after.get(rule.key) || by_name && named.is_some_and(other)
-                }
+        let moved = |key: &&'static str| match *key {
+            key if *caller == laid.handle && memory::CEILINGS.contains(&key) && laid.names(key) => {
+                true
+            }
+            key if key == bot_request::GENERATION => {
+                laid.names(key) && !laid.patch.derived.contains(key)
+            }
+            key => {
+                let (held, named) = (before.get(key), sent.get(key));
+                let other = |value: &String| Some(value) != held;
+                let ends = laid.sets(key) && after.contains_key(key);
+                let by_name = new || ends || key == capacity::RECORD_CAPACITY;
+                held != after.get(key) || by_name && named.is_some_and(other)
             }
         };
-        let moved: Vec<_> = GUARDED_KEYS.iter().filter(moved).collect();
-        let named = if new { sent } else { after.clone() };
-        let lineage =
-            memory::chart_wanted(&laid.handle, &moved, &named).map(|named| memory::Lineage {
-                creating: self.creating,
-                ..chart.lineage(&laid.handle, &laid.home, named)
-            });
-        memory::refuses_unlicensed(&moved, &laid.handle, caller, lineage.as_ref())
+        let asked = self.asked(&chart, if new { &sent } else { after });
+        let mut moved = who::guarded().filter(moved);
+        let barred = moved.find_map(|key| asked.bars(key, caller))?;
+        Some(asked.refuses(barred))
     }
 
     /// **A rule of a bot takes a seat.** One that is seated keeps it, and a thought is no rule.
@@ -260,8 +243,8 @@ impl Rules<'_> {
     /// binds a ceiling or the chart: nothing here says who may move that key.
     fn given_up(&self, address: &str, why: &str, room: &[HeldRecord]) -> Option<ClaimEvent> {
         let record = self.was.claim_at(address)?.record;
-        let binds = (self.was.streams_written_by(&record).iter())
-            .any(|(_, key)| memory::ceiling_keys().any(|rule| rule.key == key.0));
+        let binds =
+            (self.was.streams_written_by(&record).iter()).any(|(_, key)| memory::binds(&key.0));
         if binds || !room.iter().any(|held| held.record == record) {
             return None;
         }
@@ -289,7 +272,9 @@ impl Rules<'_> {
     ) -> Option<MemoryError> {
         let (was, laid) = (self.was, self.laid);
         let adding = capacity::slots_taken(&laid.patch.fields);
-        if laid.before.is_some() || adding == 0 {
+        // The number of a request comes with the caller's write, and must not stop it.
+        let its_number = bot_request::sets_only_the_generation(&laid.patch.fields);
+        if laid.before.is_some() || adding == 0 || self.engine && its_number {
             return None;
         }
         let kind = EntityKind::from_token(&was.object(&laid.home)?.kind.0);

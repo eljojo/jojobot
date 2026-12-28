@@ -414,49 +414,6 @@ impl Jojobot {
     }
 }
 
-impl Jojobot {
-    /// **The bots that head the chart**: each manager something reports to that
-    /// has no manager of its own. Read through the store's folded fields one
-    /// thing at a time, as the chain is. **This is the stores' own definition**,
-    /// archived bots included: a report held by an archived bot still makes its
-    /// manager a head, as the fake and the real store read it, so the guard here
-    /// and the guard inside the write cannot disagree. The reading that skips
-    /// archived entities is the domain's
-    /// [`jojobot_domain::log::claims::turn::chart_heads`], a different question.
-    pub(crate) async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
-        let mut managers = std::collections::BTreeSet::new();
-        for other in self.reads.list_entities(None)? {
-            let held = self.reads.fields(&other.id)?;
-            if let Some(manager) = held
-                .get(jojobot_domain::memory::REPORTS_TO)
-                .and_then(|value| jojobot_domain::memory::manager_in(value))
-            {
-                managers.insert(manager);
-            }
-        }
-        let mut heads = Vec::new();
-        for manager in managers {
-            if self.chain_above(&manager).await?.is_empty() {
-                heads.push(manager);
-            }
-        }
-        Ok(heads)
-    }
-
-    /// The bots above `start` on its `reports_to` chain, nearest first.
-    pub(crate) async fn chain_above(&self, start: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        let mut walk = jojobot_domain::memory::ChainWalk::from(start);
-        while let Some(at) = walk.at().cloned() {
-            let held = self.reads.fields(&at)?;
-            walk.step(
-                held.get(jojobot_domain::memory::REPORTS_TO)
-                    .map(String::as_str),
-            );
-        }
-        Ok(walk.above())
-    }
-}
-
 #[cfg(test)]
 mod former_handle_size_tests;
 #[cfg(test)]

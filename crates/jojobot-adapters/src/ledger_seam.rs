@@ -46,9 +46,6 @@ mod claims_tests;
 mod fixtures;
 
 #[cfg(test)]
-mod generation_tests;
-
-#[cfg(test)]
 mod import_tests;
 
 #[cfg(test)]
@@ -340,7 +337,7 @@ impl Seam {
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        let members = self.admit(members, at).await?;
+        let members = self.admit(members).await?;
         let head = self.lock("commit_head").0.applied;
         let batch = Self::seal(head.0, &members, at, None)?;
         match self.store.append(head, &batch).await {
@@ -590,7 +587,7 @@ impl Seam {
     /// seam is settled from the log, the claims state is current and holds a completed
     /// import when the batch carries claims, and the State can apply every member. The
     /// answer is the members to seal.
-    async fn admit(&self, members: Vec<Member>, at: Timestamp) -> Result<Vec<Member>, LedgerError> {
+    async fn admit(&self, members: Vec<Member>) -> Result<Vec<Member>, LedgerError> {
         if self.lock("admit_behind").0.behind {
             self.catch_up().await?;
         }
@@ -609,7 +606,7 @@ impl Seam {
                 ));
             }
         }
-        self.checked(self.numbered(members, at))
+        self.checked(members)
     }
 
     /// **A batch the State cannot apply never reaches the log.** Boot replays the log and
@@ -665,49 +662,6 @@ impl Seam {
             members,
         )
         .map_err(refused)
-    }
-
-    /// **The batch with the generation of each bot request it changes**, written
-    /// under the record that touched the request. This is the one place the
-    /// number is made, for every writer: the batch is complete here and not yet
-    /// applied, so the State still holds the spec as it was. A caller never sends
-    /// the number.
-    fn numbered(&self, mut members: Vec<Member>, at: Timestamp) -> Vec<Member> {
-        let claims = || {
-            members.iter().filter_map(|member| match member {
-                Member::Claims(event) => Some(event),
-                _ => None,
-            })
-        };
-        let Some(envelope) = claims().next().cloned() else {
-            return members;
-        };
-        let payloads: Vec<ClaimEvent> = claims().map(|event| event.payload.clone()).collect();
-        let (held, _hold) = self.lock("number_claims");
-        let declared = held.projection.claims.declared_types();
-        // **The day is the server's moment of the batch**, never the wall clock.
-        let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-        let numbers = held.projection.claims.generation_events(
-            &payloads,
-            &declared,
-            day,
-            jojobot_domain::log::claims::job::fresh_record,
-        );
-        // The numbers stand after the last claim, before the members of another family.
-        let after = members
-            .iter()
-            .rposition(|member| matches!(member, Member::Claims(_)))
-            .map_or(0, |last| last + 1);
-        members.splice(
-            after..after,
-            numbers.into_iter().map(|payload| {
-                Member::Claims(Event {
-                    payload,
-                    ..envelope.clone()
-                })
-            }),
-        );
-        members
     }
 
     /// Bring the held state up to the log when a commit's outcome was not known.

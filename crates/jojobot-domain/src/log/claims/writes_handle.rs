@@ -593,7 +593,10 @@ impl Writes {
                 turn.change.folded_role = Some(storage_key_in(&turn.now, &plan.folded));
             }
             let was = turn.now.clone();
-            turn.push(events);
+            turn.numbered(|turn| {
+                turn.push(events);
+                Ok(())
+            })?;
             let account = super::import::record_id(&plan.survivor, &plan.account.0);
             let survivor = turn.now.handle(&plan.survivor);
             let survivor = survivor.and_then(|handle| turn.now.entity(&handle));

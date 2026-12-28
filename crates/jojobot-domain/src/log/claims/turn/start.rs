@@ -13,7 +13,7 @@ use crate::session::{self, RetiredBy, SessionState};
 use crate::text::FRESH_FOCUS;
 use crate::voucher::Voucher;
 
-pub use super::engine::{Claim, Displaced, chart_heads};
+pub use super::engine::{Claim, Displaced};
 
 /// What a caller asks of the door.
 #[derive(Debug, Clone)]

@@ -229,7 +229,7 @@ impl Turn<'_> {
                 .parent
                 .clone()
                 .into_iter()
-                .chain(chart_heads(&self.now)?);
+                .chain(self.now.chart_heads(true));
             return Ok(Claim::Archived(may.collect()));
         }
         let fields = held
@@ -332,23 +332,4 @@ impl Turn<'_> {
             .resolved_entity(thing)
             .is_some_and(|held| held.archived.is_none())
     }
-}
-
-/// **The bots that head the chart**: each has somebody below it and nobody above.
-pub fn chart_heads(state: &State) -> Result<Vec<EntityId>, MemoryError> {
-    let standing = Reads::list_entities_from(state, None)?;
-    let (mut managers, mut unmanaged) = (std::collections::BTreeSet::new(), Vec::new());
-    for thing in standing
-        .into_iter()
-        .filter(|thing| thing.archived.is_none())
-    {
-        match Reads::fields_from(state, &thing.id)?.remove(memory::REPORTS_TO) {
-            Some(manager) => drop(managers.insert(manager.trim().to_string())),
-            None if thing.kind == EntityKind::BOT => unmanaged.push(thing.id),
-            None => {}
-        }
-    }
-    unmanaged.retain(|bot| managers.contains(bot.as_str()));
-    unmanaged.sort();
-    Ok(unmanaged)
 }
