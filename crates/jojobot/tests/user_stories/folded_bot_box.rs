@@ -160,3 +160,45 @@ async fn a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors() {
     let answer = own.call("list_sent", json!({})).await.json();
     assert_eq!(listed(answer), [(sent[1].clone(), json!("bot:marge"))]);
 }
+
+/// **Mail left for a folded bot belongs to the bot that stays.** The letter that waited
+/// for Lisa and a later one are both Marge's, and a run under either name reads the same
+/// two.
+#[tokio::test]
+async fn the_bot_that_stays_reads_the_mail_left_for_the_folded_bot() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    without_a_box(&story, "bot:lisa", "Lisa").await;
+    let waited = s
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa", "body": "the damper is stuck"}),
+        )
+        .await
+        .json();
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+    let later = s
+        .call(
+            "post_message",
+            json!({"to": "bot:lisa", "body": "the flue is cold"}),
+        )
+        .await
+        .json();
+
+    for name in ["bot:marge", "bot:lisa"] {
+        let box_read = story
+            .as_bot(name)
+            .await
+            .call("read_mailbox", json!({"new_only": false}))
+            .await
+            .json();
+        let ids: Vec<&Value> = box_read["messages"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} reads a list of messages: {box_read}"))
+            .iter()
+            .map(|message| &message["id"])
+            .collect();
+        assert_eq!(ids, [&waited["id"], &later["id"]], "{name}: {box_read}");
+    }
+}

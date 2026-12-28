@@ -366,5 +366,15 @@
     "story": "edits_the_release_refuses::a_bot_does_not_send_its_own_ceiling_even_unchanged",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_that_must_still_be_refused::an_edit_of_a_handle_of_no_kind_does_not_say_to_make_it",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "folded_bot_box::the_bot_that_stays_reads_the_mail_left_for_the_folded_bot",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
