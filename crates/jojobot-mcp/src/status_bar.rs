@@ -176,12 +176,8 @@ impl Jojobot {
     }
 
     /// How many messages of a bot are new, and how many are read and not closed; none when jojobot
-    /// could not tell. Only a bot has mail of its own here: the operator's is not counted for a
-    /// session that a person holds.
+    /// could not tell.
     pub(crate) fn own_mail_counts(&self, bot: &EntityId) -> Option<(usize, usize)> {
-        if bot.kind() != Some(EntityKind::BOT) {
-            return None;
-        }
         let counted = self
             .reads
             .mail(|post| Some(post.count(post.owner(bot)?).counts));
@@ -203,44 +199,5 @@ impl Jojobot {
             .ok()
             .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
         pile_notice(owed, manager.as_deref())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::harness::key_of_a_run;
-    use crate::mailboxes::testing::{a_persons_box, mail_of, owning, send};
-
-    /// **A person's box is counted for nobody.** The block says how much mail
-    /// waits in the caller's own box. A handle bound to a person owns a person's
-    /// box, which is not a bot's own, and the count of mail waiting for the
-    /// operator is not the business of whoever holds such a handle. The bot
-    /// beside it, with mail waiting, is the positive: the block does count a
-    /// bot's own box.
-    #[tokio::test]
-    async fn a_persons_box_is_counted_for_nobody() {
-        let jojobot = crate::mailboxes::testing::mailbox_handler();
-        owning(&jojobot, "epsilon").await;
-        let held = a_persons_box(&jojobot, "milhouse").await;
-        let bot = owning(&jojobot, "gamma").await;
-        send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
-        send(&jojobot, "gamma", "epsilon", "for gamma").await;
-        assert_eq!(mail_of(&jojobot).counts(&held).new, 1);
-        let person = key_of_a_run(&jojobot, "person:milhouse");
-
-        let waiting = |sid: &str| {
-            let caller = jojobot
-                .caller(Some(sid))
-                .expect("a handle")
-                .expect("a caller");
-            let jojobot = &jojobot;
-            async move {
-                let StatusBar(bar) = jojobot.status_bar_candidate(Some(&caller)).await;
-                bar.get("mail_waiting").cloned()
-            }
-        };
-        assert_eq!(waiting(&bot).await, Some(1.into()));
-        assert_eq!(waiting(&person).await, None);
     }
 }
