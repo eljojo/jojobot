@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(
             client
                 .call()
-                .run_called(stored.as_str())
+                .run_called(&card.run.0)
                 .expect("held")
                 .card,
             Some(jojobot_domain::session::SessionId(card.card.0.clone()))
