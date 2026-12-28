@@ -1125,16 +1125,8 @@ pub mod testing {
 
 /// **A claim's words resolved for writing, once, over the claims State.** Every
 /// handle an author wrote becomes the badge its row wears; a stored mark that names
-/// nothing is refused; a mention that names nothing blocks the write.
-pub fn prepare_fact(
-    state: &crate::log::claims::State,
-    fact: super::NewFact,
-) -> Result<super::Guarded<super::NewFact>, super::MemoryError> {
-    prepare_fact_beside(state, fact, &[])
-}
-
-/// [`prepare_fact`] for one claim of a write that has others, such as one
-/// section of a document that is put whole.
+/// nothing is refused; a mention that names nothing blocks the write. `beside` holds
+/// the other texts of the same write, such as the sections of a document put whole.
 pub fn prepare_fact_beside(
     state: &crate::log::claims::State,
     fact: super::NewFact,

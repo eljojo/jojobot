@@ -140,22 +140,6 @@ pub(crate) fn operator_unreadable() -> String {
 
 pub use jojobot_query_api::{OperatorIs, operator_of};
 
-/// **The handle the instance's record holds as its operator, whatever its kind**,
-/// or `None` when the record or the key is absent. **A store that cannot be read
-/// is an error**, never an instance with no operator (rule 130): the caller
-/// cannot be told who the operator is by guessing, and must not be told to name
-/// one.
-pub async fn instance_operator_of(
-    reads: &Reads,
-) -> Result<Option<EntityId>, jojobot_domain::memory::MemoryError> {
-    Ok(instance_fields_of(reads)
-        .await?
-        .get(INSTANCE_OPERATOR_KEY)
-        .map(|raw| raw.trim().to_string())
-        .filter(|handle| !handle.is_empty())
-        .map(EntityId))
-}
-
 impl Jojobot {
     /// **The boot's one line about the operator**: the handle the instance's
     /// record holds under [`INSTANCE_OPERATOR_KEY`], or a sentence saying there

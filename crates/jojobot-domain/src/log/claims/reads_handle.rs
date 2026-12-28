@@ -18,6 +18,8 @@ use crate::log::projection::{FamilyLender, FamilyView};
 #[cfg(feature = "testing")]
 mod faults;
 mod held;
+#[cfg(any(test, feature = "testing"))]
+mod testing;
 use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -169,21 +171,6 @@ impl Reads {
         self.at(|state| moved_address_in(state, address))?
     }
 
-    pub fn unmapped_claims(&self, entity: &EntityId) -> Vec<memory::unmapped::UnmappedClaim> {
-        self.lent(|state| {
-            let Some(found) = state.resolved_entity(entity) else {
-                return Vec::new();
-            };
-            if found.id != *entity {
-                return Vec::new();
-            }
-            state
-                .resolve(&found.id.0)
-                .map(|object| state.unmapped_claims_of(object))
-                .unwrap_or_default()
-        })
-    }
-
     /// **What a read of the page would serve were `own` the caller's half**: the
     /// build's layer for the thing joined to `own`, as a read joins it, so a writer
     /// measures what a boot will serve.
@@ -224,21 +211,6 @@ impl Reads {
 
     pub fn claims_lender(&self) -> Option<Arc<dyn FamilyLender>> {
         Some(self.lender.clone())
-    }
-
-    pub fn numbering_of(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Option<memory::numbered::Numbering>, MemoryError> {
-        self.at(|state| {
-            read_subject(state, entity)?;
-            let found = state
-                .resolved_entity(entity)
-                .ok_or_else(|| state.unknown_entity(entity))?;
-            Ok(numbered_scope_in(state, &found.id, &state.listing())?
-                .as_ref()
-                .map(memory::numbered::Numbering::from))
-        })?
     }
 
     pub fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
@@ -449,31 +421,6 @@ impl Reads {
             served_object(state, object, &id)?;
             fields_in(state, object, &state.declared_types_shared())
         })?
-    }
-
-    /// The archive flag belongs to the spelling's own row, even when a
-    /// merge makes its fields come from the survivor. Aliases have no row.
-    pub fn dependency_rows(
-        &self,
-        wanted: BTreeSet<&str>,
-    ) -> Result<Vec<(EntityId, bool)>, MemoryError> {
-        if wanted.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.named("list_entities")?;
-        self.named_of("list_entities", "")?;
-        self.at(|state| {
-            wanted
-                .into_iter()
-                .filter_map(|key| {
-                    let object = state.addresses.get(key)?;
-                    if state.own_handle_str(object)? != key {
-                        return None;
-                    }
-                    Some((EntityId(key.into()), state.objects.get(object)?.archived))
-                })
-                .collect()
-        })
     }
 
     /// **A thing's fields, as `fields` serves them**: an expression unbound.

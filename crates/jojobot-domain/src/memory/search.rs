@@ -82,23 +82,6 @@ pub struct DocScan {
     pub unmapped: Vec<crate::memory::unmapped::UnmappedClaim>,
 }
 
-impl DocScan {
-    /// An entity's identity with no records, prose or held keys loaded.
-    pub fn shell(entity: &Entity) -> Self {
-        Self {
-            doc_id: entity.id.to_string(),
-            title: entity.name.clone(),
-            prose: String::new(),
-            entity: Some(entity.clone()),
-            facts: Vec::new(),
-            fields: Default::default(),
-            field_links: Default::default(),
-            owner: None,
-            unmapped: Vec::new(),
-        }
-    }
-}
-
 /// Match facts by the edge they draw. `shape: None` means **any** shape pointing
 /// at this object — "what's connected to X".
 #[derive(Debug, Clone, PartialEq, Eq)]

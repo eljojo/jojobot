@@ -478,16 +478,6 @@ impl Writes {
         answered(self.made(new, None).await.map(|(entity, _)| entity))
     }
 
-    /// **A thing made with its first claim**, and what is written with it, in one append.
-    pub async fn add_entity_with_first_claim(
-        &self,
-        new: NewEntity,
-        first: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        let made = self.made(new, Some(first)).await;
-        answered(made.map(|(entity, fact)| (entity, fact.expect("a claim was sent"))))
-    }
-
     async fn made(
         &self,
         new: NewEntity,

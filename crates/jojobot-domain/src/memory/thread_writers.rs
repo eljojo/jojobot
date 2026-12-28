@@ -7,30 +7,7 @@
 //! widens a ceiling, and the lineage each store reads inside a write. Two answers
 //! in two layers would let a refusal name a route its own gate then refuses.
 
-use crate::memory::{EntityId, Fact, FactId, FactStatus, capacity, ceiling_keys};
-
-/// **The records of a thing that ever carried a guarded key**, from the writes a
-/// store keeps of each guarded key: each write names the record that carried it,
-/// so a record that put a ceiling there and later took it off is still the
-/// setting of it.
-pub fn settings_among(
-    guarded_writes: impl IntoIterator<Item = FactId>,
-) -> std::collections::BTreeSet<FactId> {
-    guarded_writes.into_iter().collect()
-}
-
-/// **Whether a record is a fill of its thing**: a live record that takes a slot
-/// and is not the setting of a guarded key. Its first writer is a writer of the
-/// thing. A record that sets a ceiling is the setting of it, now or once, and not
-/// a fill, so the bot that set a ceiling and took it off again is not made a
-/// writer by it; a record that takes no slot is not a fill either. `settings` is
-/// [`settings_among`] the thing's writes.
-pub fn fills(fact: &Fact, settings: &std::collections::BTreeSet<FactId>) -> bool {
-    fact.status == FactStatus::Active
-        && !capacity::takes_no_slot(&fact.fields)
-        && !ceiling_keys().any(|rule| fact.sets.contains(rule.key))
-        && !settings.contains(&fact.id)
-}
+use crate::memory::EntityId;
 
 /// **The bots that write into a thread**: the ones that kept a thought in it,
 /// then the ones that wrote one of its fills, each once. A bot that is archived
@@ -59,65 +36,9 @@ pub fn above_the_writers(chains: impl IntoIterator<Item = Vec<EntityId>>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::{FactId, Provenance, Standing};
-    use crate::testing::*;
-    use std::collections::BTreeSet;
 
     fn handle(text: &str) -> EntityId {
         EntityId(text.into())
-    }
-
-    fn record(on: &str, content: &str) -> Fact {
-        build_fact(
-            FactId("f1".into()),
-            handle(on),
-            content,
-            jiff::civil::date(2026, 10, 1),
-        )
-        .with_provenance(Provenance::Testimony)
-        .with_standing(Standing::Settled)
-    }
-
-    /// **A live record is a fill; the setting of the number, an archived record
-    /// and a record that takes no slot are not.** The one predicate every store
-    /// and the mcp count writers by.
-    #[test]
-    fn a_fill_is_a_live_record_that_takes_a_slot_and_does_not_set_the_number() {
-        let note = record("thread:milhouse-moves", "a note");
-        let none = BTreeSet::new();
-        assert!(fills(&note, &none));
-
-        for key in [
-            capacity::RECORD_CAPACITY,
-            crate::memory::THOUGHT_CAPACITY,
-            crate::memory::THOUGHT_AGES_AFTER_RUNS,
-        ] {
-            let mut setting = note.clone();
-            setting.sets = BTreeSet::from([key.to_string()]);
-            assert!(
-                !fills(&setting, &none),
-                "the setting of {key} is not a fill"
-            );
-        }
-        let mut ordinary = note.clone();
-        ordinary.sets = BTreeSet::from(["colour".to_string()]);
-        assert!(
-            fills(&ordinary, &none),
-            "a record that sets an ordinary key is a fill"
-        );
-
-        let mut archived = note.clone();
-        archived.status = FactStatus::Archived;
-        assert!(!fills(&archived, &none), "an archived record is not a fill");
-
-        let mut engine = note;
-        engine
-            .fields
-            .insert(capacity::ENGINE_RECORD.to_string(), "1".into());
-        assert!(
-            !fills(&engine, &none),
-            "a record that takes no slot is not a fill"
-        );
     }
 
     /// **Thoughts first, then fills, each bot once**; and the bots above them
