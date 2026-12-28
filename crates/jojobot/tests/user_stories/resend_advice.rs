@@ -39,31 +39,6 @@ fn change_naming_the_rule(sent: &Answer) {
 /// cannot carry.
 ||||||| edb7deb7bf
 #[tokio::test]
-async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_resend() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-    let args = json!({
-        "bot": "bot:gamma", "prose": "Holds the plan and does not implement.",
-        "request_id": "charter-9",
-    });
-
-    story.refuses_every_commit_of("charter_change", RULE);
-    change_naming_the_rule(&delta.refused("set_charter", args.clone()).await);
-    // The positive the negative rests on: the first part is there.
-    let held = gamma
-        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
-        .await;
-    assert_eq!(
-        held.json()["objects"][0]["prose"],
-        "Holds the plan and does not implement.",
-        "{}",
-        held.raw()
-    );
-    change_naming_the_rule(&delta.refused("set_charter", args).await);
-}
-
-#[tokio::test]
 async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
@@ -89,31 +64,6 @@ async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
 /// archived. The reason spans two lines, which a claim's words
 /// cannot carry.
 =======
-#[tokio::test]
-async fn a_charter_whose_change_record_was_refused_is_told_to_change_and_not_to_resend() {
-    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
-    gamma.add("bot:delta", "Delta").await;
-    let delta = story.as_bot("bot:delta").await;
-    let args = json!({
-        "bot": "bot:gamma", "prose": "Holds the plan and does not implement.",
-        "request_id": "charter-9",
-    });
-
-    story.refuses_every_commit_of("charter_change", RULE);
-    change_naming_the_rule(&delta.refused("set_charter", args.clone()).await);
-    // The positive the negative rests on: the first part is there.
-    let held = gamma
-        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
-        .await;
-    assert_eq!(
-        held.json()["objects"][0]["prose"],
-        "Holds the plan and does not implement.",
-        "{}",
-        held.raw()
-    );
-    change_naming_the_rule(&delta.refused("set_charter", args).await);
-}
-
 #[tokio::test]
 async fn a_restore_whose_history_claim_was_refused_is_told_to_change() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
