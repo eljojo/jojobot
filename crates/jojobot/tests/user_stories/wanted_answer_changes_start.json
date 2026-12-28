@@ -376,5 +376,10 @@
     "story": "folded_bot_box::the_bot_that_stays_reads_the_mail_left_for_the_folded_bot",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "folded_bot_box::the_bot_that_stays_finds_by_search_the_mail_the_folded_bot_sent",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]

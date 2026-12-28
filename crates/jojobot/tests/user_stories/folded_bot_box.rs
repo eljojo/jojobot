@@ -202,3 +202,37 @@ async fn the_bot_that_stays_reads_the_mail_left_for_the_folded_bot() {
         assert_eq!(ids, [&waited["id"], &later["id"]], "{name}: {box_read}");
     }
 }
+
+/// **The bot that stays finds what the folded bot sent.** It can read that message by id, so
+/// a search for its words finds it too.
+#[tokio::test]
+async fn the_bot_that_stays_finds_by_search_the_mail_the_folded_bot_sent() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:lisa", "Lisa").await;
+    let sent = story
+        .as_bot("bot:lisa")
+        .await
+        .call(
+            "post_message",
+            json!({"to": "bot:otto", "body": "the damper is stuck"}),
+        )
+        .await
+        .json();
+    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+
+    let found = story
+        .as_bot("bot:marge")
+        .await
+        .call("search", json!({"query": "damper", "include_mail": true}))
+        .await
+        .json();
+    let results = found["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of results: {found}"));
+    assert!(
+        results.iter().any(|hit| hit["id"] == sent["id"]),
+        "the sent message is among the results: {found}"
+    );
+}

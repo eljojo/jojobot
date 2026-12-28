@@ -221,10 +221,10 @@ impl Words {
             Key::Letter(id) => {
                 let post = Post::from(asked.view);
                 let asks = query.include_mail && texts_only && query.kind.is_none();
+                // A message that was set aside is served to nobody.
                 let letter = post.mail.letter(id).filter(|_| asks);
-                let message = letter.and_then(|letter| post.message(letter))?;
-                let seen = query.mail_reader.sees(&message.to, &message.sender);
-                seen == MessageVisibility::Readable
+                let letter = letter.filter(|letter| post.message(letter).is_some())?;
+                post.seen_by(&query.mail_reader, letter) == MessageVisibility::Readable
             }
             Key::Beat(run, _) => {
                 let run = asked.view.sessions.written(&run.0).ok()?;
