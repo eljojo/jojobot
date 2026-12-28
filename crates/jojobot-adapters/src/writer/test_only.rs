@@ -7,13 +7,6 @@ impl Writer {
         self.0.contended.notified().await;
     }
 
-    /// A probe that does not keep the owner alive: it says whether some writer
-    /// clone, and so the queue, still exists.
-    pub(crate) fn alive_probe(&self) -> impl Fn() -> bool + use<> {
-        let weak = Arc::downgrade(&self.0);
-        move || weak.strong_count() > 0
-    }
-
     pub(crate) fn has_native_connection(&self) -> bool {
         self.0.sql.get().is_some()
     }
