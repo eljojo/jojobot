@@ -52,6 +52,7 @@ async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
         ("update_fact", "review_mark"),
         ("update_entity", "claim"),
         ("add_entity", "entity"),
+        ("rename_entity", "rename"),
         ("journal", "entry"),
         ("start_here", "mark"),
     ] {
@@ -73,7 +74,7 @@ async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
 /// The pair of the case above: a door that refused every id with parts fails here.
 #[tokio::test]
 async fn a_verb_that_still_writes_in_parts_goes_on_over_them() {
-    for (verb, part) in [("rename_entity", "rename"), ("capture", "chunk-1")] {
+    for (verb, part) in [("capture", "chunk-1")] {
         assert!(
             matches!(sent_again_over(verb, part).await, Begun::Fresh(..)),
             "{verb} was refused over its own part {part}"

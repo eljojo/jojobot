@@ -377,11 +377,10 @@ fn drop_key(body: &mut Value) -> bool {
 
 /// The verbs that still write in parts, which the same call sent again finishes. A capture of many
 /// claims is one of them by the name of its part.
-const IN_PARTS: [&str; 5] = [
+const IN_PARTS: [&str; 4] = [
     "archive_entity",
     "post_message",
     "put_document",
-    "rename_entity",
     "set_charter",
 ];
 
