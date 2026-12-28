@@ -97,21 +97,16 @@ async fn a_served_handler_panic_fails_at_the_reply_wait() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    let handler = crate::harness::handler();
+    let store = crate::session::testing::FaultsAppendsNaming::new();
+    let handler = crate::session::testing::handler_over_store(store.clone()).await;
     ensure(&handler, "document:alpha").await;
     let reached = Arc::new(AtomicBool::new(false));
-    let saw_read = reached.clone();
-    let reads = handler
-        .reads
-        .clone()
-        .with_subject_fault(move |read, subject| {
-            if read == "scan_entity" && subject == "document:alpha" {
-                saw_read.store(true, Ordering::SeqCst);
-                panic!("SERVED-HANDLER-PANIC");
-            }
-            Ok(())
-        });
-    let handler = handler.with_reads(reads);
+    store.arm(
+        "document:alpha",
+        crate::session::testing::Fault::Panic {
+            reached: reached.clone(),
+        },
+    );
     let mut call = tokio::spawn(async move {
         served(
             &handler,

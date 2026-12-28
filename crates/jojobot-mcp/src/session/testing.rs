@@ -221,6 +221,10 @@ pub(crate) fn age_role_lease(served: &Served, role: &str, minutes: i64) {
 pub(crate) enum Fault {
     /// Refuse it.
     Refuse,
+    /// Set `reached`, then panic inside the append: a write that dies under its handler.
+    Panic {
+        reached: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Let the first `allowed` through, counting them in `seen`, and refuse every one after:
     /// a store that takes some of a call's writes and stops, as a lost connection leaves it.
     RefuseAfter {
@@ -328,6 +332,10 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
                     .then_some(())
                     .and_then(|()| match fault {
                         Fault::Refuse => Some(None),
+                        Fault::Panic { reached } => {
+                            reached.store(true, std::sync::atomic::Ordering::SeqCst);
+                            panic!("SERVED-HANDLER-PANIC")
+                        }
                         Fault::RefuseAfter { allowed, seen } => {
                             let before = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             (before >= *allowed).then_some(None)
