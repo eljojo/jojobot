@@ -35,7 +35,7 @@ AT_ROOT = $(if $(CI_ROOT),scripts/ci-root $(CI_ROOT) ,)
 BAR = $(if $(BAR_BUNDLE),cargo-target/debug/jojobot-bar,$(CARGO) run -q --locked -p jojobot-bar --)
 
 .DEFAULT_GOAL := help
-.PHONY: help check dev report narrow test lint fmt fmt-check build bundle integration rooms room year memory coverage mutants nix-build flake-check argument-coverage paid replay refresh-upgrade-fixture carried snapshot size static
+.PHONY: help check dev report narrow test lint fmt fmt-check build bundle integration rooms room year memory coverage mutants nix-build flake-check argument-coverage paid replay refresh-upgrade-fixture carried snapshot size static look-alikes
 
 help: ## List the targets
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) \
@@ -103,6 +103,11 @@ size: ## The size ratchet: no new file over the cap; growth of a red file is nam
 # The local pre-push gate shares its file and commit scans with dev and narrow.
 static: ## Build-free checks: format, size, roster, commit messages, metrics allowlist
 	CARGO=$(CARGO) SIZE_BASE=$(or $(SIZE_BASE),$(BASE),main) $(BAR) static
+
+# **The look-alike structs**, against `look-alike-structs.txt`. No other target
+# runs it yet.
+look-alikes: ## Refuse a new struct that looks like one already there
+	CARGO=$(CARGO) $(CARGO) run -q --locked -p jojobot-bar -- look-alikes
 
 # **The files of every text a model reads.** A tool's description, an argument's
 # description, the instructions, the orientation essay, a skill, a teaching and

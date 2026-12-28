@@ -124,6 +124,7 @@ test-lint_runs_whatever_the_tests_say
 test-lock_query_harness
 test-locked_build
 test-log_stack_serves
+test-look_alikes
 test-loop_room
 test-merge_event_dolt
 test-merge_forwarding_dolt

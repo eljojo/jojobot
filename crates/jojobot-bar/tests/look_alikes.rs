@@ -1,0 +1,156 @@
+//! **`bar look-alikes` turns red on a new struct that looks like one already
+//! there.** These cases drive the real binary against a real git tree, so they
+//! prove the exit code and the words, not only the comparison.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+mod support;
+
+/// A repository of its own, so `git ls-files` reads the scratch tree.
+fn repo(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name(&format!(
+        "jojobot-bar-look-alike-{tag}"
+    )));
+    fs::create_dir_all(&dir).expect("create scratch dir");
+    let git = |args: &[&str]| {
+        let out = support::output_fenced(Command::new("git").args(args).current_dir(&dir))
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?} failed in {dir:?}");
+    };
+    git(&["init", "-q"]);
+    for (path, text) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    git(&["add", "-A"]);
+    dir
+}
+
+fn run(dir: &Path) -> (Option<i32>, String) {
+    let out = support::output_fenced(
+        Command::new(env!("CARGO_BIN_EXE_jojobot-bar"))
+            .arg("look-alikes")
+            .current_dir(dir),
+    )
+    .expect("run bar");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.code(), text)
+}
+
+const ONE: &str = "crates/alpha/src/lib.rs";
+const TWO: &str = "crates/beta/src/lib.rs";
+const LIST: &str = "look-alike-structs.txt";
+
+const ALPHA: &str = "pub struct Alpha { pub a: u8, pub b: u8, pub c: u8, pub d: u8 }\n";
+const BETA: &str = "pub struct Beta { a: u8, b: u8, c: u8, d: u8, e: u8 }\n";
+
+#[test]
+fn look_alike_new_pair_is_red_and_names_both_structs() {
+    let dir = repo("new", &[(ONE, ALPHA), (TWO, BETA)]);
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(1), "{said}");
+    for needle in ["Alpha + Beta", ONE, TWO] {
+        assert!(said.contains(needle), "{needle} is not in: {said}");
+    }
+}
+
+#[test]
+fn look_alike_listed_pair_is_green_whatever_its_reason() {
+    for reason in ["held", "switches", "answer", "saved"] {
+        let list = format!("# a comment\n\n{reason}: Alpha + Beta\n");
+        let dir = repo(reason, &[(ONE, ALPHA), (TWO, BETA), (LIST, &list)]);
+        let (code, said) = run(&dir);
+        assert_eq!(code, Some(0), "{reason}: {said}");
+    }
+}
+
+#[test]
+fn look_alike_line_with_no_known_reason_is_red() {
+    for (tag, line) in [
+        ("bare", "Alpha + Beta\n"),
+        ("other", "because: Alpha + Beta\n"),
+    ] {
+        let dir = repo(tag, &[(ONE, ALPHA), (TWO, BETA), (LIST, line)]);
+        let (code, said) = run(&dir);
+        assert_eq!(code, Some(1), "{tag}: {said}");
+        assert!(said.contains(line.trim()), "{said}");
+    }
+}
+
+#[test]
+fn look_alike_one_line_covers_one_pair() {
+    let third = "pub struct Beta { a: u8, b: u8, c: u8, d: u8, f: u8 }\n";
+    let dir = repo(
+        "count",
+        &[
+            (ONE, ALPHA),
+            (TWO, BETA),
+            ("crates/beta/src/other.rs", third),
+            (LIST, "held: Alpha + Beta\nheld: Beta + Beta\n"),
+        ],
+    );
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("Alpha + Beta"), "{said}");
+}
+
+#[test]
+fn look_alike_line_that_names_no_pair_is_named_and_stays_green() {
+    let dir = repo("gone", &[(ONE, ALPHA), (LIST, "held: Alpha + Gamma\n")]);
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Alpha + Gamma"), "{said}");
+}
+
+#[test]
+fn look_alike_needs_four_names_and_half_of_the_smaller_struct() {
+    let three = "struct Beta { a: u8, b: u8, c: u8, x: u8 }\n";
+    let wide = "struct Alpha { a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8, i: u8 }\n";
+    let other = "struct Beta { a: u8, b: u8, c: u8, d: u8, j: u8, k: u8, l: u8, m: u8, n: u8 }\n";
+    for (tag, one, two) in [("three", ALPHA, three), ("under-half", wide, other)] {
+        let dir = repo(tag, &[(ONE, one), (TWO, two)]);
+        let (code, said) = run(&dir);
+        assert_eq!(code, Some(0), "{tag}: {said}");
+    }
+}
+
+#[test]
+fn look_alike_test_code_and_tools_are_not_read() {
+    let gated = format!(
+        "#[cfg(test)]\nmod tests {{ {BETA} }}\n\
+         #[cfg(any(test, feature = \"testing\"))]\npub mod harness;\n\
+         #[cfg(feature = \"testing\")]\nmod faults;\n\
+         #[tokio::test]\nasync fn gamma() {{ {BETA} }}\n\
+         // {BETA}\n\
+         const TEXT: &str = \"struct Gamma {{ a: u8, b: u8, c: u8, d: u8 }}\";\n"
+    );
+    let dir = repo(
+        "tests",
+        &[
+            (ONE, ALPHA),
+            (TWO, &gated),
+            ("crates/beta/src/harness.rs", BETA),
+            ("crates/beta/src/faults/inner.rs", BETA),
+            ("crates/beta/src/testing.rs", BETA),
+            ("crates/beta/src/testing/rows.rs", BETA),
+            ("crates/beta/src/alpha_tests.rs", BETA),
+            ("crates/beta/tests/story.rs", BETA),
+            ("crates/jojobot-bar/src/lib.rs", BETA),
+            ("crates/jojobot-exercise/src/lib.rs", BETA),
+            ("crates/jojobot-roster/src/lib.rs", BETA),
+        ],
+    );
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn look_alike_file_that_does_not_parse_is_red() {
+    let dir = repo("broken", &[(ONE, "struct Alpha {")]);
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains(ONE), "{said}");
+}

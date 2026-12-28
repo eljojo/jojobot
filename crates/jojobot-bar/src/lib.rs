@@ -21,6 +21,7 @@ mod expectation;
 mod history;
 mod known_reds;
 mod levels;
+pub mod look_alikes;
 pub mod metrics;
 pub mod occupancy;
 pub mod production_p95;

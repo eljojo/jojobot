@@ -137,13 +137,15 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("static") => jojobot_bar::static_checks::run(&args[1..]),
+        // A step of its own: no other target runs it.
+        Some("look-alikes") => jojobot_bar::look_alikes::run(&args[1..]),
         Some("bundle") => run_bundle(&args[1..]),
         Some("call") => run_call(&args[1..]),
         _ => {
             eprintln!(
                 "usage: bar check | bar report | bar dev | bar narrow --crate <name> [--filter <substring>] \
                  | bar rooms [--lane <name>] [--all-features] --test <name> [--test <name> ...] \
-                 | bar size [--write | --init] | bar benchmark [<rev>] [--patch <file>] | bar static | bar bundle [--room <name> ...] | bar call ..."
+                 | bar size [--write | --init] | bar benchmark [<rev>] [--patch <file>] | bar static | bar look-alikes | bar bundle [--room <name> ...] | bar call ..."
             );
             return ExitCode::from(2);
         }
