@@ -268,7 +268,16 @@ async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
     assert_lease_was_held(&rival, &run_name(&world.at(0), &holder));
 }
 
+/// Give a second renewal, had one started, the time to be kept before the count is read. The
+/// writer is free by now, so no renewal is near its timeout.
+async fn a_second_renewal_lands() {
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
 /// **Two polls while the renewal waits start one renewal**, not two racing.
+///
+/// Each poll takes its claimant's place before it answers, so the case lets the writer go at
+/// once. A wait here would run into [`crate::session::renewals::RENEWAL_TIMEOUT`].
 #[tokio::test]
 async fn two_polls_in_a_row_start_one_renewal() {
     let world = World::new().await;
@@ -278,11 +287,10 @@ async fn two_polls_in_a_row_start_one_renewal() {
     for _ in 0..2 {
         polled(&server, &holder, true).await;
     }
-    for _ in 0..50 {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
     world.release_the_writer().await;
+    until_renewed(&world, 1).await;
     server.registry.role_renewals().settled().await;
+    a_second_renewal_lands().await;
     assert_eq!(world.served.lease_renewals(), 1);
 }
 
@@ -297,11 +305,10 @@ async fn polls_from_two_handlers_start_one_renewal() {
     let second = world.at(2000);
     polled(&first, &holder, true).await;
     polled(&second, &holder, true).await;
-    for _ in 0..50 {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
     world.release_the_writer().await;
+    until_renewed(&world, 1).await;
     first.registry.role_renewals().settled().await;
+    a_second_renewal_lands().await;
     assert_eq!(world.served.lease_renewals(), 1);
 }
 
