@@ -48,6 +48,9 @@ use std::collections::BTreeMap;
 use super::types::{Compare, DeclaredType, ValueType, list_holds, list_items};
 use super::{MemoryError, completion};
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **One filter, or a combination of filters.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filter {
@@ -230,21 +233,6 @@ impl Filter {
     /// A leaf asking that the key holds this value.
     pub fn equals(key: &str, wanted: &str) -> Filter {
         Filter::leaf(Some(key), Test::Equals(wanted.to_string()))
-    }
-
-    /// A leaf asking that the key is held and holds something else.
-    pub fn not_equals(key: &str, wanted: &str) -> Filter {
-        Filter::leaf(Some(key), Test::NotEquals(wanted.to_string()))
-    }
-
-    /// A leaf asking that the key holds one of these values.
-    pub fn is_in(key: &str, wanted: &[&str]) -> Filter {
-        Filter::leaf(Some(key), Test::In(owned(wanted)))
-    }
-
-    /// A leaf asking that the key is held and holds none of these values.
-    pub fn not_in(key: &str, wanted: &[&str]) -> Filter {
-        Filter::leaf(Some(key), Test::NotIn(owned(wanted)))
     }
 
     /// A leaf asking that the key's list holds this item.

@@ -50,6 +50,7 @@ tracing-log = { workspace = true, optional = true }
 [features]
 testing = [
     "dep:jojobot-ports",
+    "jojobot-ports/testing",
     "dep:tracing-subscriber",
     "dep:tracing-log",
     "jojobot-domain/testing",

@@ -39,6 +39,9 @@ use jiff::civil::Date;
 use crate::memory::completion::{self, Completion, completion_with};
 use crate::memory::types;
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **The cadence, in days.** A cadence is always TIME: the time prompts the
 /// check, and what the check measures — a distance, a reading, a count — is a
 /// field on the check-in rather than a unit of the schedule.
@@ -393,12 +396,6 @@ impl Schedule {
     pub fn due_on(&self) -> Date {
         let own = self.cycle_due_on();
         self.snoozed_until.map_or(own, |until| own.max(until))
-    }
-
-    /// **Has this rhythm gone quiet as of `as_of`** — due on that day or
-    /// before it. The day it falls due is a day it is due, not the day after.
-    pub fn overdue_on(&self, as_of: Date) -> bool {
-        self.due_on() <= as_of
     }
 
     /// **The schedule this rhythm has after a check-in on `on`.**

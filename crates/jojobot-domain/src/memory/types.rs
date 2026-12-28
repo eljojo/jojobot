@@ -51,6 +51,9 @@ use jiff::civil::Date;
 use super::{EntityId, EntityKind, MemoryError};
 mod field_checks;
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **What a key is declared to hold.**
 ///
 /// The smallest set that makes filtering, sorting and joining real. A list is
@@ -833,15 +836,6 @@ impl Field {
         }
     }
 
-    /// **A counter.** It holds a number because a total of anything else is not
-    /// a total, and [`validate_type`] holds a declaration to that.
-    pub fn summing(key: &str) -> Field {
-        Field {
-            folds: Fold::Sum,
-            ..Field::new(key, ValueType::Number)
-        }
-    }
-
     /// A reference narrowed to one kind — the declaration saying not just that
     /// this key holds a handle, but which kind of thing is on the other end.
     pub fn pointing_at(key: &str, kind: EntityKind) -> Field {
@@ -899,36 +893,6 @@ impl Field {
         } else {
             held
         }
-    }
-
-    /// **The set as one store cell**, its values separated by commas, and
-    /// nothing for a key narrowed to nothing.
-    ///
-    /// The comma is what separates the items of a list value, so the two
-    /// spellings agree — and it is why [`validate_type`] refuses a value
-    /// carrying one. Paired with [`Field::one_of_from_cell`] for the reason
-    /// [`Field::holds_token`] is paired with [`Field::of_token`]: two halves
-    /// that disagreed about the spelling would lose the set on the first round
-    /// trip.
-    pub fn one_of_cell(&self) -> Option<String> {
-        self.one_of.as_ref().map(|values| values.join(","))
-    }
-
-    /// The set a stored cell names, and nothing for a cell that names none.
-    ///
-    /// **An empty cell reads as no set rather than as an empty one.** A set
-    /// with no values is refused at the declaration, so a cell holding one is
-    /// damage — and reading it as a narrowing to nothing would make every write
-    /// to that key impossible, where reading it as unnarrowed leaves the key
-    /// exactly as wide as a key nobody declared a set for.
-    pub fn one_of_from_cell(cell: Option<&str>) -> Option<Vec<String>> {
-        let values: Vec<String> = cell?
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .collect();
-        (!values.is_empty()).then_some(values)
     }
 
     /// The field a key and a declaration token name, or nothing when the token
@@ -1170,16 +1134,6 @@ impl DeclaredType {
             fields,
             origin: Origin::Declared,
             must: None,
-        }
-    }
-
-    /// The same declaration holding a rule its claims must meet. A blank rule is
-    /// no rule.
-    pub fn with_must(self, must: &str) -> DeclaredType {
-        let must = must.trim();
-        DeclaredType {
-            must: (!must.is_empty()).then(|| must.to_string()),
-            ..self
         }
     }
 

@@ -8,7 +8,7 @@ use crate::harness::*;
 use crate::memory::testing::*;
 use crate::*;
 use jojobot_domain::log::claims::State;
-use jojobot_domain::memory::resolve_handle;
+use jojobot_domain::memory::testing::resolve_handle;
 use serde_json::{Value, json};
 
 fn args(handler: &Jojobot, mut sent: Value) -> Value {

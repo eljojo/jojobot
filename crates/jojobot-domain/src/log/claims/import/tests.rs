@@ -1373,7 +1373,7 @@ fn folded_over(rows: &Rows, thing: &str) -> BTreeMap<String, String> {
             claims: step.claims.iter().cloned().collect(),
         })
         .collect();
-    merge::apply_merges(&mut held, &steps);
+    merge::testing::apply_merges(&mut held, &steps);
     crate::memory::folded_fields(&held.remove(thing).unwrap_or_default(), &[])
 }
 

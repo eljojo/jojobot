@@ -32,6 +32,9 @@ use std::collections::BTreeMap;
 
 use super::{Entity, EntityId, MemoryError};
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **What a provision puts into the store's answers.**
 ///
 /// Two shapes, and the difference is whether the store holds a row at all. A
@@ -111,16 +114,6 @@ impl Provision {
                 first_handle: None,
             },
         }
-    }
-
-    /// **Say which handle this record was first supplied under**, for a record a
-    /// later build renamed. The log keeps one identity for it: the old address is
-    /// retired and the new one bound. A record never renamed names nothing here.
-    pub fn first_supplied_as(mut self, handle: impl Into<String>) -> Self {
-        if let Supplies::Record { first_handle, .. } = &mut self.supplies {
-            *first_handle = Some(handle.into());
-        }
-        self
     }
 
     /// **A default for one key on an entity the store already holds a row

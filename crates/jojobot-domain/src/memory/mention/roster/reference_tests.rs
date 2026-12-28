@@ -18,7 +18,8 @@ pub async fn roster_for_whole(
     let former = memory.former_handles();
     for (collection, number) in addresses {
         let address = EntityId(format!("{collection}/{number}"));
-        let Some(resolved) = crate::memory::resolve_handle(&collection, &known, &former) else {
+        let Some(resolved) = crate::memory::testing::resolve_handle(&collection, &known, &former)
+        else {
             continue;
         };
         let resolved_entity = resolved.clone();

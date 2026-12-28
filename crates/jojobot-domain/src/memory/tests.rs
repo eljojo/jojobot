@@ -1,3 +1,4 @@
+use crate::memory::testing::resolve_handle;
 use crate::testing::*;
 mod bot_request_rows;
 mod clear_fold;

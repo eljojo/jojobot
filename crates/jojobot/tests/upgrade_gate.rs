@@ -1355,7 +1355,7 @@ async fn assert_the_ledger_ends_whole(state_dir: &std::path::Path, git_ref: &str
             .collect::<Vec<String>>()
     };
     let ledger = read("schema_migration").await;
-    let missing: Vec<_> = jojobot_adapters::dolt::migrate::shipped_versions()
+    let missing: Vec<_> = jojobot_adapters::dolt::migrate::testing::shipped_versions()
         .into_iter()
         .filter(|version| !ledger.iter().any(|seen| seen == version))
         .collect();
@@ -1404,7 +1404,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
     use jojobot_domain::teaching::events::TeachingEvent;
     // The served child loaded its own catalog. This process decodes the whole
     // log too, including claims declarations whose reference fields name kinds.
-    let declared = jojobot_adapters::claims_log::stored_state(pool)
+    let declared = jojobot_adapters::claims_log::testing::stored_state(pool)
         .await
         .expect("the log reader reads the restored store's kinds");
     jojobot_domain::memory::kinds::intern_declared(
@@ -1793,7 +1793,7 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
 ) {
     let fail = |what: &str, body: &str| -> ! { panic!("recorded at {git_ref}: {what}: {body}") };
     let mut store = open_the_store(state_dir, store_port).await;
-    let role = jojobot_adapters::claims_log::stored_state(store.pool())
+    let role = jojobot_adapters::claims_log::testing::stored_state(store.pool())
         .await
         .expect("the stopped store's claims read")
         .resolve("role:upgrade-fixture-holder")

@@ -171,13 +171,6 @@ impl Reads {
         self.at(|state| moved_address_in(state, address))?
     }
 
-    /// **What a read of the page would serve were `own` the caller's half**: the
-    /// build's layer for the thing joined to `own`, as a read joins it, so a writer
-    /// measures what a boot will serve.
-    pub fn composed_prose(&self, entity: &EntityId, own: &str) -> String {
-        self.lent(|state| state.composed_prose(entity.as_str(), own))
-    }
-
     /// **The keys of a write whose value is the build's default**, which a receipt
     /// names. The build's defaults are in the State and nowhere else, so a State that
     /// cannot answer is an error and never an empty list: a receipt that names none
@@ -257,13 +250,6 @@ impl Reads {
             mention::serve_read(state, backing.values_mut());
             Ok(backing)
         })
-    }
-
-    pub fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| {
-            read_subject(state, thread)?;
-            Ok(state.thought_writers(thread))
-        })?
     }
 
     pub fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
@@ -584,35 +570,6 @@ impl Reads {
         self.lent(|state| state.declared_types_shared())
     }
 
-    /// **The handles things wore once, and the handles their numbers make.** A number
-    /// that moves takes its handle with it, so the derived ones are read from the
-    /// State when asked and stored nowhere.
-    pub fn former_handles(&self) -> Vec<FormerHandle> {
-        self.lent(|state| {
-            let mut former: Vec<FormerHandle> = state
-                .former_handles()
-                .into_iter()
-                .filter(|f| memory::numbered::numbered_handle(&f.former).is_none())
-                .collect();
-            let listing = state.listing();
-            let declared = state.declared_types_shared();
-            let fields: std::collections::BTreeMap<_, _> = listing
-                .iter()
-                .filter_map(|entity| {
-                    let object = state.resolve(&entity.id.0)?;
-                    Some((entity.id.clone(), state.fields(object, &declared)))
-                })
-                .collect();
-            if fields
-                .values()
-                .any(|held| held.contains_key(memory::numbered::NUMBERS_BY))
-            {
-                former.extend(memory::numbered::derived_formers(&listing, &fields));
-            }
-            former
-        })
-    }
-
     /// **The thing a name answers to, folded or not**: its permanent id and the
     /// handle it wears now, for a handle it wears, one it wore or a member's number.
     /// Read from the State's addresses, so it lists nothing.
@@ -630,20 +587,9 @@ impl Reads {
         &self,
         kind: Option<crate::memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
-        self.list_entities_among(kind, None)
-    }
-
-    pub(crate) fn list_entities_among(
-        &self,
-        kind: Option<memory::EntityKind>,
-        handles: Option<&[EntityId]>,
-    ) -> Result<Vec<Entity>, MemoryError> {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
-        self.at(|state| match handles {
-            Some(handles) => Self::render_listing(state, state.listing_among(handles, kind)),
-            None => Self::list_entities_from(state, kind),
-        })?
+        self.at(|state| Self::list_entities_from(state, kind))?
     }
 
     pub fn list_entities_from(

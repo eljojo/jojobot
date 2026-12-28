@@ -34,6 +34,9 @@
 
 use sqlx::{MySql, MySqlPool, Transaction};
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
 /// One migration: what it is called, what it does, and what it leaves behind.
 pub(crate) struct Migration {
     /// The name the ledger records and a failure reports.
@@ -199,16 +202,6 @@ const BASELINE: baseline::Baseline = baseline::Baseline {
     run_first: "9.3.6",
 };
 
-/// **The versions this build ships, oldest first.** The list the upgrade gate
-/// walks, so a migration added to the build is covered by the gate without a case
-/// of its own.
-pub fn shipped_versions() -> Vec<&'static str> {
-    MIGRATIONS
-        .iter()
-        .map(|migration| migration.version)
-        .collect()
-}
-
 /// **The two ways a start can be interrupted inside one migration.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interruption {
@@ -220,25 +213,7 @@ pub enum Interruption {
     AfterTheChange,
 }
 
-/// **Leave `version` interrupted, the way the runner leaves it.** Every earlier
-/// migration is applied and recorded by the runner itself, then the runner's own
-/// two steps are taken for `version` and the third is not: the marker is
-/// committed ([`mark_begun`]), the statement is issued only for
-/// [`Interruption::AfterTheChange`], and no ledger row is written. The unit cases
-/// of this file and the upgrade gate both build their interrupted stores here, so
-/// neither holds a hand-built copy of what an interruption leaves (rule 498).
-///
-/// A migration an earlier start already recorded is left as it is: the ledger is
-/// the runner's, and this adds nothing to it.
-pub async fn leave_interrupted(
-    pool: &MySqlPool,
-    version: &str,
-    how: Interruption,
-) -> Result<(), MigrateError> {
-    leave_interrupted_in(pool, MIGRATIONS, version, how).await
-}
-
-/// [`leave_interrupted`] over a list of the caller's own.
+/// `leave_interrupted` over a list of the caller's own.
 async fn leave_interrupted_in(
     pool: &MySqlPool,
     migrations: &[Migration],

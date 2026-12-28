@@ -12,7 +12,7 @@
 //! `request::events`. The history a row keeps (the writes of a claim, the
 //! writes of a key) maps one event for one row; a merge is not replayed, its
 //! result is: the writes of a folded thing arrive on the survivor at the place
-//! the merge ledger put them ([`merge::apply_merges`], the one rule), and
+//! the merge ledger put them (`merge::apply_merges`, the one rule), and
 //! [`ClaimEvent::ObjectsMerged`] then carries only the redirect.
 //!
 //! Not mapped, because [`ClaimEvent`] has no kind for them: `type_write`,

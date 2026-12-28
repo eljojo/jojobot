@@ -8,6 +8,9 @@ use crate::memory::{Standing, WriteClass};
 use jiff::civil::Date;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 const SUPPLIED_BY: &str = "supplied_by";
 /// The handle the boot linked a thing to its supply identity at. A link holds only
 /// while the thing wears that handle: a row renamed away from it is no longer what
@@ -495,17 +498,6 @@ impl State {
             own.to_string()
         } else {
             crate::memory::owned::extended(shipped, own)
-        }
-    }
-
-    /// **What a read of the page would serve were `own` the caller's half**, joined
-    /// as a read joins it, so a writer can measure what a boot will serve.
-    pub fn composed_prose(&self, spelling: &str, own: &str) -> String {
-        match self.resolve(spelling) {
-            Some(object) if !self.supplied_prose(object).trim().is_empty() => {
-                crate::memory::owned::extended(self.supplied_prose(object), own)
-            }
-            _ => own.trim().to_string(),
         }
     }
 

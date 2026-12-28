@@ -16,7 +16,7 @@
 //! **The behaviour of a right lives in the build, never in a record.** The
 //! rights are a shipped named set, [`SHIPPED_RIGHTS`]. An instance cannot add
 //! a right yet, so only the shipped five issue: a voucher naming any other
-//! word is refused by [`refuses_unknown_right`] when it is issued, not accepted
+//! word is refused by `refuses_unknown_right` when it is issued, not accepted
 //! and ignored.
 //!
 //! Nothing here gates an act. A gate reads these types in a later slice.
@@ -24,6 +24,9 @@
 use std::collections::BTreeMap;
 
 use crate::memory::{EntityId, EntityKind, MemoryError};
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// The key a voucher holds its right under: which act it permits.
 pub const RIGHT: &str = "right";
@@ -155,23 +158,9 @@ pub fn refuses_engine_only_write(subject: &EntityId) -> Option<MemoryError> {
     })
 }
 
-/// **A right no code knows is refused**, not accepted and ignored. `instance`
-/// is the words the instance added; one of them is known, and grants nothing
-/// until code gives it behaviour.
-pub fn refuses_unknown_right(right: &str, instance: &[String]) -> Option<MemoryError> {
-    let known = |word: &str| SHIPPED_RIGHTS.contains(&word) || instance.iter().any(|w| w == word);
-    (!known(right)).then(|| MemoryError::UnknownRight {
-        right: right.to_string(),
-        known: SHIPPED_RIGHTS
-            .iter()
-            .map(|word| word.to_string())
-            .chain(instance.iter().cloned())
-            .collect(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use super::testing::refuses_unknown_right;
     use super::*;
 
     fn id(handle: &str) -> EntityId {

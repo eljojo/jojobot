@@ -282,7 +282,7 @@ fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
             claims: step.claims.iter().cloned().collect(),
         })
         .collect();
-    merge::apply_merges(&mut held, &steps);
+    merge::testing::apply_merges(&mut held, &steps);
     let mut out = HashMap::new();
     for (owner, writes) in held {
         for placed in writes {

@@ -118,3 +118,12 @@ pub fn tried<T>(
         .map(|event| event.payload)
         .collect())
 }
+
+impl Writes {
+    /// **Stamp with a clock a case moves.** The handle reads the clock from `hand` at each
+    /// write, so a case that moves the hand between two writes has them stamped on two days.
+    pub fn on_a_clock_that_moves(mut self, hand: Arc<std::sync::Mutex<Clock>>) -> Writes {
+        self.hand = Some(hand);
+        self
+    }
+}

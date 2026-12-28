@@ -340,9 +340,9 @@ impl Dolt {
             for _ in 1..PORT_ATTEMPTS {
                 match Self::start_once(data_dir, port, acquire_within).await {
                     Err(StartError::PortTaken(taken))
-                        if jojobot_ports::is_claimed_for_life(taken) =>
+                        if jojobot_ports::testing::is_claimed_for_life(taken) =>
                     {
-                        port = jojobot_ports::claim_for_life()
+                        port = jojobot_ports::testing::claim_for_life()
                             .map_err(|refusal| StartError::Spawn(refusal.to_string()))?;
                     }
                     done => return done,
@@ -1296,7 +1296,7 @@ pub(crate) mod tests {
         // **Counted from the set rather than written down**, so a new migration
         // does not make this case fail for a reason that has nothing to do with
         // what it is about.
-        assert_eq!(applied, migrate::shipped_versions());
+        assert_eq!(applied, migrate::testing::shipped_versions());
         // **And it opened the directory it was ASKED for.** Without this the
         // case only shows the two boots agreeing with each other, which they
         // would do just as well against a directory nobody named.

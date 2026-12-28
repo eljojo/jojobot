@@ -30,10 +30,13 @@ use std::io;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 pub mod scratch;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// The first port a claim may be given.
 pub const FIRST: u16 = 20_000;
@@ -53,7 +56,7 @@ pub struct Claim {
     /// A listener on the port, kept until the caller is ready to start the
     /// server that binds it, so a process outside these harnesses cannot take
     /// the port in between.
-    hold: Option<TcpListener>,
+    _hold: Option<TcpListener>,
     /// The lock itself. Dropping the claim unlocks it and closes it.
     file: File,
 }
@@ -66,13 +69,8 @@ impl Claim {
 
     /// Let go of the listener so a child can bind the port, and keep the claim.
     pub fn release_listener(mut self) -> Claim {
-        self.hold = None;
+        self._hold = None;
         self
-    }
-
-    /// Whether the claim still holds a listener on its port.
-    pub fn holds_listener(&self) -> bool {
-        self.hold.is_some()
     }
 }
 
@@ -189,7 +187,7 @@ impl Allocator {
             };
             match TcpListener::bind(("127.0.0.1", port)) {
                 Ok(listener) => {
-                    claim.hold = Some(listener);
+                    claim._hold = Some(listener);
                     return Ok(claim);
                 }
                 // Somebody outside these harnesses is on it. Dropping the
@@ -232,7 +230,7 @@ impl Allocator {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
             return Ok(Some(Claim {
                 port,
-                hold: None,
+                _hold: None,
                 file,
             }));
         }
@@ -260,38 +258,6 @@ pub fn claim() -> Result<Claim, PortsError> {
 /// Claim one named port from the shared allocator, or `None` when it is held.
 pub fn try_claim(port: u16) -> Result<Option<Claim>, PortsError> {
     shared().try_claim(port)
-}
-
-/// **A port claimed for the rest of this process, with nothing bound to it.**
-///
-/// The claim is kept in a list that is never emptied, so the port stays spoken
-/// for until the process ends, however many tests the process runs. The
-/// listener is let go at once: the caller's own server binds the port next.
-pub fn claim_for_life() -> Result<u16, PortsError> {
-    let claim = claim()?.release_listener();
-    let port = claim.port();
-    kept()
-        .lock()
-        .expect("no claim panics while held")
-        .push(claim);
-    Ok(port)
-}
-
-/// **Whether this process was handed `port` by [`claim_for_life`].** A caller that
-/// asks for a replacement when another process takes such a port before its server
-/// binds it can tell a port it was handed from one somebody configured.
-pub fn is_claimed_for_life(port: u16) -> bool {
-    kept()
-        .lock()
-        .expect("no claim panics while held")
-        .iter()
-        .any(|claim| claim.port() == port)
-}
-
-/// The claims this process keeps for its life, in a list that is never emptied.
-fn kept() -> &'static Mutex<Vec<Claim>> {
-    static KEPT: Mutex<Vec<Claim>> = Mutex::new(Vec::new());
-    &KEPT
 }
 
 #[cfg(test)]

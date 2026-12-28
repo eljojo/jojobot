@@ -219,7 +219,7 @@ fn the_range_stays_below_the_outgoing_connection_range() {
 /// binds it next; the claim is what keeps every other run off it.
 #[test]
 fn a_port_claimed_for_life_can_be_bound_and_stays_claimed() {
-    let port = jojobot_ports::claim_for_life().expect("a port");
+    let port = jojobot_ports::testing::claim_for_life().expect("a port");
     drop(TcpListener::bind(("127.0.0.1", port)).expect("the port is free to bind"));
     assert!(
         jojobot_ports::try_claim(port)
@@ -233,10 +233,10 @@ fn a_port_claimed_for_life_can_be_bound_and_stays_claimed() {
 /// that replaces a taken port tells one it was given from one somebody configured.
 #[test]
 fn only_a_port_this_process_was_handed_is_claimed_for_life() {
-    let port = jojobot_ports::claim_for_life().expect("a port");
-    assert!(jojobot_ports::is_claimed_for_life(port));
+    let port = jojobot_ports::testing::claim_for_life().expect("a port");
+    assert!(jojobot_ports::testing::is_claimed_for_life(port));
     assert!(
-        !jojobot_ports::is_claimed_for_life(1),
+        !jojobot_ports::testing::is_claimed_for_life(1),
         "a port nobody handed this process reads as claimed",
     );
 }

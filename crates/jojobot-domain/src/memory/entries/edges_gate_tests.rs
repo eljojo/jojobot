@@ -3,7 +3,8 @@
 //! the verbs above refuse it, is a rewrite like any other key: only the session
 //! that wrote the words rewrites them.
 
-use crate::memory::{EntityId, Fact, FactId, MemoryError, Provenance, Standing, settle_rewrite};
+use crate::memory::testing::settle_rewrite;
+use crate::memory::{EntityId, Fact, FactId, MemoryError, Provenance, Standing};
 use crate::testing::*;
 
 /// A testimony section of a document, written by session `a`: the claim the gate reads.

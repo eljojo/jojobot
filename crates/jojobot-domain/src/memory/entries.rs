@@ -4,7 +4,7 @@
 //! whose edge points at a thing. It carries an order key in its own field
 //! `order`, spelled as a document section's is, and the keys sort as text
 //! ([`super::order`]). A caller never picks a key: it says where the entry goes
-//! (the end, the front, or after a named entry) and [`place_new`] names the key
+//! (the end, the front, or after a named entry) and `place_new` names the key
 //! and the turn bucket the new one takes, by the placement a move makes.
 //!
 //! **Which entries are open is computed from what is on the list**, never
@@ -14,6 +14,9 @@
 
 use super::{EntityId, EntityKind, document};
 use super::{Fact, FactAddress, FactStatus};
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// The word an entry reads as while nothing has acted on it.
 pub const OPEN: &str = "open";
@@ -409,19 +412,6 @@ impl Act {
     }
 }
 
-/// **The state an entry reads as once this act is its newest tick**, on a list
-/// with this setting. What a batch of ticks folds over the states a list reads,
-/// so each tick of the batch is judged against the list as the ticks before it
-/// leave it. [`view`] computes the same state from the ticks themselves, and a
-/// case holds the two together.
-pub fn state_after(setting: Setting, act: Act) -> &'static str {
-    match (act, setting) {
-        (Act::Done, Setting::Back) | (Act::Rotated, _) | (Act::Undone, _) => OPEN,
-        (Act::Done, _) => DONE,
-        (Act::Dropped, _) => DROPPED,
-    }
-}
-
 /// **Whether a fact is a tick on a list**: a claim on a list that names an entry
 /// and an act and carries no order key. A tick is a record beside the entries,
 /// never one of them.
@@ -666,19 +656,6 @@ pub fn move_entry(
     .map(|mut places| places.remove(0))
 }
 
-/// **Place a new entry where the caller asked, and say what to write.** The same
-/// placement a move makes, against the order the list reads now, so a new entry
-/// goes behind the entry it names or at the end the list reads, and a done or
-/// dropped entry holds no place to follow. `list` is the list's handle.
-pub fn place_new(
-    facts: &[Fact],
-    setting: Setting,
-    list: &super::EntityId,
-    placement: &Placement,
-) -> Result<Moved, PlaceError> {
-    place_new_many(facts, setting, list, placement, 1).map(|mut places| places.remove(0))
-}
-
 /// Mint the places of one call between the same neighbours, in input order.
 pub fn place_new_many(
     facts: &[Fact],
@@ -841,6 +818,7 @@ mod edges_gate_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{place_new, state_after};
     use super::*;
     use crate::memory::{EntityId, FactId};
     use crate::testing::*;
@@ -1046,7 +1024,7 @@ mod tests {
                 .with_session(Some("another".to_string()))
         };
         let on_a_list = entry("f1", "4", FactStatus::Active);
-        let settled = crate::memory::settle_rewrite(
+        let settled = crate::memory::testing::settle_rewrite(
             &on_a_list.address(),
             &on_a_list,
             patch(),
@@ -1058,7 +1036,7 @@ mod tests {
         let mut elsewhere = entry("f1", "4", FactStatus::Active);
         elsewhere.home = EntityId("thing:gamma".into());
         elsewhere.subject = elsewhere.home.clone();
-        let refused = crate::memory::settle_rewrite(
+        let refused = crate::memory::testing::settle_rewrite(
             &elsewhere.address(),
             &elsewhere,
             patch(),

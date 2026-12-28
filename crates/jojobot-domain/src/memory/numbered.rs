@@ -19,6 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::guard::{EntityMatch, MatchReason};
 use super::{Entity, EntityId, FormerHandle, MemoryError};
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
 /// The key a collection carries to say what its members are numbered by.
 pub const NUMBERS_BY: &str = "numbers_by";
 
@@ -38,7 +41,7 @@ pub fn whole_number(raw: &str) -> Option<u64> {
     raw.parse::<u64>().ok().filter(|n| *n > 0 && *n < u64::MAX)
 }
 
-/// **Resolve a handle through the names a store keeps**, [`resolve_handle`]'s
+/// **Resolve a handle through the names a store keeps**, `resolve_handle`'s
 /// one body: a direct match wins, then the handle's own rename history and the
 /// handles the held numbers make.
 pub(super) fn resolve_through<'a>(
@@ -390,46 +393,6 @@ pub fn freed_words(collection: &str, key: &str, number: &u64, holder: &str) -> S
 /// The day every derived former handle carries. **No rename happened**: the
 /// entry exists because a member holds a number, and moves when the number does.
 pub const NUMBERED_DAY: jiff::civil::Date = jiff::civil::date(1970, 1, 1);
-
-/// **Every `<collection>/<N>` handle, as a former handle**: each numbered
-/// member answers to the handle its number makes, through the same second tier
-/// a renamed thing answers to its old name through, so every place that
-/// resolves a handle resolves these with no code of its own (rule 498). They
-/// are derived on every read and stored nowhere, so a number that moves takes
-/// its handle with it, and a pointer, which holds a permanent id, never holds
-/// one.
-pub fn derived_formers(
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-) -> Vec<FormerHandle> {
-    let mut derived = Vec::new();
-    for collection in entities {
-        let Some(scope) = collection_of(&collection.id, entities, fields, &BTreeSet::new()) else {
-            continue;
-        };
-        for handle in scope.handles() {
-            let Some((_, number)) = numbered_handle(&handle) else {
-                continue;
-            };
-            let Some(holder) = scope.holder_of(number) else {
-                continue;
-            };
-            let Some(badge) = entities
-                .iter()
-                .find(|e| e.id == holder.handle)
-                .and_then(|e| e.badge.clone())
-            else {
-                continue;
-            };
-            derived.push(FormerHandle {
-                former: handle,
-                badge,
-                changed_at: NUMBERED_DAY,
-            });
-        }
-    }
-    derived
-}
 
 /// **What a miss on `<collection>/<N>` offers**: the numbers the collection
 /// holds, as handles, each with the member's name. `None` when the handle is not

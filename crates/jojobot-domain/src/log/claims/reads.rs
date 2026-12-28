@@ -18,6 +18,9 @@ use crate::memory::{
     WriteClass, types::DeclaredType,
 };
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 impl State {
     /// **The address a claim is served at when the State does not hold its record.** A
     /// claim the import carried as written points at a record nothing holds, by the
@@ -193,60 +196,10 @@ impl State {
         .collect()
     }
 
-    pub(super) fn listing_among(
-        &self,
-        handles: &[EntityId],
-        kind: Option<memory::EntityKind>,
-    ) -> Vec<memory::Entity> {
-        let mut needed: std::collections::BTreeSet<_> = handles
-            .iter()
-            .filter_map(|handle| {
-                let object = self.addresses.get(&handle.0)?;
-                (self.own_handle_str(object) == Some(handle.as_str())).then_some(object)
-            })
-            .chain(self.derived.excluded.iter())
-            .filter(|object| {
-                kind.is_none_or(|kind| {
-                    self.own_handle_str(object)
-                        .and_then(|handle| handle.split_once(':'))
-                        .is_some_and(|(token, _)| token == kind.as_token())
-                })
-            })
-            .collect();
-        for object in needed.clone() {
-            needed.extend(self.folded_under.get(object).into_iter().flatten());
-        }
-        self.named_rows(
-            needed
-                .into_iter()
-                .filter_map(|object| self.objects.get(object).map(|body| (object, body))),
-        )
-        .into_iter()
-        .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
-        .collect()
-    }
-
     fn listing_where(&self) -> Vec<memory::Entity> {
         #[cfg(any(test, feature = "testing"))]
         State::note_listing();
         self.named_rows(self.objects.iter())
-    }
-
-    /// **The handles things no longer wear**, each with the badge of the thing that
-    /// wore it and the day it stopped being current: by handle, and for one handle
-    /// the latest retirement first.
-    pub fn former_handles(&self) -> Vec<memory::FormerHandle> {
-        let mut formers: Vec<&Retirement> = self.retirements.iter().rev().collect();
-        // Stable, so for one handle the latest retirement stays first.
-        formers.sort_by(|a, b| a.address.cmp(&b.address));
-        formers
-            .into_iter()
-            .map(|retired| memory::FormerHandle {
-                former: EntityId(retired.address.clone()),
-                badge: retired.object.0.clone(),
-                changed_at: retired.day,
-            })
-            .collect()
     }
 
     /// **Which claims were worked out from this one**, of every status, oldest

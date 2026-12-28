@@ -30,7 +30,7 @@ macro_rules! deaths_beyond_the_last_release {
 // on dead code.
 #[allow(dead_code)]
 async fn a_death_inside_one_migration(version: &str, how: Interruption) {
-    use jojobot_adapters::dolt::migrate::{leave_interrupted, shipped_versions};
+    use jojobot_adapters::dolt::migrate::testing::{leave_interrupted, shipped_versions};
     assert!(
         shipped_versions().contains(&version),
         "unshipped death case: {version}"
@@ -80,7 +80,7 @@ async fn recorded_ledger(fixture: &str, label: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn every_migration_added_since_the_last_release_has_a_death_case() {
-    use jojobot_adapters::dolt::migrate::shipped_versions;
+    use jojobot_adapters::dolt::migrate::testing::shipped_versions;
     let recorded = recorded_ledger(&fixture_dir(), "interrupted-ledger").await;
     let uncovered: Vec<_> = shipped_versions()
         .into_iter()

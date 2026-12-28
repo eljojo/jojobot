@@ -33,6 +33,9 @@ use crate::memory::{
     types::DeclaredType,
 };
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **The identity of a key across every thing that holds it.** The text a caller
 /// typed is a spelling of it; the key a thing holds is this.
 #[derive(
@@ -1358,11 +1361,6 @@ impl State {
         self.objects.values().any(|object| object.kind.0 == kind.0)
     }
 
-    /// Every declaration of a kind, oldest first.
-    pub fn declarations_of(&self, kind: &ObjectId) -> &[DeclaredType] {
-        self.declarations.get(kind).map_or(&[], Vec::as_slice)
-    }
-
     fn record_object_version(
         &mut self,
         object: &ObjectId,
@@ -1655,22 +1653,6 @@ impl State {
 
     pub fn object(&self, object: &ObjectId) -> Option<&ObjectBody> {
         self.objects.get(self.survivor(object))
-    }
-
-    /// **Where in the log each write of one key of a thing sits**, oldest first.
-    pub fn write_positions(&self, subject: &ObjectId, key: &KeyId) -> Vec<Position> {
-        self.streams
-            .get(&(self.survivor(subject).clone(), key.clone()))
-            .map_or_else(Vec::new, |stream| {
-                stream.iter().map(|write| write.position).collect()
-            })
-    }
-
-    /// **The writes of an object's own row that an import observed**, under that
-    /// object and in the order they arrived. A thing folded into another keeps its
-    /// own; they are read under the key they were written for.
-    pub fn observed_writes(&self, object: &ObjectId) -> &[ObservedWrite] {
-        self.observed.get(object).map_or(&[], Vec::as_slice)
     }
 
     /// **What the State serves now, by its own text** (see [`Payload`]), as the

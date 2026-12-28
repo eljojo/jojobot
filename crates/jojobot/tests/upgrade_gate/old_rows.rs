@@ -9,7 +9,8 @@ use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{Letter, MailEvent, Post, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
 use jojobot_domain::mailbox::{MailboxError, MessageState, StateCounts, box_name};
-use jojobot_domain::memory::{EntityId, mention, resolve_handle};
+use jojobot_domain::memory::testing::resolve_handle;
+use jojobot_domain::memory::{EntityId, mention};
 use sqlx::{Column, Row};
 use std::collections::BTreeMap;
 
@@ -381,7 +382,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             .iter()
             .find(|row| row.badge.as_deref() == Some(raw))
             .or_else(|| {
-                jojobot_domain::memory::resolve_handle(
+                jojobot_domain::memory::testing::resolve_handle(
                     &jojobot_domain::memory::EntityId(raw.into()),
                     &known,
                     &former,

@@ -5,10 +5,9 @@
 use jiff::civil::date;
 use jojobot_domain::memory::graph;
 use jojobot_domain::memory::mention::MARK;
+use jojobot_domain::memory::testing::resolve_handle;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, FactAddress, NewEntity, Override, resolve_handle,
-};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, FactAddress, NewEntity, Override};
 use jojobot_domain::testing::*;
 
 use super::{capture, ensure, other_caller, raw, served, state, world};

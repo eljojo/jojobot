@@ -39,6 +39,8 @@ mod holding;
 mod merge_pause;
 mod port;
 pub mod walked;
+pub use super::claim::testing::settle_rewrite;
+pub use super::identity::testing::resolve_handle;
 pub use clock_handle::ClockHandle;
 pub use holding::holding_by_reading;
 pub use merge_pause::MergePause;

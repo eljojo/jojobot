@@ -28,6 +28,9 @@ use super::{Filter, Op, Test};
 use crate::memory::MemoryError;
 use crate::memory::types::ValueType;
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
 /// **How many characters an expression may have.** A real filter is a line;
 /// this is far above one. Past it the text is refused before it is read, naming
 /// the first character over.
@@ -43,14 +46,6 @@ pub const MAX_DEPTH: usize = 32;
 /// relative date is resolved against.
 pub fn parse(text: &str, today: Date) -> Result<Filter, MemoryError> {
     read(text, today, false).map(|(tree, _)| tree)
-}
-
-/// **The values an expression compares keys against**, in the order written, or
-/// the refusal the expression earns. A relative date is a value like any other
-/// word: it names no thing.
-pub fn value_words(text: &str) -> Result<Vec<ValueWord>, MemoryError> {
-    // Whether it reads does not depend on the day, so a fixed one is read.
-    read(text, Date::constant(2000, 1, 1), false).map(|(_, values)| values)
 }
 
 /// **A day as a caller spells it, resolved**: a date written out, or `today` with

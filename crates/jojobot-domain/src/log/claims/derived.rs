@@ -15,6 +15,9 @@ use super::{ObjectId, State};
 use crate::memory::EntityKind;
 use crate::memory::mention::MARK;
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **The members of one entry, shared between copies of the State**: a write copies the
 /// nodes on the path to the member it changes and not the whole set.
 pub(super) type Members = OrdSet<ObjectId>;
@@ -53,17 +56,6 @@ fn take_out<K: Ord + Clone>(map: &mut SharedMap<K, Members>, at: &K, member: &Ob
 }
 
 impl State {
-    /// **The things a browse offers whose handle names `token` as their kind**: not
-    /// archived, not folded into another, wearing a handle of a kind the process knows.
-    /// **The kind is asked here and not when the thing is applied**: an import writes
-    /// things before the boot declares their kinds, and nothing lists them again.
-    pub fn things_of_kind(&self, token: &str) -> impl Iterator<Item = &ObjectId> + '_ {
-        EntityKind::from_token(token)
-            .and_then(|_| self.derived.by_kind.get(token))
-            .into_iter()
-            .flatten()
-    }
-
     /// **The things whose folded fields hold `value` under `key`**, keyed by the survivor
     /// of a merge, for a value that wears no mark of a handle. What the build supplies and
     /// a lease overlays are not held, so they are not here.

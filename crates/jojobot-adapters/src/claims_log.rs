@@ -16,6 +16,9 @@ pub mod codec;
 #[cfg(test)]
 mod codec_tests;
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
 /// **Apply a member that sits at `position` in the log**: the one apply of the boot, the
 /// catch-up and a committed write. The State says when a claim repaired a handle two records
 /// held, and the warning is made here, because the State does no I/O.
@@ -47,27 +50,6 @@ pub(crate) fn report_replay(state: &State) {
         last_duplicate_handle_binding_at = ?state.last_duplicate_handle_binding_at(),
         "claims replay complete"
     );
-}
-
-/// Replay durable claims for the one-time migration guard and offline inspection.
-/// Runtime startup restores the seam from its snapshot and tail.
-///
-/// **A member of any family that this build cannot read is an error**, as it is to a full
-/// replay: the guard lets a migration drop a table only when this build can read the whole log.
-pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
-    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-    let mut replica = Replica::empty();
-    for payload in payloads {
-        let batch = crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| e.to_string())?;
-        let batch = StoredBatch::read(&batch).map_err(|e| e.to_string())?;
-        replica.apply_claims(&batch)?;
-    }
-    Ok(std::sync::Arc::unwrap_or_clone(replica.projection).claims)
 }
 
 #[cfg(test)]

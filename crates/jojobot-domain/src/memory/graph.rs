@@ -26,6 +26,9 @@ use super::{
 };
 use crate::log::claims::State;
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// **How far a walk may go.** A bound rather than a preference: an edge may
 /// point back at where it came from, and a walk with no ceiling on a graph with
 /// a cycle in it is one that returns when the process dies.
@@ -169,14 +172,6 @@ impl FieldFilter {
             compare: types::Compare::Equals,
             scope,
             tree: Some(tree),
-        }
-    }
-
-    /// The same filter asked of one record rather than of the thing.
-    pub fn on_a_record(self) -> Self {
-        FieldFilter {
-            scope: Scope::Record,
-            ..self
         }
     }
 

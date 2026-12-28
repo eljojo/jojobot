@@ -213,13 +213,6 @@ impl Writes {
         Writes { clock, ..self }
     }
 
-    /// **Stamp with a clock a case moves.** The handle reads the clock from `hand` at each
-    /// write, so a case that moves the hand between two writes has them stamped on two days.
-    pub fn on_a_clock_that_moves(mut self, hand: Arc<std::sync::Mutex<Clock>>) -> Writes {
-        self.hand = Some(hand);
-        self
-    }
-
     /// **Tell the handle where a role's renewals are kept** (HEARTBEAT, rule 743). A
     /// handle with none writes a role's claim to the log and keeps no home.
     pub fn with_lease_home(mut self, home: Arc<dyn LeaseHome>) -> Writes {

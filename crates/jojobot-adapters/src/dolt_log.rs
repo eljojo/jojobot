@@ -347,30 +347,6 @@ impl DoltLog {
 }
 
 impl DoltLog {
-    /// **Put one more batch into a transaction that already staged one**, which
-    /// ended at `after`. The head held is the head before that first batch, so
-    /// this admits the batch against `after` alone, which the caller took from the
-    /// batch it staged. Report each [`Staged`] in order after the COMMIT.
-    pub async fn stage_after(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-        after: Position,
-        batch: &SealedBatch,
-    ) -> Result<Staged, LogError> {
-        if after != batch.header().expected_previous_position {
-            return Err(LogError::Conflict);
-        }
-        let slot = format!(
-            "b:{}",
-            jojobot_domain::request::digest_of(&batch.header().batch_id.0)
-        );
-        Self::insert(tx, &slot, batch).await?;
-        Ok(Staged {
-            log: self.clone(),
-            last: batch.range().last.0,
-        })
-    }
-
     /// The row of one batch: its positions and checksum as columns, and its payload.
     async fn insert(
         tx: &mut sqlx::Transaction<'_, sqlx::MySql>,

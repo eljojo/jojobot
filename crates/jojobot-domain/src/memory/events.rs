@@ -103,7 +103,7 @@ pub struct ClaimWrite {
     /// **The session that made this write**, when one did and the store kept
     /// it. `None` for a write kept before the column existed, and for a write
     /// no session made. The first write's session is the one
-    /// [`settle_rewrite`] compares with.
+    /// `settle_rewrite` compares with.
     pub session: Option<String>,
     /// **The bot that made this write**, recorded at the write, beside the run. A
     /// run that has written nothing yet is behind no session row, so the bot is

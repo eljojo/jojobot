@@ -699,7 +699,7 @@ pub enum MemoryError {
     },
     /// **A voucher names a right no code knows.** Refused rather than accepted
     /// and ignored: the behaviour of a right lives in the build — see
-    /// [`crate::voucher::refuses_unknown_right`].
+    /// `crate::voucher::refuses_unknown_right`.
     #[error("no code knows the right '{right}'")]
     UnknownRight {
         /// The word that was named.

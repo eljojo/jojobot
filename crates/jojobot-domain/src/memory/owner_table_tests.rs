@@ -4,6 +4,7 @@
 //! takes and the clause that fires, never the refusal's prose.
 
 use super::*;
+use crate::memory::testing::settle_rewrite;
 use crate::testing::*;
 use jiff::civil::date;
 

@@ -14,3 +14,10 @@ rust-version.workspace = true
 # its owner for the orphan sweep.
 [dependencies]
 libc.workspace = true
+
+# What only a harness or a case calls.
+[features]
+testing = []
+
+[dev-dependencies]
+jojobot-ports = { path = ".", features = ["testing"] }
