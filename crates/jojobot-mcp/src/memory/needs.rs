@@ -201,7 +201,7 @@ pub fn block_of(
             return Ok(Some(serde_json::json!({
                 "root": picture.root,
                 "left_out": {
-                    "nodes": whole,
+                    "count": whole,
                     "unblocks": freed,
                     "how_to_read": "this answer has no room for the picture: ask again with keys \
                                     naming only depends_on, which leaves room for it",
