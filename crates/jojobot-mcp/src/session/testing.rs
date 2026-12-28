@@ -367,7 +367,8 @@ pub(crate) async fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogSt
 /// **A run put straight onto the sessions log**, in the shape a start leaves: the run, its
 /// card and its bot, with the bot read off the claims the handler's world holds. The fixture
 /// puts a run in whatever state and age a case needs without paying for a boot. The name
-/// serves as the run's name and its card id, as a run a boot minted has them.
+/// serves as the run's name and its card id, as a run a boot minted has them. A run that
+/// already wrote under this name is the run, and stays as its own writes left it.
 pub(crate) async fn seed_run(
     jojobot: &Jojobot,
     bot: &str,
@@ -376,17 +377,20 @@ pub(crate) async fn seed_run(
     started_at: jiff::Timestamp,
 ) -> jojobot_domain::log::RunId {
     let run = jojobot_domain::log::RunId(name.to_string());
-    runs(jojobot)
-        .begin(Begin {
-            run: run.clone(),
-            bot: EntityId(format!("bot:{bot}")),
-            focus: focus.to_string(),
-            started_at,
-            timezone: None,
-            started_on: None,
-            charter_told: None,
-        })
-        .await;
+    let runs = runs(jojobot);
+    if runs.ask(|view| view.sessions.run(name).is_some_and(|held| held.wrote)) {
+        return run;
+    }
+    runs.begin(Begin {
+        run: run.clone(),
+        bot: EntityId(format!("bot:{bot}")),
+        focus: focus.to_string(),
+        started_at,
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    })
+    .await;
     run
 }
 
