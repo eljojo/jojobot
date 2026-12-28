@@ -857,6 +857,36 @@ mod tests {
         }
     }
 
+    /// **A request whose spec bot:otto may write**: lisa is the target, and she
+    /// reports to otto. The request holds a first spec, so it has a generation.
+    async fn a_request_otto_manages(jojobot: &Jojobot) {
+        use crate::memory::testing::{capture_args, capture_ok, ensure};
+        for handle in ["bot:otto", "bot:lisa", "bot-request:theta"] {
+            ensure(jojobot, handle).await;
+        }
+        jojobot
+            .writes
+            .capture(
+                build_new_fact(
+                    EntityId::person("bot:lisa"),
+                    "reports to otto",
+                    jiff::civil::date(2026, 10, 1),
+                )
+                .with_fields([("reports_to".to_string(), "bot:otto".to_string())].into())
+                .with_sets(["reports_to".to_string()].into()),
+            )
+            .await
+            .expect("the chart is placed");
+        capture_ok(
+            jojobot,
+            with_args(
+                capture_args("bot-request:theta", "the first spec"),
+                json!({"sets": {"target_bot": "bot:lisa", "desired": "running"}}),
+            ),
+        )
+        .await;
+    }
+
     /// An ordinary note that holds a `model`, so merging it into the request
     /// changes the request's folded spec.
     async fn a_note_with_a_model(jojobot: &Jojobot) {
