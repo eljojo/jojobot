@@ -451,6 +451,8 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
 async fn a_graders_search_finds_a_bots_mail_and_leaves_out_a_persons() {
     let (handler, _) = crate::mailboxes::testing::mailbox_world();
     crate::mailboxes::testing::ensure_bot(&handler, "gamma").await;
+    // The bots that exist when the operator is named may write to them.
+    crate::mailboxes::testing::ensure_bot(&handler, "epsilon").await;
     let person = crate::mailboxes::testing::a_persons_box(&handler, "milhouse").await;
     crate::mailboxes::testing::send(&handler, "gamma", "epsilon", "damper for the bot").await;
     crate::mailboxes::testing::send(&handler, &person, "epsilon", "damper for the person").await;
