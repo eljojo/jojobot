@@ -1235,6 +1235,10 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
         world.writer(),
     ));
     tokio::time::pause();
+    // The writer of this world runs on another runtime, so this one is idle while it waits for
+    // an answer. A blocking task that is out stops the paused clock from moving then.
+    let (_release, held) = std::sync::mpsc::channel::<()>();
+    tokio::task::spawn_blocking(move || held.recv());
     let mut jobs = Vec::new();
     for (verb, args) in [
         ("ping", json!({})),

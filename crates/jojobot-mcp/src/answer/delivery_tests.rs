@@ -1956,9 +1956,11 @@ async fn a_charter_written_before_its_answer_is_handed_over_is_newer_than_the_re
     let world = crate::harness::Served::bare();
     let handler = crate::harness::handler_on(&world);
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
+    let writer = crate::mailboxes::testing::owning(&handler, "gamma").await;
     let args = json!({"sid": reader, "subject": "bot:otto", "charter": true, "reship": true});
     let answer = handler.call("recall", args).await.expect("recall answers");
-    write_the_page(&world, "bot:otto").await;
+    let page = json!({"sid": writer, "bot": "bot:otto", "prose": "Newer words."});
+    served(&handler, "set_charter", page).await;
     crate::harness::delivered(&handler, answer, Some(&reader), "recall").await;
     let next = served(&handler, "recall", json!({"sid": reader, "kind": "bot"})).await;
     assert!(next["status_bar"]["charter_changed"].is_object(), "{next}");
