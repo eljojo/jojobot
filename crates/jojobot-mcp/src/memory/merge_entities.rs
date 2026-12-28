@@ -72,9 +72,10 @@ impl Jojobot {
         }
         let date = call.day(args.recorded_at.as_deref()).await?;
 
-        // **A merge of lists or documents mints keys on the survivor from a read
-        // of both**, so it holds both placement locks, in one order, from before
-        // that read to the store's write. A capture on either waits for it.
+        // **A merge of lists or documents holds both placement locks**, in one
+        // order, so only another merge of either waits for it. No put, move or
+        // capture takes them: the writer mints every key in the turn that saves
+        // the write, the keys of this merge too.
         let _placing = if jojobot_domain::memory::entries::places_its_records(duplicate.kind())
             || jojobot_domain::memory::entries::places_its_records(survivor.kind())
         {
