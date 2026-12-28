@@ -5,8 +5,8 @@
 
 pub(crate) mod descriptions;
 
-use jojobot_domain::log::claims::turn::Turn;
 use jojobot_domain::log::claims::RenameRequest;
+use jojobot_domain::log::claims::turn::Turn;
 use serde_json::{Map, Value, json};
 
 use super::declined::TokenSlot;
@@ -18,6 +18,16 @@ use crate::changed::Changed;
 
 mod args;
 pub use args::RenameEntityArgs;
+
+/// What a rename left.
+struct Renamed {
+    /// The handle the thing wore.
+    from: EntityId,
+    entity: Entity,
+    /// The box it has under the new handle, when it is a bot.
+    mailbox: Option<String>,
+    changed: Changed,
+}
 
 impl Jojobot {
     pub(crate) fn rename_entity_router() -> ToolRouter<Self> {
@@ -114,7 +124,7 @@ fn renamed_thing(
         .rename(&request)
         .map_err(|refused| not_renamed(&was, refused, &request, slot))?;
     let mailbox = (entity.kind == EntityKind::BOT)
-        .then(|| jojobot_domain::mailbox::box_name(&entity.id).into());
+        .then(|| jojobot_domain::mailbox::box_name(&entity.id).to_string());
     let changed = match (before, scan(&turn.now, &entity.id)) {
         (Some(before), Ok(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
         _ => Changed::not_read(),

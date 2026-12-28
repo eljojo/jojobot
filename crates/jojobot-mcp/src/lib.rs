@@ -100,6 +100,8 @@ mod surface;
 mod switch;
 
 use jojobot_domain::log::sessions::Run;
+#[cfg(test)]
+use jojobot_domain::memory::Guarded;
 // The cases that still build state on the port name these through the crate root.
 use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, Message, MessageId, MessageState, NewMessage,
