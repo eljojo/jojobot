@@ -31,7 +31,6 @@ fn staged_shipped() -> (Jojobot, Served) {
             writes: served.writes.clone(),
             counting: served.counting.clone(),
         },
-        Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );
     (jojobot, served)
@@ -245,7 +244,7 @@ async fn a_history_of_no_changes_is_refused_for_a_thing_too() {
 }
 
 #[tokio::test]
-async fn a_chart_that_cannot_be_read_declines_the_usage_question() {
+async fn a_chart_that_cannot_be_read_is_named_beside_the_usage_question() {
     let (jojobot, served) = staged_shipped();
     ensure(&jojobot, "bot:alpha").await;
     ensure(&jojobot, "bot:sigma").await;
@@ -273,7 +272,10 @@ async fn a_chart_that_cannot_be_read_declines_the_usage_question() {
     );
 
     served.damage_the_merge_chain_of("bot:sigma");
-    assert_declined(&answered(&jojobot, ask()).await);
+    let damaged = answered(&jojobot, ask()).await.expect("an answer");
+    assert_eq!(damaged["unreadable"][0]["handle"], "bot:sigma", "{damaged}");
+    assert_eq!(damaged["unreadable"][0]["fix_by"], "person", "{damaged}");
+    assert!(shown(&damaged).is_empty(), "{damaged}");
 }
 
 async fn wrote_a_run(jojobot: &Jojobot, bot: &str) {

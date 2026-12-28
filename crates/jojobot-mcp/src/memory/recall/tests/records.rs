@@ -374,11 +374,10 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     );
 }
 
-/// **A claim stored with no moment of its own reads it as null, and the short form of a
-/// record has no such key.** A claim stamped at its capture carries its moment on the
-/// same full read.
+/// **A claim stored with no moment of its own has no key for it.** A claim stamped at
+/// its capture carries its moment on the same full read.
 #[tokio::test]
-async fn a_claim_stored_without_its_moment_reads_null_or_leaves_the_key_out() {
+async fn a_claim_stored_without_its_moment_leaves_the_key_out() {
     let (jojobot, served) = crate::harness::handler_staged();
     capture_ok(&jojobot, capture_args("alpha", "captured today")).await;
     let claim = build_claim_body(
@@ -412,11 +411,7 @@ async fn a_claim_stored_without_its_moment_reads_null_or_leaves_the_key_out() {
         of("person:alpha#f1")["inserted_at"].is_string(),
         "{answered}"
     );
-    assert_eq!(
-        of("person:alpha#f9").get("inserted_at"),
-        Some(&serde_json::Value::Null),
-        "{answered}"
-    );
+    assert_eq!(of("person:alpha#f9").get("inserted_at"), None, "{answered}");
 
     let short = recall_json(&jojobot, of_records(&["person:alpha#f9"])).await;
     let record = &short["records"][0];

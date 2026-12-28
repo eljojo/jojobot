@@ -764,36 +764,28 @@ async fn a_key_history_over_a_walk_in_along_an_edge_names_the_damaged_thing() {
     assert_eq!(named_damage(&served), "work:gamma", "{served}");
 }
 
-/// **A read of a view that fails stops the lookup and is never "no such view"** (rule 130).
-/// The lookup reads the view first; that read fails, and the stop says so instead of
-/// offering the views that exist.
+/// **An unavailable read stops a named view lookup** (rule 130).
 #[tokio::test]
 async fn a_view_that_cannot_be_read_stops_the_lookup_and_is_not_no_such_view() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    // The first read of the lookup is the view itself: the gate declines that one.
-    let calls = Arc::new(AtomicUsize::new(0));
-    let declining = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(move || match calls.fetch_add(1, Ordering::SeqCst) {
-            0 => Err(MemoryError::Store("the view cannot be read".into())),
-            _ => Ok(()),
-        }),
+    let healthy = handler();
+    declared_view(&healthy, "alpha", &[]).await;
+    let lender = healthy
+        .reads
+        .claims_lender()
+        .expect("the fake lends a State");
+    let declining = healthy.with_reads(jojobot_domain::log::claims::Reads::new(
+        lender,
+        Arc::new(|| Err(MemoryError::Store("the view cannot be read".into()))),
     ));
 
     let stopped = declining
-        .asked_by_name(
-            "alpha",
-            serde_json::from_value(of_nothing()).expect("the arguments parse"),
-            jiff::civil::date(2026, 11, 22),
-        )
-        .await;
-    assert!(
-        matches!(stopped, Err(ViewStop::Outage(MemoryError::Store(_)))),
-        "a view that could not be read was not stopped as a failed read"
+        .call("recall", by_view("alpha"))
+        .await
+        .expect_err("an unavailable read must stop the lookup");
+    assert_eq!(stopped.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+    assert_eq!(
+        stopped.data.expect("the error names its kind")["refusal_code"],
+        "Store"
     );
 }
 
@@ -806,23 +798,16 @@ async fn a_view_with_no_keys_is_found_and_an_unknown_name_is_refused() {
         .call("add_entity", add_args("view", "view:alpha", "Alpha"))
         .await
         .expect("add ok");
-    let day = jiff::civil::date(2026, 11, 22);
-    let found = handler
-        .asked_by_name(
-            "alpha",
-            serde_json::from_value(of_nothing()).expect("the arguments parse"),
-            day,
-        )
-        .await;
-    assert!(found.is_ok(), "the view is found");
-    let unknown = handler
-        .asked_by_name(
-            "beta",
-            serde_json::from_value(of_nothing()).expect("the arguments parse"),
-            day,
-        )
-        .await;
-    assert!(matches!(unknown, Err(ViewStop::Said(_))), "no view has it");
+    let query = |view| with_args(by_view(view), json!({"kind": "view"}));
+    let found = recall_json(&handler, query("alpha")).await;
+    assert_eq!(listed_object(&found, "view:alpha")["id"], "view:alpha");
+    let unknown = blocked(
+        &handler
+            .call("recall", query("beta"))
+            .await
+            .expect("a refusal"),
+    );
+    assert_eq!(unknown["refusal_code"], "NoSuchView", "{unknown}");
 }
 
 /// **A walk in along `parent` follows the KEY called parent on records, and not the tree**
@@ -901,7 +886,6 @@ async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
 /// positive is in the same answer: the work with no parent is.
 #[tokio::test]
 async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
-    // Judge PORT: roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates.
     use jojobot_domain::memory::NewEntity;
 
     let memory = crate::harness::Served::plain();

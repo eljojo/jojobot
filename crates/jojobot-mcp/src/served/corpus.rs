@@ -368,7 +368,7 @@ fn skills(doc: &mut Doc) {
     }
 }
 
-fn teachings(doc: &mut Doc) {
+async fn teachings(doc: &mut Doc) {
     use crate::teaching::*;
     doc.heading(2, "Teachings");
     doc.prose("Each rides once per session on the first verb it applies to, and again after a compaction.");
@@ -439,35 +439,35 @@ fn teachings(doc: &mut Doc) {
         "text",
         crate::settings::SETTING_UNREADABLE,
     );
-    // **The search caveats**: standing notes taught once per session and wording.
-    // They are built by the functions the verb's own answer uses, so
-    // a changed word shows in this diff.
-    use crate::memory::search::{corpus_note, matching_note};
-    use jojobot_domain::memory::search::SearchQuery;
-    for (title, note) in [
+    // The search caveats ride once per session and wording.
+    let handler = crate::harness::handler();
+    for (title, key, args) in [
         (
             "Search caveat `matching` (a query of words)",
-            matching_note(&SearchQuery::text("a few words"), true),
+            "matching",
+            serde_json::json!({"query": "a few words"}),
         ),
         (
             "Search caveat `matching` (a query that is a handle)",
-            matching_note(&SearchQuery::text("thing:sigma"), true),
+            "matching",
+            serde_json::json!({"query": "thing:sigma"}),
         ),
         (
             "Search caveat `corpus` (current wording only)",
-            corpus_note(false),
+            "corpus",
+            serde_json::json!({"query": "thing:sigma"}),
         ),
         (
             "Search caveat `corpus` (include_history set)",
-            corpus_note(true),
+            "corpus",
+            serde_json::json!({"query": "thing:sigma", "include_history": true}),
         ),
     ] {
-        doc.text(
-            3,
-            title,
-            "text",
-            &sentence_per_line(note["note"].as_str().expect("a caveat carries a note")),
-        );
+        let answer = crate::memory::search::testing::search_body(&handler, args).await;
+        let note = answer[key]["note"]
+            .as_str()
+            .expect("a caveat carries a note");
+        doc.text(3, title, "text", &sentence_per_line(note));
     }
 }
 
@@ -615,7 +615,7 @@ pub(crate) async fn documents() -> Vec<(&'static str, Doc)> {
         "Teachings",
         "The teachings below each ride once per session on the first verb they apply to, and again after a compaction.",
     );
-    teachings(&mut teachings_file);
+    teachings(&mut teachings_file).await;
 
     let mut refusals_file = file(
         Origin::Refusal,
@@ -659,7 +659,7 @@ pub(crate) async fn entries() -> Vec<Entry> {
         language: "markdown".into(),
         text: crate::orientation::essay::testing::orientation(),
     });
-    for (source, text) in crate::memory::search::testing::coverage_notes() {
+    for (source, text) in crate::memory::search::testing::coverage_notes().await {
         entries.push(Entry {
             origin: Origin::Coverage,
             source,
@@ -985,7 +985,7 @@ pub(crate) fn assert_description_names(verb: &str, names: &[&str]) {
 #[tokio::test]
 async fn the_gathered_text_holds_every_coverage_note() {
     let gathered = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
-    let notes = crate::memory::search::testing::coverage_notes();
+    let notes = crate::memory::search::testing::coverage_notes().await;
     assert!(
         !notes.is_empty(),
         "the gathering has notes to reach, or the loop below asserts nothing"

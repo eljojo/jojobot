@@ -1401,13 +1401,9 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
     let served = crate::harness::Served::bare();
     let registry = seeded_registry();
     let on = || {
-        Jojobot::new(
-            crate::harness::Served::plain().ports(),
-            served.teachings(),
-            registry.clone(),
-        )
-        .with_reads(served.reads.clone())
-        .with_writes(served.writes.clone())
+        Jojobot::new(crate::harness::Served::plain().ports(), registry.clone())
+            .with_reads(served.reads.clone())
+            .with_writes(served.writes.clone())
     };
     (on(), on(), served)
 }

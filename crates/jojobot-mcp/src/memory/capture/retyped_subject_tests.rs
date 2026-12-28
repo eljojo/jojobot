@@ -67,8 +67,8 @@ async fn a_batch_of_ticks_through_a_lists_former_handle_ticks_the_entries() {
 }
 
 /// **A capture does not list every entity to read the kind of its subject.** The
-/// State lists them once for the possible-subject note after the write; reading the
-/// kind for the gates must add no listing of its own, because the kind of an
+/// possible-subject note reads the moment of the write and asks no listing of its
+/// own; reading the kind for the gates must add none either, because the kind of an
 /// ordinary subject is its handle's own and a listing costs the size of the store.
 /// The handle counts the reads that ask for a listing, by the name the read tells it.
 #[tokio::test]
@@ -92,8 +92,8 @@ async fn a_capture_reads_no_listing_for_the_kind_of_its_subject() {
     assert_ne!(landed["status"], "blocked", "{landed}");
     assert_eq!(
         listings.load(std::sync::atomic::Ordering::SeqCst) - before,
-        1,
-        "only the possible-subject note lists after the write"
+        0,
+        "no listing is asked for"
     );
 }
 

@@ -28,6 +28,8 @@ mod faults;
 mod held;
 #[cfg(any(test, feature = "testing"))]
 pub(super) mod testing;
+#[cfg(test)]
+mod version_tests;
 pub use held::{ClaimHeld, EntityHeld};
 
 /// What a read asks first: whether the rail the State follows can be read now.

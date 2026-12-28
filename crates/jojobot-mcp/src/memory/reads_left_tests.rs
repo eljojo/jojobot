@@ -32,7 +32,6 @@ async fn review_layers(handler: &Jojobot) -> Vec<crate::answer::compose::Layer> 
         .collect()
 }
 
-/// Judge PORT: a_status_word_over_an_unreadable_board_is_not_called_unmapped.
 /// Sabotage: report an unmapped word after the board fields read fails.
 #[tokio::test]
 async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
@@ -95,7 +94,6 @@ async fn defrags_queue_counts_a_readable_store() {
 }
 
 /// **A boot over a damaged bot starts nothing**, and names the damage.
-/// Judge PORT: a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role.
 #[tokio::test]
 async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     let boot = || json!({"bot": "gamma","brief": true});
@@ -403,7 +401,7 @@ async fn a_half_cleared_schedule_keeps_the_remaining_fields() {
 /// **The boot helper fields are mandatory core layers**, under their served keys.
 #[tokio::test]
 async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
-    use crate::answer::compose::{self, Answer, Budget, Kind};
+    use crate::answer::compose::{self, Answer, Budget, Weight};
     let served = |layers: Vec<crate::answer::compose::Layer>| {
         compose::compose(
             &Answer::new(serde_json::json!({}), layers),
@@ -412,14 +410,15 @@ async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
                 ceiling: 1,
             },
             &std::collections::BTreeSet::new(),
+            None,
         )
         .served
     };
 
     // The owed sentence: one layer only when delivered mail is still owed.
     let owed = crate::mailboxes::wire::owed_read_layers(3);
-    assert_eq!(owed.len(), 1, "{owed:?}");
-    assert_eq!((owed[0].name, owed[0].kind), ("owed", Kind::Core));
+    assert_eq!(owed.len(), 1);
+    assert_eq!((owed[0].name, owed[0].weight), ("owed", Weight::Always));
     let body = served(owed);
     let owed = body["owed"].as_str().expect("the count and retry guidance");
     assert!(owed.contains('3'), "{owed}");
@@ -439,10 +438,10 @@ async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
     assert!(left.block_layers().is_empty());
     left.left_for("status_word_note", "board fields");
     let layers = left.block_layers();
-    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers.len(), 1);
     assert_eq!(
-        (layers[0].name, layers[0].kind),
-        (reads_left::KEY, Kind::Core)
+        (layers[0].name, layers[0].weight),
+        (reads_left::KEY, Weight::Always)
     );
     let body = served(layers);
     assert_eq!(
@@ -457,8 +456,11 @@ async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
     make_bot(&healthy, "defrag").await;
     ensure(&healthy, "thread:alpha").await;
     let queue = review_layers(&healthy).await;
-    assert_eq!(queue.len(), 1, "{queue:?}");
-    assert_eq!((queue[0].name, queue[0].kind), ("review_queue", Kind::Core));
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        (queue[0].name, queue[0].weight),
+        ("review_queue", Weight::Always)
+    );
     let body = served(queue);
     assert!(
         body["review_queue"]["count"]

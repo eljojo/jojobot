@@ -109,74 +109,40 @@ mod tests {
     use jojobot_domain::testing::*;
     use serde_json::json;
 
-    /// **Each query-driven exclusion is reachable, and by the query the note
-    /// gathering uses to reach it.**
-    ///
-    /// The gathering serves every note through `mail_searched`, the path a
-    /// caller travels, rather than reading the sentence out of `note`. That is
-    /// only worth anything while each reason's query really reaches that
-    /// reason: a query that drifted would gather one reason's note twice and
-    /// drop another, and the entry count would look exactly the same.
-    #[test]
-    fn every_query_driven_exclusion_is_reached_by_its_own_query() {
-        for left_out in super::testing::walk(MailExcluded::NotAsked, MailExcluded::next) {
-            assert_eq!(
-                MailExcluded::of(&left_out.query()),
-                Some(left_out),
-                "the query written for {left_out:?} reaches a different reason"
-            );
+    use super::testing::{mail_exclusions, search_body};
+
+    /// Each call gathered for the corpus reaches its own exclusion and names its argument.
+    #[tokio::test]
+    async fn every_query_driven_exclusion_is_reached_by_its_own_query() {
+        let handler = handler();
+        for (reason, args, argument) in mail_exclusions() {
+            let answer = search_body(&handler, args).await;
+            assert_eq!(answer["mail"]["searched"], false, "{reason}: {answer}");
+            let note = answer["mail"]["note"].as_str().expect("a note");
+            assert!(note.contains(argument), "{reason}: {note}");
         }
-        // The positive half's pair: an unnarrowed query holds none of these
-        // reasons, so the walk above is not simply matching everything.
-        assert_eq!(
-            MailExcluded::of(&super::testing::asking_for_mail()),
-            None,
-            "a query that asks for mail and narrows nothing holds none of these reasons"
-        );
+        let answer = search_body(&handler, json!({"query": "damper", "include_mail": true})).await;
+        assert_eq!(answer["mail"]["searched"], true, "{answer}");
+        assert!(answer["mail"]["note"].is_null(), "{answer}");
     }
 
-    /// **The note names every filter that can reach it.** A caller reading
-    /// "this query filters on a property only a fact has" and then a list
-    /// without the filter they passed is told their answer was narrowed by
-    /// something they never sent — and goes looking for it.
-    ///
-    /// A type filter is NOT one of them, and gets a reason of its own: it asks
-    /// which THINGS carry a type's keys, so mail is out because a message is
-    /// not a thing rather than because the question is about rows.
-    #[test]
-    fn the_fact_scoped_note_names_every_filter_that_reaches_it() {
-        let served = mail_searched(&SearchQuery {
-            status: Some(FactStatus::Archived),
-            ..super::testing::asking_for_mail()
-        });
-        let note = served["note"].as_str().expect("a note");
-        for filter in ["status", "provenance", "subject", "edge"] {
+    /// **The note names every fact filter that can reach it.** A type filter has its own reason.
+    #[tokio::test]
+    async fn the_fact_scoped_note_names_every_filter_that_reaches_it() {
+        let handler = handler();
+        let answer = search_body(
+            &handler,
+            json!({"query": "damper", "include_mail": true, "status": "archived"}),
+        )
+        .await;
+        let note = answer["mail"]["note"].as_str().expect("a note");
+        for filter in ["status", "provenance", "standing", "subject", "edge"] {
             assert!(
                 note.contains(filter),
-                "the note leaves out {filter}, which is one of the filters that reaches it: {note}"
+                "the note leaves out {filter}: {note}"
             );
         }
-        assert!(
-            !note.contains("answers_type"),
-            "a type filter does not reach this reason, so naming it here would send a \
-             caller looking for a narrowing that is not theirs: {note}"
-        );
-
-        let by_type = SearchQuery {
-            answers_type: Some(DeclaredType::new("kiln-firing", Vec::new())),
-            ..super::testing::asking_for_mail()
-        };
-        assert_eq!(
-            MailExcluded::of(&by_type),
-            Some(MailExcluded::TypeFiltered),
-            "a type filter has a reason of its own"
-        );
-        let typed = mail_searched(&by_type);
-        let note = typed["note"].as_str().expect("a note");
-        assert!(
-            note.contains("answers_type"),
-            "…and the reason names the argument the caller actually passed: {note}"
-        );
+        assert!(!note.contains("answers_type"), "{note}");
     }
 
     /// 🚨 **A search naming a displaced type does not match silently against
@@ -313,11 +279,6 @@ mod tests {
     /// The caveats are taught once, including when the answer is thin or empty.
     #[tokio::test]
     async fn the_search_caveats_ride_once_a_session_even_on_thin_answers() {
-        assert_eq!(
-            THIN_ANSWER, 3,
-            "the number a thin answer is measured against"
-        );
-
         // ── a full answer: the first search of a session carries them, the
         //    second does not ────────────────────────────────────────────────
         let jojobot = meetings(3).await;
@@ -446,58 +407,95 @@ mod tests {
         assert!(without["mail"]["not_searched"].is_null(), "{without}");
     }
 
-    /// The query a `search` call with these arguments asks.
-    fn query_of(arguments: serde_json::Value) -> SearchQuery {
-        let args: SearchArgs = serde_json::from_value(arguments).expect("search arguments");
-        let kinds = handler().reads.kind_set();
-        prepared_query(&kinds, &args, None, MailReader::Nobody, None, None).expect("a query")
+    /// The served filters must jointly find the archived claim and reject each mismatched word.
+    #[tokio::test]
+    async fn search_translates_every_argument_into_the_query() {
+        let handler = handler();
+        let held = capture_ok(
+            &handler,
+            with_args(
+                capture_args("person:alpha", "Winter at the kiln."),
+                json!({
+                    "provenance": "testimony", "standing": "open",
+                    "shape": "location", "object": "place:shelbyville",
+                }),
+            ),
+        )
+        .await;
+        let address = held["address"].as_str().expect("the claim has an address");
+        handler
+            .call(
+                "update_fact",
+                with_args(
+                    update_args(address),
+                    json!({"status": "archived", "details": "The claim was replaced."}),
+                ),
+            )
+            .await
+            .expect("archive answers");
+        let args = json!({
+            "query": "winter", "kind": "person", "status": "archived",
+            "provenance": "testimony", "standing": "open", "subject": "person:alpha",
+            "edge": {"shape": "location", "object": "place:shelbyville"},
+            "include_mail": false, "include_history": false, "limit": 5, "clock": "happened_at",
+        });
+        let found = search_body(&handler, args.clone()).await;
+        assert_eq!(found["results"][0]["address"], address, "{found}");
+        assert_eq!(found["count"], 1, "{found}");
+        assert_eq!(found["rank_clock"], "happened_at", "{found}");
+        let mail = found["mail"]["note"].as_str().expect("mail was excluded");
+        assert!(mail.contains("include_mail"), "{found}");
+        for (key, other) in [
+            ("query", json!("vermilion")),
+            ("kind", json!("work")),
+            ("status", json!("active")),
+            ("provenance", json!("inference")),
+            ("standing", json!("settled")),
+            ("subject", json!("person:nelson")),
+            (
+                "edge",
+                json!({"shape": "about", "object": "place:shelbyville"}),
+            ),
+        ] {
+            let mut different = args.clone();
+            different[key] = other;
+            let found = search_body(&handler, different).await;
+            assert_eq!(found["count"], 0, "{key}: {found}");
+        }
     }
 
-    /// Every argument becomes the typed query it means — including the edge filter, which is
-    /// the whole point of the verb.
-    #[test]
-    fn search_translates_every_argument_into_the_query() {
-        let query = query_of(
-            json!({"query": "winter","kind": "person","status": "archived","provenance": "testimony","standing": "open","subject": "person:alpha","edge": {"shape": "location","object": "place:shelbyville"},"include_mail": false,"include_history": false,"limit": 5,"clock": "happened_at"}),
-        );
-
-        assert_eq!(query.terms(), Some("winter"));
-        assert!(!query.include_mail, "the caller's exclusion is kept");
-        assert_eq!(query.kind, Some(EntityKind::PERSON));
-        assert_eq!(query.status, Some(FactStatus::Archived));
-        assert_eq!(query.provenance, Some(Provenance::Testimony));
-        assert_eq!(query.standing, Some(Standing::Open));
-        assert_eq!(
-            query.subject.as_ref().map(|s| s.as_str()),
-            Some("person:alpha")
-        );
-        let edge = query
-            .edge
-            .expect("the edge filter must survive translation");
-        assert_eq!(edge.shape, Some(EdgeShape::Location));
-        assert_eq!(edge.object.as_str(), "place:shelbyville");
-        assert_eq!(query.limit, 5);
-        assert_eq!(query.rank_clock, RankClock::HappenedAt);
-    }
-
-    /// **The edge filter takes the word a read served as well as the word a
-    /// caller writes**: `relatedTo` and `connection` are the same shape. The unknown
-    /// word is the negative half, in `malformed_search_filters_are_refused` above.
-    #[test]
-    fn the_edge_filter_takes_either_word_for_a_shape() {
+    /// Both the wire spelling and the write spelling select the same connection.
+    #[tokio::test]
+    async fn the_edge_filter_takes_either_word_for_a_shape() {
+        let handler = handler();
+        let held = capture_ok(
+            &handler,
+            with_args(
+                capture_args("person:alpha", "Winter at the kiln."),
+                json!({"shape": "connection", "object": "person:nelson"}),
+            ),
+        )
+        .await;
         for word in ["connection", "relatedTo"] {
-            let query = query_of(
-                json!({"edge": {"shape": word,"object": "person:nelson"},"query": "winter"}),
+            let found = search_body(
+                &handler,
+                json!({"edge": {"shape": word, "object": "person:nelson"}, "query": "winter"}),
+            )
+            .await;
+            assert_eq!(
+                found["results"][0]["address"], held["address"],
+                "{word}: {found}"
             );
-            let edge = query.edge.expect("the edge filter must survive");
-            assert_eq!(edge.shape, Some(EdgeShape::Connection), "{word}");
         }
     }
 
     /// A call that names no limit asks for a page of the default size.
-    #[test]
-    fn a_call_with_no_limit_asks_for_the_default_page() {
-        assert_eq!(query_of(json!({"query": "winter"})).limit, DEFAULT_LIMIT);
+    #[tokio::test]
+    async fn a_call_with_no_limit_asks_for_the_default_page() {
+        let handler = ranked("winter", 8, 0).await;
+        let found = search_body(&handler, json!({"query": "winter"})).await;
+        assert_eq!(found["count"], 5, "{found}");
+        assert_eq!(found["total"], 8, "{found}");
     }
 
     /// Neither text nor a filter is a request for everything, which is not a
@@ -870,62 +868,21 @@ mod tests {
     /// validator really accepts that filter as a query's stand-in, and the
     /// description really names it. Matching a name the validator refuses would
     /// be pinning prose about a rule that does not exist.
-    #[test]
-    fn the_search_description_names_every_filter_that_stands_in_for_a_query() {
-        let a_type = || DeclaredType::new("kiln-firing", vec![Field::new("cone", ValueType::Text)]);
+    #[tokio::test]
+    async fn the_search_description_names_every_filter_that_stands_in_for_a_query() {
+        let handler = handler();
         let alone = [
-            (
-                "kind",
-                SearchQuery {
-                    kind: Some(EntityKind::PERSON),
-                    ..SearchQuery::default()
-                },
-            ),
-            (
-                "status",
-                SearchQuery {
-                    status: Some(FactStatus::Archived),
-                    ..SearchQuery::default()
-                },
-            ),
-            (
-                "provenance",
-                SearchQuery {
-                    provenance: Some(Provenance::Testimony),
-                    ..SearchQuery::default()
-                },
-            ),
-            (
-                "subject",
-                SearchQuery {
-                    subject: Some(EntityId("person:alpha".into())),
-                    ..SearchQuery::default()
-                },
-            ),
+            ("kind", json!("person")),
+            ("status", json!("archived")),
+            ("provenance", json!("testimony")),
+            ("standing", json!("open")),
+            ("subject", json!("person:alpha")),
             (
                 "edge",
-                SearchQuery {
-                    edge: Some(EdgeFilter {
-                        shape: Some(EdgeShape::Location),
-                        object: EntityId("place:shelbyville".into()),
-                    }),
-                    ..SearchQuery::default()
-                },
+                json!({"shape": "location", "object": "place:shelbyville"}),
             ),
-            (
-                "answers_type",
-                SearchQuery {
-                    answers_type: Some(a_type()),
-                    ..SearchQuery::default()
-                },
-            ),
-            (
-                "fits_type",
-                SearchQuery {
-                    fits_type: Some(a_type()),
-                    ..SearchQuery::default()
-                },
-            ),
+            ("answers_type", json!("trip")),
+            ("fits_type", json!("trip")),
         ];
 
         let tools = Jojobot::tool_router().list_all();
@@ -938,16 +895,14 @@ mod tests {
             .unwrap_or_default()
             .to_string();
 
-        for (name, query) in alone {
+        for (name, value) in alone {
+            let mut args = search_args();
+            args[name] = value;
+            let answered = search_body(&handler, args).await;
             assert!(
-                query.text.is_none(),
-                "{name} has to stand in for the query, so this case carries no text"
+                answered["count"].is_number(),
+                "{name} alone must be accepted in place of a text query: {answered}"
             );
-            query.validate().unwrap_or_else(|e| {
-                panic!(
-                    "{name} alone is accepted as a query's stand-in, but the validator said: {e}"
-                )
-            });
             assert!(
                 description.contains(name),
                 "…and the description states the refusal without naming {name}, so a caller \
@@ -1171,43 +1126,25 @@ mod tests {
         );
     }
 
-    /// **`parse_rank_clock` pinned directly**: the default, both named words,
-    /// and a refusal that names both words a caller could have meant — so a
-    /// caller who typos `clock` is told the two it can be, not just that it
-    /// was wrong.
-    #[test]
-    fn parse_rank_clock_defaults_to_recorded_on_and_names_both_words_on_refusal() {
-        assert_eq!(parse_rank_clock(None).unwrap(), RankClock::RecordedAt);
-        assert_eq!(parse_rank_clock(Some("")).unwrap(), RankClock::RecordedAt);
-        assert_eq!(
-            parse_rank_clock(Some("recorded_on")).unwrap(),
-            RankClock::RecordedAt
-        );
-        assert_eq!(
-            parse_rank_clock(Some("happened_at")).unwrap(),
-            RankClock::HappenedAt
-        );
-        let err = parse_rank_clock(Some("taken_in")).expect_err("not one of the two words");
-        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert!(
-            err.message.contains("recorded_on") && err.message.contains("happened_at"),
-            "the refusal names both words a caller could have meant: {}",
-            err.message
-        );
-    }
-
-    /// **`clock` becomes the `rank_clock` it names**, on the query the ranking is made by
-    /// and not just on the answer's echo. The default is `recorded_on`.
-    #[test]
-    fn clock_becomes_the_named_rank_clock_of_the_query() {
+    /// The served verb recognizes both clock words and refuses a third with the valid choices.
+    #[tokio::test]
+    async fn parse_rank_clock_defaults_to_recorded_on_and_names_both_words_on_refusal() {
+        let handler = handler();
         for (asked, wanted) in [
-            (None, RankClock::RecordedAt),
-            (Some("recorded_on"), RankClock::RecordedAt),
-            (Some("happened_at"), RankClock::HappenedAt),
+            (None, "recorded_on"),
+            (Some(""), "recorded_on"),
+            (Some("recorded_on"), "recorded_on"),
+            (Some("happened_at"), "happened_at"),
         ] {
-            let query = query_of(json!({"query": "damper","clock": asked}));
-            assert_eq!(query.rank_clock, wanted, "clock: {asked:?}");
+            let found = search_body(&handler, json!({"query": "damper", "clock": asked})).await;
+            assert_eq!(found["rank_clock"], wanted, "clock {asked:?}: {found}");
         }
+        let err = handler
+            .call("search", json!({"query": "damper", "clock": "taken_in"}))
+            .await
+            .expect_err("not one of the two clock words");
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
+        assert!(err.message.contains("recorded_on") && err.message.contains("happened_at"));
     }
 
     /// Two claims with no `happened_at` and one that holds it — asymmetric on purpose, so
@@ -1496,9 +1433,6 @@ mod tests {
         let answer = handler
             .finish_answer(answer, &handler.call_context(None, "search", false))
             .await;
-        let crate::CallToolResponse::Complete(answer) = answer else {
-            panic!("a complete search answer")
-        };
         json_of(&answer)
     }
 
@@ -1684,14 +1618,6 @@ mod tests {
         }
         assert_eq!(sizes, vec![20, 20, 5], "pages of twenty, then what remains");
         assert_eq!(seen, (0..45).collect::<Vec<_>>(), "each hit once, in order");
-    }
-
-    /// **The query asks for the whole window.** A page that starts at twenty and holds
-    /// twenty needs the best forty, and the verb skips the first twenty of them.
-    #[test]
-    fn the_query_asks_for_everything_up_to_the_end_of_the_page() {
-        let query = query_of(json!({"query": "kiln","limit": 20,"offset": 20}));
-        assert_eq!(query.limit, 40);
     }
 
     /// **An offset past the last hit says so instead of describing an empty

@@ -30,7 +30,6 @@ async fn a_cycle_is_blocked_on_both_sides() {
             writes: world.writes.clone(),
             counting: world.counting.clone(),
         },
-        world.teachings(),
         seeded_registry(),
     );
     work_with(&jojobot, "work:phi", &[("status", "next")]).await;

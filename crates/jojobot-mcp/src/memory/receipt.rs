@@ -157,6 +157,7 @@ mod tests {
                 &composed_receipt(body, Vec::new()),
                 crate::settings::budget(),
                 &Default::default(),
+                None,
             )
             .served
         };
@@ -192,17 +193,17 @@ mod tests {
             Layer::core("alpha_note", "a"),
             Layer::core("beta_note", "b"),
         ];
-        let bar = handler
-            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
-            .await;
+        let asking = handler.caller(Some(&reader)).unwrap().unwrap();
+        let bar = handler.status_bar(&asking);
         let render = |mut body| {
             let mut parts = layers.clone();
             parts.extend(alias_layer(&mut body));
-            parts.extend(bar.layers(&Default::default()));
+            parts.extend(bar.clone());
             crate::answer::compose::compose(
                 &Answer::new(body, parts),
                 crate::settings::budget(),
                 &Default::default(),
+                None,
             )
             .served
         };

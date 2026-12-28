@@ -176,6 +176,15 @@ async fn a_boot_check_of_a_write_that_does_not_plan_is_not_a_pass() {
     assert!(checked.says_no("UnknownFact", &[]), "{checked:?}");
 }
 
+/// The bodies of the blocks a read left, for a failure message.
+fn left_blocks(reads: &crate::memory::reads_left::ReadsLeft) -> Vec<serde_json::Value> {
+    reads
+        .block_layers()
+        .into_iter()
+        .map(|layer| layer.body)
+        .collect()
+}
+
 fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool {
     reads
         .block_layers()
@@ -247,11 +256,7 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
             .await
             .is_none()
     );
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
-    );
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 
     world.damage_the_merge_chain_of("bot:gamma");
     let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
@@ -261,7 +266,7 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
             .await
             .is_none()
     );
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", left_blocks(&reads));
 }
 
 /// **Every bot whose floor could not be measured is named**, not left out of the count without a
@@ -273,19 +278,27 @@ async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
     make_bot(&healthy, "gamma").await;
 
     let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
-    let floors = healthy.boot_floors_of_bots(&reads).await;
-    assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
+    let floors = healthy.boot_floors_of_bots(
+        &healthy
+            .reads
+            .moment(healthy.clock().now(), None)
+            .expect("a moment"),
+        &reads,
     );
+    assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 
     world.damage_the_merge_chain_of("bot:gamma");
     let reads = std::sync::Arc::new(crate::memory::reads_left::ReadsLeft::default());
-    let floors = healthy.boot_floors_of_bots(&reads).await;
+    let floors = healthy.boot_floors_of_bots(
+        &healthy
+            .reads
+            .moment(healthy.clock().now(), None)
+            .expect("a moment"),
+        &reads,
+    );
     assert!(!floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", left_blocks(&reads));
 }
 
 /// The receipt's entries that name `bot:gamma` as an unmeasured floor.
@@ -416,24 +429,16 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
 
     let (weighed, reads) = measure(&starred).await;
     assert!(weighed, "the readable bot's boot is weighed");
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
-    );
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 
     world.damage_the_merge_chain_of("bot:gamma");
     let (weighed, reads) = measure(&starred).await;
     assert!(!weighed, "unreadable claims weigh no boot");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", left_blocks(&reads));
 
     let (weighed, reads) = measure(&plain).await;
     assert!(!weighed);
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
-    );
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 }
 
 /// A capture through either spelling measures the current bot's State.
@@ -461,19 +466,11 @@ async fn a_capture_through_a_former_handle_is_measured_under_the_current_handle(
 
     let (weighed, reads) = measure("bot:epsilon").await;
     assert!(weighed, "the current handle's boot is weighed");
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
-    );
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 
     let (weighed, reads) = measure("bot:gamma").await;
     assert!(weighed, "a former handle measures the current bot");
-    assert!(
-        reads.block_layers().is_empty(),
-        "{:?}",
-        reads.block_layers()
-    );
+    assert!(reads.block_layers().is_empty(), "{:?}", left_blocks(&reads));
 }
 
 /// The served capture uses the canonical bot and leaves no absent-size note.

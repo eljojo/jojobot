@@ -3716,7 +3716,6 @@ async fn a_list_merged_into_itself_is_refused_and_does_not_wait_on_its_own_lock(
 }
 
 /// A known stored link pasted into words follows the same target as its handle.
-/// Judge PORT: read_keys_written_back_stored_link.
 /// Sabotage: write the pasted stored mark as plain words, which a read serves as written.
 #[tokio::test]
 async fn a_stored_link_pasted_into_words_follows_the_target_of_its_handle() {
@@ -3745,7 +3744,6 @@ async fn a_stored_link_pasted_into_words_follows_the_target_of_its_handle() {
 /// Each call reads the highest generation ever written, adds one and stores it in
 /// its own claim; with nothing holding the request between the read and the write,
 /// both read the same number and name two specs with one.
-/// Judge PORT: two_specs_written_at_the_same_moment_get_two_generations.
 /// Sabotage: name the next generation from the first spec's number, not from the highest written.
 #[tokio::test]
 async fn two_specs_written_at_the_same_moment_get_two_generations() {

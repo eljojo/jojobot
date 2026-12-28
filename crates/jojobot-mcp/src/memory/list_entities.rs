@@ -174,33 +174,30 @@ mod tests {
     async fn inventory_renders_only_a_ceiling_prefix_and_keeps_the_eager_answer() {
         use super::super::wire::ENTITY_RENDERS;
         use crate::answer::compose::Budget;
+        use jojobot_domain::text::ANSWER_CEILING;
 
         let jojobot = handler();
-        for handle in [
-            "person:bart",
-            "person:lisa",
-            "person:marge",
-            "person:homer",
-            "person:milhouse",
-            "person:nelson",
-            "person:ralph",
-        ] {
-            jojobot
-                .writes
-                .add_entity(NewEntity::new(
-                    EntityId(handle.into()),
-                    handle,
-                    "s".repeat(200),
-                ))
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
+        // Words that share nothing, so that none is refused as the near name of another.
+        let word = |n: u64| -> String {
+            let next = |state: u64| {
+                state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407)
+            };
+            let states = std::iter::successors(Some(next(n)), |state| Some(next(*state)));
+            let letter = |state: u64| (b'a' + ((state >> 33) % 26) as u8) as char;
+            states.skip(1).take(10).map(letter).collect()
+        };
+        for word in (0..180).map(word) {
+            let handle = EntityId(format!("thing:{word}"));
+            let new = NewEntity::new(handle, word, "s".repeat(200));
+            let added = jojobot.writes.add_entity(new).await.unwrap();
+            added.written().unwrap();
         }
         let mut entities = jojobot.reads.list_entities(None).unwrap();
         entities.retain(Entity::browsable);
         entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        for ceiling in [20, 400, 1500, 100_000] {
+        for ceiling in [20, 400, 1500, ANSWER_CEILING] {
             for offset in [0, 2, 20] {
                 for (sid, reship) in [
                     (None, false),
@@ -221,31 +218,36 @@ mod tests {
                         } else {
                             item.clone()
                         });
-                        if spent > ceiling {
+                        if spent > ANSWER_CEILING {
                             break;
                         }
+                    }
+                    let whole = || Rows::new("entities", "entities", all.clone());
+                    // The session holds every one of them before it asks.
+                    if sid.is_some() {
+                        let handed = Answer::new(json!({}), Vec::new()).with_rows(whole());
+                        let context = jojobot.call_context(sid, "list_entities", true);
+                        let wide = Budget {
+                            layers: 2400,
+                            ceiling: 1_000_000,
+                        };
+                        crate::settings::CALL_BUDGET
+                            .scope(
+                                crate::settings::TokenSaving::with_budget(wide),
+                                jojobot.answered(handed, &context),
+                            )
+                            .await;
                     }
                     crate::settings::CALL_BUDGET.scope(
                     crate::settings::TokenSaving::with_budget(budget),
                     ENTITY_RENDERS.scope(std::cell::Cell::new(0), async {
                         let answer = jojobot.call("list_entities", json!({"offset": offset as u32,"sid": sid.map(str::to_string),"reship": reship})).await.unwrap();
                         let renders = ENTITY_RENDERS.with(std::cell::Cell::get);
-                        let mut core = answer.core();
-                        core["count"] = all.len().into();
-                        let eager = Answer::new(core, vec![Layer::items(
-                            "entities", Kind::Core, Tier::High, "list_entities",
-                            Page { items: all.into_iter().map(PageItem::new).collect(), what: "entities", offset, limit: usize::MAX,
-                                total: entities.len(), not_shown: "not_shown", by_id: None },
-                        ).with_count("count")]);
-                        if sid.is_some() {
-                            crate::settings::CALL_BUDGET.scope(
-                                crate::settings::TokenSaving::with_budget(Budget { layers: 2400, ceiling: 100_000 }),
-                                jojobot.answer_call(eager.clone(), &jojobot.call_context(sid, "list_entities", true)),
-                            ).await;
-                        }
-                        let rmcp::model::CallToolResponse::Complete(actual) = jojobot.answer_call(answer, &jojobot.call_context(sid, "list_entities", reship)).await else { panic!("inventory completes") };
-                        let rmcp::model::CallToolResponse::Complete(expected) = jojobot.answer_call(eager, &jojobot.call_context(sid, "list_entities", reship)).await else { panic!("inventory completes") };
-                        let (actual, expected) = (json_of(&actual), json_of(&expected));
+                        let held = entities.len();
+                        let page = whole().page(offset, usize::MAX, held).counted();
+                        let eager = Answer::new(answer.core(), Vec::new()).with_rows(page);
+                        let actual = jojobot.answered(answer, &jojobot.call_context(sid, "list_entities", reship)).await;
+                        let expected = jojobot.answered(eager, &jojobot.call_context(sid, "list_entities", reship)).await;
                         assert_eq!(actual, expected, "ceiling={ceiling}, offset={offset}");
                         // **The listing is composed under the budget the dispatch sets**, with the
                         // complete answer charged: under a ceiling no entity fits, the first one
@@ -256,7 +258,7 @@ mod tests {
                             assert!(actual["not_shown"].is_object(), "{actual}");
                         }
                         assert!(renders <= prefix,
-                            "rendered {renders}, prefix {prefix}, ceiling={ceiling}, offset={offset}");
+                            "rendered {renders}, but {prefix} fill an answer, offset={offset}");
                     }),
                 ).await;
                 }

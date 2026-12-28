@@ -233,15 +233,12 @@ mod tests {
             .expect("charter ok");
 
         let native = jojobot.call("read_mailbox", read()).await.expect("read ok");
-        let answered = jojobot
-            .answer_call(
+        let result = jojobot
+            .finish_answer(
                 native,
                 &jojobot.call_context(Some(&reader), "read_mailbox", false),
             )
             .await;
-        let rmcp::model::CallToolResponse::Complete(result) = answered else {
-            panic!("a completed call");
-        };
         let served = &result.content[0].as_text().expect("text").text;
         let body: serde_json::Value = serde_json::from_str(served).expect("json");
         assert!(body["status_bar"]["mail_pile"].is_object());

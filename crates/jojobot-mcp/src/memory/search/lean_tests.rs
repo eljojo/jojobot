@@ -652,7 +652,7 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer_again(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(normal["results"], lean["results"]);
-    assert!(normal["mail"]["note"].is_string(), "{normal}");
+    assert!(normal["matching"]["note"].is_string(), "{normal}");
     assert!(
         normal["details_left_out"]["how_to_ask"].is_string(),
         "{normal}"
@@ -670,11 +670,9 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     }
     let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
     assert_eq!(
-        jojobot
-            .teachings
-            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
-            .await
-            .unwrap(),
+        !jojobot
+            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
+            .await,
         claims_shipped
     );
     let explicit_false = answer_args(
@@ -713,24 +711,16 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
 }
 
 #[tokio::test]
-async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
+async fn search_lean_part5_an_empty_type_is_taught_once_under_token_saving() {
     let jojobot = handler_shipped();
     let sid = writing_as(&jojobot);
     set_search_mode(&jojobot, &sid, "on").await;
-    let lean = answer_args(
-        &jojobot,
-        serde_json::from_value(serde_json::json!({
-            "answers_type": "trip", "sid": sid
-        }))
-        .unwrap(),
-    )
-    .await;
-    assert_eq!(lean["results"], serde_json::json!([]));
-    assert!(
-        lean["left_out"].is_array() || lean["left_out"].is_object(),
-        "{lean}"
-    );
-    set_search_mode(&jojobot, &sid, "off").await;
+    let expected = crate::teaching::empty_shipped_type_teaching("trip");
+    let teaches = |body: &serde_json::Value| {
+        body["teaching"]
+            .as_array()
+            .is_some_and(|notes| notes.iter().any(|note| note.as_str() == Some(&expected)))
+    };
     for (query, kind) in [
         (None, Some("person".to_string())),
         (Some("damper".to_string()), None),
@@ -745,28 +735,25 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
         .await;
         assert_eq!(narrowed["results"], serde_json::json!([]), "{narrowed}");
         assert_eq!(narrowed["type_keys"][0]["name"], "trip", "{narrowed}");
-        assert!(
-            !narrowed["teaching"]
-                .as_array()
-                .is_some_and(|notes| notes.iter().any(|note| note.as_str()
-                    == Some(&crate::teaching::empty_shipped_type_teaching("trip")))),
-            "{narrowed}"
-        );
+        assert!(!teaches(&narrowed), "{narrowed}");
     }
+    let lean = answer_args(
+        &jojobot,
+        with_args(
+            search_args(),
+            json!({"answers_type": "trip","sid": sid.clone()}),
+        ),
+    )
+    .await;
+    assert_eq!(lean["results"], serde_json::json!([]));
+    assert!(teaches(&lean), "{lean}");
+    set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer_args(
         &jojobot,
         with_args(search_args(), json!({"answers_type": "trip","sid": sid})),
     )
     .await;
-    let expected = crate::teaching::empty_shipped_type_teaching("trip");
-    assert!(
-        normal["teaching"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|note| note.as_str() == Some(&expected)),
-        "{normal}"
-    );
+    assert!(!teaches(&normal), "{normal}");
 }
 
 #[tokio::test]
@@ -806,11 +793,9 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
     assert_eq!(first["results"][0]["hit"], "prose", "{first}");
     assert_eq!(first["not_shown"]["offset"], 1, "{first}");
     assert!(
-        !jojobot
-            .teachings
-            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
-            .await
-            .unwrap(),
+        jojobot
+            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
+            .await,
         "a cut claim spent its teaching: {first}"
     );
 
@@ -837,11 +822,9 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
         "{next}"
     );
     assert!(
-        jojobot
-            .teachings
-            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
-            .await
-            .unwrap(),
+        !jojobot
+            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
+            .await,
         "the served teaching was not spent: {next}"
     );
 }
@@ -968,11 +951,9 @@ async fn an_archived_claim_hit_does_not_spend_the_teaching_about_claims() {
     );
     assert!(!answer.to_string().contains("claims_note"), "{answer}");
     assert!(
-        !jojobot
-            .teachings
-            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
-            .await
-            .unwrap(),
+        jojobot
+            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
+            .await,
         "{answer}"
     );
 }

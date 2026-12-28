@@ -3,7 +3,6 @@
 use super::*;
 use crate::harness::with_args;
 use serde_json::json;
-/// Judge PORT: search_lean_setting_unavailable_image_serves_normal_and_says_why.
 /// Sabotage: treat an unavailable setting image as a readable enabled setting.
 #[tokio::test]
 async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
@@ -47,26 +46,26 @@ async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
         strict["left_out"].is_array() || strict["left_out"].is_object(),
         "{strict}"
     );
-    assert!(strict["mail"]["note"].is_null(), "{strict}");
+    assert!(strict["mail"]["note"].is_string(), "{strict}");
     let omitted = &strict["left_out"];
     let recovery = if let Some(items) = omitted.as_array() {
         items
             .iter()
             .find(|item| {
-                item["layer"] == "mail"
+                item["layer"] == "claims_note"
                     || item["layers"]
                         .as_array()
-                        .is_some_and(|layers| layers.iter().any(|layer| layer == "mail"))
+                        .is_some_and(|layers| layers.iter().any(|layer| layer == "claims_note"))
             })
             .and_then(|item| item["call"].as_str().or_else(|| item["calls"].as_str()))
-            .unwrap_or_else(|| panic!("the omitted mail note names its recovery call: {strict}"))
+            .unwrap_or_else(|| panic!("the omitted note names its recovery call: {strict}"))
     } else {
         assert!(
             omitted["layers"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|layer| layer == "mail"),
+                .any(|layer| layer == "claims_note"),
             "{strict}"
         );
         omitted["calls"].as_str().unwrap()
@@ -75,19 +74,14 @@ async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
         assert!(recovery.contains(identifier), "{recovery}");
     }
     let repeated = answer(&jojobot, "damper", Some(sid.clone())).await;
-    assert!(repeated["mail"]["note"].is_null(), "{repeated}");
-    let key = crate::teaching::ledger_key(
-        crate::teaching::SEARCH_CAVEATS_DOMAIN,
-        mail_searched(&MailExcluded::NotAsked.query())["note"]
-            .as_str()
-            .unwrap(),
-    );
+    assert!(repeated["teaching"].is_null(), "{repeated}");
     assert!(
-        !jojobot
-            .teachings
-            .has_contact(&jojobot.caller(Some(&sid)).unwrap().unwrap().sid, &key)
+        jojobot
+            .untaught(
+                crate::teaching::CLAIMS_DOMAIN,
+                &jojobot.caller(Some(&sid)).unwrap().unwrap()
+            )
             .await
-            .unwrap()
     );
     let request = serde_json::from_value(serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -116,7 +110,7 @@ async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
     .expect("a capture receipt body");
     assert_eq!(changed["success"], true, "{changed}");
     let normal = answer(&jojobot, "damper", Some(sid)).await;
-    assert!(normal["mail"]["note"].is_string(), "{normal}");
+    assert!(normal["matching"]["note"].is_string(), "{normal}");
 }
 
 /// The layer and recovery call of every layer the answer left out. A plain
@@ -160,14 +154,17 @@ async fn a_normal_search_that_omits_a_note_names_search_alone() {
     let jojobot = indexed(vec![fact("damper result", None)]).await;
     let whole = searched_under(&jojobot, jojobot_domain::text::ANSWER_CEILING).await;
     // Normal mode, with the ceiling lowered until the page leaves no room for
-    // the mail note.
+    // the claims note.
     let mut ceiling = crate::answer::served_len(&whole);
     let body = loop {
         ceiling = ceiling
             .checked_sub(20)
-            .expect("a ceiling omits the mail note");
+            .expect("a ceiling omits the claims note");
         let body = searched_under(&jojobot, ceiling).await;
-        if omissions(&body).iter().any(|(layer, _)| layer == "mail") {
+        if omissions(&body)
+            .iter()
+            .any(|(layer, _)| layer == "claims_note")
+        {
             break body;
         }
     };
@@ -225,10 +222,7 @@ async fn a4_strict_empty_typed_search_names_the_setting_write_for_its_notes() {
         with_args(search_args(), json!({"answers_type": "roster","sid": sid})),
     )
     .await;
-    assert_recovery_writes_the_setting(
-        &body,
-        &["type_displaced_answers", "empty_type_note", "searched"],
-    );
+    assert_recovery_writes_the_setting(&body, &["type_displaced"]);
 }
 
 /// A hit on a section of a document carries the note that says how to read it.
@@ -269,9 +263,6 @@ async fn searched_under(jojobot: &Jojobot, ceiling: usize) -> serde_json::Value 
                 .await
         })
         .await;
-    let crate::CallToolResponse::Complete(body) = body else {
-        panic!("a complete search answer")
-    };
     json_of(&body)
 }
 
@@ -310,8 +301,8 @@ async fn search_lean_setting_on_tightens_layers_and_off_keeps_unspent_notes() {
     let normal = answer_again(&jojobot, "damper", Some(sid)).await;
     assert!(normal["matching"].is_object(), "{normal}");
     assert!(
-        normal["mail"]["note"].is_string(),
-        "the lean call spent no note: {normal}"
+        normal["matching"]["note"].is_string(),
+        "the lean call spent no note it left out: {normal}"
     );
     assert_eq!(normal["results"], lean["results"]);
 }

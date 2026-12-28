@@ -75,6 +75,8 @@ mod reads_left_tests;
 pub mod ready;
 pub mod recall;
 #[cfg(test)]
+mod recall_cards_tests;
+#[cfg(test)]
 mod recall_cost_tests;
 #[cfg(test)]
 mod recall_stored_types;

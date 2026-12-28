@@ -16,13 +16,9 @@ pub(crate) fn mailbox_handler() -> Jojobot {
 
 pub(crate) fn mailbox_world() -> (Jojobot, Served) {
     let served = Served::bare();
-    let handler = Jojobot::new(
-        served.ports(),
-        served.teachings(),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone());
+    let handler = Jojobot::new(served.ports(), crate::harness::seeded_registry())
+        .with_reads(served.reads.clone())
+        .with_writes(served.writes.clone());
     (handler, served)
 }
 

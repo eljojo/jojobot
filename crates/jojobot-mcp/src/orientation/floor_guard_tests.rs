@@ -21,8 +21,13 @@ async fn star(jojobot: &crate::Jojobot, subject: &str, content: &str) -> FactAdd
 
 async fn floor_of(jojobot: &crate::Jojobot, bot: &EntityId) -> usize {
     jojobot
-        .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-        .await
+        .boot_floors_of_bots(
+            &jojobot
+                .reads
+                .moment(jojobot.clock().now(), None)
+                .expect("a moment"),
+            &crate::memory::reads_left::ReadsLeft::default(),
+        )
         .into_iter()
         .find(|(held, _)| held == bot)
         .expect("the bot's floor is measured")
@@ -83,10 +88,22 @@ async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling
     make_bot(&jojobot, long).await;
 
     let reads = crate::memory::reads_left::ReadsLeft::default();
-    let before = jojobot.boot_floors_of_bots(&reads).await;
+    let before = jojobot.boot_floors_of_bots(
+        &jojobot
+            .reads
+            .moment(jojobot.clock().now(), None)
+            .expect("a moment"),
+        &reads,
+    );
     let refused = merged(&jojobot, &format!("bot:{long}"), "bot:gamma").await;
     assert_eq!(
-        jojobot.boot_floors_of_bots(&reads).await,
+        jojobot.boot_floors_of_bots(
+            &jojobot
+                .reads
+                .moment(jojobot.clock().now(), None)
+                .expect("a moment"),
+            &reads
+        ),
         before,
         "a refused merge leaves every boot unchanged: {refused}"
     );
@@ -480,8 +497,13 @@ async fn a_bot_over_the_ceiling_is_renamed_by_a_handle_that_does_not_grow_its_bo
     let budget = jojobot_domain::text::BOOT_ANSWER.budget;
     let over = || async {
         jojobot
-            .boot_floors_of_bots(&crate::memory::reads_left::ReadsLeft::default())
-            .await
+            .boot_floors_of_bots(
+                &jojobot
+                    .reads
+                    .moment(jojobot.clock().now(), None)
+                    .expect("a moment"),
+                &crate::memory::reads_left::ReadsLeft::default(),
+            )
             .into_iter()
             .any(|(bot, floor)| bot.as_str() == "bot:gamma" && floor > budget)
     };

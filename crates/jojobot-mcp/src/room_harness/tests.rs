@@ -1,17 +1,12 @@
 use super::*;
 use crate::harness::{held_runs, runs};
 
-use jojobot_domain::teaching::testing::InMemoryTeachings;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
 async fn room() -> Jojobot {
     let served = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
-    let handler = Jojobot::new(
-        served.ports(),
-        Arc::new(InMemoryTeachings::new()),
-        Arc::new(sid::SessionRegistry::new()),
-    );
+    let handler = Jojobot::new(served.ports(), Arc::new(sid::SessionRegistry::new()));
     crate::seed::ensure_default_identity(&handler.writes, &handler.reads).await;
     assert!(
         handler

@@ -1434,7 +1434,6 @@ mod tests {
     /// to the instance's merge chain refuses the post and opens nothing; boot
     /// names the unreadable record instead of asking to name an operator.
     /// The same post in a healthy instance of the fixture lands.
-    /// Judge PORT: a_post_to_the_operator_over_an_unreadable_instance_record_is_refused_with_retry.
     /// Sabotage: take a failed read of the instance record as an instance that names no operator.
     #[tokio::test]
     async fn a_post_to_the_operator_over_an_unreadable_instance_record_is_refused_with_retry() {

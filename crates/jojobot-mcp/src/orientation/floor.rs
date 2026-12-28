@@ -640,8 +640,13 @@ pub(super) mod tests {
         );
         assert_ne!(answer["status"], "blocked", "{answer}");
         let actual = jojobot
-            .boot_floors_of_bots(&reads)
-            .await
+            .boot_floors_of_bots(
+                &jojobot
+                    .reads
+                    .moment(jojobot.clock().now(), None)
+                    .expect("a moment"),
+                &reads,
+            )
             .into_iter()
             .find(|(bot, _)| bot == &to)
             .unwrap()
@@ -666,9 +671,13 @@ pub(super) mod tests {
         let jojobot = handler().with_skills(PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
-        let measured = jojobot
-            .boot_floors_of_bots(&Arc::new(ReadsLeft::default()))
-            .await;
+        let measured = jojobot.boot_floors_of_bots(
+            &jojobot
+                .reads
+                .moment(jojobot.clock().now(), None)
+                .expect("a moment"),
+            &Arc::new(ReadsLeft::default()),
+        );
         let floors = |slug: &str| {
             measured
                 .iter()
@@ -816,11 +825,10 @@ pub(super) mod tests {
         assert_eq!(total, expected.chars().count());
     }
 
-    /// **The floor a boot states is the sum of the blocks it serves**, without
-    /// its note and its notice, and the parts a write measures are the parts
-    /// the boot serves.
+    /// **The floor a boot states is the sum of the parts it states**, and the parts a
+    /// write measures are the parts the boot serves.
     #[tokio::test]
-    async fn a_boot_over_the_ceiling_states_the_sum_of_its_served_blocks() {
+    async fn a_boot_over_the_ceiling_states_the_sum_of_its_parts() {
         let jojobot = mailbox_handler();
         make_bot(&jojobot, "gamma").await;
         capture_ok(
@@ -840,26 +848,17 @@ pub(super) mod tests {
         let booted = boot(&jojobot, "gamma").await;
         let said = &booted["over_the_ceiling"];
         assert!(booted["orientation_note"].is_string(), "{booted}");
-        let summed = floor_len(
-            false,
-            &booted["snapshot"],
-            &elided_rules(booted["identity"].clone()),
-            &booted["session"],
-            &booted["carried_session"],
-            jojobot.stated_clock().map(|layer| layer.body),
-            InstanceLines {
-                timezone: &booted["timezone"],
-                operator: &booted["operator"],
-                skills: &booted["skills"],
-            },
-        );
+        let served = said["floor_parts"].as_array().expect("the parts");
+        let summed: u64 = served
+            .iter()
+            .map(|part| part["characters"].as_u64().expect("a size"))
+            .sum();
         assert_eq!(said["floor"], summed, "{said}");
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
-        assert_eq!(said["over"], summed - budget, "{said}");
+        assert_eq!(said["over"], summed - budget as u64, "{said}");
         let measured = jojobot
             .expected_boot(&bot, &[], None)
             .expect("the floor a write measures");
-        let served = said["floor_parts"].as_array().expect("the parts");
         for name in ["charter", "snapshot", "carried rules"] {
             let written = measured
                 .parts

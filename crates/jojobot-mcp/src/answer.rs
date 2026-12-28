@@ -571,8 +571,7 @@ mod tests {
     #[test]
     fn a_real_way_forward_survives_construction() {
         let built: WayForward = "call add_entity first".into();
-        let mut body = serde_json::json!({});
-        built.write_into(&mut body);
+        let body = refuse("InvalidArguments", built, None, json!({})).core();
         assert_eq!(body["how_to_proceed"], "call add_entity first");
         assert_eq!(body[FixBy::KEY], "change");
     }
@@ -580,25 +579,16 @@ mod tests {
     /// Protocol failures carry their metadata from construction.
     #[test]
     fn protocol_errors_keep_the_word_in_data() {
-        let error = protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            "the store failed",
-            None,
-            "ProtocolError",
-            Some(FixBy::Retry),
-        );
-        assert_eq!(error.message, "the store failed");
-        assert_eq!(error.data.expect("data")["fix_by"], "retry");
+        let error = lane_error(MemoryError::Store("alpha".to_string()));
+        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
         assert_eq!(
-            protocol_error(
-                rmcp::model::ErrorCode::INTERNAL_ERROR,
-                "x",
-                None,
-                "ProtocolError",
-                None
-            )
-            .data,
-            Some(serde_json::json!({"refusal_code": "ProtocolError"}))
+            error.data,
+            Some(json!({"refusal_code": "Store", "fix_by": "retry"}))
+        );
+        assert!(!error.message.contains("alpha"), "{}", error.message);
+        assert_eq!(
+            lane_error(MemoryError::Indeterminate).data,
+            Some(json!({"refusal_code": "Indeterminate"}))
         );
     }
 
@@ -611,34 +601,30 @@ mod tests {
         use jiff::civil::date;
         use jojobot_domain::memory::types::{Displaced, Field, ValueType};
 
-        let mut layers = Vec::new();
-        layers.extend(type_displaced_layers(
-            "type_displaced_answers",
-            "roster-a",
-            Some(&Displaced {
-                name: "roster-a".into(),
-                fields: vec![Field::new("shift_lead", ValueType::Reference)],
-                replaced_on: date(2026, 4, 18),
-            }),
-            compose::Tier::Medium,
-            "recall",
-        ));
-        layers.extend(type_displaced_layers(
-            "type_displaced_fits",
-            "roster-b",
-            Some(&Displaced {
-                name: "roster-b".into(),
-                fields: vec![Field::new("cover", ValueType::Reference)],
-                replaced_on: date(2026, 4, 18),
-            }),
-            compose::Tier::Medium,
-            "recall",
-        ));
+        let layers = vec![
+            type_displaced(
+                "roster-a",
+                &Displaced {
+                    name: "roster-a".into(),
+                    fields: vec![Field::new("shift_lead", ValueType::Reference)],
+                    replaced_on: date(2026, 4, 18),
+                },
+            ),
+            type_displaced(
+                "roster-b",
+                &Displaced {
+                    name: "roster-b".into(),
+                    fields: vec![Field::new("cover", ValueType::Reference)],
+                    replaced_on: date(2026, 4, 18),
+                },
+            ),
+        ];
 
         let body = compose::compose(
             &compose::Answer::new(serde_json::json!({}), layers),
             compose::Budget::of_setting(false),
             &Default::default(),
+            None,
         )
         .served;
         let notes = body["type_displaced"]
@@ -664,20 +650,31 @@ mod tests {
         );
     }
 
-    /// **`None` adds nothing at all** — the positive above rests on this,
-    /// and it is the ordinary case: most names were never displaced.
-    #[test]
-    fn note_type_displaced_is_silent_on_none() {
-        assert!(
-            type_displaced_layers(
-                "type_displaced_answers",
-                "never-displaced",
+    /// **A name never displaced adds nothing at all** — the positive above rests
+    /// on this, and it is the ordinary case.
+    #[tokio::test]
+    async fn note_type_displaced_is_silent_on_none() {
+        use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+
+        let jojobot = handler();
+        jojobot
+            .writes
+            .declare_type(
+                DeclaredType::shipped(
+                    "never-displaced",
+                    vec![Field::new("starts", ValueType::Date)],
+                ),
                 None,
-                compose::Tier::Medium,
-                "recall",
             )
-            .is_empty()
+            .await
+            .expect("the software declares its own types");
+        let found = json_of(
+            &jojobot
+                .call("search", json!({"answers_type": "never-displaced"}))
+                .await
+                .expect("search ok"),
         );
+        assert!(found.get("type_displaced").is_none(), "{found}");
     }
 
     /// **`misused` is wired to the mechanism, not merely beside it.** A
@@ -696,16 +693,14 @@ mod tests {
     /// Both cases matter together: a build that never called `add_served`
     /// would still pass the untouched half, and a build that always
     /// reported zero would still pass a case that never checked a positive
-    /// total. Driven through `record_served` itself — the one seat every
-    /// answer passes through via `finish` — rather than through `add_served`
+    /// total. Driven through `count_served` itself — the one seat every
+    /// answer passes through on delivery — rather than through `add_served`
     /// directly, which the domain and adapter suites already cover on their
     /// own layers.
     ///
-    /// One real write materializes each session's card first — `finish` is
+    /// One real write materializes each session's card first. Delivery is
     /// not on the path a test calls a verb through directly, so neither
-    /// materializing write is itself counted, exactly as production never
-    /// counts the write that opens a session before `finish` runs on its
-    /// own answer.
+    /// materializing write is itself counted.
     #[tokio::test]
     async fn several_answers_total_and_an_untouched_session_reads_zero() {
         let jojobot = handler();
@@ -729,70 +724,53 @@ mod tests {
             .await
             .expect("journal ok");
 
-        let first: CallToolResponse =
-            CallToolResult::success(vec![ContentBlock::text("a".repeat(120))]).into();
-        let second: CallToolResponse =
-            CallToolResult::success(vec![ContentBlock::text("b".repeat(340))]).into();
         let handed = jojobot
             .caller(Some(&handed_sid))
             .expect("resolved")
             .expect("bound");
-        jojobot.record_served(&first, &handed).await;
-        jojobot.record_served(&second, &handed).await;
-
-        let handed_card = jojobot
-            .caller(Some(&handed_sid))
-            .expect("resolved")
-            .expect("bound")
-            .card
-            .expect("materialized by the journal write above");
-        let untouched_card = jojobot
+        jojobot.count_served(&handed, 120);
+        jojobot.count_served(&handed, 340);
+        let untouched = jojobot
             .caller(Some(&untouched_sid))
             .expect("resolved")
-            .expect("bound")
-            .card
-            .expect("materialized by the journal write above");
+            .expect("bound");
+        assert!(handed.card.is_some(), "materialized by the journal write");
+        assert!(
+            untouched.card.is_some(),
+            "materialized by the journal write"
+        );
 
         jojobot.counting.settle().await;
-        let handed = jojobot.run_of_card(&handed_card).expect("read ok");
-        let untouched = jojobot.run_of_card(&untouched_card).expect("read ok");
+        let handed = crate::session::testing::run_named(&jojobot, handed.sid.as_str());
+        let untouched = crate::session::testing::run_named(&jojobot, untouched.sid.as_str());
         assert_eq!(
-            handed.served_chars, 460,
+            handed.served, 460,
             "the two recorded answers total: {handed:?}"
         );
         assert_eq!(
-            untouched.served_chars, 0,
-            "a session record_served was never called for reads zero: {untouched:?}"
+            untouched.served, 0,
+            "a session count_served was never called for reads zero: {untouched:?}"
         );
     }
 
-    /// Two native teaching candidates in one slot preserve both domains.
+    /// Two teachings in one slot preserve both domains.
     #[test]
     fn two_teachings_on_one_body_both_survive() {
-        let layers = [
-            teaching_layer(
-                "first",
-                compose::Tier::Medium,
-                "recall",
-                "first domain's content",
-            ),
-            teaching_layer(
-                "second",
-                compose::Tier::Medium,
-                "recall",
-                "second domain's content",
-            ),
+        let layers = vec![
+            compose::Layer::lesson("first", "first-lesson", "first domain's content"),
+            compose::Layer::lesson("second", "second-lesson", "second domain's content"),
         ];
         let body = compose::compose(
-            &compose::Answer::new(serde_json::json!({}), layers.to_vec()),
+            &compose::Answer::new(serde_json::json!({}), layers),
             compose::Budget::of_setting(false),
             &Default::default(),
+            None,
         )
         .served;
         assert_eq!(
             body["teaching"],
             serde_json::json!(["first domain's content", "second domain's content"]),
-            "both teachings must be readable, in candidate order: {body}"
+            "both teachings must be readable, in the order they were made: {body}"
         );
     }
     /// **The refusals every lane shares**, built outside any error enum: a call

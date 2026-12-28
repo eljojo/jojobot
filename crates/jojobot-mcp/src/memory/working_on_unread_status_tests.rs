@@ -91,8 +91,8 @@ async fn a_status_word_that_cannot_be_read_refuses_the_write_and_points_no_bot()
 /// **A shipped word means itself whatever the instance maps**, so the shipped `now` over the
 /// same unreadable record fills `working_on` and says nothing was left unworked: a read that
 /// cannot be made is not named for a step that needed none.
-/// Judge PORT: an_instance_word_for_now_over_an_unreadable_instance_record_does_not_fill_working_on
-/// (its shipped-word half; the instance-word half is the case above).
+/// The word that ships means now, whatever the instance record holds. An instance's own word is
+/// the case above.
 /// Sabotage: make the fill wait on the instance record for the shipped word too.
 #[tokio::test]
 async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {

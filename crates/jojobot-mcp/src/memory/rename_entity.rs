@@ -704,11 +704,7 @@ mod tests {
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
         let mail_world = crate::harness::Served::bare_supplying(&crate::provisions());
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            mail_world.teachings(),
-            seeded_registry(),
-        );
+        let jojobot = Jojobot::new(mail_world.ports(), seeded_registry());
         let sid = writing_as(&jojobot);
 
         let result = jojobot

@@ -100,7 +100,6 @@ pub(crate) fn connection_sharing(
 /// the gap this whole class of bug shipped through.
 pub(crate) struct NoAffinity {
     pub(crate) served: crate::harness::Served,
-    pub(crate) teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     /// Process-wide, exactly as it is in production: the connections come
     /// and go, the handles this process issued do not.
     pub(crate) registry: Arc<sid::SessionRegistry>,
@@ -164,7 +163,6 @@ impl NoAffinity {
         let served = crate::harness::Served::bare();
         NoAffinity {
             served,
-            teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: crate::harness::seeded_registry(),
         }
     }
@@ -173,7 +171,6 @@ impl NoAffinity {
     pub(crate) fn call(&self) -> Jojobot {
         Jojobot::new(
             self.served.ports(),
-            self.teachings.clone(),
             // **The one thing a reconnect must NOT rebuild.** A handle is
             // an address across connections or it is nothing.
             self.registry.clone(),

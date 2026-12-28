@@ -164,22 +164,21 @@ async fn sent_under_an_id(
         .await
     {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
-        crate::request::Begun::Repeat(receipt) => return Ok(receipt),
+        crate::request::Begun::Repeat(receipt) => {
+            return Ok(crate::answer::on_the_wire(receipt, false));
+        }
         _ => panic!("the id is new, only partly written, or spent"),
     };
     let answer =
         jojobot_domain::request::within(scope.clone(), jojobot.call("update_fact", args)).await?;
     let complete = jojobot
-        .answer_call(
+        .answered(
             answer,
             &jojobot.call_context(Some(TEST_SID), "update_fact", false),
         )
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
-    let rmcp::model::CallToolResponse::Complete(result) = complete else {
-        panic!("the call completes");
-    };
-    Ok(result)
+    Ok(crate::answer::on_the_wire(complete, false))
 }
 
 /// **A move that also ended what the document owed takes the stored due moment

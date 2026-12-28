@@ -112,9 +112,9 @@ impl Asked {
             let read = saved.and_then(|_| now.line(&line, &inputs, today));
             read.map_err(|why| {
                 refused(format!(
-                    "'{id}' has a stored `where` that does not read: {why}. Rewrite it (capture on \
-                     the view with `sets`, or update_fact on the record that holds it), or ask with \
-                     a `where` of your own, which runs in its place"
+                    "'{id}' has a stored `where` that does not read: {why}. Rewrite the view's \
+                     `where` (capture on the view with `sets`, or update_fact on the record that \
+                     holds it), or ask with a `where` of your own, which runs in its place"
                 ))
             })
         });

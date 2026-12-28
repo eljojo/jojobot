@@ -1544,11 +1544,35 @@ mod begin_retry {
         make_bot(&healthy, "gamma").await;
         let plain = as_bot(&healthy, "gamma");
 
-        let named = watching
-            .dated(Some("2026-03-01"), Some(&plain))
-            .await
-            .expect("a named day is a day");
-        assert_eq!(named.to_string(), "2026-03-01");
+        let mut addresses = Vec::new();
+        for words in [
+            "The first kiln fired.",
+            "The second kiln fired.",
+            "The third kiln fired.",
+        ] {
+            let held = capture_ok(&healthy, capture_args("person:alpha", words)).await;
+            addresses.push(crate::memory::testing::address_of(&held));
+        }
+        let stamp = async |sid: &str, date: Option<&str>, address: &str| {
+            let receipt = json_of(
+                &watching
+                    .call(
+                        "retract",
+                        json!({
+                            "address": address, "sid": sid, "recorded_at": date,
+                            "reason": "The kiln had not fired.",
+                        }),
+                    )
+                    .await
+                    .expect("retract answers"),
+            );
+            receipt["retraction"]["recorded_at"]
+                .as_str()
+                .unwrap_or_else(|| panic!("the retraction has a date: {receipt}"))
+                .to_owned()
+        };
+        let named = stamp(&plain, Some("2026-03-01"), &addresses[0]).await;
+        assert_eq!(named, "2026-03-01");
         assert_eq!(
             reads.load(Ordering::SeqCst),
             0,
@@ -1558,11 +1582,8 @@ mod begin_retry {
         // A run that states its day at the door carries it on every call.
         let booted = boot_answering_dated(&healthy, "gamma", "new", Some("2026-02-02"), None).await;
         let stating = sid_of(&booted).expect("the run has a handle");
-        let stated = watching
-            .dated(None, Some(&stating))
-            .await
-            .expect("a stated day is a day");
-        assert_eq!(stated.to_string(), "2026-02-02");
+        let stated = stamp(&stating, None, &addresses[1]).await;
+        assert_eq!(stated, "2026-02-02");
         assert_eq!(
             reads.load(Ordering::SeqCst),
             0,
@@ -1588,15 +1609,13 @@ mod begin_retry {
             ),
         )
         .await;
-        let given_none = watching
-            .dated(None, Some(&plain))
-            .await
-            .expect("today in the instance's zone");
+        let given_none = stamp(&plain, None, &addresses[2]).await;
         assert_eq!(
             given_none,
             healthy
                 .clock()
-                .today_in(&jiff::tz::TimeZone::get(zone).expect("a zone")),
+                .today_in(&jiff::tz::TimeZone::get(zone).expect("a zone"))
+                .to_string(),
             "a day nobody gave is answered in the instance's zone"
         );
         assert!(

@@ -11,9 +11,13 @@ async fn write_parts(handler: &crate::Jojobot, verb: &str, mut args: Value) -> (
         .expect("the write answers");
     let handed = answer.core();
     assert_eq!(handed["success"], true, "{handed}");
-    let served =
-        crate::answer::compose::compose(&answer, crate::settings::budget(), &Default::default())
-            .served;
+    let served = crate::answer::compose::compose(
+        &answer,
+        crate::settings::budget(),
+        &Default::default(),
+        None,
+    )
+    .served;
     (handed, served)
 }
 

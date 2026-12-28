@@ -298,11 +298,22 @@ impl Served {
             .unwrap_or_else(|| panic!("the thing is held by the State: {handle}"))
     }
 
-    /// What each run was taught, as this world's log holds it.
-    pub(crate) fn teachings(&self) -> Arc<dyn jojobot_domain::teaching::Teachings> {
-        Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
-            self.writer(),
-        ))
+    /// **The lessons each batch of the log told**, oldest first: a batch that told none has no
+    /// entry, so the length is the count of writes that kept a lesson.
+    pub(crate) fn lessons_written(&self) -> Vec<Vec<String>> {
+        use jojobot_domain::log::{LogStore, Position};
+        use jojobot_domain::teaching::events::TeachingEvent;
+        let batches = on_a_runtime(self.harness.log().read_from(Position(0), 100_000))
+            .expect("the log reads");
+        let told = |member: &Vec<u8>| match jojobot_adapters::teaching_log::decode(member) {
+            Ok(TeachingEvent::Recorded { domain, .. }) => Some(domain),
+            _ => None,
+        };
+        batches
+            .iter()
+            .map(|batch| batch.members().iter().filter_map(told).collect::<Vec<_>>())
+            .filter(|lessons| !lessons.is_empty())
+            .collect()
     }
 
     /// The two handles a handler is built over: this world's reads and writes.
@@ -892,7 +903,7 @@ pub(crate) fn handler_on_registry(
     served: &Served,
     registry: Arc<crate::sid::SessionRegistry>,
 ) -> Jojobot {
-    Jojobot::new(served.ports(), served.teachings(), registry)
+    Jojobot::new(served.ports(), registry)
 }
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
@@ -1065,7 +1076,6 @@ pub(crate) fn handler_reading(
             reads,
             ..served.ports()
         },
-        served.teachings(),
         seeded_registry(),
     )
 }
@@ -1271,6 +1281,7 @@ impl TestReply for Answer {
             self,
             crate::settings::budget(),
             &std::collections::BTreeSet::new(),
+            None,
         )
         .served
         .to_string()
@@ -1297,13 +1308,9 @@ pub(crate) async fn delivered(
     sid: Option<&str>,
     verb: &str,
 ) -> serde_json::Value {
-    let CallToolResponse::Complete(result) = jojobot
-        .answer_call(answer, &jojobot.call_context(sid, verb, false))
+    jojobot
+        .answered(answer, &jojobot.call_context(sid, verb, false))
         .await
-    else {
-        panic!("the native answer completes");
-    };
-    json_of(&result)
 }
 
 /// A tool result the guard blocked: a **successful** call whose body says

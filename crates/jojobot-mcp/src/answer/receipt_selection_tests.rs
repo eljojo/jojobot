@@ -1,35 +1,41 @@
 //! Selection and teaching ownership over native receipt candidates.
 
-use crate::answer::compose::{Answer, Budget, TeachingNote, Tier, compose};
+use crate::answer::compose::{Answer, Budget, Layer, Weight};
 use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::possible_subject::PossibleSubject;
+use crate::memory::possible_subject::testing::note_of;
 use crate::memory::testing::*;
 use serde_json::{Value, json};
 
-fn native_parts(
+/// The parts of one receipt as a write hands them over.
+async fn native_parts(
     mut answer: Answer,
     carry: bool,
-    possible: Option<PossibleSubject>,
-    notes: Vec<TeachingNote>,
+    possible: Option<Layer>,
+    notes: Vec<Layer>,
 ) -> Answer {
-    let layers = answer
-        .take_layers()
-        .into_iter()
-        .map(|layer| {
-            if carry && layer.name == "hint" {
-                layer.taught_once(crate::memory::list_carry::PLAN_CARRY_DOMAIN)
-            } else {
-                layer
-            }
-        })
-        .chain(notes.into_iter().map(TeachingNote::into_layer))
-        .collect::<Vec<_>>();
-    answer = answer.with_layers(&layers);
-    if let Some(possible) = possible {
-        answer = crate::memory::possible_subject::PossibleSubject::told(vec![possible], answer);
+    for layer in &mut answer.layers {
+        if carry && layer.name == "hint" {
+            *layer = layer
+                .clone()
+                .taught_once(crate::memory::list_carry::PLAN_CARRY_DOMAIN);
+        }
     }
-    answer
+    // The product puts the note ahead of the hint.
+    answer.layers.splice(0..0, possible);
+    answer.with_layers(notes)
+}
+
+/// The answer as the run of `the_caller` is handed it.
+async fn select(jojobot: &crate::Jojobot, answer: Answer) -> Value {
+    let call = crate::caller::CallContext {
+        sid: Some(TEST_RUN.into()),
+        verb: "capture".into(),
+        reship: false,
+        structured: false,
+        resolved: Ok(Some(the_caller())),
+    };
+    jojobot.answered(answer, &call).await
 }
 
 async fn capture_body(jojobot: &crate::Jojobot, args: serde_json::Value) -> Value {
@@ -38,16 +44,7 @@ async fn capture_body(jojobot: &crate::Jojobot, args: serde_json::Value) -> Valu
         .call("capture", args)
         .await
         .expect("capture answers");
-    let crate::CallToolResponse::Complete(answer) = jojobot
-        .answer_call(
-            answer,
-            &jojobot.call_context(sid.as_deref(), "capture", false),
-        )
-        .await
-    else {
-        panic!("the capture completes");
-    };
-    json_of(&answer)
+    delivered(jojobot, answer, sid.as_deref(), "capture").await
 }
 
 fn the_caller() -> crate::caller::Caller {
@@ -60,27 +57,6 @@ fn the_caller() -> crate::caller::Caller {
         day: None,
         charter_told: jiff::Timestamp::UNIX_EPOCH,
     }
-}
-
-#[test]
-fn s6_native_candidates_keep_one_layer_per_domain_before_construction() {
-    use crate::answer::compose::{Answer, Kind, Layer};
-
-    let first = Layer::note("how_to_read", json!("recall thing:alpha"))
-        .taught_once("receipt-note:how_to_read");
-    let repeated = Layer::note("how_to_read", json!("recall thing:beta"))
-        .taught_once("receipt-note:how_to_read");
-    let independent = Layer::note("revision_note", json!("recall thing:gamma"))
-        .taught_once("receipt-note:revision_note");
-    let selection = Answer::new(json!({"id": "thing:alpha"}), vec![first.clone()])
-        .with_layers(&[repeated, independent.clone()]);
-    let candidates = selection.candidates();
-    assert_eq!(candidates["how_to_read"], first.body);
-    assert_eq!(candidates["revision_note"], independent.body);
-    let delivered = compose(&selection, crate::settings::budget(), &Default::default()).served;
-    assert_eq!(delivered["how_to_read"], candidates["how_to_read"]);
-    assert_eq!(delivered["revision_note"], candidates["revision_note"]);
-    assert!(delivered.get("left_out").is_none(), "{delivered}");
 }
 
 /// **Two suggestions on one write: only the top-ranked ships, and the other
@@ -165,31 +141,45 @@ async fn after_the_first_contact_teaching(jojobot: &crate::Jojobot, sid: &str) {
     .await;
 }
 
-fn note(name: &'static str, domain: &'static str, text: &str, tier: Tier) -> TeachingNote {
-    TeachingNote::new(name, domain, text, tier)
+/// A lesson of this weight under `teaching`.
+fn note(name: &'static str, lesson: &'static str, text: &str, weight: Weight) -> Layer {
+    Layer::note(name, text)
+        .weighing(weight)
+        .in_slot("teaching")
+        .taught_once(lesson)
 }
 
-/// **A teaching note ships in the one `teaching` array, ranked by tier, and
+/// A lesson that ships in any case, once a run.
+fn lesson(name: &'static str, domain: &'static str, text: &str) -> Layer {
+    Layer::lesson(name, domain, text)
+}
+
+/// **A teaching note ships in the one `teaching` array, ranked by weight, and
 /// its domain is spent by the receipt that served it**: the next receipt
 /// finds it taught.
 #[tokio::test]
 async fn a_teaching_note_ships_ranked_and_is_spent_by_the_receipt_that_served_it() {
     let jojobot = handler();
     let caller = the_caller();
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
-                false,
-                None,
-                vec![
-                    note("teaching:low", "owner-test:low", "low note", Tier::Low),
-                    note("teaching:high", "owner-test:high", "high note", Tier::High),
-                ],
-            ),
-            &caller,
+    let served = select(
+        &jojobot,
+        native_parts(
+            Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
+            false,
+            None,
+            vec![
+                note("teaching:low", "owner-test:low", "low note", Weight::Medium),
+                note(
+                    "teaching:high",
+                    "owner-test:high",
+                    "high note",
+                    Weight::High,
+                ),
+            ],
         )
-        .await;
+        .await,
+    )
+    .await;
     assert_eq!(
         served["teaching"],
         json!(["high note", "low note"]),
@@ -210,30 +200,33 @@ async fn a_note_another_receipt_spent_first_is_not_served() {
     let jojobot = handler();
     let caller = the_caller();
     assert!(
-        jojobot
-            .first_contact("owner-test:taken", Some(&caller))
-            .await,
+        jojobot.first_contact("owner-test:taken", &caller).await,
         "the other receipt spends the domain first"
     );
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
-                false,
-                None,
-                vec![
-                    note(
-                        "teaching:taken",
-                        "owner-test:taken",
-                        "taken note",
-                        Tier::High,
-                    ),
-                    note("teaching:free", "owner-test:free", "free note", Tier::Low),
-                ],
-            ),
-            &caller,
+    let served = select(
+        &jojobot,
+        native_parts(
+            Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
+            false,
+            None,
+            vec![
+                note(
+                    "teaching:taken",
+                    "owner-test:taken",
+                    "taken note",
+                    Weight::High,
+                ),
+                note(
+                    "teaching:free",
+                    "owner-test:free",
+                    "free note",
+                    Weight::Medium,
+                ),
+            ],
         )
-        .await;
+        .await,
+    )
+    .await;
     assert_eq!(served["teaching"], json!(["free note"]), "{served}");
     assert!(
         !jojobot.untaught("owner-test:free", &caller).await,
@@ -241,95 +234,61 @@ async fn a_note_another_receipt_spent_first_is_not_served() {
     );
 }
 
-/// **Teaching another part of the receipt already carries ships first**,
-/// ahead of the ranked notes, and is not ranked itself.
-#[tokio::test]
-async fn teaching_already_in_the_receipt_ships_ahead_of_the_ranked_notes() {
-    let jojobot = handler();
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                Answer::new(
-                    json!({"address": "thing:delta#f1", "teaching": ["already there"]}),
-                    Vec::new(),
-                ),
-                false,
-                None,
-                vec![note(
-                    "teaching:one",
-                    "owner-test:one",
-                    "ranked note",
-                    Tier::High,
-                )],
-            ),
-            &the_caller(),
-        )
-        .await;
-    assert_eq!(
-        served["teaching"],
-        json!(["already there", "ranked note"]),
-        "{served}"
-    );
-}
-
-fn naming(things: &[(&str, &str)]) -> (PossibleSubject, Answer) {
-    let possible = PossibleSubject::of("work:atlas-root", "work:atlas-root#f1", things);
-    let answer = Answer::new(json!({"address": "work:atlas-root#f1"}), Vec::new()).with_layers(
-        &crate::answer::hint_layers("a hint".into(), Tier::Medium, "recall"),
+fn naming(things: &[(&str, &str)]) -> (Layer, Answer) {
+    let possible = note_of(things);
+    let answer = Answer::new(
+        json!({"address": "work:atlas-root#f1"}),
+        vec![crate::answer::hint("a hint".into())],
     );
     (possible, answer)
 }
 
 #[tokio::test]
 async fn a6b_concurrent_receipts_select_and_spend_their_final_domains_once() {
-    use jojobot_domain::log::{LogStore, Position};
-    use std::sync::Arc;
-
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap(),
-        ),
-    ));
-    let mut jojobot = handler();
-    jojobot.teachings = teachings.clone();
+    let world = Served::plain();
+    let jojobot = handler_on(&world);
     let caller = the_caller();
     let receipt = || async {
         let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:one")]);
-        jojobot
-            .select_native_answer(
-                native_parts(
-                    body,
-                    true,
-                    Some(possible),
-                    vec![note("teaching:one", "a6b:one", "a note", Tier::High)],
-                ),
-                &caller,
+        select(
+            &jojobot,
+            native_parts(
+                body,
+                true,
+                Some(possible),
+                vec![note("teaching:one", "a6b:one", "a note", Weight::High)],
             )
-            .await
+            .await,
+        )
+        .await
     };
     let (first, second) = tokio::join!(receipt(), receipt());
     let receipts = [first, second];
-    for key in ["possible_subject_note", "hint", "teaching"] {
-        assert_eq!(
-            receipts
-                .iter()
-                .filter(|body| body.get(key).is_some())
-                .count(),
-            1,
-            "each candidate ships once; the lost suggestion gives way: {receipts:?}"
-        );
+    let shipped = |key| {
+        receipts
+            .iter()
+            .filter(|body| body.get(key).is_some())
+            .count()
+    };
+    for key in ["possible_subject_note", "teaching"] {
+        assert_eq!(shipped(key), 1, "each lesson ships once: {receipts:?}");
     }
+    assert!(shipped("hint") <= 1, "{receipts:?}");
     assert_eq!(
-        teachings.calls.writes(),
-        2,
-        "one writer selection per receipt: {:?}",
-        teachings.calls.seen()
+        jojobot
+            .untaught(crate::memory::list_carry::PLAN_CARRY_DOMAIN, &caller)
+            .await,
+        shipped("hint") == 0,
+        "the hint's lesson is spent by the receipt that carried it: {receipts:?}"
     );
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 2);
+    let written = world.lessons_written().concat();
+    let distinct: std::collections::BTreeSet<_> = written.iter().collect();
+    assert!(!written.is_empty(), "{receipts:?}");
+    assert_eq!(
+        written.len(),
+        distinct.len(),
+        "each lesson is kept once: {written:?}"
+    );
 }
 
 /// **A possible-subject note spends the row of each thing it names when it
@@ -345,12 +304,11 @@ async fn a_possible_subject_note_that_ships_spends_its_rows() {
     for key in ["possible-subject:one", "possible-subject:two"] {
         assert!(jojobot.untaught(key, &caller).await, "{key} is fresh");
     }
-    let served = jojobot
-        .select_native_answer(
-            native_parts(body, false, Some(possible), Vec::new()),
-            &caller,
-        )
-        .await;
+    let served = select(
+        &jojobot,
+        native_parts(body, false, Some(possible), Vec::new()).await,
+    )
+    .await;
     let note = served["possible_subject_note"].as_str().expect("the note");
     assert!(note.contains("thing:the-furnace") && note.contains("thing:the-air-filter"));
     for key in ["possible-subject:one", "possible-subject:two"] {
@@ -358,33 +316,28 @@ async fn a_possible_subject_note_that_ships_spends_its_rows() {
     }
 }
 
-/// **A row another receipt spent first takes its thing out of the note**,
-/// and the thing whose row was free is still named and spent.
+/// **A row another receipt spends in the same moment takes the whole note
+/// with it**, and no thing of it is spent.
 #[tokio::test]
 async fn a_thing_whose_row_another_receipt_spent_first_is_not_named() {
     let jojobot = handler();
     let caller = the_caller();
-    let (possible, body) = naming(&[
+    let things = [
         ("thing:the-furnace", "possible-subject:taken"),
         ("thing:the-air-filter", "possible-subject:free"),
-    ]);
+    ];
+    let (possible, body) = naming(&things);
+    let answer = native_parts(body, false, Some(possible), Vec::new()).await;
     assert!(
         jojobot
-            .first_contact("possible-subject:taken", Some(&caller))
+            .first_contact("possible-subject:taken", &caller)
             .await
     );
-    let served = jojobot
-        .select_native_answer(
-            native_parts(body, false, Some(possible), Vec::new()),
-            &caller,
-        )
-        .await;
-    let note = served["possible_subject_note"].as_str().expect("the note");
-    assert!(note.contains("thing:the-air-filter"), "{note}");
-    assert!(!note.contains("thing:the-furnace"), "{note}");
+    let served = select(&jojobot, answer).await;
+    assert!(served.get("possible_subject_note").is_none(), "{served}");
     assert!(
-        !jojobot.untaught("possible-subject:free", &caller).await,
-        "the row that shipped is spent"
+        jojobot.untaught("possible-subject:free", &caller).await,
+        "a note that did not ship spends no row"
     );
 }
 
@@ -397,15 +350,14 @@ async fn a_note_left_naming_nothing_gives_way_to_the_next_suggestion() {
     let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:taken")]);
     assert!(
         jojobot
-            .first_contact("possible-subject:taken", Some(&caller))
+            .first_contact("possible-subject:taken", &caller)
             .await
     );
-    let served = jojobot
-        .select_native_answer(
-            native_parts(body, false, Some(possible), Vec::new()),
-            &caller,
-        )
-        .await;
+    let served = select(
+        &jojobot,
+        native_parts(body, false, Some(possible), Vec::new()).await,
+    )
+    .await;
     assert!(served.get("possible_subject_note").is_none(), "{served}");
     assert_eq!(served["hint"], "a hint", "{served}");
 }
@@ -417,34 +369,29 @@ async fn a_note_left_naming_nothing_gives_way_to_the_next_suggestion() {
 async fn a_receipt_over_the_budget_keeps_its_teaching_and_drops_the_suggestion() {
     let jojobot = handler();
     let caller = the_caller();
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                Answer::new(
-                    json!({
-                        "address": "thing:delta#f1",
-                        "padding": "x".repeat(Budget::of_setting(false).layers - 200),
+    let served = select(
+        &jojobot,
+        native_parts(
+            Answer::new(
+                json!({
+                    "address": "thing:delta#f1",
+                    "padding": "x".repeat(Budget::of_setting(false).layers - 200),
 
-                    }),
-                    Vec::new(),
-                )
-                .with_layers(&crate::answer::hint_layers(
-                    ("a hint").into(),
-                    Tier::Medium,
-                    "recall",
-                )),
-                false,
-                None,
-                vec![note(
-                    "teaching:one",
-                    "owner-test:one",
-                    &"taught ".repeat(420),
-                    Tier::High,
-                )],
-            ),
-            &caller,
+                }),
+                Vec::new(),
+            )
+            .with_layers([crate::answer::hint("a hint".into())]),
+            false,
+            None,
+            vec![lesson(
+                "teaching:one",
+                "owner-test:one",
+                &"taught ".repeat(420),
+            )],
         )
-        .await;
+        .await,
+    )
+    .await;
     assert_eq!(
         served["teaching"],
         json!(["taught ".repeat(420)]),
@@ -478,7 +425,8 @@ async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
     let served = crate::settings::CALL_BUDGET
         .scope(
             crate::settings::TokenSaving::on(),
-            jojobot.select_native_answer(
+            select(
+                &jojobot,
                 native_parts(
                     Answer::new(
                         json!({
@@ -488,16 +436,12 @@ async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
                         }),
                         Vec::new(),
                     )
-                    .with_layers(&crate::answer::hint_layers(
-                        "a hint ".repeat(30),
-                        Tier::Medium,
-                        "recall",
-                    )),
+                    .with_layers([crate::answer::hint("a hint ".repeat(30))]),
                     false,
                     None,
                     Vec::new(),
-                ),
-                &the_caller(),
+                )
+                .await,
             ),
         )
         .await;
@@ -514,30 +458,31 @@ async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
 async fn a_note_ahead_of_a_lost_note_stays_served_and_spent() {
     let jojobot = handler();
     let caller = the_caller();
-    assert!(
-        jojobot
-            .first_contact("owner-test:taken", Some(&caller))
-            .await
-    );
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
-                false,
-                None,
-                vec![
-                    note("teaching:free", "owner-test:free", "free note", Tier::High),
-                    note(
-                        "teaching:taken",
-                        "owner-test:taken",
-                        "taken note",
-                        Tier::Low,
-                    ),
-                ],
-            ),
-            &caller,
+    assert!(jojobot.first_contact("owner-test:taken", &caller).await);
+    let served = select(
+        &jojobot,
+        native_parts(
+            Answer::new(json!({"address": "thing:delta#f1"}), Vec::new()),
+            false,
+            None,
+            vec![
+                note(
+                    "teaching:free",
+                    "owner-test:free",
+                    "free note",
+                    Weight::High,
+                ),
+                note(
+                    "teaching:taken",
+                    "owner-test:taken",
+                    "taken note",
+                    Weight::Medium,
+                ),
+            ],
         )
-        .await;
+        .await,
+    )
+    .await;
     assert_eq!(served["teaching"], json!(["free note"]), "{served}");
     assert!(!jojobot.untaught("owner-test:free", &caller).await);
 }
@@ -549,152 +494,75 @@ async fn a_note_ahead_of_a_lost_note_stays_served_and_spent() {
 async fn a_part_spent_before_a_loss_stays_served() {
     let jojobot = handler();
     let caller = the_caller();
-    assert!(
-        jojobot
-            .first_contact("owner-test:taken", Some(&caller))
-            .await
-    );
+    assert!(jojobot.first_contact("owner-test:taken", &caller).await);
     let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:free")]);
-    let served = jojobot
-        .select_native_answer(
-            native_parts(
-                body,
-                false,
-                Some(possible),
-                vec![note(
-                    "teaching:taken",
-                    "owner-test:taken",
-                    "taken note",
-                    Tier::High,
-                )],
-            ),
-            &caller,
+    let served = select(
+        &jojobot,
+        native_parts(
+            body,
+            false,
+            Some(possible),
+            vec![note(
+                "teaching:taken",
+                "owner-test:taken",
+                "taken note",
+                Weight::High,
+            )],
         )
-        .await;
+        .await,
+    )
+    .await;
     assert!(served.get("possible_subject_note").is_some(), "{served}");
     assert!(served.get("teaching").is_none(), "{served}");
     assert!(!jojobot.untaught("possible-subject:free", &caller).await);
 }
 
-/// A real teaching commit that fails after selection uses the same composer again.
+/// A write of the lessons that fails after selection uses the same composer again.
 #[tokio::test]
 async fn s7_a_failed_teaching_commit_recomposes_without_teaching() {
-    use jojobot_domain::log::{
-        LogStore, Position,
-        testing::{Fault, FaultLog, InMemoryLog},
-    };
-    use jojobot_domain::teaching::Teachings;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use jojobot_domain::log::testing::{Fault, FaultLog};
 
-    let log = Arc::new(InMemoryLog::default());
-    let ledger = Arc::new(
-        jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-            .await
-            .expect("the teaching ledger opens"),
-    );
-    let mut jojobot = handler();
-    jojobot.teachings = ledger.clone();
-    let count = Box::leak(Box::new(AtomicUsize::new(0)));
-    jojobot.compositions = Some(count);
-    let caller = the_caller();
+    let world = Served::plain();
+    let jojobot = handler_on(&world);
     let core = json!({"success":true, "id":"person:alpha", "address":"person:alpha#f1"});
     let answer = Answer::new(
         core.clone(),
-        vec![
-            crate::answer::teaching_layer("failure_note", Tier::High, "recall", "a note")
-                .taught_once("owner-test:failed-commit"),
-        ],
+        vec![lesson("failure_note", "owner-test:failed-commit", "a note")],
     );
-    log.inject(Fault::BetweenMembers).await;
+    world.beneath().log().inject(Fault::BetweenMembers).await;
     let served = crate::settings::CALL_BUDGET
-        .scope(
-            crate::settings::TokenSaving::on().with_composition_counter(Some(count)),
-            jojobot.select_native_answer(answer, &caller),
-        )
+        .scope(crate::settings::TokenSaving::on(), select(&jojobot, answer))
         .await;
 
     assert_eq!(served, core, "no unrecorded teaching ships");
-    assert_eq!(count.load(Ordering::SeqCst), 2, "{served}");
-    assert!(
-        !ledger
-            .has_contact(&caller.sid, "owner-test:failed-commit")
-            .await
-            .unwrap()
-    );
-    assert!(log.read_from(Position(0), 1).await.unwrap().is_empty());
+    assert!(world.lessons_written().is_empty());
 }
 
-/// A ledger write failure leaves only the core: no undelivered teaching,
-/// possible-subject note or carry hint spends a domain.
+/// A failed write of the lessons leaves only the core: no undelivered teaching,
+/// possible-subject note or carry hint spends a lesson.
 #[tokio::test]
 async fn a_receipt_that_cannot_spend_serves_its_core_and_no_teaching() {
-    struct CannotSpend(jojobot_domain::teaching::testing::InMemoryTeachings);
-    #[async_trait::async_trait]
-    impl jojobot_domain::teaching::Teachings for CannotSpend {
-        async fn select_contacts(
-            &self,
-            _sid: &jojobot_domain::session::Sid,
-            _domains: &[String],
-            _select: jojobot_domain::teaching::ContactSelection,
-            _at: jiff::Timestamp,
-        ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
-        {
-            Err(jojobot_domain::teaching::TeachingError::Store(
-                "teaching write unavailable".into(),
-            ))
-        }
-
-        async fn forget(
-            &self,
-            sid: &jojobot_domain::session::Sid,
-        ) -> Result<(), jojobot_domain::teaching::TeachingError> {
-            self.0.forget(sid).await
-        }
-        async fn has_contact(
-            &self,
-            sid: &jojobot_domain::session::Sid,
-            domain: &str,
-        ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-            self.0.has_contact(sid, domain).await
-        }
-        async fn taught(
-            &self,
-        ) -> Result<
-            Option<Vec<(jojobot_domain::session::Sid, String)>>,
-            jojobot_domain::teaching::TeachingError,
-        > {
-            self.0.taught().await
-        }
-        async fn first_contact(
-            &self,
-            _sid: &jojobot_domain::session::Sid,
-            _domain: &str,
-            _at: jiff::Timestamp,
-        ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-            Err(jojobot_domain::teaching::TeachingError::Store(
-                "teaching write unavailable".into(),
-            ))
-        }
-    }
-    let mut jojobot = handler();
-    jojobot.teachings = std::sync::Arc::new(CannotSpend(
-        jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-    ));
+    let world = Served::plain();
+    // Every write of the lessons is refused, the second choice of the answer too.
+    let jojobot = handler_on(&world.over(FailsFromCommit::wrapping(1)));
     let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:one")]);
     let served = crate::settings::CALL_BUDGET
         .scope(
             crate::settings::TokenSaving::on(),
-            jojobot.select_native_answer(
+            select(
+                &jojobot,
                 native_parts(
                     body,
                     true,
                     Some(possible),
-                    vec![note("teaching:one", "owner-test:one", "a note", Tier::High)],
-                ),
-                &the_caller(),
+                    vec![note(
+                        "teaching:one",
+                        "owner-test:one",
+                        "a note",
+                        Weight::High,
+                    )],
+                )
+                .await,
             ),
         )
         .await;

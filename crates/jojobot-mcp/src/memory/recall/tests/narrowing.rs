@@ -201,7 +201,12 @@ async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
                 // The same read without keys carries the whole of it.
                 let whole = ready_under(&jojobot, "project:atlas", None, None).await;
                 for row in whole["objects"].as_array().expect("objects") {
-                    for kept in ENVELOPE.iter().chain(&["connected"]) {
+                    // A key with no value is left out of every answer, and these things
+                    // are neither archived nor held in a relationship.
+                    let valued = ENVELOPE
+                        .iter()
+                        .filter(|key| !["archived", "crm"].contains(key));
+                    for kept in valued.chain(&["connected"]) {
                         assert!(
                             row.get(*kept).is_some(),
                             "{kept} is missing without keys: {row}"

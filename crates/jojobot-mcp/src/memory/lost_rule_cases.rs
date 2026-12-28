@@ -37,7 +37,6 @@ async fn told_after_a_lost_receipt(jojobot: &Jojobot, verb: &'static str, args: 
     else {
         panic!("the write spent the id: {answer}");
     };
-    let repeat = json_of(&repeat);
     repeat["landed"].clone()
 }
 

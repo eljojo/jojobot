@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use jojobot_domain::app::{AppPrincipal, AppStamp};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
 use serde_json::{Value, json};
 
@@ -54,7 +53,6 @@ async fn real_store(name: &str) -> World {
                 Clock::Real,
             )),
         },
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
     World {

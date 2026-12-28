@@ -578,6 +578,7 @@ mod tests {
                 &answer,
                 crate::answer::compose::Budget::of_setting(false),
                 &Default::default(),
+                None,
             )
             .served
             .to_string();
@@ -591,35 +592,23 @@ mod tests {
     async fn an_own_field_hint_names_the_kind_key_and_not_the_label() {
         use crate::memory::testing::*;
         let jojobot = crate::harness::handler();
-        capture_ok(
-            &jojobot,
-            with_args(
-                capture_args("work:phi", "a claim with own fields"),
-                json!({"fields": {"status": "next", "label": "watch"}}),
-            ),
-        )
-        .await;
-        let fact = jojobot
-            .reads
-            .recall(&EntityId("work:phi".into()))
-            .unwrap()
-            .pop()
-            .unwrap();
-        let layers = jojobot
-            .reach_and_hint_layers(
-                &fact,
-                &["status".into(), "label".into()],
-                &[],
-                &super::super::reads_left::ReadsLeft::default(),
+        // Lessons are paid from the room a hint waits for, so the case gives all of it.
+        let roomy = crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+            layers: usize::MAX,
+            ceiling: usize::MAX,
+        });
+        let body = crate::settings::CALL_BUDGET
+            .scope(
+                roomy,
+                capture_ok(
+                    &jojobot,
+                    with_args(
+                        capture_args("work:phi", "a claim with own fields"),
+                        json!({"fields": {"status": "next", "label": "watch"}}),
+                    ),
+                ),
             )
             .await;
-        let answer = crate::Answer::new(serde_json::json!({}), layers);
-        let body = crate::answer::compose::compose(
-            &answer,
-            crate::answer::compose::Budget::of_setting(false),
-            &Default::default(),
-        )
-        .served;
         let hint = body["hint"]
             .as_str()
             .expect("the kind reads status off the thing");

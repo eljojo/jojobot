@@ -193,7 +193,7 @@ async fn mark_processed_accepts_ids() {
 }
 
 #[tokio::test]
-async fn combined_alias_teachings_use_cost_order_once() {
+async fn combined_alias_teachings_are_told_once() {
     let jojobot = handler();
     let sid = owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
@@ -210,11 +210,14 @@ async fn combined_alias_teachings_use_cost_order_once() {
         if first {
             let teaching = answer["teaching"].as_array().unwrap();
             assert_eq!(teaching.len(), 2, "{answer}");
-            assert!(teaching[0].as_str().unwrap().contains("notes"), "{answer}");
-            assert!(
-                teaching[1].as_str().unwrap().contains("message_ids"),
-                "{answer}"
-            );
+            for argument in ["`notes`", "`message_ids`"] {
+                assert!(
+                    teaching
+                        .iter()
+                        .any(|line| line.as_str().unwrap().contains(argument)),
+                    "{argument}: {answer}"
+                );
+            }
         } else {
             assert!(answer.get("teaching").is_none(), "{answer}");
         }

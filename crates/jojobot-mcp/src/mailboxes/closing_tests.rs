@@ -189,7 +189,7 @@ async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_rece
             .await
         {
             crate::request::Begun::Fresh(scope, flight) => (scope, flight),
-            crate::request::Begun::Repeat(receipt) => return json_of(&receipt),
+            crate::request::Begun::Repeat(receipt) => return receipt,
             _ => panic!("the id is new or spent"),
         };
         let ran =
@@ -197,16 +197,13 @@ async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_rece
                 .await
                 .expect("mark_processed ok");
         let complete = jojobot
-            .answer_call(
+            .answered(
                 ran,
                 &jojobot.call_context(Some(&sid), "mark_processed", false),
             )
             .await;
         let _ = jojobot.end_request(&scope, &complete).await;
-        let rmcp::model::CallToolResponse::Complete(result) = complete else {
-            panic!("the call completes");
-        };
-        json_of(&result)
+        complete
     };
     let once = send().await;
     assert_eq!(once["processed"], 2, "{once}");
@@ -364,12 +361,9 @@ async fn the_leftovers_are_a_count_and_the_oldest_five_ids() {
 
 async fn status_bar_of(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
     let native = crate::Answer::new(serde_json::json!({"status":"ok"}), Vec::new());
-    let CallToolResponse::Complete(result) = jojobot
-        .answer_call(native, &jojobot.call_context(Some(sid), "ping", false))
-        .await
-    else {
-        panic!("the call completes");
-    };
+    let result = jojobot
+        .finish_answer(native, &jojobot.call_context(Some(sid), "ping", false))
+        .await;
     json_of(&result)["status_bar"].clone()
 }
 

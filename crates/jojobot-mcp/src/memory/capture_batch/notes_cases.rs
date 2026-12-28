@@ -6,7 +6,7 @@
 use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::possible_subject::PossibleSubject;
+use crate::memory::possible_subject::testing::note_of;
 use crate::memory::testing::*;
 use serde_json::json;
 
@@ -16,15 +16,12 @@ async fn capture_delivered(jojobot: &Jojobot, args: serde_json::Value) -> serde_
         .call("capture", args)
         .await
         .expect("capture answers");
-    let crate::CallToolResponse::Complete(answer) = jojobot
-        .answer_call(
+    let answer = jojobot
+        .finish_answer(
             answer,
             &jojobot.call_context(sid.as_deref(), "capture", false),
         )
-        .await
-    else {
-        panic!("the capture completes");
-    };
+        .await;
     json_of(&answer)
 }
 
@@ -80,213 +77,80 @@ async fn a_batch_says_what_each_item_named_and_missed_once_a_session() {
     assert!(later.get("keys_missed_note").is_none(), "{later}");
 }
 
-/// A ledger in which another call of the session wins one possible-subject row
-/// the batch writes, identified by its ledger domain: the row is
-/// recorded as that call's, and this write answers that it was not the first.
-pub(super) struct AnotherCallWinsTheFirstNote {
-    inner: jojobot_domain::teaching::testing::InMemoryTeachings,
-    wins: String,
+/// The lesson the product tells for a note that names `handle`.
+fn lesson_of(jojobot: &Jojobot, handle: &str) -> String {
+    let held = jojobot.reads.scan_entity(&EntityId::person(handle));
+    let entity = held.unwrap().unwrap().entity.unwrap();
+    let badge = entity.badge.unwrap();
+    crate::teaching::ledger_key(super::super::possible_subject::NOTED_DOMAIN, &badge)
 }
 
-impl AnotherCallWinsTheFirstNote {
-    pub(super) fn winning(wins: String) -> Self {
-        AnotherCallWinsTheFirstNote {
-            inner: jojobot_domain::teaching::testing::InMemoryTeachings::new(),
-            wins,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::teaching::Teachings for AnotherCallWinsTheFirstNote {
-    async fn first_contact(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domain: &str,
-        at: jiff::Timestamp,
-    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-        let first = self.inner.first_contact(sid, domain, at).await?;
-        if first && domain == self.wins {
-            return Ok(false);
-        }
-        Ok(first)
-    }
-
-    async fn select_contacts(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domains: &[String],
-        select: jojobot_domain::teaching::ContactSelection,
-        at: jiff::Timestamp,
-    ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
-        for domain in domains {
-            if domain == &self.wins && !self.inner.has_contact(sid, domain).await? {
-                self.inner.first_contact(sid, domain, at).await?;
-            }
-        }
-        self.inner.select_contacts(sid, domains, select, at).await
-    }
-
-    async fn forget(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-    ) -> Result<(), jojobot_domain::teaching::TeachingError> {
-        self.inner.forget(sid).await
-    }
-
-    async fn has_contact(
-        &self,
-        sid: &jojobot_domain::session::Sid,
-        domain: &str,
-    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
-        self.inner.has_contact(sid, domain).await
-    }
-
-    async fn taught(
-        &self,
-    ) -> Result<
-        Option<Vec<(jojobot_domain::session::Sid, String)>>,
-        jojobot_domain::teaching::TeachingError,
-    > {
-        self.inner.taught().await
-    }
-}
-
-/// **A batch that loses one row to another call of its session ships the note of
-/// the rows no one spent.** Two entries name two people; another call spends the
-/// first person's row between the batch's peek and its write. The note names the
-/// second person alone and the batch spends nothing it did not ship.
-#[tokio::test]
-async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
-    let served = crate::harness::Served::plain();
-    let mut jojobot = crate::Jojobot::new(served.ports(), served.teachings(), seeded_registry());
+/// Two people, a list, and a session past its first-contact teaching, which is outside the
+/// budget and crowds a suggestion out of a receipt.
+async fn two_people_and_a_list() -> Jojobot {
+    let jojobot = handler();
     ensure(&jojobot, "list:homer-chores").await;
     ensure(&jojobot, "person:marge").await;
     ensure(&jojobot, "person:lisa").await;
-    let badge = jojobot
-        .reads
-        .scan_entity(&EntityId::person("person:marge"))
-        .unwrap()
-        .unwrap()
-        .entity
-        .unwrap()
-        .badge
-        .unwrap();
-    let domain = crate::teaching::ledger_key(super::super::possible_subject::NOTED_DOMAIN, &badge);
-    jojobot.teachings = std::sync::Arc::new(AnotherCallWinsTheFirstNote::winning(domain));
-    // The session's first-contact teaching is outside the budget and crowds a
-    // suggestion out of a receipt; an earlier capture says it.
     capture_delivered(&jojobot, capture_args("person:marge", "plays go")).await;
-    let batch = capture_delivered(
-        &jojobot,
-        with_args(
-            capture_args("list:homer-chores", ""),
-            json!({"provenance": "testimony","entries": (["call marge", "email lisa"]
-                    .iter()
-                    .map(|text| text.to_string())
-                    .collect::<Vec<_>>())}),
-        ),
-    )
-    .await;
-    let note = batch["possible_subject_note"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the free row's note ships: {batch}"));
+    jojobot
+}
+
+/// One batch of two entries, the first naming marge and the second lisa.
+async fn a_batch_naming_both(jojobot: &Jojobot) -> serde_json::Value {
+    let entries = json!({"provenance": "testimony","entries": ["call marge", "email lisa"]});
+    let args = with_args(capture_args("list:homer-chores", ""), entries);
+    capture_delivered(jojobot, args).await
+}
+
+/// **Two answers at one moment name a thing in common: the second goes without its note, and
+/// nothing of it is kept**, so the next write names what only the second would have named.
+///
+/// Both notes are made before either answer is told, so both start from the same lessons.
+#[tokio::test]
+async fn a_note_that_shares_a_thing_with_one_being_told_is_left_whole_for_later() {
+    let jojobot = two_people_and_a_list().await;
+    let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
+    let marge = lesson_of(&jojobot, "person:marge");
+    let lisa = lesson_of(&jojobot, "person:lisa");
+    let call = jojobot.call_context(Some(TEST_SID), "capture", false);
+    let answer = |things: &[(&str, &str)]| {
+        Answer::new(json!({"list": "list:homer-chores"}), Vec::new()).with_layers([note_of(things)])
+    };
+    let alone = answer(&[("person:marge", &marge)]);
+    let both = answer(&[("person:marge", &marge), ("person:lisa", &lisa)]);
+
+    let (first, second) = tokio::join!(
+        jojobot.answered(alone, &call),
+        jojobot.answered(both, &call),
+    );
+
+    let note = first["possible_subject_note"].as_str().expect("the note");
+    assert!(note.contains("person:marge"), "{note}");
+    assert!(second.get("possible_subject_note").is_none(), "{second}");
+    assert!(!jojobot.untaught(&marge, &caller).await);
+    assert!(jojobot.untaught(&lisa, &caller).await, "{second}");
+
+    let next = a_batch_naming_both(&jojobot).await;
+    let note = next["possible_subject_note"].as_str().expect("the note");
     assert!(note.contains("person:lisa"), "{note}");
     assert!(!note.contains("person:marge"), "{note}");
 }
 
-fn two_items_naming_one_thing_each() -> Vec<PossibleSubject> {
-    let items = [
-        (
-            "list:homer-chores#f1",
-            "thing:the-furnace",
-            "possible-subject:taken",
-        ),
-        (
-            "list:homer-chores#f2",
-            "thing:the-air-filter",
-            "possible-subject:free",
-        ),
-    ];
-    let named = |(address, thing, domain)| {
-        PossibleSubject::of("list:homer-chores", address, &[(thing, domain)])
-    };
-    items.into_iter().map(named).collect()
-}
-
-/// **A thing two items name is named once.**
+/// **A thing the run was told of is left out of a batch's note**, and the things nobody was
+/// told of are named and kept as told.
 #[tokio::test]
-async fn a_batch_names_a_thing_once_however_many_items_name_it() {
-    let jojobot = handler();
+async fn a_batch_leaves_out_the_thing_the_run_was_told_of() {
+    let jojobot = two_people_and_a_list().await;
     let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
-    let first = two_items_naming_one_thing_each().remove(0);
-    let answer = Answer::new(json!({"list": "list:homer-chores"}), Vec::new());
-    let answer = PossibleSubject::told(vec![first.clone(), first], answer);
-    let served = jojobot.select_native_answer(answer, &caller).await;
-    let note = served["possible_subject_note"].as_str().expect("the note");
-    assert_eq!(
-        note.matches("also name thing:the-furnace").count(),
-        1,
-        "{note}"
-    );
-}
+    let lisa = lesson_of(&jojobot, "person:lisa");
+    let marge = lesson_of(&jojobot, "person:marge");
+    assert!(jojobot.first_contact(&marge, &caller).await);
 
-/// A teaching gate filters each native child before its note joins the batch.
-#[tokio::test]
-async fn a_batch_that_loses_a_row_ships_the_parts_no_one_spent() {
-    let jojobot = handler();
-    let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
-    let notes = two_items_naming_one_thing_each();
-    assert!(
-        jojobot
-            .first_contact("possible-subject:taken", Some(&caller))
-            .await
-    );
-    let served = jojobot
-        .select_native_answer(
-            PossibleSubject::told(
-                notes,
-                Answer::new(json!({"list": "list:homer-chores"}), Vec::new()),
-            ),
-            &caller,
-        )
-        .await;
-    let note = served["possible_subject_note"].as_str().expect("the note");
-    assert!(note.contains("thing:the-air-filter"), "{note}");
-    assert!(!note.contains("thing:the-furnace"), "{note}");
-    assert!(!jojobot.untaught("possible-subject:free", &caller).await);
-}
+    let batch = a_batch_naming_both(&jojobot).await;
 
-#[tokio::test]
-async fn a_batch_left_naming_nothing_gives_way_to_the_hint() {
-    let jojobot = handler();
-    let caller = jojobot.caller(Some(TEST_SID)).unwrap().unwrap();
-    let notes = two_items_naming_one_thing_each();
-    for domain in ["possible-subject:taken", "possible-subject:free"] {
-        assert!(jojobot.first_contact(domain, Some(&caller)).await);
-    }
-    let hint = crate::answer::hint_layers(
-        "a hint".into(),
-        crate::answer::compose::Tier::Medium,
-        "recall",
-    )
-    .into_iter()
-    .map(|layer| layer.taught_once(super::super::list_carry::PLAN_CARRY_DOMAIN))
-    .collect();
-    let served = jojobot
-        .select_native_answer(
-            PossibleSubject::told(
-                notes,
-                Answer::new(json!({"list": "list:homer-chores"}), hint),
-            ),
-            &caller,
-        )
-        .await;
-    assert!(served.get("possible_subject_note").is_none(), "{served}");
-    assert_eq!(served["hint"], "a hint", "{served}");
-    assert!(
-        !jojobot
-            .untaught(super::super::list_carry::PLAN_CARRY_DOMAIN, &caller)
-            .await
-    );
+    let note = batch["possible_subject_note"].as_str().expect("the note");
+    assert!(note.contains("person:lisa"), "{note}");
+    assert!(!note.contains("person:marge"), "{note}");
+    assert!(!jojobot.untaught(&lisa, &caller).await);
 }

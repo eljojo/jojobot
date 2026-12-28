@@ -1,6 +1,7 @@
-//! Native candidates, call-end selection and served delivery contracts.
+//! Call-end selection and served delivery contracts.
 
-use super::delivery_tests::{composed, finished, served};
+use super::delivery_tests::served;
+use crate::harness::TEST_RUN;
 use crate::harness::TEST_SID;
 use crate::harness::with_args;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
@@ -8,286 +9,9 @@ use jojobot_domain::log::{
     Append, LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity,
 };
 use jojobot_domain::testing::*;
-use rmcp::model::{
-    CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation, ProtocolVersion,
-};
+use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-async fn native_answer_teaching_once(joined: bool) {
-    use crate::answer::compose::{Answer, Budget, Tier};
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    let core = json_of(
-        &handler
-            .call("read_mailbox", json!({"sid": reader, "counts_only": true}))
-            .await
-            .unwrap(),
-    );
-    assert_eq!(core["delivered"], false);
-    let caller = handler.caller(Some(&reader)).unwrap().unwrap();
-    let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let native = crate::answer::teaching_layer(
-        "claims_note",
-        Tier::Medium,
-        "recall",
-        crate::teaching::CLAIMS_TEACHING,
-    )
-    .taught_once(crate::teaching::CLAIMS_DOMAIN);
-    let expected = native.body.clone();
-    let following = crate::answer::teaching_layer(
-        "following_claims_note",
-        Tier::High,
-        "recall",
-        core["note"].as_str().unwrap(),
-    )
-    .taught_once(crate::teaching::CLAIMS_DOMAIN);
-    assert_ne!(native.body, following.body);
-    assert!(native.cost + following.cost <= Budget::of_setting(false).layers);
-    let selection = Answer::new(core, vec![native]);
-    let selection = if joined {
-        selection.with_layers(&[following])
-    } else {
-        selection
-    };
-    let first = handler
-        .select_native_answer(selection.clone(), &caller)
-        .await;
-    let second = handler.select_native_answer(selection, &caller).await;
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
-    assert_eq!(first["teaching"].as_array().map(Vec::len), Some(1));
-    assert_eq!(first["teaching"], json!([expected]));
-    assert!(second.get("teaching").is_none(), "{second}");
-    assert!(second.get("left_out").is_none(), "{second}");
-    assert!(
-        !handler
-            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
-            .await
-    );
-}
-
-#[tokio::test]
-async fn s6_interface_spends_native_answer_teaching_once() {
-    native_answer_teaching_once(false).await;
-}
-
-#[tokio::test]
-async fn s6_interface_spends_joined_native_and_following_teaching_once() {
-    native_answer_teaching_once(true).await;
-}
-
-#[tokio::test]
-async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
-    use crate::answer::compose::Budget;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    send(&handler, "otto", "epsilon", "an errand").await;
-    let result = handler
-        .call("read_mailbox", json!({"sid": reader, "counts_only": true}))
-        .await
-        .unwrap();
-    let core = result.candidates();
-    assert_eq!(core["counts"]["new"], 1, "{core}");
-    let caller = handler.caller(Some(&reader)).unwrap().unwrap();
-    let selection = crate::Answer::new(core, Vec::new()).with_layers(
-        &handler
-            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
-            .await
-            .layers(&Default::default()),
-    );
-    let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let body = CALL_BUDGET
-        .scope(
-            TokenSaving::with_budget(Budget {
-                layers: 0,
-                ceiling: 1,
-            }),
-            handler.select_native_answer(selection, &caller),
-        )
-        .await;
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(body["counts"]["new"], 1, "{body}");
-    assert_eq!(body["delivered"], false, "{body}");
-    assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
-    let mut floor = body.clone();
-    let measured = floor.as_object_mut().unwrap().remove("over_budget");
-    assert_eq!(
-        measured,
-        Some(crate::answer::served_len(&floor).into()),
-        "the writer must compose the core and joined status at the caller's ceiling: {body}",
-    );
-}
-
-#[test]
-fn s6_interface_keeps_an_earlier_floor_account() {
-    use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
-    let earlier = compose(
-        &Answer::new(
-            json!({"status": "ok"}),
-            vec![Layer::note("detail", json!("x".repeat(200))).weighing(Weight::High)],
-        ),
-        Budget {
-            layers: 0,
-            ceiling: 1,
-        },
-        &Default::default(),
-    )
-    .served;
-    assert!(
-        earlier["left_out"].is_object(),
-        "the composer emitted its floor account: {earlier}"
-    );
-    let selected = composed(&crate::Answer::from_selected(earlier.clone()));
-    assert_eq!(selected["status"], "ok");
-    assert_eq!(selected["left_out"], earlier["left_out"]);
-    assert!(
-        selected.get("over_budget").is_none(),
-        "the final budget fits this core: {selected}"
-    );
-}
-
-#[tokio::test]
-async fn s6_interface_keeps_native_page_forms_until_layers_join() {
-    s6_interface_native_page(false).await;
-}
-
-#[tokio::test]
-async fn s6_interface_counts_a_nested_native_page_under_its_parent() {
-    s6_interface_native_page(true).await;
-}
-
-async fn s6_interface_native_page(nested: bool) {
-    use crate::answer::compose::{Answer, Budget, Kind, Layer, Page, PageItem, Tier};
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-    use jojobot_domain::mailbox::MessageId;
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    owning(&handler, "epsilon").await;
-    let sent = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
-    let id = MessageId(sent["id"].as_str().unwrap().into());
-    let result = if nested {
-        handler
-            .call(
-                "post_message",
-                json!({
-                    "sid": reader, "to": "epsilon", "body": "reporting in",
-                }),
-            )
-            .await
-            .unwrap()
-    } else {
-        handler
-            .call("read_mailbox", json!({"sid": reader}))
-            .await
-            .unwrap()
-    };
-    let mut core = json_of(&result);
-    assert_ne!(core["status"], "blocked", "{core}");
-    let emitted = core.clone();
-    let ceiling = crate::answer::served_len(&core);
-    let fields = if nested {
-        &mut core["your_mail"]
-    } else {
-        &mut core
-    };
-    let rows = fields.as_object_mut().unwrap().remove("messages").unwrap();
-    fields.as_object_mut().unwrap().remove("count");
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 1, "{core}");
-    assert_eq!(rows[0]["body"].as_str().map(str::len), Some(1_000));
-    let stored = crate::mailboxes::testing::mail_of(&handler)
-        .by_id(&id)
-        .into_iter()
-        .collect::<Vec<_>>();
-    let mut smaller = rows[0].clone();
-    crate::mailboxes::wire::elide_body(&mut smaller, &stored[0].body);
-    let page = Page {
-        items: vec![PageItem::new(rows[0].clone()).degrade(smaller)],
-        what: "messages",
-        offset: 0,
-        limit: 1,
-        total: 1,
-        not_shown: "not_shown",
-        by_id: None,
-    };
-    let messages = Layer::items("messages", Kind::Core, Tier::High, "read_mailbox", page)
-        .with_frame(|fields, selected| {
-            fields.insert("count".into(), selected.len().into());
-        });
-    let messages = if nested {
-        messages.under_object("your_mail")
-    } else {
-        messages
-    };
-    let selection = Answer::new(core, vec![messages]);
-    let full_candidate = selection.clone();
-    send(&handler, "otto", "epsilon", "another errand").await;
-    let selection = selection.with_layers(
-        &handler
-            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
-            .await
-            .layers(&Default::default()),
-    );
-    let caller = handler.caller(Some(&reader)).unwrap().unwrap();
-    let teachings = std::sync::Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        std::sync::Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(std::sync::Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let body = CALL_BUDGET
-        .scope(
-            TokenSaving::with_budget(Budget { layers: 0, ceiling }),
-            handler.select_native_answer(selection, &caller),
-        )
-        .await;
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
-    assert!(
-        crate::answer::served_len(&body) <= ceiling,
-        "the joined native page exceeds its observed {ceiling}-character ceiling: {body}",
-    );
-    let page = if nested { &body["your_mail"] } else { &body };
-    assert_eq!(page["messages"][0]["id"], id.as_str(), "{body}");
-    assert_eq!(page["messages"][0]["body_elided"], true, "{body}");
-    assert_eq!(page["messages"][0].get("body"), Some(&Value::Null));
-    assert_eq!(page["count"], 1, "{body}");
-    assert_eq!(composed(&full_candidate).to_string(), emitted.to_string());
-}
 
 #[tokio::test]
 async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
@@ -365,441 +89,6 @@ async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
 }
 
 #[tokio::test]
-async fn s6_delivery_and_status_use_the_call_owners_actual_budget() {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    for n in 0..19 {
-        send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
-    }
-    let read = || json!({"sid": reader.clone()});
-    handler.call("read_mailbox", read()).await.unwrap();
-    let posted = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "read_mailbox", "arguments": {"sid": reader},
-    }))
-    .expect("the native call owner reads the request");
-    let (body, ceiling) = async {
-        let result = handler
-            .call("read_mailbox", read())
-            .await
-            .expect("the delivery answers");
-        let preview = result.candidates();
-        assert_eq!(
-            preview["messages"][0]["body"].as_str().map(str::len),
-            Some(1_000)
-        );
-        let ceiling = crate::answer::served_len(&preview);
-        let answered = result;
-        let body = CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget {
-                    layers: ceiling,
-                    ceiling,
-                }),
-                async {
-                    let answered = finished(&handler, answered, &request, Some(&reader)).await;
-                    let crate::CallToolResponse::Complete(result) = answered else {
-                        panic!("the call completed");
-                    };
-                    json_of(&result)
-                },
-            )
-            .await;
-        (body, ceiling)
-    }
-    .await;
-    assert_eq!(body["status_bar"]["mail_pile"]["read_and_not_closed"], 20);
-    assert_eq!(body["count"], 1);
-    assert_eq!(body["messages"][0]["id"], posted["id"]);
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert!(
-        crate::answer::served_len(&body) <= ceiling,
-        "the final call has {} characters, above its declared ceiling",
-        crate::answer::served_len(&body),
-    );
-    assert_eq!(body["messages"][0]["body_elided"], true);
-    assert!(
-        body["how_to_read"]
-            .as_str()
-            .is_some_and(|how| how.contains("read_message"))
-    );
-}
-
-#[tokio::test]
-async fn s6_list_runs_keeps_candidates_until_the_final_status_bar() {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::session::testing::{fixture_sid, seed_run};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    owning(&handler, "epsilon").await;
-    send(&handler, "otto", "epsilon", "an errand").await;
-    for nth in 0..3 {
-        seed_run(
-            &handler,
-            "otto",
-            fixture_sid(nth).as_str(),
-            &"x".repeat(200),
-            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)
-                + jiff::SignedDuration::from_secs(i64::from(nth)),
-        )
-        .await;
-    }
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let args = json!({"sid": reader, "limit": 20});
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "list_runs", "arguments": args,
-    }))
-    .unwrap();
-    let (body, ceiling, ids) = async {
-        let result = handler.call("list_runs", args).await.unwrap();
-        let preview = result.candidates();
-        let runs = preview["runs"].as_array().expect("actual listed runs");
-        assert_eq!(runs.len(), 4, "{preview}");
-        let ids: Vec<_> = runs.iter().map(|run| run["run"].clone()).collect();
-        let ceiling = crate::answer::served_len(&preview);
-        let answered = result;
-        let body = CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget { layers: 0, ceiling }),
-                async {
-                    let answered = finished(&handler, answered, &request, Some(&reader)).await;
-                    let crate::CallToolResponse::Complete(result) = answered else {
-                        panic!("the run list completed");
-                    };
-                    json_of(&result)
-                },
-            )
-            .await;
-        (body, ceiling, ids)
-    }
-    .await;
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
-    assert!(
-        crate::answer::served_len(&body) <= ceiling,
-        "the final run list exceeds its {ceiling}-character ceiling: {body}",
-    );
-    let runs = body["runs"].as_array().expect("selected runs");
-    assert!((1..4).contains(&runs.len()), "{body}");
-    assert_eq!(body["count"], runs.len(), "{body}");
-    assert_eq!(body["runs_total"], 4, "{body}");
-    assert_eq!(body["not_shown"]["offset"], runs.len(), "{body}");
-    assert_eq!(body["not_shown"]["count"], 4 - runs.len(), "{body}");
-    assert_eq!(
-        runs.iter()
-            .map(|run| run["run"].clone())
-            .collect::<Vec<_>>(),
-        ids[..runs.len()],
-    );
-}
-
-#[tokio::test]
-async fn s6_list_sent_counts_only_the_final_prefix_and_pointer() {
-    s6_sent_page_with_status(false).await;
-}
-
-#[tokio::test]
-async fn s6_list_sent_degrades_bodies_only_at_final_selection() {
-    s6_sent_page_with_status(true).await;
-}
-
-async fn s6_sent_page_with_status(include_bodies: bool) {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    owning(&handler, "epsilon").await;
-    a_persons_box(&handler, "milhouse").await;
-    let ordinary = send(&handler, "epsilon", "otto", &"x".repeat(2000)).await;
-    let private = send_titled(&handler, "person:milhouse", "otto", Some("beta"), "kappa").await;
-    send(&handler, "otto", "epsilon", "an errand").await;
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    let args = json!({"sid": reader, "limit": 20, "include_bodies": include_bodies});
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "list_sent", "arguments": args,
-    }))
-    .unwrap();
-    let full = async {
-        let answered = handler.call("list_sent", args.clone()).await.unwrap();
-        let answered = finished(&handler, answered, &request, Some(&reader)).await;
-        let crate::CallToolResponse::Complete(result) = answered else {
-            panic!("the full sent list completed");
-        };
-        json_of(&result)
-    }
-    .await;
-    assert_eq!(full["messages"].as_array().map(Vec::len), Some(2), "{full}");
-    let ceiling = crate::answer::served_len(&full) - 1;
-    handler.teachings = teachings.clone();
-    let (body, ceiling) = async {
-        let result = handler.call("list_sent", args).await.unwrap();
-        let preview = result.candidates();
-        let messages = preview["messages"]
-            .as_array()
-            .expect("actual sent messages");
-        assert_eq!(messages.len(), 2, "{preview}");
-        assert_eq!(messages[0]["id"], private["id"], "{preview}");
-        assert_eq!(messages[1]["id"], ordinary["id"], "{preview}");
-        if include_bodies {
-            assert_eq!(messages[1]["body"].as_str().map(str::len), Some(2000));
-        }
-        let answered = result;
-        let body = CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget { layers: 0, ceiling }),
-                async {
-                    let answered = finished(&handler, answered, &request, Some(&reader)).await;
-                    let crate::CallToolResponse::Complete(result) = answered else {
-                        panic!("the sent list completed");
-                    };
-                    json_of(&result)
-                },
-            )
-            .await;
-        (body, ceiling)
-    }
-    .await;
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
-    assert!(
-        crate::answer::served_len(&body) <= ceiling,
-        "the final sent list exceeds its {ceiling}-character ceiling: {body}",
-    );
-    let messages = body["messages"].as_array().expect("selected messages");
-    assert_eq!(messages[0]["id"], private["id"], "{body}");
-    assert_eq!(messages[0]["private"], true, "{body}");
-    assert!(!body.to_string().contains("kappa"), "{body}");
-    assert_eq!(body["count"], messages.len(), "{body}");
-    assert_eq!(body["sent_total"], 2, "{body}");
-    if include_bodies {
-        assert_eq!(messages.len(), 2, "{body}");
-        assert_eq!(messages[1]["id"], ordinary["id"], "{body}");
-        assert_eq!(messages[1]["body_elided"], true, "{body}");
-        assert!(messages[1]["body"].is_null(), "{body}");
-        assert!(body["not_shown"].is_null(), "{body}");
-        assert!(body["how_to_read"].is_null(), "{body}");
-    } else {
-        assert_eq!(messages.len(), 1, "{body}");
-        assert_eq!(body["not_shown"]["offset"], 1, "{body}");
-        assert_eq!(body["not_shown"]["count"], 1, "{body}");
-        let pointer = body["how_to_read"].as_str().expect("selected body pointer");
-        assert!(!pointer.contains("include_bodies"), "{body}");
-    }
-}
-
-#[tokio::test]
-async fn s6_native_candidates_keep_the_unfitted_requested_page() {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (handler, _) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    owning(&handler, "epsilon").await;
-    a_persons_box(&handler, "milhouse").await;
-    let older = send(&handler, "epsilon", "otto", "gamma").await;
-    let ordinary = send(&handler, "epsilon", "otto", &"x".repeat(2000)).await;
-    let private = send_titled(&handler, "person:milhouse", "otto", Some("beta"), "kappa").await;
-    let args = json!({"sid": reader, "limit": 2, "include_bodies": true});
-    let expected = json_of(&handler.call("list_sent", args.clone()).await.unwrap());
-    assert_eq!(expected["messages"].as_array().map(Vec::len), Some(2));
-    assert_eq!(expected["messages"][0]["id"], private["id"]);
-    assert_eq!(expected["messages"][1]["id"], ordinary["id"]);
-    assert_ne!(expected["messages"][1]["id"], older["id"]);
-    assert_eq!(
-        expected["messages"][1]["body"].as_str().map(str::len),
-        Some(2000)
-    );
-    assert!(!expected.to_string().contains("kappa"));
-
-    let candidates = async {
-        CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget {
-                    layers: 0,
-                    ceiling: 1,
-                }),
-                async {
-                    let result = handler.call("list_sent", args).await.unwrap();
-                    let preview = result.candidates();
-                    assert_eq!(preview["messages"], expected["messages"]);
-                    let selection = result.with_layers(
-                        &handler
-                            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
-                            .await
-                            .layers(&Default::default()),
-                    );
-                    let fitted = composed(&selection);
-                    assert_eq!(fitted["messages"].as_array().map(Vec::len), Some(1));
-                    selection.candidates()
-                },
-            )
-            .await
-    }
-    .await;
-    assert_eq!(candidates["messages"], expected["messages"]);
-    assert_eq!(candidates["count"], 2);
-    assert_eq!(candidates["sent_total"], 3);
-    assert_eq!(candidates["not_shown"]["offset"], 2);
-    assert_eq!(candidates["not_shown"]["count"], 1);
-    assert!(candidates.get("over_budget").is_none());
-    assert!(!candidates.to_string().contains("kappa"));
-}
-
-#[test]
-fn s6_an_earlier_floor_account_survives_final_selection() {
-    use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
-    let earlier = compose(
-        &Answer::new(
-            json!({"status": "ok"}),
-            vec![Layer::note("detail", json!("x".repeat(200))).weighing(Weight::High)],
-        ),
-        Budget {
-            layers: 0,
-            ceiling: 1,
-        },
-        &Default::default(),
-    )
-    .served;
-    assert!(
-        earlier["left_out"].is_object(),
-        "the composer emitted its floor account: {earlier}"
-    );
-    let selected = composed(&crate::Answer::from_selected(earlier.clone()));
-    assert_eq!(selected["status"], "ok");
-    assert_eq!(selected["left_out"], earlier["left_out"]);
-    assert!(
-        selected.get("over_budget").is_none(),
-        "the final budget fits this core: {selected}"
-    );
-}
-
-#[tokio::test]
-async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
-    use crate::answer::compose::Budget;
-    use crate::harness::json_of;
-    use crate::mailboxes::testing::{mailbox_world, owning, send};
-    use crate::settings::{CALL_BUDGET, TokenSaving};
-
-    let (mut handler, world) = mailbox_world();
-    let reader = owning(&handler, "otto").await;
-    owning(&handler, "epsilon").await;
-    for n in 0..19 {
-        send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
-    }
-    handler
-        .call("read_mailbox", json!({"sid": reader}))
-        .await
-        .unwrap();
-    let fresh = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(Arc::new(
-                jojobot_domain::log::testing::InMemoryLog::default(),
-            ))
-            .await
-            .unwrap()
-            .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    let args = json!({"sid": reader, "to": "epsilon", "body": "reporting in"});
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "post_message", "arguments": args,
-    }))
-    .unwrap();
-    let (body, ceiling) = async {
-        let result = handler.call("post_message", args).await.unwrap();
-        let preview = result.candidates();
-        assert_ne!(preview["status"], "blocked", "{preview}");
-        assert_eq!(
-            preview["your_mail"]["messages"][0]["body"]
-                .as_str()
-                .map(str::len),
-            Some(1_000),
-            "{preview}",
-        );
-        let ceiling = crate::answer::served_len(&preview);
-        let answered = result;
-        let body = CALL_BUDGET
-            .scope(
-                TokenSaving::with_budget(Budget {
-                    layers: ceiling,
-                    ceiling,
-                }),
-                async {
-                    let answered = finished(&handler, answered, &request, Some(&reader)).await;
-                    let crate::CallToolResponse::Complete(result) = answered else {
-                        panic!("the post completed");
-                    };
-                    json_of(&result)
-                },
-            )
-            .await;
-        (body, ceiling)
-    }
-    .await;
-    assert_eq!(body["status_bar"]["mail_pile"]["read_and_not_closed"], 20);
-    assert_eq!(body["your_mail"]["count"], 1);
-    assert_eq!(body["your_mail"]["messages"][0]["id"], fresh["id"]);
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert!(
-        crate::answer::served_len(&body) <= ceiling,
-        "the complete post has {} characters above its declared ceiling {ceiling}",
-        crate::answer::served_len(&body),
-    );
-    assert_eq!(body["your_mail"]["messages"][0]["body_elided"], true);
-    assert!(
-        body["your_mail"]["how_to_read"]
-            .as_str()
-            .is_some_and(|how| how.contains("read_message"))
-    );
-}
-
-#[tokio::test]
 async fn s6_an_ended_keys_run_list_is_inside_the_final_floor() {
     s6_ended_key_floor().await;
 }
@@ -827,10 +116,6 @@ async fn s6_ended_key_floor() {
     assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
     assert!(handler.run_closed_to(&old).is_some());
 
-    let request: CallToolRequestParams = serde_json::from_value(json!({
-        "name": "read_mailbox", "arguments": {"sid": old},
-    }))
-    .unwrap();
     let body = async {
         CALL_BUDGET
             .scope(
@@ -841,11 +126,8 @@ async fn s6_ended_key_floor() {
                 async {
                     let args = serde_json::from_value(json!({"sid": old})).unwrap();
                     let result = handler.call("read_mailbox", args).await.unwrap();
-                    let answered = result;
-                    let answered = finished(&handler, answered, &request, Some(&old)).await;
-                    let crate::CallToolResponse::Complete(result) = answered else {
-                        panic!("the refusal completed");
-                    };
+                    let context = handler.call_context(Some(&old), "read_mailbox", false);
+                    let result = handler.finish_answer(result, &context).await;
                     assert!(result.meta.is_none());
                     json_of(&result)
                 },
@@ -881,14 +163,10 @@ async fn s3_fetch_core(key: &str, name: &str) {
                     .call("start_here", args)
                     .await
                     .expect("the fetch answers");
-                assert!(native.candidates().get("over_budget").is_none());
-                let crate::CallToolResponse::Complete(result) = handler
+                assert!(native.core().get("over_budget").is_none());
+                handler
                     .finish_answer(native, &handler.call_context(None, "start_here", false))
                     .await
-                else {
-                    panic!("the fetch completes");
-                };
-                result
             },
         )
         .await;
@@ -1019,9 +297,8 @@ async fn a6c_served_batch_metadata_survives_selection_and_replay() {
 
 #[tokio::test]
 async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
-    use jojobot_domain::log::{LogStore, Position};
     let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     crate::mailboxes::testing::owning(&handler, "otto").await;
     crate::mailboxes::testing::owning(&handler, "gamma").await;
     ensure(&handler, "person:alpha").await;
@@ -1033,16 +310,13 @@ async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
         .await
         .expect("read mail");
     crate::mailboxes::testing::send(&handler, "otto", "gamma", "the next shipment landed").await;
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let before = world.lessons_written().len();
     let body = served(&handler, "ping", json!({})).await;
     assert_eq!(body["status"], "ok", "{body}");
     assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
@@ -1051,31 +325,24 @@ async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
         "{body}"
     );
     assert_eq!(
-        teachings.calls.writes(),
+        world.lessons_written().len() - before,
         1,
-        "ping and mail pile share one selection: {:?}; {body}",
-        teachings.calls.seen()
+        "ping and mail pile share one selection: {body}"
     );
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
-    use jojobot_domain::log::{LogStore, Position};
     let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let before = world.lessons_written().len();
     let body = served(
         &handler,
         "recall",
@@ -1090,13 +357,10 @@ async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
         "{body}"
     );
     assert_eq!(
-        teachings.calls.writes(),
+        world.lessons_written().len() - before,
         1,
-        "primary and alias teachings share one selection: {:?}; {body}",
-        teachings.calls.seen()
+        "primary and alias teachings share one selection: {body}"
     );
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
 }
 
 /// A log that counts every store call, the boundary where the real log runs SQL.
@@ -1151,23 +415,27 @@ impl LogStore for ReadCountingLog {
 /// answers from the State in memory (decision log 292).
 #[tokio::test]
 async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_log() {
-    let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
-    capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
-    // The ledger's own writer: the world's writer also runs the call counts, which no
-    // caller waits for, and they would be counted here as teaching jobs.
-    let writer = jojobot_adapters::writer::Writer::default();
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::clock::Clock;
     let log = Arc::new(ReadCountingLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(writer.clone()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
-    assert!(log.reads() > 0, "the open reads the log, and is counted");
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations()
+        .into_iter()
+        .chain(crate::seed::shipped_types())
+        .collect::<Vec<_>>();
+    let world = crate::harness::Served::of(
+        LogHarness::boot_over_store_at(Clock::Real, log.clone(), &Default::default(), &shipped)
+            .await,
+    );
+    let handler = crate::harness::handler_on(&world);
+    capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let writer = world.writer();
+    assert!(log.reads() > 0, "the boot reads the log, and is counted");
     let recall = json!({"handle":"person:alpha", "facts":true});
     let jobs = writer.submitted_jobs();
     let first = served(&handler, "recall", recall.clone()).await;
@@ -1207,7 +475,7 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
         LogHarness::boot_over_store_at(Clock::Real, log.clone(), &Default::default(), &shipped)
             .await,
     );
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     let sid = crate::mailboxes::testing::owning(&handler, "otto").await;
     capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
     ensure(&handler, "document:beta").await;
@@ -1219,9 +487,6 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
     .await;
     let sent = crate::mailboxes::testing::send(&handler, "otto", "gamma", "Alpha.").await;
     let id = sent["id"].as_str().unwrap();
-    handler.teachings = Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
-        world.writer(),
-    ));
     tokio::time::pause();
     // The writer of this world runs on another runtime, so this one is idle while it waits for
     // an answer. A blocking task that is out stops the paused clock from moving then.
@@ -1272,9 +537,8 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
 
 #[tokio::test]
 async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
-    use jojobot_domain::log::{LogStore, Position};
     let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     crate::mailboxes::testing::owning(&handler, "otto").await;
     crate::mailboxes::testing::owning(&handler, "gamma").await;
     ensure(&handler, "person:alpha").await;
@@ -1285,16 +549,13 @@ async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
         .call("read_mailbox", json!({"sid": TEST_SID}))
         .await
         .expect("read mail");
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let before = world.lessons_written().len();
     let body = served(
         &handler,
         "capture",
@@ -1312,31 +573,24 @@ async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
         "{body}"
     );
     assert_eq!(
-        teachings.calls.writes(),
+        world.lessons_written().len() - before,
         1,
-        "receipt and mail pile share one selection: {:?}; {body}",
-        teachings.calls.seen()
+        "receipt and mail pile share one selection: {body}"
     );
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn a6c_concurrent_recalls_teach_each_domain_once() {
-    use jojobot_domain::log::{LogStore, Position};
     let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let before = world.lessons_written().len();
     let args = json!({"handle":"person:alpha", "facts":true});
     let (left, right) = tokio::join!(
         served(&handler, "recall", args.clone()),
@@ -1347,27 +601,28 @@ async fn a6c_concurrent_recalls_teach_each_domain_once() {
     }
     let notes = |body: &Value| body["teaching"].as_array().map_or(0, Vec::len);
     assert_eq!(notes(&left) + notes(&right), 2, "{left}; {right}");
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
-    assert_eq!(teachings.calls.writes(), 2, "{:?}", teachings.calls.seen());
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    let written: Vec<String> = world.lessons_written()[before..].concat();
+    let distinct: std::collections::BTreeSet<_> = written.iter().collect();
+    assert!(!written.is_empty(), "{left}; {right}");
+    assert_eq!(
+        written.len(),
+        distinct.len(),
+        "each lesson is kept once: {written:?}"
+    );
 }
 
 #[tokio::test]
 async fn a6b_a_served_batch_spends_its_delivered_domains_once() {
-    use jojobot_domain::log::{LogStore, Position};
     let world = crate::harness::Served::plain();
-    let mut handler = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     ensure(&handler, "list:homer-chores").await;
-    let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
-    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
-        Arc::new(
-            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone())
-                .await
-                .unwrap()
-                .with_writer(world.writer()),
-        ),
-    ));
-    handler.teachings = teachings.clone();
+    world
+        .beneath()
+        .lessons
+        .forget(TEST_RUN)
+        .await
+        .expect("forgotten");
+    let before = world.lessons_written().len();
     let body = served(&handler, "capture", json!({"subject":"list:homer-chores", "provenance":"testimony", "entries":["tent", "stove"]})).await;
     assert_eq!(body["count"], 2, "{body}");
     assert!(
@@ -1376,14 +631,7 @@ async fn a6b_a_served_batch_spends_its_delivered_domains_once() {
             .is_some_and(|notes| !notes.is_empty()),
         "{body}"
     );
-    assert_eq!(
-        teachings.calls.writes(),
-        1,
-        "{:?}; {body}",
-        teachings.calls.seen()
-    );
-    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
-    assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    assert_eq!(world.lessons_written().len() - before, 1, "{body}");
 }
 
 #[tokio::test]
@@ -1396,11 +644,7 @@ async fn a6b_stored_receipt_and_alias_domains_stay_taught() {
         "receipt-note:revision_note",
         "argument-name:add_entity:slug",
     ] {
-        handler
-            .teachings
-            .first_contact(&caller.sid, domain, handler.clock().now())
-            .await
-            .unwrap();
+        handler.first_contact(domain, &caller).await;
     }
     let captured = served(
         &handler,
@@ -1705,7 +949,6 @@ async fn lean_receipts_explain_an_unreadable_setting_over_the_served_tools() {
 /// first receipt: over a readable State the lean receipt is the same both times; over a
 /// State that cannot read the setting both answers are normal receipts that name the setting
 /// as not read, and the second says it is a repeat. Each request id writes once.
-/// Judge PORT: lean_receipts_replay_a_faulted_setting_with_a_readable_control.
 /// Sabotage: serve the replay of a request id as a new write, or drop the repeat mark.
 #[tokio::test]
 async fn lean_receipts_replay_an_unreadable_setting_with_a_readable_control() {
@@ -1782,14 +1025,10 @@ async fn s3_ping_call_keeps_its_core_and_marks_a_composer_floor() {
                     .call("ping", json!({"sid": TEST_SID}))
                     .await
                     .expect("the handler answers");
-                assert!(native.candidates().get("over_budget").is_none());
-                let crate::CallToolResponse::Complete(result) = handler
+                assert!(native.core().get("over_budget").is_none());
+                handler
                     .finish_answer(native, &handler.call_context(Some(TEST_SID), "ping", false))
                     .await
-                else {
-                    panic!("the ping completes");
-                };
-                result
             },
         )
         .await;

@@ -69,7 +69,6 @@ struct World {
     gate: Arc<Gate>,
     entered: Arc<AtomicUsize>,
     blocker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     registry: Arc<crate::sid::SessionRegistry>,
 }
 
@@ -82,24 +81,19 @@ impl World {
             gate: Arc::default(),
             entered: Arc::default(),
             blocker: Default::default(),
-            teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: Arc::new(crate::sid::SessionRegistry::new()),
         }
     }
 
     /// The server `elapsed_secs` after the claim was taken.
     fn at(&self, elapsed_secs: i64) -> Jojobot {
-        Jojobot::new(
-            self.served.ports(),
-            self.teachings.clone(),
-            self.registry.clone(),
-        )
-        .with_reads(self.served.reads.clone())
-        .with_writes(self.served.writes.clone())
-        .on_clock(jojobot_domain::clock::Clock::Stated {
-            day: "2026-06-01".parse().expect("a date"),
-            began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
-        })
+        Jojobot::new(self.served.ports(), self.registry.clone())
+            .with_reads(self.served.reads.clone())
+            .with_writes(self.served.writes.clone())
+            .on_clock(jojobot_domain::clock::Clock::Stated {
+                day: "2026-06-01".parse().expect("a date"),
+                began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
+            })
     }
 
     /// A session of `gamma` that claimed the role `dev-dispatch` at the start.

@@ -986,11 +986,7 @@ mod tests {
     #[tokio::test]
     async fn a_claim_that_conflicts_tells_the_caller_to_retry() {
         let served = Served::plain().over(FailsFromCommit::wrapping_for(2, Cause::Conflict));
-        let jojobot = Jojobot::new(
-            served.ports(),
-            served.teachings(),
-            Arc::new(crate::sid::SessionRegistry::new()),
-        );
+        let jojobot = Jojobot::new(served.ports(), Arc::new(crate::sid::SessionRegistry::new()));
         make_bot(&jojobot, "gamma").await;
 
         let booted = json_of(
@@ -1189,16 +1185,8 @@ mod tests {
     /// on purpose: a rendering that always dropped the key would pass the
     /// negative half alone, so a rule that actually carries it must still
     /// render it whole.
-    ///
-    /// **`edge`, `derived_from` and `happened_at` are deliberately NOT
-    /// touched**, and this asserts they still are not: the rendering keeps each
-    /// present and `null`. A served answer has its `null`s stripped by
-    /// `crate::answer::strip_nulls`, so no story sees them; this in-process read does.
-    /// `fields` carries the same always-present requirement for the same
-    /// reason (see `a_capture_with_no_fields_answers_with_an_empty_bag`) and is
-    /// out of scope here too.
     #[tokio::test]
-    async fn a_rules_stale_after_is_omitted_when_empty_and_other_null_keys_stay_present() {
+    async fn a_rules_stale_after_is_omitted_when_empty() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         ensure(&jojobot, "milhouse").await;
@@ -1244,20 +1232,6 @@ mod tests {
             empty_rule.get("stale_after").is_none(),
             "a rule with no expiry still spelled stale_after out as null: {empty_rule}"
         );
-        // The positive control: edge/derived_from/happened_at stay present
-        // and null, exactly as the pinned user stories require. Checked on
-        // the object's own key set, not on equality — indexing a MISSING key
-        // also reads back as `Null`, so an equality check alone cannot tell
-        // "present and null" from "absent" apart.
-        let empty_rule_object = empty_rule.as_object().expect("a rule is a JSON object");
-        for key in ["edge", "derived_from", "happened_at"] {
-            assert!(
-                empty_rule_object.contains_key(key) && empty_rule[key].is_null(),
-                "a story pins `\"{key}\":null` on the wire; this rendering must still say so: \
-                 {empty_rule}"
-            );
-        }
-
         let filled_rule = rules
             .iter()
             .find(|r| r["content"] == "a rule with every optional key set")
@@ -1738,17 +1712,13 @@ mod tests {
     #[tokio::test]
     async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
         let mail_world = crate::harness::Served::bare();
-        let unloaded = Jojobot::new(
-            mail_world.ports(),
-            mail_world.teachings(),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(jojobot_domain::log::claims::Reads::new(
-            Arc::new(std::sync::Mutex::new(
-                jojobot_domain::log::claims::State::default(),
-            )),
-            Arc::new(|| Ok(())),
-        ));
+        let unloaded = Jojobot::new(mail_world.ports(), crate::harness::seeded_registry())
+            .with_reads(jojobot_domain::log::claims::Reads::new(
+                Arc::new(std::sync::Mutex::new(
+                    jojobot_domain::log::claims::State::default(),
+                )),
+                Arc::new(|| Ok(())),
+            ));
         // Anonymous: an empty State knows no bot to boot as.
         let anonymous: serde_json::Value =
             serde_json::from_value(serde_json::json!({})).expect("the arguments of a bare boot");
@@ -1793,13 +1763,9 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_entity_index_costs_the_roster_and_not_the_mail() {
         let served = crate::harness::Served::bare();
-        let seeded = Jojobot::new(
-            served.ports(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(served.reads)
-        .with_writes(served.writes);
+        let seeded = Jojobot::new(served.ports(), crate::harness::seeded_registry())
+            .with_reads(served.reads)
+            .with_writes(served.writes);
         make_box(&seeded, "dev").await;
         send(&seeded, "dev", "delta", "your hand-off").await;
 

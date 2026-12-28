@@ -2,6 +2,7 @@
 //! one is the domain's, and the stories ask the whole of it.
 
 use super::*;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::log::projection::{FamilyImage, FamilyLender, FamilyView};
 
 struct EmptyMemory;

@@ -11,8 +11,6 @@ use crate::harness::*;
 use crate::memory::testing::*;
 use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry};
 
-use jojobot_domain::teaching::testing::InMemoryTeachings;
-
 #[tokio::test]
 async fn a_walks_keeping_expression_refuses_record_scope() {
     let jojobot = handler();
@@ -973,11 +971,9 @@ async fn a_walk_takes_either_word_for_a_shape_and_refuses_a_third() {
         );
     }
 
-    let refused = jojobot
-        .call("recall", walk("knows"))
-        .await
-        .expect_err("a word in neither vocabulary is refused");
-    let message = refused.message.to_string();
+    let refused = recall_json(&jojobot, walk("knows")).await;
+    assert_eq!(refused["status"], "blocked", "{refused}");
+    let message = refused["how_to_proceed"].as_str().expect("the way on");
     for named in ["connection", "membership", "attendance", "about"] {
         assert!(
             message.contains(named),
@@ -1116,7 +1112,7 @@ async fn a_narrowed_key_reports_the_set_it_wanted() {
 /// **A view shaped like the shipped `view:colleagues`** — `selects: bot`
 /// and nothing else — declared the way an operator's own view is, against
 /// [`handler`]'s bare store. That proves the one mechanism both paths
-/// share (`asked_by_name` / `graph::asked_by_view` — rule 106) without
+/// share (rule 106) without
 /// needing the real shipped data; `handler_shipped` plus
 /// `the_shipped_colleagues_view_answers_with_the_small_list_by_default`
 /// below is what proves the SHIPPED provision itself is this shape.
@@ -2281,7 +2277,6 @@ async fn a_parent_selects_its_direct_children_and_combines_with_a_kind() {
 /// Thirty things, a handful carrying `steward`. The State decides a filter asked of the
 /// thing, and the records decide one asked of a record.
 /// The case, over any store.
-/// Judge PORT: `over_the_real_store_a_field_filtered_recall_answers_the_carriers`.
 async fn a_field_filtered_recall_answers_the_carriers(
     reads: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
@@ -2298,7 +2293,6 @@ async fn a_field_filtered_recall_answers_the_carriers(
                 jojobot_domain::clock::Clock::Real,
             )),
         },
-        Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );
 
@@ -2511,7 +2505,6 @@ async fn work_under(jojobot: &Jojobot, slug: &str, parent: &str, sets: &[(&str, 
 /// is not asked about it.
 #[tokio::test]
 async fn a_stored_where_past_a_cap_is_refused_naming_the_view_and_the_fix() {
-    // Judge PORT: a_stored_where_past_a_cap_is_refused_naming_the_view_and_the_fix.
     use jojobot_domain::memory::filter::expression::{MAX_DEPTH, MAX_LENGTH};
     let (jojobot, memory) = handler_staged();
     declared_view(&jojobot, "urgent-things", &[("selects", "thing")]).await;
@@ -2572,7 +2565,6 @@ mod unlicensed;
 /// nothing either.
 #[tokio::test]
 async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
-    // Judge PORT: recall_of_a_survivor_names_the_claim_the_merge_did_not_list.
     let memory = crate::harness::Served::plain();
     let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
@@ -2842,7 +2834,6 @@ async fn the_write_guards_envelope_names_every_key_a_recall_can_add() {
 /// positive and the negative are read from the same two answers.
 #[tokio::test]
 async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a_bots_does_not() {
-    // Judge PORT: an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a_bots_does_not.
     use jojobot_domain::app::{
         AppPrincipal, AppSpec, DeployEvent, RECORD_DEPLOY_EVENT, authorize, hash_token, mint_token,
     };

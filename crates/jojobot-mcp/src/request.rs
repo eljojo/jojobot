@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn a7c_replay_keeps_the_selected_receipt_including_teaching_and_floor() {
-        use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
+        use crate::answer::compose::{Answer, Budget, Layer, Weight, compose};
         use std::collections::BTreeSet;
         for oversized in [false, true] {
             let core = serde_json::json!({"address":"person:milhouse#f1", "payload":"x".repeat(if oversized { 28001 } else { 16 })});
@@ -445,13 +445,14 @@ mod tests {
                     Layer::note("alpha_note", "alpha")
                         .weighing(Weight::High)
                         .in_slot("teaching"),
-                    Layer::note("beta_note", "y".repeat(3000)).weighing(Weight::Low),
+                    Layer::note("beta_note", "y".repeat(3000)),
                 ]
             };
             let selected = compose(
                 &Answer::new(core, layers),
                 Budget::of_setting(false),
                 &BTreeSet::new(),
+                None,
             )
             .served;
             if oversized {
@@ -460,9 +461,9 @@ mod tests {
                 assert_eq!(selected["teaching"], serde_json::json!(["alpha"]));
                 assert!(selected.get("left_out").is_some());
             }
-            let first = CallToolResult::success(vec![ContentBlock::text(selected.to_string())]);
+            let first = crate::answer::on_the_wire(selected.clone(), false);
             let kept = serde_json::to_string(&first).unwrap();
-            let mut replayed = body(&replay(&stored(Some(&kept)), "capture", &digest_of("{}")));
+            let mut replayed = replay(&stored(Some(&kept)), "capture", &digest_of("{}"));
             assert_eq!(replayed["repeat"], true);
             assert!(replayed["repeat_note"].is_string());
             replayed.as_object_mut().unwrap().remove("repeat");
@@ -489,14 +490,9 @@ mod tests {
         }
     }
 
-    fn body(result: &CallToolResult) -> Value {
-        serde_json::from_str(&result.content[0].as_text().expect("text").text).expect("json")
-    }
-
     #[test]
     fn a_repeat_whose_receipt_was_not_kept_says_the_write_landed_and_gives_its_ids() {
-        let replayed = replay(&stored(None), "capture", &digest_of("{}"));
-        let body = body(&replayed);
+        let body = replay(&stored(None), "capture", &digest_of("{}"));
         assert_eq!(body["repeat"], true);
         assert_eq!(body["receipt_kept"], false);
         assert_eq!(body["status"], "landed");
@@ -507,17 +503,14 @@ mod tests {
     /// structured content.
     #[test]
     fn a_repeat_of_an_answer_stored_with_a_key_hands_out_none() {
-        let kept = serde_json::to_string(&CallToolResult::success(vec![ContentBlock::text(
-            r#"{"session":{"run":"jm7z","sid":"sk-held"}}"#,
-        )]))
-        .expect("a receipt");
+        let held = serde_json::json!({"session": {"run": "jm7z", "sid": "sk-held"}});
+        let kept =
+            serde_json::to_string(&crate::answer::on_the_wire(held, false)).expect("a receipt");
         for structured in [false, true] {
-            let CallToolResponse::Complete(served) = crate::answer::finish_replay(
+            let served = crate::answer::on_the_wire(
                 replay(&stored(Some(&kept)), "capture", &digest_of("{}")),
                 structured,
-            ) else {
-                panic!("a repeat is a completed call");
-            };
+            );
             let served = serde_json::to_string(&served).expect("an answer");
             assert!(served.contains("jm7z"), "{served}");
             assert!(!served.contains("sk-held"), "{served}");
@@ -531,12 +524,11 @@ mod tests {
     /// process. **The negative is paired**: a kept receipt's repeat names neither.
     #[test]
     fn a_repeat_whose_receipt_was_not_kept_names_a_cancelled_call_and_a_stopped_process() {
-        let kept = serde_json::to_string(&CallToolResult::success(vec![ContentBlock::text(
-            serde_json::json!({"wrote": true}).to_string(),
-        )]))
-        .expect("serializes");
+        let wrote = serde_json::json!({"wrote": true});
+        let kept =
+            serde_json::to_string(&crate::answer::on_the_wire(wrote, false)).expect("serializes");
         let note_of = |receipt: Option<&str>| {
-            body(&replay(&stored(receipt), "capture", &digest_of("{}")))["repeat_note"]
+            replay(&stored(receipt), "capture", &digest_of("{}"))["repeat_note"]
                 .as_str()
                 .expect("a repeat carries a note")
                 .to_string()
@@ -551,12 +543,10 @@ mod tests {
 
     #[test]
     fn a_repeat_with_a_kept_receipt_gives_it_back_with_the_marks_and_nothing_else_changed() {
-        let first = CallToolResult::success(vec![ContentBlock::text(
-            serde_json::json!({"address": "person:milhouse#f1", "wrote": true}).to_string(),
-        )]);
+        let first = serde_json::json!({"address": "person:milhouse#f1", "wrote": true});
+        let first = crate::answer::on_the_wire(first, false);
         let kept = serde_json::to_string(&first).expect("serializes");
-        let replayed = replay(&stored(Some(&kept)), "capture", &digest_of("{}"));
-        let body = body(&replayed);
+        let body = replay(&stored(Some(&kept)), "capture", &digest_of("{}"));
         assert_eq!(body["address"], "person:milhouse#f1");
         assert_eq!(body["wrote"], true);
         assert_eq!(body["repeat"], true);
@@ -567,8 +557,7 @@ mod tests {
 
     #[test]
     fn a_repeat_on_another_verb_or_with_other_arguments_says_which() {
-        let replayed = replay(&stored(None), "update_fact", &digest_of("{\"a\":1}"));
-        let body = body(&replayed);
+        let body = replay(&stored(None), "update_fact", &digest_of("{\"a\":1}"));
         assert_eq!(body["first_verb"], "capture");
         assert_eq!(body["arguments_differed"], true);
     }
@@ -906,7 +895,7 @@ pub(crate) mod old_build_tests {
             .await;
         }
         if let Some(answer) = answer {
-            let kept = CallToolResult::success(vec![ContentBlock::text(answer.to_string())]);
+            let kept = crate::answer::on_the_wire(answer.clone(), false);
             let closed = Commit {
                 request,
                 receipt: Some(serde_json::to_string(&kept).expect("a receipt")),
@@ -936,10 +925,7 @@ pub(crate) mod old_build_tests {
         let context = jojobot.call_context(Some(TEST_SID), "capture", false);
         let answer = match jojobot.begin_request(&params, &context).await {
             Begun::Refused(answer) => json_of(&answer),
-            Begun::Repeat(answer) => {
-                serde_json::from_str(&answer.content[0].as_text().expect("text").text)
-                    .expect("json")
-            }
+            Begun::Repeat(answer) => answer,
             _ => panic!("a spent id does not run"),
         };
         let recalled = json_of(

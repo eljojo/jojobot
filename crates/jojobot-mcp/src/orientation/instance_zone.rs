@@ -597,7 +597,7 @@ mod tests {
     /// **The zone and operator are mandatory boot fields**, under their served keys.
     #[tokio::test]
     async fn the_zone_and_operator_layers_keep_the_boot_fields() {
-        use crate::answer::compose::{self, Answer, Kind};
+        use crate::answer::compose::{self, Answer, Weight};
         let served = |layers: Vec<crate::answer::compose::Layer>| {
             compose::compose(
                 &Answer::new(serde_json::json!({}), layers),
@@ -606,6 +606,7 @@ mod tests {
                     ceiling: 1,
                 },
                 &std::collections::BTreeSet::new(),
+                None,
             )
             .served
         };
@@ -624,7 +625,10 @@ mod tests {
         for (zone, from, instance) in zones {
             let layers = zone_layers(zone, from, &instance);
             assert_eq!(layers.len(), 1, "{from:?}");
-            assert_eq!((layers[0].name, layers[0].kind), ("timezone", Kind::Core));
+            assert_eq!(
+                (layers[0].name, layers[0].weight),
+                ("timezone", Weight::Always)
+            );
             let body = served(layers);
             assert_eq!(body["timezone"]["zone"], zone.unwrap_or("UTC"));
             let expected_from = match from {
@@ -649,8 +653,11 @@ mod tests {
                 .unwrap()
                 .operator,
         ];
-        assert_eq!(layers.len(), 1, "{layers:?}");
-        assert_eq!((layers[0].name, layers[0].kind), ("operator", Kind::Core));
+        assert_eq!(layers.len(), 1);
+        assert_eq!(
+            (layers[0].name, layers[0].weight),
+            ("operator", Weight::Always)
+        );
         let body = served(layers);
         let operator = body["operator"].as_str().expect("operator guidance");
         assert!(!operator.is_empty());

@@ -27,20 +27,17 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: serde_json::Value) -> ser
         .await
     {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
-        crate::request::Begun::Repeat(receipt) => return json_of(&receipt),
+        crate::request::Begun::Repeat(receipt) => return receipt,
         _ => panic!("the request can run or repeat"),
     };
     let answer = jojobot_domain::request::within(scope.clone(), jojobot.call("capture", args))
         .await
         .expect("capture answers");
     let complete = jojobot
-        .answer_call(answer, &jojobot.call_context(Some(&sid), "capture", false))
+        .answered(answer, &jojobot.call_context(Some(&sid), "capture", false))
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
-    let rmcp::model::CallToolResponse::Complete(result) = complete else {
-        panic!("the call completes");
-    };
-    json_of(&result)
+    complete
 }
 
 /// A check-in commits its claim and its schedule in one append, so a store that

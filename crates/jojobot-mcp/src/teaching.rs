@@ -596,6 +596,21 @@ impl Jojobot {
     }
 }
 
+/// What a case asks of the lessons, over the two calls an answer makes.
+#[cfg(test)]
+impl Jojobot {
+    /// Tell the caller's run `lesson`, and answer whether this is the first time.
+    pub(crate) async fn first_contact(&self, lesson: &str, caller: &Caller) -> bool {
+        self.tell(caller, &[lesson.to_string()].into())
+            .await
+            .is_empty()
+    }
+
+    pub(crate) async fn untaught(&self, lesson: &str, caller: &Caller) -> bool {
+        !self.told(caller, lesson)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,96 +711,6 @@ mod tests {
         given in chat is not on the record until a capture writes it.";
 
     #[tokio::test]
-    async fn a7c_teaching_candidates_do_not_spend_before_selection() {
-        use crate::answer::compose::{Answer, Budget, compose};
-        use std::collections::BTreeSet;
-        let jojobot = handler();
-        jojobot
-            .call("add_entity", add_args("work", "sigma", "Sigma"))
-            .await
-            .expect("work");
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
-        let entity = EntityId("work:sigma".into());
-        let layers = jojobot.needs_join_layers(&entity, false).await;
-        assert_eq!(layers.len(), 1);
-        assert_eq!(layers[0].domain.as_deref(), Some("needs-join"));
-        let answer = Answer::new(serde_json::json!({"id":"work:sigma"}), layers);
-        let tight = compose(
-            &answer,
-            Budget {
-                layers: 0,
-                ceiling: 28000,
-            },
-            &BTreeSet::new(),
-        );
-        assert!(tight.served.get("teaching").is_none());
-        assert_eq!(tight.left_out.len(), 1);
-        assert_eq!(tight.left_out[0].layer, "needs_join_note");
-        assert!(
-            !jojobot
-                .teachings
-                .has_contact(&caller.sid, "needs-join")
-                .await
-                .unwrap()
-        );
-        let normal = compose(&answer, Budget::of_setting(false), &BTreeSet::new());
-        assert_eq!(normal.served["teaching"].as_array().unwrap().len(), 1);
-        assert!(
-            !jojobot
-                .teachings
-                .has_contact(&caller.sid, "needs-join")
-                .await
-                .unwrap()
-        );
-        // Building a candidate leaves its domain for final delivery to spend.
-        let spent = jojobot
-            .teaching_candidates(
-                Some(&caller),
-                jojobot.needs_join_layers(&entity, false).await,
-            )
-            .await;
-        assert_eq!(spent.len(), 1);
-        assert_eq!(spent[0].domain.as_deref(), Some("needs-join"));
-        assert!(
-            !jojobot
-                .teachings
-                .has_contact(&caller.sid, "needs-join")
-                .await
-                .unwrap()
-        );
-        let selected = jojobot
-            .select_native_answer(
-                Answer::new(serde_json::json!({"id":"work:sigma"}), spent),
-                &caller,
-            )
-            .await;
-        assert_eq!(selected["teaching"].as_array().map(Vec::len), Some(1));
-        let again = jojobot
-            .teaching_candidates(
-                Some(&caller),
-                jojobot.needs_join_layers(&entity, false).await,
-            )
-            .await;
-        assert!(again.is_empty(), "a taught domain is not served again");
-        assert!(
-            jojobot
-                .teachings
-                .has_contact(&caller.sid, "needs-join")
-                .await
-                .unwrap()
-        );
-        assert!(jojobot.needs_join_layers(&entity, true).await.is_empty());
-        assert!(
-            jojobot
-                .needs_join_layers(&EntityId("project:atlas".into()), false)
-                .await
-                .is_empty()
-        );
-    }
-
-    #[tokio::test]
     async fn a7c_skill_layers_use_scope_and_skip_a_skill_the_session_read() {
         use crate::orientation::skills::{Act, testing::PROBES};
         let jojobot = handler().with_skills(PROBES);
@@ -795,39 +720,28 @@ mod tests {
         let delta = booted(&jojobot, "delta").await;
         let caller = jojobot.caller(Some(&gamma)).unwrap().unwrap();
         let other = jojobot.caller(Some(&delta)).unwrap().unwrap();
-        assert!(
-            jojobot
-                .offered_skill_layers(Act::ProjectWrite, &other)
-                .await
-                .is_empty()
-        );
-        assert!(
-            jojobot
-                .offered_skill_layers(Act::CheckIn, &caller)
-                .await
-                .is_empty()
-        );
-        let layers = jojobot
-            .offered_skill_layers(Act::ProjectWrite, &caller)
-            .await;
+        assert!(jojobot.offered_skills(Act::ProjectWrite, &other).is_empty());
+        assert!(jojobot.offered_skills(Act::CheckIn, &caller).is_empty());
+        let layers = jojobot.offered_skills(Act::ProjectWrite, &caller);
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].name, "probe-for-gamma");
-        let selected = jojobot
-            .select_native_answer(crate::Answer::new(serde_json::json!({}), layers), &caller)
-            .await;
+        let answer = crate::answer::compose::Answer::new(json!({}), layers);
+        let selected = delivered(&jojobot, answer, Some(&gamma), "capture").await;
         assert_eq!(selected["teaching"].as_array().map(Vec::len), Some(1));
-        let again = jojobot
-            .offered_skill_layers(Act::ProjectWrite, &caller)
-            .await;
-        assert!(again.is_empty(), "an offer is made once");
+        let again = jojobot.offered_skills(Act::ProjectWrite, &caller);
+        let again = crate::answer::compose::Answer::new(json!({}), again);
+        let again = delivered(&jojobot, again, Some(&gamma), "capture").await;
+        assert!(
+            again.get("teaching").is_none(),
+            "an offer is made once: {again}"
+        );
         let reader = jojobot.caller(Some(&booted(&jojobot, "gamma").await));
         let reader = reader.unwrap().unwrap();
-        let read = format!("{SKILL_READ_PREFIX}probe-for-gamma");
-        assert!(jojobot.first_contact(&read, Some(&reader)).await);
+        let read = skill_read("probe-for-gamma");
+        assert!(jojobot.first_contact(&read, &reader).await);
         assert!(
             jojobot
-                .offered_skill_layers(Act::ProjectWrite, &reader)
-                .await
+                .offered_skills(Act::ProjectWrite, &reader)
                 .is_empty()
         );
     }
@@ -845,14 +759,14 @@ mod tests {
         let long = "pet-vaccination:administered_on,next_due_on,veterinarian_name_and_clinic";
         let key = ledger_key("type-unlocks:", long);
         assert_eq!(key, "type-unlocks:~f116c650cf949aa9");
-        assert!(key.chars().count() <= jojobot_domain::teaching::DOMAIN_WIDTH);
+        assert!(key.chars().count() <= KEY_WIDTH);
         // Stable, and two long parts that share their first characters differ.
         assert_eq!(key, ledger_key("type-unlocks:", long));
         let other = format!("{}x", &long[..long.len() - 1]);
         assert_ne!(key, ledger_key("type-unlocks:", &other));
         // A padded kind stays within the column and is told apart from a short one.
         let padded = where_on_a_broad_read_domain(&"k".repeat(80));
-        assert!(padded.chars().count() <= jojobot_domain::teaching::DOMAIN_WIDTH);
+        assert!(padded.chars().count() <= KEY_WIDTH);
         assert_ne!(padded, where_on_a_broad_read_domain("k"));
     }
 
@@ -861,7 +775,7 @@ mod tests {
     /// the column. A bound off by one reads the other way on one of the two.
     #[test]
     fn a_ledger_key_at_the_width_is_kept_and_one_over_is_a_digest() {
-        let width = jojobot_domain::teaching::DOMAIN_WIDTH;
+        let width = KEY_WIDTH;
         let prefix = "type-unlocks:";
         let at = "k".repeat(width - prefix.chars().count());
         assert_eq!(ledger_key(prefix, &at), format!("{prefix}{at}"));
@@ -1685,13 +1599,7 @@ mod tests {
                 "{first}"
             );
             let caller = jojobot.caller(Some(&sid)).expect("caller").expect("bound");
-            assert!(
-                !jojobot
-                    .teachings
-                    .has_contact(&caller.sid, CLAIMS_DOMAIN)
-                    .await
-                    .expect("ledger")
-            );
+            assert!(jojobot.untaught(CLAIMS_DOMAIN, &caller).await);
         }
 
         let second = searched(
@@ -1735,7 +1643,7 @@ mod tests {
         // `capture` — the MCP verb would consume the session's one teaching
         // itself, leaving nothing for this case to observe.
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
+        let jojobot = Jojobot::new(memory.ports(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -1812,7 +1720,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_returning_an_earlier_days_claim_teaches_answer_today_once() {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
+        let jojobot = Jojobot::new(memory.ports(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -1887,11 +1795,7 @@ mod tests {
             .expect("the sid resolves")
             .expect("a caller");
         assert!(
-            !jojobot
-                .teachings
-                .has_contact(&caller.sid, "answer-today")
-                .await
-                .expect("the ledger reads"),
+            jojobot.untaught("answer-today", &caller).await,
             "the spend is recorded under the literal domain"
         );
     }
@@ -1905,7 +1809,7 @@ mod tests {
     async fn a_page_that_holds_back_the_earlier_claim_leaves_the_teaching_for_the_page_that_shows_it()
      {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
+        let jojobot = Jojobot::new(memory.ports(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -1985,7 +1889,7 @@ mod tests {
     #[tokio::test]
     async fn a_field_only_read_of_older_fields_teaches_answer_today_once() {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
+        let jojobot = Jojobot::new(memory.ports(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         let later = boot_on(&jojobot, "gamma", "2099-01-01").await["session"]["sid"]
@@ -2058,25 +1962,17 @@ mod tests {
 
         const A_SECOND_DOMAIN: &str = "a-second-domain";
         assert!(
-            jojobot.first_contact(A_SECOND_DOMAIN, Some(&caller)).await,
+            jojobot.first_contact(A_SECOND_DOMAIN, &caller).await,
             "a domain nobody has declared before is a first contact"
         );
         assert!(
-            !jojobot.first_contact(A_SECOND_DOMAIN, Some(&caller)).await,
+            !jojobot.first_contact(A_SECOND_DOMAIN, &caller).await,
             "the same session touching it again is not"
         );
         assert!(
-            jojobot.first_contact(CLAIMS_DOMAIN, Some(&caller)).await,
+            jojobot.first_contact(CLAIMS_DOMAIN, &caller).await,
             "a DIFFERENT domain, same session, is untouched by the first"
         );
-    }
-
-    /// **An anonymous caller is never taught** — there is no handle to
-    /// remember it against, so there is nobody to teach.
-    #[tokio::test]
-    async fn an_anonymous_caller_is_never_taught() {
-        let jojobot = handler();
-        assert!(!jojobot.first_contact(CLAIMS_DOMAIN, None).await);
     }
 
     /// **The second key names itself, and names no value.** Pinned on the
@@ -2231,7 +2127,7 @@ mod tests {
     /// the case under test to observe.
     async fn a_seeded_fact_handler() -> (Jojobot, String) {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
+        let jojobot = Jojobot::new(memory.ports(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -2648,10 +2544,9 @@ mod tests {
     #[tokio::test]
     async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
         let memory = crate::harness::Served::plain();
-        let teachings = memory.teachings();
         let registry = Arc::new(sid::SessionRegistry::new());
 
-        let first = Jojobot::new(memory.ports(), teachings.clone(), registry.clone());
+        let first = Jojobot::new(memory.ports(), registry.clone());
         make_bot(&first, "gamma").await;
         let opened = booted(&first, "gamma").await;
         let taught = capture_as(&first, &opened, capture_args("alpha", "plays go")).await;
@@ -2666,7 +2561,7 @@ mod tests {
         // A second connection over the same stores and the same registry —
         // what a reconnect is. `resumed` answers the choice this boot is
         // offered rather than starting a fresh session.
-        let second = Jojobot::new(memory.ports(), teachings, registry);
+        let second = Jojobot::new(memory.ports(), registry);
         let opened_name = run_name(&first, &opened);
         let picked_up = resumed(&second, "gamma").await;
         assert_eq!(

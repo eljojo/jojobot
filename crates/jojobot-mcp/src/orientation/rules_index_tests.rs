@@ -271,6 +271,12 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
 async fn the_off_the_tree_warning_rides_every_named_boot_ahead_of_the_charter() {
     let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
+    let gamma = EntityId("bot:gamma".into());
+    jojobot
+        .writes
+        .set_prose(&gamma, "Keep the rack in order.", None)
+        .await
+        .expect("the charter is stored");
     for content in ["checks the board first", "reports at the end of each piece"] {
         capture_ok(&jojobot, capture_args("bot:gamma", content)).await;
     }

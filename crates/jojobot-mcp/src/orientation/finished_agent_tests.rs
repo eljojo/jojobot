@@ -195,7 +195,6 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
             writes: jojobot.writes.clone(),
             counting: jojobot.counting.clone(),
         },
-        jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
     );
     for agent in ["alpha-agent", "beta-agent"] {
@@ -230,7 +229,6 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
             writes: jojobot.writes.clone(),
             counting: jojobot.counting.clone(),
         },
-        jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
     );
     let refused = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent", "claim":"dev-dispatch"})).await;

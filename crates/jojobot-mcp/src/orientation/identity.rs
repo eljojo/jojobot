@@ -1156,7 +1156,7 @@ mod tests {
     /// when its fields exceed the answer ceiling.
     #[tokio::test]
     async fn the_identity_has_core_layers_under_its_served_keys() {
-        use crate::answer::compose::{self, Answer, Budget, Kind};
+        use crate::answer::compose::{self, Answer, Budget, Weight};
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         let bot = EntityId("bot:gamma".into());
@@ -1175,8 +1175,11 @@ mod tests {
             })
             .expect("view")
             .expect("identity");
-        assert!(layers.iter().all(|l| l.kind == Kind::Core), "{layers:?}");
         let names: Vec<_> = layers.iter().map(|l| l.name).collect();
+        assert!(
+            layers.iter().all(|l| l.weight == Weight::Always),
+            "{names:?}"
+        );
         assert!(
             names.contains(&"bot") && names.contains(&"owned_mailbox"),
             "{names:?}"
@@ -1188,6 +1191,7 @@ mod tests {
                 ceiling: 1,
             },
             &std::collections::BTreeSet::new(),
+            None,
         )
         .served;
         assert_eq!(served["bot"]["id"], "bot:gamma", "{served}");

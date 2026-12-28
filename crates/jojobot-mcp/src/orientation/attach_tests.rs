@@ -855,11 +855,7 @@ mod tests {
             1
         );
         assert_eq!(
-            client
-                .call()
-                .run_called(&card.run.0)
-                .expect("held")
-                .card,
+            client.call().run_called(&card.run.0).expect("held").card,
             Some(jojobot_domain::session::SessionId(card.card.0.clone()))
         );
     }
@@ -912,13 +908,9 @@ mod tests {
         let key = sid_of(&booted_run).expect("a key");
 
         // Same world, new process: the registry is what a restart empties.
-        let restarted = Jojobot::new(
-            client.served.ports(),
-            client.teachings.clone(),
-            Arc::default(),
-)
-        .with_reads(client.served.reads.clone())
-        .with_writes(client.served.writes.clone());
+        let restarted = Jojobot::new(client.served.ports(), Arc::default())
+            .with_reads(client.served.reads.clone())
+            .with_writes(client.served.writes.clone());
 
         assert!(
             restarted.caller(Some(&key)).is_ok(),
@@ -3020,7 +3012,7 @@ mod tests {
         );
 
         // The served offer entry also survives a later layer omission in the same account.
-        use crate::answer::compose::{self, Answer, Budget, Tier};
+        use crate::answer::compose::{self, Answer, Budget, Layer};
         let boot_entry = answer["left_out"][0].clone();
         assert_eq!(
             answer["left_out"].as_array().map(Vec::len),
@@ -3028,12 +3020,8 @@ mod tests {
             "{answer}"
         );
         assert!(answer.get("over_budget").is_none(), "{answer}");
-        let optional = crate::answer::teaching_layer(
-            "conditional_teaching",
-            Tier::Low,
-            "start_here",
-            &"gamma".repeat(1000),
-        );
+        let optional =
+            Layer::note("conditional_teaching", "gamma".repeat(1000)).returned_by("start_here");
         let mixed = compose::compose(
             &Answer::new(answer, vec![optional]),
             Budget {
@@ -3041,9 +3029,10 @@ mod tests {
                 ceiling: jojobot_domain::text::ANSWER_CEILING,
             },
             &std::collections::BTreeSet::new(),
+            None,
         )
         .served;
-        assert!(mixed.get("teaching").is_none(), "{mixed}");
+        assert!(mixed.get("conditional_teaching").is_none(), "{mixed}");
         let omissions = mixed["left_out"].as_array().expect("one omission array");
         assert_eq!(
             omissions.len(),
@@ -3578,7 +3567,8 @@ mod tests {
         // long rule serializes with more than its words, so the padding is
         // corrected by what the last round overshot until it lands in the
         // window.
-        let block = crate::answer::under_key("left_out", &fitting["left_out"]);
+        let block =
+            crate::answer::served_len(&serde_json::json!({"left_out": fitting["left_out"]}));
         let target = budget + block / 2;
         let mut padding = target - base;
         let mut landed = None;

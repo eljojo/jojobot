@@ -291,7 +291,7 @@ mod tests {
 
     /// [`instance`] over a world the case holds.
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
-        let jojobot = Jojobot::new(served.ports(), served.teachings(), seeded_registry())
+        let jojobot = Jojobot::new(served.ports(), seeded_registry())
             .with_reads(served.reads)
             .with_writes(served.writes)
             .on_clock(jojobot_domain::clock::Clock::stating(day()));
@@ -849,7 +849,7 @@ mod tests {
     #[tokio::test]
     async fn a_coded_boot_names_an_unavailable_session_store() {
         let served = crate::harness::Served::bare();
-        let jojobot = Jojobot::new(served.ports(), served.teachings(), seeded_registry())
+        let jojobot = Jojobot::new(served.ports(), seeded_registry())
             .with_reads(served.reads.clone())
             .with_writes(served.writes.clone());
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
@@ -884,12 +884,15 @@ mod tests {
     /// came to.
     #[tokio::test]
     async fn a_code_asked_for_answers_as_a_core_layer() {
-        use crate::answer::compose::Kind;
+        use crate::answer::compose::Weight;
         let bot = EntityId("bot:gamma".into());
         let handle = EntityId("challenge:abcd".into());
         let layers = Jojobot::challenge_layers(&handle, &bot, 10);
-        assert_eq!(layers.len(), 1, "{layers:?}");
-        assert_eq!((layers[0].name, layers[0].kind), ("challenge", Kind::Core));
+        assert_eq!(layers.len(), 1);
+        assert_eq!(
+            (layers[0].name, layers[0].weight),
+            ("challenge", Weight::Always)
+        );
         assert_eq!(layers[0].body["handle"], "challenge:abcd");
         assert_eq!(layers[0].body["bot"], "bot:gamma");
         assert_eq!(layers[0].body["valid_for_minutes"], 10);

@@ -1280,12 +1280,11 @@ mod tests {
     #[tokio::test]
     async fn a_write_other_than_journal_renews_a_role_claim_past_the_old_five_minute_window() {
         let served = crate::harness::Served::bare();
-        let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
         let registry = Arc::new(crate::sid::SessionRegistry::new());
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a date");
 
         let at = |elapsed_secs: i64| {
-            Jojobot::new(served.ports(), teachings.clone(), registry.clone())
+            Jojobot::new(served.ports(), registry.clone())
                 .with_reads(served.reads.clone())
                 .with_writes(served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1347,10 +1346,9 @@ mod tests {
             ("nothing", false),
         ] {
             let served = crate::harness::Served::bare();
-            let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
-                Jojobot::new(served.ports(), teachings.clone(), registry.clone())
+                Jojobot::new(served.ports(), registry.clone())
                     .with_reads(served.reads.clone())
                     .with_writes(served.writes.clone())
                     .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1551,7 +1549,6 @@ mod tests {
     async fn a_poll_of_ones_own_mailbox_renews_the_role_claim_and_no_other_read_does() {
         struct World {
             served: crate::harness::Served,
-            teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
         impl World {
@@ -1559,23 +1556,19 @@ mod tests {
                 let served = crate::harness::Served::bare();
                 Self {
                     served,
-                    teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }
             }
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
-                Jojobot::new(
-                    self.served.ports(),
-                    self.teachings.clone(),
-                    self.registry.clone(),
-                )
-                .with_reads(self.served.reads.clone())
-                .with_writes(self.served.writes.clone())
-                .on_clock(jojobot_domain::clock::Clock::Stated {
-                    day: "2026-06-01".parse().expect("a date"),
-                    began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
-                })
+                Jojobot::new(self.served.ports(), self.registry.clone())
+                    .with_reads(self.served.reads.clone())
+                    .with_writes(self.served.writes.clone())
+                    .on_clock(jojobot_domain::clock::Clock::Stated {
+                        day: "2026-06-01".parse().expect("a date"),
+                        began: jiff::Timestamp::now()
+                            - jiff::SignedDuration::from_secs(elapsed_secs),
+                    })
             }
         }
         let boot = |bot: &str, claim: Option<&str>| json!({"claim": claim.map(str::to_string),"bot": bot,"resume": "new"});
@@ -1688,7 +1681,6 @@ mod tests {
     async fn declare_type_amend_journal_and_read_message_renew_the_role_claim() {
         struct World {
             served: crate::harness::Served,
-            teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
         impl World {
@@ -1696,23 +1688,19 @@ mod tests {
                 let served = crate::harness::Served::bare();
                 Self {
                     served,
-                    teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }
             }
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
-                Jojobot::new(
-                    self.served.ports(),
-                    self.teachings.clone(),
-                    self.registry.clone(),
-                )
-                .with_reads(self.served.reads.clone())
-                .with_writes(self.served.writes.clone())
-                .on_clock(jojobot_domain::clock::Clock::Stated {
-                    day: "2026-06-01".parse().expect("a date"),
-                    began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
-                })
+                Jojobot::new(self.served.ports(), self.registry.clone())
+                    .with_reads(self.served.reads.clone())
+                    .with_writes(self.served.writes.clone())
+                    .on_clock(jojobot_domain::clock::Clock::Stated {
+                        day: "2026-06-01".parse().expect("a date"),
+                        began: jiff::Timestamp::now()
+                            - jiff::SignedDuration::from_secs(elapsed_secs),
+                    })
             }
         }
         let boot = |bot: &str, claim: Option<&str>| json!({"claim": claim.map(str::to_string),"bot": bot,"resume": "new"});

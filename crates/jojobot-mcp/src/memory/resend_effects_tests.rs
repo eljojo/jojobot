@@ -41,18 +41,17 @@ where
         .await
     {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
-        crate::request::Begun::Repeat(receipt) => return Ok(receipt),
+        crate::request::Begun::Repeat(receipt) => {
+            return Ok(crate::answer::on_the_wire(receipt, false));
+        }
         _ => panic!("the id is new, only partly written, or spent"),
     };
     let answer = jojobot_domain::request::within(scope.clone(), call()).await?;
     let complete = jojobot
-        .answer_call(answer, &jojobot.call_context(Some(TEST_SID), verb, false))
+        .answered(answer, &jojobot.call_context(Some(TEST_SID), verb, false))
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
-    let rmcp::model::CallToolResponse::Complete(result) = complete else {
-        panic!("the call completes");
-    };
-    Ok(result)
+    Ok(crate::answer::on_the_wire(complete, false))
 }
 
 /// What the bot holds under `working_on`, or none.
