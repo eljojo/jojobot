@@ -300,3 +300,12 @@ const BEFORE_COMPLETED: &str = r##"{"event_kind":"LedgerRequestCompleted","meani
 const BEFORE_IMPORTED_RECEIPT: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:21Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","receipt":"receipt","request_id":"alpha","shape":"RequestReceipt","verb":"capture","written_at":"2023-11-14T22:13:21Z"}}}"##;
 const BEFORE_IMPORTED_PART: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:22Z","payload":{"generation":3,"row":{"args_digest":"digest-alpha","bot_key":"bot:homer","landed":"{}","note":null,"part":"entity","request_id":"alpha","shape":"RequestPart","verb":"capture","written_at":"2023-11-14T22:13:22Z"}}}"##;
 const BEFORE_IMPORTED_APP: &str = r##"{"event_kind":"LedgerImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":"2023-11-14T22:13:23Z","payload":{"generation":1,"row":{"app_id":"homer","digest":"app-digest","event_key":"alpha","landed":"app-result","shape":"AppWrite","written_at":"2023-11-14T22:13:23Z"}}}"##;
+
+#[test]
+fn a_stored_request_expiry_reads_as_a_ledger_event() {
+    let bytes = br#"{"event_kind":"LedgerRequestExpired","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"}}}"#;
+    let event = codec::decode_own(bytes)
+        .expect("a stored expiry decodes")
+        .expect("a stored expiry belongs to the ledger");
+    assert_eq!(event, LedgerEvent::RequestExpired { key: key(1) });
+}

@@ -59,6 +59,7 @@ pub struct AppAttempt {
 pub enum LedgerEvent {
     RequestCommitted(Commit),
     RequestReceiptRecorded { key: RequestKey, receipt: String },
+    RequestExpired { key: RequestKey },
     AppAttemptCommitted(AppAttempt),
 }
 
@@ -104,6 +105,16 @@ impl State {
                 let held = self.requests.get_mut(&(key.actor.clone(), key.id.clone()));
                 if let Some(held) = held.filter(|held| held.request.key == *key) {
                     held.receipt = Some(receipt.clone());
+                }
+            }
+            LedgerEvent::RequestExpired { key } => {
+                let id = (key.actor.clone(), key.id.clone());
+                if let Some(held) = self.requests.get(&id)
+                    && held.request.key.generation <= key.generation
+                {
+                    self.kept_to
+                        .remove(&(held.expires_at, id.0.clone(), id.1.clone()));
+                    self.requests.remove(&id);
                 }
             }
             LedgerEvent::AppAttemptCommitted(attempt) => {

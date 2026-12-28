@@ -16,6 +16,7 @@ const MEANING_VERSION: u32 = 1;
 pub(crate) const FAMILY: &str = "Ledger";
 const COMMITTED: &str = "LedgerRequestCommitted";
 const RECEIPT_RECORDED: &str = "LedgerRequestReceiptRecorded";
+const EXPIRED: &str = "LedgerRequestExpired";
 const APP_ATTEMPT: &str = "LedgerAppAttemptCommitted";
 
 /// Why stored bytes are not a ledger event this build understands.
@@ -42,6 +43,11 @@ struct ReceiptWire {
     receipt: String,
 }
 
+#[derive(Serialize, Deserialize)]
+struct ExpiredWire {
+    key: RequestKey,
+}
+
 pub fn encode(event: &LedgerEvent) -> Vec<u8> {
     let plain = "a ledger event is plain data";
     let (kind, request, payload) = match event {
@@ -61,6 +67,11 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
                 serde_json::to_value(wire),
             )
         }
+        LedgerEvent::RequestExpired { key } => (
+            EXPIRED,
+            Some(key.id.clone()),
+            serde_json::to_value(ExpiredWire { key: key.clone() }),
+        ),
         LedgerEvent::AppAttemptCommitted(attempt) => {
             let AppAttempt {
                 key: AppKey { app_id, event_key },
@@ -120,6 +131,9 @@ pub fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
             let ReceiptWire { key, receipt } = payload(value)?;
             LedgerEvent::RequestReceiptRecorded { key, receipt }
         }
+        EXPIRED => LedgerEvent::RequestExpired {
+            key: payload::<ExpiredWire>(value)?.key,
+        },
         APP_ATTEMPT => LedgerEvent::AppAttemptCommitted(attempt(payload(value)?)),
         _ => before::decode(&event_kind, value)?
             .ok_or(DecodeError::Unknown(event_kind, meaning_version))?,
