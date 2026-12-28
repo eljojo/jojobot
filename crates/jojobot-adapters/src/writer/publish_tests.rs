@@ -88,12 +88,28 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
     {
         let batches = seen.0.lock().unwrap();
         assert_eq!(batches.len(), 2);
-        assert!(
-            batches
-                .iter()
-                .all(|batch| matches!(batch.as_slice(), [Change::Appended(_)]))
-        );
-        assert_ne!(ends(&batches[..1]), ends(&batches[1..2]));
+        // Beside its batch a command may say that no thing changed.
+        let applied: Vec<Vec<Change>> = batches
+            .iter()
+            .map(|changes| {
+                changes
+                    .iter()
+                    .filter(|change| match change {
+                        Change::Appended(_) => true,
+                        Change::Things {
+                            touched,
+                            names_changed,
+                        } => {
+                            assert!(touched.is_empty() && !names_changed, "{change:?}");
+                            false
+                        }
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        assert!(applied.iter().all(|changes| changes.len() == 1));
+        assert_ne!(ends(&applied[..1]), ends(&applied[1..2]));
     }
     writer.drain().await;
     assert_eq!(

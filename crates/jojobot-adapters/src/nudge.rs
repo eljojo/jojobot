@@ -84,7 +84,10 @@ mod tests {
     #[tokio::test]
     async fn only_a_post_that_lands_in_a_persons_box_nudges_the_push() {
         let world = LogHarness::boot(&Default::default(), &[]).await;
-        let boxes = world.mail.clone();
+        let boxes = jojobot_domain::log::mail::testing::Mail {
+            reads: world.mail.reads.clone(),
+            writes: world.writes.clone().pushing(),
+        };
         for (name, owner) in [
             ("Ned Flanders", "person:ned-flanders"),
             ("Epsilon", "bot:epsilon"),

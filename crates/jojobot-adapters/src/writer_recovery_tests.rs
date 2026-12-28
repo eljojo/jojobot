@@ -9,6 +9,7 @@ use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::Teachings;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
+use jojobot_domain::testing::*;
 use tokio::sync::Notify;
 
 use crate::teaching_log::LoggedTeachings;
@@ -412,7 +413,17 @@ async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
         .unwrap()
         .written()
         .unwrap();
-    behind_teaching_on(world.writer(), move |_| async move {}).await;
+    let mail = world.mail.clone();
+    behind_teaching_on(world.writer(), move |_| async move {
+        mail.leave(build_new_message(
+            owner,
+            "a body",
+            "jojobot",
+            Timestamp::UNIX_EPOCH,
+        ))
+        .await;
+    })
+    .await;
 }
 
 /// A write that panics fails its own caller and no other. The queue lives in one

@@ -72,7 +72,10 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     )
     .await;
     let store = world.indexed().await;
-    let state = world.mail.clone();
+    let state = jojobot_domain::log::mail::testing::Mail {
+        reads: world.mail.reads.clone(),
+        writes: world.writes.clone().pushing(),
+    };
     for (handle, name) in [
         ("person:ned-flanders", "Ned Flanders"),
         ("bot:alpha", "Alpha"),

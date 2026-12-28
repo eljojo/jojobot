@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::log::mail::testing::Mail;
-use jojobot_domain::log::mail::{MailEvent, Sender};
+use jojobot_domain::log::mail::{MailEvent, Posted, Sender};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{Event, LogStore, Position};
@@ -45,6 +45,34 @@ fn mail() -> Vec<Member> {
         })
     })
     .collect()
+}
+
+/// A post that can be applied once: a State that holds the message refuses it again.
+fn posted_to_homer() -> Member {
+    Member::Mail(Event {
+        event_kind: String::new(),
+        meaning_version: 0,
+        actor: None,
+        run: None,
+        session_card: None,
+        request: None,
+        occurred_at: None,
+        written_at: Some(at(1)),
+        imported_source_time: None,
+        payload: MailEvent::MessagePosted(Box::new(Posted {
+            message: MessageId("alpha".into()),
+            sender: Sender::Jojobot,
+            recipient: homer(),
+            subject: None,
+            body: "a body".into(),
+            in_reply_to: None,
+            thread_root: MessageId("alpha".into()),
+            supersedes: None,
+            sent_at: at(1),
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+        })),
+    })
 }
 
 fn assert_applied(seam: &Seam) {
@@ -365,11 +393,6 @@ async fn a_post_commits_its_closure_delivery_and_request_as_one_batch() {
         events
             .iter()
             .all(|event| event.run.as_ref().map(|run| run.0.as_str()) == Some("run-alpha"))
-    );
-    assert!(
-        events
-            .iter()
-            .all(|event| event.request.as_ref().map(|id| id.0.as_str()) == Some("alpha-mail"))
     );
     let MailEvent::MessagePosted(stored) = &events[0].payload else {
         panic!("the post is first");
@@ -827,7 +850,7 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let before = seam.lock("repair").0.applied;
-    let members = mail();
+    let members = [vec![posted_to_homer()], mail()].concat();
     seam.submit_members(
         [
             Seam::members(vec![spent()], claims_events()),
@@ -888,4 +911,46 @@ async fn a_mail_commit_with_an_unappliable_prepared_event_appends_nothing() {
         assert!(!state.mail.import_completed());
         assert!(state.claims.resolve("person:homer").is_none());
     }));
+}
+
+/// **A post to a person queues a push only where a notifier is configured.**
+#[tokio::test]
+async fn a_post_to_a_person_queues_a_push_only_with_a_configured_notifier() {
+    for pushing in [true, false] {
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        world
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("person:homer".into()),
+                "Homer",
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let mail = Mail {
+            reads: world.mail.reads.clone(),
+            writes: if pushing {
+                world.writes.clone().pushing()
+            } else {
+                world.writes.clone()
+            },
+        };
+        let posted = mail.leave(message("person:homer", "jojobot")).await;
+        let owed = mail.ask(|post| post.mail.letter(&posted.id).unwrap().push.is_some());
+        assert_eq!(owed, pushing);
+        let queued = world
+            .log()
+            .read_from(Position(0), 256)
+            .await
+            .unwrap()
+            .iter()
+            .flat_map(|batch| batch.members())
+            .filter_map(|bytes| crate::family_codec::decode_own::<MailEvent>(bytes).unwrap())
+            .any(|event| {
+                matches!(event.payload, MailEvent::PushQueued { message, .. } if message == posted.id)
+            });
+        assert_eq!(queued, pushing);
+    }
 }

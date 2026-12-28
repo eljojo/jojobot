@@ -804,13 +804,20 @@ fn the_stored_bytes_of_both_events_are_pinned_byte_for_byte() {
         },
     ];
     let pinned = [
-        r##"{"event_kind":"TeachingCleared","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{}}"##,
-        r##"{"event_kind":"TeachingRecorded","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"part":null,"occurred_at":"2023-11-14T22:13:20Z","written_at":null,"imported_source_time":null,"payload":{"domain":"claims","taught_at":"2023-11-14T22:13:20Z"}}"##,
+        r##"{"event_kind":"TeachingCleared","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{}}"##,
+        r##"{"event_kind":"TeachingRecorded","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"occurred_at":"2023-11-14T22:13:20Z","written_at":null,"imported_source_time":null,"payload":{"domain":"claims","taught_at":"2023-11-14T22:13:20Z"}}"##,
     ];
     for (event, pinned) in events.into_iter().zip(pinned) {
         assert_eq!(String::from_utf8(codec::encode(&event)).unwrap(), pinned);
         let read = codec::decode(pinned.as_bytes()).expect("a pinned event reads");
         assert_eq!(read, event, "{pinned}");
         assert_eq!(codec::encode(&read), pinned.as_bytes());
+        // The build before wrote a part beside the request id. A log holds those bytes.
+        let before = pinned.replace(r#""occurred_at""#, r#""part":null,"occurred_at""#);
+        assert_ne!(before, pinned);
+        assert_eq!(
+            codec::decode(before.as_bytes()).expect("older bytes read"),
+            read
+        );
     }
 }
