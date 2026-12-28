@@ -981,11 +981,14 @@ impl State {
 
     // Seats: who holds which number under which container.
 
-    /// What the fold gives one key of an object. The declared types are not in
-    /// this state, so a key counts as an ordinary one: the newest write wins.
-    fn held_value(&self, subject: &ObjectId, key: &str) -> Option<String> {
-        let writes = self.key_writes_of(subject, &KeyId(key.to_string()));
-        memory::folded_fields(&writes, &[]).remove(key)
+    /// The value already folded under the declarations in force.
+    fn held_value(&self, subject: &ObjectId, key: &str) -> Option<&str> {
+        self.held_fields
+            .things
+            .get(self.survivor(subject))?
+            .keys
+            .get(key)
+            .map(|held| held.value.as_str())
     }
 
     /// The key an object numbers its members by, if it numbers them.
@@ -1140,7 +1143,11 @@ impl State {
         self.refresh_holding(subject, key);
         // What the thing holds is folded again, so a read takes the held fold.
         self.refold(subject);
-        if key.0 == NUMBERS_BY {
+        self.refresh_numbering(subject, key.0 == NUMBERS_BY);
+    }
+
+    pub(super) fn refresh_numbering(&mut self, subject: &ObjectId, collection_key_changed: bool) {
+        if collection_key_changed {
             self.refresh_subtree(subject);
         } else {
             self.refresh_member(subject);
@@ -1180,6 +1187,17 @@ impl State {
         }
     }
 
+    /// Older snapshots can carry stale seats. Keep the record of issued numbers
+    /// and rebuild the live seats from the stored folds.
+    pub(super) fn rebuild_numbered_members(&mut self) {
+        self.indexes.seats.clear();
+        self.indexes.held_seats.clear();
+        let members: Vec<_> = self.held_fields.things.keys().cloned().collect();
+        for member in members {
+            self.refresh_member(&member);
+        }
+    }
+
     /// Read again every seat one object holds, under every container above it.
     fn refresh_member(&mut self, member: &ObjectId) {
         let member = self.survivor(member).clone();
@@ -1189,11 +1207,7 @@ impl State {
             let Some(key) = self.numbers_by(&container) else {
                 continue;
             };
-            if let Some(number) = self
-                .held_value(&member, &key)
-                .as_deref()
-                .and_then(whole_number)
-            {
+            if let Some(number) = self.held_value(&member, &key).and_then(whole_number) {
                 held.insert((container, key, number));
             }
         }

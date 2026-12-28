@@ -796,6 +796,7 @@ impl State {
             .collect();
         self.rebuild_kind_snapshot();
         self.rebuild_write_selectors();
+        self.rebuild_numbered_members();
         self.rebuild_derived();
         Ok(self)
     }
@@ -1706,18 +1707,6 @@ impl State {
             .map(|((_, key), stream)| (key, stream))
     }
 
-    /// The writes of one key of a subject, as [`Self::key_writes`] reads them.
-    fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyWrite> {
-        let mut out = Vec::new();
-        if let Some(stream) = self
-            .streams
-            .get(&(self.survivor(subject).clone(), key.clone()))
-        {
-            self.push_key_writes(key, stream, &mut out);
-        }
-        out
-    }
-
     fn push_key_writes(&self, key: &KeyId, stream: &SharedList<Write>, out: &mut Vec<KeyWrite>) {
         out.extend(stream.iter().filter_map(|write| self.key_write(key, write)));
     }
@@ -1958,8 +1947,12 @@ impl State {
             .filter(|(_, key)| keys.contains(&key.0))
             .map(|(subject, _)| subject.clone())
             .collect();
+        for subject in &subjects {
+            self.refold(subject);
+        }
+        let collection_key_changed = keys.contains(crate::memory::numbered::NUMBERS_BY);
         for subject in subjects {
-            self.refold(&subject);
+            self.refresh_numbering(&subject, collection_key_changed);
         }
     }
 }

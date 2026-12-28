@@ -1850,10 +1850,8 @@ fn assert_indexes_equal_a_recomputation(
                 );
             }
             if under.iter().any(|member| {
-                state
-                    .held_value(member, &by)
-                    .and_then(|v| by_hand_whole_number(&v))
-                    == Some(number)
+                let held = state.held_value(member, &by);
+                held.and_then(by_hand_whole_number) == Some(number)
             }) {
                 assert!(
                     state.number_issued(&container, &by, number),
@@ -1863,10 +1861,8 @@ fn assert_indexes_equal_a_recomputation(
             let want: BTreeSet<_> = under
                 .iter()
                 .filter(|member| {
-                    state
-                        .held_value(member, &by)
-                        .and_then(|v| by_hand_whole_number(&v))
-                        == Some(number)
+                    let held = state.held_value(member, &by);
+                    held.and_then(by_hand_whole_number) == Some(number)
                 })
                 .cloned()
                 .collect();
