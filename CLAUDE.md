@@ -21,8 +21,10 @@ is why the claims State is held in memory and answers memory reads; each
 write updates the store and the State in the same step. The store holds the
 event log. A boot restores the State from the newest snapshot of that log and
 replays the events after it, and every memory read is answered from the State.
-**No read falls back to the store**: while a write's outcome is unknown and
-the State is not filled, the read is refused. ⚠️ A second writer of any kind —
+**No read falls back to the store**: while a write's outcome is unknown, a read
+is answered from the State as it was before that write. A read is refused only
+when a committed write failed to apply, a claims event cannot be read, or the
+claims import is missing. ⚠️ A second writer of any kind —
 another worker, a restore, a migration tool, a person running SQL — makes the
 memory copy silently wrong. (Decision log 292.)
 
@@ -206,7 +208,8 @@ verb outside these grants is a ticket to the EM.
   wrong one gives a false green and a false alarm in the same minute** — a
   commit read out of your own branch proves your commit contains your commit.
 - 🚨 **A needle that is a PHRASE is weakened by approximate matching.** Search
-  matches by stem and needs most of a query's terms, so a multi-word needle can
+  matches by stem and needs half of a query's terms, rounded up (a query that
+  names a handle needs all of them), so a multi-word needle can
   match a record that shares one word with it. **Assert on one distinctive
   word**, and never rest an ABSENCE on a phrase — that case can go green over
   nothing the day the matcher loosens again.
@@ -299,11 +302,11 @@ verb outside these grants is a ticket to the EM.
   a boot budget — carries no beat a person follows: it lives in a `contract_*`
   file beside the stories, headed as a contract, and does not count as a story.
   **A story's server runs over a log world**: the real writer over an in-memory
-  log, with the write and read handles over its State. The search index scans
-  that State on every start; this does not restore or replay a log. The
-  startup passes (the handle registry and the keys of runs that have not
-  written, the default identity, the instance record and the shipped types)
-  are one function, `run_startup_passes`, that the binary and the story server
+  log, with the write and read handles over its State. A story server
+  does not scan at start: the first question brings the search index level (the
+  binary reads the words at boot). This does not restore or replay a log. The
+  startup passes (the shipped identities, the instance record and the shipped
+  types) are one function, `run_startup_passes`, that the binary and the story server
   both call.
 - **And a third bar, which neither of the first two can reach: whether a session
   that was told nothing FINDS the capability.** A story is written by somebody
