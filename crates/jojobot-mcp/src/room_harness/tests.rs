@@ -445,3 +445,21 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
     assert!(held_runs(&handler, &EntityId("bot:assistant".into())).is_empty());
     assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
+
+/// **A grader's search finds the mail of a bot and none that was sent to a person.**
+#[tokio::test]
+async fn a_graders_search_finds_a_bots_mail_and_leaves_out_a_persons() {
+    let (handler, _) = crate::mailboxes::testing::mailbox_world();
+    crate::mailboxes::testing::ensure_bot(&handler, "gamma").await;
+    let person = crate::mailboxes::testing::a_persons_box(&handler, "milhouse").await;
+    crate::mailboxes::testing::send(&handler, "gamma", "epsilon", "damper for the bot").await;
+    crate::mailboxes::testing::send(&handler, &person, "epsilon", "damper for the person").await;
+
+    let found = Harness::new(handler)
+        .read("search", json!({"query": "damper", "include_mail": true}))
+        .await
+        .expect("the grader searches")
+        .to_string();
+    assert!(found.contains("damper for the bot"), "{found}");
+    assert!(!found.contains("damper for the person"), "{found}");
+}

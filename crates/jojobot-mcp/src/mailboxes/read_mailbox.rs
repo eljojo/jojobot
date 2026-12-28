@@ -956,6 +956,43 @@ mod tests {
         assert_eq!(counts["counts"]["read"], 25, "all taken: {counts}");
         assert_eq!(counts["counts"]["new"], 0, "{counts}");
     }
+
+    /// **A message that no run stamped is never marked as of another run**, and never as
+    /// the reader's own. A message posted by a run carries the mark, beside it.
+    #[tokio::test]
+    async fn a_message_with_no_run_stamp_carries_no_mark_of_a_run() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "marge").await;
+        ensure_bot(&jojobot, "epsilon").await;
+        mail_of(&jojobot)
+            .leave(jojobot_domain::testing::build_new_message(
+                jojobot_domain::memory::EntityId("bot:marge".into()),
+                "a message with no run recorded",
+                "bot:epsilon",
+                jiff::Timestamp::now(),
+            ))
+            .await;
+        send(&jojobot, "marge", "epsilon", "a message a run posted").await;
+
+        let delivery = json_of(
+            &jojobot
+                .call("read_mailbox", json!({"sid": reader}))
+                .await
+                .expect("read ok"),
+        );
+        let marked = |body: &str| {
+            delivery["messages"]
+                .as_array()
+                .expect("the messages")
+                .iter()
+                .find(|message| message["body"] == body)
+                .unwrap_or_else(|| panic!("the message is delivered: {delivery}"))
+                .get("written_by_other_run")
+                .is_some()
+        };
+        assert!(marked("a message a run posted"), "{delivery}");
+        assert!(!marked("a message with no run recorded"), "{delivery}");
+    }
 }
 
 #[cfg(test)]

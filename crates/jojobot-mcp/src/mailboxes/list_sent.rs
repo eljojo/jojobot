@@ -1022,6 +1022,36 @@ mod tests {
         assert_eq!(inside["count"], 1, "{inside}");
         assert!(inside.get("past_the_end").is_none(), "{inside}");
     }
+
+    /// **Naming whom you wrote to never says that their mail is damaged.** Damage where
+    /// the caller may not read is counted over all mail, so the count is the same whoever
+    /// is named, and no id is told.
+    #[tokio::test]
+    async fn naming_a_recipient_never_says_that_its_mail_is_damaged() {
+        let (jojobot, world) = mailbox_world();
+        for name in ["pm", "marge", "bart"] {
+            make_box(&jojobot, name).await;
+        }
+        world
+            .beneath()
+            .unreadable_mail(
+                "bot:marge",
+                &jojobot_domain::mailbox::MessageId("4213".into()),
+                "its state cannot be read",
+            )
+            .await;
+        let sid = as_bot(&jojobot, "pm");
+        for to in [None, Some("bot:marge"), Some("bot:bart")] {
+            let body = json_of(
+                &jojobot
+                    .call("list_sent", json!({"to": to, "sid": sid}))
+                    .await
+                    .expect("list_sent ok"),
+            );
+            assert_eq!(body["unreadable_elsewhere"]["count"], 1, "{to:?}: {body}");
+            assert!(!body.to_string().contains("4213"), "{to:?}: {body}");
+        }
+    }
 }
 
 #[cfg(test)]

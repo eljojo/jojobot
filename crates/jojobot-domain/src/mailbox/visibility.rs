@@ -93,3 +93,54 @@ fn managers_of(bot: &EntityId, reports_to: &BTreeMap<EntityId, String>) -> BTree
     }
     above
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bot(slug: &str) -> EntityId {
+        EntityId(format!("bot:{slug}"))
+    }
+
+    /// **A loop in the chart shows each bot its own mail and never that of the one above.**
+    /// The writes refuse a loop, so only damaged data holds one.
+    #[test]
+    fn a_loop_in_the_chart_shows_each_bot_its_own_mail_and_never_the_one_above() {
+        let chart = BTreeMap::from([
+            (bot("alpha"), "bot:beta".to_string()),
+            (bot("beta"), "bot:alpha".to_string()),
+        ]);
+        for (caller, other) in [("alpha", "beta"), ("beta", "alpha")] {
+            let reader = MailReader::of(Some(&bot(caller)), &chart);
+            assert_eq!(
+                reader.sees(&bot(caller), "bot:gamma"),
+                MessageVisibility::Readable,
+                "{caller} reads its own mail"
+            );
+            assert_eq!(
+                reader.sees(&bot(other), "bot:gamma"),
+                MessageVisibility::Withheld,
+                "{caller} does not read the mail above it"
+            );
+            assert!(
+                reader.answers_to(&bot(other)),
+                "{caller} is told the other is above it"
+            );
+        }
+    }
+
+    /// **A grader reads all mail of a bot, and mail to a person only as a receipt.**
+    #[test]
+    fn a_grader_reads_every_bots_mail_and_no_private_one() {
+        for slug in ["alpha", "beta"] {
+            assert_eq!(
+                MailReader::EveryBot.sees(&bot(slug), "bot:gamma"),
+                MessageVisibility::Readable
+            );
+        }
+        assert_eq!(
+            MailReader::EveryBot.sees(&EntityId("person:milhouse".into()), "bot:gamma"),
+            MessageVisibility::Receipt
+        );
+    }
+}
