@@ -16,10 +16,9 @@ use crate::log::projection::FamilyView;
 use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::mailbox::{
     Delivered, Delivery, Mailbox, Message, MessageEvent, MessageEventKind, MessageId, MessageState,
-    NewMessage, Quarantined, StateCounts, TakenBy, box_name, no_message_to_keep, no_reader,
-    no_such_message, normalize_body, normalize_notes, normalize_subject, private_mail,
-    refuse_quarantine_of, validate_body, validate_message_id, validate_notes, validate_sender,
-    validate_subject,
+    NewMessage, Quarantined, TakenBy, box_name, no_message_to_keep, no_reader, no_such_message,
+    normalize_body, normalize_notes, normalize_subject, private_mail, refuse_quarantine_of,
+    validate_body, validate_message_id, validate_notes, validate_sender, validate_subject,
 };
 use crate::memory::{EntityId, EntityKind, MemoryError, Shown, decline, mention};
 use crate::push::Policy;
@@ -216,13 +215,7 @@ impl<'a> Post<'a> {
 
     /// How much mail an owner has in each state, and what of it no read can show.
     pub fn count(&self, owner: &'a ObjectId) -> Mailbox {
-        let (mut counts, mut quarantined) = (StateCounts::default(), Vec::new());
-        for letter in self.mail_of(owner) {
-            match self.mail.state_of(letter) {
-                Some(state) => counts.add(state),
-                None => quarantined.push(letter.posted.message.clone()),
-            }
-        }
+        let (counts, mut quarantined) = self.mail.count(self.all_of(owner));
         quarantined.extend(
             self.all_of(owner)
                 .flat_map(|owner| self.mail.unreadable_of(owner).map(|row| row.card.clone())),
@@ -262,11 +255,7 @@ impl<'a> Post<'a> {
 
     /// When the longest waiting of an owner's new messages was sent.
     pub fn oldest_new(&self, owner: &'a ObjectId) -> Option<Timestamp> {
-        let new = |letter: &&Letter| self.mail.state_of(letter) == Some(MessageState::New);
-        self.mail_of(owner)
-            .into_iter()
-            .find(new)
-            .map(|letter| letter.posted.sent_at)
+        self.mail.oldest_new(self.all_of(owner))
     }
 
     /// **The message a caller names**, or the refusal it is owed: one set aside or never readable
@@ -430,7 +419,7 @@ impl<'a> Post<'a> {
         let mine = mine.filter(|_| delivers);
         let mut changes = self.closed_by(&posted, answers, to, mine, at);
         let delivery = mine.filter(|mine| *mine != to).map(|mine| {
-            let owed = self.owed(mine).filter(|letter| {
+            let owed = self.owed(mine).into_iter().filter(|letter| {
                 let id = &letter.posted.message;
                 new.supersedes.as_ref() != Some(id)
                     && !changes.iter().any(|done| done.message == *id)
@@ -552,11 +541,8 @@ impl<'a> Post<'a> {
     }
 
     /// What an owner has not finished, oldest first.
-    fn owed(&self, owner: &'a ObjectId) -> impl Iterator<Item = &'a Letter> {
-        let owes = |state: MessageState| state.is_unprocessed();
-        self.mail_of(owner)
-            .into_iter()
-            .filter(move |held| self.mail.state_of(held).is_some_and(owes))
+    fn owed(&self, owner: &'a ObjectId) -> Vec<&'a Letter> {
+        self.mail.owed(self.all_of(owner))
     }
 
     /// Hand these messages over. The new ones are taken by it, and the others come flagged.
@@ -591,7 +577,7 @@ impl<'a> Post<'a> {
     /// **Take delivery of all an owner is owed**, oldest first.
     pub fn read_all(&self, owner: &EntityId, taker: TakenBy, at: Timestamp) -> Decided<Delivery> {
         let owner = self.whose(owner)?;
-        let (changes, messages) = self.taken(self.owed(owner).collect(), taker, at);
+        let (changes, messages) = self.taken(self.owed(owner), taker, at);
         let events = changes
             .into_iter()
             .map(MailEvent::MessageTransitioned)

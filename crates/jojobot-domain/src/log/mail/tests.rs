@@ -4,7 +4,10 @@ use crate::memory::MemoryError;
 use crate::testing::SaysNo;
 use jiff::{SignedDuration, Timestamp};
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::*;
+use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
 use crate::log::claims::tests::{Thing, state_of};
 use crate::log::command::Prepared;
@@ -69,6 +72,7 @@ impl World {
             self.mail
                 .apply_in_run(event, Some("run1"))
                 .expect("what was decided applies");
+            counts_are_what_the_letters_say(&self.mail);
         }
         Ok((answer, events))
     }
@@ -109,6 +113,49 @@ impl World {
         self.mail
             .state_of(self.mail.letter(&id(name)).expect("it is held"))
     }
+}
+
+/// **What the memory counts is what its letters say.** Each case here asks it after each event.
+fn counts_are_what_the_letters_say(mail: &State) {
+    let mut left: BTreeMap<&ObjectId, Vec<&Letter>> = BTreeMap::new();
+    for letter in mail.letters.values() {
+        let owner = &letter.posted.recipient;
+        left.entry(owner).or_default().push(letter);
+    }
+    for (owner, letters) in left {
+        let ids = |wanted: &[Option<MessageState>]| -> BTreeSet<&MessageId> {
+            let stand = |held: &&&Letter| wanted.contains(&mail.state_of(held));
+            let these = letters.iter().filter(stand);
+            these.map(|held| &held.posted.message).collect()
+        };
+        let [new, superseded, read, processed] = [
+            MessageState::New,
+            MessageState::Superseded,
+            MessageState::Read,
+            MessageState::Processed,
+        ]
+        .map(|state| ids(&[Some(state)]).len());
+        let (counts, aside) = mail.count([owner]);
+        assert_eq!(
+            [counts.new, counts.superseded, counts.read, counts.processed],
+            [new, superseded, read, processed]
+        );
+        assert_eq!(aside.iter().collect::<BTreeSet<_>>(), ids(&[None]));
+        let owed = mail.owed([owner]).into_iter();
+        assert_eq!(
+            owed.map(|held| &held.posted.message)
+                .collect::<BTreeSet<_>>(),
+            ids(&[Some(MessageState::New), Some(MessageState::Read)])
+        );
+        let waits = letters
+            .iter()
+            .filter(|held| mail.state_of(held) == Some(MessageState::New));
+        assert_eq!(
+            mail.oldest_new([owner]),
+            waits.map(|held| held.posted.sent_at).min()
+        );
+    }
+    assert_eq!(mail.all().len(), mail.letters.len());
 }
 
 /// What went where, by name.
@@ -342,6 +389,46 @@ fn a_message_set_aside_is_named_and_acted_on_by_nobody() {
         (held.quarantined, held.counts.processed),
         (vec![id("m1")], 1)
     );
+}
+
+/// **A replacement that is set aside replaces nothing**, so what it replaced waits again.
+#[test]
+fn what_a_message_replaced_waits_again_when_that_message_is_set_aside() {
+    let mut world = World::new();
+    world.post("m1", "bot:alpha", "bot:beta");
+    world
+        .try_post("m2", "bot:alpha", "bot:beta", |new| {
+            new.supersedes = Some(id("m1"));
+        })
+        .unwrap();
+    assert_eq!(world.state("m1"), Some(MessageState::Superseded));
+    world
+        .act(|post, now| post.set_aside(&id("m2"), &bot("beta"), "why", now))
+        .unwrap();
+    assert_eq!(world.state("m1"), Some(MessageState::New));
+}
+
+/// **A box is counted without reading one letter**: every answer carries its caller's counts, and
+/// a box holds tens of thousands.
+#[test]
+fn a_box_is_counted_without_reading_its_letters() {
+    let mut world = World::new();
+    for name in ["m1", "m2", "m3"] {
+        world.post(name, "bot:alpha", "bot:beta");
+    }
+    world
+        .act(|post, now| post.finish(&[id("m2")], &bot("beta"), None, now))
+        .unwrap();
+    let beta = world
+        .mail
+        .letter(&id("m1"))
+        .unwrap()
+        .posted
+        .recipient
+        .clone();
+    world.mail.letters = Default::default();
+    let (counts, _) = world.mail.count([&beta]);
+    assert_eq!((counts.new, counts.processed), (2, 1));
 }
 
 /// **A fold moves mail that was left and keeps the name on mail that was sent.**
@@ -610,6 +697,7 @@ fn kept(world: &mut World, event: MailEvent) {
         .mail
         .apply_in_run(&event, None)
         .expect("an old event applies");
+    counts_are_what_the_letters_say(&world.mail);
 }
 
 #[test]

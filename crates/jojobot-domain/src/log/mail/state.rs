@@ -1,6 +1,6 @@
 //! **The mail the log holds.** Whose a message is, who sent it and what happened to it is kept;
 //! everything else is worked out when it is asked for: a box is the mail of its owner, and its
-//! counts are a look at that mail.
+//! counts are how much of that mail stands where.
 
 use std::collections::BTreeSet;
 
@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::events::*;
 use crate::log::ObjectId;
-use crate::log::shared_map::SharedMap;
-use crate::mailbox::{MessageId, MessageState, TakenBy};
+use crate::log::shared_map::{SharedMap, SharedSet};
+use crate::mailbox::{MessageId, MessageState, StateCounts, TakenBy};
 
 /// Why an event cannot apply. No act makes such an event, so a log that holds one is damaged.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,6 +31,8 @@ pub enum ApplyError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Letter {
     pub posted: Posted,
+    /// Its number among the letters, in the order they were filed.
+    filed: u64,
     /// Where it went last, or nowhere yet.
     went: Option<To>,
     pub taken_by: Option<TakenBy>,
@@ -54,11 +56,45 @@ pub struct Push {
 /// A message's place among others: by the moment it was sent, then as it was filed.
 type Place = (Timestamp, u64, MessageId);
 
+/// **The mail left for one owner, by how it stands**, each part oldest first. Every answer tells
+/// its caller how much mail waits, so a count reads no letter.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+struct Pile {
+    new: SharedSet<Place>,
+    superseded: SharedSet<Place>,
+    read: SharedSet<Place>,
+    processed: SharedSet<Place>,
+    aside: SharedSet<Place>,
+}
+
+impl Pile {
+    fn part(&mut self, state: Option<MessageState>) -> &mut SharedSet<Place> {
+        match state {
+            Some(MessageState::New) => &mut self.new,
+            Some(MessageState::Superseded) => &mut self.superseded,
+            Some(MessageState::Read) => &mut self.read,
+            Some(MessageState::Processed) => &mut self.processed,
+            None => &mut self.aside,
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Place> {
+        let parts = [
+            &self.new,
+            &self.superseded,
+            &self.read,
+            &self.processed,
+            &self.aside,
+        ];
+        parts.into_iter().flat_map(|part| part.iter())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct State {
     pub(in crate::log) letters: SharedMap<MessageId, Letter>,
-    to: SharedMap<ObjectId, BTreeSet<Place>>,
-    from: SharedMap<String, BTreeSet<Place>>,
+    to: SharedMap<ObjectId, Pile>,
+    from: SharedMap<String, SharedSet<Place>>,
     replaced_by: SharedMap<MessageId, MessageId>,
     due: BTreeSet<(Timestamp, MessageId)>,
     unreadable: SharedMap<MessageId, Unreadable>,
@@ -119,11 +155,18 @@ impl State {
                 from_owner,
                 to_owner,
             } => {
-                let moved = self.to.remove(from_owner).unwrap_or_default();
+                let moved: Vec<_> = self
+                    .to
+                    .get(from_owner)
+                    .into_iter()
+                    .flat_map(Pile::all)
+                    .cloned()
+                    .collect();
                 for (.., id) in &moved {
+                    self.lift(id);
                     self.letter_mut(id)?.posted.recipient = to_owner.clone();
+                    self.lay(id);
                 }
-                self.to.entry(to_owner.clone()).or_default().extend(moved);
                 for (_, owner) in self
                     .boxes
                     .iter_mut()
@@ -156,27 +199,46 @@ impl State {
             .ok_or_else(|| ApplyError::UnknownMessage(id.clone()))
     }
 
-    fn file(&mut self, letter: Letter) -> Result<(), ApplyError> {
+    fn file(&mut self, mut letter: Letter) -> Result<(), ApplyError> {
+        letter.filed = self.letters.len() as u64;
         let posted = &letter.posted;
-        self.unheld(&posted.message)?;
-        let place = (
-            posted.sent_at,
-            self.letters.len() as u64,
-            posted.message.clone(),
-        );
-        self.to
-            .entry(posted.recipient.clone())
-            .or_default()
-            .insert(place.clone());
+        let (id, old) = (posted.message.clone(), posted.supersedes.clone());
+        self.unheld(&id)?;
         self.from
             .entry(posted.sender.key())
             .or_default()
-            .insert(place);
-        if let Some(old) = &posted.supersedes {
-            self.replaced_by.insert(old.clone(), posted.message.clone());
+            .insert(letter.place());
+        // The one it replaces stands elsewhere from now on.
+        old.iter().for_each(|old| self.lift(old));
+        self.letters.insert(id.clone(), letter);
+        if let Some(old) = &old {
+            self.replaced_by.insert(old.clone(), id.clone());
+            self.lay(old);
         }
-        self.letters.insert(posted.message.clone(), letter);
+        self.lay(&id);
         Ok(())
+    }
+
+    /// The part of an owner's mail that a letter stands in, and its place there.
+    fn stands(&mut self, id: &MessageId) -> Option<(&mut SharedSet<Place>, Place)> {
+        let letter = self.letter(id)?;
+        let (state, place) = (self.state_of(letter), letter.place());
+        let owner = letter.posted.recipient.clone();
+        Some((self.to.entry(owner).or_default().part(state), place))
+    }
+
+    /// Take a letter out of where it stands, before a change that may move it.
+    fn lift(&mut self, id: &MessageId) {
+        if let Some((part, place)) = self.stands(id) {
+            part.remove(&place);
+        }
+    }
+
+    /// Put a letter where it stands now.
+    fn lay(&mut self, id: &MessageId) {
+        if let Some((part, place)) = self.stands(id) {
+            part.insert(place);
+        }
     }
 
     fn change(&mut self, change: &Transition, run: Option<&str>) -> Result<(), ApplyError> {
@@ -187,6 +249,14 @@ impl State {
                 held: letter.went,
             });
         }
+        // One that is set aside replaces nothing, so the one it replaced may stand elsewhere too.
+        let moved = [
+            Some(change.message.clone()),
+            letter.posted.supersedes.clone(),
+        ];
+        let moved: Vec<_> = moved.into_iter().flatten().collect();
+        moved.iter().for_each(|id| self.lift(id));
+        let letter = self.letter_mut(&change.message)?;
         letter.went = Some(change.to);
         match change.to {
             To::Read => letter.taken_by = change.taker,
@@ -202,6 +272,7 @@ impl State {
             session: run.map(str::to_string),
             at: change.at,
         });
+        moved.iter().for_each(|id| self.lay(id));
         Ok(())
     }
 
@@ -284,7 +355,46 @@ impl State {
 
     /// The mail of these owners, oldest first.
     pub fn to<'a>(&'a self, owners: impl IntoIterator<Item = &'a ObjectId>) -> Vec<&'a Letter> {
-        self.placed(owners.into_iter().filter_map(|owner| self.to.get(owner)))
+        self.placed(self.piles(owners).flat_map(Pile::all))
+    }
+
+    /// What these owners have not finished, oldest first.
+    pub fn owed<'a>(&'a self, owners: impl IntoIterator<Item = &'a ObjectId>) -> Vec<&'a Letter> {
+        let piles = self.piles(owners);
+        self.placed(piles.flat_map(|pile| pile.new.iter().chain(pile.read.iter())))
+    }
+
+    /// How much of the mail of these owners stands in each state, and which was set aside.
+    pub fn count<'a>(
+        &'a self,
+        owners: impl IntoIterator<Item = &'a ObjectId>,
+    ) -> (StateCounts, Vec<MessageId>) {
+        let (mut counts, mut aside) = (StateCounts::default(), Vec::new());
+        for pile in self.piles(owners) {
+            counts.new += pile.new.len();
+            counts.superseded += pile.superseded.len();
+            counts.read += pile.read.len();
+            counts.processed += pile.processed.len();
+            aside.extend(pile.aside.iter().cloned());
+        }
+        aside.sort();
+        (counts, aside.into_iter().map(|(.., id)| id).collect())
+    }
+
+    /// When the longest waiting of the new messages of these owners was sent.
+    pub fn oldest_new<'a>(
+        &'a self,
+        owners: impl IntoIterator<Item = &'a ObjectId>,
+    ) -> Option<Timestamp> {
+        let first = |pile: &Pile| pile.new.get_min().map(|(at, ..)| *at);
+        self.piles(owners).filter_map(first).min()
+    }
+
+    fn piles<'a>(
+        &'a self,
+        owners: impl IntoIterator<Item = &'a ObjectId>,
+    ) -> impl Iterator<Item = &'a Pile> {
+        owners.into_iter().filter_map(|owner| self.to.get(owner))
     }
 
     /// What these senders sent, oldest first.
@@ -292,20 +402,17 @@ impl State {
         &'a self,
         senders: impl IntoIterator<Item = &'s Sender>,
     ) -> Vec<&'a Letter> {
-        self.placed(
-            senders
-                .into_iter()
-                .filter_map(|sender| self.from.get(&sender.key())),
-        )
+        let sent = |sender: &Sender| self.from.get(&sender.key());
+        self.placed(senders.into_iter().filter_map(sent).flatten())
     }
 
     /// Every message, oldest first.
     pub fn all(&self) -> Vec<&Letter> {
-        self.placed(self.to.values())
+        self.placed(self.to.values().flat_map(Pile::all))
     }
 
-    fn placed<'a>(&'a self, of: impl Iterator<Item = &'a BTreeSet<Place>>) -> Vec<&'a Letter> {
-        let mut places: Vec<_> = of.flatten().collect();
+    fn placed<'a>(&'a self, places: impl Iterator<Item = &'a Place>) -> Vec<&'a Letter> {
+        let mut places: Vec<_> = places.collect();
         places.sort();
         places.dedup();
         places
@@ -343,6 +450,13 @@ fn left(state: MessageState) -> Option<To> {
     }
 }
 
+impl Letter {
+    fn place(&self) -> Place {
+        let posted = &self.posted;
+        (posted.sent_at, self.filed, posted.message.clone())
+    }
+}
+
 impl Sender {
     fn key(&self) -> String {
         match self {
@@ -358,6 +472,8 @@ impl From<Posted> for Letter {
         let (steps, push) = (Vec::new(), None);
         Letter {
             posted,
+            // The State numbers it when it is filed.
+            filed: 0,
             went: None,
             taken_by: None,
             notes: None,
