@@ -547,23 +547,30 @@ impl Jojobot {
         let raw = sid.map(str::trim).filter(|s| !s.is_empty());
         let standing = |raw: &str| {
             if !jojobot_domain::session::is_key(raw) {
-                return "malformed";
+                return Some("malformed");
             }
-            let Some(run) = self.run_opened(raw) else {
-                return match self.run_closed_to(raw) {
-                    Some((_, RetiredBy::Wrapped, _)) => "wrapped",
-                    _ => "gone",
-                };
-            };
-            // A run that has not written has no state beyond "still addresses a session".
+            // **One read of the State answers it.** A read that fails says nothing about the
+            // key, so the answer then carries no standing: `gone` would make the caller drop a
+            // session that is live.
             let now = self.clock().now();
-            let state = |run: &Run| run.read_state(now, None);
-            match self.seen(|view| view.sessions.written(&run.run.0).map(state)) {
-                Some(Ok(state)) if state.is_terminal() => state.as_token(),
-                _ => "held",
-            }
+            self.seen(|view| {
+                let Some(run) = view.sessions.opened_by(raw, now) else {
+                    return match view.sessions.closed_to(raw, now) {
+                        Some((_, RetiredBy::Wrapped, _)) => "wrapped",
+                        _ => "gone",
+                    };
+                };
+                // A run that has not written has no state beyond "still addresses a session".
+                let written = view.sessions.written(&run.run.0);
+                match written.map(|run| run.read_state(now, None)) {
+                    Ok(state) if state.is_terminal() => state.as_token(),
+                    _ => "held",
+                }
+            })
         };
-        let body = raw.map_or(serde_json::Value::Null, |raw| standing(raw).into());
+        let body = raw
+            .and_then(standing)
+            .map_or(serde_json::Value::Null, Into::into);
         crate::answer::compose::Layer::new(
             "carried_session",
             crate::answer::compose::Kind::Core,
