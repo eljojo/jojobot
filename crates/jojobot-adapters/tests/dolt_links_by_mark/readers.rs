@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use super::*;
 use jojobot_domain::memory::graph::{self, Along, Direction, Follow, GraphQuery};
 use jojobot_domain::memory::search::{EdgeFilter, Hit, SearchQuery};
@@ -62,15 +60,7 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
         ],
     )
     .await;
-    assert_log_links(
-        world.reads.clone(),
-        world.writer(),
-        &holder,
-        &plain,
-        &marked,
-        true,
-    )
-    .await;
+    assert_log_links(world.reads.clone(), &holder, &plain, &marked, true).await;
     for fields in [
         vec![
             Field::listing("labels", ValueType::Reference),
@@ -93,45 +83,21 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
             .declare_type(DeclaredType::new("contract-legacy-links", fields), None)
             .await
             .unwrap();
-        assert_log_links(
-            world.reads.clone(),
-            world.writer(),
-            &holder,
-            &plain,
-            &marked,
-            true,
-        )
-        .await;
+        assert_log_links(world.reads.clone(), &holder, &plain, &marked, true).await;
         let replay = jojobot_adapters::testing::log_harness::LogHarness::boot_over(
             world.log().clone(),
             &Default::default(),
             &[],
         )
         .await;
-        assert_log_links(
-            replay.reads.clone(),
-            replay.writer(),
-            &holder,
-            &plain,
-            &marked,
-            true,
-        )
-        .await;
+        assert_log_links(replay.reads.clone(), &holder, &plain, &marked, true).await;
         let replay = jojobot_adapters::testing::log_harness::LogHarness::boot_over(
             replay.log().clone(),
             &Default::default(),
             &[],
         )
         .await;
-        assert_log_links(
-            replay.reads.clone(),
-            replay.writer(),
-            &holder,
-            &plain,
-            &marked,
-            true,
-        )
-        .await;
+        assert_log_links(replay.reads.clone(), &holder, &plain, &marked, true).await;
     }
 }
 
@@ -192,7 +158,6 @@ pub(super) async fn import_legacy_fields(
 
 pub(super) async fn assert_log_links(
     memory: jojobot_domain::log::claims::Reads,
-    writer: jojobot_adapters::writer::Writer,
     holder: &EntityId,
     plain: &EntityId,
     marked: &EntityId,

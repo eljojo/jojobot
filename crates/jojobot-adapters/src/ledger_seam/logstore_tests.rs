@@ -2283,7 +2283,6 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
 #[tokio::test]
 async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::sessions::Sessions;
     use jojobot_domain::memory::{Edge, EdgeShape};
 
     let log = InMemoryLog::default();
@@ -2317,12 +2316,7 @@ async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     }
     // The run starts after the claim was written, so the claim's first writer names no
     // bot and only the sessions State can.
-    crate::testing::start_run_over(
-        Sessions::over_log(writer.family_port()).serialised_by(writer.serial()),
-        "run-one",
-        "bot:otto",
-    )
-    .await;
+    crate::testing::start_run(&writer, "run-one", "bot:otto").await;
 
     writes
         .merge(

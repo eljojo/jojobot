@@ -101,9 +101,6 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
     let reads = image.reads();
     let writes = crate::served_state::ServedState::over(writer.clone())
         .writes(jojobot_domain::clock::Clock::Real, &home);
-    let folded = crate::search::IndexedMemory::over_reads(reads.clone(), writer.clone())
-        .expect("the production search decorator");
-    folded.rebuild().await.expect("published index");
     counted.reset();
     armed.store(true, Ordering::SeqCst);
     writes
@@ -133,14 +130,13 @@ async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served
     server.stop().await;
 }
 
-/// **Dropping a served index releases the native write fence.** A writer that
-/// took the fence holds it until its connection closes. The memory index, the
-/// mail index and the push nudge are subscribed to that writer, so a
-/// subscription that owned the writer back kept the
+/// **Dropping the subscribers releases the native write fence.** A writer that
+/// took the fence holds it until its connection closes. The push nudge is
+/// subscribed to that writer, so a subscription that owned the writer back kept the
 /// connection open after every owner had gone, and a fresh writer in the same
 /// process could not write.
 #[tokio::test]
-async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
+async fn writer_recovery_a_dropped_subscriber_frees_the_native_fence_for_a_fresh_writer() {
     use crate::served_state::ServedState;
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity};
@@ -159,8 +155,6 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let first = crate::writer::Writer::default();
     crate::testing::open_seam(&first, &pool).await;
     let image = ServedState::over(first.clone());
-    let indexed = crate::search::IndexedMemory::over_reads(image.reads(), first.clone())
-        .expect("the production search decorator");
     drop(image);
     // **The push nudge is subscribed as the binary does.**
     // It holds the writer, so a strong subscription from the publication would
@@ -186,7 +180,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         "the first writer took the fence"
     );
     // The handle over the first writer's port holds that writer too, so it goes with the rest.
-    drop((indexed, nudge, writes));
+    drop((nudge, writes));
     drop(first);
 
     let second = crate::writer::Writer::default();

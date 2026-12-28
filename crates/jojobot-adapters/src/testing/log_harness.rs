@@ -9,8 +9,8 @@
 //! log writes it through [`LogHarness::writes`], as a caller does.
 //!
 //! **The layers that follow the log are told as the served stack tells them**: a write
-//! that landed publishes what it touched into the harness's writer, so an index built
-//! by [`LogHarness::indexed`] reads a moved thing again.
+//! that landed publishes what it touched into the harness's writer, so a subscriber
+//! reads a moved thing again.
 
 use jojobot_domain::testing::*;
 use std::sync::Arc;
@@ -323,7 +323,7 @@ impl LogHarness {
                 .expect("the empty sessions import commits");
         }
         // **The layer that follows the log is the one the served stack uses**: a landed write
-        // is published to the writer the index subscribes to.
+        // is published to the writer the subscribers follow.
         let follower = ServedState::over(writer.clone());
         let lease_home = Arc::new(MapLeaseHome::default());
         let writes = Writes::over_log(writer.family_port(), clock)
@@ -792,15 +792,12 @@ mod tests {
         );
     }
 
-    /// **A thing written through the harness is found by the index it builds.** The write
-    /// verbs publish what they touched into the writer the index subscribes to, so the
-    /// index reads the thing again without a refresh of its own.
+    /// **A thing written through the harness is found by a search of its reads.**
     #[tokio::test]
-    async fn a_write_through_the_harness_reaches_the_index_it_builds() {
-        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+    async fn a_write_through_the_harness_is_found_by_its_reads() {
+        use jojobot_domain::memory::search::{Hit, SearchQuery};
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
-        let indexed = harness.indexed().await;
-        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let retrieval = crate::testing::Words(harness.reads.clone());
         let found = |hits: &[Hit]| {
             hits.iter()
                 .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id.as_str() == "person:krusty"))
@@ -1266,7 +1263,7 @@ mod tests {
     #[tokio::test]
     async fn a_write_whose_caller_was_dropped_after_the_commit_still_reaches_the_index() {
         use jojobot_domain::log::projection::FamilyPort;
-        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+        use jojobot_domain::memory::search::{Hit, SearchQuery};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         /// A port that holds every commit after it landed, until the case lets it go.
@@ -1308,8 +1305,7 @@ mod tests {
         }
 
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
-        let indexed = harness.indexed().await;
-        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let retrieval = crate::testing::Words(harness.reads.clone());
         let landed = Arc::new(AtomicUsize::new(0));
         let held = Arc::new(tokio::sync::Semaphore::new(0));
         let hanging = Writes::over_log(
@@ -1481,7 +1477,6 @@ mod tests {
     /// a value the thing no longer holds until the declaration publishes the holders.
     #[tokio::test]
     async fn declaring_a_key_a_counter_refreshes_the_documents_of_its_holders() {
-        use jojobot_domain::memory::search::Search;
         use jojobot_domain::memory::testing::contract::holding_the_value;
         use jojobot_domain::memory::types::{DeclaredType, Field};
 
@@ -1498,8 +1493,7 @@ mod tests {
                 .await
                 .expect("the claim lands");
         }
-        let indexed = harness.indexed().await;
-        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let retrieval = crate::testing::Words(harness.reads.clone());
         let holding = |value: &str| holding_the_value("donuts", value);
         let found = |hits: &[jojobot_domain::memory::search::Hit]| {
             hits.iter().any(|hit| {
@@ -1550,13 +1544,12 @@ mod tests {
     /// as the survivor and drops the document it held under the folded name.
     #[tokio::test]
     async fn a_merge_takes_the_folded_thing_out_of_the_index() {
-        use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+        use jojobot_domain::memory::search::{Hit, SearchQuery};
 
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
         let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
         let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
-        let indexed = harness.indexed().await;
-        let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let retrieval = crate::testing::Words(harness.reads.clone());
         let entity_ids = |hits: &[Hit]| {
             hits.iter()
                 .filter_map(|hit| match hit {

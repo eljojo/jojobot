@@ -61,15 +61,7 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
         )
         .await
         .unwrap();
-    readers::assert_log_links(
-        world.reads.clone(),
-        world.writer(),
-        &holder,
-        &plain,
-        &marked,
-        true,
-    )
-    .await;
+    readers::assert_log_links(world.reads.clone(), &holder, &plain, &marked, true).await;
     world
         .writes
         .rename_entity(
@@ -109,28 +101,12 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
         .into_iter()
         .find_map(|fact| fact.fields.get("legacy").cloned());
     assert_eq!(legacy, Some(format!("pantry, {plain}, {marked}")));
-    readers::assert_log_links(
-        world.reads.clone(),
-        world.writer(),
-        &holder,
-        &plain,
-        &marked,
-        true,
-    )
-    .await;
+    readers::assert_log_links(world.reads.clone(), &holder, &plain, &marked, true).await;
     let replay = jojobot_adapters::testing::log_harness::LogHarness::boot_over(
         world.log().clone(),
         &Default::default(),
         &[],
     )
     .await;
-    readers::assert_log_links(
-        replay.reads.clone(),
-        replay.writer(),
-        &holder,
-        &plain,
-        &marked,
-        true,
-    )
-    .await;
+    readers::assert_log_links(replay.reads.clone(), &holder, &plain, &marked, true).await;
 }
