@@ -2156,16 +2156,11 @@ async fn merge_into_a_bot_request_numbers_the_generation_in_its_own_batch() {
         .expect("captured")
         .written()
         .expect("admitted");
-    let mut spec = stating(
+    let spec = stating(
         &request,
-        &[
-            (TARGET_BOT, "bot:marge"),
-            (DESIRED, "running"),
-            (GENERATION, "1"),
-        ],
+        &[(TARGET_BOT, "bot:marge"), (DESIRED, "running")],
         "a spec",
     );
-    spec.derived.insert(GENERATION.to_string());
     writes
         .capture(spec)
         .await
@@ -2506,16 +2501,11 @@ async fn a_merge_numbers_the_generation_on_its_account_dated_by_the_callers_day(
         .expect("captured")
         .written()
         .expect("admitted");
-    let mut spec = stating(
+    let spec = stating(
         &request,
-        &[
-            (TARGET_BOT, "bot:marge"),
-            (DESIRED, "running"),
-            (GENERATION, "1"),
-        ],
+        &[(TARGET_BOT, "bot:marge"), (DESIRED, "running")],
         "a spec",
     );
-    spec.derived.insert(GENERATION.to_string());
     writes
         .capture(spec)
         .await

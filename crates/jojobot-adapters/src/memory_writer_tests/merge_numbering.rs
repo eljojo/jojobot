@@ -165,24 +165,16 @@ async fn a_request_and_two_notes_that_each_change_its_spec(
     )
     .await;
     let spec = |subject: &EntityId, pairs: &[(&str, &str)], day: i8| {
-        let mut fact = state(
+        state(
             build_new_fact(subject.clone(), "a spec", date(2026, 10, day))
                 .with_fields(fields(pairs)),
-        );
-        if subject == &request {
-            fact.derived.insert(GENERATION.to_string());
-        }
-        fact
+        )
     };
     capture(
         store,
         spec(
             &request,
-            &[
-                (TARGET_BOT, target.as_str()),
-                (DESIRED, "running"),
-                (GENERATION, "1"),
-            ],
+            &[(TARGET_BOT, target.as_str()), (DESIRED, "running")],
             2,
         ),
     )

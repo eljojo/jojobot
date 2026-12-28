@@ -25,16 +25,14 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(sto
         add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
     }
     let held = |pairs: &[(&str, &str)], about: &EntityId, day: i8| {
-        let mut fact = state(
+        state(
             build_new_fact(about.clone(), "a spec", date(2026, 10, day)).with_fields(
                 pairs
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect(),
             ),
-        );
-        fact.derived.insert(GENERATION.to_string());
-        fact
+        )
     };
     capture(
         store,
@@ -51,21 +49,13 @@ pub async fn a_retraction_under_a_former_handle_carries_its_generation_claim(sto
     capture(
         store,
         held(
-            &[
-                (TARGET_BOT, target.as_str()),
-                (DESIRED, "running"),
-                (GENERATION, "1"),
-            ],
+            &[(TARGET_BOT, target.as_str()), (DESIRED, "running")],
             &request,
             2,
         ),
     )
     .await;
-    let second = capture(
-        store,
-        held(&[(DESIRED, "stopped"), (GENERATION, "2")], &request, 3),
-    )
-    .await;
+    let second = capture(store, held(&[(DESIRED, "stopped")], &request, 3)).await;
     store
         .rename_entity(
             &request,
