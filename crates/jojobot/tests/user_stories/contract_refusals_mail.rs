@@ -289,7 +289,10 @@ async fn a_bot_whose_handle_spells_the_operators_box_name_reads_none_of_it() {
     an_operator(&story, &one).await;
     one.add("bot:marge", "Marge").await;
     let own = one
-        .attempt("post_message", json!({"to": "marge", "body": "the teapot is full"}))
+        .attempt(
+            "post_message",
+            json!({"to": "marge", "body": "the teapot is full"}),
+        )
         .await;
     story
         .writes()
