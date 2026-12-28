@@ -473,7 +473,7 @@ impl Jojobot {
                 "default_exclusions",
                 crate::answer::compose::Kind::Note,
                 crate::answer::compose::Tier::High,
-                "search",
+                notes::note_recovery(&saving),
                 serde_json::json!(left_out),
             );
             let domain = crate::teaching::ledger_key(
