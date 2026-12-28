@@ -2046,7 +2046,6 @@ mod reads;
 mod reads_handle;
 mod writes_handle;
 pub use moment::{Among, Dropped, LeftOut, Moment, Passes, Picked, Reached, Thing, Unlicensed};
-pub(in crate::log) use reads::MailNames;
 pub use reads::Written;
 pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
