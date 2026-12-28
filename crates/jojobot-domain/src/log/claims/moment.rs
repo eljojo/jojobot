@@ -255,6 +255,13 @@ impl<'m> Thing<'m> {
         rendered_facts(self.now, self.now.facts_homed_on(&self.object))
     }
 
+    /// The claims of the thing that holds this one's records now: of the thing itself, unless
+    /// it was folded into another.
+    pub fn survivor_claims(&self) -> Result<Vec<Fact>, MemoryError> {
+        let holder = self.now.survivor(&self.object);
+        rendered_facts(self.now, self.now.facts_homed_on(holder))
+    }
+
     /// How many times one of its claims was written.
     pub fn times_written(&self, claim: &Fact) -> Result<usize, MemoryError> {
         Ok(self

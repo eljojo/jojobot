@@ -190,6 +190,18 @@ impl<'s> Show<'s> {
                  read everything that was recorded about it, including the account of the merge.",
                 thing.row.id
             ));
+            // A list's entries and ticks went with the merge, and a read by its old name
+            // still serves them.
+            if hops == 0 {
+                let known = Known {
+                    holds: thing.fields()?,
+                    claims: thing.survivor_claims()?,
+                    thing,
+                    hops,
+                    met,
+                };
+                self.list(&known, &mut row)?;
+            }
             return Ok(row);
         }
         let known = Known {

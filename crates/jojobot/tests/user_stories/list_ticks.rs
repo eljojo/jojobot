@@ -352,3 +352,29 @@ async fn an_entry_address_from_before_a_merge_still_places_after_on_the_survivor
         ]
     );
 }
+
+/// **A list folded into another still reads as the list that holds its entries.**
+/// A reader who kept the old name sees the entries and how far along they are.
+#[tokio::test]
+async fn a_merged_list_reads_the_entries_and_ticks_of_the_list_that_took_it() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    let at = a_list_of_three(&s, "sink").await;
+    an_errands_list(&s, "sink").await;
+    s.call("capture", ticking("list:packing", &at[1], "done"))
+        .await;
+    s.merge_entities("list:errands", "list:packing", "one list, not two", None)
+        .await;
+
+    let read = async |list: &str| {
+        let answer = s
+            .call("recall", json!({"subject": list, "reship": true}))
+            .await;
+        answer.json()["objects"][0].clone()
+    };
+    let (old, kept) = (read("list:errands").await, read("list:packing").await);
+
+    assert_eq!(old["merged_into"], "list:packing", "{old}");
+    assert_eq!(kept["ticked"]["done"], 1, "{kept}");
+    assert_eq!(old["entries"], kept["entries"], "{old}");
+    assert_eq!(old["ticked"], kept["ticked"], "{old}");
+}
