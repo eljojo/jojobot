@@ -10,12 +10,12 @@
 //! behind its log) the read is an error, not a read of the store: there is no store
 //! beneath.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::State;
 use crate::log::mail::Post;
 use crate::log::projection::{FamilyLender, FamilyView};
-use crate::log::words::{self, Words};
+use crate::log::words::{self, Index};
 use crate::memory::search::{EntityRef, RankedPage, SearchQuery, excerpt};
 #[cfg(feature = "testing")]
 mod faults;
@@ -43,7 +43,7 @@ pub struct Reads {
     lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
     /// The index of every word the memory says. A question brings it level.
-    pub(super) words: Arc<Mutex<Words>>,
+    pub(super) words: Arc<Index>,
     /// What a case puts into a read. Compiled with the `testing` feature alone, so a
     /// served build has neither the field nor the check.
     #[cfg(feature = "testing")]
@@ -148,13 +148,13 @@ impl Reads {
     /// **What a question finds in the words of the memory**, the best first, and how much of it
     /// there is.
     pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
-        self.over(|view| words::lent(&self.words).page(view, query))?
+        self.over(|view| self.words.at(view).0.page(view, query))?
     }
 
     /// Read every word that was not read yet, so that the next question finds them read, and say
     /// how many texts that was.
     pub fn read_words(&self) -> Result<usize, MemoryError> {
-        self.over(|view| words::lent(&self.words).level(view))
+        self.over(|view| self.words.at(view).1)
     }
 
     /// The part of a claim that answers a question.
@@ -169,7 +169,7 @@ impl Reads {
 
     /// Things that say something alike and are not joined to this one yet.
     pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        self.over(|view| words::lent(&self.words).related(view, subject))?
+        self.over(|view| self.words.at(view).0.related(view, subject))?
     }
 
     /// **A read of one thing**, the thing a spelling answers to. A spelling nothing

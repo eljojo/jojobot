@@ -3,7 +3,7 @@
 //! locked while the answer is made.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
@@ -14,7 +14,7 @@ use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
 use crate::log::projection::{FamilyImage, FamilyView};
 use crate::log::sessions::Run;
-use crate::log::words::Words;
+use crate::log::words::Index;
 use crate::memory::graph::{ChildCounts, REPLACEMENT_CHAIN_BOUND, decision_order};
 use crate::memory::{
     self as memory, Damaged, Entity, EntityId, EntityKind, EntityVersion, Fact, FieldAges,
@@ -39,7 +39,7 @@ pub struct Moment {
     at: Timestamp,
     stated: Option<Date>,
     /// The index of the words, which knows who names a thing.
-    index: Arc<Mutex<Words>>,
+    index: Arc<Index>,
     words: OnceLock<BTreeMap<String, String>>,
 }
 

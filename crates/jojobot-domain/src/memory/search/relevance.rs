@@ -1,7 +1,6 @@
 //! Search order: preserve the kind of answer, then prefer more and closer words.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
@@ -68,29 +67,28 @@ pub struct Relevance {
 /// Original query-term identities and token positions, sorted by position.
 /// More distinct terms win; a shorter window covering them breaks the tie.
 pub fn at(positions: &[(usize, u64)]) -> Relevance {
-    let terms = positions
-        .iter()
-        .map(|(term, _)| term)
-        .collect::<BTreeSet<_>>()
-        .len();
+    let most = positions.iter().map(|(term, _)| term + 1).max();
+    let mut held = vec![0_usize; most.unwrap_or(0)];
+    for (term, _) in positions {
+        held[*term] = 1;
+    }
+    let terms = held.iter().sum();
     if terms <= 1 {
         return Relevance {
             terms,
             span: Reverse(0),
         };
     }
-    let mut held = BTreeMap::<usize, usize>::new();
-    let mut left = 0;
-    let mut span = u64::MAX;
+    held.fill(0);
+    let (mut left, mut inside, mut span) = (0, 0, u64::MAX);
     for &(term, end) in positions {
-        *held.entry(term).or_default() += 1;
-        while held.len() == terms {
-            span = span.min(end - positions[left].1);
-            let count = held.get_mut(&positions[left].0).expect("held term");
-            *count -= 1;
-            if *count == 0 {
-                held.remove(&positions[left].0);
-            }
+        inside += usize::from(held[term] == 0);
+        held[term] += 1;
+        while inside == terms {
+            let (first, start) = positions[left];
+            span = span.min(end - start);
+            held[first] -= 1;
+            inside -= usize::from(held[first] == 0);
             left += 1;
         }
     }

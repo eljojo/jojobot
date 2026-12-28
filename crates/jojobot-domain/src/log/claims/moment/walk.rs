@@ -30,8 +30,9 @@ impl<'m> Thing<'m> {
             (Along::Relation(_), _) => self.pointing(damaged),
             _ => {
                 // One may name the thing only inside code, which [`Thing::drawn`] knows.
-                let named = crate::log::words::lent(&self.now.index)
-                    .claims_naming(self.now.view(), &self.object);
+                let view = self.now.view();
+                let (words, _) = self.now.index.at(view);
+                let named = words.claims_naming(view, &self.object);
                 readable_facts(self.now, self.now.served(&named), damaged)
             }
         };

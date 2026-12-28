@@ -5,7 +5,7 @@
 //! It knows words and places and nothing else. What a question filters by is asked of the memory.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::claims::{State as Claims, supplied};
 use super::mail::{Post, Sender};
@@ -24,6 +24,8 @@ mod stems;
 
 #[cfg(test)]
 pub(in crate::log) use page::PLACES_COUNTED;
+#[cfg(test)]
+mod tests;
 
 /// **One text that a search finds.**
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -83,10 +85,56 @@ struct Read {
     bookkeeping: bool,
 }
 
+/// **The one index, shared by the questions.** The first question after a write brings it level
+/// alone, and those that find it level read it side by side.
+#[derive(Default)]
+pub struct Index {
+    words: RwLock<Words>,
+    /// Held by the one that brings it level, so that those who wait for it find it level and do
+    /// not each wait for every reader.
+    turn: Mutex<()>,
+}
+
+impl Index {
+    /// The index level with a moment, and how many texts were read for that.
+    pub(crate) fn at(&self, view: FamilyView<'_>) -> (RwLockReadGuard<'_, Words>, usize) {
+        let level = || self.words.read().ok().filter(|words| words.is_level(view));
+        if let Some(words) = level() {
+            return (words, 0);
+        }
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(words) = level() {
+            return (words, 0);
+        }
+        let mut words = self.words.write().unwrap_or_else(|failed| {
+            // A question that failed left it half read: it is begun again.
+            self.words.clear_poison();
+            let mut words = failed.into_inner();
+            *words = Words::default();
+            words
+        });
+        let again = words.level(view);
+        (RwLockWriteGuard::downgrade(words), again)
+    }
+}
+
 impl Words {
+    /// Whether nothing that a text is read from changed since the index was brought level.
+    fn is_level(&self, view: FamilyView<'_>) -> bool {
+        self.level.as_ref().is_some_and(|level| {
+            let (was, is) = (&level.claims, view.claims);
+            was.addresses.ptr_eq(&is.addresses)
+                && was.redirects.ptr_eq(&is.redirects)
+                && was.objects.ptr_eq(&is.objects)
+                && was.records.ptr_eq(&is.records)
+                && level.mail.letters.ptr_eq(&view.mail.letters)
+                && level.sessions.runs.ptr_eq(&view.sessions.runs)
+        })
+    }
+
     /// **Bring the index level with a moment**: what changed since the last one is read again.
     /// The answer is how many texts that was.
-    pub(crate) fn level(&mut self, view: FamilyView<'_>) -> usize {
+    fn level(&mut self, view: FamilyView<'_>) -> usize {
         let empty = FamilyImage::default();
         let before = self.level.replace(view.to_owned()).unwrap_or(empty);
         let before = before.view();
@@ -162,11 +210,10 @@ impl Words {
 
     /// The claims that name a thing, by their words, their edge, their refs or a key.
     pub(crate) fn claims_naming(
-        &mut self,
+        &self,
         view: FamilyView<'_>,
         object: &ObjectId,
     ) -> BTreeSet<RecordId> {
-        self.level(view);
         let naming = self.naming(view.claims, object).into_iter();
         let claims = naming.filter_map(|number| match &self.texts[&number].0 {
             Key::Claim(record) => Some(record.clone()),
@@ -384,16 +431,6 @@ impl Words {
             }
         })
     }
-}
-
-/// **The one index, lent to a question.** A reader that failed left it half read: it is begun again.
-pub(crate) fn lent(words: &Mutex<Words>) -> MutexGuard<'_, Words> {
-    words.lock().unwrap_or_else(|failed| {
-        words.clear_poison();
-        let mut words = failed.into_inner();
-        *words = Words::default();
-        words
-    })
 }
 
 /// Where the words of a question stand in a text.

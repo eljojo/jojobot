@@ -18,11 +18,10 @@ const OFFERED: usize = 3;
 
 impl Words {
     pub(crate) fn related(
-        &mut self,
+        &self,
         view: FamilyView<'_>,
         subject: &EntityId,
     ) -> Result<Vec<EntityRef>, MemoryError> {
-        self.level(view);
         let claims = view.claims;
         let Some(scan) = Reads::scan_entity_from(claims, subject)? else {
             return Ok(Vec::new());
@@ -114,9 +113,9 @@ impl Words {
             });
             alike.push((relevance::rank(priority, &[], score, day, false), number));
         });
-        alike.sort_by(|a, b| self.best_first(view, a, b));
         let mut offered = Vec::new();
-        for (_, number) in alike {
+        let all = alike.len();
+        for number in self.best(view, alike, all) {
             let home = match &self.texts[&number].0 {
                 Key::Claim(record) => claims
                     .record(record)

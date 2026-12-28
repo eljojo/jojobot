@@ -1,6 +1,5 @@
 //! **One question to the words**: who holds them, whom the memory lets in, and the best first.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use super::{FORMER, Key, NAME, Text, Words, hits, name_forms, stems};
@@ -34,7 +33,7 @@ struct Asked<'a> {
 impl Words {
     /// **The best hits and how many there are**, all from this one moment.
     pub(crate) fn page(
-        &mut self,
+        &self,
         view: FamilyView<'_>,
         query: &SearchQuery,
     ) -> Result<RankedPage, MemoryError> {
@@ -43,7 +42,6 @@ impl Words {
         if kinds::all().is_empty() {
             return Err(MemoryError::KindsNeverLoaded { attempted: None });
         }
-        self.level(view);
         let claims = view.claims;
         let asked = Asked {
             query,
@@ -58,7 +56,7 @@ impl Words {
         };
         let text = query.terms().unwrap_or_default();
         let terms = terms_of(text);
-        let mut found = self.found(&asked, text, &terms);
+        let found = self.found(&asked, text, &terms);
         let pins = self.named_outright(&asked);
         let outside = |pin: &&Key| {
             !found
@@ -68,13 +66,8 @@ impl Words {
         let total = found.len() + pins.iter().filter(outside).count();
 
         // A thing its name leads with stands in the ranking too.
-        let depth = query.limit + pins.len();
-        if found.len() > depth {
-            found.select_nth_unstable_by(depth, |a, b| self.best_first(view, a, b));
-            found.truncate(depth);
-        }
-        found.sort_by(|a, b| self.best_first(view, a, b));
-        let ranked = found.iter().map(|(_, number)| &self.texts[number].0);
+        let found = self.best(view, found, query.limit + pins.len());
+        let ranked = found.iter().map(|number| &self.texts[number].0);
         let mut hits = Vec::new();
         for key in pins.iter().chain(ranked.filter(|key| !pins.contains(key))) {
             if hits.len() == query.limit {
@@ -98,15 +91,27 @@ impl Words {
         }
     }
 
-    /// The better rank first, and texts of one rank by what they are.
-    pub(super) fn best_first(
+    /// **The best few in their order**: the better rank first, and texts of one rank by what they
+    /// are. That is asked only of those that rank with the last one kept or above it.
+    pub(super) fn best(
         &self,
         view: FamilyView<'_>,
-        a: &(Rank, u32),
-        b: &(Rank, u32),
-    ) -> Ordering {
-        let place = |number| hits::place(view, &self.texts[number].0);
-        relevance::compare(&b.0, &a.0).then_with(|| place(&a.1).cmp(&place(&b.1)))
+        mut found: Vec<(Rank, u32)>,
+        most: usize,
+    ) -> Vec<u32> {
+        if (1..found.len()).contains(&most) {
+            let (_, (last, _), _) =
+                found.select_nth_unstable_by(most - 1, |a, b| relevance::compare(&b.0, &a.0));
+            let last = *last;
+            found.retain(|(rank, _)| relevance::compare(rank, &last).is_ge());
+        }
+        let mut placed: Vec<_> = found
+            .into_iter()
+            .map(|(rank, number)| (rank, hits::place(view, &self.texts[&number].0), number))
+            .collect();
+        placed.sort_unstable_by(|a, b| relevance::compare(&b.0, &a.0).then_with(|| a.1.cmp(&b.1)));
+        let best = placed.into_iter().take(most);
+        best.map(|(_, _, number)| number).collect()
     }
 
     /// Every text the question lets in, with its rank.
