@@ -128,3 +128,32 @@ async fn a_bot_marked_as_needing_an_agent_has_its_role_claim_refused_when_it_nam
 
     marge.wrap("claimed the dinner plan with its agent").await;
 }
+
+/// **A marked bot that boots with no agent and no claim is refused**, and is handed no key. The bot carries no role here, so nothing but the mark refuses.
+#[tokio::test]
+async fn a_bot_marked_as_needing_an_agent_is_refused_a_plain_boot_that_names_none() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:smithers", "Smithers").await;
+    let smithers = story.as_bot("bot:smithers").await;
+    smithers.call("capture", marking("bot:marge", "true")).await;
+
+    let (plain, key) = story
+        .call(
+            "start_here",
+            json!({"bot": "marge", "brief": true, "resume": "new"}),
+        )
+        .await;
+    let plain = plain.json();
+    assert!(key.is_none(), "no key is handed out: {plain}");
+    assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
+
+    let (named, _) = story
+        .call(
+            "start_here",
+            json!({"bot": "marge", "brief": true, "resume": "new", "agent": "agent-marge-1"}),
+        )
+        .await;
+    let named = named.json();
+    assert!(named["session"]["sid"].is_string(), "{named}");
+}

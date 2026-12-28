@@ -963,6 +963,19 @@ mod tests {
             "two messages of one start can be told apart: {subjects:?}"
         );
 
+        let of = messages.len();
+        for (at, message) in messages.iter().enumerate() {
+            let part = format!("({} of {of})", at + 1);
+            assert!(
+                message
+                    .subject
+                    .as_deref()
+                    .is_some_and(|s| s.ends_with(&part)),
+                "each part says which it is: {:?}",
+                message.subject
+            );
+        }
+
         pass(&all, &memory).await;
         assert_eq!(
             from_the_system(&mailboxes, "homer").await.len(),
@@ -1049,10 +1062,10 @@ mod tests {
         assert_eq!(every.len(), 3, "and none twice: {every:?}");
     }
 
-    /// **A note longer than one message can be is sent to no one**, and the pass
-    /// does not stop: a fitting note is sent at the next start.
+    /// **A note longer than one message can be is sent to no one**, and the other
+    /// notes of the same start are sent.
     #[tokio::test]
-    async fn a_note_longer_than_a_message_is_sent_to_no_one() {
+    async fn a_note_longer_than_a_message_is_left_out_and_the_others_are_sent() {
         let (memory, concrete) = ports();
         let mailboxes: Mail = concrete;
         a_bot(&memory, "homer").await;
@@ -1062,15 +1075,16 @@ mod tests {
             "word ".repeat(20_000)
         );
 
-        pass(&[("huge", huge.as_str())], &memory).await;
+        pass(&[("huge", huge.as_str()), ("tick", ONE)], &memory).await;
         for bot in ["homer", "marge"] {
-            assert!(
-                from_the_system(&mailboxes, bot).await.is_empty(),
-                "{bot} was sent nothing"
+            let sent = from_the_system(&mailboxes, bot).await;
+            assert_eq!(sent.len(), 1, "{bot}: {sent:?}");
+            assert_eq!(
+                listed(&sent[0].body),
+                ["tick".to_string()].into(),
+                "{bot} is sent the note that fits and not the long one"
             );
         }
-        pass(&[("tick", ONE)], &memory).await;
-        assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
     }
 
     /// **A pass whose reads go through these `reads`**, the writes still through `memory`.
@@ -1224,6 +1238,48 @@ mod tests {
             "each sent note is in the message once: {}",
             homers[0].body
         );
+    }
+
+    /// **A bot whose save fails does not stop the others**, and the next start
+    /// sends it what it missed. The message and the record are one save, so the
+    /// failed bot holds neither.
+    #[tokio::test]
+    async fn a_bot_whose_save_fails_stops_no_other_and_is_sent_at_the_next_start() {
+        use crate::session::testing::{Fault, FaultsAppendsNaming};
+        use jojobot_adapters::testing::log_harness::LogHarness;
+        let store = FaultsAppendsNaming::new();
+        let memory = Served::of(LogHarness::bare_over_store(store.clone()).await);
+        let mail = memory.mail.clone();
+        let homer = a_bot(&memory, "homer").await;
+        a_bot(&memory, "marge").await;
+        store.arm("bot:homer", Fault::Refuse);
+
+        pass(&[("tick", ONE)], &memory).await;
+        assert!(from_the_system(&mail, "homer").await.is_empty());
+        assert_eq!(
+            ledger_of(&memory.reads.fields(&homer).expect("reads")),
+            None
+        );
+        assert_eq!(from_the_system(&mail, "marge").await.len(), 1);
+
+        store.lift();
+        pass(&[("tick", ONE)], &memory).await;
+        assert_eq!(from_the_system(&mail, "homer").await.len(), 1);
+        assert_eq!(from_the_system(&mail, "marge").await.len(), 1);
+    }
+
+    /// **A damaged bot does not stop the others**, and it is sent its notes once
+    /// it reads again.
+    #[tokio::test]
+    async fn a_damaged_bot_stops_no_other() {
+        let (memory, mail) = ports();
+        a_bot(&memory, "homer").await;
+        a_bot(&memory, "marge").await;
+        memory.damage_the_merge_chain_of("bot:homer");
+
+        pass(&[("tick", ONE)], &memory).await;
+        assert!(from_the_system(&mail, "homer").await.is_empty());
+        assert_eq!(from_the_system(&mail, "marge").await.len(), 1);
     }
 
     /// **A note that narrows a call is delivered first**, and its first sentence

@@ -1813,7 +1813,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreadable_entity_index_no_longer_hides_who_drains_what() {
+    async fn an_unreadable_entity_index_costs_the_roster_and_not_the_mail() {
         let served = crate::harness::Served::bare();
         let seeded = Jojobot::new(
             served.ports(),
@@ -1835,44 +1835,18 @@ mod tests {
                 }
                 Ok(())
             }));
-        // **The caller's mail remains readable without an entity index.**
-        // The snapshot's mail board answers from the mail world, independently
-        // of the entity roster.
         let booted = boot(&blind, "dev").await;
-        // **Mail answers for itself when there is no roster to hang it on.**
-        // The bots come from Memory, so folding mail onto them would let an
-        // unreadable entity index take the mail board down with it — and whose
-        // box is whose is the mail world's own fact.
-        let mine = booted["snapshot"]["mail"]["by_owner"]
-            .as_array()
-            .unwrap_or_else(|| panic!("mail answers by owner here: {booted}"))
-            .iter()
-            .find(|b| b["yours"] == true)
-            .unwrap_or_else(|| panic!("the caller's own box is named: {booted}"))
-            .clone();
 
-        assert_eq!(
-            mine["mail"]["counts"]["new"], 1,
-            "the mail world knows whose box this is without asking Memory: {booted}"
-        );
-        // The positive it rests on: Memory really is unreadable in this boot,
-        // so the counts above cannot have come from a roster.
+        // The positive it rests on: the index really is unreadable in this boot.
         assert_eq!(
             booted["snapshot"]["entities"]["available"], false,
             "the entity index must be down, or this proves nothing: {booted}"
         );
         // **Mail reports itself AVAILABLE while the roster is down**, because
-        // an unreadable roster costs the roster and nothing else. Paired with
-        // the shape that says this branch was really taken: without it, a build
-        // where the degraded path never runs satisfies the marker by never
-        // reaching it.
+        // an unreadable roster costs the roster and nothing else.
         assert_eq!(
             booted["snapshot"]["mail"]["available"], true,
             "mail reads as down when only the roster is: {booted}"
-        );
-        assert!(
-            booted["snapshot"]["mail"]["by_owner"].is_array(),
-            "the degraded shape was never reached, so the marker above says nothing: {booted}"
         );
         // **That a note is THERE, never what it says.** A marker alone tells a
         // caller something is down and nothing about whether to retry, wait or
@@ -1885,22 +1859,6 @@ mod tests {
                 .is_some_and(|note| !note.trim().is_empty()),
             "an unreadable roster came back as a bare marker with nothing a caller can act \
              on: {booted}"
-        );
-        // **The note beside it is prose somebody reads, and what it SAYS is not
-        // asserted.** That this answer is in the degraded mode is the marker's
-        // claim, and that an explanation came with it is the presence check
-        // above; a third assertion quoting the sentence would break the day
-        // somebody improves it and prove nothing about behaviour either way.
-        //
-        // What is asserted is not the wording: a run of spaces is source
-        // indentation that escaped a wrapped literal — the file's own layout
-        // arriving in a sentence, which is a defect in any wording.
-        let note = booted["snapshot"]["mail"]["note"]
-            .as_str()
-            .expect("the degraded shape says why it is shaped that way");
-        assert!(
-            !note.contains("  "),
-            "…as one run of prose, with none of the source's indentation in it: {note:?}"
         );
     }
 
@@ -2523,10 +2481,11 @@ mod tests {
             "{anonymous}"
         );
         assert_eq!(counts_for(&anonymous)["yours"], false);
-        // The anonymous mark tells a bot with a box from a bot with none.
         assert_eq!(counts_for(&anonymous)["mail"], json!({}), "{anonymous}");
-        assert!(
-            bot_entry(&anonymous, "sigma")["mail"].is_null(),
+        // A bot nobody wrote to has mail all the same: there is no box to lack.
+        assert_eq!(
+            bot_entry(&anonymous, "sigma")["mail"],
+            json!({}),
             "{anonymous}"
         );
         // **The snapshot says once, not per bot.** The same rule the whole

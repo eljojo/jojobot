@@ -361,7 +361,6 @@ async fn room_harness_refuses_a_session_and_every_verb_that_is_not_an_observatio
 #[tokio::test]
 async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
     let handler = room().await;
-    let bot = EntityId("bot:assistant".into());
     crate::mailboxes::testing::mail_of(&handler)
         .leave(
             build_new_message(

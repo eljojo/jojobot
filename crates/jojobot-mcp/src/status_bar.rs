@@ -176,8 +176,12 @@ impl Jojobot {
     }
 
     /// How many messages of a bot are new, and how many are read and not closed; none when jojobot
-    /// could not tell.
+    /// could not tell. Only a bot has mail of its own here: the operator's is not counted for a
+    /// session that a person holds.
     pub(crate) fn own_mail_counts(&self, bot: &EntityId) -> Option<(usize, usize)> {
+        if bot.kind() != Some(EntityKind::BOT) {
+            return None;
+        }
         let counted = self
             .reads
             .mail(|post| Some(post.count(post.owner(bot)?).counts));

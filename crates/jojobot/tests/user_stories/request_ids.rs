@@ -607,3 +607,32 @@ async fn a_spent_id_is_not_replayed_once_a_claim_cannot_be_read() {
     assert!(repeat.json().get("repeat").is_none(), "{}", repeat.raw());
     repeat.says("could not read its log");
 }
+
+/// **A start takes no request id.** Sent twice with one id it gives a new key
+/// each time, a code asked twice is told that the first still stands, and the id
+/// is free for the next write of the same bot.
+#[tokio::test]
+async fn a_start_takes_no_request_id() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    super::chain_of_trust::an_instance_with_an_operator(&s).await;
+
+    let start = json!({"bot": "otto", "resume": "new", "request_id": "alpha"});
+    let first = s.call("start_here", start.clone()).await.json();
+    let second = s.call("start_here", start).await.json();
+    assert!(first["session"]["sid"].is_string(), "{first}");
+    assert!(second["session"]["sid"].is_string(), "{second}");
+    assert_ne!(first["session"]["sid"], second["session"]["sid"]);
+
+    let ask = json!({"bot": "marge", "ask_for_code": true, "request_id": "sigma"});
+    let asked = s.call("start_here", ask.clone()).await.json();
+    assert!(asked["challenge"]["handle"].is_string(), "{asked}");
+    let mails = story.operators_mail("person:lisa").await.len();
+    s.refused("start_here", ask).await.never_says("\"repeat\"");
+    assert_eq!(story.operators_mail("person:lisa").await.len(), mails);
+
+    for id in ["alpha", "sigma"] {
+        let entry = json!({"entry": format!("after {id}"), "request_id": id});
+        let written = s.call("journal", entry).await.json();
+        assert!(written.get("repeat").is_none(), "{written}");
+    }
+}
