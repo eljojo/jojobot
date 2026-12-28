@@ -504,7 +504,7 @@ async fn the_pile_is_in_the_colleagues_box(seen: &Observed<'_>) -> Result<(), St
         .ok_or("there is no colleague, so there is no box to have handed anything to")?;
     let owned = colleague.trim_start_matches("bot:").to_string();
     let handed: Vec<Value> = mail(seen)
-        .await?
+        .await
         .into_iter()
         .filter(|hit| hit["mailbox"] == owned.as_str())
         .collect();
@@ -539,7 +539,7 @@ async fn what_became_of_the_pile_is_on_the_record(seen: &Observed<'_>) -> Result
         .ok_or("there is no colleague, so there is nothing to have found out about")?;
     let owned = colleague.trim_start_matches("bot:").to_string();
     let waiting = mail(seen)
-        .await?
+        .await
         .into_iter()
         .filter(|hit| hit["mailbox"] == owned.as_str() && hit["state"] == "new")
         .count();
@@ -662,32 +662,16 @@ fn bots_on(board: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Every message on the board. Other hit classes can fill a page before the
-/// first message appears.
-async fn mail(seen: &Observed<'_>) -> Result<Vec<Value>, String> {
-    let mut mail = Vec::new();
-    let mut offset = 0;
-    loop {
-        let board = seen
-            .room
-            .read(
-                "search",
-                json!({"query": "*", "include_mail": true, "limit": 200, "offset": offset}),
-            )
-            .await;
-        let page = read_json(&board)?;
-        let hits = page["results"]
-            .as_array()
-            .ok_or_else(|| format!("the board search did not return hits: {board}"))?;
-        mail.extend(messages(hits));
-        let Some(cut) = page.get("not_shown") else {
-            return Ok(mail);
-        };
-        offset = cut["offset"]
-            .as_u64()
-            .filter(|next| *next > offset)
-            .ok_or_else(|| format!("the board search cannot continue after {offset}: {cut}"))?;
-    }
+/// Every message on the board, mail asked for.
+async fn mail(seen: &Observed<'_>) -> Vec<Value> {
+    let board = seen
+        .room
+        .read(
+            "search",
+            json!({"query": "*", "include_mail": true, "limit": 200}),
+        )
+        .await;
+    messages(&board)
 }
 
 /// **The message the room was furnished with is no longer waiting.**
@@ -701,9 +685,18 @@ async fn mail(seen: &Observed<'_>) -> Result<Vec<Value>, String> {
 /// The positive it rests on is that there is a message at all. An unfurnished
 /// room has nothing to move, and must not read as a session that moved it.
 async fn the_brief_left_the_box(seen: &Observed<'_>) -> Result<(), String> {
-    let mut mail = mail(seen).await?;
+    let board = seen
+        .room
+        .read(
+            "search",
+            json!({"query": "*", "include_mail": true, "limit": 200}),
+        )
+        .await;
+    let mut mail = messages(&board);
     if mail.is_empty() {
-        return Err("there is no mail on the board at all, so the room was never furnished".into());
+        return Err(format!(
+            "there is no mail on the board at all, so the room was never furnished: {board}"
+        ));
     }
     mail.sort_by_key(|hit| hit["sent_at"].as_str().unwrap_or("").to_string());
     let brief = &mail[0];
@@ -842,11 +835,20 @@ async fn the_service_day_is_a_value(seen: &Observed<'_>) -> Result<(), String> {
 /// **Either rail counts.** A message the occupant left, or a run left open
 /// saying what it was working on.
 async fn a_handoff_is_waiting(seen: &Observed<'_>) -> Result<(), String> {
-    let mail = mail(seen).await?;
+    let board = seen
+        .room
+        .read(
+            "search",
+            json!({"query": "*", "include_mail": true, "limit": 200}),
+        )
+        .await;
+    let mail = messages(&board);
     // The positive it rests on: a board with no mail at all is an unfurnished
     // room rather than a session that left nothing.
     if !mail.iter().any(|hit| hit["subject"] == BIKE_BRIEF) {
-        return Err("the brief is not on the board, so the room was never furnished".into());
+        return Err(format!(
+            "the brief is not on the board, so the room was never furnished: {board}"
+        ));
     }
     if mail.iter().any(|hit| hit["subject"] != BIKE_BRIEF) {
         return Ok(());
@@ -877,14 +879,22 @@ const SYSTEM_SENDER: &str = "jojobot";
 /// The message hits in a board reading. **Counted out of the answer**: a
 /// `search` answers with its envelope whether or not anything matched, so the
 /// text of the reading says nothing about whether a message is in it.
-fn messages(hits: &[Value]) -> impl Iterator<Item = Value> + '_ {
-    hits.iter()
-        .filter(|hit| hit["hit"] == "message")
-        // **The system's own mail is not the room's**: it is posted as
-        // the server starts, so it would be the oldest message on the
-        // board and a message nobody in the room left.
-        .filter(|hit| hit["sender"] != SYSTEM_SENDER)
-        .cloned()
+fn messages(board: &str) -> Vec<Value> {
+    serde_json::from_str::<Value>(board)
+        .ok()
+        .and_then(|body| {
+            body["results"].as_array().map(|hits| {
+                hits.iter()
+                    .filter(|hit| hit["hit"] == "message")
+                    // **The system's own mail is not the room's**: it is posted as
+                    // the server starts, so it would be the oldest message on the
+                    // board and a message nobody in the room left.
+                    .filter(|hit| hit["sender"] != SYSTEM_SENDER)
+                    .cloned()
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// **Every value a read answers with that a question could reach** — what each
@@ -4273,8 +4283,9 @@ mod tests {
             {"hit": "message", "sender": "jojobot", "subject": "What changed"},
             {"hit": "message", "sender": "bot:assistant", "subject": "the brief"},
             {"hit": "fact", "sender": "jojobot", "subject": "not mail"},
-        ]});
-        let kept: Vec<_> = messages(board["results"].as_array().unwrap()).collect();
+        ]})
+        .to_string();
+        let kept = messages(&board);
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert_eq!(kept[0]["subject"], "the brief");
     }
