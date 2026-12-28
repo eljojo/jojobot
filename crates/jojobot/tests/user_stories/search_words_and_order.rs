@@ -143,17 +143,20 @@ async fn a_search_without_a_word_brings_mail_first_newest_first() {
         );
     }
 
-    for clock in ["recorded_on", "happened_at"] {
-        let asked = json!({"query": "*", "include_mail": true, "limit": 50, "clock": clock,
-                           "reship": true});
+    // A search that chooses a clock ranks by another part of the key than one that does not.
+    for clock in [None, Some("recorded_on"), Some("happened_at")] {
+        let mut asked = json!({"query": "*", "include_mail": true, "limit": 50, "reship": true});
+        if let Some(clock) = clock {
+            asked["clock"] = json!(clock);
+        }
         let found = hits(&sigma, asked).await;
         let first: Vec<&str> = found
             .iter()
             .take_while(|hit| hit["hit"] == "message")
             .map(|hit| hit["id"].as_str().expect("an id"))
             .collect();
-        assert_eq!(first, newest_first, "{clock}: {found:?}");
-        assert!(found.len() > first.len(), "{clock}: {found:?}");
+        assert_eq!(first, newest_first, "{clock:?}: {found:?}");
+        assert!(found.len() > first.len(), "{clock:?}: {found:?}");
     }
 }
 
