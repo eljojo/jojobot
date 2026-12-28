@@ -8,17 +8,16 @@ use std::net::SocketAddr;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
-use jojobot_domain::memory::search::Search;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 mod support;
 use support::{event_stream_error, event_stream_result, open_with, request_meta};
 
-/// The Memory and Search ports for the transport/auth tests, which never call the
-/// domain verbs — the in-memory double behind the real index, which is the same
-/// store-behind-index pairing production wires, so these tests can't pass on a
-/// shape the binary doesn't build.
+/// The Memory ports for the transport/auth tests, which never call the
+/// domain verbs — the reads and writes over an in-memory log, which is what
+/// production wires over its store, so these tests can't pass on a shape the
+/// binary doesn't build.
 ///
 /// **The double rather than the real store**, for the reason mail and sessions
 /// use one here: the real one is a database process, no case in this file calls
@@ -27,11 +26,10 @@ use support::{event_stream_error, event_stream_result, open_with, request_meta};
 /// The cases that DO exercise these stores live in the adapter crate, against
 /// the real one.
 ///
-/// The four ports a served app needs, as the transport/auth tests want them.
+/// The three ports a served app needs, as the transport/auth tests want them.
 type TestPorts = (
     jojobot_domain::log::claims::Reads,
     jojobot_domain::log::claims::Writes,
-    Arc<dyn Search>,
     Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
@@ -40,7 +38,6 @@ async fn test_ports() -> TestPorts {
     (
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
-        stack.search.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
     )
 }
@@ -94,7 +91,7 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
 }
 
 async fn no_auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, teachings) = test_ports().await;
+    let (reads, writes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -103,7 +100,6 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads,
-        search,
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             writes.clone(),
             jojobot_domain::clock::Clock::Real,
@@ -121,7 +117,7 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
 /// mounts and rejects unauthenticated requests. Token *acceptance* is covered by
 /// the unit golden tests in `auth.rs`.
 async fn auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, teachings) = test_ports().await;
+    let (reads, writes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -134,7 +130,6 @@ async fn auth_state(addr: SocketAddr) -> AppState {
         ))),
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads,
-        search,
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             writes.clone(),
             jojobot_domain::clock::Clock::Real,
@@ -266,7 +261,7 @@ fn allowlist_state(
 ) -> impl FnOnce(SocketAddr) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppState>>> {
     move |addr| {
         Box::pin(async move {
-            let (reads, writes, search, teachings) = test_ports().await;
+            let (reads, writes, teachings) = test_ports().await;
             AppState {
                 apps: Default::default(),
                 metrics: None,
@@ -275,7 +270,6 @@ fn allowlist_state(
                 validator: Some(Arc::new(validator)),
                 metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
                 reads,
-                search,
                 counting: Arc::new(jojobot_adapters::counting::Counting::new(
                     writes.clone(),
                     jojobot_domain::clock::Clock::Real,
@@ -359,7 +353,7 @@ async fn mcp_is_open_when_auth_disabled() {
 /// Auth-off state whose resource is a *public* URL, so the transport's Host
 /// allowlist must accept that hostname rather than only loopback.
 async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
-    let (reads, writes, search, teachings) = test_ports().await;
+    let (reads, writes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -368,7 +362,6 @@ async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
         validator: None,
         metadata_url: "https://jojobot.example/.well-known/oauth-protected-resource".to_string(),
         reads,
-        search,
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             writes.clone(),
             jojobot_domain::clock::Clock::Real,
@@ -422,9 +415,8 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
     ct.cancel();
 }
 
-/// A **live** store behind the real index, wired the way `main` wires it: one
-/// `IndexedMemory` serving both ports. The fake stands in for the real Memory
-/// adapter; nothing else about the pairing is faked.
+/// A **live** store wired the way `main` wires it: one State that the writes land
+/// in and that recall and search read. An in-memory log stands in for the store.
 ///
 /// **Real session and mailbox ports, unlike the other fixtures here, and
 /// not to make a test pass.** A memory write now carries an identity, an
@@ -435,8 +427,8 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
 /// is a legitimate scenario and it is `no_auth_state`'s, where losing
 /// writes is the correct behaviour rather than a gap.
 async fn searchable_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, _) = test_ports().await;
-    support::app_state::app_state(addr, reads, writes, search)
+    let (reads, writes, _) = test_ports().await;
+    support::app_state::app_state(addr, reads, writes)
 }
 
 /// **The front door, over the wire.** A fact captured through the `capture` tool
