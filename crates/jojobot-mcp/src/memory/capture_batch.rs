@@ -361,6 +361,8 @@ mod tests {
             for id in [None, Some("single-r1")] {
                 let (healthy, blind) = healthy_and_down(Down::WritesAfter(0, cause));
                 ensure(&healthy, "person:homer").await;
+                // A request is filed under its bot, so the bot has to be there.
+                ensure(&healthy, "bot:gamma").await;
                 let call = blind.call(
                     "capture",
                     with_args(
