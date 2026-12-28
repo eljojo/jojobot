@@ -70,7 +70,9 @@ async fn a_request_with_a_spec_queued_ahead() -> Jojobot {
     let setting_up = handler_on(&world);
     writing_as(&setting_up);
     a_request_otto_manages(&setting_up).await;
-    let racing = world.racing_a_write_ahead_in_the_queue(REQUEST, &[("desired", "paused")]);
+    // The queued write is staged past the turn, so it carries the number the turn gives it.
+    let racing = world
+        .racing_a_write_ahead_in_the_queue(REQUEST, &[("desired", "paused"), ("generation", "2")]);
     let raced = handler_on(&racing);
     writing_as(&raced);
     raced
@@ -113,12 +115,12 @@ async fn a_capture_of_a_spec_is_numbered_after_a_write_queued_ahead() {
     assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
 }
 
-/// **A served capture of a bot request's spec is numbered once, by the seam.** The verb
-/// sends no number: the seam numbers the batch that writes the spec, and refuses a number a
+/// **A served capture of a bot request's spec is numbered once, by the turn.** The verb
+/// sends no number: the turn numbers the batch that writes the spec, and refuses a number a
 /// caller sends. Each capture that changes the spec writes one generation, one past the
 /// last, so the history of the key reads 1 and then 2 and holds no number twice.
 #[tokio::test]
-async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_seam() {
+async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_turn() {
     let jojobot = handler();
     writing_as(&jojobot);
     let written = |jojobot: &Jojobot| {
@@ -255,10 +257,8 @@ async fn taking_back_a_claim_through_its_merged_away_address_carries_the_next_ge
 }
 
 /// **A served edit of a bot request's spec is numbered once.** The verb sends no number:
-/// the batch that writes the spec is numbered when it is admitted or by the seam (each skips
-/// a batch the other numbered), so the history of the key reads one number for each write of
-/// the spec and holds none twice. This holds "once, never zero, never twice" for the edit;
-/// it does not say which of the two numbered it.
+/// the turn numbers the batch that writes the spec, so the history of the key reads one
+/// number for each write of the spec and holds none twice.
 #[tokio::test]
 async fn a_served_edit_of_a_requests_spec_is_numbered_once() {
     let jojobot = handler();
