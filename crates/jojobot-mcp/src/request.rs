@@ -377,12 +377,7 @@ fn drop_key(body: &mut Value) -> bool {
 
 /// The verbs that still write in parts, which the same call sent again finishes. A capture of many
 /// claims is one of them by the name of its part.
-const IN_PARTS: [&str; 4] = [
-    "archive_entity",
-    "post_message",
-    "put_document",
-    "set_charter",
-];
+const IN_PARTS: [&str; 3] = ["post_message", "put_document", "set_charter"];
 
 fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
     IN_PARTS.contains(&verb) || written.iter().all(|row| row.part.starts_with("chunk-"))

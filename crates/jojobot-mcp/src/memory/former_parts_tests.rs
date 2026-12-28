@@ -53,6 +53,7 @@ async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
         ("update_entity", "claim"),
         ("add_entity", "entity"),
         ("rename_entity", "rename"),
+        ("archive_entity", "restore"),
         ("journal", "entry"),
         ("start_here", "mark"),
     ] {
