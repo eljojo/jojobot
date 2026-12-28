@@ -244,7 +244,15 @@ fn ids_in(list: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_string)
 }
 
-/// The notes jojobot's own messages to a bot list, each on its last line.
+/// The notes a message body lists on its last line. Blanks and line ends after that line are
+/// no part of it.
+fn listed(body: &str) -> BTreeSet<String> {
+    let line = body.trim_end().lines().last();
+    let list = line.and_then(|line| line.strip_prefix(NOTES_LINE));
+    list.into_iter().flat_map(ids_in).collect()
+}
+
+/// The notes jojobot's own messages to a bot list.
 fn mailed(post: Post<'_>, bot: &EntityId) -> BTreeSet<String> {
     let mail = post
         .owner(bot)
@@ -253,16 +261,8 @@ fn mailed(post: Post<'_>, bot: &EntityId) -> BTreeSet<String> {
     let ours = mail
         .into_iter()
         .filter(|letter| letter.posted.sender == Sender::Jojobot);
-    let lists = ours.filter_map(|letter| {
-        letter
-            .posted
-            .body
-            .trim_end()
-            .lines()
-            .last()?
-            .strip_prefix(NOTES_LINE)
-    });
-    lists.flat_map(ids_in).collect()
+    ours.flat_map(|letter| listed(&letter.posted.body))
+        .collect()
 }
 
 /// **The ledger as a value**: the ids, comma-joined, as the key holds them.
@@ -437,16 +437,7 @@ mod tests {
         (memory, mail)
     }
 
-    /// The ids a message names on its last line.
-    fn listed(body: &str) -> BTreeSet<String> {
-        body.trim_end()
-            .lines()
-            .last()
-            .and_then(|line| line.strip_prefix(NOTES_LINE))
-            .map(|list| ids_in(list).collect())
-            .unwrap_or_default()
-    }
-
+    /// The notes a ledger holds.
     fn ledger_of(fields: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
         fields
             .get(RELEASE_NOTES_TOLD)
