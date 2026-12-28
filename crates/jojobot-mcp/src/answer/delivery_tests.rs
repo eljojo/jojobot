@@ -110,8 +110,8 @@ async fn a_served_handler_panic_fails_at_the_reply_wait() {
     let mut call = tokio::spawn(async move {
         served(
             &handler,
-            "read_document",
-            json!({"document": "document:alpha"}),
+            "put_document",
+            json!({"document": "document:alpha", "markdown": "words"}),
         )
         .await
     });
