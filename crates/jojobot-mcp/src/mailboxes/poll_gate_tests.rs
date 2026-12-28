@@ -56,7 +56,9 @@ impl Gate {
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Jojobot;
-use crate::harness::{Served, assert_lease_was_held, json_of, make_bot, run_name, sid_of};
+use crate::harness::{
+    Served, assert_lease_had_lapsed, assert_lease_was_held, json_of, make_bot, run_name, sid_of,
+};
 use crate::memory::testing::SpySearch;
 use crate::session::testing::{Fault, FaultsAppendsNaming};
 
@@ -325,4 +327,47 @@ async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     world.release_the_writer().await;
     until_renewed(&world, 2).await;
     server.registry.role_renewals().settled().await;
+}
+
+/// **Reading your own message by id renews your role claim; reading another
+/// bot's does not.** `gamma` reads at 2000 seconds, and a rival at 3000 finds
+/// the claim held only when that read renewed it. The other bot's message is
+/// one `gamma` sent, so the read answers and takes nothing.
+#[tokio::test]
+async fn reading_your_own_message_renews_your_claim_and_reading_anothers_does_not() {
+    for (to, lease_held) in [("gamma", true), ("delta", false)] {
+        let world = World::new().await;
+        let holder = world.claimed().await;
+        let start = world.at(0);
+        make_bot(&start, "delta").await;
+        let posted = json_of(
+            &start
+                .call(
+                    "post_message",
+                    json!({"to": to, "body": "Room four.", "sid": holder.clone()}),
+                )
+                .await
+                .expect("the post answers"),
+        );
+        let id = posted["id"].as_str().expect("an id").to_string();
+
+        let later = world.at(2000);
+        let read = json_of(
+            &later
+                .call(
+                    "read_message",
+                    json!({"message_id": id, "sid": holder.clone()}),
+                )
+                .await
+                .expect("the read answers"),
+        );
+        assert_eq!(read["body"], "Room four.", "{read}");
+        settled_soon(&later).await;
+
+        let rival = world.rival_at(3000).await;
+        match lease_held {
+            true => assert_lease_was_held(&rival, &run_name(&world.at(0), &holder)),
+            false => assert_lease_had_lapsed(&rival),
+        }
+    }
 }

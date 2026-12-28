@@ -408,7 +408,7 @@ async fn a_posted_message_written_before_a_rename_renders_it_on_the_way_out() {
 
     s.post(
         "assistant",
-        "a note about the trip",
+        "a note about @place:shelbyvile",
         "left the receipts near @place:shelbyvile for whoever picks this up",
     )
     .await;
@@ -422,6 +422,7 @@ async fn a_posted_message_written_before_a_rename_renders_it_on_the_way_out() {
     s.call("search", json!({"query": "receipts", "include_mail": true}))
         .await
         .says("place:shelbyville")
+        .says("note about @place:shelbyville")
         .never_says("place:shelbyvile");
 }
 
