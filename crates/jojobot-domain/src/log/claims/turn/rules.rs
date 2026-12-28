@@ -78,8 +78,11 @@ impl Rules<'_> {
                 home,
                 &before,
                 &after,
-                &said,
-                patch.needs_override.as_ref(),
+                prepare::kind::Sent {
+                    said: &said,
+                    status_reaches: laid.sets(memory::kinds::STATUS),
+                    overriding: patch.needs_override.as_ref(),
+                },
             ))?;
             told(prepare::numbering::refuses(
                 was,

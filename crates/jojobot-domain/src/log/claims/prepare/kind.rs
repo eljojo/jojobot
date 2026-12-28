@@ -11,6 +11,15 @@ use crate::memory::{
     types::{DeclaredType, Origin},
 };
 
+/// **What the write itself sent**, beside what the thing ends with.
+pub(in crate::log::claims) struct Sent<'a> {
+    pub said: &'a BTreeMap<String, String>,
+    /// The write names a status that reaches the thing. Only such a write finishes work, so
+    /// an archive that uncovers an old `done` lands.
+    pub status_reaches: bool,
+    pub overriding: Option<&'a memory::done_gate::Override>,
+}
+
 /// **The refusal a change of a thing's fields meets from its kind**, judged on the
 /// fold before the write and the fold after it. `said` is the fold after with every
 /// value the write sent laid over it, and it is asked only what each key may hold, in
@@ -22,9 +31,13 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
     home: &ObjectId,
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
-    said: &BTreeMap<String, String>,
-    overriding: Option<&memory::done_gate::Override>,
+    sent: Sent,
 ) -> Option<MemoryError> {
+    let Sent {
+        said,
+        status_reaches,
+        overriding,
+    } = sent;
     let kind = state.object(home)?.kind.0.clone();
     let keys = memory::kinds::keys_of(&kind);
     let governs: Vec<DeclaredType> = if keys.is_empty() {
@@ -71,7 +84,7 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
         }
     }
     let mut hung = Vec::new();
-    if memory::done_gate::moves_to_done(&kind, before, after) {
+    if status_reaches && memory::done_gate::moves_to_done(&kind, before, after) {
         for object in state.standing_objects() {
             let Some(body) = state.object(object) else {
                 continue;
@@ -109,7 +122,10 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
     {
         return Some(refused);
     }
-    if memory::done_gate::finishes(&kind, before, after, &|| instance_of(state, declared)) {
+    // A promise ends by the key it holds, whatever the write names.
+    if (status_reaches || !memory::kinds::holds_columns(&kind))
+        && memory::done_gate::finishes(&kind, before, after, &|| instance_of(state, declared))
+    {
         return refuses_unmet_needs(state, declared, home, after, overriding);
     }
     None

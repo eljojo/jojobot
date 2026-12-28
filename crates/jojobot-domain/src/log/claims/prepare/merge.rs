@@ -489,8 +489,11 @@ fn refuses_what_the_merge_leaves(
         survivor,
         &state.fields_served(survivor, declared),
         &holds,
-        &holds,
-        None,
+        super::kind::Sent {
+            said: &holds,
+            status_reaches: true,
+            overriding: None,
+        },
     ) {
         return Err(refused);
     }

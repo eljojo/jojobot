@@ -397,3 +397,164 @@ async fn a_request_number_is_not_cleared_through_another_claim() {
     .await;
     assert_eq!(held(&s, "bot-request:alpha").await, before);
 }
+
+/// Nelson and gamma both wrote on nelson, which takes nine records.
+async fn a_thing_two_bots_wrote_on() -> (Story, Session, Session, String) {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:nelson", "Nelson").await;
+    s.add("bot:gamma", "Gamma").await;
+    written(
+        &s,
+        "bot:nelson",
+        "takes nine",
+        json!({"sets": {"record_capacity": "9"}}),
+    )
+    .await;
+    let nelson = story.as_bot("bot:nelson").await;
+    let note = written(
+        &nelson,
+        "bot:nelson",
+        "a note of its own",
+        json!({"provenance": "inference"}),
+    )
+    .await;
+    let gamma = story.as_bot("bot:gamma").await;
+    written(&gamma, "bot:nelson", "a note by gamma", json!({})).await;
+    (story, s, gamma, note)
+}
+
+/// A bot that writes into a thing does not name how many records it takes.
+#[tokio::test]
+async fn a_writer_does_not_name_the_record_number_on_a_claim() {
+    let (_story, _s, gamma, note) = a_thing_two_bots_wrote_on().await;
+    let before = held(&gamma, "bot:nelson").await;
+
+    for edit in [
+        json!({"address": note, "fields": {"record_capacity": "8"}}),
+        json!({"address": note, "clear_fields": ["record_capacity"]}),
+    ] {
+        let refused = gamma.refused("update_fact", edit).await;
+        assert_eq!(refused.json()["refusal_code"], "KeyNotYours");
+    }
+    assert_eq!(held(&gamma, "bot:nelson").await, before);
+}
+
+/// The number that stands moves nothing, and neither does taking off a number nothing holds.
+#[tokio::test]
+async fn a_writer_sends_the_record_number_that_stands() {
+    let (_story, s, gamma, note) = a_thing_two_bots_wrote_on().await;
+
+    gamma
+        .call(
+            "update_fact",
+            json!({"address": note, "fields": {"record_capacity": "9"}}),
+        )
+        .await;
+    s.add("project:alpha", "Alpha").await;
+    let other = written(&gamma, "project:alpha", "a note", json!({})).await;
+    gamma
+        .call(
+            "update_fact",
+            json!({"address": other, "clear_fields": ["record_capacity"]}),
+        )
+        .await;
+    assert_eq!(held(&gamma, "bot:nelson").await["record_capacity"], "9");
+}
+
+/// The older name of a manager is another word than the one held, and it is judged as written.
+#[tokio::test]
+async fn a_bot_does_not_set_a_manager_by_the_name_it_wore_before() {
+    let (story, s) = Story::begin_with_session("bot:alpha").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "bot", "handle": "beta", "name": "Beta", "source": "user-named",
+               "sets": {"reports_to": "bot:alpha"}}),
+    )
+    .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": "bot:alpha", "to": "bot:kappa"}),
+    )
+    .await;
+    let gamma = story.as_bot("bot:gamma").await;
+    let note = written(&gamma, "bot:beta", "a note by gamma", json!({})).await;
+
+    gamma
+        .refused(
+            "update_fact",
+            json!({"address": note, "sets": {"reports_to": "bot:alpha"}}),
+        )
+        .await;
+}
+
+/// An archive names no status, so it finishes no work, whatever it uncovers.
+#[tokio::test]
+async fn an_archive_that_uncovers_done_over_an_open_entry_lands() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "Alpha").await;
+    written(
+        &s,
+        "project:alpha",
+        "was finished",
+        json!({"sets": {"status": "done"}}),
+    )
+    .await;
+    let next = written(
+        &s,
+        "project:alpha",
+        "opened again",
+        json!({"sets": {"status": "next"}}),
+    )
+    .await;
+    s.call(
+        "add_entity",
+        json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "user-named",
+               "parent": "project:alpha", "sets": {"tick": "sink"}}),
+    )
+    .await;
+    written(&s, "list:packing", "tent", json!({})).await;
+
+    s.call(
+        "update_fact",
+        json!({"address": next, "status": "archived"}),
+    )
+    .await;
+    assert_eq!(held(&s, "project:alpha").await["status"], "done");
+}
+
+/// The same for a need that is not met.
+#[tokio::test]
+async fn an_archive_that_uncovers_done_over_an_unmet_need_lands() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("work:alpha", "Alpha").await;
+    s.add("work:beta", "Beta").await;
+    written(
+        &s,
+        "work:alpha",
+        "was finished",
+        json!({"sets": {"status": "done"}}),
+    )
+    .await;
+    let next = written(
+        &s,
+        "work:alpha",
+        "opened again",
+        json!({"sets": {"status": "next"}}),
+    )
+    .await;
+    written(
+        &s,
+        "work:alpha",
+        "needs beta",
+        json!({"sets": {"depends_on": "work:beta"}}),
+    )
+    .await;
+
+    s.call(
+        "update_fact",
+        json!({"address": next, "status": "archived"}),
+    )
+    .await;
+    assert_eq!(held(&s, "work:alpha").await["status"], "done");
+}
