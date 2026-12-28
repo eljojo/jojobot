@@ -251,6 +251,42 @@ fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
     assert_eq!(attempt.written_at, at(3));
 }
 
+/// **A request id that the build before left half written answers `unfinished`.** A start over
+/// a log that holds one part of the write keeps the id spent, and the answer to a resend names
+/// the part and what landed.
+#[tokio::test]
+async fn an_id_that_the_build_before_left_half_written_answers_unfinished() {
+    use std::sync::Arc;
+
+    use jojobot_domain::log::testing::InMemoryLog;
+    use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
+
+    let log = InMemoryLog::default();
+    let batch = SealedBatch::seal(
+        BatchId("the-build-before".into()),
+        Position(0),
+        at(1),
+        REPRESENTATION_VERSION,
+        vec![BEFORE_PART.as_bytes().to_vec()],
+    )
+    .expect("a batch");
+    log.append(Position(0), &batch)
+        .await
+        .expect("the batch appends");
+
+    let seam = crate::ledger_seam::Seam::over(Arc::new(log))
+        .await
+        .expect("the start reads the old part");
+    let spent = seam
+        .read(|ledger| ledger.lookup(&actor(), &id(), at(1)).cloned())
+        .expect("the id stays spent");
+
+    let answer: serde_json::Value = serde_json::from_str(&spent.landed).expect("json");
+    assert!(answer["unfinished"].is_string(), "{answer}");
+    assert_eq!(answer["part"], "entity", "{answer}");
+    assert_eq!(answer["landed"], "entity", "{answer}");
+}
+
 const STORED_BYTES: [&str; 3] = [
     r##"{"event_kind":"LedgerRequestCommitted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"expires_at":"2023-11-14T22:13:30Z","landed":"{\"address\":\"topic:alpha#f1\"}","receipt":null,"request":{"digest":"digest-alpha","key":{"actor":"bot:homer","generation":1,"id":"alpha"},"verb":"capture"},"written_at":"2023-11-14T22:13:20Z"}}"##,
     r##"{"event_kind":"LedgerRequestReceiptRecorded","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":"alpha","occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"key":{"actor":"bot:homer","generation":1,"id":"alpha"},"receipt":"receipt-one"}}"##,
