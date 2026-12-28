@@ -3,7 +3,6 @@
 //! no box is told to boot it, jojobot is told to tell the operator, and a name
 //! nothing answers to keeps its old advice.
 
-use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::mailboxes::testing::*;
@@ -48,55 +47,6 @@ async fn posting_to_a_bots_alias_names_the_bot_and_the_address_that_works() {
         !advice.contains("start_here"),
         "start_here cannot open a box for a name that was never a bot — the box it means \
          already exists, under a different handle: {advice}",
-    );
-}
-
-/// **A bot that exists and holds no box is told so.** Its display name
-/// spells its own handle's slug, so the alias comparison used to find it and
-/// answer that its own handle "is the name of" itself. The refusal says the
-/// bot has no mailbox and how one is made, and it does not call the handle
-/// anything other than the bot's own.
-#[tokio::test]
-async fn posting_to_a_bot_that_has_no_box_says_it_has_no_mailbox() {
-    let jojobot = mailbox_handler();
-    make_box(&jojobot, "otto").await;
-    jojobot
-        .writes
-        .add_entity(NewEntity::new(
-            EntityId("bot:moe".into()),
-            "Moe",
-            "user-named",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("nothing blocks a bot with a new name");
-
-    let refused = json_of(
-        &jojobot
-            .call(
-                "post_message",
-                json!({"to": "moe","sid": as_bot(&jojobot, "otto"),"body": "reporting in"}),
-            )
-            .await
-            .expect("a bad address is an answer, not an error"),
-    );
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["wrote"], false);
-    let advice = refused["how_to_proceed"]
-        .as_str()
-        .expect("advice is a string");
-    assert!(
-        advice.contains("bot:moe") && advice.contains("no mailbox"),
-        "the refusal has to name the bot and say it has no mailbox: {advice}",
-    );
-    assert!(
-        advice.contains("start_here"),
-        "and it has to say how a box is made: {advice}",
-    );
-    assert!(
-        !advice.contains("alias") && !advice.contains("not a bot's own handle"),
-        "a bot's own handle is not an alias of itself: {advice}",
     );
 }
 

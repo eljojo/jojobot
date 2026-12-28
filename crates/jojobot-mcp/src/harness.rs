@@ -1712,6 +1712,19 @@ pub(crate) async fn booted_in(
     sid_of(&body).unwrap_or_else(|| panic!("{name} booted in {zone} without a handle: {body}"))
 }
 
+/// `base` with the keys of `changes` in place of its own.
+pub(crate) fn with_args(
+    mut base: serde_json::Value,
+    changes: serde_json::Value,
+) -> serde_json::Value {
+    let (Some(arguments), serde_json::Value::Object(changes)) = (base.as_object_mut(), changes)
+    else {
+        panic!("the arguments of a tool are an object");
+    };
+    arguments.extend(changes);
+    base
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1932,17 +1945,4 @@ mod tests {
             holds_the_project_columns(&jojobot, label).await;
         }
     }
-}
-
-/// `base` with the keys of `changes` in place of its own.
-pub(crate) fn with_args(
-    mut base: serde_json::Value,
-    changes: serde_json::Value,
-) -> serde_json::Value {
-    let (Some(arguments), serde_json::Value::Object(changes)) = (base.as_object_mut(), changes)
-    else {
-        panic!("the arguments of a tool are an object");
-    };
-    arguments.extend(changes);
-    base
 }

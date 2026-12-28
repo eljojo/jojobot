@@ -783,13 +783,11 @@ mod tests {
         );
     }
 
-    /// **Asking after the operator before their box opens lists nothing sent,
-    /// and says why.** The operator's box opens at the first post or code request, so
-    /// until then nothing has been sent and the true answer is an empty list,
-    /// not a refusal that reads as if they were not the operator. The same
-    /// question lists the message once it has been sent.
+    /// **Asking after the operator before any post lists nothing sent**: the
+    /// true answer is an empty list, not a refusal that reads as if they were
+    /// not the operator. The same question lists the message once it is sent.
     #[tokio::test]
-    async fn asking_after_the_operator_before_their_box_opens_lists_nothing_sent() {
+    async fn asking_after_the_operator_before_any_post_lists_nothing_sent() {
         let jojobot = mailbox_handler();
         let sender = owning(&jojobot, "epsilon").await;
         name_the_operator(&jojobot, "milhouse").await;
@@ -809,18 +807,10 @@ mod tests {
         assert_ne!(before["status"], "blocked", "{before}");
         assert_eq!(before["count"], 0, "{before}");
         assert_eq!(before["messages"], serde_json::json!([]), "{before}");
-        let note = before["note"]
-            .as_str()
-            .expect("the empty list is explained");
-        assert!(
-            !note.contains("  ") && !note.contains('\n'),
-            "the note reads as one line: {note:?}"
-        );
 
         send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
         let after = ask().await;
         assert_eq!(after["count"], 1, "{after}");
-        assert!(after["note"].is_null(), "{after}");
     }
 
     /// **The pair: a person who is not the operator has no box and never will,

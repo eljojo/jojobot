@@ -162,10 +162,10 @@ fn waiting(counts: &serde_json::Value) -> u64 {
     counts["counts"]["new"].as_u64().expect("a count")
 }
 
-/// **A message to the folded handle lands in the survivor's box**, the receipt
-/// says which bot it was sent to and which it reached, and the folded bot's own
-/// box takes nothing. Paired with a message to the survivor by its own handle,
-/// which carries no fold.
+/// **A message to the folded handle reaches the survivor**, and the receipt
+/// says which bot it was sent to and which it reached. The survivor also holds
+/// the folded bot's earlier mail. Paired with a message to the survivor by its
+/// own handle, which carries no fold.
 #[tokio::test]
 async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_the_fold() {
     let jojobot = mailbox_handler();
@@ -176,27 +176,21 @@ async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_t
     fold(&jojobot, "bot:lisa", "bot:delta").await;
 
     assert_eq!(mail_of(&jojobot).of("bot:delta").len(), 1);
-    assert_eq!(mail_of(&jojobot).of("bot:lisa").len(), 1);
     let retained = json_of(
         &jojobot
             .call("read_message", json!({"message_id": retained["id"].as_str().expect("a retained message"),"sid": lisa}))
             .await
             .expect("an answer"),
     );
-    // A run of a folded bot acts as the bot it was folded into, which owns another box.
-    assert_eq!(retained["status"], "blocked", "{retained}");
+    // A run of a folded bot acts as the bot it was folded into, which holds its mail.
+    assert_eq!(retained["body"], "retentionneedle", "{retained}");
+    assert_eq!(retained["mailbox"], "delta", "{retained}");
 
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "delta", "{receipt}");
     assert_eq!(receipt["folded"]["sent_to"], "bot:lisa", "{receipt}");
     assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
     assert_eq!(waiting(&counts(&jojobot, "delta").await), 1);
-    assert_eq!(
-        waiting(&counts(&jojobot, "lisa").await),
-        1,
-        "only the mail from before the fold"
-    );
-
     let direct = send(&jojobot, "bot:delta", "bart", "and again").await;
     assert_eq!(direct["mailbox"], "delta", "{direct}");
     assert!(direct.get("folded").is_none(), "{direct}");

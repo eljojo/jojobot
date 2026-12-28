@@ -465,10 +465,13 @@ mod tests {
     #[tokio::test]
     async fn reading_an_unknown_message_is_blocked_not_an_error() {
         let jojobot = mailbox_handler();
-        make_box(&jojobot, "kappa").await;
+        let reader = owning(&jojobot, "kappa").await;
 
         let result = jojobot
-            .call("read_message", json!({"message_id": "999999"}))
+            .call(
+                "read_message",
+                json!({"message_id": "999999","sid": reader}),
+            )
             .await
             .expect("a blocked read is a successful call");
         let body = blocked(&result);
