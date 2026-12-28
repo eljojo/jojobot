@@ -378,3 +378,108 @@ async fn a_merged_list_reads_the_entries_and_ticks_of_the_list_that_took_it() {
     assert_eq!(old["entries"], kept["entries"], "{old}");
     assert_eq!(old["ticked"], kept["ticked"], "{old}");
 }
+
+/// **A tick read under a merged list's old name names the entry it ticked.** The
+/// entry has a new number on the list that took it, so an address made from the
+/// old name and that number would be another entry, or none.
+#[tokio::test]
+async fn a_merged_list_reads_each_tick_at_the_address_of_the_entry_it_ticked() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    a_list_of_three(&s, "sink").await;
+    let errands = an_errands_list(&s, "sink").await;
+    s.call("capture", ticking("list:errands", &errands[1], "done"))
+        .await;
+    s.merge_entities("list:errands", "list:packing", "one list, not two", None)
+        .await;
+
+    let read = async |list: &str| {
+        let answer = s
+            .call(
+                "recall",
+                json!({"subject": list, "ticks": true, "reship": true}),
+            )
+            .await;
+        answer.json()["objects"][0].clone()
+    };
+    let (old, kept) = (read("list:errands").await, read("list:packing").await);
+
+    let ticked = &kept["ticks"][0]["entry"];
+    let entries = kept["entries"].as_array().expect("the list has entries");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["address"] == *ticked && entry["text"] == "bread"),
+        "{kept}"
+    );
+    assert_eq!(old["ticks"], kept["ticks"], "{old}");
+}
+
+/// **A merged list reads by the settings of the list that took it**: what a tick
+/// does there and the period it covers, after one merge or a chain of them.
+#[tokio::test]
+async fn a_merged_list_reads_by_the_settings_of_the_list_that_took_it() {
+    for setting in ["leave", "back"] {
+        let (_story, s) = Story::begin_with_session("bot:gamma").await;
+        a_list_on_the_trip(
+            &s,
+            "packing",
+            json!({"tick": setting, "covers": "2026-06-01"}),
+        )
+        .await;
+        let tent = add_entry(&s, "list:packing", "tent", None).await;
+        add_entry(&s, "list:packing", "stove", None).await;
+        an_errands_list(&s, "sink").await;
+        s.call(
+            "add_entity",
+            json!({"kind": "list", "handle": "theta", "name": "Theta",
+                   "source": "user-named", "parent": "thing:springfield-camping",
+                   "sets": {"tick": "sink"}}),
+        )
+        .await;
+        add_entry(&s, "list:theta", "firewood", None).await;
+        s.call("capture", ticking("list:packing", &tent, "done"))
+            .await;
+        s.merge_entities("list:errands", "list:theta", "one list, not two", None)
+            .await;
+        s.merge_entities("list:theta", "list:packing", "one list, not two", None)
+            .await;
+
+        let read = async |list: &str| {
+            let answer = s
+                .call("recall", json!({"subject": list, "reship": true}))
+                .await;
+            answer.json()["objects"][0].clone()
+        };
+        let kept = read("list:packing").await;
+        assert!(kept["plan"].is_object(), "{setting}: {kept}");
+        for folded in ["list:errands", "list:theta"] {
+            let old = read(folded).await;
+            for block in [
+                "entries",
+                "entries_left_out",
+                "ticked",
+                "last_ticked",
+                "plan",
+            ] {
+                assert_eq!(old[block], kept[block], "{setting} {folded} {block}: {old}");
+            }
+        }
+
+        let narrowed = s
+            .call(
+                "recall",
+                json!({"subject": "list:errands", "keys": ["entries"], "reship": true}),
+            )
+            .await;
+        let left_out = narrowed.json()["narrowed"]["left_out_keys"].clone();
+        for block in ["ticked", "plan"] {
+            assert!(
+                left_out
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == block)),
+                "{setting} {block}: {}",
+                narrowed.raw()
+            );
+        }
+    }
+}

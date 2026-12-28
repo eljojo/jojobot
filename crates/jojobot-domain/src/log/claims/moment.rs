@@ -255,6 +255,14 @@ impl<'m> Thing<'m> {
         rendered_facts(self.now, self.now.facts_homed_on(&self.object))
     }
 
+    /// What the thing that holds this one's records holds: its settings say how those
+    /// records read.
+    pub fn survivor_fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
+        let holder = self.now.survivor(&self.object);
+        let holder = self.now.standing(holder);
+        holder.map_or_else(|| self.fields(), |holder| holder.fields())
+    }
+
     /// The claims of the thing that holds this one's records now: of the thing itself, unless
     /// it was folded into another.
     pub fn survivor_claims(&self) -> Result<Vec<Fact>, MemoryError> {

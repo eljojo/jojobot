@@ -194,7 +194,7 @@ impl<'s> Show<'s> {
             // still serves them.
             if hops == 0 {
                 let known = Known {
-                    holds: thing.fields()?,
+                    holds: thing.survivor_fields()?,
                     claims: thing.survivor_claims()?,
                     thing,
                     hops,
@@ -639,7 +639,7 @@ impl<'s> Show<'s> {
         let from = (self.args.ticks_offset.unwrap_or(0) as usize).min(ticks.len());
         let part: Vec<_> = ticks.iter().rev().skip(from).take(self.part()).map(|(tick, act)| json!({
             "address": tick.address().to_string(),
-            "entry": format!("{}#{}", known.thing.row.id, tick.fields[entries::TICK_ENTRY].trim()),
+            "entry": format!("{}#{}", tick.home, tick.fields[entries::TICK_ENTRY].trim()),
             "act": act.as_token(),
             "at": tick.inserted_at.map_or_else(|| tick.recorded_at.to_string(), |at| at.to_string()),
             "session": tick.fields.get(entries::TICK_SESSION).cloned().unwrap_or_default(),
