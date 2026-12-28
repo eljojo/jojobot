@@ -875,6 +875,7 @@ mod tests {
             booted["session"]["trust"]["code"]["because"], "session_store_unavailable",
             "{booted}"
         );
+        faults.read_down(false);
         let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
     }

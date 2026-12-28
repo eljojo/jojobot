@@ -149,7 +149,7 @@ impl World {
             if self.entered.load(Ordering::SeqCst) > before {
                 return;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         panic!("the write that holds the writer never reached the store");
     }
@@ -190,13 +190,14 @@ async fn polled(server: &Jojobot, sid: &str, counts_only: bool) -> serde_json::V
     json_of(&answered)
 }
 
-/// Wait until `count` renewals have been kept, yielding to the task that makes them.
+/// Wait until `count` renewals have been kept. The writer that makes them runs on another
+/// runtime, so the wait is in time and not in turns of this one.
 async fn until_renewed(world: &World, count: usize) {
     for _ in 0..1000 {
         if world.served.lease_renewals() >= count {
             return;
         }
-        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     panic!(
         "{count} renewals were never kept; {} were",
@@ -278,7 +279,7 @@ async fn two_polls_in_a_row_start_one_renewal() {
         polled(&server, &holder, true).await;
     }
     for _ in 0..50 {
-        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     world.release_the_writer().await;
     server.registry.role_renewals().settled().await;
@@ -297,7 +298,7 @@ async fn polls_from_two_handlers_start_one_renewal() {
     polled(&first, &holder, true).await;
     polled(&second, &holder, true).await;
     for _ in 0..50 {
-        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     world.release_the_writer().await;
     first.registry.role_renewals().settled().await;
