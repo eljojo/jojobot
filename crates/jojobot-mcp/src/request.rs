@@ -451,11 +451,6 @@ pub(crate) fn replay_marker_layers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Served, TEST_SID, json_of, make_bot};
-    use crate::session::testing::connection;
-    use jojobot_adapters::testing::log_harness::LogHarness;
-    use jojobot_domain::log::testing::InMemoryLog;
-    use jojobot_domain::log::{Append, BatchId, LogStore, Position, SealedBatch};
 
     #[test]
     fn a7c_replay_keeps_the_selected_receipt_including_teaching_and_floor() {
@@ -805,6 +800,16 @@ mod production_wait_tests {
         assert_eq!(PRODUCTION_FLIGHT_WAIT, std::time::Duration::from_secs(30));
         assert!(FLIGHT_WAIT <= PRODUCTION_FLIGHT_WAIT);
     }
+}
+
+#[cfg(test)]
+mod old_build_tests {
+    use super::*;
+    use crate::harness::{Served, TEST_SID, json_of, make_bot};
+    use crate::session::testing::connection;
+    use jojobot_adapters::testing::log_harness::LogHarness;
+    use jojobot_domain::log::testing::InMemoryLog;
+    use jojobot_domain::log::{Append, BatchId, LogStore, Position, SealedBatch};
 
     /// The log with one more batch of one event, as the build before this one appended it.
     async fn append_stored(log: &InMemoryLog, id: &str, event: Value) {
