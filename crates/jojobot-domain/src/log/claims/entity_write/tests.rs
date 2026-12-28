@@ -852,11 +852,17 @@ fn a_restore_is_never_refused_for_the_weight_of_a_start() {
         },
     ];
     made.iter().for_each(|event| apply(&mut state, event));
-    let away = prepare_archive(&state, &archive("bot:marge", "she rests"), at());
+    // A bot may put itself away and bring itself back; homer is not above it on the chart.
+    let itself = Actor::Bot(EntityId("bot:marge".into()));
+    let request = ArchiveRequest {
+        actor: itself.clone(),
+        ..archive("bot:marge", "she rests")
+    };
+    let away = prepare_archive(&state, &request, at());
     let away = away.expect("an archive is admitted");
     away.iter().for_each(|event| apply(&mut state, event));
 
-    let (back, _) = prepare_restore(&state, "bot:marge", &bot()).expect("a restore is admitted");
+    let (back, _) = prepare_restore(&state, "bot:marge", &itself).expect("a restore is admitted");
     let image = Projection {
         claims: state.clone(),
         ..Default::default()
