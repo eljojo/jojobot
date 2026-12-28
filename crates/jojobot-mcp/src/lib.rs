@@ -120,9 +120,11 @@ use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Message, MessageId, NewMessage,
     guard::MailboxMatch,
 };
+#[cfg(test)]
+use jojobot_domain::memory::Guarded;
 use jojobot_domain::memory::{
     ClaimAttributes, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
-    FactPatch, FactStatus, Guarded, MemoryError, NewEntity, NewFact, Provenance, Standing,
+    FactPatch, FactStatus, MemoryError, NewEntity, NewFact, Provenance, Standing,
     graph::Direction,
     guard::{self, EntityMatch},
     search::{
