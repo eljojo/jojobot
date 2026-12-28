@@ -10,7 +10,6 @@ use jojobot_domain::app::{AppPrincipal, AppStamp};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
-use jojobot_domain::request;
 use serde_json::{Value, json};
 
 use super::testing::*;
