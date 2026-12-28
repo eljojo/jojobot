@@ -55,7 +55,7 @@ async fn another_name_of_a_thing_finds_it_first_and_finds_its_claims() {
     .await;
     assert_eq!(thing(&found[0]), Some("person:milhouse"), "{found:?}");
 
-    // His own name is no word of the claim's text, and the claim is found by it.
+    // The alias is no word of the claim's text, and the claim is found by it.
     let by_alias = json!({"query": "quuxwort lawn", "limit": 20, "reship": true});
     let found = claims(&s, by_alias).await;
     assert!(found.contains(&about_him), "{found:?}");
