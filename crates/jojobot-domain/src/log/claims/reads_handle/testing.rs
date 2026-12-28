@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::super::prepare::numbering;
 use super::*;
-use crate::memory::numbered::{Numbered, Numbering};
+use crate::memory::numbered::{Member, Numbered, Numbering};
 use crate::memory::{
     EntityVersion, FactId, FieldAges, FieldBacking, FieldWrite, FormerHandle, KeyTrails,
 };
@@ -15,8 +15,21 @@ pub(in crate::log::claims) fn numbered_scope_in(
     collection: &EntityId,
 ) -> Result<Option<Numbered>, MemoryError> {
     let object = state.sound(collection)?;
-    let key = state.numbers_by(object);
-    Ok(key.map(|key| numbering::collection(state, object, &key)))
+    let Some(key) = state.numbers_by(object) else {
+        return Ok(None);
+    };
+    let scope = numbering::collection(state, object, &key);
+    let members = scope.members.into_iter().map(|member| Member {
+        thing: state.called(&member.thing),
+        value: member.value,
+    });
+    Ok(Some(Numbered {
+        collection: state.called(object),
+        key: scope.key,
+        members: members.collect(),
+        issued: scope.issued,
+        withdrawn: scope.withdrawn,
+    }))
 }
 
 /// A read of a name decodes its handle first, so a malformed one is refused as such.

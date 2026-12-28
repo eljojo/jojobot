@@ -525,8 +525,9 @@ fn refuses_what_the_merge_leaves(
         if *container == plan.folded && survivor_key.as_ref() == Some(key) {
             let folded = super::numbering::collection(state, &plan.folded, key);
             let survivor = super::numbering::collection(state, survivor, key);
+            let name = |thing: &ObjectId| state.called(thing);
             if let Some(refused) =
-                crate::memory::numbered::refuses_issued_by_both(&folded, &survivor)
+                crate::memory::numbered::refuses_issued_by_both(&folded, &survivor, &name)
             {
                 return Err(refused);
             }

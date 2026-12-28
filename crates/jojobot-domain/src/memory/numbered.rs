@@ -8,21 +8,16 @@
 //! named and a handle that ends in a number; it holds no word for rules,
 //! episodes or issues.
 //!
-//! **The rules are pure and take what the store read.** A store reads the
-//! entities and the folded fields of the things in question inside the
-//! transaction that makes the write, hands them here, and refuses on the
-//! answer, so the check and the write commit together. The fake does the same
-//! over its own rows.
+//! The rules take lasting ids and ask for a name only to word a refusal.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-#[cfg(any(test, feature = "testing"))]
-use super::FormerHandle;
-use super::guard::{EntityMatch, MatchReason};
-use super::{Entity, EntityId, MemoryError};
+use super::{EntityId, MemoryError};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub use testing::Numbering;
 
 /// The key a collection carries to say what its members are numbered by.
 pub const NUMBERS_BY: &str = "numbers_by";
@@ -43,27 +38,6 @@ pub fn whole_number(raw: &str) -> Option<u64> {
     raw.parse::<u64>().ok().filter(|n| *n > 0 && *n < u64::MAX)
 }
 
-/// **A chain of numbers read through every collection it passes**, over a store's
-/// own one-step lookup `flat` (a direct name, then a former handle or a held
-/// number): `outer/2/5` is member 5 of the collection that member 2 of `outer`
-/// is, so the prefix is resolved first and the number is read in its scope, the
-/// way `recall` reads a subject. **The prefix is resolved by the same walk**, so
-/// a collection that was renamed answers to its old handle and a number through
-/// it still finds the member; a prefix that names nothing, or a handle that holds
-/// no number, ends the walk. A store that keeps its names another way passes
-/// its own `flat` and gets the same policy.
-pub fn resolve_walk<'a>(
-    id: &EntityId,
-    flat: &dyn Fn(&EntityId) -> Option<&'a Entity>,
-) -> Option<&'a Entity> {
-    if let Some(found) = flat(id) {
-        return Some(found);
-    }
-    let (outer, number) = numbered_handle(id)?;
-    let inner = resolve_walk(&outer, flat)?;
-    flat(&EntityId(format!("{}/{number}", inner.id)))
-}
-
 /// **`<collection>/<N>` taken apart**: the handle of the collection and the
 /// number. `None` for a handle that does not end in a slash and a whole number,
 /// so every ordinary handle passes through untouched.
@@ -77,28 +51,30 @@ pub fn numbered_handle(id: &EntityId) -> Option<(EntityId, u64)> {
 
 /// One descendant of a collection and what it holds under the collection's key.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Member {
-    /// The member's handle.
-    pub handle: EntityId,
+pub struct Member<M = EntityId> {
+    pub thing: M,
     /// The value it holds under the key, as written; `None` when it holds none.
     pub value: Option<String>,
 }
 
 /// A collection's live values and its own record of issued numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Numbered {
-    pub collection: EntityId,
+pub struct Numbered<M = EntityId> {
+    pub collection: M,
     pub key: String,
-    pub members: Vec<Member>,
+    pub members: Vec<Member<M>>,
     /// All numbers issued by this collection under this key.
     pub issued: BTreeSet<u64>,
     /// Issued numbers with no holder in the State's number index.
     pub withdrawn: BTreeSet<u64>,
 }
 
-impl Numbered {
+/// What a rule asks to word a refusal.
+pub type Names<'a, M> = &'a dyn Fn(&M) -> EntityId;
+
+impl<M> Numbered<M> {
     /// The numbers held, those that are whole numbers.
-    fn held(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn held(&self) -> impl Iterator<Item = u64> + '_ {
         self.members
             .iter()
             .filter_map(|m| m.value.as_deref().and_then(whole_number))
@@ -117,97 +93,23 @@ impl Numbered {
     }
 
     /// The member holding `number`, if one does.
-    pub fn holder_of(&self, number: u64) -> Option<&Member> {
+    pub fn holder_of(&self, number: u64) -> Option<&Member<M>> {
         self.members
             .iter()
             .find(|m| m.value.as_deref().and_then(whole_number) == Some(number))
     }
-
-    /// The handle a member holding `number` answers to through this collection.
-    pub fn handle_for(&self, number: u64) -> EntityId {
-        EntityId(format!("{}/{number}", self.collection))
-    }
-
-    /// **The handles of the members that hold a number**, in number order, as
-    /// `<collection>/<N>` — what a miss offers instead of a guess.
-    pub fn handles(&self) -> Vec<EntityId> {
-        let mut numbers: Vec<u64> = self.held().collect();
-        numbers.sort_unstable();
-        numbers.dedup();
-        numbers.into_iter().map(|n| self.handle_for(n)).collect()
-    }
-}
-
-/// **Every descendant of `root`, however deep**, by the parent pointers. Merged
-/// things are not members: a merge appends an event and moves no row, and the
-/// survivor serves what the folded thing held, so the folded thing's own number
-/// is held by the survivor or by nobody ([`refuses_numbering`] asks which). A
-/// cycle in the pointers ends the walk rather than looping.
-pub fn descendants<'a>(root: &EntityId, entities: &'a [Entity]) -> Vec<&'a Entity> {
-    below(root, entities, false)
-}
-
-fn below<'a>(root: &EntityId, entities: &'a [Entity], folded_too: bool) -> Vec<&'a Entity> {
-    let mut found: Vec<&Entity> = Vec::new();
-    let mut seen: BTreeSet<&EntityId> = BTreeSet::from([root]);
-    let mut frontier: Vec<&EntityId> = vec![root];
-    while let Some(parent) = frontier.pop() {
-        for entity in entities.iter().filter(|e| {
-            e.parent.as_ref() == Some(parent) && (folded_too || e.merged_into.is_none())
-        }) {
-            if seen.insert(&entity.id) {
-                found.push(entity);
-                frontier.push(&entity.id);
-            }
-        }
-    }
-    found.sort_by(|a, b| a.id.cmp(&b.id));
-    found
-}
-
-/// The numbered collection a thing is, if its fields name a numbering key.
-pub fn collection_of(
-    collection: &EntityId,
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-    issued: &BTreeSet<u64>,
-) -> Option<Numbered> {
-    let key = fields.get(collection)?.get(NUMBERS_BY)?.trim();
-    if key.is_empty() {
-        return None;
-    }
-    let members: Vec<Member> = descendants(collection, entities)
-        .into_iter()
-        .map(|entity| Member {
-            handle: entity.id.clone(),
-            value: fields
-                .get(&entity.id)
-                .and_then(|held| held.get(key))
-                .cloned(),
-        })
-        .collect();
-    let held: BTreeSet<u64> = members
-        .iter()
-        .filter_map(|member| member.value.as_deref().and_then(whole_number))
-        .collect();
-    Some(Numbered {
-        collection: collection.clone(),
-        key: key.to_string(),
-        members,
-        issued: issued.clone(),
-        withdrawn: issued.difference(&held).copied().collect(),
-    })
 }
 
 /// Judge a write by the collection before and after its actual events.
 /// A new key tests every member. An unchanged key tests the touched members,
 /// then requires every previously held number to have a holder after the write.
 /// A retraction does not ask this question.
-pub fn refuses_numbering(
-    before: Option<&Numbered>,
-    after: Option<&Numbered>,
-    touched: &BTreeSet<EntityId>,
-    blank: &BTreeSet<EntityId>,
+pub fn refuses_numbering<M: Ord>(
+    before: Option<&Numbered<M>>,
+    after: Option<&Numbered<M>>,
+    touched: &BTreeSet<M>,
+    blank: &BTreeSet<M>,
+    name: Names<M>,
     way: &str,
 ) -> Option<MemoryError> {
     let same_key = before
@@ -219,9 +121,9 @@ pub fn refuses_numbering(
                 .members
                 .iter()
                 .filter_map(|member| Some((member, whole_number(member.value.as_deref()?)?)))
-                .min_by(|a, b| a.0.handle.cmp(&b.0.handle))
+                .min_by_key(|(member, _)| name(&member.thing))
         {
-            return Some(old.freed(number, &member.handle, way));
+            return Some(old.freed(number, &member.thing, name, way));
         }
         let new = after?;
         let mut unfit: Vec<String> = new
@@ -232,16 +134,16 @@ pub fn refuses_numbering(
                 let number = whole_number(raw);
                 let twice = number.is_some_and(|number| {
                     new.members.iter().any(|other| {
-                        other.handle != member.handle
+                        other.thing != member.thing
                             && other.value.as_deref().and_then(whole_number) == Some(number)
                     })
                 });
-                (number.is_none() || twice).then(|| format!("{} ({raw})", member.handle))
+                (number.is_none() || twice).then(|| format!("{} ({raw})", name(&member.thing)))
             })
             .collect();
         unfit.sort();
         return (!unfit.is_empty()).then(|| {
-            let (of, key, unfit) = (&new.collection, &new.key, unfit.join(", "));
+            let (of, key, unfit) = (name(&new.collection), &new.key, unfit.join(", "));
             let say = format!(
                 "'{of}' cannot number its members by '{key}': {unfit}. Every member would hold a \
                  positive whole number under {key}, and no two the same one. Give each of these a \
@@ -254,68 +156,68 @@ pub fn refuses_numbering(
     }
     let old = before?;
     let new = after?;
-    let old_value = |handle: &EntityId| {
+    let old_value = |thing: &M| {
         old.members
             .iter()
-            .find(|member| &member.handle == handle)
+            .find(|member| &member.thing == thing)
             .and_then(|member| member.value.as_deref())
     };
     for member in &new.members {
-        if !touched.contains(&member.handle) {
+        if !touched.contains(&member.thing) {
             continue;
         }
         let raw = member
             .value
             .as_deref()
-            .or_else(|| blank.contains(&member.handle).then_some(""));
+            .or_else(|| blank.contains(&member.thing).then_some(""));
         if let Some(raw) = raw
             && whole_number(raw).is_none()
-            && old_value(&member.handle) != Some(raw)
+            && old_value(&member.thing) != Some(raw)
         {
             return Some(MemoryError::NotANumber {
-                collection: old.collection.to_string(),
+                collection: name(&old.collection).to_string(),
                 key: old.key.clone(),
                 value: raw.to_string(),
             });
         }
     }
-    for handle in touched {
-        let Some(member) = new.members.iter().find(|member| &member.handle == handle) else {
+    for thing in touched {
+        let Some(member) = new.members.iter().find(|member| &member.thing == thing) else {
             continue;
         };
         let Some(number) = member.value.as_deref().and_then(whole_number) else {
             continue;
         };
-        let rivals: Vec<&Member> = new
+        let rivals: Vec<&Member<M>> = new
             .members
             .iter()
             .filter(|other| {
-                &other.handle != handle
+                &other.thing != thing
                     && other.value.as_deref().and_then(whole_number) == Some(number)
             })
             .collect();
         if let Some(holder) = rivals
             .iter()
-            .find(|other| !touched.contains(&other.handle))
+            .find(|other| !touched.contains(&other.thing))
             .or(rivals.first())
         {
-            return Some(new.taken(number, &holder.handle, way));
+            return Some(new.taken(number, &holder.thing, name, way));
         }
     }
-    for handle in touched {
+    for thing in touched {
         let Some(number) = new
             .members
             .iter()
-            .find(|member| &member.handle == handle)
+            .find(|member| &member.thing == thing)
             .and_then(|member| member.value.as_deref())
             .and_then(whole_number)
         else {
             continue;
         };
         if old.withdrawn.contains(&number)
-            && old_value(handle).and_then(whole_number) != Some(number)
+            && old_value(thing).and_then(whole_number) != Some(number)
         {
-            return Some(new.retired(number, way));
+            return Some(new.retired(number, name, way));
         }
     }
     for member in &old.members {
@@ -323,22 +225,26 @@ pub fn refuses_numbering(
             continue;
         };
         if new.holder_of(number).is_none() {
-            return Some(old.freed(number, &member.handle, way));
+            return Some(old.freed(number, &member.thing, name, way));
         }
     }
     None
 }
 
 /// Compare the two records before a merge joins them, including an empty root.
-pub fn refuses_issued_by_both(folded: &Numbered, survivor: &Numbered) -> Option<MemoryError> {
+pub fn refuses_issued_by_both<M>(
+    folded: &Numbered<M>,
+    survivor: &Numbered<M>,
+    name: Names<M>,
+) -> Option<MemoryError> {
     folded.withdrawn.iter().copied().find_map(|number| {
         if let Some(holder) = survivor.holder_of(number) {
-            return Some(survivor.taken(number, &holder.handle, ISSUED_TWICE));
+            return Some(survivor.taken(number, &holder.thing, name, ISSUED_TWICE));
         }
         survivor
             .withdrawn
             .contains(&number)
-            .then(|| survivor.retired(number, ISSUED_TWICE))
+            .then(|| survivor.retired(number, name, ISSUED_TWICE))
     })
 }
 
@@ -357,7 +263,7 @@ const ISSUED_TWICE: &str = "Leave both as they are, or archive the duplicate wit
                             archive_entity: two collections that both issued a number do not merge";
 
 /// **A number names one member for ever**, and no token overrides that (rule 472).
-impl Numbered {
+impl<M> Numbered<M> {
     /// A write gives a number and can give another. A thing that moves or merges keeps the one it
     /// has.
     fn other_way(&self, way: &str) -> String {
@@ -368,8 +274,9 @@ impl Numbered {
     }
 
     /// Another member holds it.
-    fn taken(&self, number: u64, holder: &EntityId, way: &str) -> MemoryError {
-        let (of, key, way) = (&self.collection, &self.key, self.other_way(way));
+    fn taken(&self, number: u64, holder: &M, name: Names<M>, way: &str) -> MemoryError {
+        let (of, holder) = (name(&self.collection), name(holder));
+        let (key, way) = (&self.key, self.other_way(way));
         let say = format!(
             "'{of}' numbers its members by '{key}', and {holder} already holds {number}. A number \
              is never reused, even when its holder is archived, and no token overrides this. {way}. \
@@ -379,8 +286,8 @@ impl Numbered {
     }
 
     /// It was given once, and the claim that gave it was taken back.
-    fn retired(&self, number: u64, way: &str) -> MemoryError {
-        let (of, key, way) = (&self.collection, &self.key, self.other_way(way));
+    fn retired(&self, number: u64, name: Names<M>, way: &str) -> MemoryError {
+        let (of, key, way) = (name(&self.collection), &self.key, self.other_way(way));
         let say = format!(
             "'{of}' numbers its members by '{key}', and {number} was issued before and taken back. \
              A number is never reused, and no token overrides this. {way}. To see the numbers in \
@@ -390,8 +297,9 @@ impl Numbered {
     }
 
     /// The write would leave it with nobody.
-    fn freed(&self, number: u64, holder: &EntityId, way: &str) -> MemoryError {
-        let (of, key) = (&self.collection, &self.key);
+    fn freed(&self, number: u64, holder: &M, name: Names<M>, way: &str) -> MemoryError {
+        let (of, holder) = (name(&self.collection), name(holder));
+        let key = &self.key;
         let say = format!(
             "'{of}' numbers its members by '{key}', and this write would leave {holder} without \
              {number}. The number stays with {holder} while it is a member of {of}, and no token \
@@ -401,65 +309,13 @@ impl Numbered {
     }
 }
 
-/// The day every derived former handle carries. **No rename happened**: the
-/// entry exists because a member holds a number, and moves when the number does.
-pub const NUMBERED_DAY: jiff::civil::Date = jiff::civil::date(1970, 1, 1);
-
-/// **What a miss on `<collection>/<N>` offers**: the numbers the collection
-/// holds, as handles, each with the member's name. `None` when the handle is not
-/// a numbered one or its collection is not a numbered collection, so the
-/// ordinary near-miss screen answers instead.
-pub fn nearest_numbers(
-    asked: &EntityId,
-    entities: &[Entity],
-    fields: &BTreeMap<EntityId, BTreeMap<String, String>>,
-) -> Option<Vec<EntityMatch>> {
-    let (collection, _) = numbered_handle(asked)?;
-    let scope = collection_of(&collection, entities, fields, &BTreeSet::new())?;
-    Some(
-        scope
-            .handles()
-            .into_iter()
-            .filter_map(|handle| {
-                let (_, number) = numbered_handle(&handle)?;
-                let holder = scope.holder_of(number)?;
-                let member = entities.iter().find(|e| e.id == holder.handle)?;
-                Some(EntityMatch {
-                    handle,
-                    kind: member.kind,
-                    name: member.name.clone(),
-                    source: member.source.clone(),
-                    reason: MatchReason::HeldNumber,
-                    told_apart_by: None,
-                })
-            })
-            .collect(),
-    )
-}
-
-/// What a read of a numbered collection adds: the key and the number the next
-/// member takes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Numbering {
-    /// The key the members are numbered by.
-    pub key: String,
-    /// The largest number held, archived included, plus one.
-    pub next_number: u64,
-}
-
-impl From<&Numbered> for Numbering {
-    fn from(scope: &Numbered) -> Self {
-        Numbering {
-            key: scope.key.clone(),
-            next_number: scope.next(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use super::testing::collection_of;
     use super::*;
-    use crate::memory::Archived;
+    use crate::memory::{Archived, Entity};
     use crate::testing::SaysNo;
 
     fn handle(raw: &str) -> EntityId {
@@ -575,7 +431,7 @@ mod tests {
             members: members
                 .iter()
                 .map(|(member, value, _)| Member {
-                    handle: handle(member),
+                    thing: handle(member),
                     value: value.map(str::to_string),
                 })
                 .collect(),
@@ -598,7 +454,7 @@ mod tests {
         let mut blank = BTreeSet::new();
         for edit in edits {
             match edit {
-                Edit::Leave(handle) => after.members.retain(|member| &member.handle != handle),
+                Edit::Leave(handle) => after.members.retain(|member| &member.thing != handle),
                 Edit::Set { handle, value } => {
                     touched.insert(handle.clone());
                     if value.as_deref() == Some("") {
@@ -607,19 +463,20 @@ mod tests {
                     if let Some(member) = after
                         .members
                         .iter_mut()
-                        .find(|member| &member.handle == handle)
+                        .find(|member| &member.thing == handle)
                     {
                         member.value = value.clone();
                     } else {
                         after.members.push(Member {
-                            handle: handle.clone(),
+                            thing: handle.clone(),
                             value: value.clone(),
                         });
                     }
                 }
             }
         }
-        super::refuses_numbering(Some(before), Some(&after), &touched, &blank, EDITED)
+        let name = EntityId::clone;
+        super::refuses_numbering(Some(before), Some(&after), &touched, &blank, &name, EDITED)
     }
 
     #[derive(Default)]
@@ -640,6 +497,7 @@ mod tests {
                 self.new.as_ref(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
+                &EntityId::clone,
                 EDITED,
             )
         }
@@ -659,7 +517,7 @@ mod tests {
             }
             for scope in &self.scopes {
                 let inside =
-                    |handle: &EntityId| scope.members.iter().any(|member| &member.handle == handle);
+                    |handle: &EntityId| scope.members.iter().any(|member| &member.thing == handle);
                 let mut edits: Vec<Edit> = change
                     .leaves
                     .iter()
@@ -1022,7 +880,7 @@ mod tests {
         let collection =
             collection_of(&handle("topic:alpha"), &rows, &fields, &retired).expect("it numbers");
         assert_eq!(
-            collection.holder_of(6).map(|m| m.handle.as_str()),
+            collection.holder_of(6).map(|m| m.thing.as_str()),
             Some("thing:gamma"),
             "a grandchild's number is held in the collection"
         );

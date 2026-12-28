@@ -4,26 +4,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::{ObjectId, State};
 use crate::memory::numbered::{EDITED, Member, Numbered, refuses_numbering};
-use crate::memory::{EntityId, MemoryError, types::DeclaredType};
+use crate::memory::{MemoryError, types::DeclaredType};
 
 /// Members hold live values. The collection alone holds the issued record.
 pub(in crate::log::claims) fn collection(
     state: &State,
     container: &ObjectId,
     key: &str,
-) -> Numbered {
-    collection_named(state, state, container, key)
-}
-
-fn collection_named(state: &State, names: &State, container: &ObjectId, key: &str) -> Numbered {
+) -> Numbered<ObjectId> {
     let declared = state.declared_types_shared();
     let members = state.members_below(container).into_iter();
-    let member = |member: ObjectId| Member {
-        handle: names.called(&member),
-        value: state.fields(&member, &declared).remove(key),
+    let member = |thing: ObjectId| Member {
+        value: state.fields(&thing, &declared).remove(key),
+        thing,
     };
     Numbered {
-        collection: names.called(container),
+        collection: container.clone(),
         key: key.to_string(),
         members: members.map(member).collect(),
         issued: state.issued_numbers(container, key).collect(),
@@ -31,8 +27,8 @@ fn collection_named(state: &State, names: &State, container: &ObjectId, key: &st
     }
 }
 
-/// Compare one unchanged collection, and the key it numbers by, using the same names on both
-/// sides of a rename.
+/// Compare one unchanged collection, and the key it numbers by. A refusal names each thing as
+/// it was before the write, on both sides of a rename.
 pub(in crate::log::claims) fn compare(
     before: &State,
     after: &State,
@@ -42,9 +38,8 @@ pub(in crate::log::claims) fn compare(
     way: &str,
 ) -> Option<MemoryError> {
     let old = collection(before, container, key);
-    let new = (after.survivor(container) == container)
-        .then(|| collection_named(after, before, container, key));
-    let touched: BTreeSet<EntityId> = touched.iter().map(|object| before.called(object)).collect();
+    let new = (after.survivor(container) == container).then(|| collection(after, container, key));
+    let touched: BTreeSet<ObjectId> = touched.iter().cloned().collect();
     let blank = if written
         .get(key)
         .is_some_and(|value| !crate::memory::types::holds_a_value(value))
@@ -53,7 +48,8 @@ pub(in crate::log::claims) fn compare(
     } else {
         BTreeSet::new()
     };
-    refuses_numbering(Some(&old), new.as_ref(), &touched, &blank, way)
+    let name = |thing: &ObjectId| before.called(thing);
+    refuses_numbering(Some(&old), new.as_ref(), &touched, &blank, &name, way)
 }
 
 /// A capture or edit can also change the collection's own numbering key.
@@ -89,14 +85,13 @@ pub(super) fn own_change(before: &State, after: &State, home: &ObjectId) -> Opti
         return None;
     }
     let old = old_key.as_ref().map(|key| collection(before, home, key));
-    let new = new_key
-        .as_ref()
-        .map(|key| collection_named(after, before, home, key));
+    let new = new_key.as_ref().map(|key| collection(after, home, key));
     refuses_numbering(
         old.as_ref(),
         new.as_ref(),
         &BTreeSet::new(),
         &BTreeSet::new(),
+        &|thing| before.called(thing),
         EDITED,
     )
 }

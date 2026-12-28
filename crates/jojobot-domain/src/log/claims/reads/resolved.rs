@@ -1,11 +1,12 @@
 //! **What a spelling answers to**, read from the State alone: a thing by the handle it wears now,
 //! one it wore, or its number under a collection; a claim by such a name and a label.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::super::State;
+use super::super::prepare::numbering;
 use crate::log::{ObjectId, RecordId};
-use crate::memory::numbered::{nearest_numbers, numbered_handle};
+use crate::memory::numbered::numbered_handle;
 use crate::memory::{Entity, EntityId, EntityKind, FactAddress, MemoryError, filter::Test, guard};
 
 #[cfg(any(test, feature = "testing"))]
@@ -109,18 +110,24 @@ impl State {
         entities: &[Entity],
     ) -> Vec<guard::EntityMatch> {
         let numbers = || {
-            let (collection, number) = numbered_handle(asked)?;
+            let (collection, _) = numbered_handle(asked)?;
             let root = self.resolved_object(&collection)?;
-            let mut held = self.members_below(root);
-            held.push(root.clone());
-            let declared = self.declared_types_shared();
-            let held = held.iter().filter_map(|object| {
-                let handle = self.own_handle_of(object)?;
-                Some((handle, self.fields_served(object, &declared)))
-            });
-            let held: BTreeMap<_, _> = held.collect();
-            let current = EntityId(format!("{}/{number}", self.own_handle_of(root)?));
-            nearest_numbers(&current, entities, &held)
+            let scope = numbering::collection(self, root, &self.numbers_by(root)?);
+            let current = self.own_handle_of(root)?;
+            let held: BTreeSet<u64> = scope.held().collect();
+            let offer = |number| {
+                let handle = self.own_handle_of(&scope.holder_of(number)?.thing)?;
+                let member = entities.iter().find(|entity| entity.id == handle)?;
+                Some(guard::EntityMatch {
+                    handle: EntityId(format!("{current}/{number}")),
+                    kind: member.kind,
+                    name: member.name.clone(),
+                    source: member.source.clone(),
+                    reason: guard::MatchReason::HeldNumber,
+                    told_apart_by: None,
+                })
+            };
+            Some(held.into_iter().filter_map(offer).collect::<Vec<_>>())
         };
         numbers()
             .filter(|held| !held.is_empty())

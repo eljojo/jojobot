@@ -44,7 +44,7 @@ pub async fn roster_for_whole(
         let mut holder: Option<Entity> = None;
         // **Only real things hold a number.** A marker or an address entered earlier
         // is no thing the store knows, so it is never read for a number.
-        for member in crate::memory::numbered::descendants(&resolved, &known)
+        for member in crate::memory::numbered::testing::descendants(&resolved, &known)
             .into_iter()
             .filter(|member| !is_synthetic(&member.id))
         {

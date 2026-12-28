@@ -1,6 +1,7 @@
-use super::super::tests::{body, claim, created, object, record, under};
+use super::super::tests::{body, claim, created, day, object, record, under, write};
 use super::super::{ClaimEvent, State};
-use crate::memory::EntityId;
+use crate::memory::guard::MatchReason;
+use crate::memory::{EntityId, MemoryError};
 
 fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
     [
@@ -76,4 +77,61 @@ fn every_read_serves_a_survivor_under_its_own_handle() {
     assert_eq!(fact.home, gamma);
     let scan = state.document_scan(&object("k1"), &[]).unwrap();
     assert_eq!(scan.entity.unwrap().id, gamma);
+}
+
+/// **The offer after a missed number names every number that is taken.** A thing whose handle was
+/// retired is not listed, but a member under it still holds its number: a write of that number is
+/// refused, and its address answers, so the offer names it too.
+#[test]
+fn a_member_under_a_thing_the_listing_leaves_out_is_offered() {
+    let filed = |id: &str, handle: &str, parent: Option<&str>| {
+        let (kind, _) = handle.split_once(':').expect("a handle names its kind");
+        let mut body = body(kind, handle);
+        body.parent = parent.map(object);
+        [
+            ClaimEvent::ObjectCreated {
+                object: object(id),
+                body,
+            },
+            ClaimEvent::AddressBound {
+                object: object(id),
+                address: handle.to_string(),
+            },
+        ]
+    };
+    let holds = |record: &str, home: &str, key: &str, value: &str| {
+        [
+            created(record, claim(record, home, "held", 1)),
+            write(record, home, key, 1, value),
+        ]
+    };
+    let mut state = state_of(
+        filed("k1", "topic:alpha", None)
+            .into_iter()
+            .chain(filed("k2", "topic:beta", Some("k1")))
+            .chain(filed("k3", "decision:gamma", Some("k2")))
+            .chain(holds("r1", "k1", "numbers_by", "number"))
+            .chain(holds("r2", "k3", "number", "7")),
+    );
+    let missed = EntityId("topic:alpha/99".into());
+    let held = |state: &State| {
+        let MemoryError::UnknownEntity { nearest, .. } = state.unknown_entity(&missed) else {
+            panic!("a number nobody holds is a miss");
+        };
+        let held = nearest
+            .into_iter()
+            .filter(|offer| offer.reason == MatchReason::HeldNumber);
+        held.map(|offer| offer.handle.0).collect::<Vec<_>>()
+    };
+    assert_eq!(held(&state), ["topic:alpha/7"]);
+
+    let retired = ClaimEvent::AddressRetired {
+        object: object("k2"),
+        address: "topic:beta".to_string(),
+        day: day(2),
+    };
+    state.apply(&under(None, None, retired));
+    assert_eq!(held(&state), ["topic:alpha/7"]);
+    let answers = state.member_numbered(&EntityId("topic:alpha/7".into()));
+    assert_eq!(answers, Some(&object("k3")));
 }

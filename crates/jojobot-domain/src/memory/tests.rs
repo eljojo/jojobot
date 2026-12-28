@@ -1742,7 +1742,7 @@ fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
         collection: EntityId("topic:marge-baking".into()),
         key: "number".into(),
         members: vec![Member {
-            handle: sign.clone(),
+            thing: sign.clone(),
             value: None,
         }],
         issued: BTreeSet::new(),
@@ -1771,6 +1771,7 @@ fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
                     Some(&next),
                     &BTreeSet::from([sign.clone()]),
                     &blank,
+                    &EntityId::clone,
                     super::numbered::EDITED,
                 ),
                 Some(MemoryError::NotANumber { .. })
