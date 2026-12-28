@@ -159,11 +159,7 @@ impl jojobot_domain::teaching::Teachings for AnotherCallWinsTheFirstNote {
 #[tokio::test]
 async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
     let served = crate::harness::Served::plain();
-    let mut jojobot = crate::Jojobot::new(
-        served.ports(),
-        served.teachings(),
-        seeded_registry(),
-);
+    let mut jojobot = crate::Jojobot::new(served.ports(), served.teachings(), seeded_registry());
     ensure(&jojobot, "list:homer-chores").await;
     ensure(&jojobot, "person:marge").await;
     ensure(&jojobot, "person:lisa").await;

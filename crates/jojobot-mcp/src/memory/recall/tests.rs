@@ -51,7 +51,6 @@ fn shared_memory() -> crate::harness::Served {
     crate::harness::Served::bare()
 }
 
-
 /// 🚨 **`near`'s `clock: "happened_at"` reaches the day a thing happened,
 /// through the served surface** — not just the domain arithmetic
 /// [`graph::tests`] already proves.
@@ -3301,4 +3300,3 @@ async fn recall_related_finds_the_unlinked_certificate_course() {
     let body = recall_json(&jojobot, args()).await;
     assert!(body.get("related").is_none(), "already linked: {body}");
 }
-

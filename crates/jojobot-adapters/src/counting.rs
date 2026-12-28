@@ -372,12 +372,11 @@ mod tests {
         assert_eq!(calls, [("recall".into(), jiff::civil::date(2000, 1, 1), 1)]);
     }
 
-    /// **A count is judged when the lane writes it, not when it was queued.** A
-    /// fold made in between moves the handle to the survivor while the run stays
-    /// with the folded bot, so both counts of that run are refused and the
-    /// survivor's own count lands.
+    /// **A run of a folded bot acts as the bot that stays, from the fold on.** The counts
+    /// of that run are written after the fold, so each of them lands on the survivor,
+    /// beside the survivor's own.
     #[tokio::test]
-    async fn a_count_still_queued_at_a_fold_is_refused_with_the_ones_made_after_it() {
+    async fn a_count_still_queued_at_a_fold_lands_on_the_bot_that_stays() {
         use jojobot_domain::log::{RunId, sessions::testing::Begin};
         use jojobot_domain::memory::{EntityId, NewEntity};
         let world = LogHarness::boot(&Default::default(), &[]).await;
@@ -444,6 +443,19 @@ mod tests {
             .into_iter()
             .map(|(verb, _, _)| verb)
             .collect();
-        assert_eq!(landed, ["search"]);
+        assert_eq!(landed, ["journal", "recall", "search"]);
+        let counted_for: Vec<bool> = world
+            .reads
+            .over(|view| {
+                let stays = view.claims.resolve(marge.as_str()).cloned();
+                let calls = view.sessions.calls();
+                calls.map(|((bot, ..), _)| *bot == stays).collect()
+            })
+            .expect("the runs are read");
+        assert_eq!(
+            counted_for,
+            [true, true, true],
+            "each call counts for marge"
+        );
     }
 }

@@ -93,7 +93,7 @@ impl World {
             self.served.ports(),
             self.teachings.clone(),
             self.registry.clone(),
-)
+        )
         .with_reads(self.served.reads.clone())
         .with_writes(self.served.writes.clone())
         .on_clock(jojobot_domain::clock::Clock::Stated {

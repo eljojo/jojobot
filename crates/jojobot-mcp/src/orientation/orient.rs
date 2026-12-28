@@ -1010,7 +1010,7 @@ mod tests {
             served.ports(),
             served.teachings(),
             Arc::new(crate::sid::SessionRegistry::new()),
-);
+        );
         make_bot(&jojobot, "gamma").await;
 
         let booted = json_of(
@@ -1762,7 +1762,7 @@ mod tests {
             mail_world.ports(),
             mail_world.teachings(),
             crate::harness::seeded_registry(),
-)
+        )
         .with_reads(jojobot_domain::log::claims::Reads::new(
             Arc::new(std::sync::Mutex::new(
                 jojobot_domain::log::claims::State::default(),
@@ -1817,7 +1817,7 @@ mod tests {
             served.ports(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-)
+        )
         .with_reads(served.reads)
         .with_writes(served.writes);
         make_box(&seeded, "dev").await;

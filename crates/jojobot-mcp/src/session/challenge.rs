@@ -292,14 +292,10 @@ mod tests {
 
     /// [`instance`] over a world the case holds.
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
-        let jojobot = Jojobot::new(
-            served.ports(),
-            served.teachings(),
-            seeded_registry(),
-)
-        .with_reads(served.reads)
-        .with_writes(served.writes)
-        .on_clock(jojobot_domain::clock::Clock::stating(day()));
+        let jojobot = Jojobot::new(served.ports(), served.teachings(), seeded_registry())
+            .with_reads(served.reads)
+            .with_writes(served.writes)
+            .on_clock(jojobot_domain::clock::Clock::stating(day()));
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         jojobot
@@ -857,13 +853,9 @@ mod tests {
     #[tokio::test]
     async fn a_coded_boot_names_an_unavailable_session_store() {
         let served = crate::harness::Served::bare();
-        let jojobot = Jojobot::new(
-            served.ports(),
-            served.teachings(),
-            seeded_registry(),
-)
-        .with_reads(served.reads.clone())
-        .with_writes(served.writes.clone());
+        let jojobot = Jojobot::new(served.ports(), served.teachings(), seeded_registry())
+            .with_reads(served.reads.clone())
+            .with_writes(served.writes.clone());
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;

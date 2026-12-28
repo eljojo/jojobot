@@ -59,7 +59,7 @@ async fn real_store(name: &str) -> World {
         },
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
-);
+    );
     World {
         jojobot,
         _store: Some((store, scratch)),

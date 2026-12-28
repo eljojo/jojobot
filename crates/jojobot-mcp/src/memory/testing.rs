@@ -429,11 +429,7 @@ fn pair_over(
     let teachings = first.teachings();
     let registry = seeded_registry();
     let on = |world: &crate::harness::Served| {
-        Jojobot::new(
-            world.ports(),
-            teachings.clone(),
-            registry.clone(),
-)
+        Jojobot::new(world.ports(), teachings.clone(), registry.clone())
     };
     (on(first), on(second))
 }

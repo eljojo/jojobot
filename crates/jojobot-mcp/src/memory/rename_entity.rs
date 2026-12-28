@@ -698,7 +698,7 @@ mod tests {
             mail_world.ports(),
             mail_world.teachings(),
             seeded_registry(),
-);
+        );
         let sid = writing_as(&jojobot);
 
         let result = jojobot

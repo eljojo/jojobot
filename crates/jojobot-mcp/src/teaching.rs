@@ -2089,11 +2089,7 @@ mod tests {
         // `capture` — the MCP verb would consume the session's one teaching
         // itself, leaving nothing for this case to observe.
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            memory.teachings(),
-            seeded_registry(),
-);
+        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -2170,11 +2166,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_returning_an_earlier_days_claim_teaches_answer_today_once() {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            memory.teachings(),
-            seeded_registry(),
-);
+        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -2267,11 +2259,7 @@ mod tests {
     async fn a_page_that_holds_back_the_earlier_claim_leaves_the_teaching_for_the_page_that_shows_it()
      {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            memory.teachings(),
-            seeded_registry(),
-);
+        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -2351,11 +2339,7 @@ mod tests {
     #[tokio::test]
     async fn a_field_only_read_of_older_fields_teaches_answer_today_once() {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            memory.teachings(),
-            seeded_registry(),
-);
+        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         let later = boot_on(&jojobot, "gamma", "2099-01-01").await["session"]["sid"]
@@ -2601,11 +2585,7 @@ mod tests {
     /// the case under test to observe.
     async fn a_seeded_fact_handler() -> (Jojobot, String) {
         let memory = crate::harness::Served::plain();
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            memory.teachings(),
-            seeded_registry(),
-);
+        let jojobot = Jojobot::new(memory.ports(), memory.teachings(), seeded_registry());
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -3025,11 +3005,7 @@ mod tests {
         let teachings = memory.teachings();
         let registry = Arc::new(sid::SessionRegistry::new());
 
-        let first = Jojobot::new(
-            memory.ports(),
-            teachings.clone(),
-            registry.clone(),
-);
+        let first = Jojobot::new(memory.ports(), teachings.clone(), registry.clone());
         make_bot(&first, "gamma").await;
         let opened = booted(&first, "gamma").await;
         let taught = capture_as(&first, &opened, capture_args("alpha", "plays go")).await;
@@ -3044,11 +3020,7 @@ mod tests {
         // A second connection over the same stores and the same registry —
         // what a reconnect is. `resumed` answers the choice this boot is
         // offered rather than starting a fresh session.
-        let second = Jojobot::new(
-            memory.ports(),
-            teachings,
-            registry,
-);
+        let second = Jojobot::new(memory.ports(), teachings, registry);
         let opened_name = run_name(&first, &opened);
         let picked_up = resumed(&second, "gamma").await;
         assert_eq!(

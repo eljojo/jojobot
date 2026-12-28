@@ -1996,7 +1996,7 @@ async fn a_charter_written_during_its_read_is_newer_than_the_read() {
         world.ports(),
         world.teachings(),
         crate::harness::seeded_registry(),
-);
+    );
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let args = json!({"sid": reader, "subject": "bot:otto", "charter": true, "reship": true});
     let answer = handler.call("recall", args).await.expect("recall answers");
@@ -2032,7 +2032,7 @@ async fn a_change_that_lands_while_a_walk_is_answered_is_told_next_and_alone() {
         world.ports(),
         world.teachings(),
         crate::harness::seeded_registry(),
-);
+    );
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let walk = json!({"sid": reader, "subject": "thing:alpha", "follow": {"direction": "in"}});
     let walked = served(&handler, "recall", walk).await;

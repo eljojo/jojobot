@@ -1441,7 +1441,7 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
             crate::harness::Served::plain().ports(),
             served.teachings(),
             registry.clone(),
-)
+        )
         .with_reads(served.reads.clone())
         .with_writes(served.writes.clone())
     };

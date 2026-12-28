@@ -33,7 +33,7 @@ async fn a_cycle_is_blocked_on_both_sides() {
         },
         world.teachings(),
         seeded_registry(),
-);
+    );
     work_with(&jojobot, "work:phi", &[("status", "next")]).await;
     work_with(
         &jojobot,

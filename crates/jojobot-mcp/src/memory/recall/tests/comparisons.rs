@@ -34,7 +34,7 @@ fn staged_shipped() -> (Jojobot, Served) {
         },
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
-);
+    );
     (jojobot, served)
 }
 

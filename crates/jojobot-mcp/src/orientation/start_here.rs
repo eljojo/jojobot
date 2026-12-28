@@ -1280,17 +1280,13 @@ mod tests {
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a date");
 
         let at = |elapsed_secs: i64| {
-            Jojobot::new(
-                served.ports(),
-                teachings.clone(),
-                registry.clone(),
-)
-            .with_reads(served.reads.clone())
-            .with_writes(served.writes.clone())
-            .on_clock(jojobot_domain::clock::Clock::Stated {
-                day,
-                began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
-            })
+            Jojobot::new(served.ports(), teachings.clone(), registry.clone())
+                .with_reads(served.reads.clone())
+                .with_writes(served.writes.clone())
+                .on_clock(jojobot_domain::clock::Clock::Stated {
+                    day,
+                    began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
+                })
         };
 
         let t0 = at(0);
@@ -1349,17 +1345,14 @@ mod tests {
             let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
-                Jojobot::new(
-                    served.ports(),
-                    teachings.clone(),
-                    registry.clone(),
-)
-                .with_reads(served.reads.clone())
-                .with_writes(served.writes.clone())
-                .on_clock(jojobot_domain::clock::Clock::Stated {
-                    day,
-                    began: jiff::Timestamp::now() - jiff::SignedDuration::from_secs(elapsed_secs),
-                })
+                Jojobot::new(served.ports(), teachings.clone(), registry.clone())
+                    .with_reads(served.reads.clone())
+                    .with_writes(served.writes.clone())
+                    .on_clock(jojobot_domain::clock::Clock::Stated {
+                        day,
+                        began: jiff::Timestamp::now()
+                            - jiff::SignedDuration::from_secs(elapsed_secs),
+                    })
             };
             let claim = |resume: Option<&str>| json!({"claim": "dev-dispatch","bot": "gamma","resume": resume.map(str::to_string)});
 
@@ -1571,7 +1564,7 @@ mod tests {
                     self.served.ports(),
                     self.teachings.clone(),
                     self.registry.clone(),
-)
+                )
                 .with_reads(self.served.reads.clone())
                 .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1708,7 +1701,7 @@ mod tests {
                     self.served.ports(),
                     self.teachings.clone(),
                     self.registry.clone(),
-)
+                )
                 .with_reads(self.served.reads.clone())
                 .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {

@@ -20,7 +20,7 @@ pub(crate) fn mailbox_world() -> (Jojobot, Served) {
         served.ports(),
         served.teachings(),
         crate::harness::seeded_registry(),
-)
+    )
     .with_reads(served.reads.clone())
     .with_writes(served.writes.clone());
     (handler, served)
