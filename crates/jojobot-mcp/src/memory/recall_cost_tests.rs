@@ -18,7 +18,6 @@ use serde_json::json;
 use std::sync::Arc;
 
 use crate::harness::{Served, handler_on_searching, json_of, writing_as};
-use crate::memory::testing::SpySearch;
 use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};
@@ -345,7 +344,7 @@ fn quantile(sorted: &[Duration], q: f64) -> Duration {
 #[tokio::test]
 async fn recall_cost_by_shape_on_a_production_sized_world() {
     let memory = Served::plain();
-    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     let seeding = Instant::now();
     let world = seed(&memory, WORK).await;
@@ -405,7 +404,7 @@ async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
     let mut costs = Vec::new();
     for size in [128, 256] {
         let memory = Served::plain();
-        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+        let jojobot = handler_on(&memory);
         writing_as(&jojobot);
         let world = seed(&memory, size).await;
         let handles = (0..ENTRIES_PER_LIST)
@@ -440,7 +439,7 @@ async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
 #[tokio::test]
 async fn kind_list_plan_reads_require_a_subject_or_explicit_keys() {
     let memory = Served::plain();
-    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     seed(&memory, 128).await;
     let args = || json!({"kind": "list","sid": sid.clone(),"reship": true});
@@ -491,7 +490,7 @@ async fn list_browse_read_builds_stay_constant(key: Option<&str>) {
     // Both worlds keep all 720 entry targets; the added work is unlinked.
     for size in [1_024, 2_048] {
         let memory = Served::plain();
-        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+        let jojobot = handler_on(&memory);
         let sid = writing_as(&jojobot);
         seed(&memory, size).await;
         State::reset_read_builds();
@@ -547,7 +546,7 @@ async fn kind_list_ticks_read_builds_stay_constant_when_unrelated_work_doubles()
 #[tokio::test]
 async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     let memory = Served::plain();
-    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     seed(&memory, 128).await;
     let day = "2026-11-02".parse().expect("a day");
@@ -619,7 +618,7 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
 #[tokio::test]
 async fn a_list_plan_reads_no_document_of_a_thing_that_owes_nothing() {
     let memory = Served::plain();
-    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let mut jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     seed(&memory, 128).await;
     let owes_nothing = numbered("work", "gamma", 50);
@@ -655,7 +654,7 @@ async fn a_list_plan_reads_no_document_of_a_thing_that_owes_nothing() {
 #[tokio::test]
 async fn a_record_filter_on_a_named_thing_reads_no_other_document() {
     let memory = Served::plain();
-    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let mut jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     let world = seed(&memory, 128).await;
     let day = "2026-11-02".parse().expect("a day");
@@ -713,7 +712,7 @@ fn walk_of_the_work(sid: &str, offset: Option<u32>) -> serde_json::Value {
 #[tokio::test]
 async fn a_walk_read_past_its_end_is_not_answered_as_an_empty_selection() {
     let memory = Served::plain();
-    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     seed(&memory, 8).await;
 
@@ -733,7 +732,7 @@ async fn a_walk_read_past_its_end_is_not_answered_as_an_empty_selection() {
 #[tokio::test]
 async fn a_walk_read_again_serves_more_things_to_a_page() {
     let memory = Served::plain();
-    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     seed(&memory, 512).await;
     let page = async || {
@@ -759,7 +758,7 @@ async fn a_walk_read_again_serves_more_things_to_a_page() {
 #[tokio::test]
 async fn a_walk_out_of_a_named_thing_reads_no_document_it_cannot_reach() {
     let memory = Served::plain();
-    let mut jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let mut jojobot = handler_on(&memory);
     let sid = writing_as(&jojobot);
     let world = seed(&memory, 128).await;
     let target = numbered("work", "gamma", 40);

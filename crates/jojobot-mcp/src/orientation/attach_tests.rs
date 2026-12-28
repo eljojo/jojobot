@@ -913,10 +913,9 @@ mod tests {
         // Same world, new process: the registry is what a restart empties.
         let restarted = Jojobot::new(
             client.served.ports(),
-            Arc::new(SpySearch::default()),
             client.teachings.clone(),
             Arc::default(),
-        )
+)
         .with_reads(client.served.reads.clone())
         .with_writes(client.served.writes.clone());
 

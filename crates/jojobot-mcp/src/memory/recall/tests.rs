@@ -51,12 +51,6 @@ fn shared_memory() -> crate::harness::Served {
     crate::harness::Served::bare()
 }
 
-/// A handler over a given store and a given search port — the two halves
-/// [`shared_memory`] and a caller-configured [`SpySearch`] let a test hold
-/// apart, where [`handler`] fixes both.
-fn handler_on(memory: crate::harness::Served, search: Arc<SpySearch>) -> Jojobot {
-    crate::harness::handler_on_searching(&memory, search)
-}
 
 /// 🚨 **`near`'s `clock: "happened_at"` reaches the day a thing happened,
 /// through the served surface** — not just the domain arithmetic
@@ -1749,7 +1743,7 @@ async fn a_query_naming_a_displaced_type_names_it_once_in_the_answer() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let jojobot = handler_on(memory.clone());
     memory
         .writes
         .declare_type(
@@ -1793,7 +1787,7 @@ async fn a_query_naming_a_type_never_displaced_names_nothing() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let jojobot = handler_on(memory.clone());
     memory
         .writes
         .declare_type(
@@ -2595,7 +2589,7 @@ mod unlicensed;
 async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
     // Judge PORT: recall_of_a_survivor_names_the_claim_the_merge_did_not_list.
     let memory = crate::harness::Served::plain();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let jojobot = handler_on(memory.clone());
     let sid = writing_as(&jojobot);
     for handle in [
         "person:milhouse",
@@ -2868,7 +2862,7 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
         AppPrincipal, AppSpec, DeployEvent, RECORD_DEPLOY_EVENT, authorize, hash_token, mint_token,
     };
     let memory = crate::harness::Served::plain();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let jojobot = handler_on(memory.clone());
     memory
         .writes
         .add_entity(NewEntity::new(
@@ -3029,7 +3023,7 @@ async fn progress_of_errands(jojobot: &Jojobot) -> Result<serde_json::Value, rmc
 #[tokio::test]
 async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finished_list() {
     let memory = shared_memory();
-    let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+    let jojobot = handler_on(memory.clone());
     a_list_of_three_linked_works(&jojobot, None).await;
 
     let whole = progress_of_errands(&jojobot)
@@ -3308,28 +3302,3 @@ async fn recall_related_finds_the_unlinked_certificate_course() {
     assert!(body.get("related").is_none(), "already linked: {body}");
 }
 
-#[tokio::test]
-async fn a_recall_is_served_when_the_related_read_fails() {
-    let served = shared_memory();
-    let jojobot = handler_on(served, Arc::new(SpySearch::failing_related()));
-    let sid = writing_as(&jojobot);
-    ensure(&jojobot, "event:wagstaff-fair").await;
-    capture_ok(
-        &jojobot,
-        with_args(
-            capture_args(
-                "event:wagstaff-fair",
-                "still need the food-handling certificate",
-            ),
-            json!({"sid": sid.clone()}),
-        ),
-    )
-    .await;
-    let body = recall_json(
-        &jojobot,
-        with_args(recall_args("event:wagstaff-fair"), json!({"sid": sid})),
-    )
-    .await;
-    assert_eq!(body["objects"][0]["id"], "event:wagstaff-fair", "{body}");
-    assert!(body.get("related").is_none(), "{body}");
-}

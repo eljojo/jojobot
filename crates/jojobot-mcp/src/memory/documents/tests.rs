@@ -1439,10 +1439,9 @@ fn two_connections() -> (Jojobot, Jojobot, crate::harness::Served) {
     let on = || {
         Jojobot::new(
             crate::harness::Served::plain().ports(),
-            Arc::new(SpySearch::default()),
             served.teachings(),
             registry.clone(),
-        )
+)
         .with_reads(served.reads.clone())
         .with_writes(served.writes.clone())
     };

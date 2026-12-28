@@ -7,7 +7,6 @@
 use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::testing::SpySearch;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -19,10 +18,9 @@ pub(crate) fn mailbox_world() -> (Jojobot, Served) {
     let served = Served::bare();
     let handler = Jojobot::new(
         served.ports(),
-        Arc::new(SpySearch::default()),
         served.teachings(),
         crate::harness::seeded_registry(),
-    )
+)
     .with_reads(served.reads.clone())
     .with_writes(served.writes.clone());
     (handler, served)

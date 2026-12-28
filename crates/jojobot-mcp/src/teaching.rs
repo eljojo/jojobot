@@ -945,7 +945,6 @@ mod tests {
     use crate::harness::make_bot;
     use crate::harness::with_args;
     use crate::harness::*;
-    use crate::memory::testing::SpySearch;
     use crate::memory::testing::*;
     use crate::session::testing::*;
     use jojobot_domain::testing::*;
@@ -2092,10 +2091,9 @@ mod tests {
         let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             memory.teachings(),
             seeded_registry(),
-        );
+);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -2174,10 +2172,9 @@ mod tests {
         let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             memory.teachings(),
             seeded_registry(),
-        );
+);
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -2272,10 +2269,9 @@ mod tests {
         let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             memory.teachings(),
             seeded_registry(),
-        );
+);
         make_bot(&jojobot, "gamma").await;
         let sid = boot_on(&jojobot, "gamma", "2026-11-08").await["session"]["sid"]
             .as_str()
@@ -2357,10 +2353,9 @@ mod tests {
         let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             memory.teachings(),
             seeded_registry(),
-        );
+);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         let later = boot_on(&jojobot, "gamma", "2099-01-01").await["session"]["sid"]
@@ -2608,10 +2603,9 @@ mod tests {
         let memory = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             memory.teachings(),
             seeded_registry(),
-        );
+);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "person:alpha").await;
@@ -3033,10 +3027,9 @@ mod tests {
 
         let first = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             teachings.clone(),
             registry.clone(),
-        );
+);
         make_bot(&first, "gamma").await;
         let opened = booted(&first, "gamma").await;
         let taught = capture_as(&first, &opened, capture_args("alpha", "plays go")).await;
@@ -3053,10 +3046,9 @@ mod tests {
         // offered rather than starting a fresh session.
         let second = Jojobot::new(
             memory.ports(),
-            Arc::new(SpySearch::default()),
             teachings,
             registry,
-        );
+);
         let opened_name = run_name(&first, &opened);
         let picked_up = resumed(&second, "gamma").await;
         assert_eq!(

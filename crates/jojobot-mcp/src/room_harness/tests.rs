@@ -1,6 +1,5 @@
 use super::*;
 use crate::harness::{held_runs, runs};
-use jojobot_adapters::search::Retrieval;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use jojobot_domain::testing::*;
@@ -8,11 +7,8 @@ use serde_json::json;
 
 async fn room() -> Jojobot {
     let served = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
-    let memory = served.indexed().await;
-    let index = memory.index();
     let handler = Jojobot::new(
         served.ports(),
-        Arc::new(Retrieval::new(index, vec![memory])),
         Arc::new(InMemoryTeachings::new()),
         Arc::new(sid::SessionRegistry::new()),
     );

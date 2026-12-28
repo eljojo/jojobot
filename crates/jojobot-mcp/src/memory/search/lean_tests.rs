@@ -31,15 +31,8 @@ const QUERIES: [(&str, &str); 3] = [
 
 #[tokio::test]
 async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
-    use jojobot_adapters::search::Retrieval;
     let mail_world = crate::harness::Served::bare();
-    let indexed = mail_world.indexed().await;
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
-        mail_world.teachings(),
-        seeded_registry(),
-    );
+    let jojobot = handler_on(&mail_world);
     let sid = writing_as(&jojobot);
     let shared = "damper ".repeat(100);
     let passage = |at| {

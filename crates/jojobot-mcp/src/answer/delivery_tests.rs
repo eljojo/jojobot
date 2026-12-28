@@ -1150,7 +1150,6 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
     use crate::harness::json_of;
     use crate::mailboxes::testing::{mailbox_world, owning};
     use crate::settings::{CALL_BUDGET, TokenSaving};
-    use jojobot_adapters::search::Retrieval;
 
     let (mut handler, world) = mailbox_world();
     let reader = owning(&handler, "otto").await;
@@ -1167,8 +1166,6 @@ async fn s6_search_keeps_native_candidates_until_final_selection() {
         .await;
         addresses.insert(claim["address"].as_str().unwrap().to_string());
     }
-    let indexed = world.indexed().await;
-    handler.search = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
     let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
         handler.teachings.clone(),
     ));
@@ -1997,10 +1994,9 @@ async fn a_charter_written_during_its_read_is_newer_than_the_read() {
     });
     let handler = crate::Jojobot::new(
         world.ports(),
-        search.clone(),
         world.teachings(),
         crate::harness::seeded_registry(),
-    );
+);
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let args = json!({"sid": reader, "subject": "bot:otto", "charter": true, "reship": true});
     let answer = handler.call("recall", args).await.expect("recall answers");
@@ -2034,10 +2030,9 @@ async fn a_change_that_lands_while_a_walk_is_answered_is_told_next_and_alone() {
     });
     let handler = crate::Jojobot::new(
         world.ports(),
-        search,
         world.teachings(),
         crate::harness::seeded_registry(),
-    );
+);
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let walk = json!({"sid": reader, "subject": "thing:alpha", "follow": {"direction": "in"}});
     let walked = served(&handler, "recall", walk).await;

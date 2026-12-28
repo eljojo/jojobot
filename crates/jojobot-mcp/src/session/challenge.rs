@@ -294,10 +294,9 @@ mod tests {
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
         let jojobot = Jojobot::new(
             served.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
             served.teachings(),
             seeded_registry(),
-        )
+)
         .with_reads(served.reads)
         .with_writes(served.writes)
         .on_clock(jojobot_domain::clock::Clock::stating(day()));
@@ -860,10 +859,9 @@ mod tests {
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
             served.ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
             served.teachings(),
             seeded_registry(),
-        )
+)
         .with_reads(served.reads.clone())
         .with_writes(served.writes.clone());
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);

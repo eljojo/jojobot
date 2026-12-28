@@ -32,10 +32,9 @@ fn staged_shipped() -> (Jojobot, Served) {
             sessions: served.sessions.clone(),
             counting: served.counting.clone(),
         },
-        Arc::new(SpySearch::default()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
-    );
+);
     (jojobot, served)
 }
 

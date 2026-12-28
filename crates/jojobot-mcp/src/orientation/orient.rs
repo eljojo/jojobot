@@ -1008,10 +1008,9 @@ mod tests {
         let served = Served::plain().over(FailsFromCommit::wrapping_for(2, Cause::Conflict));
         let jojobot = Jojobot::new(
             served.ports(),
-            Arc::new(SpySearch::default()),
             served.teachings(),
             Arc::new(crate::sid::SessionRegistry::new()),
-        );
+);
         make_bot(&jojobot, "gamma").await;
 
         let booted = json_of(
@@ -1761,10 +1760,9 @@ mod tests {
         let mail_world = crate::harness::Served::bare();
         let unloaded = Jojobot::new(
             mail_world.ports(),
-            Arc::new(SpySearch::default()),
             mail_world.teachings(),
             crate::harness::seeded_registry(),
-        )
+)
         .with_reads(jojobot_domain::log::claims::Reads::new(
             Arc::new(std::sync::Mutex::new(
                 jojobot_domain::log::claims::State::default(),
@@ -1817,10 +1815,9 @@ mod tests {
         let served = crate::harness::Served::bare();
         let seeded = Jojobot::new(
             served.ports(),
-            Arc::new(SpySearch::default()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
-        )
+)
         .with_reads(served.reads)
         .with_writes(served.writes);
         make_box(&seeded, "dev").await;

@@ -431,10 +431,9 @@ fn pair_over(
     let on = |world: &crate::harness::Served| {
         Jojobot::new(
             world.ports(),
-            Arc::new(SpySearch::default()),
             teachings.clone(),
             registry.clone(),
-        )
+)
     };
     (on(first), on(second))
 }

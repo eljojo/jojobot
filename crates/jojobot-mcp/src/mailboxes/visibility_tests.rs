@@ -5,22 +5,12 @@ use crate::harness::with_args;
 use crate::harness::*;
 use crate::mailboxes::testing::*;
 use crate::memory::testing::{capture_args, capture_as, search_args};
-use jojobot_adapters::search::Retrieval;
 use serde_json::json;
 use std::collections::BTreeSet;
 
 async fn chart() -> (Jojobot, [String; 4]) {
     let served = Served::bare();
-    let indexed = served.indexed().await;
-    let retrieval = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
-    let jojobot = Jojobot::new(
-        served.ports(),
-        retrieval,
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    )
-    .with_reads(served.reads)
-    .with_writes(served.writes);
+    let jojobot = handler_on(&served);
     let homer = owning(&jojobot, "homer").await;
     let bart = owning(&jojobot, "bart").await;
     let lisa = owning(&jojobot, "lisa").await;

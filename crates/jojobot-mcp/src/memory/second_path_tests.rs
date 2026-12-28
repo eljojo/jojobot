@@ -57,10 +57,9 @@ async fn real_store(name: &str) -> World {
                 Clock::Real,
             )),
         },
-        Arc::new(SpySearch::default()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
-    );
+);
     World {
         jojobot,
         _store: Some((store, scratch)),

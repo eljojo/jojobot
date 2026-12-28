@@ -696,10 +696,9 @@ mod tests {
         let mail_world = crate::harness::Served::bare_supplying(&crate::provisions());
         let jojobot = Jojobot::new(
             mail_world.ports(),
-            std::sync::Arc::new(SpySearch::default()),
             mail_world.teachings(),
             seeded_registry(),
-        );
+);
         let sid = writing_as(&jojobot);
 
         let result = jojobot

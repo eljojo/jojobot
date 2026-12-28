@@ -59,7 +59,6 @@ use crate::Jojobot;
 use crate::harness::{
     Served, assert_lease_had_lapsed, assert_lease_was_held, json_of, make_bot, run_name, sid_of,
 };
-use crate::memory::testing::SpySearch;
 use crate::session::testing::{Fault, FaultsAppendsNaming};
 
 /// One world: a store whose writes to one thing wait for a gate, which holds the one writer
@@ -92,10 +91,9 @@ impl World {
     fn at(&self, elapsed_secs: i64) -> Jojobot {
         Jojobot::new(
             self.served.ports(),
-            Arc::new(SpySearch::default()),
             self.teachings.clone(),
             self.registry.clone(),
-        )
+)
         .with_reads(self.served.reads.clone())
         .with_writes(self.served.writes.clone())
         .on_clock(jojobot_domain::clock::Clock::Stated {

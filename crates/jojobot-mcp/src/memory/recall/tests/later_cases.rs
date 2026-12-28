@@ -902,17 +902,10 @@ async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
 #[tokio::test]
 async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
     // Judge PORT: roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates.
-    use jojobot_adapters::search::Retrieval;
     use jojobot_domain::memory::NewEntity;
 
     let memory = crate::harness::Served::plain();
-    let indexed = memory.indexed().await;
-    let jojobot = Jojobot::new(
-        memory.ports(),
-        Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
-        memory.teachings(),
-        seeded_registry(),
-    );
+    let jojobot = crate::harness::handler_on(&memory);
     let day = jiff::civil::date(2026, 10, 1);
     for (handle, name, parent, status) in [
         ("project:atlas", "Atlas", None, None),

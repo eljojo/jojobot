@@ -1275,7 +1275,6 @@ mod tests {
     #[tokio::test]
     async fn a_write_other_than_journal_renews_a_role_claim_past_the_old_five_minute_window() {
         let served = crate::harness::Served::bare();
-        let search = Arc::new(SpySearch::default());
         let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
         let registry = Arc::new(crate::sid::SessionRegistry::new());
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a date");
@@ -1283,10 +1282,9 @@ mod tests {
         let at = |elapsed_secs: i64| {
             Jojobot::new(
                 served.ports(),
-                search.clone(),
                 teachings.clone(),
                 registry.clone(),
-            )
+)
             .with_reads(served.reads.clone())
             .with_writes(served.writes.clone())
             .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1348,16 +1346,14 @@ mod tests {
             ("nothing", false),
         ] {
             let served = crate::harness::Served::bare();
-            let search = Arc::new(SpySearch::default());
             let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
                 Jojobot::new(
                     served.ports(),
-                    search.clone(),
                     teachings.clone(),
                     registry.clone(),
-                )
+)
                 .with_reads(served.reads.clone())
                 .with_writes(served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1557,7 +1553,6 @@ mod tests {
     async fn a_poll_of_ones_own_mailbox_renews_the_role_claim_and_no_other_read_does() {
         struct World {
             served: crate::harness::Served,
-            search: Arc<SpySearch>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
@@ -1566,7 +1561,6 @@ mod tests {
                 let served = crate::harness::Served::bare();
                 Self {
                     served,
-                    search: Arc::new(SpySearch::default()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }
@@ -1575,10 +1569,9 @@ mod tests {
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
                     self.served.ports(),
-                    self.search.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
-                )
+)
                 .with_reads(self.served.reads.clone())
                 .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {
@@ -1697,7 +1690,6 @@ mod tests {
     async fn declare_type_amend_journal_and_read_message_renew_the_role_claim() {
         struct World {
             served: crate::harness::Served,
-            search: Arc<SpySearch>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
@@ -1706,7 +1698,6 @@ mod tests {
                 let served = crate::harness::Served::bare();
                 Self {
                     served,
-                    search: Arc::new(SpySearch::default()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }
@@ -1715,10 +1706,9 @@ mod tests {
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
                     self.served.ports(),
-                    self.search.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
-                )
+)
                 .with_reads(self.served.reads.clone())
                 .with_writes(self.served.writes.clone())
                 .on_clock(jojobot_domain::clock::Clock::Stated {

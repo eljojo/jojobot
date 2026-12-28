@@ -959,7 +959,7 @@ mod tests {
     /// answering nothing at all, so the note cannot be riding on a hit.
     #[tokio::test]
     async fn a_search_naming_a_displaced_type_names_it_once_in_the_answer() {
-        let jojobot = handler_with(Arc::new(SpySearch::default()));
+        let jojobot = handler();
         jojobot
             .writes
             .declare_type(
@@ -1004,7 +1004,7 @@ mod tests {
     /// `type_displaced` would pass the case above for the wrong reason.
     #[tokio::test]
     async fn a_search_naming_a_type_never_displaced_names_nothing() {
-        let jojobot = handler_with(Arc::new(SpySearch::default()));
+        let jojobot = handler();
         jojobot
             .writes
             .declare_type(
@@ -1637,7 +1637,7 @@ mod tests {
 
         // The caller's own exclusion is a different absence, and says so.
         let excluded = json_of(
-            &handler_with(Arc::new(SpySearch::default()))
+            &handler()
                 .call(
                     "search",
                     with_args(
@@ -1659,7 +1659,7 @@ mod tests {
 
         // …and so is a query that is about facts to begin with.
         let fact_scoped = json_of(
-            &handler_with(Arc::new(SpySearch::default()))
+            &handler()
                 .call(
                     "search",
                     with_args(
@@ -2274,7 +2274,7 @@ mod tests {
     #[tokio::test]
     async fn a_kind_filter_reports_that_mail_was_left_out() {
         let body = json_of(
-            &handler_with(Arc::new(SpySearch::default()))
+            &handler()
                 .call(
                     "search",
                     with_args(
