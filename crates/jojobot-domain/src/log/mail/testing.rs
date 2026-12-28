@@ -21,7 +21,7 @@ impl Mail {
     pub async fn try_leave(&self, new: NewMessage) -> Result<Posting, MemoryError> {
         let run = new.posted_by_session.clone();
         self.writes
-            .decide(Actor::System("jojobot".into()), run, move |turn| {
+            .decide_mail(Actor::System("jojobot".into()), run, move |turn| {
                 Ok((turn.post(&new, false)?, String::new()))
             })
             .await

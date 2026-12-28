@@ -268,6 +268,16 @@ impl Writes {
         self.decide_as(Rail::Memory, by, run, decide).await
     }
 
+    /// Run a mail write that can change more than the mail family in the same turn.
+    pub async fn decide_mail<T: Send + 'static>(
+        &self,
+        by: Actor,
+        run: Option<String>,
+        decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), MemoryError> + Send + 'static,
+    ) -> Result<T, MemoryError> {
+        self.decide_as(Rail::Mailboxes, by, run, decide).await
+    }
+
     /// [`Self::decide`] of a piece of bookkeeping that no caller asked for, counted apart.
     pub async fn keep(
         &self,
@@ -312,7 +322,7 @@ impl Writes {
             .is_ok_and(|looked| !looked.events.is_empty())
         {
             let act = move |turn: &mut Turn<'_>| Ok((turn.mail(act)?, String::new()));
-            return self.decide_as(Rail::Mailboxes, by, run, act).await;
+            return self.decide_mail(by, run, act).await;
         }
         let end = looked.as_ref().map_or_else(MemoryError::end, |_| End::Ok);
         self.watched

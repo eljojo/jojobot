@@ -211,7 +211,7 @@ impl Jojobot {
         let run = caller.map(|caller| caller.run.clone());
         let posting =
             self.writes
-                .decide(actor.clone(), run.clone().map(|run| run.0), move |turn| {
+                .decide_mail(actor.clone(), run.clone().map(|run| run.0), move |turn| {
                     if let Some(run) = run {
                         // A run that has nothing on its record gets one with its first message.
                         turn.first_write(&run, FRESH_FOCUS)?;
