@@ -152,7 +152,6 @@ async fn flush(writes: &Writes, clock: Clock, batch: Vec<Work>) {
 mod tests {
     use super::*;
     use crate::testing::log_harness::LogHarness;
-    use jojobot_domain::log::sessions::call_counts;
     use jojobot_domain::testing::*;
     use jojobot_domain::usage::CallOutcome;
     use std::sync::Arc;
@@ -175,7 +174,7 @@ mod tests {
         Arc<tokio::sync::Notify>,
     ) {
         let world = LogHarness::boot(&Default::default(), &[]).await;
-        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        let counting = Counting::new(world.writes.clone(), Clock::Real);
         let writer = world.writer();
         let release = Arc::new(tokio::sync::Notify::new());
         let before = writer.submitted_jobs();
@@ -194,7 +193,7 @@ mod tests {
     async fn perf1_counts_batch_until_timer_barrier_capacity_or_shutdown() {
         for trigger in ["timer", "barrier", "capacity", "shutdown"] {
             let world = LogHarness::boot(&Default::default(), &[]).await;
-            let counting = Counting::new(world.sessions.clone(), Clock::Real);
+            let counting = Counting::new(world.writes.clone(), Clock::Real);
             tokio::time::pause();
             let before = world.writer().submitted_jobs();
             counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2026, 11, 1)));
@@ -247,12 +246,17 @@ mod tests {
     fn counted(world: &LogHarness) -> Vec<u64> {
         world
             .sessions
-            .read(|view| call_counts(view.sessions))
-            .unwrap()
-            .unwrap()
-            .into_iter()
-            .map(|count| count.count)
-            .collect()
+            .ask(|view| view.sessions.calls().map(|(_, count)| count).collect())
+    }
+
+    /// Each counted call as its verb, its day and how many there were.
+    fn counted_calls(world: &LogHarness) -> Vec<(String, jiff::civil::Date, u64)> {
+        world.sessions.ask(|view| {
+            view.sessions
+                .calls()
+                .map(|((_, day, verb, _), count)| (verb.clone(), *day, count))
+                .collect()
+        })
     }
 
     /// **A counted call is answered while a slow write holds the writer, and it is counted
@@ -279,10 +283,7 @@ mod tests {
     /// A queued answer retains its instance-local day even when the lane flushes later.
     #[tokio::test]
     async fn latency_counting_keeps_the_answer_day_across_midnight() {
-        use jojobot_domain::log::{
-            RunId,
-            sessions::{Begin, served_days},
-        };
+        use jojobot_domain::log::{RunId, sessions::testing::Begin};
         use jojobot_domain::memory::{EntityId, NewEntity};
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let instance = EntityId("topic:instance".into());
@@ -321,30 +322,25 @@ mod tests {
             .unwrap();
         world
             .sessions
-            .begin(
-                Begin {
-                    run: RunId("tsttst".into()),
-                    bot,
-                    focus: "working".into(),
-                    started_at: answered_at,
-                    timezone: None,
-                    started_on: None,
-                    charter_told: None,
-                },
-                clock.now(),
-            )
-            .await
-            .unwrap();
+            .begin(Begin {
+                run: RunId("tsttst".into()),
+                bot,
+                focus: "working".into(),
+                started_at: answered_at,
+                timezone: None,
+                started_on: None,
+                charter_told: None,
+            })
+            .await;
         let selected = world
             .sessions
-            .read(|view| jojobot_domain::memory::instance::frame_of_state(view.claims))
-            .unwrap();
+            .ask(|view| jojobot_domain::memory::instance::frame_of_state(view.claims));
         assert_eq!(
             selected.iana_name(),
             Some("Etc/GMT+5"),
             "the actual folded record selects the frame"
         );
-        let counting = Counting::new(world.sessions.clone(), clock);
+        let counting = Counting::new(world.writes.clone(), clock);
         counting.count_call(a_call(), CountDay::Answered(answered_at));
         let mut known = a_call();
         known.verb = "search".into();
@@ -352,46 +348,28 @@ mod tests {
         counting.count_call(known, CountDay::Known(stated));
         counting.add_served("tsttst", 17, CountDay::Answered(answered_at));
         counting.settle().await;
-        let (calls, served) = world
-            .sessions
-            .read(|view| {
-                (
-                    call_counts(view.sessions).unwrap(),
-                    served_days(view.sessions),
-                )
-            })
-            .unwrap();
+        let calls = counted_calls(&world);
         assert_eq!(calls.len(), 2);
-        let recall = calls
-            .iter()
-            .find(|count| count.key.verb == "recall")
-            .unwrap();
-        assert_eq!(recall.key.day, answered_on);
-        assert_eq!(recall.count, 1);
-        let search = calls
-            .iter()
-            .find(|count| count.key.verb == "search")
-            .unwrap();
-        assert_eq!(search.key.day, stated, "a known day never changes at flush");
-        assert_eq!(search.count, 1);
-        assert_eq!(served.len(), 1);
-        assert_eq!(served[0].day, answered_on);
-        assert_eq!(served[0].chars, 17);
+        assert!(
+            calls.contains(&("recall".into(), answered_on, 1)),
+            "{calls:?}"
+        );
+        assert!(
+            calls.contains(&("search".into(), stated, 1)),
+            "a known day never changes at flush: {calls:?}"
+        );
+        let served = world.sessions.of("bot:otto")[0].served_on.clone();
+        assert_eq!(served.into_iter().collect::<Vec<_>>(), [(answered_on, 17)]);
     }
     /// A stated day is independent of the lane's clock and of moment conversion.
     #[tokio::test]
     async fn latency_counting_keeps_a_known_day() {
         let world = LogHarness::boot(&Default::default(), &[]).await;
-        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        let counting = Counting::new(world.writes.clone(), Clock::Real);
         counting.count_call(a_call(), CountDay::Known(jiff::civil::date(2000, 1, 1)));
         counting.settle().await;
-        let counts = world
-            .sessions
-            .read(|view| call_counts(view.sessions).unwrap())
-            .unwrap();
-        assert_eq!(counts.len(), 1);
-        assert_eq!(counts[0].key.day, jiff::civil::date(2000, 1, 1));
-        assert_eq!(counts[0].count, 1);
+        let calls = counted_calls(&world);
+        assert_eq!(calls, [("recall".into(), jiff::civil::date(2000, 1, 1), 1)]);
     }
 
     /// **A count is judged when the lane writes it, not when it was queued.** A
@@ -400,7 +378,7 @@ mod tests {
     /// survivor's own count lands.
     #[tokio::test]
     async fn a_count_still_queued_at_a_fold_is_refused_with_the_ones_made_after_it() {
-        use jojobot_domain::log::{RunId, sessions::Begin};
+        use jojobot_domain::log::{RunId, sessions::testing::Begin};
         use jojobot_domain::memory::{EntityId, NewEntity};
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let lisa = EntityId("bot:lisa".into());
@@ -417,22 +395,18 @@ mod tests {
                 .unwrap();
             world
                 .sessions
-                .begin(
-                    Begin {
-                        run: RunId(run.into()),
-                        bot: bot.clone(),
-                        focus: "working".into(),
-                        started_at: now,
-                        timezone: None,
-                        started_on: None,
-                        charter_told: None,
-                    },
-                    now,
-                )
-                .await
-                .unwrap();
+                .begin(Begin {
+                    run: RunId(run.into()),
+                    bot: bot.clone(),
+                    focus: "working".into(),
+                    started_at: now,
+                    timezone: None,
+                    started_on: None,
+                    charter_told: None,
+                })
+                .await;
         }
-        let counting = Counting::new(world.sessions.clone(), Clock::Real);
+        let counting = Counting::new(world.writes.clone(), Clock::Real);
         let of = |bot: &EntityId, verb: &str, run: &str| Call {
             bot: Some(bot.clone()),
             verb: verb.into(),
@@ -466,13 +440,9 @@ mod tests {
         fold.await.expect("the fold runs").expect("the fold lands");
         counting.settle().await;
 
-        let landed: Vec<String> = world
-            .sessions
-            .read(|view| call_counts(view.sessions))
-            .unwrap()
-            .unwrap()
+        let landed: Vec<String> = counted_calls(&world)
             .into_iter()
-            .map(|count| count.key.verb)
+            .map(|(verb, _, _)| verb)
             .collect();
         assert_eq!(landed, ["search"]);
     }

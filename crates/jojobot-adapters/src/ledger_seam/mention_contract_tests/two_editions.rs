@@ -9,7 +9,7 @@ use jiff::civil::date;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::mention::{MARK, followable_words, rendered_fact_after};
-use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 use jojobot_domain::memory::{EntityId, FactAddress, Guarded, MemoryError, Override};
 use jojobot_domain::testing::*;
@@ -71,12 +71,11 @@ fn reads_as(edition: &State, address: &FactAddress, handle: &str, verb: &str) {
 
 /// The details of the claim as search serves them for the word only the new handle holds.
 async fn found(harness: &LogHarness, address: &FactAddress) -> Option<String> {
-    let indexed = harness.indexed().await;
-    let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
-    retrieval
+    harness
+        .reads
         .search(&SearchQuery::text("milhouse"))
-        .await
         .expect("search answers")
+        .hits
         .into_iter()
         .find_map(|hit| match hit {
             Hit::Fact { fact, .. } if fact.address() == *address => fact.details,

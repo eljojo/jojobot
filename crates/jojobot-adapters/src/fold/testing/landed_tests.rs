@@ -1,13 +1,10 @@
-//! **A landed log write remains successful when its projection cannot refresh**
-//! (rule 130), and its follower publishes the exact touched handles once.
+//! **The follower of a landed log write publishes the exact touched handles once.**
 
 use super::*;
-use crate::search::{IndexedMemory, Retrieval};
 use crate::testing::log_harness::LogHarness;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::NewEntity;
-use jojobot_domain::memory::search::{Coverage, Search, SearchQuery};
 use jojobot_domain::testing::*;
 
 fn alpha() -> EntityId {
@@ -21,68 +18,6 @@ async fn seeded(store: &Writes, id: &EntityId, name: &str) {
         .expect("add ok")
         .written()
         .expect("not blocked");
-}
-
-/// A loaded projection whose post-write reader cannot lend the State.
-async fn unavailable_index(world: &LogHarness) -> Arc<IndexedMemory> {
-    let indexed = Arc::new(
-        IndexedMemory::over_reads_that_can_go_blind(world.reads.clone(), world.writer())
-            .expect("index opens"),
-    );
-    indexed.rebuild().await.expect("the trusted State fills");
-    indexed.blind_reads(true);
-    indexed
-}
-
-fn coverage(indexed: &Arc<IndexedMemory>) -> Coverage {
-    Retrieval::new(indexed.index(), vec![indexed.clone()]).memory_coverage()
-}
-
-/// **A committed capture returns its Fact while an unavailable post-write reader
-/// leaves the projection unread.** Recovery reads the claim and fills that projection.
-#[tokio::test]
-async fn a_write_that_lands_and_a_refresh_that_fails_answers_landed_not_failed() {
-    let world = LogHarness::boot(&Default::default(), &[]).await;
-    seeded(&world.writes, &alpha(), "Alpha").await;
-    let indexed = unavailable_index(&world).await;
-    let fact = world
-        .writes
-        .capture(build_new_fact(
-            alpha(),
-            "captured while the fold could not refresh",
-            date(2026, 9, 14),
-        ))
-        .await
-        .expect("a failed projection refresh does not fail a committed write")
-        .written()
-        .expect("capture's landed payload is a Fact");
-    assert_eq!(coverage(&indexed), Coverage::Unread);
-    assert_eq!(fact.content, "captured while the fold could not refresh");
-    assert!(
-        indexed.rebuild_scanned().await.is_err(),
-        "nothing was installed from the State it could not trust: the image is dropped"
-    );
-    assert!(
-        indexed
-            .index()
-            .search(&SearchQuery::text("captured"))
-            .is_err(),
-        "a search is refused while the State cannot be read"
-    );
-
-    // Recovery can read the committed claim and catch the projection up.
-    indexed.blind_reads(false);
-    indexed
-        .rebuild()
-        .await
-        .expect("the trusted State fills again");
-    assert_eq!(coverage(&indexed), Coverage::Loaded);
-    let recalled = world.reads.recall(&alpha()).expect("recall ok");
-    assert!(
-        recalled.iter().any(|f| f.id == fact.id),
-        "the write must be visible in the store even though the fold refresh failed: \
-         {recalled:?}",
-    );
 }
 
 /// Keeps every change the writer delivers.
@@ -114,16 +49,14 @@ fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
         .collect()
 }
 
-/// **A merge the image could not follow still tells the subscribers that a handle
-/// moved**, with both things it touched: other documents name the folded handle,
-/// so the index must read the corpus again and not only the two things.
+/// **A merge tells the subscribers that a handle moved**, with both things it touched: other
+/// documents name the folded handle.
 #[tokio::test]
-async fn a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handle() {
+async fn a_merge_publishes_both_things_and_a_moved_handle() {
     let world = LogHarness::boot(&Default::default(), &[]).await;
     let (survivor, gone) = (alpha(), EntityId::person("person:beta"));
     seeded(&world.writes, &survivor, "Alpha").await;
     seeded(&world.writes, &gone, "Beta").await;
-    let indexed = unavailable_index(&world).await;
     let seen = Arc::new(Delivered::default());
     world
         .writer()
@@ -141,7 +74,6 @@ async fn a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handl
         )
         .await
         .expect("the write lands");
-    assert_eq!(coverage(&indexed), Coverage::Unread);
 
     assert_eq!(
         things_delivered(&seen),
@@ -150,14 +82,13 @@ async fn a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handl
     );
 }
 
-/// **A rename the image could not follow still tells the subscribers which two
-/// handles it touched and that a handle moved.**
+/// **A rename tells the subscribers which two handles it touched and that a handle
+/// moved.**
 #[tokio::test]
-async fn a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_handle() {
+async fn a_rename_publishes_both_handles_and_a_moved_handle() {
     let world = LogHarness::boot(&Default::default(), &[]).await;
     let (old, new) = (alpha(), EntityId::person("person:beta"));
     seeded(&world.writes, &old, "Alpha").await;
-    let indexed = unavailable_index(&world).await;
     let seen = Arc::new(Delivered::default());
     world
         .writer()
@@ -175,7 +106,6 @@ async fn a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_han
         )
         .await
         .expect("the write lands");
-    assert_eq!(coverage(&indexed), Coverage::Unread);
 
     assert_eq!(
         things_delivered(&seen),
@@ -185,7 +115,7 @@ async fn a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_han
 }
 
 /// **A write that went through the log path is followed by the follower**: the things it
-/// touched are published once, so the search index reads them again, and a write that
+/// touched are published once, and a write that
 /// moved a handle says so.
 #[tokio::test]
 async fn a_write_of_the_log_path_publishes_what_it_touched() {

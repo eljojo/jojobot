@@ -629,12 +629,9 @@ async fn a_claim_a_write_returns_renders_the_marks_it_was_stored_with() {
 
 #[tokio::test]
 async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_stack() {
-    use crate::search::Retrieval;
-    use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+    use jojobot_domain::memory::search::{Hit, SearchQuery};
     let harness = LogHarness::boot(&shipped(), &[]).await;
-    let indexed = Arc::new(harness.indexed().await);
     let stack = Store::of(&harness);
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
     stack
         .writes
         .update_entity(
@@ -648,10 +645,11 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
         .written()
         .expect("not blocked");
     for word in ["Weekly", "rounds"] {
-        let hits = retrieval
+        let hits = harness
+            .reads
             .search(&SearchQuery::text(word))
-            .await
-            .expect("search ok");
+            .expect("search ok")
+            .hits;
         assert!(
             hits.iter()
                 .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == loops())),

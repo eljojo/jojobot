@@ -6,13 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use jiff::Timestamp;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::sessions::Sessions;
-use jojobot_domain::memory::{Entity, EntityId, NewEntity};
-use jojobot_domain::session::{SessionError, SessionState};
+use jojobot_domain::memory::{Entity, EntityId, MemoryError, NewEntity};
+use jojobot_domain::session::SessionState;
 use tokio::sync::oneshot;
 
 use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
-use crate::testing::{TestStore, start_run};
+use crate::testing::{TestStore, runs_of, start_run};
 use crate::writer::Writer;
 
 /// A store of its own that holds one bot.
@@ -49,7 +48,7 @@ async fn wrap_without_an_answer(
     label: &str,
     run: &'static str,
     lands: bool,
-) -> (Result<(), SessionError>, Vec<String>) {
+) -> (Result<(), MemoryError>, Vec<String>) {
     let pool = crate::testing::shared_database(label)
         .await
         .expect("a database of its own");
@@ -80,24 +79,16 @@ async fn wrap_without_an_answer(
     (told, marks)
 }
 
-fn sessions(writer: &Writer) -> Sessions {
-    Sessions::over_log(writer.family_port()).serialised_by(writer.serial())
-}
-
 /// Wrap `run`, as the job a served verb is.
 async fn wrap(writer: Writer, run: &'static str) {
     close(writer, run).await.expect("the run wraps");
 }
 
 /// What a wrap of `run` is told.
-async fn close(writer: Writer, run: &'static str) -> Result<(), SessionError> {
-    let sessions = sessions(&writer);
+async fn close(writer: Writer, run: &'static str) -> Result<(), MemoryError> {
+    let runs = runs_of(&writer);
     writer
-        .run_as_a_job(async move {
-            sessions
-                .close(&RunId(run.into()), SessionState::Wrapped, Timestamp::now())
-                .await
-        })
+        .run_as_a_job(async move { runs.wrap(run, Timestamp::now()).await })
         .await
 }
 
@@ -180,25 +171,9 @@ async fn one_batch_that_ends_two_runs_names_both_in_one_mark() {
         },
         at: Timestamp::now(),
     });
-    let sessions = sessions(&writer);
+    let runs = runs_of(&writer);
     writer
-        .run_as_a_job(async move {
-            sessions
-                .log()
-                .execute(
-                    None,
-                    Timestamp::now(),
-                    jojobot_domain::log::projection::Member::Sessions,
-                    move |_| {
-                        Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
-                            events: ends.to_vec(),
-                            answer: ((), String::new()),
-                        })
-                    },
-                )
-                .await
-                .expect("both ends land in one batch");
-        })
+        .run_as_a_job(async move { runs.put(move |_, _| ends.to_vec()).await })
         .await;
     writer.drain().await;
 

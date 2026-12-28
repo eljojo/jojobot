@@ -50,15 +50,34 @@ impl Runs {
     }
 
     async fn turn(&self, act: impl FnOnce(&mut Turn<'_>) + Send + 'static) {
+        self.try_turn(act).await.expect("the log takes the events");
+    }
+
+    async fn try_turn(
+        &self,
+        act: impl FnOnce(&mut Turn<'_>) + Send + 'static,
+    ) -> Result<(), MemoryError> {
         let act = move |turn: &mut Turn<'_>| {
             act(turn);
             Ok::<_, MemoryError>(((), String::new()))
         };
         let by = Actor::System("jojobot".into());
-        self.writes
-            .decide(by, None, act)
-            .await
-            .expect("the log takes the events");
+        self.writes.decide(by, None, act).await
+    }
+
+    /// Wrap a run, and answer what the log said, for a case whose store may not answer.
+    pub async fn wrap(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
+        let change = Change::State {
+            state: SessionState::Wrapped,
+            by: None,
+            displaced_by: None,
+        };
+        let run = RunId(run.into());
+        self.try_turn(move |turn| {
+            turn.file(SessionEvent::SessionChanged { run, change, at })
+                .expect("the event applies");
+        })
+        .await
     }
 
     /// Put what `events` makes of the State on the log.

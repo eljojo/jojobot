@@ -5,12 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jojobot_domain::log::claims::ClaimEvent;
-use jojobot_domain::log::sessions::Begin;
+use jojobot_domain::log::sessions::testing::Begin;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, SealedBatch};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::request;
-use jojobot_domain::session::SessionState;
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::testing::{build_new_fact, build_new_message};
 
@@ -355,22 +354,18 @@ async fn a_snapshot_holds_nothing_of_a_rename_merge_post_or_wrap_that_lands_mean
     }
     let bot = EntityId("bot:epsilon".into());
     let run = jojobot_domain::log::RunId("tsttst".into());
-    let begun = world
+    world
         .sessions
-        .begin(
-            Begin {
-                run: run.clone(),
-                bot: bot.clone(),
-                focus: "fixture".into(),
-                started_at: at(1),
-                timezone: None,
-                started_on: None,
-                charter_told: None,
-            },
-            at(1),
-        )
-        .await
-        .expect("the run begins");
+        .begin(Begin {
+            run,
+            bot: bot.clone(),
+            focus: "fixture".into(),
+            started_at: at(1),
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
 
     let (writes, mail, sessions) = (
         world.writes.clone(),
@@ -410,7 +405,7 @@ async fn a_snapshot_holds_nothing_of_a_rename_merge_post_or_wrap_that_lands_mean
         ))
         .await;
         sessions
-            .close(&begun, SessionState::Wrapped, at(3))
+            .wrap("tsttst", at(3))
             .await
             .expect("the wrap commits");
     })

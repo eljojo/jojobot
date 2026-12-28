@@ -488,17 +488,13 @@ async fn claims_reconcile_keeps_a_shipped_name_the_compared_list_leaves_out() {
 /// through waits for it and gives up.
 ///
 /// **The search assertions are controls and carry none of the proof**: the
-/// operator's own update refreshes the record in the index, and the unrelated add
-/// re-indexes only the entity it names, so they hold with the fix removed. The
 /// listing assertion after the unrelated write is the one the fix moves.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplied_record_in_the_real_store()
  {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
-
-    use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+    use jojobot_domain::memory::search::{Hit, SearchQuery};
 
     let pool = store("claims-import-relist-supplied-name").await;
     let supplied = supplied_view("view:loops");
@@ -514,14 +510,10 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &supplied).await;
 
     // The stack the server serves through: the journaled store that knows what the
-    // build supplies, the fold over it, and the index over it, so a search by the
-    // name is read too.
+    // build supplies and the fold over it, so a search by the name is read too.
     let folded = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
         .folded;
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
-    );
     // The boot opens the ledgers before it fills the fold; an edit is decided over
     // the State they hold.
     folded
@@ -529,8 +521,6 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         .open_ledgers(&pool)
         .await
         .expect("the ledgers open");
-    indexed.rebuild().await.expect("the boot scan reads");
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
     // **The operator names the record through the stack, as the server does**: the
     // write is logged as a claim on the record and filed in the rows under its
@@ -572,11 +562,12 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
             .find(|entity| entity.id == view)
             .map(|entity| (entity.name.clone(), entity.aliases.clone()))
     };
-    let found_by_name = || async {
-        retrieval
+    let found_by_name = || {
+        folded
+            .reads()
             .search(&SearchQuery::text("Weekly"))
-            .await
             .expect("search ok")
+            .hits
             .iter()
             .any(|hit| matches!(hit, Hit::Entity { entity, .. } if entity.id == view))
     };
@@ -587,7 +578,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "the control: the listing wears the operator's name before the unrelated write"
     );
     assert!(
-        found_by_name().await,
+        found_by_name(),
         "the control: a search finds the record by the operator's name before the write"
     );
 
@@ -616,7 +607,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         .written()
         .expect("not blocked");
     assert!(
-        found_by_name().await,
+        found_by_name(),
         "a search by the operator's name no longer finds the record after the unrelated write"
     );
     assert_eq!(
