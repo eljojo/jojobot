@@ -310,6 +310,28 @@ async fn a_restore_whose_outcome_is_unknown_landed_once_with_its_receipt() {
 }
 
 #[tokio::test]
+async fn a_restore_whose_commit_failed_writes_nothing_and_its_resend_restores_once() {
+    let (writes, seam, log) = with_homer_and_an_archived_marge().await;
+    let before = batches(&log).await;
+
+    log.inject(Fault::BetweenMembers).await;
+    let scope = a_call("alpha");
+    let failed = request::within(scope.clone(), restored(&writes, "person:marge")).await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(scope.spent().is_none(), "the id stays unspent");
+    assert_eq!(batches(&log).await, before, "nothing was written");
+    assert!(
+        landed_under_alpha(&seam).is_none(),
+        "the ledger holds no id"
+    );
+
+    request::within(a_call("alpha"), restored(&writes, "person:marge"))
+        .await
+        .expect("the resend restores");
+    assert_eq!(batches(&log).await, before + 1, "restored once");
+}
+
+#[tokio::test]
 async fn a_rename_whose_outcome_is_unknown_landed_once_with_its_receipt() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     lost_once(
