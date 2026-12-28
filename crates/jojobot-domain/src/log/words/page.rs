@@ -77,6 +77,17 @@ impl Words {
         Ok(RankedPage { hits, total })
     }
 
+    /// **The score of a text in a search that has no word**: a page, then a claim, then a thing.
+    /// The score ranks before the day, so a claim's day does not put it ahead of a page.
+    fn without_words(&self, number: u32) -> f32 {
+        match self.texts[&number].0 {
+            Key::Page(_) => 3.0,
+            Key::Claim(_) => 2.0,
+            Key::Thing(_) => 1.0,
+            Key::Letter(_) | Key::Beat(..) => 0.0,
+        }
+    }
+
     /// The better rank first, and texts of one rank by what they are.
     pub(super) fn best_first(
         &self,
@@ -125,11 +136,13 @@ impl Words {
         if terms.is_empty() {
             let mut let_in = let_in;
             match &asked.drawing {
-                Some(drawing) => drawing.iter().for_each(|number| let_in(*number, &[], 0.0)),
+                Some(drawing) => drawing
+                    .iter()
+                    .for_each(|number| let_in(*number, &[], self.without_words(*number))),
                 None => self
                     .texts
                     .keys()
-                    .for_each(|number| let_in(*number, &[], 0.0)),
+                    .for_each(|number| let_in(*number, &[], self.without_words(*number))),
             }
         } else {
             // A handle is an address: its kind alone would let in every thing of the kind.
