@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::log::claims::tests::{Thing, body, object, state_of};
-use crate::log::claims::{ClaimBody, MovedRecord, MovedWrite, tried};
+use crate::log::claims::{MovedRecord, MovedWrite, tried};
 use crate::memory::bot_request::{DESIRED, MODEL};
 use crate::testing::*;
 
@@ -128,11 +128,12 @@ fn a_merge_numbers_a_request_only_when_its_spec_changed() {
             let say = |thing, value| says(thing, DESIRED, value);
             turn.capture(say(ALPHA, stays)).expect("it lands");
             let moved = turn.capture(say(BETA, goes)).expect("it lands");
-            let account = turn
+            let mut account = turn
                 .now
                 .record(&moved)
                 .map(|held| held.claim.clone())
                 .expect("it stands");
+            (account.home, account.label) = (object(ALPHA), "f8".into());
             let write = |key: &str| MovedWrite {
                 record: moved.clone(),
                 key: KeyId(key.into()),
@@ -144,11 +145,7 @@ fn a_merge_numbers_a_request_only_when_its_spec_changed() {
                     turn.admit(vec![
                         ClaimEvent::RecordCreated {
                             record: RecordId("account".into()),
-                            claim: ClaimBody {
-                                home: object(ALPHA),
-                                label: "f8".into(),
-                                ..account
-                            },
+                            claim: account,
                         },
                         ClaimEvent::ObjectsMerged {
                             folded: object(BETA),
