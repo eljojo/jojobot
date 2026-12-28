@@ -1361,7 +1361,7 @@ impl Jojobot {
         });
         match picked.and_then(|picked| show.kept(picked)) {
             Ok(mut parts) => {
-                if show.named.is_some() && !parts.shown.is_empty() {
+                if show.named.is_some() && show.trace.is_none() && !parts.shown.is_empty() {
                     self.put_related(&mut parts).await;
                 }
                 parts.layers.extend(displaced);
