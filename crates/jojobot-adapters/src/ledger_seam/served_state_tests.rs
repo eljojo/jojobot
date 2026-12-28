@@ -317,7 +317,13 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
     );
     let taken: super::Projection =
         serde_json::from_slice(&zstd::stream::decode_all(&blob[..]).unwrap()).unwrap();
-    assert!(!taken.ledger_seen, "the snapshot holds the later write");
+    assert!(
+        taken
+            .ledger
+            .lookup(&actor(), &request_id(), at(1))
+            .is_none(),
+        "the snapshot holds the later write"
+    );
 }
 
 /// Live writes refresh immediately; replay rebuilds once after its last batch.

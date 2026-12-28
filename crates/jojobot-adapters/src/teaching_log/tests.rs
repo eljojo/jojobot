@@ -629,7 +629,6 @@ fn foreign_member() -> Vec<u8> {
         run: made.run,
         session_card: made.session_card,
         request: made.request,
-        part: made.part,
         occurred_at: made.occurred_at,
         written_at: made.written_at,
         imported_source_time: made.imported_source_time,

@@ -360,10 +360,11 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         full.replica
             .projection
             .ledger
-            .request(&request().key)
-            .unwrap()
-            .committed
-            .as_ref()
+            .lookup(
+                &request().key.actor,
+                &request().key.id,
+                jiff::Timestamp::UNIX_EPOCH
+            )
             .unwrap()
             .receipt
             .as_deref(),
@@ -572,10 +573,11 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
             .replica
             .projection
             .ledger
-            .request(&request().key)
-            .unwrap()
-            .committed
-            .as_ref()
+            .lookup(
+                &request().key.actor,
+                &request().key.id,
+                jiff::Timestamp::UNIX_EPOCH
+            )
             .unwrap()
             .receipt
             .as_deref(),

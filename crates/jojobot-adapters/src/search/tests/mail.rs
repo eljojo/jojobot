@@ -32,7 +32,7 @@ async fn a_message_comes_back_in_the_same_ranked_list() {
         "42",
         "…carrying the id read_message takes"
     );
-    assert_eq!(message.mailbox.as_str(), "pm", "…and which box it is in");
+    assert_eq!(message.to.as_str(), "bot:pm", "…and whose it is");
     assert_eq!(
         message.state,
         MessageState::Read,

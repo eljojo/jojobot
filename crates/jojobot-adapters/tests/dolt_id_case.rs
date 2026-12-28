@@ -22,7 +22,7 @@ use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 
 #[derive(Clone)]
 struct Store {
-    folded: Arc<ServedState>,
+    _folded: Arc<ServedState>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
@@ -39,12 +39,8 @@ impl Store {
             writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
                 .serialised_by(writer.serial()),
             reads: folded.reads(),
-            folded,
+            _folded: folded,
         }
-    }
-
-    fn writer(&self) -> jojobot_adapters::writer::Writer {
-        self.folded.writer()
     }
 }
 

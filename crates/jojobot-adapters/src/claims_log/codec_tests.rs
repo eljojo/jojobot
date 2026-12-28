@@ -217,7 +217,6 @@ fn enveloped(payload: ClaimEvent) -> Event<ClaimEvent> {
         run: Some(RunId("run-a".into())),
         session_card: Some(SessionCardId("card-1".into())),
         request: Some(RequestId("request-1".into())),
-        part: Some("part-1".into()),
         occurred_at: "2026-11-05T01:00:00Z".parse().ok(),
         written_at: "2026-11-05T01:00:01Z".parse().ok(),
         imported_source_time: "2026-10-01T00:00:00Z".parse().ok(),
@@ -370,7 +369,6 @@ fn every_kind_of_claims_event_round_trips_with_its_envelope() {
         assert_eq!(read.run, event.run);
         assert_eq!(read.session_card, event.session_card);
         assert_eq!(read.request, event.request);
-        assert_eq!(read.part, event.part);
         assert_eq!(read.occurred_at, event.occurred_at);
         assert_eq!(read.written_at, event.written_at);
         assert_eq!(read.imported_source_time, event.imported_source_time);

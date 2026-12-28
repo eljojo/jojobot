@@ -484,10 +484,6 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
             .has_contact(&RunId("homer-0".into()), "claims"),
         "the snapshot lost the teaching family"
     );
-    assert!(
-        boot.replica.projection.ledger_seen,
-        "the snapshot does not say the log holds a ledger event"
-    );
 }
 
 /// **The State a process serves is the State a replay of its log builds**, so the snapshot a
@@ -509,7 +505,6 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         .unwrap();
     let seam = world.writer().seam().unwrap();
     teach(&seam, "marge", 2).await;
-    let name = EntityId("bot:homer".into());
     world
         .writes
         .capture(build_new_fact(
@@ -536,17 +531,10 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
     let served: serde_json::Value =
         serde_json::from_slice(&zstd::stream::decode_all(&blob[..]).unwrap()).unwrap();
     let replayed = serde_json::to_value(&replayed.replica.projection).unwrap();
-    let differing: Vec<_> = [
-        "teaching",
-        "ledger",
-        "claims",
-        "mail",
-        "sessions",
-        "ledger_seen",
-    ]
-    .into_iter()
-    .filter(|family| served[family] != replayed[family])
-    .collect();
+    let differing: Vec<_> = ["teaching", "ledger", "claims", "mail", "sessions"]
+        .into_iter()
+        .filter(|family| served[family] != replayed[family])
+        .collect();
     assert!(differing.is_empty(), "these families differ: {differing:?}");
     assert_eq!(served, replayed);
 }

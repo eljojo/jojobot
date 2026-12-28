@@ -1124,9 +1124,8 @@ mod tests {
     }
 
     /// **The ledger the harness serves reads the ids its writes spend.** A write under an
-    /// id spends it in its own batch; the ledger answers a lookup of the id under the
-    /// bot, says what the write landed, takes the receipt a `fill` records and answers a
-    /// repeat from it. An id nobody spent is not found.
+    /// id spends it in its own batch; the writes answer a lookup of the id under the
+    /// bot, say what the write landed and keep the answer that `keep_answer` records. An id nobody spent is not found.
     #[tokio::test]
     async fn the_ledger_of_the_harness_reads_the_ids_its_writes_spend() {
         use jojobot_domain::request::{self, RequestId};
@@ -1143,11 +1142,11 @@ mod tests {
                 .written()
                 .expect("the entity is not blocked");
         }
-        let ledger = harness.requests();
         let id = RequestId::parse("alpha").expect("a good id");
         assert!(
-            ledger
-                .lookup(&homer_bot, &id)
+            harness
+                .writes
+                .spent(&homer_bot, &id)
                 .await
                 .expect("the ledger reads")
                 .is_none(),
@@ -1170,33 +1169,29 @@ mod tests {
         .expect("the page commits");
         assert!(scope.spent().is_some(), "the write spent its id");
 
-        let stored = ledger
-            .lookup(&homer_bot, &id)
+        let stored = harness
+            .writes
+            .spent(&homer_bot, &id)
             .await
             .expect("the ledger reads")
             .expect("the spent id is found");
-        assert_eq!(stored.verb, "set_prose");
+        assert_eq!(stored.request.verb, "set_prose");
         assert_eq!(stored.landed, r#"{"handle":"person:homer"}"#);
         assert!(stored.receipt.is_none(), "no answer is filled yet");
 
-        ledger
-            .fill(&scope.receipt(), "the answer")
+        let key = scope.spent().expect("the id is spent").clone();
+        harness
+            .writes
+            .keep_answer(key, "the answer".into())
             .await
             .expect("the receipt is recorded");
-        let filled = ledger
-            .lookup(&homer_bot, &id)
+        let filled = harness
+            .writes
+            .spent(&homer_bot, &id)
             .await
             .expect("the ledger reads")
             .expect("the spent id is found");
         assert_eq!(filled.receipt.as_deref(), Some("the answer"));
-        assert!(
-            ledger
-                .parts(&homer_bot, &id)
-                .await
-                .expect("the ledger reads")
-                .is_empty(),
-            "a whole write has no parts"
-        );
     }
 
     /// A person with a bot to write as.
