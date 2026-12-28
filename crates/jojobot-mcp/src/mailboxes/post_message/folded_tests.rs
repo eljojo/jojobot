@@ -264,6 +264,7 @@ async fn a_post_to_a_folded_bot_with_a_read_that_fails_reaches_the_survivor_or_w
                 json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "the damper is stuck"}),
             )
             .await;
+        let said = format!("{posted:?}");
         let fix_by = match posted {
             Ok(answer) => {
                 let body = json_of(&answer);
@@ -279,7 +280,7 @@ async fn a_post_to_a_folded_bot_with_a_read_that_fails_reaches_the_survivor_or_w
                 .as_ref()
                 .map_or_else(Default::default, |data| data["fix_by"].clone()),
         };
-        assert_eq!(fix_by, "retry", "read {failing}");
+        assert_eq!(fix_by, "retry", "read {failing}: {said}");
         refused += 1;
     }
     assert!(

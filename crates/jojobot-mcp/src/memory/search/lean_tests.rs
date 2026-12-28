@@ -908,16 +908,22 @@ async fn a_claim_above_a_document_hit() -> (Jojobot, String) {
 #[tokio::test]
 async fn a_cut_document_hit_takes_its_document_note_with_it() {
     let asked = |sid: &str| with_args(search_args(), json!({"query": "damper open", "sid": sid}));
-    // One character below the whole answer, taken from a second world built the
-    // same way, so that the last hit is the one that does not fit.
+    // The answer cuts its notes before its hits, so the case walks the ceiling down from
+    // the whole answer to the first one at which a hit goes. Each step has a world of its
+    // own, because a served answer spends its notes.
     let (measured, sid) = a_claim_above_a_document_hit().await;
     let whole = handed(&measured, asked(&sid), None).await;
     assert_eq!(whole["results"].as_array().unwrap().len(), 2, "{whole}");
     assert!(whole["read_the_document"].is_string(), "{whole}");
-    let ceiling = whole.to_string().chars().count() - 1;
-
-    let (jojobot, sid) = a_claim_above_a_document_hit().await;
-    let cut = handed(&jojobot, asked(&sid), Some(ceiling)).await;
+    let mut ceiling = whole.to_string().chars().count();
+    let (jojobot, sid, cut) = loop {
+        ceiling = ceiling.checked_sub(100).expect("a ceiling cuts a hit");
+        let (jojobot, sid) = a_claim_above_a_document_hit().await;
+        let cut = handed(&jojobot, asked(&sid), Some(ceiling)).await;
+        if cut["results"].as_array().unwrap().len() < 2 {
+            break (jojobot, sid, cut);
+        }
+    };
     assert_eq!(cut["results"].as_array().unwrap().len(), 1, "{cut}");
     // Neither served nor named as left out: the note was not a candidate.
     assert!(!cut.to_string().contains("read_the_document"), "{cut}");
