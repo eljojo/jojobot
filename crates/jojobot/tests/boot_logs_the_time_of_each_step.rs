@@ -39,8 +39,8 @@ const STEPS: [&str; 6] = [
     "claims-import",
     "startup-passes",
     "claims-reconcile",
-    "search-memory",
-    "search-mail-and-runs",
+    "search",
+    "stored-records",
 ];
 
 #[tokio::test]
@@ -99,7 +99,7 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         );
     }
 
-    // **A boot fills the search index after it has settled the log.** A log this
+    // **A boot reads the words of the memory after it has settled the log.** A log this
     // boot begins holds no State until then, and a scan before it reads the store
     // one thing at a time: minutes over a store of thousands of things.
     let at = |step: &str| {
@@ -110,30 +110,26 @@ async fn a_boot_logs_the_time_of_every_step_that_touches_the_store() {
         at("claims-import") < at("startup-passes"),
         "startup-passes ran before the log was settled:\n{text}"
     );
-    for step in ["search-memory", "search-mail-and-runs"] {
+    for step in ["search", "stored-records"] {
         assert!(
             at("claims-reconcile") < at(step),
-            "the {step} fill ran before the claims reconcile finished:\n{text}"
+            "the {step} step ran before the claims reconcile finished:\n{text}"
         );
     }
 
-    // **And the corpus is filled**: the step line is logged whether the scan worked
-    // or not, so the case reads the scan's own line and the absence of the warning.
-    assert!(
-        !text.contains("SEARCH INDEX EMPTY"),
-        "the search fill failed:\n{text}"
-    );
-    let built = text
+    // **And the words are read**: the step line is logged whether the read worked
+    // or not, so the case reads the line that only a read that worked writes.
+    let read = text
         .lines()
-        .find(|line| line.contains("search: index built from a full scan"))
-        .unwrap_or_else(|| panic!("no line says the index was built:\n{text}"));
-    let docs: usize = built
-        .split("docs=")
+        .find(|line| line.contains("search: every word of the memory is read"))
+        .unwrap_or_else(|| panic!("no line says the words were read:\n{text}"));
+    let texts: usize = read
+        .split("texts=")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
         .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| panic!("the line names no document count: {built}"));
-    assert!(docs > 0, "the index was built from an empty scan: {built}");
+        .unwrap_or_else(|| panic!("the line names no count of texts: {read}"));
+    assert!(texts > 0, "the words came from an empty memory: {read}");
 
     let mut store = booted.store;
     store.stop().await;
