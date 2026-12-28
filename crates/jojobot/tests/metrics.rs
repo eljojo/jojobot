@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 26] = [
+const SEAM_SITES: [&str; 25] = [
     "admit_behind",
     "admit_import",
     "applied",
