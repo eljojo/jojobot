@@ -307,7 +307,7 @@ async fn search_lean_setting_on_tightens_layers_and_off_keeps_unspent_notes() {
     );
     assert_eq!(lean["results"].as_array().unwrap().len(), 1, "{lean}");
     set_mode(&jojobot, &sid, "bot:otto", "off").await;
-    let normal = answer(&jojobot, "damper", Some(sid)).await;
+    let normal = answer_again(&jojobot, "damper", Some(sid)).await;
     assert!(normal["matching"].is_object(), "{normal}");
     assert!(
         normal["mail"]["note"].is_string(),

@@ -1807,7 +1807,8 @@ mod tests {
                 .await
                 .expect("search ok"),
         );
-        assert_eq!(body["count"], 3);
+        // The claim on the work matches too, by the name of the work.
+        assert_eq!(body["count"], 4, "{body}");
         let results = body["results"].as_array().expect("a list of results");
         // The ranking is not what this case is about, so each hit is found by what it is.
         let of = |kind: &str| {
@@ -1816,7 +1817,11 @@ mod tests {
                 .find(|hit| hit["hit"] == kind)
                 .unwrap_or_else(|| panic!("no {kind} hit: {body}"))
         };
-        let results = [of("entity"), of("fact"), of("prose")];
+        let claim = results
+            .iter()
+            .find(|hit| hit["address"] == "person:alpha#f1")
+            .unwrap_or_else(|| panic!("no claim on the person: {body}"));
+        let results = [of("entity"), claim, of("prose")];
 
         assert_eq!(results[0]["hit"], "entity");
         assert_eq!(results[0]["id"], "work:first-mix");

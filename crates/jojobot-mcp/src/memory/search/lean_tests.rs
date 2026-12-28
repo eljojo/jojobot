@@ -139,6 +139,18 @@ async fn answer(jojobot: &Jojobot, query: &str, sid: Option<String>) -> serde_js
     .await
 }
 
+/// The same search with the hits this run already holds served in full again.
+async fn answer_again(jojobot: &Jojobot, query: &str, sid: Option<String>) -> serde_json::Value {
+    answer_args(
+        jojobot,
+        with_args(
+            search_args(),
+            json!({"query": query, "sid": sid, "reship": true}),
+        ),
+    )
+    .await
+}
+
 async fn answer_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     let mut input = json!({
         "query": args["query"],
@@ -455,7 +467,7 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
         first["details_left_out"]["how_to_ask"].is_string(),
         "{first}"
     );
-    let second = answer(&jojobot, "damper", Some(sid.clone())).await;
+    let second = answer_again(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(first["results"], second["results"]);
     assert!(second.get("read_the_document").is_none(), "{second}");
     if first["corpus"]["note"].is_string() {
@@ -638,7 +650,7 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     let after = crate::session::testing::run_named(&jojobot, run.as_str()).served;
     assert_eq!(after - before, lean.to_string().chars().count() as u64);
     set_search_mode(&jojobot, &sid, "off").await;
-    let normal = answer(&jojobot, "damper", Some(sid.clone())).await;
+    let normal = answer_again(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(normal["results"], lean["results"]);
     assert!(normal["mail"]["note"].is_string(), "{normal}");
     assert!(
@@ -878,33 +890,34 @@ async fn search_counts_describe_only_the_hits_that_stay() {
     assert_eq!(cut["details_left_out"]["count"], 1, "{cut}");
 }
 
-/// **The note that points at a document follows a document hit that stayed.**
-#[tokio::test]
-async fn a_cut_document_hit_takes_its_document_note_with_it() {
+/// The claim and the section of a document that both match, the claim first.
+async fn a_claim_above_a_document_hit() -> (Jojobot, String) {
     // The claim says both asked words and the section one, so the claim ranks first.
     let jojobot = indexed(vec![fact("damper stays open", None)]).await;
-    let home = EntityId("document:alpha".into());
-    jojobot
-        .writes
-        .add_entity(NewEntity::new(
-            home.clone(),
-            "A".repeat(8_000),
-            "user-named",
-        ))
-        .await
-        .expect("the log takes the document")
-        .written()
-        .expect("the document is not blocked");
     let mut section = fact("damper section", None);
-    section.subject = home;
+    section.subject = EntityId("document:alpha".into());
     section.fields.insert("order".into(), "V".into());
     section.fields.insert("level".into(), "2".into());
     section.fields.insert("edges".into(), ";;".into());
     write(&jojobot, section).await;
     let sid = writing_as(&jojobot);
-    let args = with_args(search_args(), json!({"query": "damper open", "sid": sid}));
+    (jojobot, sid)
+}
 
-    let cut = handed(&jojobot, args, Some(12_000)).await;
+/// **The note that points at a document follows a document hit that stayed.**
+#[tokio::test]
+async fn a_cut_document_hit_takes_its_document_note_with_it() {
+    let asked = |sid: &str| with_args(search_args(), json!({"query": "damper open", "sid": sid}));
+    // One character below the whole answer, taken from a second world built the
+    // same way, so that the last hit is the one that does not fit.
+    let (measured, sid) = a_claim_above_a_document_hit().await;
+    let whole = handed(&measured, asked(&sid), None).await;
+    assert_eq!(whole["results"].as_array().unwrap().len(), 2, "{whole}");
+    assert!(whole["read_the_document"].is_string(), "{whole}");
+    let ceiling = whole.to_string().chars().count() - 1;
+
+    let (jojobot, sid) = a_claim_above_a_document_hit().await;
+    let cut = handed(&jojobot, asked(&sid), Some(ceiling)).await;
     assert_eq!(cut["results"].as_array().unwrap().len(), 1, "{cut}");
     // Neither served nor named as left out: the note was not a candidate.
     assert!(!cut.to_string().contains("read_the_document"), "{cut}");
