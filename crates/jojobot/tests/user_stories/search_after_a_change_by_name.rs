@@ -129,36 +129,42 @@ async fn after_a_merge_the_name_that_stays_finds_what_linked_either_one() {
 async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_into() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     let s = s.asking_whole();
-    s.add("document:gamma", "Gamma").await;
-    s.add("document:omega", "Omega").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("bot:omega", "Omega").await;
     s.add("thing:kettle", "Kettle").await;
     s.call(
-        "put_document",
-        json!({"document": "document:gamma", "markdown": "## Care\n\nMind the gasket.\n"}),
+        "set_charter",
+        json!({"bot": "bot:gamma", "prose": "Mind the gasket."}),
     )
     .await;
     s.call(
         "capture",
-        json!({"subject": "document:omega", "content": "lives by the stove",
+        json!({"subject": "bot:omega", "content": "lives by the stove",
                "shape": "about", "object": "thing:kettle",
                "provenance": "testimony"}),
     )
     .await;
     s.call(
         "merge_entities",
-        json!({"duplicate": "document:gamma", "survivor": "document:omega",
+        json!({"duplicate": "bot:gamma", "survivor": "bot:omega",
                "reason": "entered twice"}),
     )
     .await;
 
-    let found = hits(&s, "gasket").await;
+    let found = s
+        .call("search", json!({"query": "gasket", "include_links": true}))
+        .await
+        .json();
+    let found = found["results"].as_array().expect("results").clone();
     assert_eq!(carrying(&found, "gasket"), 1, "{found:?}");
+    assert_eq!(found[0]["hit"], "prose", "{found:?}");
     assert_eq!(carrying(&found, "thing:kettle"), 0, "{found:?}");
 }
 
 #[tokio::test]
 async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("document:kappa", "Kappa").await;
     s.call(
         "put_document",
@@ -167,6 +173,8 @@ async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
     .await;
     s.call("journal", json!({"entry": "started", "focus": "soldering"}))
         .await;
+    let found = hits(&s, "soldering").await;
+    assert!(found.iter().any(|hit| hit["hit"] == "session"), "{found:?}");
     s.call("journal", json!({"entry": "moved on", "focus": "painting"}))
         .await;
     s.wrap("two jobs").await;
