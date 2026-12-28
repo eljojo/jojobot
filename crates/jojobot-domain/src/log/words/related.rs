@@ -54,8 +54,8 @@ impl Words {
             match &self.texts[number].0 {
                 Key::Claim(record) => {
                     let claim = &claims.record(record)?.claim;
-                    let stands = claim.status == FactStatus::Active;
-                    stands.then(|| claims.survivor(&claim.home).clone())
+                    self.stands(record, claim.status)
+                        .then(|| claims.survivor(&claim.home).clone())
                 }
                 Key::Page(object) => Some(object.clone()),
                 _ => None,

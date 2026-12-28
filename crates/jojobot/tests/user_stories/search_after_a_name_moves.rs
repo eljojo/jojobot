@@ -124,3 +124,58 @@ async fn a_question_without_a_word_answers_by_its_filters() {
         );
     }
 }
+
+/// **The page of a merged thing is still found by its words.** The merge leaves it with the thing
+/// it was written on, and no other hit holds them.
+#[tokio::test]
+async fn the_page_of_a_merged_thing_is_found_by_its_words() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("bot:delta", "Delta").await;
+    let charter = json!({"bot": "bot:gamma", "prose": "Tends the marmalade tree."});
+    s.call("set_charter", charter).await;
+    s.merge_entities("bot:gamma", "bot:delta", "the same bot", None)
+        .await;
+    let restarted = story.restarted().await;
+    for s in [&s, &restarted.session_carried_from(&s).await] {
+        let asked = json!({"query": "marmalade", "reship": true});
+        let found = s.call("search", asked).await.json();
+        let results = found["results"].as_array().expect("a list of hits");
+        assert_eq!(results.len(), 1, "{found}");
+        assert_eq!(results[0]["entity"]["id"], "bot:gamma", "{found}");
+    }
+}
+
+/// **A text that names a thing merged twice is found by the name it is read with.**
+#[tokio::test]
+async fn a_thing_merged_twice_is_found_by_the_last_name() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    for (handle, name) in [
+        ("person:apu", "Apu"),
+        ("person:kenny", "Kenny"),
+        ("person:milhouse", "Milhouse"),
+        ("place:leftorium", "Leftorium"),
+    ] {
+        s.add(handle, name).await;
+    }
+    s.fact("place:leftorium", "the till is kept by @person:apu")
+        .await;
+    let mail = s
+        .post("otto", "The till", "ask @person:apu for the key")
+        .await;
+    s.merge_entities("person:apu", "person:kenny", "the same person", None)
+        .await;
+    s.find_including_mail("kenny").await;
+    s.merge_entities("person:kenny", "person:milhouse", "the same person", None)
+        .await;
+    let ask =
+        |name: &str| json!({"query": name, "include_mail": true, "limit": 20, "reship": true});
+    let found = s.call("search", ask("milhouse")).await.json();
+    let results = found["results"].as_array().expect("a list of hits");
+    assert!(
+        results.iter().any(|hit| hit["id"] == mail.as_str()),
+        "{found}"
+    );
+    let said = |hit: &&Value| hit["content"] == "the till is kept by @person:milhouse";
+    assert_eq!(results.iter().filter(said).count(), 1, "{found}");
+}

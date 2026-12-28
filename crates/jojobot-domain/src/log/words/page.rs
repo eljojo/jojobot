@@ -11,7 +11,7 @@ use crate::log::projection::FamilyView;
 use crate::mailbox::visibility::MessageVisibility;
 use crate::memory::search::relevance::{self, Rank};
 use crate::memory::search::{RankedPage, SearchQuery};
-use crate::memory::{Entity, EntityId, FactStatus, MemoryError, guard, guard::MatchReason, kinds};
+use crate::memory::{Entity, EntityId, MemoryError, guard, guard::MatchReason, kinds};
 
 /// A question, with the things it names found once.
 struct Asked<'a> {
@@ -238,10 +238,7 @@ impl Words {
                 let ok = query.typed().is_none()
                     && match query.status {
                         Some(status) => claim.status == status,
-                        // One that was taken back as never true is no answer unless asked for.
-                        None => {
-                            claim.status == FactStatus::Active || !self.taken_back.contains(record)
-                        }
+                        None => self.stands(record, claim.status),
                     }
                     && (query.include_review_marks || !text.bookkeeping)
                     && query

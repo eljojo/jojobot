@@ -14,7 +14,7 @@ use super::shared_map::changed;
 use super::{ObjectId, RecordId, RunId};
 use crate::mailbox::{MessageId, box_name};
 use crate::memory::search::excerpt::Match;
-use crate::memory::{self as memory, EntityId, guard, mention};
+use crate::memory::{self as memory, EntityId, FactStatus, guard, mention};
 
 mod hits;
 mod page;
@@ -115,9 +115,11 @@ impl Words {
             }
         }
         for object in &renamed {
-            let naming = self.naming(view.claims, object).into_iter();
+            // Whatever was merged into it before is read with the survivor's name too.
+            let survivor = view.claims.survivor(object);
+            let naming = self.naming(view.claims, survivor).into_iter();
             stale.extend(naming.map(|number| self.texts[&number].0.clone()));
-            let homed = view.claims.records_homed_on(view.claims.survivor(object));
+            let homed = view.claims.records_homed_on(survivor);
             stale.extend(homed.into_iter().cloned().map(Key::Claim));
             stale.extend([Key::Thing(object.clone()), Key::Page(object.clone())]);
         }
@@ -171,6 +173,11 @@ impl Words {
             .map(|(number, _)| *number)
             .chain(keyed.copied())
             .collect()
+    }
+
+    /// One that was taken back as never true is no answer unless asked for.
+    fn stands(&self, record: &RecordId, status: FactStatus) -> bool {
+        status == FactStatus::Active || !self.taken_back.contains(record)
     }
 
     fn places_of(&self, word: &str) -> &[Place] {
@@ -270,7 +277,8 @@ impl Words {
                 if page.trim().is_empty() {
                     return None;
                 }
-                let named = claims.entity(&claims.own_handle(object)?)?.name;
+                // A merge leaves the page with the thing it was written on.
+                let named = claims.row_worn_by(object)?.name;
                 let now = format!("{named} {page}");
                 Read {
                     now,

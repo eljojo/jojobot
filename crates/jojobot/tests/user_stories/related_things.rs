@@ -45,3 +45,34 @@ async fn a_read_of_the_fair_offers_the_college_until_the_fair_points_at_it() {
         .await
         .never_says("\"id\":\"org:quahog-community-college\"");
 }
+
+/// **A claim that is no longer current still joins the two things it linked.**
+#[tokio::test]
+async fn a_thing_that_an_archived_claim_points_from_is_not_offered() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("event:wagstaff-fair", "Wagstaff Fair").await;
+    s.add("org:quahog-community-college", "Quahog Community College")
+        .await;
+    s.fact(
+        "event:wagstaff-fair",
+        "still need the food-handling certificate",
+    )
+    .await;
+    s.fact(
+        "org:quahog-community-college",
+        "the certificate course takes six weeks",
+    )
+    .await;
+    let link = s
+        .fact_about(
+            "org:quahog-community-college",
+            "gives the lessons for the stalls",
+            "about",
+            "event:wagstaff-fair",
+        )
+        .await;
+    s.supersede(&link).await;
+    s.recall("event:wagstaff-fair")
+        .await
+        .never_says("\"id\":\"org:quahog-community-college\"");
+}

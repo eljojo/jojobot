@@ -87,7 +87,7 @@ impl State {
     }
 
     /// The row of one object under the handle it wears itself, folded away or not.
-    pub(super) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
+    pub(in crate::log) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
         let body = self.objects.get(object)?;
         match self.redirects.contains_key(object) {
             true => self.named_rows([(object, body)]).pop(),
