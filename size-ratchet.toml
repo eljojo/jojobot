@@ -37,8 +37,3 @@ test_file_bytes = 100000
 
 [series]
 base = "deploy-9.2.4"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/search/decorators.rs"]
-step = "9.3.7"
-fate = "delete"

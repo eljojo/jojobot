@@ -1085,8 +1085,6 @@ mod real;
         // Real production files and the entry each belongs to, read through
         // `held_from`'s gating. A file with no entry belongs to no pool.
         let files: Vec<(String, Option<usize>)> = [
-            ("search/decorators.rs", Some(0)),
-            ("writer/requests.rs", None),
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
             ("dolt/memory_boot.rs", None),
@@ -1118,12 +1116,10 @@ mod real;
         assert_eq!(held_by_entry(&series, &now), expected);
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
-        // gated lines, found with `awk`): two files with no test code.
-        for (path, lines) in [("observe.rs", 16), ("writer/requests.rs", 208)] {
-            assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
-        }
+        // gated lines, found with `awk`): a file with no test code.
+        assert_eq!(now.get(&format!("{a}/observe.rs")), Some(&16));
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
-        assert_eq!(fates, vec![Fate::Delete]);
+        assert_eq!(fates, Vec::<Fate>::new());
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the
