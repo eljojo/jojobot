@@ -225,20 +225,18 @@ mod tests {
         assert_eq!(mail_of(&jojobot).counts(&held).new, 1);
         let person = key_of_a_run(&jojobot, "person:milhouse");
 
-        assert_eq!(jojobot.mail_waiting(Some(&bot)).await, Some(1));
-        assert_eq!(jojobot.mail_waiting(Some(&person)).await, None);
-        assert_eq!(
-            jojobot
-                .own_new_count(&EntityId("person:milhouse".into()))
-                .await,
-            None
-        );
-        assert_eq!(
-            jojobot.own_new_count(&EntityId("bot:gamma".into())).await,
-            Some(1)
-        );
+        let waiting = |sid: &str| {
+            let caller = jojobot
+                .caller(Some(sid))
+                .expect("a handle")
+                .expect("a caller");
+            let jojobot = &jojobot;
+            async move {
+                let StatusBar(bar) = jojobot.status_bar_candidate(Some(&caller)).await;
+                bar.get("mail_waiting").cloned()
+            }
+        };
+        assert_eq!(waiting(&bot).await, Some(1.into()));
+        assert_eq!(waiting(&person).await, None);
     }
 }
-
-#[cfg(test)]
-pub(crate) mod testing;

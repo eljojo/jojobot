@@ -133,8 +133,7 @@ async fn dispatched(server: &Jojobot, verb: &str, args: serde_json::Value) -> se
 
 #[tokio::test]
 async fn k3_a_start_sent_again_under_its_request_id_hands_out_no_stored_key() {
-    let (jojobot, served) = handler_staged();
-    let jojobot = jojobot.with_requests(served.requests());
+    let (jojobot, _) = handler_staged();
     ensure(&jojobot, "bot:gamma").await;
     let sid = writing_as_bot(&jojobot, "bot:gamma");
     let start = json!({"bot": "gamma", "resume": "new", "sid": sid, "request_id": "alpha"});
@@ -149,8 +148,7 @@ async fn k3_a_start_sent_again_under_its_request_id_hands_out_no_stored_key() {
 
 #[tokio::test]
 async fn k4_a_code_asked_again_under_one_request_id_is_told_the_first_still_stands() {
-    let (jojobot, served) = handler_staged();
-    let jojobot = jojobot.with_requests(served.requests());
+    let (jojobot, _) = handler_staged();
     ensure(&jojobot, "bot:gamma").await;
     crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
     let sid = writing_as_bot(&jojobot, "bot:gamma");
@@ -163,8 +161,7 @@ async fn k4_a_code_asked_again_under_one_request_id_is_told_the_first_still_stan
 
 #[tokio::test]
 async fn k5_another_run_reusing_the_request_id_of_a_start_writes_its_own_entry() {
-    let (jojobot, served) = handler_staged();
-    let jojobot = jojobot.with_requests(served.requests());
+    let (jojobot, _) = handler_staged();
     ensure(&jojobot, "bot:gamma").await;
     let sid = writing_as_bot(&jojobot, "bot:gamma");
     let start = json!({"bot": "gamma", "resume": "new", "sid": sid, "request_id": "1"});

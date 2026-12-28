@@ -374,6 +374,7 @@ pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
 mod tests {
     use super::*;
     use jojobot_domain::testing::*;
+    use std::sync::Arc;
 
     use jojobot_domain::memory::types::Origin;
 

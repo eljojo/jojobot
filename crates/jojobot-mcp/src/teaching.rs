@@ -942,9 +942,12 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::make_bot;
     use crate::harness::with_args;
     use crate::harness::*;
+    use crate::memory::testing::SpySearch;
     use crate::memory::testing::*;
+    use crate::session::testing::*;
     use jojobot_domain::testing::*;
     use serde_json::json;
 
@@ -3017,6 +3020,77 @@ mod tests {
              {shadow}"
         );
     }
+
+    /// **A run picked up by its name is taught again, and once.** The pick-up
+    /// hands the run to a different agent, which was not taught what the first
+    /// one was, so the ledger of the run starts empty. After that the run is
+    /// taught once like any session.
+    #[tokio::test]
+    async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
+        let memory = crate::harness::Served::plain();
+        let teachings = memory.teachings();
+        let registry = Arc::new(sid::SessionRegistry::new());
+
+        let first = Jojobot::new(
+            memory.ports(),
+            Arc::new(SpySearch::default()),
+            teachings.clone(),
+            registry.clone(),
+        );
+        make_bot(&first, "gamma").await;
+        let opened = booted(&first, "gamma").await;
+        let taught = capture_as(&first, &opened, capture_args("alpha", "plays go")).await;
+        assert!(
+            taught["teaching"]
+                .as_array()
+                .expect("a list")
+                .contains(&serde_json::json!(CLAIMS_TEACHING)),
+            "taught once: {taught}"
+        );
+
+        // A second connection over the same stores and the same registry —
+        // what a reconnect is. `resumed` answers the choice this boot is
+        // offered rather than starting a fresh session.
+        let second = Jojobot::new(
+            memory.ports(),
+            Arc::new(SpySearch::default()),
+            teachings,
+            registry,
+        );
+        let opened_name = run_name(&first, &opened);
+        let picked_up = resumed(&second, "gamma").await;
+        assert_eq!(
+            run_name(&second, &picked_up),
+            opened_name,
+            "a reconnect resumes the same run"
+        );
+
+        let again = capture_as(
+            &second,
+            &picked_up,
+            capture_args("alpha", "and checkers too"),
+        )
+        .await;
+        assert!(
+            again["teaching"]
+                .as_array()
+                .expect("a list")
+                .contains(&serde_json::json!(CLAIMS_TEACHING)),
+            "the agent that took the run over is taught again: {again}"
+        );
+        // The positive the single teaching depends on: the same key writing
+        // again is the same agent, and is not taught a second time.
+        let once = capture_as(
+            &second,
+            &picked_up,
+            capture_args("alpha", "and chess as well"),
+        )
+        .await;
+        assert!(
+            once.get("teaching").is_none(),
+            "taught once after the pick-up, like any session: {once}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -3086,77 +3160,6 @@ mod where_example_tests {
             where_example(&one),
             None,
             "a key with one value asks nothing"
-        );
-    }
-
-    /// **A run picked up by its name is taught again, and once.** The pick-up
-    /// hands the run to a different agent, which was not taught what the first
-    /// one was, so the ledger of the run starts empty. After that the run is
-    /// taught once like any session.
-    #[tokio::test]
-    async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
-        let memory = crate::harness::Served::plain();
-        let teachings = memory.teachings();
-        let registry = Arc::new(sid::SessionRegistry::new());
-
-        let first = Jojobot::new(
-            memory.ports(),
-            Arc::new(SpySearch::default()),
-            teachings.clone(),
-            registry.clone(),
-        );
-        make_bot(&first, "gamma").await;
-        let opened = booted(&first, "gamma").await;
-        let taught = capture_as(&first, &opened, capture_args("alpha", "plays go")).await;
-        assert!(
-            taught["teaching"]
-                .as_array()
-                .expect("a list")
-                .contains(&serde_json::json!(CLAIMS_TEACHING)),
-            "taught once: {taught}"
-        );
-
-        // A second connection over the same stores and the same registry —
-        // what a reconnect is. `resumed` answers the choice this boot is
-        // offered rather than starting a fresh session.
-        let second = Jojobot::new(
-            memory.ports(),
-            Arc::new(SpySearch::default()),
-            teachings,
-            registry,
-        );
-        let opened_name = run_name(&first, &opened);
-        let picked_up = crate::session::testing::resumed(&second, "gamma").await;
-        assert_eq!(
-            run_name(&second, &picked_up),
-            opened_name,
-            "a reconnect resumes the same run"
-        );
-
-        let again = capture_as(
-            &second,
-            &picked_up,
-            capture_args("alpha", "and checkers too"),
-        )
-        .await;
-        assert!(
-            again["teaching"]
-                .as_array()
-                .expect("a list")
-                .contains(&serde_json::json!(CLAIMS_TEACHING)),
-            "the agent that took the run over is taught again: {again}"
-        );
-        // The positive the single teaching depends on: the same key writing
-        // again is the same agent, and is not taught a second time.
-        let once = capture_as(
-            &second,
-            &picked_up,
-            capture_args("alpha", "and chess as well"),
-        )
-        .await;
-        assert!(
-            once.get("teaching").is_none(),
-            "taught once after the pick-up, like any session: {once}"
         );
     }
 }

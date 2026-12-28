@@ -2547,6 +2547,83 @@ mod tests {
         );
         assert_eq!(counts_for(&identified)["handle"], "bot:gamma");
     }
+
+    /// **Another bot's mail is not this boot's to weigh, quarantine included.**
+    /// An agent reading the snapshot cannot act differently for knowing a
+    /// stranger box's fault exists — that is what a sender's own
+    /// `list_sent` is for — so neither the counts nor the quarantine report
+    /// on somebody else's box rides in a boot that is not theirs. The
+    /// per-bot elision marker (`counts_elided`) is gone too: the snapshot
+    /// says once, in `mail.note`, that another bot's counts are never
+    /// shown here, rather than repeating a flag on every bot in the list.
+    #[tokio::test]
+    async fn a_boot_shows_nothing_at_all_about_a_box_that_is_not_its_own() {
+        let jojobot = mailbox_handler();
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        let damaged = send(&jojobot, "delta", "gamma", "a brief").await;
+        let damaged = damaged["id"].as_str().expect("an id").to_string();
+        crate::mailboxes::testing::mail_of(&jojobot)
+            .set_aside(
+                &jojobot_domain::mailbox::MessageId(damaged.clone()),
+                "its record cannot be read",
+            )
+            .await;
+
+        let booted = boot(&jojobot, "gamma").await;
+        // **The positive the absences rest on**: the booting bot is on the board.
+        let mine = bot_entry(&booted, "gamma");
+        assert_eq!(mine["handle"], "bot:gamma", "{booted}");
+        // A named boot lists the bot that booted and counts the rest, so the
+        // colleague is not on the board at all, and nothing about its box is
+        // anywhere in the snapshot.
+        let board = booted["snapshot"]["entities"]["bots"]
+            .as_array()
+            .expect("the bots");
+        assert!(
+            !board.iter().any(|bot| bot["handle"] == "bot:delta"),
+            "a colleague is counted, not listed: {booted}"
+        );
+        assert!(
+            !booted["snapshot"].to_string().contains(&damaged),
+            "a stranger box's fault is not this boot's to report: {booted}"
+        );
+        assert!(
+            booted["snapshot"]["mail"]["note"]
+                .as_str()
+                .is_some_and(|note| !note.trim().is_empty()),
+            "the snapshot must say once that another bot's mail counts are not shown here: \
+             {booted}"
+        );
+    }
+
+    /// **The identity reports unreadable mail in the caller's own box.**
+    /// A clean box has a zero count; damage names the unreadable message.
+    #[tokio::test]
+    async fn a_boots_own_quarantine_counts_unreadable_mail() {
+        let jojobot = mailbox_handler();
+        make_bot(&jojobot, "gamma").await;
+
+        let clean = boot(&jojobot, "gamma").await;
+        let mine = &clean["identity"]["owned_mailbox"];
+        assert!(
+            mine["quarantined"]["count"] == 0,
+            "a clean box has no quarantined messages: {mine}"
+        );
+
+        let damaged = send(&jojobot, "gamma", "gamma", "a brief").await;
+        let damaged = damaged["id"].as_str().expect("an id").to_string();
+        crate::mailboxes::testing::mail_of(&jojobot)
+            .set_aside(
+                &jojobot_domain::mailbox::MessageId(damaged.clone()),
+                "its record cannot be read",
+            )
+            .await;
+        let dirty = boot(&jojobot, "gamma").await;
+        let mine = &dirty["identity"]["owned_mailbox"];
+        assert_eq!(mine["quarantined"]["count"], 1, "{mine}");
+        assert_eq!(mine["quarantined"]["ids"][0], damaged);
+    }
 }
 
 /// **Skills are listed, never shipped, and fetched by name through the door
@@ -2889,82 +2966,5 @@ mod essay_for_boot_budget {
             "the note names the call and the literal word that reaches the opening paragraphs: \
              {note}"
         );
-    }
-
-    /// **Another bot's mail is not this boot's to weigh, quarantine included.**
-    /// An agent reading the snapshot cannot act differently for knowing a
-    /// stranger box's fault exists — that is what a sender's own
-    /// `list_sent` is for — so neither the counts nor the quarantine report
-    /// on somebody else's box rides in a boot that is not theirs. The
-    /// per-bot elision marker (`counts_elided`) is gone too: the snapshot
-    /// says once, in `mail.note`, that another bot's counts are never
-    /// shown here, rather than repeating a flag on every bot in the list.
-    #[tokio::test]
-    async fn a_boot_shows_nothing_at_all_about_a_box_that_is_not_its_own() {
-        let jojobot = mailbox_handler();
-        make_bot(&jojobot, "gamma").await;
-        make_bot(&jojobot, "delta").await;
-        let damaged = send(&jojobot, "delta", "gamma", "a brief").await;
-        let damaged = damaged["id"].as_str().expect("an id").to_string();
-        crate::mailboxes::testing::mail_of(&jojobot)
-            .set_aside(
-                &jojobot_domain::mailbox::MessageId(damaged.clone()),
-                "its record cannot be read",
-            )
-            .await;
-
-        let booted = boot(&jojobot, "gamma").await;
-        // **The positive the absences rest on**: the booting bot is on the board.
-        let mine = bot_entry(&booted, "gamma");
-        assert_eq!(mine["handle"], "bot:gamma", "{booted}");
-        // A named boot lists the bot that booted and counts the rest, so the
-        // colleague is not on the board at all, and nothing about its box is
-        // anywhere in the snapshot.
-        let board = booted["snapshot"]["entities"]["bots"]
-            .as_array()
-            .expect("the bots");
-        assert!(
-            !board.iter().any(|bot| bot["handle"] == "bot:delta"),
-            "a colleague is counted, not listed: {booted}"
-        );
-        assert!(
-            !booted["snapshot"].to_string().contains(&damaged),
-            "a stranger box's fault is not this boot's to report: {booted}"
-        );
-        assert!(
-            booted["snapshot"]["mail"]["note"]
-                .as_str()
-                .is_some_and(|note| !note.trim().is_empty()),
-            "the snapshot must say once that another bot's mail counts are not shown here: \
-             {booted}"
-        );
-    }
-
-    /// **The identity reports unreadable mail in the caller's own box.**
-    /// A clean box has a zero count; damage names the unreadable message.
-    #[tokio::test]
-    async fn a_boots_own_quarantine_counts_unreadable_mail() {
-        let jojobot = mailbox_handler();
-        make_bot(&jojobot, "gamma").await;
-
-        let clean = boot(&jojobot, "gamma").await;
-        let mine = &clean["identity"]["owned_mailbox"];
-        assert!(
-            mine["quarantined"]["count"] == 0,
-            "a clean box has no quarantined messages: {mine}"
-        );
-
-        let damaged = send(&jojobot, "gamma", "gamma", "a brief").await;
-        let damaged = damaged["id"].as_str().expect("an id").to_string();
-        crate::mailboxes::testing::mail_of(&jojobot)
-            .set_aside(
-                &jojobot_domain::mailbox::MessageId(damaged.clone()),
-                "its record cannot be read",
-            )
-            .await;
-        let dirty = boot(&jojobot, "gamma").await;
-        let mine = &dirty["identity"]["owned_mailbox"];
-        assert_eq!(mine["quarantined"]["count"], 1, "{mine}");
-        assert_eq!(mine["quarantined"]["ids"][0], damaged);
     }
 }

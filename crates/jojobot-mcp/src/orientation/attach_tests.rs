@@ -3901,7 +3901,6 @@ mod tests {
         served.damage_the_merge_chain_of("bot-request:theta");
 
         let gamma = EntityId("bot:gamma".into());
-        let epsilon = EntityId("bot:epsilon".into());
         let runs = runs_of(&jojobot, "gamma").len();
         for args in [
             json!({"bot": "gamma","resume": "new","offer_code": sent.clone()}),

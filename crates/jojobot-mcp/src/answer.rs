@@ -1433,12 +1433,5 @@ mod tests {
         }
         assert_eq!(FixBy::KEY, "fix_by");
         assert_eq!(FixBy::Retry.as_token(), "retry");
-        let mut body = serde_json::json!({"status": "blocked"});
-        WayForward::mailbox_store_failure("the store failed").write_into(&mut body);
-        assert_eq!(
-            body["fix_by"].as_str(),
-            Some("retry"),
-            "a mailbox storage failure wears retry: {body}"
-        );
     }
 }

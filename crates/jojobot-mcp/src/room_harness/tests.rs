@@ -3,6 +3,7 @@ use crate::harness::held_runs;
 use jojobot_adapters::search::Retrieval;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
+use jojobot_domain::testing::*;
 use serde_json::json;
 
 async fn room() -> Jojobot {
