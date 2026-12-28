@@ -237,6 +237,36 @@ fn without_the_row_writes(before: &mut Value, after: &mut Value) {
     }
 }
 
+/// One line for each field that differs, so a reader of a red gate sees the field and not
+/// the two whole answers. A long value is cut.
+fn parts(path: &str, was: &Value, now: &Value) -> String {
+    let under = |name: &str, was: Option<&Value>, now: Option<&Value>| {
+        let path = format!("{path}/{name}");
+        match (was, now) {
+            (Some(was), Some(now)) if was == now => String::new(),
+            (Some(was), Some(now)) => parts(&path, was, now),
+            (Some(was), None) => format!("\n  {path}: was {} now absent", cut(was)),
+            (None, Some(now)) => format!("\n  {path}: was absent now {}", cut(now)),
+            (None, None) => String::new(),
+        }
+    };
+    match (was, now) {
+        (Value::Object(was), Value::Object(now)) => was
+            .keys()
+            .chain(now.keys().filter(|key| !was.contains_key(*key)))
+            .map(|key| under(key, was.get(key), now.get(key)))
+            .collect(),
+        (Value::Array(was), Value::Array(now)) => (0..was.len().max(now.len()))
+            .map(|at| under(&at.to_string(), was.get(at), now.get(at)))
+            .collect(),
+        _ => format!("\n  {path}: was {} now {}", cut(was), cut(now)),
+    }
+}
+
+fn cut(value: &Value) -> String {
+    value.to_string().chars().take(200).collect()
+}
+
 /// Every difference, one line each. Empty means the two sides hold the same.
 pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
     let added = added(old, new);
@@ -277,7 +307,7 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
                     }
                 }
                 if before != after {
-                    found.push(format!("changed: {key}\n  was {before}\n  now {after}"));
+                    found.push(format!("changed: {key}{}", parts("", &before, &after)));
                 }
             }
         }
