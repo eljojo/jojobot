@@ -301,6 +301,7 @@ pub struct Dolt {
     /// What the server wrote to its own stderr, the last lines of it, kept for
     /// as long as the store is up. A refused statement is answered with the
     /// store's words kept out (rule 53), and this is where a test reads them.
+    #[cfg_attr(not(test), allow(dead_code))]
     stderr: StderrTail,
 }
 

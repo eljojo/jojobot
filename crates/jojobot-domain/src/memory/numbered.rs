@@ -16,8 +16,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(any(test, feature = "testing"))]
+use super::FormerHandle;
 use super::guard::{EntityMatch, MatchReason};
-use super::{Entity, EntityId, FormerHandle, MemoryError};
+use super::{Entity, EntityId, MemoryError};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
