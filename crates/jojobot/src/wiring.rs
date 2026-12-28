@@ -1,7 +1,7 @@
 //! **The decorator assembly every `AppState` is built from.**
 //!
 //! Both the binary and the story harness need the same stack of decorators
-//! wrapping the bare stores — the search index, and the mention resolvers
+//! wrapping the bare stores — the mention resolvers
 //! rule 260 depends on. Splitting that assembly by hand between two files is
 //! how it drifted once already: the harness built its mailboxes and sessions
 //! straight off the bare stores, with no mention decorator between them and
@@ -11,8 +11,6 @@
 //! layer, and dropping it there breaks both at once.
 //!
 //! The claims log supplies the State behind concrete read and write handles.
-//! [`assemble_index`] builds search over those reads and the writer's publication.
-//! [`assemble_ports`] indexes mail and session runs over the writer's shared State.
 //! Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
@@ -22,12 +20,10 @@ use std::sync::Arc;
 use anyhow::Context;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::search::Search;
 use jojobot_domain::teaching::Teachings;
 
 /// **The newest stamp the replayed families hold on `day` or after it**, which a stated
@@ -103,41 +99,6 @@ pub fn open_provisioned(reads: &Reads, supplied: Provisions) -> anyhow::Result<(
     Ok(())
 }
 
-/// **The search index over the claims State alone**: it reads every document through the
-/// served state's reads, behind the gate and the lease gate it holds, and takes what a write
-/// touched from the writer's publication. It names no memory port. The served boot builds
-/// its index here; test fixtures use the same concrete log read handle.
-pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>> {
-    Ok(Arc::new(
-        IndexedMemory::over_reads(served.reads(), served.writer())
-            .context("opening the search index")?,
-    ))
-}
-
-/// The three ports left, wrapped in the decorators every jojobot serves
-/// through, once memory is already open.
-pub struct Wired {
-    /// The lane a call's count and served characters are queued on, written to the
-    /// sessions log as one batch.
-    pub counting: Arc<jojobot_adapters::counting::Counting>,
-    /// The one port over memory, mail and the runs, brought level with the State before
-    /// every answer.
-    pub search: Arc<dyn Search>,
-}
-
-/// **Stage two: the port over memory, mail and the runs.** The index hears every write the writer
-/// publishes, and reads what changed before search answers.
-pub fn assemble_ports(
-    indexed: Arc<IndexedMemory>,
-    writes: jojobot_domain::log::claims::Writes,
-    clock: Clock,
-) -> Wired {
-    Wired {
-        counting: Arc::new(jojobot_adapters::counting::Counting::new(writes, clock)),
-        search: Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
-    }
-}
-
 /// Where the SQL store keeps its data — **the service manager's answer, not
 /// this binary's**. With a dynamic user the real path is systemd's to choose
 /// and `STATE_DIRECTORY` is the stable name it hands over; the store sits in
@@ -177,8 +138,6 @@ pub struct Booted {
     pub writes: jojobot_domain::log::claims::Writes,
     /// What `AppState.reads` is: the fold's reads of the writer's State.
     pub reads: jojobot_domain::log::claims::Reads,
-    /// What `AppState.search` is.
-    pub search: Arc<dyn Search>,
     /// The counting lane over the sessions log, settled before the store stops.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// What `AppState.teachings` is.
@@ -206,37 +165,16 @@ fn renewals_failure(why: &jojobot_domain::memory::MemoryError) -> String {
     )
 }
 
-/// **The search index's fill**: a full scan of the memory the fold serves. It reads
-/// the claims State, so it runs once the ledgers are open: before that the State holds no
-/// claims and every document is read from the store one thing at a time.
-async fn fill_search(indexed: &IndexedMemory) {
-    match timed("search-memory", indexed.rebuild_scanned()).await {
-        Ok(scan) => {
-            tracing::info!(docs = scan.len(), "search: index built from a full scan");
-            report_stored_records_over_the_ceiling(&scan);
-        }
-        Err(e) => tracing::warn!(
-            error = %e,
-            "SEARCH INDEX EMPTY — the boot scan failed, so `search` sees only what this process \
-             writes from here on. The memory verbs are unaffected; restart once the store is \
-             reachable to get a full index."
-        ),
+/// **Read every word there is before anybody asks**, and say which stored records no answer can
+/// carry whole. A reading that fails is made again by the first question.
+async fn read_words(reads: &jojobot_domain::log::claims::Reads) {
+    match timed("search", async { reads.read_words() }).await {
+        Ok(texts) => tracing::info!(texts, "search: every word of the memory is read"),
+        Err(e) => tracing::warn!(error = %e, "the words of the memory could not be read"),
     }
-}
-
-/// **The fill of the mail and the runs in the search index.** Their words name things, which
-/// the claims State renders, so it runs once the ledgers are open. Every bot's runs are
-/// indexed and each caller is served only its own.
-async fn fill_words_search(indexed: &IndexedMemory) {
-    let read = timed("search-mail-and-runs", async {
-        indexed.index().read_words()
-    });
-    if let Err(e) = read.await {
-        tracing::warn!(
-            error = %e,
-            "the mail and the runs could not be read into the search index; the next search \
-             reads them again, and refuses if it cannot"
-        );
+    match timed("stored-records", async { reads.scan() }).await {
+        Ok(scan) => report_stored_records_over_the_ceiling(&scan),
+        Err(e) => tracing::warn!(error = %e, "the stored records were not measured"),
     }
 }
 
@@ -457,13 +395,6 @@ pub async fn boot_store_observed(
 
     let heartbeat = HeartbeatHome::open(store.pool().clone(), clock);
 
-    // **Wrapped in the decorators the story harness shares too** — see this
-    // module's own doc for why this is two stages rather than one. The search
-    // projection sits in FRONT of the store, so every write through the port
-    // keeps the index current. Boot is a plain full re-scan — and a failed
-    // scan is not fatal: the store is the truth, and refusing to start
-    // because a projection couldn't be built is worse than a thin `search`.
-    // It says so loudly instead.
     let served = ServedState::over(writer);
     // **The renewals are laid over the State before anything reads a role or appends**: a
     // renewal is no event, so the State of the log alone serves a role at its claim.
@@ -474,7 +405,6 @@ pub async fn boot_store_observed(
             tracing::error!("{line}");
             anyhow::anyhow!("{line}")
         })?;
-    let indexed = assemble_index(&served)?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.
@@ -502,21 +432,16 @@ pub async fn boot_store_observed(
     // findings and the heartbeat home are the store's, given to the handle because the
     // domain reaches no store.
     //
-    // **The layer that follows a write follows it here**: the served state publishes what
-    // changed, so the search index reads it again. Each write is timed on the memory rail, and
-    // the mcp layer times the verb a caller named.
+    // Each write is timed on the memory rail, and the mcp layer times the verb a caller named.
     let writes = served
         .writes(clock, &heartbeat)
         .watched_by(observation.clone());
     let writes = if pushing { writes.pushing() } else { writes };
 
-    // **Wrapped in the same decorators the story harness shares** — see this
-    // module's own doc.
-    let wired = assemble_ports(indexed.clone(), writes.clone(), clock);
-
-    // **The retrieval port brings the index level before it answers**, so a search finds the
-    // writes that landed before it or refuses.
-    let search = wired.search;
+    let counting = Arc::new(jojobot_adapters::counting::Counting::new(
+        writes.clone(),
+        clock,
+    ));
 
     timed(
         "startup-passes",
@@ -546,19 +471,15 @@ pub async fn boot_store_observed(
         }
     }
 
-    // **The search index fills from the State once the reconcile above has bound what this
-    // build supplies**, so every supplied record is in it. The ledgers are open and the State
-    // holds every claim. The mail and run search indexes fill beside it, because a mention
-    // in either is rendered from that State.
-    fill_search(&indexed).await;
-    fill_words_search(&indexed).await;
+    // The words are read once the reconcile above has bound what this build supplies, so every
+    // supplied record is among them.
+    read_words(&served.reads()).await;
 
     Ok(Booted {
         store,
         writes,
         reads: served.reads(),
-        search,
-        counting: wired.counting.clone(),
+        counting,
         teachings,
         registry: Arc::default(),
         clock,
@@ -844,9 +765,7 @@ mod tests {
             .expect("add ok")
             .written()
             .expect("not blocked");
-        let indexed = Arc::new(world.indexed().await);
-        let writer = indexed.writer();
-        let wired = assemble_ports(indexed, world.writes.clone(), Clock::Real);
+        let writer = world.writer();
         let runs = world.sessions.clone();
         let run = RunId("ab12".into());
         let at = jiff::Timestamp::UNIX_EPOCH;
@@ -869,13 +788,13 @@ mod tests {
             hits.iter()
                 .any(|hit| matches!(hit, Hit::Session { session, .. } if session.as_str() == run.0))
         };
-        assert!(finds(&wired.search.search(&query("cobalt")).await.unwrap()));
+        assert!(finds(&world.reads.search(&query("cobalt")).unwrap().hits));
         assert!(
-            wired
-                .search
+            world
+                .reads
                 .search(&query("periwinkle"))
-                .await
                 .unwrap()
+                .hits
                 .is_empty()
         );
 
@@ -891,9 +810,9 @@ mod tests {
         writer.drain().await;
 
         assert!(finds(
-            &wired.search.search(&query("periwinkle")).await.unwrap()
+            &world.reads.search(&query("periwinkle")).unwrap().hits
         ));
-        assert!(finds(&wired.search.search(&query("cobalt")).await.unwrap()));
+        assert!(finds(&world.reads.search(&query("cobalt")).unwrap().hits));
         // A completed edit remains an ordinary, independently published write.
         let edited = run.clone();
         runs.put(move |held, _| {
@@ -915,9 +834,7 @@ mod tests {
             }]
         })
         .await;
-        assert!(finds(
-            &wired.search.search(&query("cerulean")).await.unwrap()
-        ));
+        assert!(finds(&world.reads.search(&query("cerulean")).unwrap().hits));
     }
 
     /// Whether `now` is within five minutes of a midnight in UTC or in either zone

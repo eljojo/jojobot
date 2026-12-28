@@ -14,6 +14,7 @@ pub mod projection;
 pub mod sessions;
 pub(crate) mod shared_map;
 pub mod watch;
+pub(crate) mod words;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -56,7 +56,7 @@ type Place = (Timestamp, u64, MessageId);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct State {
-    letters: SharedMap<MessageId, Letter>,
+    pub(in crate::log) letters: SharedMap<MessageId, Letter>,
     to: SharedMap<ObjectId, BTreeSet<Place>>,
     from: SharedMap<String, BTreeSet<Place>>,
     replaced_by: SharedMap<MessageId, MessageId>,

@@ -67,18 +67,9 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
             .written()
             .unwrap();
     }
-    let indexed = Arc::new(harness.indexed().await);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let state = support::app_state::app_state(
-        addr,
-        harness.reads.clone(),
-        harness.writes.clone(),
-        Arc::new(jojobot_adapters::search::Retrieval::new(
-            indexed.index(),
-            vec![indexed],
-        )),
-    );
+    let state = support::app_state::app_state(addr, harness.reads.clone(), harness.writes.clone());
     jojobot::wiring::run_startup_passes(&state.writes, &state.reads, &state.clock).await;
     let stop = CancellationToken::new();
     let app = jojobot::build_app(state, stop.clone());

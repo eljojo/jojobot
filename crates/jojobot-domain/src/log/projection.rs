@@ -72,8 +72,7 @@ pub struct FamilyView<'a> {
 }
 
 /// The families retained by a batch while its earlier claims are applied.
-#[derive(Clone)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Default)]
 pub struct FamilyImage {
     teaching: Arc<crate::teaching::events::State>,
     ledger: Arc<crate::request::events::State>,
@@ -163,6 +162,11 @@ pub trait FamilyLender: Send + Sync {
     /// behind its log keeps the default.
     fn ready(&self) -> bool {
         true
+    }
+
+    /// Whether a write is out whose outcome nobody knows yet: the State may lack what it wrote.
+    fn unsettled(&self) -> bool {
+        false
     }
 
     /// Run `read` on the State as it stands, for a call that passed

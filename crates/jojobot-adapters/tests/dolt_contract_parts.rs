@@ -9,11 +9,9 @@
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::memory::testing::contract as memory;
-use std::sync::Arc;
 
 /// **One part of a contract, on a database of its own.**
 ///
@@ -203,32 +201,15 @@ jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", wo
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_15 = 15,
 );
 
-/// **…and the same contract including retrieval**, with the search projection
-/// over this store. One test per part; see [`one_part_of_the_contract`].
-///
-/// It is the one thing `run_all` cannot reach: `scan` feeds the projection and
-/// no verb a caller calls returns it, so a scan that came back empty would
-/// leave every case above green and every search answer wrong. The projection
-/// itself is unchanged — it sits above the port and does not care which store
-/// answers, which is the claim this case actually tests.
+/// **…and the same contract including retrieval**: the words of the same store's memory. One
+/// test per part; see [`one_part_of_the_contract`].
 async fn indexed_contract_part(part: usize) {
     let expected = memory::searchable_part_share(part);
     one_part_of_the_contract("memory-indexed", part, expected, move |pool| async move {
-        // The index reads the claims State the served writes land in, and the writer that
-        // owns it publishes each write to the index.
-        let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
-        let indexed = Arc::new(
-            IndexedMemory::over_reads(opened.reads.clone(), opened.writer())
-                .expect("the search index opens"),
-        );
-        indexed.rebuild().await.expect("the boot scan reads");
-        memory::run_part_searchable(
-            &opened.port(),
-            &Retrieval::new(indexed.index(), vec![]),
-            part,
-            memory::PARTS,
-        )
-        .await
+        let port = jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .port();
+        memory::run_part_searchable(&port, port.reads(), part, memory::PARTS).await
     })
     .await;
 }

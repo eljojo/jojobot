@@ -61,7 +61,6 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
             writes: stack.harness.writes.clone(),
             counting: stack.harness.counting.clone(),
         },
-        stack.search.clone(),
         teachings.clone(),
         stack.registry.clone(),
     );

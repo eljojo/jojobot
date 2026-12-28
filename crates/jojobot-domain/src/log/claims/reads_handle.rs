@@ -10,11 +10,13 @@
 //! behind its log) the read is an error, not a read of the store: there is no store
 //! beneath.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::State;
 use crate::log::mail::Post;
 use crate::log::projection::{FamilyLender, FamilyView};
+use crate::log::words::{self, Words};
+use crate::memory::search::{EntityRef, RankedPage, SearchQuery, excerpt};
 #[cfg(feature = "testing")]
 mod faults;
 mod held;
@@ -38,6 +40,8 @@ pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 pub struct Reads {
     lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
+    /// The index of every word the memory says. A question brings it level.
+    pub(super) words: Arc<Mutex<Words>>,
     /// What a case puts into a read. Compiled with the `testing` feature alone, so a
     /// served build has neither the field nor the check.
     #[cfg(feature = "testing")]
@@ -54,6 +58,7 @@ impl Reads {
         Reads {
             lender,
             gate,
+            words: Default::default(),
             #[cfg(feature = "testing")]
             faults: Default::default(),
         }
@@ -136,6 +141,32 @@ impl Reads {
                 "the claims State cannot answer: it is behind its log".into(),
             )),
         }
+    }
+
+    /// **What a question finds in the words of the memory**, the best first, and how much of it
+    /// there is.
+    pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
+        self.over(|view| words::lent(&self.words).page(view, query))?
+    }
+
+    /// Read every word there is, so that the first question finds them read.
+    pub fn read_words(&self) -> Result<usize, MemoryError> {
+        self.over(|view| words::lent(&self.words).level(view))
+    }
+
+    /// The part of a claim that answers a question.
+    pub fn excerpt(fact: &Fact, query: &str) -> String {
+        excerpt::of_fact(fact, |text| words::matches(text, query))
+    }
+
+    /// Whether the memory may lack a write whose outcome nobody knows yet.
+    pub fn unsettled(&self) -> bool {
+        self.lender.unsettled()
+    }
+
+    /// Things that say something alike and are not joined to this one yet.
+    pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        self.over(|view| words::lent(&self.words).related(view, subject))?
     }
 
     /// **A read of one thing**, the thing a spelling answers to. A spelling nothing

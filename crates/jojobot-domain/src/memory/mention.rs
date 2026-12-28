@@ -362,6 +362,23 @@ fn marked(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|(at, _)| Some(mark_at(text, at)?.0))
 }
 
+/// **The words a text says**: every stored mention as the handle its badge answers to, and no
+/// note where it names nothing.
+pub(crate) fn in_words(text: &str, state: &crate::log::claims::State) -> String {
+    let mut said = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in text.match_indices(MARK) {
+        if let Some((badge, end)) = mark_at(text, at).filter(|_| at >= from)
+            && let Some(worn) = Named::wearer(state, badge)
+        {
+            said.push_str(&text[from..at]);
+            said.push_str(worn.as_str());
+            from = end;
+        }
+    }
+    said + &text[from..]
+}
+
 /// **What a reader sees**: every stored mention becomes the handle its badge
 /// answers to today.
 ///

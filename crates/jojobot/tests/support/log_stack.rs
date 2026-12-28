@@ -13,17 +13,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::AppState;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::memory::search::Search;
 
 /// The log, the index over its State, and the search over that index.
 pub struct LogStack {
     pub harness: LogHarness,
-    pub indexed: Arc<IndexedMemory>,
-    pub search: Arc<dyn Search>,
     /// The handle registry the startup passes filled from the board.
     pub registry: Arc<jojobot_mcp::sid::SessionRegistry>,
 }
@@ -31,8 +27,6 @@ pub struct LogStack {
 /// A [`LogStack`] before its startup passes.
 pub struct Opened {
     pub harness: LogHarness,
-    pub indexed: Arc<IndexedMemory>,
-    pub search: Arc<dyn Search>,
 }
 
 impl Opened {
@@ -44,8 +38,6 @@ impl Opened {
             .await;
         LogStack {
             harness: self.harness,
-            indexed: self.indexed,
-            search: self.search,
             registry: Default::default(),
         }
     }
@@ -83,14 +75,7 @@ impl LogStack {
             None => LogHarness::boot_at(clock, &supplied, shipped).await,
             Some(log) => LogHarness::boot_over_at(clock, log, &supplied, shipped).await,
         };
-        let indexed = Arc::new(harness.indexed().await);
-        let search: Arc<dyn Search> =
-            Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-        Opened {
-            harness,
-            indexed,
-            search,
-        }
+        Opened { harness }
     }
 
     /// **The state a case serves from**: every memory read answers from the log's State, every
@@ -106,7 +91,6 @@ impl LogStack {
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
             reads: self.harness.reads.clone(),
             writes: self.harness.writes.clone(),
-            search: self.search.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
                 self.harness.writes.clone(),
                 jojobot_domain::clock::Clock::Real,

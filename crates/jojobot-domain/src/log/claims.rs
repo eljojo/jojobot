@@ -613,7 +613,7 @@ struct DisplacedNote {
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct State {
-    objects: SharedMap<ObjectId, ObjectBody>,
+    pub(in crate::log) objects: SharedMap<ObjectId, ObjectBody>,
     /// Kind rows and their standing declarations, maintained as object events apply.
     /// Snapshots rebuild these indexes from the object rows.
     #[serde(skip)]
@@ -622,13 +622,13 @@ pub struct State {
     #[serde(skip)]
     #[schemars(skip)]
     kind_snapshot: crate::memory::kinds::KindSet,
-    addresses: SharedMap<String, ObjectId>,
-    redirects: SharedMap<ObjectId, ObjectId>,
+    pub(in crate::log) addresses: SharedMap<String, ObjectId>,
+    pub(in crate::log) redirects: SharedMap<ObjectId, ObjectId>,
     /// The spellings an object answered to once and no longer does, for the
     /// claim lookup. It is read only after the current spellings, so a spelling
     /// bound again answers to its new object.
     retired_addresses: SharedMap<String, ObjectId>,
-    records: SharedMap<RecordId, Record>,
+    pub(in crate::log) records: SharedMap<RecordId, Record>,
     #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, KeyId), Vec<Write>)>")]
     streams: SharedMap<(ObjectId, KeyId), SharedList<Write>>,

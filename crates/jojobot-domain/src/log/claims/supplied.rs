@@ -39,7 +39,7 @@ fn defaults_record(object: &ObjectId) -> RecordId {
     RecordId(format!("{}/defaults", object.0))
 }
 
-pub(super) fn is_defaults(record: &RecordId) -> bool {
+pub(in crate::log) fn is_defaults(record: &RecordId) -> bool {
     record.0.starts_with(import::SUPPLY_PREFIX) && record.0.ends_with("/defaults")
 }
 

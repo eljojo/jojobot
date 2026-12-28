@@ -115,15 +115,10 @@ pub struct SearchArgs {
     /// when you want what a session knows: a report filed for another session is
     /// exactly the context you would not know to go looking for. `mail` in the
     /// answer says whether messages were searched (`searched: false` means none
-    /// was) and can still be partial after a degraded start, where the hits are
-    /// real but anything older than this server's start is missing. `memory` says
-    /// the same for entities, facts and prose, and with a note the index is behind
-    /// the store, where `behind` says how much: `unscanned` (the index holds only
-    /// what jojobot has written since this server started), `stale` (the index
-    /// holds an older version of one entity than the store, so a hit may be a
-    /// version the store has moved past) or `unsettled` (it is not known yet
-    /// whether an earlier write landed, until the next write settles it). The hits
-    /// are real each way. `recall` is complete, except while `unsettled`.
+    /// was). `memory` says the same for entities, facts and prose, and with
+    /// `behind: unsettled` it is not known yet whether an earlier write landed,
+    /// until the next write settles it. The hits are real either way. `recall`
+    /// is complete, except while `unsettled`.
     #[serde(default)]
     pub(crate) include_mail: Option<bool>,
     /// Include relationships and references on results. Omitted by default.

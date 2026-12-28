@@ -121,9 +121,7 @@ use jojobot_domain::memory::{
     FactPatch, FactStatus, MemoryError, NewEntity, NewFact, Provenance, Standing,
     graph::Direction,
     guard::{self, EntityMatch},
-    search::{
-        Behind, Coverage, DEFAULT_LIMIT, EdgeFilter, EntityRef, Hit, RankClock, Search, SearchQuery,
-    },
+    search::{DEFAULT_LIMIT, EdgeFilter, EntityRef, Hit, RankClock, SearchQuery},
     types::{DeclaredType, Displaced, Field, Fold, ValueType},
     validate_edge,
 };
@@ -179,10 +177,6 @@ pub struct Jojobot {
     /// port. [`Jojobot::carrying`] holds the handle over the port, which is every case's write
     /// path; the binary hands in the one it built, through [`Jojobot::with_writes`].
     writes: jojobot_domain::log::claims::Writes,
-    /// The retrieval port — the search projection over the same store. Injected
-    /// separately because it is a different port, not a second store: in
-    /// production both are the one indexed adapter.
-    search: Arc<dyn Search>,
     /// Mail has its own vocabulary and borrows its family from the same writer
     /// State as claims.
     /// Where a call's count is queued.
@@ -372,13 +366,11 @@ impl Jojobot {
 
     pub fn new(
         memory: MemoryPorts,
-        search: Arc<dyn Search>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
     ) -> Self {
         Self::carrying(
             memory,
-            search,
             teachings,
             registry,
             jojobot_domain::attention::shipped(),
@@ -392,7 +384,6 @@ impl Jojobot {
     /// never seen gets in front of it.
     pub fn carrying(
         memory: MemoryPorts,
-        search: Arc<dyn Search>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
         carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
@@ -406,7 +397,6 @@ impl Jojobot {
             reads: memory.reads,
             writes: memory.writes,
             counting: memory.counting,
-            search,
             teachings,
             observer: None,
             registry,

@@ -10,11 +10,10 @@ use crate::testing::*;
 // pre-populated collection as much as against an empty fake.
 
 /// Search the store, expecting the query to be well-formed.
-async fn found<S: Search>(search: &S, query: SearchQuery) -> Vec<Hit> {
-    search
-        .search(&query)
-        .await
-        .unwrap_or_else(|e| panic!("search should succeed: {e}"))
+async fn found(search: &Reads, query: SearchQuery) -> Vec<Hit> {
+    let page = search.search(&query);
+    page.unwrap_or_else(|e| panic!("search should succeed: {e}"))
+        .hits
 }
 
 /// The facts in a result list, by address.
@@ -34,11 +33,7 @@ fn fact_hits(hits: &[Hit]) -> Vec<&Fact> {
 /// wrote is exactly as findable as one that was — a search that only ever
 /// found rows would make a shipped view unreachable by the one verb whose
 /// whole job is finding things by what they say.
-async fn existing_thing_is_found_by_its_own_word<S: Search>(
-    search: &S,
-    word: &str,
-    existing: &EntityId,
-) {
+async fn existing_thing_is_found_by_its_own_word(search: &Reads, word: &str, existing: &EntityId) {
     let hits = found(search, SearchQuery::text(word)).await;
     assert!(
         hits.iter()
@@ -57,10 +52,10 @@ async fn existing_thing_is_found_by_its_own_word<S: Search>(
 /// nothing to write — the
 /// fixture wiring the supplied record is the caller's, so the word
 /// searched for on that side must match what that fixture names it.
-pub async fn a_things_own_word_is_found_stored_and_supplied<SM: Search, SS: Search>(
+pub async fn a_things_own_word_is_found_stored_and_supplied(
     stored: &LogMemory,
-    stored_search: &SM,
-    supplied_search: &SS,
+    stored_search: &Reads,
+    supplied_search: &Reads,
 ) {
     let id = EntityId("thing:contract-searchable-stored".into());
     add(
@@ -91,7 +86,7 @@ pub async fn a_things_own_word_is_found_stored_and_supplied<SM: Search, SS: Sear
 /// **The negative is paired here on purpose.** A record that made no
 /// promise about how long it stays good comes back with none, so this
 /// cannot pass on a build that fills the field in on the way through.
-pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemory, search: &S) {
+pub async fn a_hit_carries_the_clocks_the_store_kept(store: &LogMemory, search: &Reads) {
     let subject = EntityId::person("person:contract-nelson");
     let watched = capture(
         store,
@@ -140,10 +135,7 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemor
     );
 }
 
-pub async fn search_fact_hits_carry_an_address_and_provenance<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
+pub async fn search_fact_hits_carry_an_address_and_provenance(store: &LogMemory, search: &Reads) {
     let subject = EntityId::person("person:contract-searchable");
     capture(
         store,
@@ -182,9 +174,9 @@ pub async fn search_fact_hits_carry_an_address_and_provenance<S: Search>(
 /// unfindable — not a coverage gap, not a relaxed-match miss, the corpus
 /// itself. With it, the SAME fact — same address, same current content —
 /// comes back, never a second thing standing in its own right.
-pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<S: Search>(
+pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let subject = EntityId::person("person:contract-superseded-wording");
     let captured = capture(
@@ -267,10 +259,7 @@ pub async fn a_term_from_a_superseded_wording_is_found_only_when_asked_for<S: Se
 /// Nothing is deleted, so the record has to stay findable by somebody who
 /// goes looking; a mark that hid a record from every possible read would
 /// be a delete with extra steps.
-pub async fn search_excludes_a_retracted_record_by_default<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
+pub async fn search_excludes_a_retracted_record_by_default(store: &LogMemory, search: &Reads) {
     let subject = EntityId::person("person:contract-retraction-hit");
     let live = capture(
         store,
@@ -331,9 +320,9 @@ pub async fn search_excludes_a_retracted_record_by_default<S: Search>(
     );
 }
 
-pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_request<S: Search>(
+pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_request(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let subject = EntityId::person("person:contract-search-superseded");
     let live = capture(
@@ -405,7 +394,7 @@ pub async fn search_serves_superseded_below_the_standing_and_lists_only_it_on_re
 /// "which people are in X". The filter walks the typed edges, so a fact that
 /// merely *mentions* X in its text is not an answer — that difference is the
 /// whole reason edges are written at capture instead of inferred later.
-pub async fn search_answers_ask_across_by_kind_and_edge<S: Search>(store: &LogMemory, search: &S) {
+pub async fn search_answers_ask_across_by_kind_and_edge(store: &LogMemory, search: &Reads) {
     let far = EntityId("place:contract-faraway".into());
     let here = capture_at(store, "contract-away-one", &far, date(2026, 7, 1)).await;
     let there = capture_at(store, "contract-away-two", &far, date(2026, 7, 2)).await;
@@ -462,7 +451,7 @@ pub async fn search_answers_ask_across_by_kind_and_edge<S: Search>(store: &LogMe
 
 /// An edge filter with **no shape** answers "what's connected to X" — every
 /// edge pointing at it, whatever its shape.
-pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogMemory, search: &S) {
+pub async fn search_by_edge_object_alone_finds_any_shape(store: &LogMemory, search: &Reads) {
     let fest = EntityId("event:contract-connected-fest".into());
     let attendee = capture(
         store,
@@ -537,9 +526,9 @@ pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogM
 /// it**, so a fold that replaced the survivor's names cannot pass, and with the
 /// duplicate's word finding nothing before the fold, so the find after it is
 /// the fold's doing.
-pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold<S: Search>(
+pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let kept = EntityId("org:contract-search-fold-kept".into());
     let spare = EntityId("org:contract-search-fold-spare".into());
@@ -598,9 +587,9 @@ pub async fn a_name_the_duplicate_wore_finds_the_survivor_after_a_fold<S: Search
 /// merge like every other address of the folded thing, and the survivor's read
 /// names them as folded in, apart from its aliases. **Paired** with the
 /// survivor's own alias, which is still its alias.
-pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them<S: Search>(
+pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let kept = EntityId(format!("org:{}", "contract-search-name-kept"));
     let spare = EntityId(format!("org:{}", "contract-search-name-spare"));
@@ -675,9 +664,9 @@ pub async fn a_fold_moves_no_name_and_the_survivor_still_answers_to_them<S: Sear
 /// thing in the store and the index has to read it as the survivor's.
 /// **Paired**: before the fold the same hit names the folded parent, and a child
 /// of the survivor's own keeps its parent.
-pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_parent<S: Search>(
+pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_parent(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let kept = EntityId(format!("project:{}", "contract-search-parent-kept"));
     let spare = EntityId(format!("project:{}", "contract-search-parent-spare"));
@@ -744,9 +733,9 @@ pub async fn a_child_of_the_folded_parent_is_found_with_the_survivor_as_its_pare
 /// longer does. **Paired**: the holder is found by the folded handle before the
 /// fold, so the absence after it is the fold's doing, and the survivor's own
 /// holder keeps its place, so a fold that dropped every holder cannot pass.
-pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<S: Search>(
+pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let kept = EntityId("pet:contract-quokka-kept".into());
     let spare = EntityId("pet:contract-wombat-spare".into());
@@ -812,9 +801,9 @@ pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<
 /// that belongs to the survivor now. **Paired**: the word finds the claim under
 /// the folded thing before the fold, and the survivor's own claim keeps its hit
 /// after it, so a fold that dropped the claims or the survivor's own cannot pass.
-pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold<S: Search>(
+pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fold(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let kept = EntityId("thing:contract-search-claim-kept".into());
     let spare = EntityId("thing:contract-search-claim-spare".into());
@@ -878,10 +867,7 @@ pub async fn a_claim_of_the_folded_thing_is_found_under_the_survivor_after_a_fol
 ///
 /// The name is the part that cannot be derived: a handle carries its kind in
 /// its grammar, but `person:contract-orient` says nothing about who that is.
-pub async fn search_fact_hits_name_their_subject_and_home<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
+pub async fn search_fact_hits_name_their_subject_and_home(store: &LogMemory, search: &Reads) {
     let subject = EntityId::person("person:contract-orienteer");
     add(
         store,
@@ -956,9 +942,9 @@ async fn capture_at(store: &LogMemory, who: &str, place: &EntityId, on: Date) ->
 /// Both matches come back in the one answer — complete and partial — and
 /// the partial names what it lacks. Complete-versus-partial is reported,
 /// never filtered.
-pub async fn search_finds_things_that_answer_a_type_structurally<S: Search>(
+pub async fn search_finds_things_that_answer_a_type_structurally(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
 ) {
     let declared = store
         .declare_type(
@@ -1092,10 +1078,7 @@ pub async fn search_finds_things_that_answer_a_type_structurally<S: Search>(
 /// **The tolerant one is what a caller naming neither gets.** A thing
 /// arriving with its gaps named can neither hide nor overclaim; a thing
 /// missing from an answer looks exactly like a thing that is not there.
-pub async fn search_keeps_only_what_fits_when_the_caller_asks<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
+pub async fn search_keeps_only_what_fits_when_the_caller_asks(store: &LogMemory, search: &Reads) {
     // **Declared the way a caller declares one.** A key is optional unless
     // somebody says otherwise, and the surface tells callers to leave it
     // that way — so a type whose every key is required is a shape almost no
@@ -1259,10 +1242,7 @@ macro_rules! retrieval_cases {
 /// the value when the type narrows a key to one. It is asked of what each thing holds
 /// now, so a key the store has taken off a thing selects nothing, though a record still
 /// says it.
-pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
+pub async fn search_finds_the_things_holding_a_key_and_a_value(store: &LogMemory, search: &Reads) {
     let day = date(2026, 8, 1);
     let with = |fields: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
         fields
@@ -1399,7 +1379,7 @@ pub fn searchable_parts_cover_every_case(of: usize) {
 /// Run the whole contract, **including retrieval**, against a store that
 /// carries the search projection. The search half can't live in `run_all`:
 /// the bare Memory port has no read side for it.
-pub async fn run_all_searchable<S: Search>(store: &LogMemory, search: &S) {
+pub async fn run_all_searchable(store: &LogMemory, search: &Reads) {
     run_part_searchable(store, search, 0, 1).await;
 }
 
@@ -1407,9 +1387,9 @@ pub async fn run_all_searchable<S: Search>(store: &LogMemory, search: &S) {
 /// the memory list and from the retrieval list alike. The answer is how many
 /// cases this call ran, so the parts' answers add up to
 /// [`searchable_case_count`].
-pub async fn run_part_searchable<S: Search>(
+pub async fn run_part_searchable(
     store: &LogMemory,
-    search: &S,
+    search: &Reads,
     part: usize,
     of: usize,
 ) -> usize {

@@ -23,7 +23,6 @@ use rmcp::transport::streamable_http_server::{
 };
 use tokio_util::sync::CancellationToken;
 
-use jojobot_domain::memory::search::Search;
 use jojobot_mcp::Jojobot;
 
 use crate::auth::Validator;
@@ -52,10 +51,6 @@ pub struct AppState {
     pub writes: jojobot_domain::log::claims::Writes,
     /// **The reads of memory**, answered from the claims State of the one writer.
     pub reads: jojobot_domain::log::claims::Reads,
-    /// The retrieval port backing `search` — the projection over the same store.
-    /// A separate port, not a second store: in production both fields are the one
-    /// indexed adapter, so every write keeps the index current.
-    pub search: Arc<dyn Search>,
     /// The lane a call's count and served characters are queued on, written to the log as one batch.
     pub counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// The Teachings port — whether a session's handle has already been
@@ -164,7 +159,6 @@ fn build_app_with(
 
     let reads = state.reads.clone();
     let writes = state.writes.clone();
-    let search = state.search.clone();
     let counting = state.counting.clone();
     let teachings = state.teachings.clone();
     // **One registry per process, never per connection** — a session handle is
@@ -184,7 +178,6 @@ fn build_app_with(
                 writes: writes.clone(),
                 counting: counting.clone(),
             },
-            search.clone(),
             teachings.clone(),
             registry.clone(),
         )
@@ -263,11 +256,7 @@ fn build_app_with(
     // a login, because without a login they are not routes at all.
     let ui_router = state.ui.as_ref().map(|ui| {
         let pages = jojobot_ui::PageState {
-            queries: jojobot_mcp::memory::view_run::handle_on(
-                state.reads.clone(),
-                state.search.clone(),
-                state.clock,
-            ),
+            queries: jojobot_mcp::memory::view_run::handle_on(state.reads.clone(), state.clock),
             mail: jojobot_query_api::MailPage::new(state.reads.clone(), state.writes.clone()),
             clock: state.clock,
             admits_exactly_one_person: ui.admits_exactly_one_person(),

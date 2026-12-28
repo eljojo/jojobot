@@ -1,7 +1,7 @@
 //! Passage selection over word locations; indexing and stemming stay at the port.
 
 use super::Fact;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// A matched query term, in text order, with offsets in the original UTF-8 text.
 #[derive(Clone, Copy, Debug)]
@@ -9,31 +9,6 @@ pub struct Match {
     pub term: usize,
     pub start: usize,
     pub end: usize,
-}
-
-/// Literal vocabulary for ports without a stemmer, including the in-memory double.
-pub fn literal_matches(text: &str, query: &str) -> Vec<Match> {
-    let terms: BTreeSet<_> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let mut at = 0;
-    let mut found = Vec::new();
-    for piece in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
-        let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
-        for (term, wanted) in terms.iter().enumerate() {
-            if word.to_lowercase() == *wanted {
-                found.push(Match {
-                    term,
-                    start: at,
-                    end: at + word.len(),
-                });
-            }
-        }
-        at += piece.len();
-    }
-    found
 }
 
 fn window(matches: &[Match]) -> (usize, std::cmp::Reverse<usize>, usize) {

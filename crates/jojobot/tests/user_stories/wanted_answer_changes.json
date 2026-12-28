@@ -251,24 +251,6 @@
     "reason": "A restart in the story now writes the counts first (196c04026). The run of the release does not."
   },
   {
-    "story": "commit_then_refresh_fails::a_message_the_board_took_is_answered_as_done_when_the_index_cannot_take_it",
-    "key": "body",
-    "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
-  },
-  {
-    "story": "commit_then_refresh_fails::a_message_the_board_took_is_answered_as_done_when_the_index_cannot_take_it",
-    "key": "subject",
-    "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
-  },
-  {
-    "story": "commit_then_refresh_fails::a_message_the_board_took_is_answered_as_done_when_the_index_cannot_take_it",
-    "key": "body_bytes",
-    "allow": "ignored",
-    "reason": "The trunk ships more release notes than 9.3.6, so the mail and the list of told notes differ."
-  },
-  {
     "story": "contract_token_saving::lean_receipts_token_saving_delivers_session_notices_on_the_write",
     "key": "body",
     "allow": "ignored",

@@ -74,57 +74,6 @@ async fn search_verb_answer(addr: SocketAddr, query: &str) -> serde_json::Value 
     serde_json::from_str(&text).unwrap_or_else(|_| panic!("the verb answers in JSON: {text}"))
 }
 
-/// **An empty search says when the index had not caught up**, in the words the search
-/// verb's own answer carries, and not a bare "Nothing found." An index that has not
-/// read the store holds only what this process wrote, so "nothing" may be "not yet".
-/// Paired with a loaded index, where the same words find nothing and say nothing more.
-#[tokio::test]
-async fn an_empty_search_says_when_the_index_has_not_caught_up() {
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct) = spawn_log_jojobot_searching(
-        endpoints,
-        &[READER],
-        &idp,
-        &seeded_log_board().await,
-        "http",
-        None,
-        "",
-        Clock::Real,
-        Some(jojobot_domain::memory::search::Behind::Unscanned),
-    )
-    .await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-    let behind = read_text(&client, addr, "/ui/search?q=tractor", &cookie).await;
-    assert!(
-        behind.contains("id=\"nothing-found\"") && behind.contains("id=\"search-behind\""),
-        "an empty answer from an index that has not caught up says so: {behind}"
-    );
-    // The words are the search verb's own coverage note for the same index state, asked of
-    // the served verb rather than of the helper the page calls.
-    let verb = search_verb_answer(addr, "tractor").await;
-    let note = verb["memory"]["note"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the verb reports the index as behind: {verb}"));
-    assert!(
-        behind.contains(&jojobot_ui::pages::escape(note)),
-        "the page carries the verb's coverage note: {note:?} in {behind}"
-    );
-    ct.cancel();
-
-    // The pair: a loaded index finds nothing and adds no such line.
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct) = spawn_jojobot(endpoints, &[READER], &idp).await;
-    let cookie = log_in(&client, addr, "/").await;
-    let loaded = read_text(&client, addr, "/ui/search?q=tractor", &cookie).await;
-    assert!(
-        loaded.contains("id=\"nothing-found\"") && !loaded.contains("search-behind"),
-        "a loaded index adds nothing to an empty answer: {loaded}"
-    );
-    ct.cancel();
-}
-
 /// **A thin answer carries the note that words are matched loosely, once, and a good
 /// answer carries nothing more than it did.** The note is the search verb's own
 /// `matching.note`, which the verb sends on an answer of fewer than three hits. Three

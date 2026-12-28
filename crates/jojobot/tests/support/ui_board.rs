@@ -16,7 +16,6 @@ use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::testing::Mail;
-use jojobot_domain::memory::search::Search;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
 use tokio_util::sync::CancellationToken;
@@ -441,13 +440,12 @@ pub async fn spawn_log_jojobot_clocked(
     clock: jojobot_domain::clock::Clock,
 ) -> (SocketAddr, CancellationToken) {
     spawn_log_jojobot_searching(
-        endpoints, allowed, idp, board, scheme, mcp, base_path, clock, None,
+        endpoints, allowed, idp, board, scheme, mcp, base_path, clock,
     )
     .await
 }
 
-/// [`spawn_log_jojobot_clocked`] with **the search's memory index reported as behind the
-/// store** when `behind` names how: the state a server is in until a read has filled the index.
+/// [`spawn_log_jojobot_clocked`] with everything said.
 #[allow(clippy::too_many_arguments)]
 pub async fn spawn_log_jojobot_searching(
     endpoints: IssuerEndpoints,
@@ -458,7 +456,6 @@ pub async fn spawn_log_jojobot_searching(
     mcp: Option<Arc<jojobot::auth::Validator>>,
     base_path: &str,
     clock: jojobot_domain::clock::Clock,
-    behind: Option<jojobot_domain::memory::search::Behind>,
 ) -> (SocketAddr, CancellationToken) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -473,19 +470,11 @@ pub async fn spawn_log_jojobot_searching(
         reqwest::Client::new(),
     );
     let served = board.stack.app_state(addr, clock);
-    let search: Arc<dyn Search> = match behind {
-        Some(behind) => Arc::new(BehindSearch {
-            inner: served.search.clone(),
-            behind,
-        }),
-        None => served.search.clone(),
-    };
     let state = AppState {
         issuer: Some(support::ISS.to_string()),
         validator: mcp,
         reads: board.reads(),
         ui: Some(Arc::new(ui)),
-        search,
         ..served
     };
     let ct = CancellationToken::new();
@@ -516,34 +505,6 @@ pub async fn spawn_jojobot(
         jojobot_domain::clock::Clock::Real,
     )
     .await
-}
-
-/// **A search that answers as the real one does and reports its memory index as
-/// behind the store.** The state a server is in until a read has filled the index.
-struct BehindSearch {
-    inner: Arc<dyn Search>,
-    behind: jojobot_domain::memory::search::Behind,
-}
-
-#[async_trait::async_trait]
-impl Search for BehindSearch {
-    async fn search_page(
-        &self,
-        query: &jojobot_domain::memory::search::SearchQuery,
-    ) -> Result<jojobot_domain::memory::search::RankedPage, jojobot_domain::memory::MemoryError>
-    {
-        self.inner.search_page(query).await
-    }
-    fn mail_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        self.inner.mail_coverage()
-    }
-    fn session_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        self.inner.session_coverage()
-    }
-
-    fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        jojobot_domain::memory::search::Coverage::Partial(self.behind)
-    }
 }
 
 /// Fetch a page as a logged-in browser.

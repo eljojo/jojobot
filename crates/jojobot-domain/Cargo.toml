@@ -28,6 +28,9 @@ sha2 = "0.10"
 # imbl: ordered maps whose copies share their entries, so the State can be copied for
 # each write batch. A data structure in memory, with no I/O.
 imbl = "7.1"
+# rust-stemmers: the stem of an English word, for the index of words. A pure function of the
+# word.
+rust-stemmers = "1.2"
 jiff = { workspace = true, features = ["serde"] }
 rrule = { workspace = true }
 chrono = { workspace = true }

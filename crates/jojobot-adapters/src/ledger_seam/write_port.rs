@@ -31,6 +31,10 @@ fn opened(writer: &Writer) -> Result<Arc<Seam>, LogError> {
 }
 
 impl FamilyLender for Writer {
+    fn unsettled(&self) -> bool {
+        self.behind()
+    }
+
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
         self.seam().is_some_and(|seam| seam.lend_families(read))
     }

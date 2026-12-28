@@ -9,6 +9,7 @@ use std::ops::{Deref, DerefMut, Index, IndexMut};
 use std::sync::Arc;
 
 use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
 
 /// It serializes, and describes its serialized shape, as the [`BTreeMap`] of the same
 /// entries does, so a snapshot written over one reads back into the other.
@@ -39,6 +40,18 @@ impl<K: Ord + Clone, V: Clone> FromIterator<(K, V)> for SharedMap<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
         Self(entries.into_iter().collect())
     }
+}
+
+/// **The keys whose entries differ between two copies of one map**: what one has more, and what
+/// the two say differently. What they share is skipped unread, so it costs what changed.
+pub(crate) fn changed<'a, K: Ord, V: PartialEq>(
+    before: &'a SharedMap<K, V>,
+    now: &'a SharedMap<K, V>,
+) -> impl Iterator<Item = &'a K> {
+    before.diff(now).map(|change| match change {
+        DiffItem::Add(key, _) | DiffItem::Remove(key, _) => key,
+        DiffItem::Update { new: (key, _), .. } => key,
+    })
 }
 
 impl<'a, K: Ord, V> IntoIterator for &'a SharedMap<K, V> {

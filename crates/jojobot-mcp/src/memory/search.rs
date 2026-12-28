@@ -109,124 +109,32 @@ impl MailExcluded {
     }
 }
 
-/// **Whether this answer covered mail, and why not when it didn't.**
-///
-/// One shape, always present, so a caller reads it in one pass instead of
-/// branching on which keys came back — the same deal `owned_mailbox` makes.
-///
-/// It exists because silence is a lie here. A search is a read of an in-process
-/// index: if the mailbox world was unreachable when that index was built, mail
-/// is simply not in it, and an answer that comes back without mail hits and
-/// without a word reads as "no message says that". That is a different claim
-/// from "jojobot has read no messages", and it is the one a caller acts on.
-fn mail_coverage(query: &SearchQuery, coverage: Coverage) -> serde_json::Value {
-    let excluded = |note: &str| serde_json::json!({ "searched": false, "note": note });
-    // **Whose mail a search over mail never reaches.** A person's box is kept
-    // out of the index; the chart scope further narrows the bot boxes,
-    // and "searched: true" alone read as "no message says that" even for the
-    // operator's. Said on every answer that did search mail.
+/// **Whether this answer searched mail, and why not when it did not**, in one shape that is
+/// always there.
+fn mail_searched(query: &SearchQuery) -> serde_json::Value {
+    if let Some(left_out) = MailExcluded::of(query) {
+        return serde_json::json!({ "searched": false, "note": left_out.note() });
+    }
+    // Whose mail a search never reaches, said whenever it looked: silence would read as "no
+    // message says that".
     let never = "mail left for the operator, and other senders' mail in a box above or beside \
                  you on the reports_to chart, is never searched";
-    if let Some(left_out) = MailExcluded::of(query) {
-        return excluded(left_out.note());
-    }
-    match coverage {
-        Coverage::Unread => excluded(
-            "NO message is searchable right now — this is not 'nothing matched'. The memory half \
-             of this answer is complete. start_here's snapshot says whether the mailbox world is \
-             reachable at all.",
-        ),
-        // Searched, and said so — hits are real. But the board read failed, so
-        // only what this server has handled since is in there, and a caller
-        // hunting an older message has to be told rather than shown an empty
-        // list. Reporting this as `searched: false` was an answer that carried
-        // message hits and denied having searched any.
-        // One cause only: the mail half is filled by the board read and by
-        // nothing else, so `unscanned` is the only way it goes behind. The
-        // token still rides the answer, because a caller reads one vocabulary
-        // across both halves rather than learning which of them can say what.
-        Coverage::Partial(behind) => serde_json::json!({
-            "searched": true,
-            "behind": behind.as_token(),
-            "note": "PARTIAL: the index holds only the messages jojobot has handled since this \
-                     server started, so an older message may be missing. Any hit here is real — \
-                     this is not a complete answer over mail. start_here's snapshot says whether \
-                     the mailbox world is reachable at all.",
-            "not_searched": never,
-        }),
-        Coverage::Loaded => serde_json::json!({ "searched": true, "not_searched": never }),
-    }
+    serde_json::json!({ "searched": true, "not_searched": never })
 }
 
-/// **Whether this answer covered the memory graph, and what is missing when it
-/// didn't** — [`mail_coverage`]'s question, asked of the other store, in the
-/// same shape and the same words.
-///
-/// There is no caller-side reason for a gap here: memory is searched by every
-/// query, so the only way this half is incomplete is that the index is behind
-/// the store — a boot scan that failed, or a document jojobot wrote and could
-/// not re-read afterwards. The write landed either way. What a caller loses is
-/// the guarantee that this answer reflects it, and the way back is `recall`,
-/// which is complete. The one exception is a write whose outcome is not known
-/// yet: `recall` answers from the same State, so the note sends nobody there.
-fn memory_coverage(coverage: Coverage) -> serde_json::Value {
-    match coverage {
-        Coverage::Unread => serde_json::json!({
-            "searched": false,
-            "note": "NO entity, fact or prose is searchable right now — this is not 'nothing \
-                     matched'. The memory verbs are unaffected: recall is complete.",
-        }),
-        // **Each state has its own note.** They differ in how much is missing and in
-        // where the rest can be read, which is the whole of what a caller does with
-        // the answer.
-        Coverage::Partial(behind) => serde_json::json!({
-            "searched": true,
-            "behind": behind.as_token(),
-            "note": match behind {
-                Behind::Unscanned =>
-                    "PARTIAL: the index holds only what jojobot has written since this server \
-                     started, so anything older may be missing. Any hit here is real — this is \
-                     not a complete answer over memory. recall is complete.",
-                Behind::Stale =>
-                    "PARTIAL: the index holds an OLDER version of at least one entity than the \
-                     store does. Every hit here is real, but one of them may be a version the \
-                     store has moved past, and a fact written since may be missing. recall is \
-                     complete — use it when the answer matters.",
-                Behind::Unsettled =>
-                    "PARTIAL: jojobot does not know yet whether an earlier write landed, so what \
-                     it wrote may be missing here. recall may miss it too. Every hit here is \
-                     real. The next write settles it; search again after that write.",
-            },
-        }),
-        Coverage::Loaded => serde_json::json!({ "searched": true }),
+/// Whether the memory may lack a write. The words are read from the memory itself, so nothing
+/// else can be missing from them.
+fn memory_searched(unsettled: bool) -> serde_json::Value {
+    if !unsettled {
+        return serde_json::json!({ "searched": true });
     }
-}
-
-/// **Whether this answer covered a bot's own sessions, and why not when it
-/// didn't** — [`memory_coverage`] and [`mail_coverage`]'s question, asked of
-/// the third store, in the same shape and the same words.
-///
-/// A session read cannot reach the store for the same reason mail's board
-/// read cannot: this half refreshes before every answer rather than from a
-/// boot scan, so a read that fails leaves the last good index standing and
-/// the answer would otherwise look complete. Without this, "no session says
-/// that" and "jojobot could not look" are the same silence.
-fn session_coverage(coverage: Coverage) -> serde_json::Value {
-    match coverage {
-        Coverage::Unread => serde_json::json!({
-            "searched": false,
-            "note": "NO session is searchable right now — this is not 'nothing matched'. \
-                     list_runs is complete.",
-        }),
-        Coverage::Partial(behind) => serde_json::json!({
-            "searched": true,
-            "behind": behind.as_token(),
-            "note": "PARTIAL: the last read of the sessions store could not reach it, so the \
-                     index is serving whatever it last read. Any hit here is real — this is not \
-                     a complete answer over sessions. list_runs is complete.",
-        }),
-        Coverage::Loaded => serde_json::json!({ "searched": true }),
-    }
+    serde_json::json!({
+        "searched": true,
+        "behind": "unsettled",
+        "note": "PARTIAL: jojobot does not know yet whether an earlier write landed, so what \
+                 it wrote may be missing here. recall may miss it too. Every hit here is \
+                 real. The next write settles it; search again after that write.",
+    })
 }
 
 /// The recency tie-break clock, moved ahead of BM25 when explicitly chosen.
@@ -329,7 +237,7 @@ impl Jojobot {
         }
         // Awaited before the coverage below is read: the refresh this search
         // takes is what those two answers describe.
-        let ranked = match self.search.search_page(&query).await {
+        let ranked = match self.reads.search(&query) {
             Ok(hits) => hits,
             Err(e) => return memory_declined("search", e),
         };
@@ -388,9 +296,9 @@ impl Jojobot {
             // nothing else would read an empty answer as *nobody ever said
             // this*, which is the one inference this field exists to stop.
             "matching": matching_note(&query, true),
-            "memory": memory_coverage(self.search.memory_coverage()),
-            "mail": mail_coverage(&query, self.search.mail_coverage()),
-            "sessions": session_coverage(self.search.session_coverage()),
+            "memory": memory_searched(self.reads.unsettled()),
+            "mail": mail_searched(&query),
+            "sessions": { "searched": true },
             "results": serde_json::json!([]),
         });
         // **A third question, beside the two above and folded into
@@ -583,9 +491,10 @@ impl Jojobot {
             .iter()
             .map(|hit| {
                 let snippet = match hit {
-                    Hit::Fact { fact, .. } => {
-                        Some(self.search.excerpt(fact, query.terms().unwrap_or("")))
-                    }
+                    Hit::Fact { fact, .. } => Some(jojobot_domain::log::claims::Reads::excerpt(
+                        fact,
+                        query.terms().unwrap_or(""),
+                    )),
                     _ => None,
                 };
                 let mut json = hit_json(hit, as_of, details_asked, snippet.as_deref());
@@ -817,10 +726,10 @@ pub struct Unseen {
     pub matching: Option<String>,
 }
 
-/// **What `index` could not see for a search that returned `hits` hits.**
-pub fn unseen_by(query: &search::SearchQuery, index: &dyn search::Search, hits: usize) -> Unseen {
+/// **What a search that returned `hits` hits could not see.**
+pub fn unseen_by(query: &search::SearchQuery, unsettled: bool, hits: usize) -> Unseen {
     Unseen {
-        index: memory_coverage(index.memory_coverage())["note"]
+        index: memory_searched(unsettled)["note"]
             .as_str()
             .map(str::to_string),
         matching: matching_note(query, hits < THIN_ANSWER)["note"]

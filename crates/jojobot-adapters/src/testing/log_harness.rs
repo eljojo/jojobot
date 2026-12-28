@@ -357,18 +357,6 @@ impl LogHarness {
         }
     }
 
-    /// **A search index over this harness's State.** The write verbs publish what they
-    /// touch into the writer the index subscribes to, so a thing written through
-    /// [`LogHarness::writes`] is found by the index. It is filled from the State as it
-    /// stands now.
-    pub async fn indexed(&self) -> crate::search::IndexedMemory {
-        let indexed =
-            crate::search::IndexedMemory::over_reads(self.reads.clone(), self.writer.clone())
-                .expect("the index opens");
-        indexed.rebuild().await.expect("the index fills");
-        indexed
-    }
-
     /// The heartbeat home the write verbs keep a role's renewals in.
     pub fn lease_home(&self) -> Arc<MapLeaseHome> {
         self.lease_home.clone()

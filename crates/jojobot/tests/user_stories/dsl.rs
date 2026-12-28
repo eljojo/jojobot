@@ -64,18 +64,12 @@ pub struct Story {
     /// checks what the served surface cannot reach.
     pub(super) reads: jojobot_domain::log::claims::Reads,
     pub(super) writes: jojobot_domain::log::claims::Writes,
-    /// **The index, kept alive for the story's length**: the writer holds its subscriber
-    /// weakly, so dropping this stops the index hearing the State's changes.
-    _memory_index: Arc<jojobot_adapters::search::IndexedMemory>,
     /// **The task that pushes the operator's mail**, when this server was set
     /// up to push. Kept so a story can stop it, as stopping the process would.
     runner: Option<Arc<jojobot::push::Runner>>,
     /// **The reader of posts that wakes that task.** The writer holds it weakly,
     /// so the story keeps it for as long as the server runs.
     _nudge: Option<Arc<jojobot_adapters::nudge::NudgeOnPost>>,
-    /// **The search index this server answers from**, so a story can make the
-    /// next write to it fail, as a disk that fills does.
-    index: Arc<jojobot_adapters::search::FullTextIndex>,
 }
 
 /// **Where a story's memory lives**, and what a restart serves again.
@@ -902,18 +896,12 @@ impl Story {
                 .harness
                 .writes_over(faults.over(opened.harness.port()), clock),
         };
-        let indexed = opened.indexed.clone();
-        let index = indexed.index();
-        let memory_index = indexed.clone();
-        let wired = jojobot::wiring::assemble_ports(
-            indexed.clone(),
+        let counting = Arc::new(jojobot_adapters::counting::Counting::new(
             session_log.writes.clone(),
             // **The server's own clock, as the binary wires it**: a run's history
             // is stamped on the day the server is acting out.
             clock,
-        );
-        let search = wired.search;
-        let counting = wired.counting.clone();
+        ));
         // **The startup passes the binary runs, by the same function** —
         // the handle registry filled from the board, and the default identity,
         // the instance record and the shipped types seeded. A restart inherits a
@@ -947,37 +935,33 @@ impl Story {
             reqwest::Client::new(),
         );
         let writer = served_stack.harness.writer();
-        let (reads, writes, search) = {
+        let (reads, writes) = {
             let stack = served_stack;
-            (
-                stack.harness.reads.clone(),
-                {
-                    let writes = stack
-                        .harness
-                        .writes_over(faults.over(stack.harness.port()), clock);
-                    let held = faults.held_write();
-                    let writes = writes.with_before_write(move || {
-                        let held = held.clone();
-                        async move { held.pass().await }
-                    });
-                    let writes = match hand {
-                        Some(hand) => writes.on_a_clock_that_moves(hand),
-                        None => writes,
-                    };
-                    let writes = match after {
-                        Some(after) => {
-                            writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
-                        }
-                        None => writes,
-                    };
-                    if push.is_some() {
-                        writes.pushing()
-                    } else {
-                        writes
+            (stack.harness.reads.clone(), {
+                let writes = stack
+                    .harness
+                    .writes_over(faults.over(stack.harness.port()), clock);
+                let held = faults.held_write();
+                let writes = writes.with_before_write(move || {
+                    let held = held.clone();
+                    async move { held.pass().await }
+                });
+                let writes = match hand {
+                    Some(hand) => writes.on_a_clock_that_moves(hand),
+                    None => writes,
+                };
+                let writes = match after {
+                    Some(after) => {
+                        writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
                     }
-                },
-                search,
-            )
+                    None => writes,
+                };
+                if push.is_some() {
+                    writes.pushing()
+                } else {
+                    writes
+                }
+            })
         };
         let runner = push.map(|(notifier, policy)| {
             Arc::new(jojobot::push::Runner::start(
@@ -999,7 +983,6 @@ impl Story {
             metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
             reads: reads.clone(),
             writes: writes.clone(),
-            search,
             counting: counting.clone(),
             teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
                 stack.harness.writer(),
@@ -1033,18 +1016,9 @@ impl Story {
             reads,
             writes,
             writer,
-            _memory_index: memory_index,
             runner,
             _nudge: nudge,
-            index,
         }
-    }
-
-    /// **The search index cannot take the next write.** The stores keep
-    /// answering; only the projection of them fails once, so a verb that
-    /// reindexes after its store write commits and then cannot refresh.
-    pub fn the_search_index_fails_its_next_commit(&self) {
-        self.index.fail_next_commit();
     }
 
     /// **Stand the story's own bot up**, once, by the identity every jojobot

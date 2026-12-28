@@ -89,8 +89,8 @@ pub(crate) fn log_sink() -> &'static Captured {
         tracing::subscriber::set_global_default(subscriber)
             .expect("only this sink installs a global subscriber");
         // **Records from the `log` crate reach the sink too**, as they do in a
-        // served binary: tantivy logs through `log`, and without this bridge a
-        // test would see none of what the index warns about. The bridge is
+        // served binary: some libraries log through `log`, and without this bridge a
+        // test would see none of what they warn about. The bridge is
         // once per process and the same whoever installs it, so one a logging
         // test installed first is no failure.
         let _ = tracing_log::LogTracer::init();

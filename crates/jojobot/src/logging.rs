@@ -12,11 +12,8 @@ pub fn colour_for(stream: &impl std::io::IsTerminal) -> bool {
     stream.is_terminal()
 }
 
-/// **The directives a process logs under when the operator sets none.** Info
-/// for every crate, and the search index at warn: at info it writes thousands
-/// of lines a boot about its own commits, merges and deleted segment files, and
-/// the lines that say what jojobot is doing are lost among them.
-pub const DEFAULT_DIRECTIVES: &str = "info,tantivy=warn";
+/// The directives a process logs under when the operator sets none.
+pub const DEFAULT_DIRECTIVES: &str = "info";
 
 /// **The filter the binary logs under, from the value of `RUST_LOG`.** The one
 /// place a filter is built. An unset or empty value is no filter and gets
@@ -51,19 +48,11 @@ where
     )
 }
 
-/// **Two lines left out of the log, because each says nothing the log does not
-/// already say.** Tantivy warns when a merge ends over segments a commit has
-/// already removed, and that is benign — see
-/// [`jojobot_adapters::search::is_the_benign_merge_race`] — but it came to the log
-/// hundreds of times a day, which is how a warning starts to be ignored. The
-/// transport reports an answer it could not send to a closed connection — see
-/// [`is_the_unsent_answer_at_drain`] — and the request log already names the
-/// request that closed.
+/// **One line is left out of the log, because it says nothing the log does not already say.**
+/// The transport reports an answer it could not send to a closed connection — see
+/// [`is_the_unsent_answer_at_drain`] — and the request log already names the request that closed.
 fn without_the_lines_the_log_says_elsewhere<S>() -> impl tracing_subscriber::layer::Filter<S> {
-    tracing_subscriber::filter::filter_fn(|metadata| {
-        !jojobot_adapters::search::is_the_benign_merge_race(metadata)
-            && !is_the_unsent_answer_at_drain(metadata)
-    })
+    tracing_subscriber::filter::filter_fn(|metadata| !is_the_unsent_answer_at_drain(metadata))
 }
 
 /// **The transport's ERROR for a response it could not send to a connection
@@ -181,42 +170,6 @@ mod tests {
         }
     }
 
-    /// **The benign merge warning is left out of the log and every other
-    /// warning is kept.** The subscriber is the one the binary starts with. Each event is sent under tantivy's own target, so the
-    /// case travels the path the real events take: another tantivy module's
-    /// warning, and an error from the segment manager itself, still come
-    /// through.
-    #[test]
-    fn the_benign_merge_warning_is_filtered_and_other_tantivy_events_are_not() {
-        let kept = Kept::default();
-        let subscriber = logging(
-            kept.clone(),
-            false,
-            tracing_subscriber::EnvFilter::new("info"),
-        );
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::warn!(target: "tantivy::indexer::segment_manager", "couldn't find segment in SegmentManager");
-            tracing::warn!(target: "tantivy::indexer::segment_updater", "another tantivy warning");
-            tracing::error!(target: "tantivy::indexer::segment_manager", "a segment manager error");
-            tracing::warn!(target: "jojobot_adapters::search", "a warning of ours");
-        });
-        let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
-        assert!(
-            !text.contains("couldn't find segment"),
-            "the benign warning was logged: {text}"
-        );
-        for kept_line in [
-            "another tantivy warning",
-            "a segment manager error",
-            "a warning of ours",
-        ] {
-            assert!(
-                text.contains(kept_line),
-                "{kept_line:?} was dropped: {text}"
-            );
-        }
-    }
-
     /// **A log written to something that is not a terminal carries no escape
     /// byte, and the text a search looks for is whole.** The default formatter
     /// colours a field's name, which puts escape codes inside `tool="capture"`
@@ -267,50 +220,27 @@ mod tests {
         assert!(bytes.contains(&0x1b), "colour on writes escape codes");
     }
 
-    /// **With `RUST_LOG` unset the search index's info lines are filtered and
-    /// jojobot's own are kept.** Events go in under tantivy's own target and
-    /// through the `log` bridge tantivy really logs through, so the case travels
-    /// both paths. A tantivy warning still comes through.
-    #[test]
-    fn the_default_filter_drops_tantivy_info_and_keeps_ours() {
-        let _ = tracing_log::LogTracer::init();
-        let kept = Kept::default();
-        let subscriber = logging(kept.clone(), false, filter_for(None));
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::info!(target: "tantivy::indexer::index_writer", "tantivy housekeeping");
-            tracing_log::log::info!(target: "tantivy::directory::managed_directory", "tantivy deleted a segment file");
-            tracing::warn!(target: "tantivy::indexer::segment_updater", "tantivy warning");
-            tracing::info!(target: "jojobot::wiring", "jojobot says what it does");
-        });
-        let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
-        assert!(!text.contains("tantivy housekeeping"), "{text}");
-        assert!(!text.contains("deleted a segment file"), "{text}");
-        for line in ["tantivy warning", "jojobot says what it does"] {
-            assert!(text.contains(line), "{line:?} was dropped: {text}");
-        }
-    }
-
     /// **An empty `RUST_LOG` is the default, and one the operator sets wins.**
-    /// A value that names tantivy at info brings its info lines back, and a value
+    /// A value that asks for more detail brings it, and a value
     /// that does not parse (a level that is no level) falls back to the default.
     #[test]
     fn a_rust_log_the_operator_sets_wins_and_an_empty_one_is_the_default() {
-        for (rust_log, tantivy_info_kept) in [
+        for (rust_log, detail_kept) in [
             (Some("  "), false),
             (Some(""), false),
-            (Some("info,tantivy=info"), true),
-            (Some("info,tantivy=loud"), false),
+            (Some("debug"), true),
+            (Some("loud=loud"), false),
         ] {
             let kept = Kept::default();
             let subscriber = logging(kept.clone(), false, filter_for(rust_log));
             tracing::subscriber::with_default(subscriber, || {
-                tracing::info!(target: "tantivy::indexer::index_writer", "tantivy housekeeping");
+                tracing::debug!(target: "jojobot::wiring", "housekeeping");
                 tracing::info!(target: "jojobot::wiring", "jojobot says what it does");
             });
             let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
             assert_eq!(
-                text.contains("tantivy housekeeping"),
-                tantivy_info_kept,
+                text.contains("housekeeping"),
+                detail_kept,
                 "{rust_log:?}: {text}"
             );
             assert!(
@@ -318,36 +248,5 @@ mod tests {
                 "{rust_log:?}: {text}"
             );
         }
-    }
-
-    /// **The same holds for the path tantivy's warnings really take.** Tantivy
-    /// logs through the `log` crate, and the binary's subscriber bridges it into
-    /// tracing; a bridged event's own target is "log", with tantivy's module in
-    /// a field. So the events here are sent through `log` over the bridge, and
-    /// another tantivy module's warning still has to come through.
-    #[test]
-    fn the_benign_merge_warning_is_filtered_when_tantivy_logs_it_through_the_log_crate() {
-        // The bridge `init()` installs in the binary. Once per process, so a
-        // second test that installed it first is not a failure.
-        let _ = tracing_log::LogTracer::init();
-        let kept = Kept::default();
-        let subscriber = logging(
-            kept.clone(),
-            false,
-            tracing_subscriber::EnvFilter::new("info"),
-        );
-        tracing::subscriber::with_default(subscriber, || {
-            tracing_log::log::warn!(target: "tantivy::indexer::segment_manager", "couldn't find segment in SegmentManager");
-            tracing_log::log::warn!(target: "tantivy::indexer::segment_updater", "another tantivy warning");
-        });
-        let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
-        assert!(
-            text.contains("another tantivy warning"),
-            "the bridge carried nothing, so this case proves nothing: {text}"
-        );
-        assert!(
-            !text.contains("couldn't find segment"),
-            "the benign warning was logged: {text}"
-        );
     }
 }

@@ -189,7 +189,7 @@ impl State {
     /// found by the index of homes and never by a scan of every claim. A claim a
     /// merge left unmapped is among them, under the survivor, whatever label it
     /// shares with a claim of the survivor's own.
-    pub(super) fn records_homed_on(&self, home: &ObjectId) -> Vec<&RecordId> {
+    pub(in crate::log) fn records_homed_on(&self, home: &ObjectId) -> Vec<&RecordId> {
         self.indexes
             .homed
             .get(self.survivor(home))
@@ -339,6 +339,11 @@ impl State {
             .iter()
             .find(|address| handle_shaped(address))
             .map(String::as_str)
+    }
+
+    /// Every name bound to an object now.
+    pub(in crate::log) fn spellings_of(&self, object: &ObjectId) -> impl Iterator<Item = &String> {
+        self.indexes.spellings.get(object).into_iter().flatten()
     }
 
     pub(super) fn bind_spelling(&mut self, object: &ObjectId, address: &str) {
@@ -705,7 +710,7 @@ impl State {
 
     /// **The records whose newest write of a key names a thing**, found through
     /// the thing and what was folded into it, and never by a scan of every record.
-    pub(super) fn records_naming(&self, object: &ObjectId) -> BTreeSet<&RecordId> {
+    pub(in crate::log) fn records_naming(&self, object: &ObjectId) -> BTreeSet<&RecordId> {
         let root = self.survivor(object);
         std::iter::once(root)
             .chain(self.folded_under.get(root).into_iter().flatten())
@@ -738,7 +743,7 @@ impl State {
 
     /// The things filed directly under `object`, a merge survivor: the archived ones
     /// too, and none that was folded into another.
-    pub(super) fn children_filed_under(&self, object: &ObjectId) -> Vec<ObjectId> {
+    pub(in crate::log) fn children_filed_under(&self, object: &ObjectId) -> Vec<ObjectId> {
         self.indexes
             .children
             .get(object)

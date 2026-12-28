@@ -225,7 +225,6 @@ async fn main() -> anyhow::Result<()> {
         metadata_url,
         writes: booted.writes,
         reads: booted.reads,
-        search: booted.search,
         counting: booted.counting.clone(),
         teachings: booted.teachings,
         registry: booted.registry,

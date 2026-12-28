@@ -21,7 +21,6 @@ zstd = "0.13"
 jiff = { workspace = true }
 prometheus-client = "0.25"
 # The search projection: an in-RAM full-text index over facts, entities and prose.
-tantivy = { workspace = true }
 tracing = { workspace = true }
 # The async runtime the store's pool and its supervised child process run on.
 tokio = { workspace = true }
@@ -40,8 +39,8 @@ libc = { workspace = true }
 # log lines, and "it gets logged" is not a claim a test can make by reading the
 # code — this subscribes to the events and asserts on what actually came out.
 tracing-subscriber = { workspace = true, optional = true }
-# Test support only: forwards records from the `log` crate, which tantivy logs
-# through, into the same sink. A production binary does this when it starts its
+# Test support only: forwards records from the `log` crate, which some libraries
+# log through, into the same sink. A production binary does this when it starts its
 # subscriber, so a test that does not would never see what production logs.
 tracing-log = { workspace = true, optional = true }
 

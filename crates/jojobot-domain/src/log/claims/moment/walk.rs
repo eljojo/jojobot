@@ -1,15 +1,9 @@
 //! **What a thing leads to**, one hop at a time.
 
-use std::sync::OnceLock;
-
 use super::*;
 use crate::log::claims::reads_handle::readable_facts;
-use crate::log::claims::{ClaimBody, RecordId};
 use crate::memory::graph::{Along, Direction, Follow, Link, Via, relation_field};
 use crate::memory::{FactStatus, mention::served_names};
-
-/// The claims that name each thing outside a key.
-pub(super) type Naming = OnceLock<HashMap<ObjectId, Vec<RecordId>>>;
 
 /// What a walk makes of a thing it reached.
 pub enum Reached {
@@ -18,55 +12,6 @@ pub enum Reached {
     Dropped,
     /// It would be kept, had its kind declared a key as the filter needs it.
     Unlicensed(MemoryError),
-}
-
-impl Moment {
-    /// **The claims that name a thing by their edge, their refs or their words.** No index of the
-    /// memory holds those, so the first walk that asks looks through every claim once, reading no
-    /// claim whole, and the answer keeps what it found. What it finds may name the thing only
-    /// inside code, which [`Thing::drawn`] knows and this does not.
-    fn naming(&self, object: &ObjectId) -> &[RecordId] {
-        let found = self.naming.get_or_init(|| {
-            let mut naming: HashMap<_, Vec<_>> = HashMap::new();
-            for (record, held) in &self.records {
-                for object in self.named_outside_keys(&held.claim) {
-                    naming.entry(object).or_default().push(record.clone());
-                }
-            }
-            naming
-        });
-        found.get(object).map_or(&[], Vec::as_slice)
-    }
-
-    fn named_outside_keys(&self, claim: &ClaimBody) -> BTreeSet<ObjectId> {
-        let mut named: BTreeSet<_> = claim.refs.iter().cloned().collect();
-        named.extend(claim.edge.iter().map(|(_, object)| object.clone()));
-        for text in [Some(&claim.content), claim.details.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            for after in text.split('@').skip(1) {
-                let (typed, marked) = (after, after.strip_prefix('#'));
-                let in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':');
-                let name = marked
-                    .unwrap_or(typed)
-                    .split(|c| !in_name(c))
-                    .next()
-                    .unwrap_or_default();
-                match marked {
-                    Some(_) => drop(named.insert(ObjectId(name.trim_end_matches(':').into()))),
-                    None => named.extend(
-                        self.resolve(name.trim_end_matches(['-', '_', ':']))
-                            .cloned(),
-                    ),
-                }
-            }
-        }
-        named
-            .iter()
-            .map(|object| self.survivor(object).clone())
-            .collect()
-    }
 }
 
 impl<'m> Thing<'m> {
@@ -84,9 +29,10 @@ impl<'m> Thing<'m> {
             (_, false) => Vec::new(),
             (Along::Relation(_), _) => self.pointing(damaged),
             _ => {
-                let mut named = self.now.records_naming(&self.object);
-                named.extend(self.now.naming(&self.object));
-                readable_facts(self.now, self.now.served(named), damaged)
+                // One may name the thing only inside code, which [`Thing::drawn`] knows.
+                let named = crate::log::words::lent(&self.now.index)
+                    .claims_naming(self.now.view(), &self.object);
+                readable_facts(self.now, self.now.served(&named), damaged)
             }
         };
         let asked: Vec<&Fact> = if inward {

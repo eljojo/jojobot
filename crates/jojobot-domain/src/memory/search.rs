@@ -14,16 +14,9 @@
 //! is a read-side union: nothing here writes to either context, and neither
 //! context learns anything about the other from it.
 //!
-//! Truth stays in the store; the index is a **projection**, filled by a full
-//! re-scan at start, updated in-process on every write, and **refreshed again on
-//! every read**. Read-back extends to it: a fact captured a moment ago is
-//! findable without a restart. The read-path refresh is what makes an answer
-//! backed by a reading taken for it, so a record the store has since lost stops
-//! being served — nothing inside the process can observe that loss any other
-//! way.
-//!
-//! This module is pure vocabulary — no tantivy, no I/O. The index that satisfies
-//! [`Search`] lives in the adapters.
+//! This module is the vocabulary. The index of the words is one more index of the log's memory
+//! (`log/words`), and a question brings it level with the moment it answers from, so a fact
+//! captured a moment ago is found.
 
 use super::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactStatus, MemoryError,
@@ -605,141 +598,6 @@ pub enum Hit {
         /// The matching text with enough around it to read.
         snippet: String,
     },
-}
-
-/// How much of one half of the corpus the projection actually holds — **the
-/// honesty half of degrade-don't-error**, and three states rather than two
-/// because the middle one is reachable and was being reported as one of the
-/// others.
-///
-/// A search is a read of an in-process index, so a store that was unreachable
-/// when the index was built, or that could not be re-read after a write, does
-/// not make searching fail; it makes material missing. "Nothing says that" and
-/// "jojobot has not read it" are different claims, and a caller acts on both.
-///
-/// **One vocabulary for both halves.** Memory and mail are two stores behind
-/// one index and each can be behind on its own, so each reports its own
-/// coverage — in the same three words, because a caller reading an answer
-/// should not have to learn two of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Coverage {
-    /// Nothing of this half is searchable: it was never read and nothing has
-    /// been written through this process since. An empty answer means nothing.
-    Unread,
-    /// Some of it is searchable and some is known to be missing. Hits are real
-    /// and findable; what is absent may exist anyway, and a caller has to be
-    /// told that rather than shown an empty list.
-    ///
-    /// **It carries WHY, because the two ways in are not the same claim.** One
-    /// leaves almost nothing searchable and the other leaves almost everything
-    /// searchable, and a caller decides whether to trust an empty answer on
-    /// exactly that difference. A single word for both told the caller in the
-    /// worse state that it was in the milder one. Never collapse it into
-    /// [`Unread`](Self::Unread) either: that would answer with hits while
-    /// saying nothing was searched.
-    Partial(Behind),
-    /// It was read and nothing is known to be behind: everything in it is
-    /// searchable.
-    Loaded,
-}
-
-/// **Why a half of the index is behind the store it mirrors.**
-///
-/// When two hold, `Unscanned` is said first: a store that was never read is missing nearly
-/// everything. `Unsettled` is said before `Stale`, because it is missing from `recall` too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Behind {
-    /// No read has ever filled this half, so only what this process has written
-    /// since is in it. Almost nothing is searchable.
-    ///
-    /// **Not startup-only and not permanent.** The boot read is the first
-    /// chance, never the only one: a search refreshes each half, so the first
-    /// read that reaches the store fills it and this state ends.
-    Unscanned,
-    /// This half was read whole and the index is holding an older version of it
-    /// than the store. Almost everything is searchable.
-    ///
-    /// **Two routes in, and the halves do not share them.** A whole-half refresh
-    /// that could not reach the store reaches this state on either half. A
-    /// committed write whose re-read could not run reaches it on the memory half
-    /// only — the mail path indexes the record the store hands back rather than
-    /// re-reading it, so it has no write-path route and none is invented.
-    Stale,
-    /// The outcome of a write is not known yet, so the State may lack what it wrote. Every
-    /// memory read answers from that State, so no other verb holds the write either. The next
-    /// write settles it.
-    Unsettled,
-}
-
-impl Behind {
-    /// The wire spelling, so a caller branches on a token rather than on a
-    /// sentence — the same deal `searched` already makes.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Behind::Unscanned => "unscanned",
-            Behind::Stale => "stale",
-            Behind::Unsettled => "unsettled",
-        }
-    }
-}
-
-/// The retrieval port: one ranked, mixed list.
-///
-/// **Asynchronous, because an answer is only as good as its last look at the
-/// store.** The projection behind this port is a copy, and a copy that is never
-/// re-read serves whatever it last saw — including a record the store has since
-/// lost, which nothing inside the process can observe. So a search takes a
-/// scan; it is I/O, and the port says so.
-#[async_trait::async_trait]
-pub trait Search: Send + Sync {
-    /// Unlinked things whose active words resemble one named subject.
-    async fn related(&self, _: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        Ok(Vec::new())
-    }
-    /// Match using the projection's vocabulary; choosing the passage is domain policy.
-    fn excerpt(&self, fact: &Fact, query: &str) -> String {
-        excerpt::of_fact(fact, |text| excerpt::literal_matches(text, query))
-    }
-    /// Search entities, facts, prose and messages at once. Ordering is the
-    /// ranking: text relevance, boosted by recency, with an entity whose handle
-    /// or name the query matches pinned to the top.
-    ///
-    /// **The answer is backed by a scan taken for it.** When that scan reaches
-    /// the store the projection is replaced from it, so a record the store no
-    /// longer has stops being served here. When it does not, the answer comes
-    /// from the last scan that did and [`memory_coverage`](Self::memory_coverage)
-    /// stops reporting [`Loaded`](Coverage::Loaded) — a search does not fail
-    /// because a refresh could not run.
-    async fn search_page(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError>;
-
-    /// Readers that need the hits alone use the same ranked page.
-    async fn search(&self, query: &SearchQuery) -> Result<Vec<Hit>, MemoryError> {
-        Ok(self.search_page(query).await?.hits)
-    }
-
-    /// How much of the mail board this projection holds — see [`Coverage`].
-    /// Memory results come back whatever it says; this is what lets an answer
-    /// tell a caller which kind of silence they are looking at.
-    fn mail_coverage(&self) -> Coverage;
-
-    /// How much of the memory graph this projection holds — the same question
-    /// as [`mail_coverage`](Self::mail_coverage), asked of the other store.
-    ///
-    /// It is not always [`Loaded`](Coverage::Loaded), and that is the point: a
-    /// boot scan that failed, or a document whose refresh after a write could
-    /// not run, leaves this half serving the version it last read. Without this
-    /// the caller cannot tell that answer from a complete one.
-    fn memory_coverage(&self) -> Coverage;
-
-    /// How much of the sessions half this projection holds — the same question
-    /// as [`mail_coverage`](Self::mail_coverage) and
-    /// [`memory_coverage`](Self::memory_coverage), asked of the third store.
-    ///
-    /// This half refreshes before every answer rather than on a boot scan, so
-    /// the only way it goes behind is a read that could not reach the store —
-    /// the last good index goes on answering, and without this the caller
-    /// cannot tell that from "no session says that".
-    fn session_coverage(&self) -> Coverage;
 }
 
 #[cfg(test)]

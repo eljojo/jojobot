@@ -311,8 +311,8 @@ async fn what_a_thing_holds_is_read_without_its_claims_and_a_claim_without_its_h
     assert_eq!(State::scans_counted(), 0, "no document is built");
 }
 
-/// **A walk into a thing renders only the words that can name something**: a
-/// name starts with an at sign, so words without one are never rendered.
+/// **A walk into a thing reads only the claims that name it**: the index of the words knows them,
+/// once it has read every claim, which the start does.
 #[test]
 fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     let mut state = a_thing_of_two_thousand_claims();
@@ -334,8 +334,6 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     ] {
         state.apply(&stamped(None, None, event));
     }
-    State::reset_folds_counted();
-
     let now = crate::log::claims::Moment::of_state(state);
     let inward = crate::memory::graph::Follow {
         direction: Some(crate::memory::graph::Direction::In),
@@ -344,13 +342,15 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     let alpha = now
         .thing(&crate::memory::EntityId("work:alpha".into()))
         .unwrap();
+    alpha.neighbours(&[], &inward, &mut Default::default());
+    State::reset_folds_counted();
     let found = alpha.neighbours(&[], &inward, &mut Default::default());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1.row.id.as_str(), "work:beta", "the mention links");
     assert_eq!(
         State::facts_counted(),
         1,
-        "two thousand claims are looked through and one is read"
+        "of two thousand claims one is read"
     );
 }
 

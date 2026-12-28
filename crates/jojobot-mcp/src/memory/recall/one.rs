@@ -15,7 +15,7 @@ impl Jojobot {
     /// **What the word search calls near the named thing.** A hint never refuses an answer the
     /// memory can give.
     pub(super) async fn put_related(&self, parts: &mut Parts) {
-        match self.search.related(&parts.shown[0]).await {
+        match self.reads.related(&parts.shown[0]) {
             Ok(related) if !related.is_empty() => {
                 let related: Vec<_> = related
                     .iter()

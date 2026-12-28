@@ -32,7 +32,7 @@ pub type Calls = (Option<ObjectId>, Date, String, CallOutcome);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct State {
-    pub(super) runs: SharedMap<RunId, Run>,
+    pub(in crate::log) runs: SharedMap<RunId, Run>,
     /// The runs whose handle does not end in their name.
     pub(super) cards: SharedMap<SessionCardId, RunId>,
     /// Every key a run ever had. The one the run names opens it, and the others are told why not.

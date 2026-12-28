@@ -63,7 +63,6 @@ async fn start(dir: &Path, ahead: u64, expected: u64) -> Served {
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         writes: booted.writes,
         reads: booted.reads,
-        search: booted.search,
         session_log: booted.sessions,
         counting: booted.counting.clone(),
         teachings: booted.teachings,
