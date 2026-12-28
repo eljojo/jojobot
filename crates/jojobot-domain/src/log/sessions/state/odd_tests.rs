@@ -63,21 +63,49 @@ fn count(run: &RunId, chars: u64) -> SessionEvent {
 fn what_no_call_can_write_is_served_and_named_once() {
     let run = RunId("k7p3m9".into());
     let key = |verifier| key(&run, verifier);
-    let sound = [entry(&run, 1), entry(&run, 2), wording(&run, 2), wording(&run, 3), end(&run, "one"), key("two")];
+    let sound = [
+        entry(&run, 1),
+        entry(&run, 2),
+        wording(&run, 2),
+        wording(&run, 3),
+        end(&run, "one"),
+        key("two"),
+    ];
     let shapes: [(&str, Vec<SessionEvent>); 5] = [
-        ("a new key while it still held one", vec![key("two"), key("three")]),
-        ("the end of a key it did not hold", vec![end(&run, "other"), end(&run, "one")]),
-        ("an entry out of its number", vec![entry(&run, 3), entry(&run, 9)]),
-        ("a wording out of its number", vec![entry(&run, 1), wording(&run, 3), wording(&run, 9)]),
-        ("a count past the largest number", vec![count(&run, u64::MAX), count(&run, 1), count(&run, 1)]),
+        (
+            "a new key while it still held one",
+            vec![key("two"), key("three")],
+        ),
+        (
+            "the end of a key it did not hold",
+            vec![end(&run, "other"), end(&run, "one")],
+        ),
+        (
+            "an entry out of its number",
+            vec![entry(&run, 3), entry(&run, 9)],
+        ),
+        (
+            "a wording out of its number",
+            vec![entry(&run, 1), wording(&run, 3), wording(&run, 9)],
+        ),
+        (
+            "a count past the largest number",
+            vec![count(&run, u64::MAX), count(&run, 1), count(&run, 1)],
+        ),
     ];
     for (shape, events) in [("", sound.to_vec())].into_iter().chain(shapes) {
         let mut state = State::default();
         for event in [key("one")].iter().chain(&events) {
             state.apply(event).expect("the start goes on");
         }
-        let named: Vec<_> = state.odd.iter().map(|(run, shape)| (run, shape.as_str())).collect();
-        let expected = [(&run, shape)].into_iter().filter(|(_, shape)| !shape.is_empty());
+        let named: Vec<_> = state
+            .odd
+            .iter()
+            .map(|(run, shape)| (run, shape.as_str()))
+            .collect();
+        let expected = [(&run, shape)]
+            .into_iter()
+            .filter(|(_, shape)| !shape.is_empty());
         assert_eq!(named, expected.collect::<Vec<_>>());
         assert!(state.run(&run.0).is_some(), "{shape}: the run is served");
     }
@@ -89,7 +117,10 @@ fn a_key_opens_one_run() {
     let (run, other) = (RunId("k7p3m9".into()), RunId("k7p3m8".into()));
     let mut state = State::default();
     state.apply(&key(&run, "one")).expect("a run");
-    assert_eq!(state.apply(&key(&other, "one")), Err(ApplyError::Held(run.clone())));
+    assert_eq!(
+        state.apply(&key(&other, "one")),
+        Err(ApplyError::Held(run.clone()))
+    );
     state.apply(&key(&other, "two")).expect("another run");
     let taken = SessionEvent::SessionKeyRetired {
         run: other,
@@ -109,13 +140,19 @@ fn an_old_log_is_not_held_to_the_rules_of_a_write() {
     let mut state = State::default();
     state.apply(&key(&run, "one")).expect("a run");
     for (ordinal, text) in [(1, ""), (2, "  \n")] {
-        assert!(crate::session::validate_entry(text).is_err(), "no call writes it today");
+        assert!(
+            crate::session::validate_entry(text).is_err(),
+            "no call writes it today"
+        );
         let mut said = entry(&run, ordinal);
         if let SessionEvent::JournalEntryWritten { text: held, .. } = &mut said {
             *held = text.into();
         }
         state.apply(&said).expect("the start goes on");
-        assert_eq!(state.run(&run.0).expect("the run").entries[ordinal as usize - 1].text, text);
+        assert_eq!(
+            state.run(&run.0).expect("the run").entries[ordinal as usize - 1].text,
+            text
+        );
     }
     assert!(state.odd.is_empty());
 }

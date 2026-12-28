@@ -7,7 +7,10 @@ use crate::log::claims::tried;
 #[test]
 fn an_agent_that_wrapped_a_run_starts_no_other() {
     let bot = EntityId("bot:otto".into());
-    let state = state_of(&[Thing { handle: "bot:otto", ..Thing::default() }]);
+    let state = state_of(&[Thing {
+        handle: "bot:otto",
+        ..Thing::default()
+    }]);
     let day = jiff::civil::date(2026, 9, 1);
     let by = |agent: &str| Start {
         bot: bot.clone(),
@@ -28,9 +31,17 @@ fn an_agent_that_wrapped_a_run_starts_no_other() {
         let Ok(Ok(Door::Begun(first))) = turn.start(by("agent-one")) else {
             panic!("a run starts");
         };
-        turn.wrap(&bot, "the choir met", "", Some(day), &session::mint_wrap_code())
-            .expect("the run wraps");
-        let refused = turn.start(by("agent-one")).expect_err("the agent is finished");
+        turn.wrap(
+            &bot,
+            "the choir met",
+            "",
+            Some(day),
+            &session::mint_wrap_code(),
+        )
+        .expect("the run wraps");
+        let refused = turn
+            .start(by("agent-one"))
+            .expect_err("the agent is finished");
         assert!(
             matches!(&refused, Refused::AgentFinished(run, _) if *run == first.run.0),
             "{refused:?}"
