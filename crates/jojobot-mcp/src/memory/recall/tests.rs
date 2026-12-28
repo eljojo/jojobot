@@ -45,8 +45,7 @@ async fn a_walks_keeping_expression_refuses_record_scope() {
     }
 }
 
-/// A fresh, empty store, shared across a setup handler and a test handler
-/// so both see the same entities, and a search port is configured apart from it.
+/// A fresh, empty store.
 fn shared_memory() -> crate::harness::Served {
     crate::harness::Served::bare()
 }
@@ -1033,11 +1032,10 @@ async fn a_kind_comes_back_with_each_objects_prose() {
 
 /// **A type named alone is answered from the State**: an overdue read that names a type
 /// and no kind finds the thing that holds the type's key, leaves out the thing that does
-/// not, says its candidates were not cut short, and never asks the search port.
+/// not, and says its candidates were not cut short.
 #[tokio::test]
-async fn a_type_only_overdue_read_finds_the_holders_and_asks_no_search() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_on(shared_memory(), spy.clone());
+async fn a_type_only_overdue_read_finds_the_holders() {
+    let jojobot = handler_on(&shared_memory());
     // The real build ships "runs-out" at every boot (seed.rs); a bare test store
     // starts with no declared types at all, so this declares the same shape by hand.
     jojobot
@@ -1054,7 +1052,6 @@ async fn a_type_only_overdue_read_finds_the_holders_and_asks_no_search() {
         ),
     )
     .await;
-    let asked_before = spy.reached();
     let found = recall_json(
         &jojobot,
         with_args(
@@ -1064,11 +1061,6 @@ async fn a_type_only_overdue_read_finds_the_holders_and_asks_no_search() {
     )
     .await;
     assert_eq!(handles(&found), ["thing:battery"], "{found}");
-    assert_eq!(
-        (asked_before, spy.reached()),
-        (false, false),
-        "the search port was asked"
-    );
 }
 
 /// **What a mistyped key WANTED is what the declaration says, including a
@@ -2287,7 +2279,7 @@ async fn a_parent_selects_its_direct_children_and_combines_with_a_kind() {
 /// **A recall that filters on a key answers the things that carry it.**
 ///
 /// Thirty things, a handful carrying `steward`. The State decides a filter asked of the
-/// thing, and the records decide one asked of a record. Neither asks the search port.
+/// thing, and the records decide one asked of a record.
 /// The case, over any store.
 /// Judge PORT: `over_the_real_store_a_field_filtered_recall_answers_the_carriers`.
 async fn a_field_filtered_recall_answers_the_carriers(
@@ -2299,7 +2291,6 @@ async fn a_field_filtered_recall_answers_the_carriers(
 
     let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
         .serialised_by(writer.serial());
-    let port = Arc::new(SpySearch::default());
     let jojobot = Jojobot::new(
         crate::MemoryPorts {
             reads: reads.clone(),
@@ -2310,7 +2301,6 @@ async fn a_field_filtered_recall_answers_the_carriers(
                 jojobot_domain::clock::Clock::Real,
             )),
         },
-        port.clone(),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );
@@ -2412,7 +2402,6 @@ async fn a_field_filtered_recall_answers_the_carriers(
         ids.sort();
         assert_eq!(ids, named(kept), "{what}: {answer}");
     }
-    assert!(!port.reached(), "the search port was asked");
 }
 
 /// [`work_with`], by the slug alone.

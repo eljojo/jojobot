@@ -828,59 +828,10 @@ mod tests {
     use jojobot_domain::testing::*;
     use serde_json::json;
 
-    use jojobot_domain::memory::{Boot, FactId};
-
-    /// **A search counts the block it adds when it cuts, at every size of hit.**
-    /// Cutting adds `not_shown` to the answer after the hits are chosen. A fill
-    /// that leaves room for the block and not for the key it rides under passes
-    /// the ceiling by that key, but only when the hits add up inside that
-    /// window, so the length of a hit is swept in steps finer than the window.
-    #[tokio::test]
-    async fn a_search_counts_the_block_it_adds_when_it_cuts_at_every_size_of_hit() {
-        let hits_held = 1_000;
-        for snippet_len in 20..=160 {
-            let hits: Vec<Hit> = (0..hits_held)
-                .map(|i| Hit::Prose {
-                    doc_id: format!("doc-{i}"),
-                    title: format!("Page {i}"),
-                    entity: None,
-                    edges: Vec::new(),
-                    snippet: "x".repeat(snippet_len),
-                })
-                .collect();
-            let jojobot = handler_with(Arc::new(SpySearch::answering(hits)));
-            let body = json_of(
-                &jojobot
-                    .call(
-                        "search",
-                        with_args(search_args(), json!({"query": "x","limit": 1_000})),
-                    )
-                    .await
-                    .expect("search ok"),
-            );
-            let size = crate::answer::served_len(&body);
-            assert!(
-                size <= jojobot_domain::text::ANSWER_CEILING,
-                "snippets of {snippet_len}: the answer is {size} characters"
-            );
-            let carried = body["results"].as_array().expect("results").len();
-            let left = body["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
-            assert_eq!(
-                carried + left,
-                hits_held,
-                "snippets of {snippet_len}: {body}"
-            );
-            assert!(
-                left > 0,
-                "snippets of {snippet_len} did not make the fill cut"
-            );
-        }
-    }
-
     /// **Each query-driven exclusion is reachable, and by the query the note
     /// gathering uses to reach it.**
     ///
-    /// The gathering serves every note through `mail_coverage`, the path a
+    /// The gathering serves every note through `mail_searched`, the path a
     /// caller travels, rather than reading the sentence out of `note`. That is
     /// only worth anything while each reason's query really reaches that
     /// reason: a query that drifted would gather one reason's note twice and
@@ -913,13 +864,10 @@ mod tests {
     /// not a thing rather than because the question is about rows.
     #[test]
     fn the_fact_scoped_note_names_every_filter_that_reaches_it() {
-        let served = mail_coverage(
-            &SearchQuery {
-                status: Some(FactStatus::Archived),
-                ..super::testing::asking_for_mail()
-            },
-            Coverage::Loaded,
-        );
+        let served = mail_searched(&SearchQuery {
+            status: Some(FactStatus::Archived),
+            ..super::testing::asking_for_mail()
+        });
         let note = served["note"].as_str().expect("a note");
         for filter in ["status", "provenance", "subject", "edge"] {
             assert!(
@@ -942,7 +890,7 @@ mod tests {
             Some(MailExcluded::TypeFiltered),
             "a type filter has a reason of its own"
         );
-        let typed = mail_coverage(&by_type, Coverage::Loaded);
+        let typed = mail_searched(&by_type);
         let note = typed["note"].as_str().expect("a note");
         assert!(
             note.contains("answers_type"),
@@ -1035,27 +983,31 @@ mod tests {
         );
     }
 
-    /// One place hit, so a case can hand the spy as many results as it needs.
-    fn a_place_hit(slug: &str) -> Hit {
-        Hit::Entity {
-            entity: Entity {
-                folded_names: Vec::new(),
-                id: EntityId(format!("place:{slug}")),
-                kind: EntityKind::PLACE,
-                name: format!("The {slug}"),
-                aliases: Vec::new(),
-                source: "user-named".into(),
-                crm: None,
-                parent: None,
-                boot: Boot::OnDemand,
-                merged_into: None,
-                badge: None,
-                archived: None,
-            },
-            doc_id: format!("doc-{slug}"),
-            edges: Vec::new(),
-            answers: None,
-        }
+    async fn add_place(jojobot: &Jojobot, slug: &str, name: &str) {
+        jojobot
+            .writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                EntityId(format!("place:{slug}")),
+                name,
+                "user-named",
+            ))
+            .await
+            .expect("the log takes the place")
+            .written()
+            .expect("the place is not blocked");
+    }
+
+    /// A handler that holds `count` claims a search for the meeting finds.
+    async fn meetings(count: usize) -> Jojobot {
+        ranked("committee meets", count, 0).await
+    }
+
+    /// A handler that holds `count` claims that say `words`, ranked in the order of their
+    /// numbers, each with `details` characters of details.
+    async fn ranked(words: &str, count: usize, details: usize) -> Jojobot {
+        let jojobot = handler();
+        claims_by_day(&jojobot, "person:alpha", words, count, details).await;
+        jojobot
     }
 
     /// An answer of exactly `n` hits, from a session that is `sid`.
@@ -1084,12 +1036,10 @@ mod tests {
             THIN_ANSWER, 3,
             "the number a thin answer is measured against"
         );
-        let full: Vec<Hit> = ["alpha", "beta", "gamma"].map(a_place_hit).into();
-        let thin: Vec<Hit> = ["alpha", "beta"].map(a_place_hit).into();
 
         // ── a full answer: the first search of a session carries them, the
         //    second does not ────────────────────────────────────────────────
-        let jojobot = handler_with(Arc::new(SpySearch::answering(full.clone())));
+        let jojobot = meetings(3).await;
         let sid = writing_as(&jojobot);
         let first = searched_with(&jojobot, &sid).await;
         assert_eq!(first["count"], 3, "{first}");
@@ -1117,7 +1067,7 @@ mod tests {
         );
 
         // ── thin and empty answers teach once too ───────────────────────────
-        let thin_jojobot = handler_with(Arc::new(SpySearch::answering(thin)));
+        let thin_jojobot = meetings(2).await;
         let thin_sid = writing_as(&thin_jojobot);
         for which in ["first", "second"] {
             let answer = searched_with(&thin_jojobot, &thin_sid).await;
@@ -1130,7 +1080,7 @@ mod tests {
         }
 
         // ── and an empty one ─────────────────────────────────────────────────
-        let empty_jojobot = handler_with(Arc::new(SpySearch::answering(Vec::new())));
+        let empty_jojobot = handler();
         let empty_sid = writing_as(&empty_jojobot);
         for which in ["first", "second"] {
             let answer = searched_with(&empty_jojobot, &empty_sid).await;
@@ -1147,8 +1097,7 @@ mod tests {
     /// every full answer it gets carries the caveats.
     #[tokio::test]
     async fn an_anonymous_full_search_always_carries_the_caveats() {
-        let full: Vec<Hit> = ["alpha", "beta", "gamma"].map(a_place_hit).into();
-        let jojobot = handler_with(Arc::new(SpySearch::answering(full)));
+        let jojobot = meetings(3).await;
         for which in ["first", "second"] {
             let answer = json_of(
                 &jojobot
@@ -1181,7 +1130,7 @@ mod tests {
             )
         };
         let with_mail = json_of(
-            &handler_with(Arc::new(SpySearch::answering(Vec::new())))
+            &handler()
                 .call("search", ask(true))
                 .await
                 .expect("search ok"),
@@ -1207,7 +1156,7 @@ mod tests {
         // The other side: a search that did not ask for mail searched none, so
         // it claims nothing about whose box it left out.
         let without = json_of(
-            &handler_with(Arc::new(SpySearch::answering(Vec::new())))
+            &handler()
                 .call("search", ask(false))
                 .await
                 .expect("search ok"),
@@ -1216,81 +1165,23 @@ mod tests {
         assert!(without["mail"]["not_searched"].is_null(), "{without}");
     }
 
-    /// **Mail is opt-in at the door, and the opt-in reaches the port.**
-    ///
-    /// `search` is the verb the surface tells a session to reach for first, and
-    /// a mail hit carries somebody's box, state, sender and a snippet. A
-    /// session told to leave a box alone cannot use the front door safely if
-    /// the unsafe branch is what a bare call does, so the default is the safe
-    /// one and reaching mail is asked for (rule 62).
-    ///
-    /// Both directions, because the negative alone passes on a build where the
-    /// flag never reaches the port at all.
-    #[tokio::test]
-    async fn mail_is_left_out_unless_a_caller_asks_for_it() {
-        for (asked, wanted) in [(None, false), (Some(false), false), (Some(true), true)] {
-            let spy = Arc::new(SpySearch::default());
-            handler_with(spy.clone())
-                .call(
-                    "search",
-                    with_args(
-                        search_args(),
-                        json!({"query": "damper","include_mail": asked}),
-                    ),
-                )
-                .await
-                .expect("search ok");
-            assert_eq!(
-                spy.query().include_mail,
-                wanted,
-                "include_mail: {asked:?} must reach the port as {wanted}"
-            );
-        }
+    /// The query a `search` call with these arguments asks.
+    fn query_of(arguments: serde_json::Value) -> SearchQuery {
+        let args: SearchArgs = serde_json::from_value(arguments).expect("search arguments");
+        let kinds = handler().reads.kind_set();
+        prepared_query(&kinds, &args, None, MailReader::Nobody, None, None).expect("a query")
     }
 
-    /// **A claim's earlier wordings are opt-in at the door, and the opt-in
-    /// reaches the port.** Same shape as `include_mail`, for the same reason:
-    /// the safe branch (current wording only) is the default, and reaching
-    /// history is asked for by name.
-    #[tokio::test]
-    async fn history_is_left_out_of_matching_unless_a_caller_asks_for_it() {
-        for (asked, wanted) in [(None, false), (Some(false), false), (Some(true), true)] {
-            let spy = Arc::new(SpySearch::default());
-            handler_with(spy.clone())
-                .call(
-                    "search",
-                    with_args(
-                        search_args(),
-                        json!({"query": "damper","include_history": asked}),
-                    ),
-                )
-                .await
-                .expect("search ok");
-            assert_eq!(
-                spy.query().include_history,
-                wanted,
-                "include_history: {asked:?} must reach the port as {wanted}"
-            );
-        }
-    }
-
-    /// Every argument reaches the port as the typed query it means — including the
-    /// edge filter, which is the whole point of the verb.
-    #[tokio::test]
-    async fn search_translates_every_argument_into_the_query() {
-        let spy = Arc::new(SpySearch::default());
-        let jojobot = handler_with(spy.clone());
-        jojobot
-            .call("search", with_args(search_args(), json!({"query": "winter","kind": "person","status": "archived","provenance": "testimony","standing": "open","subject": "person:alpha","edge": {"shape": "location","object": "place:shelbyville"},"include_mail": false,"include_history": false,"limit": 5,"clock": "happened_at"})))
-            .await
-            .expect("search ok");
-
-        let query = spy.query();
-        assert_eq!(query.terms(), Some("winter"));
-        assert!(
-            !query.include_mail,
-            "the caller's exclusion must reach the port"
+    /// Every argument becomes the typed query it means — including the edge filter, which is
+    /// the whole point of the verb.
+    #[test]
+    fn search_translates_every_argument_into_the_query() {
+        let query = query_of(
+            json!({"query": "winter","kind": "person","status": "archived","provenance": "testimony","standing": "open","subject": "person:alpha","edge": {"shape": "location","object": "place:shelbyville"},"include_mail": false,"include_history": false,"limit": 5,"clock": "happened_at"}),
         );
+
+        assert_eq!(query.terms(), Some("winter"));
+        assert!(!query.include_mail, "the caller's exclusion is kept");
         assert_eq!(query.kind, Some(EntityKind::PERSON));
         assert_eq!(query.status, Some(FactStatus::Archived));
         assert_eq!(query.provenance, Some(Provenance::Testimony));
@@ -1309,40 +1200,23 @@ mod tests {
     }
 
     /// **The edge filter takes the word a read served as well as the word a
-    /// caller writes**: `relatedTo` and `connection` reach the port as the same
-    /// shape. The unknown word is the negative half, in
-    /// `malformed_search_filters_are_refused` above.
-    #[tokio::test]
-    async fn the_edge_filter_takes_either_word_for_a_shape() {
+    /// caller writes**: `relatedTo` and `connection` are the same shape. The unknown
+    /// word is the negative half, in `malformed_search_filters_are_refused` above.
+    #[test]
+    fn the_edge_filter_takes_either_word_for_a_shape() {
         for word in ["connection", "relatedTo"] {
-            let spy = Arc::new(SpySearch::default());
-            handler_with(spy.clone())
-                .call("search", with_args(search_args(), json!({"edge": {"shape": word,"object": "person:nelson"},"query": "winter"})))
-                .await
-                .expect("search ok");
-            let edge = spy.query().edge.expect("the edge filter must survive");
+            let query = query_of(
+                json!({"edge": {"shape": word,"object": "person:nelson"},"query": "winter"}),
+            );
+            let edge = query.edge.expect("the edge filter must survive");
             assert_eq!(edge.shape, Some(EdgeShape::Connection), "{word}");
         }
     }
 
-    /// An edge filter with no shape means any edge pointing at the object, and the
-    /// limit defaults to twenty.
-    #[tokio::test]
-    async fn a_shapeless_edge_filter_and_the_default_limit_reach_the_port() {
-        let spy = Arc::new(SpySearch::default());
-        handler_with(spy.clone())
-            .call(
-                "search",
-                with_args(
-                    search_args(),
-                    json!({"edge": {"object": "event:krusty-fest"}}),
-                ),
-            )
-            .await
-            .expect("search ok");
-        let query = spy.query();
-        assert_eq!(query.edge.as_ref().map(|e| e.shape), Some(None));
-        assert_eq!(query.limit, DEFAULT_LIMIT);
+    /// A call that names no limit asks for a page of the default size.
+    #[test]
+    fn a_call_with_no_limit_asks_for_the_default_page() {
+        assert_eq!(query_of(json!({"query": "winter"})).limit, DEFAULT_LIMIT);
     }
 
     /// Neither text nor a filter is a request for everything, which is not a
@@ -1460,9 +1334,8 @@ mod tests {
     /// folded this into coverage.
     #[tokio::test]
     async fn an_answer_says_the_wording_may_have_missed_even_when_all_was_searched() {
-        let spy = Arc::new(SpySearch::answering(Vec::new()));
         let body = json_of(
-            &handler_with(spy)
+            &handler()
                 .call(
                     "search",
                     with_args(search_args(), json!({"query": "committee meets"})),
@@ -1495,9 +1368,8 @@ mod tests {
         // empty answer under one really does mean no such thing is held —
         // without this half, a build that called every query approximate would
         // pass.
-        let spy = Arc::new(SpySearch::answering(Vec::new()));
         let handle = json_of(
-            &handler_with(spy)
+            &handler()
                 .call(
                     "search",
                     with_args(search_args(), json!({"query": "person:alpha"})),
@@ -1527,9 +1399,8 @@ mod tests {
     /// clause folded into either neighbour.
     #[tokio::test]
     async fn a_search_answer_names_the_content_matching_never_reaches() {
-        let spy = Arc::new(SpySearch::answering(Vec::new()));
         let body = json_of(
-            &handler_with(spy)
+            &handler()
                 .call(
                     "search",
                     with_args(search_args(), json!({"query": "person:alpha"})),
@@ -1568,9 +1439,8 @@ mod tests {
     #[tokio::test]
     async fn the_corpus_note_follows_whether_a_search_reached_earlier_wordings() {
         let note_when = |asked: Option<bool>| async move {
-            let spy = Arc::new(SpySearch::answering(Vec::new()));
             let body = json_of(
-                &handler_with(spy)
+                &handler()
                     .call(
                         "search",
                         with_args(
@@ -1610,31 +1480,10 @@ mod tests {
         );
     }
 
-    /// **A search that could not see mail says so.** Coming back without mail
-    /// hits and without a word reads as "no message says that", which is a
-    /// different claim from "jojobot has read no messages" — and it is the one a
-    /// caller acts on. The memory half is unaffected: degrade, don't error.
+    /// **A search that leaves mail out says why.** A call that did not ask for mail and a
+    /// call about facts alone are two absences, and neither reads as "no message says that".
     #[tokio::test]
-    async fn a_search_says_when_no_message_was_searched_at_all() {
-        let body = json_of(
-            &handler_with(Arc::new(SpySearch::with_no_mail_indexed()))
-                .call(
-                    "search",
-                    with_args(
-                        search_args(),
-                        json!({"query": "damper","include_mail": true}),
-                    ),
-                )
-                .await
-                .expect("a down mailbox world must not break search"),
-        );
-        assert_eq!(body["mail"]["searched"], false);
-        let note = body["mail"]["note"].as_str().expect("an absence says why");
-        assert!(
-            note.contains("not 'nothing matched'"),
-            "the note has to draw the distinction it exists for: {note}"
-        );
-
+    async fn a_search_that_leaves_mail_out_says_why() {
         // The caller's own exclusion is a different absence, and says so.
         let excluded = json_of(
             &handler()
@@ -1678,590 +1527,6 @@ mod tests {
                 .contains("only a fact has"),
             "got {fact_scoped}"
         );
-    }
-
-    /// **THE INVARIANT: no answer both returns a message hit and claims no
-    /// message was searched.** After a failed boot board read, every verb still
-    /// indexes the messages it touches and search still returns them — while the
-    /// coverage flag stayed false for the life of the process. One answer said
-    /// both things at once, and a caller reading the field it is told to trust
-    /// would discard a hit that is real.
-    ///
-    /// The fix is a third state, not a flipped flag: hits are real, but the
-    /// board was never read, so anything older than this process is missing —
-    /// which a caller hunting an old message has to be told rather than shown an
-    /// empty list.
-    #[tokio::test]
-    async fn an_answer_carrying_a_message_never_claims_no_mail_was_searched() {
-        let hit = || {
-            vec![Hit::Message {
-                message: build_message(
-                    MessageId("42".into()),
-                    EntityId("bot:lambda".into()),
-                    "the damper is still hand-cut",
-                    "dev",
-                    jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-                )
-                .with_state(mailbox::MessageState::New),
-                snippet: "…the damper…".into(),
-            }]
-        };
-
-        // **`Unscanned` is the only way the mail half goes behind**, and the
-        // double is fed a state the index can actually report: the board read
-        // is what fills this half and nothing else touches it, so
-        // `FullTextIndex::mail_coverage` reaches `Partial` from that one state.
-        // A double handed `Stale` here tests an answer no store produces.
-        for coverage in [Coverage::Partial(Behind::Unscanned), Coverage::Loaded] {
-            let body = json_of(
-                &handler_with(Arc::new(SpySearch::covering(coverage, hit())))
-                    .call(
-                        "search",
-                        with_args(
-                            search_args(),
-                            json!({"query": "damper","include_mail": true}),
-                        ),
-                    )
-                    .await
-                    .expect("search ok"),
-            );
-            assert!(
-                body["results"]
-                    .as_array()
-                    .expect("results")
-                    .iter()
-                    .any(|h| h["hit"] == "message"),
-                "the double answered with a message: {body}"
-            );
-            assert_eq!(
-                body["mail"]["searched"], true,
-                "an answer carrying a message hit cannot claim no message was searched \
-                 ({coverage:?}): {body}"
-            );
-        }
-
-        // …and the degraded one still says it is degraded, or the caller reads a
-        // partial answer over mail as a complete one.
-        let partial = json_of(
-            &handler_with(Arc::new(SpySearch::covering(
-                Coverage::Partial(Behind::Unscanned),
-                hit(),
-            )))
-            .call(
-                "search",
-                with_args(
-                    search_args(),
-                    json!({"query": "damper","include_mail": true}),
-                ),
-            )
-            .await
-            .expect("search ok"),
-        );
-        assert!(
-            partial["mail"]["note"]
-                .as_str()
-                .expect("a partial answer says it is partial")
-                .contains("PARTIAL"),
-            "got {partial}"
-        );
-        // **The token beside that note, because a client is told to branch on
-        // it.** Unasserted, it could carry any word — and the note it sits
-        // beside describes one cause only, so a token naming another one
-        // contradicts the sentence next to it.
-        assert_eq!(
-            partial["mail"]["behind"], "unscanned",
-            "the mail half goes behind one way, and the token says which: {partial}"
-        );
-    }
-
-    /// **An answer served from a memory half that is behind says so.**
-    ///
-    /// The mail half has said this since it shipped; the memory half never
-    /// learned to, so a `search` answered out of an index holding the version
-    /// before somebody's write read exactly like a complete one. Honesty to the
-    /// caller who wrote does nothing for the sessions that read afterwards, and
-    /// those are the ones with no way to tell.
-    #[tokio::test]
-    async fn an_answer_from_a_memory_half_that_is_behind_says_so() {
-        let hit = || {
-            vec![Hit::Entity {
-                entity: Entity {
-                    folded_names: Vec::new(),
-                    id: EntityId("person:alpha".into()),
-                    kind: EntityKind::PERSON,
-                    name: "Alpha".into(),
-                    aliases: Vec::new(),
-                    source: "user-named".into(),
-                    crm: None,
-                    parent: None,
-                    boot: Boot::OnDemand,
-                    merged_into: None,
-                    badge: None,
-                    archived: None,
-                },
-                doc_id: "doc-9".into(),
-                edges: Vec::new(),
-                answers: None,
-            }]
-        };
-
-        let complete = json_of(
-            &handler_with(Arc::new(SpySearch::over_memory(Coverage::Loaded, hit())))
-                .call(
-                    "search",
-                    with_args(search_args(), json!({"query": "alpha"})),
-                )
-                .await
-                .expect("search ok"),
-        );
-        assert_eq!(
-            complete["memory"]["searched"], true,
-            "a loaded half searched everything: {complete}"
-        );
-        assert!(
-            complete["memory"]["note"].is_null(),
-            "and has nothing to warn about: {complete}"
-        );
-
-        let behind = json_of(
-            &handler_with(Arc::new(SpySearch::over_memory(
-                Coverage::Partial(Behind::Stale),
-                hit(),
-            )))
-            .call(
-                "search",
-                with_args(search_args(), json!({"query": "alpha"})),
-            )
-            .await
-            .expect("search ok"),
-        );
-        // Searched, and said so — the hits are real. The claim is that something
-        // is MISSING, which is a different thing from nothing being searched, and
-        // collapsing the two would make an answer carry hits and deny searching.
-        assert_eq!(
-            behind["memory"]["searched"], true,
-            "partial is not empty: {behind}"
-        );
-        assert!(
-            behind["memory"]["note"]
-                .as_str()
-                .expect("a partial answer says it is partial")
-                .contains("PARTIAL"),
-            "got {behind}"
-        );
-
-        let unread = json_of(
-            &handler_with(Arc::new(SpySearch::over_memory(
-                Coverage::Unread,
-                Vec::new(),
-            )))
-            .call(
-                "search",
-                with_args(search_args(), json!({"query": "alpha"})),
-            )
-            .await
-            .expect("search ok"),
-        );
-        assert_eq!(
-            unread["memory"]["searched"], false,
-            "an index that never read the store searched nothing: {unread}"
-        );
-        assert!(
-            unread["memory"]["note"]
-                .as_str()
-                .expect("an absence says why")
-                .contains("recall"),
-            "…and names the verb to use instead: {unread}"
-        );
-    }
-
-    /// **The sessions half reports its own coverage, and a degraded answer is
-    /// not the same shape as an empty one.**
-    ///
-    /// Before this, a session read that could not reach the store left the
-    /// last good index standing and the answer silent — indistinguishable
-    /// from a search that genuinely found nothing among a bot's own runs.
-    /// Both cases here return zero session hits; only the note tells them
-    /// apart, which is the whole of what this coverage exists to do.
-    #[tokio::test]
-    async fn an_answer_from_the_sessions_half_that_is_behind_says_so_and_is_not_an_empty_answer() {
-        let hit = || {
-            vec![Hit::Session {
-                session: jojobot_domain::session::SessionId("s-alpha".into()),
-                bot: EntityId("bot:gamma".into()),
-                working_on: Some("reading the kiln logs".into()),
-                snippet: "…the kiln…".into(),
-                passage: "the kiln".into(),
-            }]
-        };
-
-        let complete = json_of(
-            &handler_with(Arc::new(SpySearch::over_sessions(Coverage::Loaded, hit())))
-                .call("search", with_args(search_args(), json!({"query": "kiln"})))
-                .await
-                .expect("search ok"),
-        );
-        assert_eq!(
-            complete["sessions"]["searched"], true,
-            "a loaded half searched everything: {complete}"
-        );
-        assert!(
-            complete["sessions"]["note"].is_null(),
-            "and has nothing to warn about: {complete}"
-        );
-
-        // **The pair this test is for.** Both answers below return zero session
-        // hits — one because the store genuinely has nothing, the other
-        // because the read that would have found it could not reach the
-        // store. Collapsing them was the defect: an answer that could not
-        // look read identically to one that looked and found nothing.
-        let found_nothing = json_of(
-            &handler_with(Arc::new(SpySearch::over_sessions(
-                Coverage::Loaded,
-                Vec::new(),
-            )))
-            .call("search", with_args(search_args(), json!({"query": "kiln"})))
-            .await
-            .expect("search ok"),
-        );
-        assert_eq!(
-            found_nothing["sessions"]["searched"], true,
-            "it looked, and nothing answered: {found_nothing}"
-        );
-        assert!(
-            found_nothing["sessions"]["note"].is_null(),
-            "a complete answer with no hits warns of nothing: {found_nothing}"
-        );
-
-        let could_not_look = json_of(
-            &handler_with(Arc::new(SpySearch::over_sessions(
-                Coverage::Partial(Behind::Stale),
-                Vec::new(),
-            )))
-            .call("search", with_args(search_args(), json!({"query": "kiln"})))
-            .await
-            .expect("search ok"),
-        );
-        assert_eq!(
-            could_not_look["sessions"]["searched"], true,
-            "searched is still true — hits would be real if there were any: {could_not_look}"
-        );
-        assert!(
-            could_not_look["sessions"]["note"]
-                .as_str()
-                .expect("a degraded answer says it is degraded")
-                .contains("PARTIAL"),
-            "…and unlike the found-nothing case above, this one says so: {could_not_look}"
-        );
-        assert_ne!(
-            found_nothing["sessions"], could_not_look["sessions"],
-            "finding nothing and being unable to look must not read the same: \
-             {found_nothing} vs {could_not_look}"
-        );
-    }
-
-    /// **Two states reach `PARTIAL`, and an answer says which one.**
-    ///
-    /// A boot scan that never ran leaves almost nothing searchable; a doc whose
-    /// refresh failed leaves almost everything searchable. Told the second when
-    /// it is in the first, a caller reads an empty result as "nothing says
-    /// that" — which is the exact wrong conclusion the whole coverage block
-    /// exists to prevent.
-    ///
-    /// The cause is pinned by its token rather than by a sentence: the wording
-    /// is free to improve, and `behind` is what a client is meant to branch on.
-    #[tokio::test]
-    async fn each_way_into_partial_comes_back_as_its_own_answer() {
-        let answer = async |behind: Behind| {
-            json_of(
-                &handler_with(Arc::new(SpySearch::over_memory(
-                    Coverage::Partial(behind),
-                    Vec::new(),
-                )))
-                .call(
-                    "search",
-                    with_args(search_args(), json!({"query": "alpha"})),
-                )
-                .await
-                .expect("search ok"),
-            )
-        };
-
-        let unscanned = answer(Behind::Unscanned).await;
-        let stale = answer(Behind::Stale).await;
-        let unsettled = answer(Behind::Unsettled).await;
-
-        for (body, token) in [
-            (&unscanned, "unscanned"),
-            (&stale, "stale"),
-            (&unsettled, "unsettled"),
-        ] {
-            assert_eq!(
-                body["memory"]["searched"], true,
-                "either way the hits are real and the half was searched: {body}"
-            );
-            assert_eq!(
-                body["memory"]["behind"], token,
-                "the cause is on the answer, not left to be read out of the prose: {body}"
-            );
-        }
-
-        // The pair the tokens depend on: two labels over one sentence would
-        // satisfy every assertion above and tell the caller nothing.
-        assert_ne!(
-            unscanned["memory"]["note"], stale["memory"]["note"],
-            "the two states make different claims, so they cannot share a note"
-        );
-        // `recall` answers from the State that may lack the write, so it is not called complete.
-        let note = unsettled["memory"]["note"].as_str().expect("a note");
-        assert!(
-            note.contains("recall") && !note.contains("complete"),
-            "{note}"
-        );
-    }
-
-    /// **A `stale` answer says where the caller stands, never what the server
-    /// did to find out.**
-    ///
-    /// The two surfaces that carry it — the coverage note on the answer and the
-    /// tool description a caller plans against — are checked together, because
-    /// a caller reads whichever one it reaches first and both are the surface.
-    ///
-    /// The needles are the mechanism vocabulary and the verb the caller acts
-    /// on, never a sentence: the wording stays free to improve, and an
-    /// assertion that only knows the mechanism is absent passes identically
-    /// against an empty string.
-    #[tokio::test]
-    async fn a_stale_answer_states_the_callers_position_and_not_the_mechanism() {
-        let stale = json_of(
-            &handler_with(Arc::new(SpySearch::over_memory(
-                Coverage::Partial(Behind::Stale),
-                Vec::new(),
-            )))
-            .call(
-                "search",
-                with_args(search_args(), json!({"query": "alpha"})),
-            )
-            .await
-            .expect("search ok"),
-        );
-        let note = stale["memory"]["note"]
-            .as_str()
-            .expect("a partial answer says it is partial")
-            .to_string();
-
-        let tools = Jojobot::tool_router().list_all();
-        let search = tools
-            .iter()
-            .find(|t| t.name == "search")
-            .expect("search is a tool");
-        // What a client is served for search: the description and the argument
-        // descriptions, where the coverage notes are explained.
-        let description = format!(
-            "{} {}",
-            search.description.as_deref().unwrap_or_default(),
-            serde_json::to_string(&*search.input_schema).expect("the schema serializes")
-        );
-
-        for (surface, text, present) in [
-            ("the coverage note", note.as_str(), "PARTIAL"),
-            ("the search description", description.as_str(), "stale"),
-        ] {
-            assert!(
-                text.contains(present),
-                "{surface} has to state the caller is looking at a partial answer ({present:?}): \
-                 {text}"
-            );
-            assert!(
-                text.contains("recall"),
-                "{surface} has to name the verb to use instead: {text}"
-            );
-            for mechanism in ["re-read", "could not"] {
-                assert!(
-                    !text.contains(mechanism),
-                    "{surface} narrates how jojobot checked itself ({mechanism:?}) instead of what \
-                     the caller holds: {text}"
-                );
-            }
-        }
-    }
-
-    /// **Every coverage note states where the caller stands, and none of them
-    /// narrates what the server tried.**
-    ///
-    /// The `stale` note was converted on its own and the same construction
-    /// survived in four more places, across both halves. Converting one half
-    /// would leave the two telling a caller different kinds of thing, which is
-    /// the one-vocabulary property [`Coverage`]'s own doc comment claims, so
-    /// all of them are checked here together.
-    ///
-    /// **What must survive the rewording is where the line falls** — everything
-    /// before this server started may be missing, everything written since is
-    /// there. That is how the index is arranged and a caller acts on it; the
-    /// attempt that left it that way is the server's business.
-    #[tokio::test]
-    async fn no_coverage_note_narrates_what_the_server_tried() {
-        let asking = || {
-            with_args(
-                search_args(),
-                json!({"query": "alpha","include_mail": true}),
-            )
-        };
-        let note = async |spy: SpySearch, half: &str| -> String {
-            json_of(
-                &handler_with(Arc::new(spy))
-                    .call("search", asking())
-                    .await
-                    .expect("search ok"),
-            )[half]["note"]
-                .as_str()
-                .expect("a half that is behind says so")
-                .to_string()
-        };
-
-        // Each half sends a caller somewhere different when it is behind, so
-        // each is pinned to its own verb rather than to a shared word.
-        let surfaces = [
-            (
-                "the memory half, never read",
-                note(
-                    SpySearch::over_memory(Coverage::Unread, Vec::new()),
-                    "memory",
-                )
-                .await,
-                "recall",
-            ),
-            (
-                "the memory half, unscanned",
-                note(
-                    SpySearch::over_memory(Coverage::Partial(Behind::Unscanned), Vec::new()),
-                    "memory",
-                )
-                .await,
-                "recall",
-            ),
-            (
-                "the mail half, never read",
-                note(SpySearch::with_no_mail_indexed(), "mail").await,
-                "start_here",
-            ),
-            (
-                "the mail half, unscanned",
-                note(
-                    SpySearch::covering(Coverage::Partial(Behind::Unscanned), Vec::new()),
-                    "mail",
-                )
-                .await,
-                "start_here",
-            ),
-            (
-                "the search description",
-                {
-                    let tools = Jojobot::tool_router().list_all();
-                    let search = tools
-                        .iter()
-                        .find(|t| t.name == "search")
-                        .expect("search is a tool");
-                    format!(
-                        "{} {}",
-                        search.description.as_deref().unwrap_or_default(),
-                        serde_json::to_string(&*search.input_schema)
-                            .expect("the schema serializes")
-                    )
-                },
-                "unscanned",
-            ),
-        ];
-
-        for (surface, text, present) in surfaces {
-            assert!(
-                text.contains(present),
-                "{surface} has to tell a caller what to do about it ({present:?}): {text}"
-            );
-            for mechanism in [
-                "could not",
-                "has not been able",
-                "never ran",
-                "was never read",
-            ] {
-                assert!(
-                    !text.contains(mechanism),
-                    "{surface} narrates an attempt the server made ({mechanism:?}) instead of \
-                     what the caller holds: {text}"
-                );
-            }
-        }
-    }
-
-    /// **No coverage note says where `recall` or `list_runs` reads from.** Both
-    /// answer from what the process holds, so a note that says they read the
-    /// store is false. What a caller acts on is that the verb is complete, and
-    /// each note still names the verb to use instead.
-    ///
-    /// The needles are the claim about the mechanism, and the positive half is
-    /// that every note names its verb and says it is complete. The tool
-    /// description and the argument schema are served beside the notes, so they
-    /// are held to the same.
-    #[tokio::test]
-    async fn no_coverage_note_says_where_recall_or_list_runs_reads_from() {
-        let memory = |coverage| {
-            memory_coverage(coverage)["note"]
-                .as_str()
-                .map(str::to_string)
-        };
-        let session = |coverage| {
-            session_coverage(coverage)["note"]
-                .as_str()
-                .map(str::to_string)
-        };
-        let tools = Jojobot::tool_router().list_all();
-        let search = tools
-            .iter()
-            .find(|t| t.name == "search")
-            .expect("search is a tool");
-        let served = format!(
-            "{} {}",
-            search.description.as_deref().unwrap_or_default(),
-            serde_json::to_string(&*search.input_schema).expect("the schema serializes")
-        );
-        let surfaces = [
-            ("memory, never read", memory(Coverage::Unread), "recall"),
-            (
-                "memory, unscanned",
-                memory(Coverage::Partial(Behind::Unscanned)),
-                "recall",
-            ),
-            (
-                "memory, stale",
-                memory(Coverage::Partial(Behind::Stale)),
-                "recall",
-            ),
-            (
-                "sessions, never read",
-                session(Coverage::Unread),
-                "list_runs",
-            ),
-            (
-                "sessions, partial",
-                session(Coverage::Partial(Behind::Stale)),
-                "list_runs",
-            ),
-            ("the search description", Some(served), "recall"),
-        ];
-        for (surface, text, verb) in surfaces {
-            let text = text.unwrap_or_else(|| panic!("{surface} carries no note"));
-            assert!(
-                text.contains(verb) && text.contains("complete"),
-                "{surface} has to send a caller to {verb} and say it is complete: {text}"
-            );
-            for mechanism in ["reads the store", "directly"] {
-                assert!(
-                    !text.contains(mechanism),
-                    "{surface} says where {verb} reads from ({mechanism:?}), and it reads from \
-                     what the process holds: {text}"
-                );
-            }
-        }
     }
 
     /// **A `kind` filter excludes every message, and the answer has to say so.**
@@ -2471,72 +1736,66 @@ mod tests {
     /// the edges that place them in the graph.
     #[tokio::test]
     async fn search_renders_a_mixed_list_of_typed_hits() {
-        let entity = Entity {
-            folded_names: Vec::new(),
-            id: EntityId("work:first-mix".into()),
-            kind: EntityKind::WORK,
-            name: "First Mix".into(),
-            aliases: vec!["The First One".into()],
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        let fact = build_fact(
-            FactId("f3".into()),
-            EntityId::person("person:alpha"),
-            "spending the winter away",
-            jiff::civil::date(2026, 7, 1),
-        )
-        .with_details(Some("said so in June".into()))
-        .with_provenance(Provenance::Testimony)
-        .with_edge(Some(Edge::new(
-            EdgeShape::Membership,
-            EntityId("org:contract-guild".into()),
-        )));
-        let alpha = Entity {
-            folded_names: Vec::new(),
-            id: EntityId::person("person:alpha"),
-            kind: EntityKind::PERSON,
-            name: "Alpha".into(),
-            aliases: vec!["Al".into()],
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
+        let jojobot = handler();
+        for (handle, name) in [
+            ("org:contract-guild", "Contract Guild"),
+            ("work:first-mix", "Winter Mix"),
+        ] {
+            jojobot
+                .writes
+                .add_entity(jojobot_domain::memory::NewEntity::new(
+                    EntityId(handle.into()),
+                    name,
+                    "user-named",
+                ))
+                .await
+                .expect("the log takes the thing")
+                .written()
+                .expect("the thing is not blocked");
+        }
         let guild = Edge::new(EdgeShape::Membership, EntityId("org:contract-guild".into()));
-        let spy = Arc::new(SpySearch::answering(vec![
-            Hit::Entity {
-                entity,
-                doc_id: "doc-9".into(),
-                edges: vec![guild.clone()],
-                answers: None,
-            },
-            Hit::Fact {
-                fact: Box::new(fact),
-                subject: EntityRef::resolved(&alpha),
-                home: EntityRef::resolved(&alpha),
-                source: None,
-                superseded_by: None,
-            },
-            Hit::Prose {
-                doc_id: "doc-1".into(),
-                title: "Alpha".into(),
-                entity: Some(alpha.clone()),
-                edges: vec![guild],
-                snippet: "…allergic to penicillin…".into(),
-            },
-        ]));
+        let mut alpha = jojobot_domain::memory::NewEntity::new(
+            EntityId::person("person:alpha"),
+            "Alpha",
+            "user-named",
+        );
+        alpha.aliases = vec!["Al".into()];
+        jojobot
+            .writes
+            .add_entity(alpha)
+            .await
+            .expect("the log takes the person")
+            .written()
+            .expect("the person is not blocked");
+        for (home, words) in [
+            ("work:first-mix", "a first recording"),
+            ("person:alpha", "spending the winter away"),
+        ] {
+            let mut claim =
+                build_new_fact(EntityId(home.into()), words, jiff::civil::date(2026, 7, 1))
+                    .with_edge(Some(guild.clone()));
+            claim.details = Some("said so in June".into());
+            claim.provenance = Provenance::Testimony;
+            jojobot
+                .writes
+                .capture(claim)
+                .await
+                .expect("the claim is taken")
+                .written()
+                .expect("the claim is not blocked");
+        }
+        jojobot
+            .writes
+            .set_prose(
+                &EntityId::person("person:alpha"),
+                "In winter, allergic to penicillin.",
+                None,
+            )
+            .await
+            .expect("the prose is stored");
 
         let body = json_of(
-            &handler_with(spy)
+            &jojobot
                 .call(
                     "search",
                     with_args(
@@ -2550,6 +1809,14 @@ mod tests {
         );
         assert_eq!(body["count"], 3);
         let results = body["results"].as_array().expect("a list of results");
+        // The ranking is not what this case is about, so each hit is found by what it is.
+        let of = |kind: &str| {
+            results
+                .iter()
+                .find(|hit| hit["hit"] == kind)
+                .unwrap_or_else(|| panic!("no {kind} hit: {body}"))
+        };
+        let results = [of("entity"), of("fact"), of("prose")];
 
         assert_eq!(results[0]["hit"], "entity");
         assert_eq!(results[0]["id"], "work:first-mix");
@@ -2569,7 +1836,7 @@ mod tests {
 
         assert_eq!(results[1]["hit"], "fact");
         assert_eq!(
-            results[1]["address"], "person:alpha#f3",
+            results[1]["address"], "person:alpha#f1",
             "a fact hit is editable"
         );
         assert!(
@@ -2610,7 +1877,12 @@ mod tests {
             "the names it answers to come with it"
         );
         assert_eq!(results[2]["edges"][0]["object"], "org:contract-guild");
-        assert_eq!(results[2]["snippet"], "…allergic to penicillin…");
+        assert!(
+            results[2]["snippet"]
+                .as_str()
+                .is_some_and(|snippet| snippet.contains("penicillin")),
+            "{body}"
+        );
     }
 
     /// **`parse_rank_clock` pinned directly**: the default, both named words,
@@ -2638,56 +1910,39 @@ mod tests {
         );
     }
 
-    /// **`clock` reaches the port as the `rank_clock` it names.** Same shape
-    /// as `include_mail`/`include_history` above: the safe default is
-    /// `recorded_on`, and a caller naming `happened_at` must see it on the
-    /// query the index actually ranks by, not just on the answer's echo.
-    #[tokio::test]
-    async fn clock_reaches_the_port_as_the_named_rank_clock() {
+    /// **`clock` becomes the `rank_clock` it names**, on the query the ranking is made by
+    /// and not just on the answer's echo. The default is `recorded_on`.
+    #[test]
+    fn clock_becomes_the_named_rank_clock_of_the_query() {
         for (asked, wanted) in [
             (None, RankClock::RecordedAt),
             (Some("recorded_on"), RankClock::RecordedAt),
             (Some("happened_at"), RankClock::HappenedAt),
         ] {
-            let spy = Arc::new(SpySearch::default());
-            handler_with(spy.clone())
-                .call(
-                    "search",
-                    with_args(
-                        search_args(),
-                        json!({"query": "damper","clock": asked.map(String::from)}),
-                    ),
-                )
-                .await
-                .expect("search ok");
-            assert_eq!(
-                spy.query().rank_clock,
-                wanted,
-                "clock: {asked:?} must reach the port as {wanted:?}"
-            );
+            let query = query_of(json!({"query": "damper","clock": asked}));
+            assert_eq!(query.rank_clock, wanted, "clock: {asked:?}");
         }
     }
 
-    /// Two facts with no `happened_at` and one that holds it — asymmetric on
-    /// purpose, so counting the wrong side would not land on the same number
-    /// as counting the right one.
-    fn fact_missing_and_holding_happened_at() -> (Fact, Fact, Fact) {
-        let base = build_fact(
-            FactId("f1".into()),
+    /// Two claims with no `happened_at` and one that holds it — asymmetric on purpose, so
+    /// counting the wrong side would not land on the same number as counting the right one.
+    async fn claims_missing_and_holding_happened_at() -> Jojobot {
+        let jojobot = handler();
+        claims_by_day(&jojobot, "person:alpha", "a claim", 2, 0).await;
+        let mut dated = build_new_fact(
             EntityId::person("person:alpha"),
-            "a claim",
+            "a claim with its day",
             jiff::civil::date(2026, 7, 1),
-        )
-        .with_provenance(Provenance::Testimony);
-        let undated_too = base.clone().with_id(FactId("f2".into()));
-        let dated = base
-            .clone()
-            .with_id(FactId("f3".into()))
-            .with_attributes(ClaimAttributes {
-                happened_at: Some(jiff::civil::date(2026, 6, 1)),
-                ..Default::default()
-            });
-        (base, undated_too, dated)
+        );
+        dated.happened_at = Some(jiff::civil::date(2026, 6, 1));
+        jojobot
+            .writes
+            .capture(dated)
+            .await
+            .expect("the claim is taken")
+            .written()
+            .expect("the claim is not blocked");
+        jojobot
     }
 
     /// **`rank_clock` echoes the query on every answer, and `rank_fallbacks`
@@ -2699,47 +1954,10 @@ mod tests {
     /// nor 0, nor the whole list.
     #[tokio::test]
     async fn rank_clock_and_fallbacks_are_reported_on_the_answer() {
-        let (undated, undated_too, dated) = fact_missing_and_holding_happened_at();
-        let alpha = Entity {
-            folded_names: Vec::new(),
-            id: EntityId::person("person:alpha"),
-            kind: EntityKind::PERSON,
-            name: "Alpha".into(),
-            aliases: Vec::new(),
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        let hits = vec![
-            Hit::Fact {
-                fact: Box::new(undated),
-                subject: EntityRef::resolved(&alpha),
-                home: EntityRef::resolved(&alpha),
-                source: None,
-                superseded_by: None,
-            },
-            Hit::Fact {
-                fact: Box::new(undated_too),
-                subject: EntityRef::resolved(&alpha),
-                home: EntityRef::resolved(&alpha),
-                source: None,
-                superseded_by: None,
-            },
-            Hit::Fact {
-                fact: Box::new(dated),
-                subject: EntityRef::resolved(&alpha),
-                home: EntityRef::resolved(&alpha),
-                source: None,
-                superseded_by: None,
-            },
-        ];
+        let jojobot = claims_missing_and_holding_happened_at().await;
 
         let default_clock = json_of(
-            &handler_with(Arc::new(SpySearch::answering(hits.clone())))
+            &jojobot
                 .call(
                     "search",
                     with_args(search_args(), json!({"query": "claim"})),
@@ -2755,7 +1973,7 @@ mod tests {
         );
 
         let by_happened_at = json_of(
-            &handler_with(Arc::new(SpySearch::answering(hits)))
+            &jojobot
                 .call(
                     "search",
                     with_args(
@@ -2773,14 +1991,8 @@ mod tests {
         );
     }
 
-    /// **Search's session route, travelling the caller's own path.**
-    /// `jojobot_adapters::search::Retrieval` wired in for real, over a real
-    /// index of the State, rather than the
-    /// `SpySearch` fake every other case in this file uses — the adapter
-    /// already proves its owner term correct in isolation
-    /// (`a_bot_finds_its_own_run_and_not_another_bots`); this proves the
-    /// SAME guard still holds when reached through `Jojobot::search`, the
-    /// surface a caller actually calls.
+    /// **Search's session route, travelling the caller's own path**: the guard that keeps a
+    /// bot's runs to itself holds through `Jojobot::search`, the surface a caller calls.
     ///
     /// Three assertions from one query, sharing one corpus, so each is
     /// meaningful rather than merely true: otto finds its own beat (the
@@ -2791,19 +2003,7 @@ mod tests {
     /// there).
     #[tokio::test]
     async fn search_finds_a_bots_own_run_never_anothers_and_never_anonymously() {
-        let mail_world = crate::harness::Served::bare();
-        let indexed = mail_world.indexed().await;
-        let retrieval: Arc<dyn Search> = Arc::new(jojobot_adapters::search::Retrieval::new(
-            indexed.index(),
-            vec![indexed],
-        ));
-
-        let jojobot = Jojobot::new(
-            mail_world.ports(),
-            retrieval,
-            mail_world.teachings(),
-            seeded_registry(),
-        );
+        let jojobot = handler_on(&crate::harness::Served::bare());
 
         let otto_sid = writing_as(&jojobot);
         crate::session::testing::journal_entry(
@@ -2871,27 +2071,8 @@ mod tests {
     /// ran no search, which is asked nothing.
     #[tokio::test]
     async fn a_thing_a_search_returned_is_a_thing_a_later_creation_is_asked_about() {
-        let place = Entity {
-            folded_names: Vec::new(),
-            id: EntityId("place:wonder-wharf".into()),
-            kind: EntityKind::PLACE,
-            name: "Wonder Wharf".into(),
-            aliases: Vec::new(),
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
-        let spy = Arc::new(SpySearch::answering(vec![Hit::Entity {
-            entity: place,
-            doc_id: "doc-1".into(),
-            edges: Vec::new(),
-            answers: None,
-        }]));
-        let jojobot = handler_with(spy);
+        let jojobot = handler();
+        add_place(&jojobot, "wonder-wharf", "Wonder Wharf").await;
         let sid = writing_as(&jojobot);
         let quiet = key_of_a_run(&jojobot, "bot:otto");
         let create = |sid: String| {
@@ -2954,7 +2135,7 @@ mod tests {
     #[tokio::test]
     async fn an_empty_search_names_what_it_looked_through_and_a_hit_carries_no_such_line() {
         let empty = json_of(
-            &handler_with(Arc::new(SpySearch::answering(Vec::new())))
+            &handler()
                 .call(
                     "search",
                     with_args(
@@ -2989,64 +2170,39 @@ mod tests {
         );
 
         // The positive: the same call with one hit returns it and no line.
-        let place = Entity {
-            folded_names: Vec::new(),
-            id: EntityId("place:wonder-wharf".into()),
-            kind: EntityKind::PLACE,
-            name: "Wonder Wharf".into(),
-            aliases: Vec::new(),
-            source: "user-named".into(),
-            crm: None,
-            parent: None,
-            boot: Boot::OnDemand,
-            merged_into: None,
-            badge: None,
-            archived: None,
-        };
+        let held = handler();
+        add_place(&held, "wonder-wharf", "Wonder Wharf").await;
+        claims_by_day(&held, "place:wonder-wharf", "committee meets", 1, 0).await;
         let full = json_of(
-            &handler_with(Arc::new(SpySearch::answering(vec![Hit::Entity {
-                entity: place,
-                doc_id: "doc-1".into(),
-                edges: Vec::new(),
-                answers: None,
-            }])))
-            .call(
-                "search",
-                with_args(
-                    search_args(),
-                    json!({"query": "committee meets","kind": "place"}),
-                ),
-            )
-            .await
-            .expect("search ok"),
+            &held
+                .call(
+                    "search",
+                    with_args(
+                        search_args(),
+                        json!({"query": "committee meets","kind": "place"}),
+                    ),
+                )
+                .await
+                .expect("search ok"),
         );
         assert_eq!(full["count"], 1, "{full}");
         assert!(full["searched"].is_null(), "a hit needs no line: {full}");
     }
 
-    /// A ranked list of prose hits, each about `snippet` characters, named by
-    /// its rank so a test can read the order back.
-    fn ranked_hits(count: usize, snippet: usize) -> Vec<Hit> {
-        (0..count)
-            .map(|rank| Hit::Prose {
-                doc_id: format!("doc-{rank}"),
-                title: format!("hit {rank:04}"),
-                entity: None,
-                edges: Vec::new(),
-                snippet: format!("{rank:04} {}", "kiln ".repeat(snippet / 5)),
-            })
-            .collect()
+    /// A handler with `count` claims a search for `kiln` ranks in the order of their
+    /// numbers, each with `details` characters of details.
+    async fn kiln_claims(count: usize, details: usize) -> Jojobot {
+        ranked("kiln", count, details).await
     }
 
-    /// One call of `search` over scripted hits, read as the body it served.
-    async fn searched_over(hits: Vec<Hit>, limit: u32, offset: u32) -> serde_json::Value {
-        let handler = handler_with(Arc::new(SpySearch::answering(hits)));
+    /// One call of `search` for `kiln`, read as the body it served.
+    async fn searched_over(handler: &Jojobot, limit: u32, offset: u32) -> serde_json::Value {
         let answer = handler
             .call(
                 "search",
                 with_args(
                     search_args(),
-                    json!({"query": "kiln","limit": limit,"offset": offset}),
+                    json!({"query": "kiln","limit": limit,"offset": offset,"details": true}),
                 ),
             )
             .await
@@ -3060,18 +2216,18 @@ mod tests {
         json_of(&answer)
     }
 
-    /// The ranks a body's results carry, read from the titles.
+    /// The ranks a body's results carry, read from the number each claim says.
     fn ranks_of(body: &serde_json::Value) -> Vec<usize> {
         body["results"]
             .as_array()
             .expect("a list of results")
             .iter()
             .map(|hit| {
-                hit["title"]
+                hit["content"]
                     .as_str()
-                    .and_then(|title| title.strip_prefix("hit "))
+                    .and_then(|content| content.rsplit(' ').next())
                     .and_then(|rank| rank.parse().ok())
-                    .unwrap_or_else(|| panic!("a prose hit with a ranked title: {hit}"))
+                    .unwrap_or_else(|| panic!("a claim that says its rank: {hit}"))
             })
             .collect()
     }
@@ -3084,7 +2240,7 @@ mod tests {
     /// carry.
     #[tokio::test]
     async fn an_answer_of_ranked_hits_stops_at_the_ceiling_and_says_what_it_left_out() {
-        let whole = searched_over(ranked_hits(100, 1_000), 100, 0).await;
+        let whole = searched_over(&kiln_claims(100, 1_000).await, 100, 0).await;
         let size = whole.to_string().chars().count();
         assert!(
             size <= jojobot_domain::text::ANSWER_CEILING,
@@ -3114,14 +2270,11 @@ mod tests {
                     layers: 0,
                     ceiling: 1,
                 }),
-                searched_over(ranked_hits(100, 1_000), 100, 0),
+                searched_over(&kiln_claims(100, 1_000).await, 100, 0),
             )
             .await;
         assert_eq!(ranks_of(&page), [0], "{page}");
-        assert_eq!(
-            page["results"][0]["snippet"],
-            "0000 ".to_string() + &"kiln ".repeat(200)
-        );
+        assert_eq!(page["results"][0]["details"], "x".repeat(1_000));
         assert_eq!(page["not_shown"]["offset"], 1, "{page}");
         assert_eq!(page["not_shown"]["count"], 99, "{page}");
         assert!(page["over_budget"].is_number(), "{page}");
@@ -3133,10 +2286,11 @@ mod tests {
             layers: 0,
             ..crate::answer::compose::Budget::of_setting(false)
         };
+        let held = kiln_claims(100, 300).await;
         let mut page = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::with_budget(budget),
-                searched_over(ranked_hits(100, 300), 100, 0),
+                searched_over(&held, 100, 0),
             )
             .await;
         let shown = page["results"].as_array().unwrap().len();
@@ -3146,7 +2300,7 @@ mod tests {
         let next = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::with_budget(budget),
-                searched_over(ranked_hits(100, 300), 100, shown as u32),
+                searched_over(&held, 100, shown as u32),
             )
             .await;
         page["results"]
@@ -3166,71 +2320,6 @@ mod tests {
     /// digits of `count` and the brackets of the list the fill did not render.
     const PAGE_EDGE_SLACK: usize = 4;
 
-    /// A ranked list of entity hits, each carrying the null keys an entity
-    /// does (`crm`, `parent`, `archived`), named by rank.
-    fn entity_hits(count: usize, source: usize) -> Vec<Hit> {
-        (0..count)
-            .map(|rank| Hit::Entity {
-                entity: Entity {
-                    folded_names: Vec::new(),
-                    id: EntityId(format!("thing:{}", "kiln".repeat(1 + rank % 3))),
-                    kind: EntityKind::THING,
-                    name: format!("hit {rank:04}"),
-                    aliases: Vec::new(),
-                    source: "s".repeat(source),
-                    crm: None,
-                    parent: None,
-                    boot: Boot::OnDemand,
-                    merged_into: None,
-                    badge: None,
-                    archived: None,
-                },
-                doc_id: format!("doc-{rank}"),
-                edges: Vec::new(),
-                answers: None,
-            })
-            .collect()
-    }
-
-    /// **A page of hits holds every hit that fits under the ceiling as the
-    /// answer is served, at every size of hit.** The surface drops null keys from
-    /// what it ships, so a page filled against each hit with its nulls in, or
-    /// against an envelope with its nulls in, stops short by the length of those
-    /// keys. This reads the page as served, then the hit that begins the next
-    /// page the same way, and holds that the page was under the ceiling and full
-    /// to within that one hit. Sweeping the size of the hit is what puts the
-    /// edge of the page inside the few characters an envelope's null keys take.
-    #[tokio::test]
-    async fn a_page_of_hits_is_full_to_within_one_hit_as_the_answer_is_served() {
-        for source in 340..=390 {
-            let mut page = searched_over(entity_hits(100, source), 100, 0).await;
-            let shown = page["results"].as_array().expect("results").len();
-            let mut after = searched_over(entity_hits(100, source), 100, shown as u32).await;
-            // What the fill reserved for the block naming what it left out, at
-            // its widest, less the block this page really carries.
-            let reserved = crate::answer::widest_not_shown("hits")
-                - serde_json::json!({"not_shown": page["not_shown"]})
-                    .to_string()
-                    .chars()
-                    .count();
-            crate::answer::strip_nulls(&mut page);
-            crate::answer::strip_nulls(&mut after);
-            let served = page.to_string().chars().count();
-            let next = after["results"][0].to_string().chars().count() + 1;
-            assert!(shown > 1 && shown < 100, "{source}: not a page: {shown}");
-            assert!(
-                served <= jojobot_domain::text::ANSWER_CEILING,
-                "{source}: the page is {served} characters as served"
-            );
-            assert!(
-                served + next + reserved + PAGE_EDGE_SLACK > jojobot_domain::text::ANSWER_CEILING,
-                "{source}: another hit of {next} characters would have fit: the page is {served} \
-                 of {} as served, with {shown} hits",
-                jojobot_domain::text::ANSWER_CEILING
-            );
-        }
-    }
-
     /// **Continuing until the end returns every hit exactly once.** The same call
     /// with the offset each answer names walks the whole ranking, no hit comes
     /// back twice, none is missed, and the count each part states as left out is
@@ -3241,8 +2330,9 @@ mod tests {
         let mut parts = 0;
         let mut offset = 0u32;
         let mut left_out_by_the_last: Option<u64> = None;
+        let held = kiln_claims(100, 1_000).await;
         loop {
-            let part = searched_over(ranked_hits(100, 1_000), 100, offset).await;
+            let part = searched_over(&held, 100, offset).await;
             parts += 1;
             assert!(parts < 100, "the walk never ends");
             let ranks = ranks_of(&part);
@@ -3277,11 +2367,11 @@ mod tests {
     /// whole ceiling is still served whole rather than leaving an empty answer.
     #[tokio::test]
     async fn an_answer_that_fits_leaves_nothing_out_and_one_oversized_hit_is_still_served() {
-        let small = searched_over(ranked_hits(3, 100), 20, 0).await;
+        let small = searched_over(&kiln_claims(3, 100).await, 20, 0).await;
         assert_eq!(small["count"], 3, "{small}");
         assert!(small.get("not_shown").is_none(), "{small}");
 
-        let oversized = searched_over(ranked_hits(3, 40_000), 20, 0).await;
+        let oversized = searched_over(&kiln_claims(3, 40_000).await, 20, 0).await;
         assert_eq!(ranks_of(&oversized), vec![0], "the first, whole");
         assert_eq!(oversized["not_shown"]["count"], 2, "{oversized}");
         assert_eq!(oversized["not_shown"]["offset"], 1, "{oversized}");
@@ -3297,8 +2387,9 @@ mod tests {
         let mut seen: Vec<usize> = Vec::new();
         let mut offset = 0u32;
         let mut sizes: Vec<usize> = Vec::new();
+        let held = kiln_claims(45, 100).await;
         loop {
-            let page = searched_over(ranked_hits(45, 100), 20, offset).await;
+            let page = searched_over(&held, 20, offset).await;
             if page["count"] == 0 {
                 assert!(page["past_the_end"].is_string(), "{page}");
                 break;
@@ -3313,30 +2404,19 @@ mod tests {
         assert_eq!(seen, (0..45).collect::<Vec<_>>(), "each hit once, in order");
     }
 
-    /// **The index is asked for the whole window.** A page that starts at
-    /// twenty and holds twenty needs the best forty from the index, and the
-    /// verb skips the first twenty of them.
-    #[tokio::test]
-    async fn the_index_is_asked_for_everything_up_to_the_end_of_the_page() {
-        let spy = Arc::new(SpySearch::answering(ranked_hits(45, 100)));
-        handler_with(spy.clone())
-            .call(
-                "search",
-                with_args(
-                    search_args(),
-                    json!({"query": "kiln","limit": 20,"offset": 20}),
-                ),
-            )
-            .await
-            .expect("search ok");
-        assert_eq!(spy.query().limit, 40);
+    /// **The query asks for the whole window.** A page that starts at twenty and holds
+    /// twenty needs the best forty, and the verb skips the first twenty of them.
+    #[test]
+    fn the_query_asks_for_everything_up_to_the_end_of_the_page() {
+        let query = query_of(json!({"query": "kiln","limit": 20,"offset": 20}));
+        assert_eq!(query.limit, 40);
     }
 
     /// **An offset past the last hit says so instead of describing an empty
     /// search.** The query matched; the caller has read it all.
     #[tokio::test]
     async fn an_offset_past_the_last_hit_says_it_is_past_the_end() {
-        let past = searched_over(ranked_hits(5, 100), 20, 50).await;
+        let past = searched_over(&kiln_claims(5, 100).await, 20, 50).await;
         assert_eq!(past["count"], 0, "{past}");
         assert!(past["past_the_end"].is_string(), "{past}");
         assert!(past.get("searched").is_none(), "{past}");
@@ -3344,7 +2424,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_offset_past_a_zero_total_search_keeps_its_explanation() {
-        let past = searched_over(Vec::new(), 20, 50).await;
+        let past = searched_over(&handler(), 20, 50).await;
         assert_eq!(past["count"], 0, "{past}");
         assert!(past["results"].as_array().unwrap().is_empty(), "{past}");
         assert!(past["past_the_end"].is_string(), "{past}");

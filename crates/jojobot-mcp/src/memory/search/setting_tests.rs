@@ -78,7 +78,7 @@ async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
     assert!(repeated["mail"]["note"].is_null(), "{repeated}");
     let key = crate::teaching::ledger_key(
         crate::teaching::SEARCH_CAVEATS_DOMAIN,
-        mail_coverage(&MailExcluded::NotAsked.query(), Coverage::Loaded)["note"]
+        mail_searched(&MailExcluded::NotAsked.query())["note"]
             .as_str()
             .unwrap(),
     );

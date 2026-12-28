@@ -5,7 +5,6 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::search::Hit;
 use jojobot_domain::testing::*;
 use jojobot_domain::text::ANSWER_CEILING;
 use serde_json::json;
@@ -1152,76 +1151,56 @@ async fn another_session_may_move_a_testimony_section_but_not_rewrite_it() {
         "the copied placement keys do not move the sections"
     );
 }
-/// A fact hit on a record of a thing, as the index ranks it.
-async fn hit_on(jojobot: &Jojobot, thing: &str, first_line: &str) -> Hit {
-    let id = EntityId(thing.into());
-    let fact = jojobot
-        .reads
-        .recall(&id)
-        .expect("the thing is there")
-        .into_iter()
-        .find(|fact| fact.content == first_line)
-        .unwrap_or_else(|| panic!("no record {first_line} on {thing}"));
-    let entity = jojobot
-        .reads
-        .list_entities(None)
-        .expect("entities")
-        .into_iter()
-        .find(|entity| entity.id == id)
-        .expect("the entity");
-    let home = jojobot_domain::memory::search::EntityRef::resolved(&entity);
-    Hit::Fact {
-        fact: Box::new(fact),
-        subject: home.clone(),
-        home,
-        source: None,
-        superseded_by: None,
-    }
+fn search_for_documents(query: &str) -> serde_json::Value {
+    with_args(search_args(), json!({"query": query,"sid": TEST_SID}))
 }
-fn search_for_documents() -> serde_json::Value {
-    with_args(search_args(), json!({"query": "shop","sid": TEST_SID}))
-}
+
+/// Ten words no name holds. A text that says more of them ranks above a text that says
+/// fewer, so the first `n` of them put a section at a place in the ranking.
+const ASKED: [&str; 10] = [
+    "kiln", "glaze", "vase", "shelf", "lathe", "anvil", "chisel", "mallet", "awl", "rasp",
+];
 /// **Hits on sections of one document are grouped under the best of them**, and
 /// each section hit says which document it is part of. An ordinary claim and the
 /// rest of the ranking keep their places.
 #[tokio::test]
 async fn hits_on_sections_of_one_document_are_grouped_and_say_which_document() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
+    // By the words each says, the ranking is A1, homer, B1, the one-liner claim, A2, B2.
+    let says = |count: usize| ASKED[..count].join(" ");
+    let jojobot = handler();
     put_ok(
         &jojobot,
         "document:alpha",
-        "# Alpha one\n\nshop\n\n# Alpha two\n\nshop\n",
+        &format!(
+            "# Alpha one\n\n{}\n\n# Alpha two\n\n{}\n",
+            says(10),
+            says(6)
+        ),
     )
     .await;
     put_ok(
         &jojobot,
         "document:beta",
-        "# Beta one\n\nshop\n\n# Beta two\n\nshop\n",
+        &format!("# Beta one\n\n{}\n\n# Beta two\n\n{}\n", says(8), says(5)),
     )
     .await;
-    capture_ok(&jojobot, capture_args("person:homer", "runs the shop")).await;
+    capture_ok(&jojobot, capture_args("person:homer", &says(9))).await;
     capture_ok(
         &jojobot,
         with_args(
-            capture_args("document:alpha", "set the one liner"),
+            capture_args("document:alpha", &says(7)),
             json!({"sets": {"one_liner": "Notes for the shop"}}),
         ),
     )
     .await;
-    spy.answer_with(vec![
-        hit_on(&jojobot, "document:alpha", "# Alpha one").await,
-        hit_on(&jojobot, "person:homer", "runs the shop").await,
-        hit_on(&jojobot, "document:beta", "# Beta one").await,
-        hit_on(&jojobot, "document:alpha", "set the one liner").await,
-        hit_on(&jojobot, "document:alpha", "# Alpha two").await,
-        hit_on(&jojobot, "document:beta", "# Beta two").await,
-    ]);
     let body = json_of(
         &jojobot
             .call(
                 "search",
-                with_args(search_for_documents(), json!({"limit": 6,"details": true})),
+                with_args(
+                    search_for_documents(&says(10)),
+                    json!({"limit": 6,"details": true}),
+                ),
             )
             .await
             .expect("search answers"),
@@ -1236,10 +1215,10 @@ async fn hits_on_sections_of_one_document_are_grouped_and_say_which_document() {
         [
             "# Alpha one",
             "# Alpha two",
-            "runs the shop",
+            says(9).as_str(),
             "# Beta one",
             "# Beta two",
-            "set the one liner"
+            says(7).as_str()
         ]
     );
     assert_eq!(results[0]["document"]["handle"], "document:alpha");
@@ -1264,22 +1243,17 @@ async fn hits_on_sections_of_one_document_are_grouped_and_say_which_document() {
 /// answer with no section hit carries no such line.
 #[tokio::test]
 async fn a_section_hit_names_the_call_that_reads_the_whole_document() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
+    let jojobot = handler();
     put_ok(
         &jojobot,
         "document:alpha",
         "# Alpha one\n\nshop\n\n# Alpha two\n\nshop\n",
     )
     .await;
-    capture_ok(&jojobot, capture_args("person:homer", "runs the shop")).await;
-    spy.answer_with(vec![
-        hit_on(&jojobot, "document:alpha", "# Alpha one").await,
-        hit_on(&jojobot, "document:alpha", "# Alpha two").await,
-    ]);
+    capture_ok(&jojobot, capture_args("person:homer", "runs the diner")).await;
     let body = json_of(
         &jojobot
-            .call("search", search_for_documents())
+            .call("search", search_for_documents("shop"))
             .await
             .expect("search answers"),
     );
@@ -1304,12 +1278,9 @@ async fn a_section_hit_names_the_call_that_reads_the_whole_document() {
         "the handle in the document block reads the whole file: {whole}"
     );
 
-    spy.answer_with(vec![
-        hit_on(&jojobot, "person:homer", "runs the shop").await,
-    ]);
     let plain = json_of(
         &jojobot
-            .call("search", search_for_documents())
+            .call("search", search_for_documents("diner"))
             .await
             .expect("search answers"),
     );
@@ -1333,28 +1304,24 @@ async fn a_section_hit_names_the_call_that_reads_the_whole_document() {
 #[tokio::test]
 async fn a_walk_by_the_returned_offsets_yields_each_hit_once_across_a_cut_through_grouped_sections()
 {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
-    let section = |heading: &str| format!("# {heading}\n\n{}\n", "shop ".repeat(1_800));
+    let jojobot = handler();
+    // Each section says fewer of the asked words than the one ranked before it.
+    let section = |heading: &str, count: usize| {
+        let line = format!("{} ", ASKED[..count].join(" "));
+        format!("# {heading}\n\n{}\n", line.repeat(9_000 / line.len()))
+    };
     put_ok(
         &jojobot,
         "document:alpha",
-        &format!("{}\n{}", section("A1"), section("A2")),
+        &format!("{}\n{}", section("A1", 6), section("A2", 4)),
     )
     .await;
     put_ok(
         &jojobot,
         "document:beta",
-        &format!("{}\n{}", section("B1"), section("B2")),
+        &format!("{}\n{}", section("B1", 5), section("B2", 3)),
     )
     .await;
-    spy.answer_with(vec![
-        hit_on(&jojobot, "document:alpha", "# A1").await,
-        hit_on(&jojobot, "document:beta", "# B1").await,
-        hit_on(&jojobot, "document:alpha", "# A2").await,
-        hit_on(&jojobot, "document:beta", "# B2").await,
-    ]);
-
     let mut seen: Vec<String> = Vec::new();
     let mut offset = 0u32;
     let mut pages = 0;
@@ -1364,10 +1331,10 @@ async fn a_walk_by_the_returned_offsets_yields_each_hit_once_across_a_cut_throug
                 .call(
                     "search",
                     with_args(
-                        search_for_documents(),
-                        json!({"limit": 4,"offset": offset,// A section's body is its details, and the case needs them
-// long enough to push the ceiling.
-"details": true}),
+                        search_for_documents(&ASKED[..6].join(" ")),
+                        // A section's body is its details, and the case needs them long
+                        // enough to push the ceiling.
+                        json!({"limit": 4,"offset": offset,"details": true}),
                     ),
                 )
                 .await
@@ -1408,8 +1375,7 @@ async fn a_walk_by_the_returned_offsets_yields_each_hit_once_across_a_cut_throug
 /// the ordinary claim it is.
 #[tokio::test]
 async fn an_order_field_on_a_claim_that_is_no_document_makes_no_section() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
+    let jojobot = handler();
     capture_ok(
         &jojobot,
         with_args(
@@ -1418,15 +1384,13 @@ async fn an_order_field_on_a_claim_that_is_no_document_makes_no_section() {
         ),
     )
     .await;
-    spy.answer_with(vec![
-        hit_on(&jojobot, "person:homer", "keeps an order of donuts").await,
-    ]);
     let body = json_of(
         &jojobot
-            .call("search", search_for_documents())
+            .call("search", search_for_documents("donuts"))
             .await
             .expect("search answers"),
     );
+    assert_eq!(body["results"][0]["content"], "keeps an order of donuts");
     assert!(body["results"][0].get("document").is_none(), "{body}");
 }
 

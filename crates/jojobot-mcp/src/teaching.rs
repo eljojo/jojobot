@@ -1991,31 +1991,20 @@ mod tests {
     /// repeat it.
     #[tokio::test]
     async fn a_search_that_surfaces_a_fact_carries_the_claims_teaching_once() {
-        use jojobot_domain::memory::search::Hit;
-        use jojobot_domain::memory::{FactId, Provenance, Standing};
-
-        let fact = build_fact(
-            FactId("f1".into()),
-            EntityId::person("person:alpha"),
-            "plays go",
-            jiff::civil::date(2026, 7, 1),
-        )
-        .with_provenance(Provenance::Testimony)
-        .with_standing(Standing::Settled);
-        let hit = Hit::Fact {
-            fact: Box::new(fact),
-            subject: jojobot_domain::memory::search::EntityRef::unresolved(EntityId::person(
-                "person:alpha",
-            )),
-            home: jojobot_domain::memory::search::EntityRef::unresolved(EntityId::person(
-                "person:alpha",
-            )),
-            source: None,
-            superseded_by: None,
-        };
-        let spy = Arc::new(SpySearch::answering(vec![hit]));
-        let jojobot = handler_with(spy);
+        let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
+        ensure(&jojobot, "person:alpha").await;
+        jojobot
+            .writes
+            .capture(build_new_fact(
+                EntityId::person("person:alpha"),
+                "plays go",
+                jiff::civil::date(2026, 7, 1),
+            ))
+            .await
+            .expect("the claim is taken")
+            .written()
+            .expect("the claim is not blocked");
         let sid = booted(&jojobot, "gamma").await;
 
         let first = searched(

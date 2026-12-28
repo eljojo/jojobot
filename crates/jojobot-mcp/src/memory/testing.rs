@@ -1,5 +1,5 @@
 //! **Memory's test fixtures** — the arguments a verb takes, the entities a test
-//! needs standing, and the doubles that make a store behave badly on purpose.
+//! needs standing, and the claims that rank in a known order.
 //!
 //! Named for the context they belong to, mirroring `jojobot_domain::memory::
 //! testing`. What builds a handler lives in [`crate::harness`]; what is ABOUT
@@ -8,149 +8,8 @@
 use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
-use jojobot_domain::memory::search::{EntityRef, RankedPage};
 use jojobot_domain::testing::*;
 use serde_json::json;
-use std::sync::Mutex;
-
-impl Default for SpySearch {
-    fn default() -> Self {
-        SpySearch {
-            seen: Mutex::new(None),
-            hits: Mutex::new(Vec::new()),
-            coverage: Coverage::Loaded,
-            memory: Coverage::Loaded,
-            session: Coverage::Loaded,
-            related_fails: false,
-        }
-    }
-}
-
-impl SpySearch {
-    /// A search port whose related-things read fails, as an index that cannot read does.
-    pub(crate) fn failing_related() -> Self {
-        SpySearch {
-            related_fails: true,
-            ..Default::default()
-        }
-    }
-
-    pub(crate) fn answering(hits: Vec<Hit>) -> Self {
-        SpySearch {
-            hits: Mutex::new(hits),
-            ..Default::default()
-        }
-    }
-
-    /// A search port at a given mail coverage — the states a degraded index
-    /// reports.
-    pub(crate) fn covering(coverage: Coverage, hits: Vec<Hit>) -> Self {
-        SpySearch {
-            hits: Mutex::new(hits),
-            coverage,
-            ..Default::default()
-        }
-    }
-
-    /// A search port whose MEMORY half is degraded — an index that could not
-    /// re-read a document it wrote, or whose boot scan failed.
-    pub(crate) fn over_memory(memory: Coverage, hits: Vec<Hit>) -> Self {
-        SpySearch {
-            hits: Mutex::new(hits),
-            memory,
-            ..Default::default()
-        }
-    }
-
-    /// A search port whose mailbox world was never readable — the state an
-    /// index is in when the boot scan of the board failed and nothing has
-    /// indexed a message since.
-    pub(crate) fn with_no_mail_indexed() -> Self {
-        Self::covering(Coverage::Unread, Vec::new())
-    }
-
-    /// A search port whose SESSIONS half is degraded — a read that could not
-    /// reach the store, with the last good index left standing.
-    pub(crate) fn over_sessions(session: Coverage, hits: Vec<Hit>) -> Self {
-        SpySearch {
-            hits: Mutex::new(hits),
-            session,
-            ..Default::default()
-        }
-    }
-
-    /// The hits this port answers with from now on, for a case whose hits are
-    /// records the case itself has just written.
-    pub(crate) fn answer_with(&self, hits: Vec<Hit>) {
-        *self.hits.lock().unwrap() = hits;
-    }
-
-    pub(crate) fn query(&self) -> SearchQuery {
-        self.seen
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("search must have reached the port")
-    }
-
-    /// **Whether anything ever asked this port a question.** The same signal
-    /// [`SpySearch::query`] leans on, without the panic — for a case whose
-    /// whole point is that the port was never reached.
-    pub(crate) fn reached(&self) -> bool {
-        self.seen.lock().unwrap().is_some()
-    }
-}
-
-#[async_trait::async_trait]
-impl Search for SpySearch {
-    async fn search_page(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
-        *self.seen.lock().unwrap() = Some(query.clone());
-        // The count describes every match; the page carries only its best hits.
-        let hits = self.hits.lock().unwrap();
-        Ok(RankedPage {
-            total: hits.len(),
-            hits: hits.iter().take(query.limit).cloned().collect(),
-        })
-    }
-
-    async fn related(&self, _: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
-        match self.related_fails {
-            true => Err(MemoryError::Store("the index cannot be read".into())),
-            false => Ok(Vec::new()),
-        }
-    }
-
-    fn mail_coverage(&self) -> Coverage {
-        self.coverage
-    }
-
-    fn memory_coverage(&self) -> Coverage {
-        self.memory
-    }
-
-    fn session_coverage(&self) -> Coverage {
-        self.session
-    }
-}
-
-/// A [`Search`] double: it records the query it was handed and answers with
-/// canned hits. On this path the MCP layer's whole job is translating
-/// arguments into a query and hits into JSON, and that is exactly what this
-/// pins — the ranking and matching are the index's tests, not these.
-pub(crate) struct SpySearch {
-    seen: Mutex<Option<SearchQuery>>,
-    hits: Mutex<Vec<Hit>>,
-    /// How much of the mail board this double claims to hold. Default
-    /// loaded: an index that has read the board is the ordinary case, and
-    /// the degraded ones are worth writing down at a call site.
-    coverage: Coverage,
-    /// The same, for the memory half.
-    memory: Coverage,
-    /// The same, for the sessions half.
-    session: Coverage,
-    /// Whether the related-things read fails.
-    related_fails: bool,
-}
 
 pub(crate) fn capture_args(subject: &str, content: &str) -> serde_json::Value {
     json!({"subject": subject,"content": content,"sid": crate::harness::TEST_SID})
@@ -755,5 +614,48 @@ pub(crate) fn told<T: crate::harness::TestReply>(
             body["how_to_proceed"] = refused.message.to_string().into();
             body
         }
+    }
+}
+
+/// **Claims that a search ranks in a known order.** Claims that say the same words rank by
+/// their day, so each one here is a day older than the one before it and says its number
+/// after `words`. `details` is the length of its details, for a hit that must be long. The
+/// thing they are on is made when nothing holds it.
+pub(crate) async fn claims_by_day(
+    jojobot: &Jojobot,
+    subject: &str,
+    words: &str,
+    count: usize,
+    details: usize,
+) {
+    let home = EntityId(subject.into());
+    if jojobot.reads.scan_entity(&home).ok().flatten().is_none() {
+        let name = home.slug().to_string();
+        jojobot
+            .writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                home.clone(),
+                &name,
+                "user-named",
+            ))
+            .await
+            .expect("the log takes the thing")
+            .written()
+            .expect("the thing is not blocked");
+    }
+    let newest = jiff::civil::date(2026, 6, 1);
+    for rank in 0..count {
+        let day = newest
+            .checked_sub(jiff::Span::new().days(rank as i64))
+            .expect("a day");
+        let mut claim = build_new_fact(home.clone(), format!("{words} {rank:04}"), day);
+        claim.details = (details > 0).then(|| "x".repeat(details));
+        jojobot
+            .writes
+            .capture(claim)
+            .await
+            .expect("the claim is taken")
+            .written()
+            .expect("the claim is not blocked");
     }
 }

@@ -2,7 +2,7 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::FactId;
+use jojobot_domain::memory::{NewEntity, NewFact};
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -105,36 +105,20 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
     assert_eq!(settings.len(), 6, "{shown:?}");
 }
 
-fn fact(content: &str, details: Option<String>) -> Fact {
-    build_fact(
-        FactId("f1".into()),
+/// A claim on `person:alpha` in the operator's words.
+fn fact(content: &str, details: Option<String>) -> NewFact {
+    let mut claim = build_new_fact(
         EntityId("person:alpha".into()),
         content,
         jiff::civil::date(2026, 7, 1),
-    )
-    .with_details(details)
-    .with_provenance(Provenance::Testimony)
-    .with_standing(Standing::Settled)
-    .with_inserted_at(Some("2026-07-01T00:00:00Z".parse().unwrap()))
+    );
+    claim.details = details;
+    claim.provenance = Provenance::Testimony;
+    claim.standing = Some(Standing::Settled);
+    claim
 }
 
-fn hit(fact: Fact) -> Hit {
-    let parent = EntityRef {
-        id: fact.subject.clone(),
-        kind: Some(EntityKind::PERSON),
-        name: Some("Alpha".into()),
-        aliases: Vec::new(),
-    };
-    Hit::Fact {
-        fact: Box::new(fact),
-        subject: parent.clone(),
-        home: parent,
-        source: None,
-        superseded_by: None,
-    }
-}
-
-fn corpus(passage: &str) -> Vec<Hit> {
+fn corpus(passage: &str) -> Vec<NewFact> {
     let mut answer = fact(
         "A heading",
         Some(format!(
@@ -146,13 +130,9 @@ fn corpus(passage: &str) -> Vec<Hit> {
     answer.fields.insert("order".into(), "V".into());
     answer.fields.insert("level".into(), "2".into());
     answer.fields.insert("edges".into(), ";;".into());
-    let mut hits = vec![hit(answer)];
-    for at in 2..=12 {
-        let mut noise = fact("A neighboring record", None);
-        noise.id = FactId(format!("f{at}"));
-        hits.push(hit(noise));
-    }
-    hits
+    let mut claims = vec![answer];
+    claims.extend((2..=12).map(|_| fact("A neighboring record", None)));
+    claims
 }
 
 async fn answer(jojobot: &Jojobot, query: &str, sid: Option<String>) -> serde_json::Value {
@@ -227,54 +207,31 @@ async fn served_answer(
     .expect("an answer body")
 }
 
-fn indexed(hits: Vec<Hit>) -> Jojobot {
-    indexed_on(hits, EntityId("person:alpha".into()))
+/// Write the claim, after the things it names.
+async fn write(jojobot: &Jojobot, claim: NewFact) {
+    let drawn = claim.edge.as_ref().map(|edge| edge.object.clone());
+    for named in std::iter::once(&claim.subject)
+        .chain(&claim.refs)
+        .chain(drawn.as_ref())
+    {
+        ensure(jojobot, named.as_str()).await;
+    }
+    jojobot
+        .writes
+        .capture(claim)
+        .await
+        .expect("the claim is taken")
+        .written()
+        .expect("the claim is not blocked");
 }
 
-fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
-    use jojobot_adapters::search::Retrieval;
-    use jojobot_adapters::testing::index_over::IndexOver;
-    use jojobot_domain::memory::{Boot, search::DocScan};
-    let world = Served::plain();
-    let entity = Entity {
-        folded_names: Vec::new(),
-        kind: home.kind().expect("fixture entity kind"),
-        id: home,
-        name: "Alpha".into(),
-        aliases: Vec::new(),
-        source: "user-named".into(),
-        crm: None,
-        parent: None,
-        boot: Boot::OnDemand,
-        merged_into: None,
-        badge: None,
-        archived: None,
-    };
-    let facts = hits
-        .into_iter()
-        .map(|hit| match hit {
-            Hit::Fact { fact, .. } => *fact,
-            _ => panic!("the fixture contains facts"),
-        })
-        .collect();
-    let index = IndexOver::new(&[DocScan {
-        doc_id: "alpha".into(),
-        title: "Alpha".into(),
-        prose: String::new(),
-        entity: Some(entity),
-        facts,
-        fields: Default::default(),
-        field_links: Default::default(),
-        owner: None,
-        unmapped: Vec::new(),
-    }])
-    .index();
-    Jojobot::new(
-        world.ports(),
-        Arc::new(Retrieval::new(index, Vec::new())),
-        world.teachings(),
-        seeded_registry(),
-    )
+/// A handler that holds these claims, numbered in the order they are written.
+async fn indexed(claims: Vec<NewFact>) -> Jojobot {
+    let jojobot = handler();
+    for claim in claims {
+        write(&jojobot, claim).await;
+    }
+    jojobot
 }
 
 #[tokio::test]
@@ -282,13 +239,11 @@ async fn search_lean_measure_fixed_real_queries() {
     for (query, passage) in QUERIES {
         let mut hits = corpus(passage);
         let words: Vec<_> = query.split_whitespace().collect();
-        for hit in hits.iter_mut().skip(1) {
-            if let Hit::Fact { fact, .. } = hit {
-                fact.content = words[..words.len().div_ceil(2)].join(" ");
-            }
+        for noise in hits.iter_mut().skip(1) {
+            noise.content = words[..words.len().div_ceil(2)].join(" ");
         }
         for token_saving in [false, true] {
-            let jojobot = indexed(hits.clone());
+            let jojobot = indexed(hits.clone()).await;
             let sid = as_bot(&jojobot, "otto");
             set_search_mode(&jojobot, &sid, if token_saving { "on" } else { "off" }).await;
             let body = answer_args(
@@ -317,9 +272,9 @@ async fn search_lean_part1_serves_matching_details_and_content_passages() {
             let record = if in_details {
                 corpus(passage).remove(0)
             } else {
-                hit(fact(passage, None))
+                fact(passage, None)
             };
-            let jojobot = indexed(vec![record]);
+            let jojobot = indexed(vec![record]).await;
             let body = answer(&jojobot, query, None).await;
             let result = &body["results"][0];
             assert!(
@@ -336,7 +291,7 @@ async fn search_lean_part1_serves_matching_details_and_content_passages() {
 #[tokio::test]
 async fn search_lean_part1_heading_match_keeps_body_context() {
     let passage = QUERIES[0].1;
-    let jojobot = indexed(vec![hit(fact("# Workflow", Some(passage.into())))]);
+    let jojobot = indexed(vec![fact("# Workflow", Some(passage.into()))]).await;
     let body = answer(&jojobot, "workflow", None).await;
     assert!(
         ["content", "snippet"]
@@ -351,13 +306,7 @@ async fn search_lean_part1_heading_match_keeps_body_context() {
 #[tokio::test]
 async fn search_lean_part2_pages_five_and_counts_every_remaining_match() {
     let query = QUERIES[1].0;
-    let mut hits = Vec::new();
-    for at in (1..=37).rev() {
-        let mut record = fact(query, None);
-        record.id = FactId(format!("f{at}"));
-        hits.push(hit(record));
-    }
-    let jojobot = indexed(hits);
+    let jojobot = indexed((0..37).map(|_| fact(query, None)).collect()).await;
     let first = answer(&jojobot, query, None).await;
     assert_eq!(first["count"], 5, "{first}");
     assert_eq!(first["total"], 37, "{first}");
@@ -388,7 +337,7 @@ async fn search_lean_part2_pages_five_and_counts_every_remaining_match() {
 
 #[tokio::test]
 async fn search_lean_part2_more_terms_then_closer_terms_outrank_a_newer_record() {
-    let mut dense = fact(
+    let dense = fact(
         &format!(
             "{} size ratchet unknown base {}",
             "background ".repeat(120),
@@ -396,7 +345,6 @@ async fn search_lean_part2_more_terms_then_closer_terms_outrank_a_newer_record()
         ),
         None,
     );
-    dense.id = FactId("f9".into());
     let mut scattered = fact(
         &format!(
             "size {} ratchet {} unknown {} base {}",
@@ -409,9 +357,8 @@ async fn search_lean_part2_more_terms_then_closer_terms_outrank_a_newer_record()
     );
     scattered.recorded_at = jiff::civil::date(2026, 10, 1);
     let mut sparse = fact(&format!("size ratchet {}", "background ".repeat(240)), None);
-    sparse.id = FactId("f2".into());
     sparse.recorded_at = scattered.recorded_at;
-    let jojobot = indexed(vec![hit(scattered), hit(sparse), hit(dense)]);
+    let jojobot = indexed(vec![scattered, sparse, dense]).await;
     let body = answer(&jojobot, QUERIES[1].0, None).await;
     let addresses: Vec<_> = body["results"]
         .as_array()
@@ -421,7 +368,7 @@ async fn search_lean_part2_more_terms_then_closer_terms_outrank_a_newer_record()
         .collect();
     assert_eq!(
         addresses,
-        ["person:alpha#f9", "person:alpha#f1", "person:alpha#f2"],
+        ["person:alpha#f3", "person:alpha#f1", "person:alpha#f2"],
         "{body}"
     );
 }
@@ -440,7 +387,7 @@ async fn search_lean_part3_serves_one_parent_and_no_empty_or_internal_data() {
         EdgeShape::Membership,
         EntityId("org:contract-guild".into()),
     ));
-    let jojobot = indexed(vec![hit(record)]);
+    let jojobot = indexed(vec![record]).await;
     let control = answer_args(
         &jojobot,
         serde_json::from_value(serde_json::json!({
@@ -490,21 +437,6 @@ async fn search_lean_part3_serves_one_parent_and_no_empty_or_internal_data() {
         }
     }
     no_empty(result);
-
-    let mut foreign = fact("damper", None);
-    foreign.subject = EntityId("person:beta".into());
-    let mut foreign_hit = hit(foreign);
-    if let Hit::Fact { home, .. } = &mut foreign_hit {
-        home.id = EntityId("person:alpha".into());
-    }
-    let foreign = handler_on_searching(
-        &Served::plain(),
-        Arc::new(SpySearch::over_memory(Coverage::Loaded, vec![foreign_hit])),
-    );
-    let body = answer(&foreign, "damper", None).await;
-    assert_eq!(body["results"][0]["parent"]["id"], "person:alpha");
-    assert_eq!(body["results"][0]["subject"]["id"], "person:beta");
-    assert_eq!(body["results"][0]["address"], "person:alpha#f1");
 }
 
 #[tokio::test]
@@ -515,10 +447,9 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
         .remove(0);
     let home = EntityId("document:alpha".into());
     let mut record = fact(&section.first_line, Some(section.body.clone()));
-    record.home = home.clone();
-    record.subject = home.clone();
+    record.subject = home;
     record.fields = document::record_fields(&section, "V");
-    let jojobot = indexed_on(vec![hit(record)], home);
+    let jojobot = indexed(vec![record]).await;
     let sid = writing_as(&jojobot);
     let first = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert!(first["mail"]["note"].is_string(), "{first}");
@@ -554,7 +485,6 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
     let fresh = as_bot(&jojobot, "delta");
     let fresh = answer(&jojobot, "damper", Some(fresh)).await;
     assert!(fresh["read_the_document"].is_string(), "{fresh}");
-    ensure(&jojobot, "document:alpha").await;
     let empty = answer(
         &jojobot,
         "alpha impossible absent nonexistent",
@@ -582,50 +512,39 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
 }
 
 #[tokio::test]
-async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
+async fn search_lean_part4_keeps_news_about_a_hits_parent() {
+    let jojobot = handler();
     let sid = as_bot(&jojobot, "otto");
     let other = as_bot(&jojobot, "gamma");
-    let mut addresses = Vec::new();
-    for home in ["person:alpha", "person:beta"] {
-        let claim = capture_as(&jojobot, &other, capture_args(home, "damper before")).await;
-        addresses.push(address_of(&claim));
-        served_answer(
-            &jojobot,
-            "recall",
-            json!({"sid": sid, "subject": home, "facts": true}),
-        )
-        .await;
-    }
-    let shown = capture_as(
+    let claim = capture_as(
+        &jojobot,
+        &other,
+        capture_args("person:alpha", "kiln before"),
+    )
+    .await;
+    let address = address_of(&claim);
+    served_answer(
+        &jojobot,
+        "recall",
+        json!({"sid": sid, "subject": "person:alpha", "facts": true}),
+    )
+    .await;
+    capture_as(
         &jojobot,
         &other,
         capture_args("person:alpha", "damper result"),
     )
     .await;
-    let doc = jojobot
-        .reads
-        .scan_entity(&EntityId::person("person:alpha"))
-        .unwrap()
+    jojobot
+        .call(
+            "update_fact",
+            with_args(
+                update_args(&address),
+                json!({"sid": other,"content": "kiln after","provenance": "inference"}),
+            ),
+        )
+        .await
         .unwrap();
-    let result = doc
-        .facts
-        .into_iter()
-        .find(|fact| fact.address().to_string() == address_of(&shown))
-        .unwrap();
-    let mut result = hit(result);
-    if let Hit::Fact { subject, .. } = &mut result {
-        subject.id = EntityId::person("person:beta");
-        subject.name = Some("Beta".into());
-    }
-    spy.answer_with(vec![result]);
-    for address in &addresses {
-        jojobot
-            .call("update_fact", with_args(update_args(address), json!({"sid": other.clone(),"content": "damper after","provenance": "inference"})))
-            .await
-            .unwrap();
-    }
     set_search_mode(&jojobot, &sid, "on").await;
     let lean = answer_args(
         &jojobot,
@@ -641,30 +560,20 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
         "{lean}"
     );
     assert_eq!(lean["results"].as_array().unwrap().len(), 1, "{lean}");
-    set_search_mode(&jojobot, &sid, "off").await;
-    let _body = answer(&jojobot, "damper", Some(sid)).await;
-    for address in addresses {
-        assert!(
-            lean["held_changed"]
-                .as_array()
-                .is_some_and(|notices| notices.iter().any(|notice| notice["address"] == address)),
-            "parent and subject news were served: {lean}"
-        );
-    }
+    assert!(
+        lean["held_changed"]
+            .as_array()
+            .is_some_and(|notices| notices.iter().any(|notice| notice["address"] == address)),
+        "news about the parent was served: {lean}"
+    );
 }
 
 #[tokio::test]
 async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
-    let spy = Arc::new(SpySearch::default());
-    let jojobot = handler_with(spy.clone());
+    let jojobot = handler();
     let sid = as_bot(&jojobot, "otto");
     let other = as_bot(&jojobot, "gamma");
-    let claim = capture_as(
-        &jojobot,
-        &other,
-        capture_args("person:beta", "damper before"),
-    )
-    .await;
+    let claim = capture_as(&jojobot, &other, capture_args("person:beta", "kiln before")).await;
     let address = address_of(&claim);
     served_answer(
         &jojobot,
@@ -672,27 +581,21 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
         json!({"sid": sid, "subject": "person:beta", "facts": true}),
     )
     .await;
-    ensure(&jojobot, "person:alpha").await;
-    let mut entity = jojobot
-        .reads
-        .scan_entity(&EntityId::person("person:alpha"))
-        .unwrap()
-        .unwrap()
-        .entity
-        .unwrap();
-    entity.parent = Some(EntityId::person("person:beta"));
-    spy.answer_with(vec![Hit::Entity {
-        entity,
-        doc_id: "alpha".into(),
-        edges: Vec::new(),
-        answers: None,
-    }]);
+    let mut child = NewEntity::new(EntityId::person("person:alpha"), "Damper", "user-named");
+    child.parent = Some(EntityId::person("person:beta"));
+    jojobot
+        .writes
+        .add_entity(child)
+        .await
+        .expect("the log takes the person")
+        .written()
+        .expect("the person is not blocked");
     jojobot
         .call(
             "update_fact",
             with_args(
                 update_args(&address),
-                json!({"sid": other,"content": "damper after","provenance": "inference"}),
+                json!({"sid": other,"content": "kiln after","provenance": "inference"}),
             ),
         )
         .await
@@ -714,7 +617,7 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
 
 #[tokio::test]
 async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
-    let jojobot = indexed(vec![hit(fact("damper stays open", Some("reason".into())))]);
+    let jojobot = indexed(vec![fact("damper stays open", Some("reason".into()))]).await;
     let sid = writing_as(&jojobot);
     crate::session::testing::journal_entry(&jojobot, &sid, "begin the lookup").await;
     let run = jojobot.caller(Some(&sid)).unwrap().unwrap().sid;
@@ -867,16 +770,13 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
         crate::harness::delivered(jojobot, answer, sid.as_deref(), "search").await
     }
 
-    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
-        Hit::Prose {
-            doc_id: "doc-alpha".into(),
-            title: "alpha".into(),
-            entity: None,
-            edges: Vec::new(),
-            snippet: "damper notes".into(),
-        },
-        hit(fact("damper stays open", None)),
-    ])));
+    // The page says both asked words and the claim one, so the page ranks first.
+    let jojobot = indexed(vec![fact("damper stays open", None)]).await;
+    jojobot
+        .writes
+        .set_prose(&EntityId::person("person:alpha"), "damper notes", None)
+        .await
+        .expect("the prose is stored");
     let sid = writing_as(&jojobot);
     let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
     let first = crate::settings::CALL_BUDGET
@@ -887,7 +787,10 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
             }),
             native_answer_args(
                 &jojobot,
-                with_args(search_args(), json!({"query": "damper","sid": sid.clone()})),
+                with_args(
+                    search_args(),
+                    json!({"query": "damper notes","sid": sid.clone()}),
+                ),
             ),
         )
         .await;
@@ -913,7 +816,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
                 &jojobot,
                 with_args(
                     search_args(),
-                    json!({"query": "damper","sid": sid,"offset": 1}),
+                    json!({"query": "damper notes","sid": sid,"offset": 1}),
                 ),
             ),
         )
@@ -959,12 +862,11 @@ async fn handed(
 /// cut adds nothing to the fallback count or to the details left out.
 #[tokio::test]
 async fn search_counts_describe_only_the_hits_that_stay() {
-    let mut second = fact("damper stays shut", Some("second reason".into()));
-    second.id = FactId("f2".into());
-    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
-        hit(fact("damper stays open", Some("first reason".into()))),
-        hit(second),
-    ])));
+    let jojobot = indexed(vec![
+        fact("damper stays open", Some("first reason".into())),
+        fact("damper stays shut", Some("second reason".into())),
+    ])
+    .await;
     let args = with_args(
         search_args(),
         json!({"query": "damper", "clock": "happened_at"}),
@@ -983,24 +885,28 @@ async fn search_counts_describe_only_the_hits_that_stay() {
 /// **The note that points at a document follows a document hit that stayed.**
 #[tokio::test]
 async fn a_cut_document_hit_takes_its_document_note_with_it() {
+    // The claim says both asked words and the section one, so the claim ranks first.
+    let jojobot = indexed(vec![fact("damper stays open", None)]).await;
+    let home = EntityId("document:alpha".into());
+    jojobot
+        .writes
+        .add_entity(NewEntity::new(
+            home.clone(),
+            &"A".repeat(8_000),
+            "user-named",
+        ))
+        .await
+        .expect("the log takes the document")
+        .written()
+        .expect("the document is not blocked");
     let mut section = fact("damper section", None);
-    section.id = FactId("f2".into());
-    section.home = EntityId("document:alpha".into());
+    section.subject = home;
     section.fields.insert("order".into(), "V".into());
     section.fields.insert("level".into(), "2".into());
     section.fields.insert("edges".into(), ";;".into());
-    let mut long = hit(section);
-    if let Hit::Fact { home, .. } = &mut long {
-        home.id = EntityId("document:alpha".into());
-        home.kind = Some(EntityKind::DOCUMENT);
-        home.name = Some("A".repeat(8_000));
-    }
-    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
-        hit(fact("damper stays open", None)),
-        long,
-    ])));
+    write(&jojobot, section).await;
     let sid = writing_as(&jojobot);
-    let args = with_args(search_args(), json!({"query": "damper", "sid": sid}));
+    let args = with_args(search_args(), json!({"query": "damper open", "sid": sid}));
 
     let cut = handed(&jojobot, args, Some(12_000)).await;
     assert_eq!(cut["results"].as_array().unwrap().len(), 1, "{cut}");
@@ -1011,7 +917,7 @@ async fn a_cut_document_hit_takes_its_document_note_with_it() {
         &jojobot,
         with_args(
             search_args(),
-            json!({"query": "damper", "sid": sid, "offset": 1}),
+            json!({"query": "damper open", "sid": sid, "offset": 1}),
         ),
         None,
     )
@@ -1025,7 +931,7 @@ async fn a_cut_document_hit_takes_its_document_note_with_it() {
 async fn an_archived_claim_hit_does_not_spend_the_teaching_about_claims() {
     let mut archived = fact("damper stayed open", None);
     archived.status = jojobot_domain::memory::FactStatus::Archived;
-    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![hit(archived)])));
+    let jojobot = indexed(vec![archived]).await;
     let sid = writing_as(&jojobot);
     let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
 

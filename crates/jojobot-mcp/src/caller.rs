@@ -1130,27 +1130,9 @@ mod tests {
             ]
         }
 
-        // The search port answers with a hit, so "answers in full" below is a
+        // The claim captured below is what the search finds, so "answers in full" is a
         // populated list rather than an empty one every build would produce.
-        let jojobot = handler_with(Arc::new(SpySearch::answering(vec![Hit::Entity {
-            entity: Entity {
-                folded_names: Vec::new(),
-                id: EntityId("person:alpha".into()),
-                kind: EntityKind::PERSON,
-                name: "Alpha".into(),
-                aliases: Vec::new(),
-                source: "test-fixture".into(),
-                crm: None,
-                parent: None,
-                boot: Boot::OnDemand,
-                merged_into: None,
-                badge: None,
-                archived: None,
-            },
-            doc_id: "doc-alpha".into(),
-            edges: Vec::new(),
-            answers: None,
-        }])));
+        let jojobot = handler();
         // A run belongs to a bot the claims hold, so the writing bot is stood up first.
         crate::memory::testing::ensure(&jojobot, "bot:otto").await;
         capture_ok(&jojobot, capture_args("alpha", "plays go")).await;

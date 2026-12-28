@@ -1936,106 +1936,50 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
     );
 }
 
-/// A search that writes the page of one thing while the answer waits on it.
-struct WritesMeanwhile {
-    writes: jojobot_domain::log::claims::Writes,
-    to: &'static str,
-    wrote_at: std::sync::Mutex<Option<jiff::Timestamp>>,
+/// Write `words` as the page of `of`, as somebody else does while an answer is on its way.
+async fn write_the_page(world: &crate::harness::Served, of: &str) {
+    world
+        .writes
+        .set_prose(
+            &jojobot_domain::memory::EntityId(of.into()),
+            "Newer words.",
+            None,
+        )
+        .await
+        .expect("the page is written");
 }
 
-#[async_trait::async_trait]
-impl jojobot_domain::memory::search::Search for WritesMeanwhile {
-    async fn related(
-        &self,
-        _: &jojobot_domain::memory::EntityId,
-    ) -> Result<Vec<jojobot_domain::memory::search::EntityRef>, jojobot_domain::memory::MemoryError>
-    {
-        *self.wrote_at.lock().unwrap() = Some(jiff::Timestamp::now());
-        self.writes
-            .set_prose(
-                &jojobot_domain::memory::EntityId(self.to.into()),
-                "Newer words.",
-                None,
-            )
-            .await?;
-        Ok(Vec::new())
-    }
-
-    async fn search_page(
-        &self,
-        _: &jojobot_domain::memory::search::SearchQuery,
-    ) -> Result<jojobot_domain::memory::search::RankedPage, jojobot_domain::memory::MemoryError>
-    {
-        unreachable!("a recall asks for what is related and for no page")
-    }
-
-    fn mail_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        unreachable!()
-    }
-
-    fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        unreachable!()
-    }
-
-    fn session_coverage(&self) -> jojobot_domain::memory::search::Coverage {
-        unreachable!()
-    }
-}
-
-/// **A charter is read when its words were read.** One written while the answer still waited is
-/// newer than the read, so the reader is told of it.
+/// **A charter is read when its words were read.** One written after the read and before the
+/// answer is handed over is newer than the read, so the reader is told of it.
 #[tokio::test]
-async fn a_charter_written_during_its_read_is_newer_than_the_read() {
+async fn a_charter_written_before_its_answer_is_handed_over_is_newer_than_the_read() {
     let world = crate::harness::Served::bare();
-    let search = Arc::new(WritesMeanwhile {
-        writes: world.writes.clone(),
-        to: "bot:otto",
-        wrote_at: None.into(),
-    });
-    let handler = crate::Jojobot::new(
-        world.ports(),
-        world.teachings(),
-        crate::harness::seeded_registry(),
-    );
+    let handler = crate::harness::handler_on(&world);
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let args = json!({"sid": reader, "subject": "bot:otto", "charter": true, "reship": true});
     let answer = handler.call("recall", args).await.expect("recall answers");
-    let read_at = answer.charter_read_at.expect("the charter was read");
-    let wrote_at = search
-        .wrote_at
-        .lock()
-        .unwrap()
-        .expect("the search was asked");
-    assert!(
-        read_at <= wrote_at,
-        "read at {read_at}, written at {wrote_at}"
-    );
+    write_the_page(&world, "bot:otto").await;
+    crate::harness::delivered(&handler, answer, Some(&reader), "recall").await;
+    let next = served(&handler, "recall", json!({"sid": reader, "kind": "bot"})).await;
+    assert!(next["status_bar"]["charter_changed"].is_object(), "{next}");
 }
 
 /// **What an answer shows is held as the answer read it.** The answer walks from Alpha to Homer
-/// and Marge, and while it waits on its last part somebody writes Homer's page. The next answer
-/// names Homer, whom the reader was shown as he was before, and not Marge, who did not change.
+/// and Marge, and somebody writes Homer's page before it is handed over. The next answer names
+/// Homer, whom the reader was shown as he was before, and not Marge, who did not change.
 #[tokio::test]
-async fn a_change_that_lands_while_a_walk_is_answered_is_told_next_and_alone() {
+async fn a_change_that_lands_before_a_walk_is_handed_over_is_told_next_and_alone() {
     let world = crate::harness::Served::bare();
-    let plain = crate::harness::handler_on(&world);
+    let handler = crate::harness::handler_on(&world);
     for who in ["person:homer", "person:marge"] {
         let link = json!({"shape": "connection", "object": "thing:alpha"});
-        capture_ok(&plain, with_args(capture_args(who, "knows it"), link)).await;
+        capture_ok(&handler, with_args(capture_args(who, "knows it"), link)).await;
     }
-    let search = Arc::new(WritesMeanwhile {
-        writes: world.writes.clone(),
-        to: "person:homer",
-        wrote_at: None.into(),
-    });
-    let handler = crate::Jojobot::new(
-        world.ports(),
-        world.teachings(),
-        crate::harness::seeded_registry(),
-    );
     let reader = crate::mailboxes::testing::owning(&handler, "otto").await;
     let walk = json!({"sid": reader, "subject": "thing:alpha", "follow": {"direction": "in"}});
-    let walked = served(&handler, "recall", walk).await;
+    let answer = handler.call("recall", walk).await.expect("recall answers");
+    write_the_page(&world, "person:homer").await;
+    let walked = crate::harness::delivered(&handler, answer, Some(&reader), "recall").await;
     let reached = walked["objects"][0]["connected"].as_array().map(Vec::len);
     assert_eq!(reached, Some(2), "{walked}");
     let next = served(&handler, "recall", json!({"sid": reader, "kind": "bot"})).await;
