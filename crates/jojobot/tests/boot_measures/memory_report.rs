@@ -106,19 +106,16 @@ fn descendants_of(pid: u32) -> Vec<u32> {
 enum Projection {
     /// Everything the boot does before the fold's fill ends: the start-up, the store coming up and the claims State built from the log.
     StartUpAndState,
-    /// The search index over that memory.
-    MemorySearch,
-    /// The words of the mail and the runs, read into the search index.
-    WordsSearch,
+    /// The index of words over claims, mail and runs.
+    Search,
     /// The teaching ledger, opened over the event log.
     Teaching,
 }
 
 impl Projection {
-    const ALL: [Projection; 4] = [
+    const ALL: [Projection; 3] = [
         Projection::StartUpAndState,
-        Projection::MemorySearch,
-        Projection::WordsSearch,
+        Projection::Search,
         Projection::Teaching,
     ];
 
@@ -128,8 +125,7 @@ impl Projection {
             // that the boot does before the fold's fill ends: the start-up, the store
             // coming up and the repairs of stored rows, with the fill itself.
             Projection::StartUpAndState => "the start-up and the claims State",
-            Projection::MemorySearch => "the search index over memory",
-            Projection::WordsSearch => "the search index over mail and runs",
+            Projection::Search => "the search index",
             Projection::Teaching => "the teaching ledger",
         }
     }
@@ -138,18 +134,14 @@ impl Projection {
 /// **The words each ending line holds**, as the server logs them
 /// (`crates/jojobot/src/wiring.rs` and the snapshot keeper). A changed line stops the
 /// report here, because the case asserts every projection was seen.
-const ENDINGS: [(&str, Projection); 4] = [
+const ENDINGS: [(&str, Projection); 3] = [
     (
         "fold: the claims State answers every memory read",
         Projection::StartUpAndState,
     ),
     (
-        "search: index built from a full scan",
-        Projection::MemorySearch,
-    ),
-    (
-        "boot step finished step=\"search-mail-and-runs\"",
-        Projection::WordsSearch,
+        "search: every word of the memory is read",
+        Projection::Search,
     ),
     (
         "teaching ledger: open over the event log",
@@ -907,6 +899,7 @@ struct FirstBoot {
     run: Running,
     /// The claims the store held before the boot read them.
     claims: i64,
+    indexed_texts: u64,
     server_peak: u64,
     store_peak: u64,
     steps: Vec<Growth>,
@@ -962,6 +955,13 @@ async fn first_boot() -> FirstBoot {
         "the boot never said it had built: {missing:?}. What it said:\n{}",
         seen.join("\n")
     );
+    let search_line = seen
+        .iter()
+        .find(|line| projection_ended_by(line) == Some(Projection::Search))
+        .expect("the boot logged its search index");
+    let indexed_texts = field_of(std::slice::from_ref(search_line), "texts")
+        .filter(|count| *count > 0)
+        .expect("the search index logged a positive text count");
     let after_boot = memory_of_pid(run.pid).expect("the server runs");
     record(&boot_line(server_peak, store_peak, after_boot));
     assert!(
@@ -989,6 +989,7 @@ async fn first_boot() -> FirstBoot {
         events: field_of(&seen, "events"),
         run,
         claims,
+        indexed_texts,
         server_peak,
         store_peak,
         steps,
@@ -1215,9 +1216,8 @@ struct Counts {
     events: Option<u64>,
 }
 
-/// **What each projection held at the first boot**, divided by the claims, runs
-/// or messages it holds.
-fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts) -> String {
+/// **What the projections held at the first boot**, per claim and per indexed text.
+fn per_thing_line(steps: &[Growth], claims: i64, indexed_texts: u64, counts: &Counts) -> String {
     let held = |kind: Projection| {
         steps
             .iter()
@@ -1231,15 +1231,14 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts) -> String {
     let claims = claims as u64;
     format!(
         "memory-report per thing held at the first boot (claims {claims}; things {:?}, runs \
-         {:?}, messages {:?}, import events {:?}): the start-up and the claims State {} per \
-         claim; memory search {} per claim; the search over mail and runs {} per message",
+         {:?}, messages {:?}, import events {:?}, indexed texts {indexed_texts}): the start-up \
+         and the claims State {} per claim; the search index {} per indexed text",
         counts.things,
         counts.runs,
         counts.messages,
         counts.events,
         per(held(Projection::StartUpAndState), Some(claims)),
-        per(held(Projection::MemorySearch), Some(claims)),
-        per(held(Projection::WordsSearch), counts.messages),
+        per(held(Projection::Search), Some(indexed_texts)),
     )
 }
 
@@ -1250,7 +1249,12 @@ fn record_per_thing(boot: &FirstBoot) {
         messages: boot.messages,
         events: boot.events,
     };
-    record(&per_thing_line(&boot.steps, boot.claims, &counts));
+    record(&per_thing_line(
+        &boot.steps,
+        boot.claims,
+        boot.indexed_texts,
+        &counts,
+    ));
 }
 
 /// **Under or over the unit's own bound**, read from the module as the boot cases
@@ -1592,21 +1596,16 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// The lines the real server logs when each fill ends, as its own source words
     /// them (crates/jojobot/src/wiring.rs), behind the prefix the log writes.
-    const LINES: [(&str, Option<Projection>); 6] = [
+    const LINES: [(&str, Option<Projection>); 5] = [
         (
             "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
              memory read things=3208 elapsed_ms=900",
             Some(Projection::StartUpAndState),
         ),
         (
-            "2026-11-10T20:00:02.100Z  INFO jojobot::wiring: search: index built from a full \
-             scan docs=29100",
-            Some(Projection::MemorySearch),
-        ),
-        (
-            "2026-11-10T20:00:05.100Z  INFO jojobot::wiring: boot step finished \
-             step=\"search-mail-and-runs\" elapsed_ms=3469",
-            Some(Projection::WordsSearch),
+            "2026-12-28T14:32:22.292612Z  INFO jojobot::wiring: search: every word of the memory \
+             is read texts=54998",
+            Some(Projection::Search),
         ),
         (
             "2026-11-10T20:00:07.100Z  INFO jojobot::wiring: teaching ledger: open over the event \
@@ -1615,8 +1614,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         ),
         // A line that names a step and is no fill.
         (
-            "2026-11-10T20:00:00.500Z  INFO jojobot::wiring: boot step finished \
-             step=\"search-memory\" elapsed_ms=900",
+            "2026-12-28T14:32:22.292595Z  INFO jojobot::wiring: boot step finished \
+             step=\"search\" elapsed_ms=1746",
             None,
         ),
         (
@@ -1735,7 +1734,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 at: Duration::from_millis(2_000),
             },
             Growth {
-                projection: Projection::MemorySearch,
+                projection: Projection::Search,
                 kib: 0,
                 resident_after: 0,
                 at: Duration::from_millis(2_600),
@@ -1753,7 +1752,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 "memory-report warm boot phase: the spawn took 300 ms, ended at 300 ms",
                 "memory-report warm boot phase: the start-up and the claims State took 2000 \
                  ms, ended at 2300 ms",
-                "memory-report warm boot phase: the search index over memory took 600 ms, ended \
+                "memory-report warm boot phase: the search index took 600 ms, ended \
                  at 2900 ms",
                 "memory-report warm boot phase: the last projection to the first answer took 400 \
                  ms, ended at 3300 ms",
@@ -1866,7 +1865,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     fn memory_report_divides_each_projection_by_what_it_holds() {
         let steps = vec![
             grown(Projection::StartUpAndState, 1000),
-            grown(Projection::WordsSearch, 2500),
+            grown(Projection::Search, 2500),
         ];
         let counts = Counts {
             things: Some(7),
@@ -1874,10 +1873,10 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             messages: Some(25),
             events: Some(30),
         };
-        let line = per_thing_line(&steps, 25, &counts);
-        // 1000 kB over 25 claims is 40,960 bytes; 2,500 kB over 25 messages is 102,400.
+        let line = per_thing_line(&steps, 25, 50, &counts);
+        // 1000 kB over 25 claims is 40,960 bytes; 2,500 kB over 50 texts is 51,200.
         assert!(line.contains("40960 bytes each per claim"), "{line}");
-        assert!(line.contains("102400 bytes each per message"), "{line}");
+        assert!(line.contains("51200 bytes each per indexed text"), "{line}");
         assert!(
             line.contains("Some(7)") && line.contains("Some(30)"),
             "{line}"
@@ -2035,8 +2034,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             at(2, 400, Some(Projection::StartUpAndState)),
             at(3, 380, None),
             // A projection after a step that gave memory back reads as a loss.
-            at(4, 350, Some(Projection::MemorySearch)),
-            at(5, 900, Some(Projection::WordsSearch)),
+            at(4, 350, Some(Projection::Teaching)),
+            at(5, 900, Some(Projection::Search)),
         ];
         assert_eq!(
             growth(&readings),
@@ -2048,13 +2047,13 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                     at: Duration::from_secs(2),
                 },
                 Growth {
-                    projection: Projection::MemorySearch,
+                    projection: Projection::Teaching,
                     kib: -50,
                     resident_after: 350,
                     at: Duration::from_secs(4),
                 },
                 Growth {
-                    projection: Projection::WordsSearch,
+                    projection: Projection::Search,
                     kib: 550,
                     resident_after: 900,
                     at: Duration::from_secs(5),
