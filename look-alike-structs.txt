@@ -1,8 +1,11 @@
 # The pairs of look-alike structs that may stand, one pair to a line.
-# `bar look-alikes` is red on a pair that has no line here.
+# `bar look-alikes` is red on a pair that has no line here, and on a line whose
+# pair is gone.
 # `held` marks a pair that stood when the check began. A new line names the
 # reason for a second type: `switches` (the switches of a call), `answer` (an
-# answer that means something else) or `saved` (an old saved form).
+# answer that means something else), `saved` (an old saved form) or `replaced`
+# (the new type takes the place of the old one, and the line goes with the old
+# type).
 
 held: AddEntityArgs + DeclareTypeArgs
 held: AddEntityArgs + Entity

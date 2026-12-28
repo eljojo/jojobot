@@ -52,14 +52,14 @@ fn look_alike_new_pair_is_red_and_names_both_structs() {
     let dir = repo("new", &[(ONE, ALPHA), (TWO, BETA)]);
     let (code, said) = run(&dir);
     assert_eq!(code, Some(1), "{said}");
-    for needle in ["Alpha + Beta", ONE, TWO] {
+    for needle in ["Alpha + Beta", ONE, TWO, "replaced:"] {
         assert!(said.contains(needle), "{needle} is not in: {said}");
     }
 }
 
 #[test]
 fn look_alike_listed_pair_is_green_whatever_its_reason() {
-    for reason in ["held", "switches", "answer", "saved"] {
+    for reason in ["held", "switches", "answer", "saved", "replaced"] {
         let list = format!("# a comment\n\n{reason}: Alpha + Beta\n");
         let dir = repo(reason, &[(ONE, ALPHA), (TWO, BETA), (LIST, &list)]);
         let (code, said) = run(&dir);
@@ -98,11 +98,23 @@ fn look_alike_one_line_covers_one_pair() {
 }
 
 #[test]
-fn look_alike_line_that_names_no_pair_is_named_and_stays_green() {
-    let dir = repo("gone", &[(ONE, ALPHA), (LIST, "held: Alpha + Gamma\n")]);
-    let (code, said) = run(&dir);
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("Alpha + Gamma"), "{said}");
+fn look_alike_line_that_names_no_pair_is_red() {
+    for (tag, files) in [
+        ("gone", vec![(ONE, ALPHA), (LIST, "held: Alpha + Gamma\n")]),
+        (
+            "one-too-many",
+            vec![
+                (ONE, ALPHA),
+                (TWO, BETA),
+                (LIST, "held: Alpha + Beta\nreplaced: Alpha + Beta\n"),
+            ],
+        ),
+    ] {
+        let dir = repo(tag, &files);
+        let (code, said) = run(&dir);
+        assert_eq!(code, Some(1), "{tag}: {said}");
+        assert!(said.contains("gone: Alpha + "), "{tag}: {said}");
+    }
 }
 
 #[test]

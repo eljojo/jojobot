@@ -1,8 +1,8 @@
 //! **A new struct that looks like one already there is refused.** Two structs
 //! look alike when they share at least four field names, and at least half the
 //! fields of the smaller one. `look-alike-structs.txt` names the pairs that may
-//! stand, one pair to a line. The check reads product source alone: no test code
-//! and no tool crate.
+//! stand, one pair to a line, and a line whose pair is gone is refused too. The
+//! check reads product source alone: no test code and no tool crate.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, ExitCode};
@@ -15,9 +15,9 @@ use crate::size;
 pub const LIST_FILE: &str = "look-alike-structs.txt";
 
 /// Why a pair may stand: it stood when the check began, or it is one of the
-/// three reasons for a second type: the switches of a call, an answer that means
-/// something else, an old saved form.
-const REASONS: [&str; 4] = ["held", "switches", "answer", "saved"];
+/// four reasons for a second type: the switches of a call, an answer that means
+/// something else, an old saved form, a planned replacement of the first type.
+const REASONS: [&str; 5] = ["held", "switches", "answer", "saved", "replaced"];
 
 /// Crates that are no part of the product.
 const TOOL_CRATES: [&str; 3] = ["jojobot-bar", "jojobot-exercise", "jojobot-roster"];
@@ -218,11 +218,12 @@ fn check() -> Result<(Vec<String>, bool), String> {
     let structs = structs()?;
     let found = pairs(&structs);
     let mut said = Vec::new();
-    let mut green = true;
+    let mut added = false;
+    let mut gone = false;
     for (pair, standing) in &found {
         let lines = held.remove(pair).unwrap_or(0);
         if standing.len() > lines {
-            green = false;
+            added = true;
             said.push(format!(
                 "new: {pair}: {} pair(s) stand and {LIST_FILE} holds {lines}",
                 standing.len()
@@ -243,6 +244,7 @@ fn check() -> Result<(Vec<String>, bool), String> {
                 ));
             }
         } else if standing.len() < lines {
+            gone = true;
             said.push(format!(
                 "gone: {pair}: {LIST_FILE} holds {lines} and {} stand: remove a line",
                 standing.len()
@@ -250,17 +252,19 @@ fn check() -> Result<(Vec<String>, bool), String> {
         }
     }
     for (pair, lines) in held {
+        gone = true;
         said.push(format!(
             "gone: {pair}: {LIST_FILE} holds {lines} and none stands: remove the line"
         ));
     }
-    if !green {
+    if added {
         said.push(format!(
-            "Use the type that is there. A second type needs one of three reasons: add the \
-             line `switches: One + Other`, `answer: One + Other` or `saved: One + Other` to \
-             {LIST_FILE}."
+            "Use the type that is there. A second type needs one of four reasons: add the \
+             line `switches: One + Other`, `answer: One + Other`, `saved: One + Other` or \
+             `replaced: One + Other` to {LIST_FILE}."
         ));
     }
+    let green = !added && !gone;
     let total: usize = found.values().map(Vec::len).sum();
     said.push(format!(
         "look-alikes: {} — {} structs, {total} pairs",
