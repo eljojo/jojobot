@@ -313,3 +313,18 @@ async fn a_claim_past_its_day_is_marked_stale_in_its_receipt() {
         .json();
     assert_eq!(receipt["stale"], true, "{receipt}");
 }
+
+/// An edit of a handle whose kind does not exist is not told to make the thing.
+#[tokio::test]
+async fn an_edit_of_a_handle_of_no_kind_does_not_say_to_make_it() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    let refused = s
+        .refused(
+            "update_entity",
+            json!({"handle": "nonsense:crate", "name": "Crate"}),
+        )
+        .await;
+    let body = refused.json().to_string();
+    assert!(!body.contains("add_entity"), "{body}");
+}

@@ -8,7 +8,7 @@ use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{Reads, State, turn::Turn};
-use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types, validate_form};
+use jojobot_domain::memory::{kinds, readiness::DEPENDS_ON, review, types, validate_subject_in};
 use serde_json::{Map, Value, json};
 
 use super::add_entity::AddEntityArgs;
@@ -266,9 +266,9 @@ impl Jojobot {
             Act::Make { new, .. } => new.id.clone(),
             Act::Edit(handle, _) => {
                 let thing = member(&was, handle)?;
-                // Text that is no handle names nothing anybody could make.
+                // Text that is no handle, or a handle of no kind, names nothing anybody could make.
                 if was.resolved_entity(&thing).is_none() {
-                    validate_form(&thing)?;
+                    validate_subject_in(&was.kind_set(), &thing)?;
                 }
                 thing
             }
