@@ -244,10 +244,14 @@ impl Served {
     /// build left with [`crate::session::testing::import_legacy_run`] and completes it.
     pub(crate) fn before_the_sessions_import() -> Served {
         use jojobot_adapters::testing::log_harness::LogHarness;
-        Served::noting_no_run(on_a_runtime(LogHarness::boot_before_the_sessions_import(
+        let harness = on_a_runtime(LogHarness::boot_before_the_sessions_import(
             &jojobot_domain::memory::owned::Provisions::default(),
             &[],
-        )))
+        ));
+        // This boot writes nothing, so a turn that files nothing starts the writer here. A
+        // writer started on the runtime of a case cannot answer a write staged from it.
+        on_a_runtime(harness.sessions.put(|_, _| Vec::new()));
+        Served::noting_no_run(harness)
     }
 
     /// A world that declares the shipped kinds and no keys for them, and holds the records
