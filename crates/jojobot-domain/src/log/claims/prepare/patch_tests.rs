@@ -2173,8 +2173,8 @@ fn patch_guarded_ceiling_licence() {
                 let mut asked = request("bot:alpha#f1", patch);
                 asked.door.actor = Actor::Bot(EntityId(caller.to_string()));
                 let outcome = prepare_patch(&state, &[], &asked);
-                // A clear or a resend that changes nothing on the thing is nobody's business.
-                if own && !["clear own field", "resend setting"].contains(name) {
+                // The name is enough, also where nothing on the thing changes.
+                if own {
                     if !matches!(&outcome, Err(MemoryError::KeyNotYours { subject, key: named, .. })
                         if subject == "bot:alpha" && named == key)
                     {
