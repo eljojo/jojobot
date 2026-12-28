@@ -423,9 +423,6 @@ impl<'a> Turn<'a> {
         self.numbered(|turn| turn.write(fact, false, false))
     }
 
-<<<<<<< aaac18b7bf
-||||||| edb7deb7bf
-=======
     /// **What this turn writes was stored before**, so no write of it is measured. A copy names
     /// the record it came from and is a little longer than that record.
     pub fn writes_back_what_was_stored(&mut self) {
@@ -437,7 +434,6 @@ impl<'a> Turn<'a> {
         self.job.size = Arc::new(move |_, _, _| Some(fits.clone()));
     }
 
->>>>>>> 7fc296b069
     /// The words of every claim this write is about to hold, so that each is read beside the rest.
     pub fn holds_together(&mut self, words: Vec<String>) {
         self.beside = words;

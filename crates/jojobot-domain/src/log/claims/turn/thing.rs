@@ -7,19 +7,9 @@ use crate::log::claims::entity_write::{
 };
 use crate::log::claims::writes_handle::handle_of_revision;
 use crate::log::claims::{RenameRequest, prepare_rename};
-<<<<<<< aaac18b7bf
 use crate::log::mail::Post;
-use crate::memory::{self, Entity, EntityPatch, NewEntity, guard};
-||||||| edb7deb7bf
-use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
-use crate::mailbox::{self, Mailbox, MailboxName, OwnerLookup};
-use crate::memory::{self, Entity, EntityPatch, NewEntity, guard};
-=======
-use crate::log::mail::{BoxId, MailEvent, Party, prepare_create, prepare_repoint};
-use crate::mailbox::{self, Mailbox, MailboxName, OwnerLookup};
 use crate::memory::restore_history::RestoreHistory;
 use crate::memory::{self, Archived, Entity, EntityPatch, Fact, NewEntity, guard};
->>>>>>> 7fc296b069
 
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
