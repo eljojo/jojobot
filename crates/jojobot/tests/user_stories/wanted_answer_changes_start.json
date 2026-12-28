@@ -356,5 +356,15 @@
     "story": "search_who_may_read::a_search_that_finds_a_message_does_not_take_delivery_of_it",
     "allow": "ignored",
     "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_bot_does_not_capture_its_own_ceiling_at_the_value_that_stands",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
+  },
+  {
+    "story": "edits_the_release_refuses::a_bot_does_not_send_its_own_ceiling_even_unchanged",
+    "allow": "ignored",
+    "reason": "This story is new. The starting commit has no story to compare it with."
   }
 ]
