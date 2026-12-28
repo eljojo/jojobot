@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Compare the memory replay's read latency with a trunk run on the same runner class."""
+
+import argparse
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sys
+
+VERBS = ("recall", "search", "capture")
+PERCENTILES = ("p50", "p95")
+LATENCY = re.compile(
+    r"memory-report latency: verb=(recall|search|capture) calls=[1-9][0-9]* "
+    r"p50=([0-9]+(?:\.[0-9]+)?)ms p95=([0-9]+(?:\.[0-9]+)?)ms(?: |$)"
+)
+
+
+def percentiles(report, label):
+    held = {}
+    for line in report.splitlines():
+        match = LATENCY.search(line)
+        if match:
+            verb, median, tail = match.groups()
+            if verb in held:
+                raise ValueError(f"{label} reports {verb} more than once")
+            held[verb] = (Decimal(median), Decimal(tail))
+    missing = [verb for verb in VERBS if verb not in held]
+    if missing:
+        raise ValueError(f"{label} has no complete latency row for {', '.join(missing)}")
+    return held
+
+
+def check(baseline, candidate):
+    regressed = False
+    for verb in VERBS:
+        for percentile, before, after in zip(PERCENTILES, baseline[verb], candidate[verb]):
+            slow = verb != "capture" and after > 100 and after > 2 * before
+            print(f"memory-latency: {verb} {percentile} {before} -> {after} ms"
+                  + (" (regression)" if slow else ""))
+            regressed |= slow
+    print("memory-latency: RED" if regressed else "memory-latency: GREEN")
+    return int(regressed)
+
+
+def trunk_report(sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("the memory baseline must be a full trunk commit SHA")
+    wait = runpy.run_path(str(Path(__file__).with_name("wait-run")))
+    fetch = wait["fetch"]
+
+    def jobs(run_id):
+        return json.loads(fetch(f"/actions/runs/{run_id}/jobs"))
+
+    try:
+        current, = (job for job in jobs(os.environ["GITHUB_RUN_ID"]) if job["name"] == "memory")
+        runner_class = sorted(current["runs_on"])
+        if not runner_class:
+            raise ValueError("the current memory job has no runner labels")
+        for page in range(1, wait["PAGES"] + 1):
+            runs = wait["runs_of"](head_sha=sha, page=page)
+            for run in runs:
+                if run["commit_sha"] != sha or run["workflow_id"] != "pull-request.yml":
+                    continue
+                for job in jobs(run["id"]):
+                    if (job["name"] == "memory" and job["status"] == "success"
+                            and sorted(job["runs_on"]) == runner_class):
+                        report = fetch(f"/actions/jobs/{job['id']}/logs")
+                        label = wait["named"](run, "trunk run ")
+                        print(f"memory-latency: {label} at {sha}, {', '.join(runner_class)}")
+                        return report
+            if len(runs) < wait["PAGE"]:
+                break
+    except wait["Gone"] as error:
+        raise ValueError(f"Forgejo no longer has the requested run or job log: {error}") from error
+    raise ValueError(f"no successful memory job for {sha} on {', '.join(runner_class)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--baseline-log", type=Path, help="compare two saved reports")
+    args = parser.parse_args()
+    try:
+        baseline = (args.baseline_log.read_text() if args.baseline_log
+                    else trunk_report(os.environ["MEMORY_BASE_SHA"]))
+        return check(percentiles(baseline, "trunk"), percentiles(args.report.read_text(), "head"))
+    except (KeyError, OSError, ValueError) as error:
+        print(f"memory-latency: FAILED: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

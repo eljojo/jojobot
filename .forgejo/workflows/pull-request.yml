@@ -29,6 +29,10 @@ on:
         description: The release being cut, such as 9.3.3. Also builds the deploy package, checks the flake and refuses a temporary path that retires at or before it. Empty is no release.
         type: string
         default: ''
+      memory_base_sha:
+        description: Full trunk commit SHA with a completed memory replay. Empty uses the 9.3.7 trunk baseline.
+        type: string
+        default: ''
 
 # The newest head wins. A newer push to the same pull request cancels the older
 # run, started or not, because a superseded head's verdict is about code nobody
@@ -493,11 +497,9 @@ jobs:
   # the store of production's size, makes every entry of a day through the
   # running server and reports the server's own memory. A day takes longer than
   # the check lane allows one test binary, so only this job runs it, with a
-  # deadline of its own (scripts/memory-day). It is a report: no number gates, it
-  # is none of the checks main requires, and it runs the check's plan, so a
-  # docs-only change skips it. The run step fails the job when setup or the day
-  # fails, so a green memory job proves that the measurement ran. The step's own
-  # lines say ok, FAILED or TIMED OUT.
+  # deadline of its own (scripts/memory-day). The job checks replay, memory use
+  # and read latency. It runs the check's plan, so a docs-only change skips it.
+  # Its result remains outside the required checks for main.
   # The 80-minute timeout is the script's 3,600 s deadline and 20 minutes for the runner
   # cleanup, the downloads and the verdict. The server runs on jemalloc: the case took
   # 1,450 to 1,527 s there on free runners, against 2,666 s on glibc.
@@ -537,6 +539,12 @@ jobs:
         env:
           BAR_BUNDLE: target/bundle/manifest.json
           BOOT_STORE_DIR: target/boot-store
+      - name: Compare memory latency with the trunk
+        if: ${{ steps.plan.outputs.fast != 'true' }}
+        run: nix develop -c python3 scripts/memory-latency target/bar/boot-measures.log
+        env:
+          # Run 14051 measured this 9.3.7 trunk head before the read regression.
+          MEMORY_BASE_SHA: ${{ forgejo.event.inputs.memory_base_sha || forgejo.event.pull_request.base.sha || '7fc296b069e5d0a74d808fe2dd93bb1a4ff91ccd' }}
       - if: ${{ !cancelled() }}
         continue-on-error: true
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5

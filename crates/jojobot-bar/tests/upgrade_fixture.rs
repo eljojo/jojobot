@@ -1520,3 +1520,52 @@ fn the_nix_sandbox_skips_cases_by_one_marker_and_keeps_no_list_of_names() {
     let gate = fs::read_to_string(root.join("crates/jojobot/tests/upgrade_gate.rs")).unwrap();
     assert!(gate.lines().any(|l| l == "#![cfg(not(jojobot_sandbox))]"));
 }
+
+#[test]
+fn memory_latency_turns_the_recorded_read_regression_red() {
+    let trunk = r#"2026-12-28T14:39:29.7504095Z memory-report latency: verb=capture calls=950 p50=151.579ms p95=247.579ms p99=268.800ms <=100ms=6.63% (histogram estimates)
+2026-12-28T14:39:29.7504466Z memory-report latency: verb=recall calls=1861 p50=22.170ms p95=31.133ms p99=31.929ms <=100ms=100.00% (histogram estimates)
+2026-12-28T14:39:29.7504536Z memory-report latency: verb=search calls=170 p50=46.623ms p95=62.834ms p99=147.200ms <=100ms=98.82% (histogram estimates)"#;
+    let slow = r#"2026-12-28T17:21:01.0644768Z memory-report latency: verb=capture calls=950 p50=49.431ms p95=80.636ms p99=107.000ms <=100ms=98.74% (histogram estimates)
+2026-12-28T17:21:01.0645149Z memory-report latency: verb=recall calls=1861 p50=753.770ms p95=996.977ms p99=1018.595ms <=100ms=0.00% (histogram estimates)
+2026-12-28T17:21:01.0645231Z memory-report latency: verb=search calls=170 p50=757.006ms p95=997.301ms p99=1018.660ms <=100ms=0.59% (histogram estimates)"#;
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-memory-latency"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("trunk.log"), trunk).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/memory-latency");
+    let compare = |report: &str| {
+        fs::write(dir.join("head.log"), report).unwrap();
+        support::output_fenced(
+            Command::new("python3")
+                .arg(&script)
+                .args(["head.log", "--baseline-log", "trunk.log"])
+                .current_dir(&dir),
+        )
+        .unwrap()
+    };
+    let unchanged = compare(trunk);
+    let regression = compare(slow);
+    let exactly_twice = compare(&trunk.replace("p95=62.834ms", "p95=125.668ms"));
+    let exactly_100 = compare(&trunk.replace("p95=31.133ms", "p95=100.000ms"));
+    let slow_tail = compare(&trunk.replace("p95=31.133ms", "p95=100.001ms"));
+    let slow_capture = compare(&trunk.replace("p95=247.579ms", "p95=1000.000ms"));
+    fs::remove_dir_all(dir).unwrap();
+
+    for accepted in [unchanged, exactly_twice, exactly_100, slow_capture] {
+        assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    }
+    for rejected in [&regression, &slow_tail] {
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    }
+    let said = String::from_utf8_lossy(&regression.stdout);
+    for percentiles in [
+        "recall p50 22.170 -> 753.770 ms",
+        "recall p95 31.133 -> 996.977 ms",
+        "search p50 46.623 -> 757.006 ms",
+        "search p95 62.834 -> 997.301 ms",
+        "capture p50 151.579 -> 49.431 ms",
+        "capture p95 247.579 -> 80.636 ms",
+    ] {
+        assert!(said.contains(percentiles), "{said}");
+    }
+}
