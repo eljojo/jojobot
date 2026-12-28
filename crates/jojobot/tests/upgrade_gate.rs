@@ -413,9 +413,14 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
                         .or_else(|| log_store::aged_run_or_mail_member(member, earlier))
                         .unwrap_or_else(|| member.clone());
                 };
+                // The deployed build writes `part` as null where an event has none. This
+                // build writes no `part`, and reads the older bytes.
+                let held = String::from_utf8(member.clone())
+                    .expect("a ledger event is text")
+                    .replacen(r#""part":null,"#, "", 1);
                 assert_eq!(
-                    &codec::encode(&event),
-                    member,
+                    codec::encode(&event),
+                    held.into_bytes(),
                     "the ageing would drop something an event of the recording's log carries"
                 );
                 codec::encode(&match event {
