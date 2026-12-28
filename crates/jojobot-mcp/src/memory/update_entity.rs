@@ -752,7 +752,7 @@ mod tests {
     /// is unmoved by the edit that moved the name.
     #[tokio::test]
     async fn the_operator_names_a_shipped_record_and_it_reads_and_searches_by_both() {
-        let jojobot = crate::harness::handler_shipped_indexed();
+        let jojobot = crate::harness::handler_shipped();
         let sid = writing_as(&jojobot);
         let recall = |sid: String| {
             let jojobot = &jojobot;

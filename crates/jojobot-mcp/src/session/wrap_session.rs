@@ -128,7 +128,6 @@ mod tests {
     use crate::memory::testing::{add_args, capture_args, recall_args, update_args};
     use crate::session::probes::runs_of;
     use crate::session::testing::*;
-    use jojobot_domain::session::{EntryId, NewEntry};
     use serde_json::json;
 
     /// **A wrap names the state the run left, the closing entry it added and,
@@ -425,20 +424,11 @@ mod tests {
 
     /// A wrapped run's window offered under `code`, as a wrap leaves it.
     async fn offer_window(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, code: &str) {
-        jojobot
-            .session_log
-            .offer_window(run, code, jiff::Timestamp::now())
-            .await
-            .expect("the window is offered");
+        seed_window(jojobot, run, code, false, jiff::Timestamp::now()).await;
     }
 
     async fn seeded_append(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, text: &str) {
-        let at = jiff::Timestamp::now();
-        jojobot
-            .session_log
-            .append(run, EntryId::drawn(), NewEntry::manual(text, at, None), at)
-            .await
-            .expect("the beat is appended");
+        seed_append(jojobot, run, text, jiff::Timestamp::now()).await;
     }
 
     fn what_the_run_wrote(jojobot: &Jojobot) -> (Vec<String>, usize) {

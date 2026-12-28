@@ -8,10 +8,11 @@
 
 use super::*;
 use crate::harness::*;
-use crate::memory::testing::SpySearch;
 use jojobot_adapters::testing::log_harness::LogHarness;
 use serde_json::json;
 
+use jojobot_domain::log::sessions::testing::Begin;
+use jojobot_domain::log::sessions::{Change, SessionEvent, Verifier, Window};
 use jojobot_domain::session::Sid;
 use std::sync::Mutex;
 
@@ -47,16 +48,12 @@ pub(crate) fn as_run(jojobot: &Jojobot, bot: &str, card: &SessionId) -> String {
     let held = jojobot.run_called(card.as_str()).expect("the card is held");
     assert_eq!(held.bot, EntityId::new(EntityKind::BOT, bot));
     let key = jojobot_domain::session::mint_key();
-    let bot = held.bot.clone();
+    let runs = runs(jojobot);
     // Given at its last beat, so that taking the key says nothing new about the run.
-    let last = jojobot.session_log.read(|view| {
-        jojobot_domain::log::sessions::session(view.sessions, &held.run).map(|run| run.last_beat())
-    });
-    let at = last
-        .and_then(Result::ok)
+    let at = runs
+        .ask(|view| view.sessions.run(&held.run.0).map(|run| run.last_beat()))
         .unwrap_or_else(jiff::Timestamp::now);
-    on_a_runtime(jojobot.session_log.stage_key(held.run, bot, &key, at))
-        .expect("the run is given a key");
+    on_a_runtime(runs.key(&held.run.0, &key, at));
     key
 }
 
@@ -64,15 +61,7 @@ pub(crate) fn as_run(jojobot: &Jojobot, bot: &str, card: &SessionId) -> String {
 /// surface.
 pub(crate) fn with_sessions_port_and_memory() -> (Jojobot, crate::harness::Served) {
     let served = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        served.ports(),
-        Arc::new(SpySearch::default()),
-        served.teachings(),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone());
-    (jojobot, served)
+    (handler_on(&served), served)
 }
 
 /// A handler over a fresh world.
@@ -94,14 +83,7 @@ pub(crate) fn connection_sharing(
     served: crate::harness::Served,
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
-    Jojobot::new(
-        served.ports(),
-        Arc::new(SpySearch::default()),
-        served.teachings(),
-        registry,
-    )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
+    handler_on_registry(&served, registry)
 }
 
 /// **A client with no session affinity — a FRESH connection per tool call.**
@@ -132,8 +114,7 @@ pub(crate) async fn stand_up_the_bot_of(jojobot: &Jojobot, sid: &str) {
     };
     let bot = held.bot.0.clone();
     let known = jojobot
-        .session_log
-        .read(|view| view.claims.resolve(&bot).is_some())
+        .seen(|view| view.claims.resolve(&bot).is_some())
         .expect("the State is lent");
     if !known {
         stand_up_bot(jojobot, &bot).await;
@@ -192,14 +173,11 @@ impl NoAffinity {
     pub(crate) fn call(&self) -> Jojobot {
         Jojobot::new(
             self.served.ports(),
-            Arc::new(SpySearch::default()),
             self.teachings.clone(),
             // **The one thing a reconnect must NOT rebuild.** A handle is
             // an address across connections or it is nothing.
             self.registry.clone(),
         )
-        .with_reads(self.served.reads.clone())
-        .with_writes(self.served.writes.clone())
     }
 }
 
@@ -383,15 +361,7 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
 /// **The plain handler over a log store the case wraps**: the world declares the shipped
 /// kinds and no keys for them, as [`Served::bare`] does.
 pub(crate) async fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
-    let served = Served::of(LogHarness::bare_over_store(store).await);
-    Jojobot::new(
-        served.ports(),
-        Arc::new(SpySearch::default()),
-        served.teachings(),
-        seeded_registry(),
-    )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
+    handler_on(&Served::of(LogHarness::bare_over_store(store).await))
 }
 
 /// **A run put straight onto the sessions log**, in the shape a start leaves: the run, its
@@ -405,20 +375,19 @@ pub(crate) async fn seed_run(
     focus: &str,
     started_at: jiff::Timestamp,
 ) -> jojobot_domain::log::RunId {
-    let begin = jojobot_domain::log::sessions::Begin {
-        run: jojobot_domain::log::RunId(name.to_string()),
-        bot: EntityId(format!("bot:{bot}")),
-        focus: focus.to_string(),
-        started_at,
-        timezone: None,
-        started_on: None,
-        charter_told: None,
-    };
-    jojobot
-        .session_log
-        .begin(begin, started_at)
-        .await
-        .expect("the run is seeded")
+    let run = jojobot_domain::log::RunId(name.to_string());
+    runs(jojobot)
+        .begin(Begin {
+            run: run.clone(),
+            bot: EntityId(format!("bot:{bot}")),
+            focus: focus.to_string(),
+            started_at,
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
+    run
 }
 
 /// **A seeded run closed in the state a case needs**, at `at`.
@@ -428,11 +397,15 @@ pub(crate) async fn close_seeded(
     to: SessionState,
     at: jiff::Timestamp,
 ) {
-    jojobot
-        .session_log
-        .close(run, to, at)
-        .await
-        .expect("the run is closed");
+    let change = Change::State {
+        state: to,
+        by: None,
+        displaced_by: None,
+    };
+    let run = run.clone();
+    runs(jojobot)
+        .put(move |_, _| vec![SessionEvent::SessionChanged { run, change, at }])
+        .await;
 }
 
 /// **An imported change row that could not be read**, kept on a seeded run as an import
@@ -443,7 +416,6 @@ pub(crate) async fn seed_unreadable(
     why: &str,
     at: jiff::Timestamp,
 ) {
-    use jojobot_domain::log::{LogError, command::Prepared};
     let observed = jojobot_domain::log::sessions::Unreadable {
         run: run.clone(),
         ordinal: 1,
@@ -451,26 +423,10 @@ pub(crate) async fn seed_unreadable(
         raw: Vec::new(),
         why: why.to_string(),
     };
-    jojobot
-        .session_log
-        .log()
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |_| {
-                Ok::<_, LogError>(Prepared {
-                    events: vec![
-                        jojobot_domain::log::sessions::SessionEvent::UnreadableSessionImported(
-                            observed,
-                        ),
-                    ],
-                    answer: ((), "unreadable import".to_string()),
-                })
-            },
-        )
-        .await
-        .expect("the unreadable row is kept");
+    let _ = at;
+    runs(jojobot)
+        .put(move |_, _| vec![SessionEvent::UnreadableSessionImported(observed)])
+        .await;
 }
 
 /// **A beat put straight onto the log for the run a handle opens**, as a journal call leaves
@@ -492,7 +448,6 @@ pub(crate) async fn seeded_journal(
     entry: &str,
     focus: Option<&str>,
 ) -> serde_json::Value {
-    use jojobot_domain::log::{LogError, RunId, command::Prepared};
     let held = jojobot
         .run_opened(sid)
         .expect("the registry holds the handle");
@@ -501,15 +456,14 @@ pub(crate) async fn seeded_journal(
     // A run belongs to a bot the claims hold, so the fixture stands the bot up when the case
     // never did.
     let known = jojobot
-        .session_log
-        .read(|view| view.claims.resolve(&bot).is_some())
+        .seen(|view| view.claims.resolve(&bot).is_some())
         .expect("the State is lent");
     if !known {
         stand_up_bot(jojobot, &bot).await;
     }
     // A run with no focus of its own begins on what its first entry says.
     let began_on: String = focus.unwrap_or(entry).chars().take(200).collect();
-    seed_run(
+    let run = seed_run(
         jojobot,
         bot.strip_prefix("bot:").unwrap_or(&bot),
         &name,
@@ -517,49 +471,14 @@ pub(crate) async fn seeded_journal(
         at,
     )
     .await;
-    let (run, text) = (RunId(name.clone()), entry.to_string());
-    let focus = focus.map(str::to_string);
-    jojobot
-        .session_log
-        .log()
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                use jojobot_domain::log::sessions as reads;
-                let refuse =
-                    |e: jojobot_domain::session::SessionError| LogError::Refused(e.to_string());
-                let mut events = Vec::new();
-                if let Some(focus) = &focus {
-                    events.extend(
-                        reads::prepare_focus(view.sessions, &run, focus, at)
-                            .map_err(refuse)?
-                            .events,
-                    );
-                }
-                let held = reads::session(view.sessions, &run)
-                    .map_err(refuse)?
-                    .entries
-                    .len();
-                events.extend(
-                    reads::prepare_append(
-                        view.sessions,
-                        &run,
-                        jojobot_domain::session::EntryId(format!("e{}", held + 1)),
-                        jojobot_domain::session::NewEntry::manual(text, at, None),
-                    )
-                    .map_err(refuse)?
-                    .events,
-                );
-                Ok::<_, LogError>(Prepared {
-                    events,
-                    answer: ((), "seeded beat".to_string()),
-                })
-            },
-        )
-        .await
-        .expect("the beat is seeded");
+    if let Some(focus) = focus {
+        let change = Change::Focus(focus.to_string());
+        let run = run.clone();
+        runs(jojobot)
+            .put(move |_, _| vec![SessionEvent::SessionChanged { run, change, at }])
+            .await;
+    }
+    runs(jojobot).say(&run.0, entry, at).await;
     serde_json::json!({ "session": name })
 }
 
@@ -568,15 +487,25 @@ pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
     let held = jojobot
         .run_opened(sid)
         .expect("the registry holds the handle");
-    let (run, at) = (
+    let (run, text, at) = (
         jojobot_domain::log::RunId(held.sid.0),
+        entry.to_string(),
         jiff::Timestamp::now(),
     );
-    jojobot
-        .session_log
-        .amend_last(&run, entry.to_string(), at)
-        .await
-        .expect("the beat is amended");
+    runs(jojobot)
+        .put(move |runs, _| {
+            let held = runs.run(&run.0).expect("the run is held");
+            let newest = held.entries.last().expect("the run has an entry");
+            vec![SessionEvent::JournalEntryRevised {
+                entry: newest.id.clone(),
+                wording_ordinal: newest.wording + 1,
+                text,
+                touched: None,
+                at,
+                run,
+            }]
+        })
+        .await;
 }
 
 /// **The run a handle opens, wrapped**, on the log: the wrap retires the key, which is the change a
@@ -592,40 +521,6 @@ pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
     .await;
 }
 
-/// **One batch put on the sessions log by a fixture**, decided by `decide` over the State the
-/// log holds, and refused loudly: a fixture that cannot put its state down is a broken case.
-async fn seed_with(
-    jojobot: &Jojobot,
-    at: jiff::Timestamp,
-    what: &'static str,
-    decide: impl FnOnce(
-        &jojobot_domain::log::sessions::State,
-    ) -> Result<
-        Vec<jojobot_domain::log::sessions::SessionEvent>,
-        jojobot_domain::session::SessionError,
-    > + Send
-    + 'static,
-) {
-    use jojobot_domain::log::{LogError, command::Prepared};
-    jojobot
-        .session_log
-        .log()
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let events = decide(view.sessions).map_err(|e| LogError::Refused(e.to_string()))?;
-                Ok::<_, LogError>(Prepared {
-                    events,
-                    answer: ((), what.to_string()),
-                })
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{what}: {e}"));
-}
-
 /// **A beat on a run at the moment a case chose**, not now: the cases that order runs by what
 /// they wrote need it. The entry takes the next free id.
 pub(crate) async fn seed_append(
@@ -634,12 +529,7 @@ pub(crate) async fn seed_append(
     text: &str,
     at: jiff::Timestamp,
 ) {
-    seed_entry(
-        jojobot,
-        run,
-        jojobot_domain::session::NewEntry::manual(text, at, None),
-    )
-    .await;
+    runs(jojobot).say(&run.0, text, at).await;
 }
 
 /// [`seed_append`] for an entry a case builds whole: a closing entry, or one that carries the
@@ -647,22 +537,25 @@ pub(crate) async fn seed_append(
 pub(crate) async fn seed_entry(
     jojobot: &Jojobot,
     run: &jojobot_domain::log::RunId,
-    entry: jojobot_domain::session::NewEntry,
+    entry: jojobot_domain::session::JournalEntry,
 ) {
-    use jojobot_domain::log::sessions as reads;
     let run = run.clone();
-    let at = entry.at;
-    seed_with(jojobot, at, "seeded beat", move |state| {
-        let held = reads::session(state, &run)?.entries.len();
-        Ok(reads::prepare_append(
-            state,
-            &run,
-            jojobot_domain::session::EntryId(format!("e{}", held + 1)),
-            entry,
-        )?
-        .events)
-    })
-    .await;
+    runs(jojobot)
+        .put(move |runs, _| {
+            let ordinal = runs.run(&run.0).expect("the run is held").entries.len() as u64 + 1;
+            vec![SessionEvent::JournalEntryWritten {
+                entry: jojobot_domain::session::EntryId(format!("e{ordinal}")),
+                ordinal,
+                at: entry.at,
+                on: entry.on,
+                text: entry.text,
+                beat: entry.beat,
+                closing: entry.closing,
+                closing_focus: entry.closing_focus,
+                run,
+            }]
+        })
+        .await;
 }
 
 /// **A wrapped run's wrap window**, offered with `code` and, when `open`, used. The log holds
@@ -675,9 +568,7 @@ pub(crate) async fn seed_window(
     open: bool,
     at: jiff::Timestamp,
 ) {
-    use jojobot_domain::log::sessions::{Verifier, Window, prepare_wrap_window};
-    let verifier = Verifier::try_from(jojobot_domain::session::hash_key(code))
-        .expect("a hash of a code is a verifier");
+    let verifier = Verifier::of(code);
     let mut windows = vec![Window::Offered(verifier.clone())];
     if open {
         windows.push(Window::Open(verifier));
@@ -685,10 +576,10 @@ pub(crate) async fn seed_window(
     // One write for each step, as the verbs make them: the Offered state is what admits Open.
     for window in windows {
         let run = run.clone();
-        seed_with(jojobot, at, "seeded wrap window", move |state| {
-            Ok(prepare_wrap_window(state, &run, window, at)?.events)
-        })
-        .await;
+        let change = Change::WrapWindow(window);
+        runs(jojobot)
+            .put(move |_, _| vec![SessionEvent::SessionChanged { run, change, at }])
+            .await;
     }
 }
 
@@ -699,64 +590,49 @@ pub(crate) async fn seed_key_taken(
     run: &jojobot_domain::log::RunId,
     at: jiff::Timestamp,
 ) {
-    use jojobot_domain::log::sessions::{self as reads, IssueKey, Verifier};
-    let verifier = Verifier::try_from("2".repeat(64)).expect("a lowercase hash");
+    let verifier = Verifier::of("a key that a wrap took");
     let (issued_to, issuing) = (run.clone(), verifier.clone());
-    seed_with(jojobot, at, "seeded key", move |state| {
-        let bot = reads::session(state, &issued_to)?.bot;
-        Ok(reads::prepare_issue_key(
-            state,
-            IssueKey {
+    runs(jojobot)
+        .put(move |runs, _| {
+            let bot = runs.run(&issued_to.0).expect("the run is held").bot.clone();
+            vec![SessionEvent::SessionKeyIssued {
                 run: issued_to,
                 bot,
                 verifier: issuing,
                 minted_at: at,
-                timezone: None,
-                day: None,
-            },
-        )?
-        .events)
-    })
-    .await;
+            }]
+        })
+        .await;
     let run = run.clone();
-    seed_with(jojobot, at, "seeded key retired", move |state| {
-        Ok(reads::prepare_retire_key(
-            state,
-            &run,
-            &verifier,
-            jojobot_domain::session::RetiredBy::Wrapped,
-            at,
-            None,
-        )?
-        .events)
-    })
-    .await;
+    runs(jojobot)
+        .put(move |_, _| {
+            vec![SessionEvent::SessionKeyRetired {
+                run,
+                verifier,
+                by: jojobot_domain::session::RetiredBy::Wrapped,
+                at,
+                replaced_by: None,
+            }]
+        })
+        .await;
 }
 
 /// **Every run of a bot the log holds**, newest start first, as the reads give them.
 pub(crate) fn runs_of(jojobot: &Jojobot, bot: &str) -> Vec<jojobot_domain::log::sessions::Run> {
     let handle = format!("bot:{bot}");
-    jojobot
-        .session_log
-        .read(|view| {
-            let owner = view
-                .claims
-                .resolve(&handle)
-                .cloned()
-                .unwrap_or_else(|| panic!("the world holds no {handle}"));
-            jojobot_domain::log::sessions::sessions_of(view.sessions, &owner)
-        })
-        .expect("the State is lent")
-        .expect("the runs read")
+    runs(jojobot).ask(|view| {
+        let owner = view
+            .claims
+            .resolve(&handle)
+            .unwrap_or_else(|| panic!("the world holds no {handle}"));
+        view.sessions.of(owner).into_iter().cloned().collect()
+    })
 }
 
 /// **The run a name opens**, by the card or the stored handle the name is.
 pub(crate) fn run_named(jojobot: &Jojobot, name: &str) -> jojobot_domain::log::sessions::Run {
-    jojobot
-        .session_log
-        .read(|view| jojobot_domain::log::sessions::run_named(view.sessions, name))
-        .expect("the State is lent")
-        .expect("the run reads")
+    runs(jojobot)
+        .ask(|view| view.sessions.run(name).cloned())
         .unwrap_or_else(|| panic!("the log holds no run named {name}"))
 }
 
@@ -783,15 +659,10 @@ pub(crate) async fn abandoned_seed(
 
 /// **The hash of the key a run holds**, read from the log, or nothing for a run that holds none.
 pub(crate) fn key_of(jojobot: &Jojobot, run: &str) -> Option<String> {
-    jojobot
-        .session_log
-        .read(|view| {
-            jojobot_domain::log::sessions::key_verifiers(view.sessions, jiff::Timestamp::now())
-                .into_iter()
-                .find(|key| key.run.0 == run)
-                .map(|key| key.verifier.as_str().to_string())
-        })
-        .expect("the State is lent")
+    runs(jojobot).ask(|view| {
+        let held = view.sessions.run(run)?;
+        held.key.as_ref().map(|key| key.as_str().to_string())
+    })
 }
 
 /// **Each seed puts down what its name says**, read back through the reads a verb uses: a
@@ -799,7 +670,6 @@ pub(crate) fn key_of(jojobot: &Jojobot, run: &str) -> Option<String> {
 /// wrap.
 #[tokio::test]
 async fn the_seeds_put_down_what_their_names_say() {
-    use jojobot_domain::log::sessions::{Verifier, Window};
     let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
     let wrote = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
@@ -823,8 +693,7 @@ async fn the_seeds_put_down_what_their_names_say() {
         run.entries[0].at, wrote,
         "the beat is at the moment the case gave"
     );
-    let hash = Verifier::try_from(jojobot_domain::session::hash_key("wc-testtesttest"))
-        .expect("a hash of a code is a verifier");
+    let hash = Verifier::of("wc-testtesttest");
     assert_eq!(
         run.window,
         Window::Open(hash),
@@ -865,8 +734,8 @@ pub(crate) async fn import_legacy_run_on_card(
     card: &str,
     focus: &str,
 ) {
-    use jojobot_domain::log::sessions::{Imported, SessionEvent, Started, Window};
-    use jojobot_domain::log::{RunId, SessionCardId, command::Prepared};
+    use jojobot_domain::log::sessions::{Imported, Started};
+    use jojobot_domain::log::{RunId, SessionCardId};
     let (handle, name, card, focus) = (
         format!("bot:{bot}"),
         name.to_string(),
@@ -876,52 +745,41 @@ pub(crate) async fn import_legacy_run_on_card(
     let at = jiff::Timestamp::now();
     served
         .sessions
-        .log()
-        .execute(
-            None,
-            at,
-            jojobot_domain::log::projection::Member::Sessions,
-            move |view| {
-                let owner = view
-                    .claims
-                    .resolve(&handle)
-                    .cloned()
-                    .ok_or_else(|| SessionError::Refused(format!("no {handle}")))?;
-                let image = Imported {
-                    started: Started {
-                        run: RunId(name),
-                        card: SessionCardId(card),
-                        bot: owner,
-                        focus,
-                        started_at: at,
-                        timezone: None,
-                        started_on: None,
-                    },
-                    stored_sid: None,
-                    state: SessionState::Active,
-                    agent: None,
-                    stated_day: None,
-                    window: Window::Closed,
-                    charter_told: None,
-                    displaced_by: None,
-                    key: None,
-                    entries: Vec::new(),
-                    history: Vec::new(),
-                    unreadable: Vec::new(),
-                    served_total: 0,
-                    served_days: Vec::new(),
-                };
-                Ok::<_, SessionError>(Prepared {
-                    events: vec![
-                        SessionEvent::SessionImported(Box::new(image)),
-                        SessionEvent::SessionsImportCompleted,
-                    ],
-                    answer: ((), "a legacy run imported".to_string()),
-                })
-            },
-        )
-        .await
-        .expect("the legacy run imports");
+        .put(move |_, claims| {
+            let owner = claims
+                .resolve(&handle)
+                .cloned()
+                .unwrap_or_else(|| panic!("no {handle}"));
+            let image = Imported {
+                started: Started {
+                    run: RunId(name),
+                    card: SessionCardId(card),
+                    bot: owner,
+                    focus,
+                    started_at: at,
+                    timezone: None,
+                    started_on: None,
+                },
+                stored_sid: None,
+                state: SessionState::Active,
+                agent: None,
+                stated_day: None,
+                window: Window::Closed,
+                charter_told: None,
+                displaced_by: None,
+                key: None,
+                entries: Vec::new(),
+                history: Vec::new(),
+                unreadable: Vec::new(),
+                served_total: 0,
+                served_days: Vec::new(),
+            };
+            vec![
+                SessionEvent::SessionImported(Box::new(image)),
+                SessionEvent::SessionsImportCompleted,
+            ]
+        })
+        .await;
 }
 
 /// **A counting lane that writes nothing until it is settled**: the latest moment the lane's

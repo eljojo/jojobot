@@ -584,8 +584,7 @@ pub(super) mod tests {
             .expected_boot(&bot, &rules_in_force(&after_claims), None)
             .expect("the boot after the capture");
         let state = jojobot
-            .session_log
-            .read(|view| view.to_owned())
+            .seen(|view| view.to_owned())
             .expect("the decision's State");
         if move_charter_after_position {
             let later = "Read every rack before moving any part. "

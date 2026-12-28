@@ -200,15 +200,11 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
         crate::MemoryPorts {
             reads: jojobot.reads.clone(),
             writes: jojobot.writes.clone(),
-            sessions: jojobot.session_log.clone(),
             counting: jojobot.counting.clone(),
         },
-        jojobot.search.clone(),
         jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
-    )
-    .with_reads(jojobot.reads.clone())
-    .with_writes(jojobot.writes.clone());
+    );
     for agent in ["alpha-agent", "beta-agent"] {
         let refused = boot_args(
             &restarted,
@@ -239,15 +235,11 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
         crate::MemoryPorts {
             reads: jojobot.reads.clone(),
             writes: jojobot.writes.clone(),
-            sessions: jojobot.session_log.clone(),
             counting: jojobot.counting.clone(),
         },
-        jojobot.search.clone(),
         jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
-    )
-    .with_reads(jojobot.reads.clone())
-    .with_writes(jojobot.writes.clone());
+    );
     let refused = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent", "claim":"dev-dispatch"})).await;
     assert_eq!(refused["status"], "blocked", "{refused}");
     let text = refused.to_string();

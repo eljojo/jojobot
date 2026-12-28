@@ -322,7 +322,7 @@ async fn set(jojobot: &Jojobot, handle: &str, sets: serde_json::Value) {
 
 #[tokio::test]
 async fn a_views_where_still_applies_beside_the_callers_own_fields() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     declared_view(
         &jojobot,
         "sigma",
@@ -343,7 +343,7 @@ async fn a_views_where_still_applies_beside_the_callers_own_fields() {
 
 #[tokio::test]
 async fn a_callers_where_runs_in_the_views_scope() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     declared_view(
         &jojobot,
         "sigma",

@@ -1,5 +1,5 @@
 use super::*;
-use crate::harness::held_runs;
+use crate::harness::{held_runs, runs};
 use jojobot_adapters::search::Retrieval;
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -231,7 +231,7 @@ async fn seed_run_on(
     day: jiff::civil::Date,
     began: jiff::Timestamp,
 ) -> jojobot_domain::log::RunId {
-    let begin = jojobot_domain::log::sessions::Begin {
+    let begin = jojobot_domain::log::sessions::testing::Begin {
         run: jojobot_domain::log::RunId(name.to_string()),
         bot: EntityId("bot:assistant".into()),
         focus: name.to_string(),
@@ -240,11 +240,9 @@ async fn seed_run_on(
         started_on: Some(day),
         charter_told: None,
     };
-    handler
-        .session_log
-        .begin(begin, began)
-        .await
-        .expect("the run is seeded")
+    let run = begin.run.clone();
+    runs(&handler).begin(begin).await;
+    run
 }
 
 #[tokio::test]

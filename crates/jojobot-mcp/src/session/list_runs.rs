@@ -437,12 +437,7 @@ mod tests {
         );
         assert_eq!(
             jojobot
-                .session_log
-                .read(|view| {
-                    jojobot_domain::log::sessions::session(view.sessions, &stale)
-                        .expect("the run is held")
-                        .state
-                })
+                .seen(|view| view.sessions.run(&stale.0).expect("the run is held").state)
                 .expect("the State is lent"),
             SessionState::Active,
             "…and the record itself must be untouched"

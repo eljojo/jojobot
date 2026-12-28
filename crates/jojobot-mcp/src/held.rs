@@ -1626,7 +1626,7 @@ mod tests {
 
     #[tokio::test]
     async fn s6_search_projection_defers_news_outside_the_selected_results() {
-        let jojobot = handler_indexed();
+        let jojobot = handler();
         let reader = as_bot(&jojobot, "otto");
         let writer = as_bot(&jojobot, "gamma");
         let run = jojobot.caller(Some(&reader)).unwrap().unwrap().sid;

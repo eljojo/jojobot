@@ -48,38 +48,22 @@ async fn call(server: &Jojobot, verb: &str, args: Value) -> Value {
 
 async fn counted(server: &Jojobot, verb: &str, code: &str) {
     server.counting.settle().await;
-    let (counts, runs) = server
-        .session_log
-        .read(|view| {
-            use jojobot_domain::log::sessions as reads;
-            (
-                crate::memory::recall::usage::call_counts_of(
-                    view.claims,
-                    reads::call_counts(view.sessions).expect("the counts read"),
-                ),
-                reads::run_calls(
-                    view.sessions,
-                    &jojobot_domain::log::RunId(TEST_RUN.to_string()),
-                )
-                .expect("the run's counts read"),
-            )
+    let (week, run) = server
+        .seen(|view| {
+            let ((_, today, _, _), _) = view.sessions.calls().next().expect("a call was counted");
+            let week = weeks(
+                view.sessions,
+                &|object| view.claims.called(object),
+                &|at| at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+                *today,
+            );
+            (week, view.sessions.run(TEST_RUN).cloned())
         })
         .expect("the State is lent");
-    let today = counts[0].key.day;
-    let week = weeks(
-        &[],
-        &counts,
-        &[],
-        &|at| at.to_zoned(jiff::tz::TimeZone::UTC).date(),
-        today,
-    );
     let fields = &week[0].projected().fields;
-    let run_fields: std::collections::BTreeMap<_, _> = call_fields(&run_verbs(
-        &runs,
-        &jojobot_domain::log::RunId(TEST_RUN.to_string()),
-    ))
-    .into_iter()
-    .collect();
+    let run = run.expect("the run is held");
+    let run_fields: std::collections::BTreeMap<_, _> =
+        call_fields(&run_verbs(&run)).into_iter().collect();
     assert_eq!(
         run_fields
             .get(&format!("refused_{verb}_code_{code}"))
@@ -345,24 +329,11 @@ async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
         ["capture", "capture", "capture"]
     );
     server.counting.settle().await;
-    let calls = server
-        .session_log
-        .read(|view| {
-            jojobot_domain::log::sessions::run_calls(
-                view.sessions,
-                &jojobot_domain::log::RunId(TEST_RUN.into()),
-            )
-            .unwrap()
-        })
-        .unwrap();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|count| count.verb == "capture")
-            .map(|count| count.count)
-            .sum::<u64>(),
-        1
-    );
+    let run = server
+        .seen(|view| view.sessions.run(TEST_RUN).cloned())
+        .expect("the State is lent")
+        .expect("the run is held");
+    assert_eq!(run_verbs(&run)["capture"].calls, 1);
 }
 
 /// The accounting enqueue is part of the call's sampled interval.

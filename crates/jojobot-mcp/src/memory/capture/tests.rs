@@ -1601,7 +1601,7 @@ async fn every_edge_shape_returned_by_a_read_can_be_copied_to_capture() {
         ("location", "place:daredevil-gorge"),
         ("about", "person:beta"),
     ] {
-        let jojobot = handler_indexed();
+        let jojobot = handler();
         let captured = capture_held(
             &jojobot,
             with_args(
@@ -3283,7 +3283,7 @@ async fn a_plain_capture_of_a_day_carrier_keeps_the_callers_word() {
 /// so the refusal is about the key and not about the record.
 #[tokio::test]
 async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     a_promise(&jojobot, "return-the-wrench").await;
 
     let refused = blocked(
@@ -3335,7 +3335,7 @@ async fn a_capture_that_writes_the_due_moment_by_hand_is_refused() {
 #[tokio::test]
 async fn a_promise_the_deployed_code_left_without_its_due_moment_is_healed_by_its_next_carrier_write()
  {
-    let (jojobot, memory) = crate::harness::handler_indexed_staged();
+    let (jojobot, memory) = crate::harness::handler_staged();
     a_promise(&jojobot, "return-the-wrench").await;
     a_promise(&jojobot, "return-the-desk").await;
     memory.fields_past_the_guard(

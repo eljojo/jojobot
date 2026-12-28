@@ -394,7 +394,12 @@ mod tests {
                 seed_entry(
                     &jojobot,
                     &run,
-                    jojobot_domain::session::NewEntry::manual(story, minutes(wrapped_at), None)
+                    jojobot_domain::session::JournalEntry::new(
+                        jojobot_domain::session::EntryId::drawn(),
+                        story,
+                        minutes(wrapped_at),
+                        None,
+                    )
                         .closing(None),
                 )
                 .await;
@@ -465,9 +470,10 @@ mod tests {
         seed_entry(
             &jojobot,
             &reopened,
-            jojobot_domain::session::NewEntry {
+            jojobot_domain::session::JournalEntry {
                 closing_focus: Some("the piece of work, at the close".into()),
-                ..jojobot_domain::session::NewEntry::manual(
+                ..jojobot_domain::session::JournalEntry::new(
+                    jojobot_domain::session::EntryId::drawn(),
                     "reopened story: the wrap",
                     minutes(90),
                     None,

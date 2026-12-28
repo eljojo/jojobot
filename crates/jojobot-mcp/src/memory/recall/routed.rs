@@ -14,7 +14,7 @@ use jojobot_domain::memory::{EntityId, NewEntity};
 use serde_json::{Value, json};
 
 use crate::Jojobot;
-use crate::harness::{Served, TEST_SID, handler_indexed_on, handler_indexed_reading, json_of};
+use crate::harness::{Served, TEST_SID, handler_on, handler_reading, json_of};
 
 /// A handle slug that is far from every other, so the near-miss screen has
 /// nothing to say about a fixture of hundreds.
@@ -278,7 +278,7 @@ async fn one_routed_shape_answers_as_the_read_of_everyone_does(index: usize) {
             + answer["not_shown"]["count"].as_u64().unwrap_or(0)
     };
     // **The index over the State answers**, and is held to the read of everyone.
-    for (stack, routed) in [("over the State", handler_indexed_on(&store))] {
+    for (stack, routed) in [("over the State", handler_on(&store))] {
         let mut offset = 0;
         for page in 0..2 {
             let mut args = shape.clone();
@@ -363,7 +363,7 @@ fn every_routed_shape_has_a_test_of_its_own() {
 #[tokio::test]
 async fn some_routed_shape_is_cut_at_the_ceiling() {
     let store = tracked(160).await;
-    let jojobot = handler_indexed_on(&store);
+    let jojobot = handler_on(&store);
     let mut cut_somewhere = false;
     for (_, shape) in shapes() {
         let answer = asked(&jojobot, of_everyone(&shape)).await;
@@ -384,7 +384,7 @@ async fn a_routed_query_reads_about_what_it_returns() {
     let world = tracked(400).await;
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = reads.clone();
-    let jojobot = handler_indexed_reading(
+    let jojobot = handler_reading(
         &world,
         world.reads.clone().with_read_fault(move |_| {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -452,7 +452,7 @@ async fn a_routed_query_reads_about_what_it_returns() {
 #[tokio::test]
 async fn a_leaf_the_store_answers_is_refused_when_no_declaration_licenses_it() {
     let store = tracked(40).await;
-    for (name, routed) in [("over the State", handler_indexed_on(&store))] {
+    for (name, routed) in [("over the State", handler_on(&store))] {
         for (leaf, shape) in [
             (
                 "a contains of a key that is no list",

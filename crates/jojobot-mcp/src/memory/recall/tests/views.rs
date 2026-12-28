@@ -406,7 +406,7 @@ async fn declared_view_filter(jojobot: &Jojobot, view_slug: &str, key: &str, val
 /// bare read already narrowed.
 #[tokio::test]
 async fn a_view_carrying_a_filter_reaches_what_the_five_flags_alone_cannot() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     declared_view(&jojobot, "urgent-things", &[("selects", "thing")]).await;
     declared_view_filter(&jojobot, "urgent-things", "priority", "urgent").await;
     capture_ok(
@@ -476,7 +476,7 @@ async fn a_view_carrying_a_filter_reaches_what_the_five_flags_alone_cannot() {
 /// carry both and pass the positive half for the wrong reason.
 #[tokio::test]
 async fn a_callers_own_fields_still_override_the_views_filter() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     declared_view(&jojobot, "urgent-things", &[("selects", "thing")]).await;
     declared_view_filter(&jojobot, "urgent-things", "priority", "urgent").await;
     capture_ok(

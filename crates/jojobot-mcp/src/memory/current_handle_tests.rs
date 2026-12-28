@@ -404,8 +404,7 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
     let mut sets = std::collections::BTreeMap::new();
     State::reset_listings_examined();
     handler
-        .session_log
-        .read(|view| {
+        .seen(|view| {
             super::list_delta::resolve_list_deltas(
                 view.claims,
                 &EntityId("work:delta".into()),

@@ -9,8 +9,9 @@
 //! Test-only, and declared by `lib.rs`.
 
 use super::*;
-use crate::memory::testing::{SpySearch, add_args};
+use crate::memory::testing::add_args;
 use jojobot_domain::log::mail::testing::Mail;
+use jojobot_domain::log::sessions::testing::Runs;
 use jojobot_domain::testing::*;
 use serde_json::json;
 
@@ -51,25 +52,28 @@ pub(crate) async fn made_by_its_handle<T>(
     made
 }
 
+/// The runs of this handler's world, as a case sets them up.
+pub(crate) fn runs(jojobot: &Jojobot) -> Runs {
+    Runs {
+        reads: jojobot.reads.clone(),
+        writes: jojobot.writes.clone(),
+    }
+}
+
 /// Whether a case has given `bot` a run and has not made it.
 fn ran_before_it_was_made(jojobot: &Jojobot, bot: &EntityId) -> bool {
     let (now, bot) = (
         jojobot.clock().now(),
         jojobot_domain::log::ObjectId(bot.0.clone()),
     );
-    let runs = |view: jojobot_domain::log::projection::FamilyView<'_>| {
-        jojobot_domain::log::sessions::live_runs(view.sessions, &bot, now)
-    };
     jojobot
-        .session_log
-        .read(runs)
-        .is_some_and(|runs| !runs.is_empty())
+        .seen(|view| !view.sessions.open(&bot, now).is_empty())
+        .unwrap_or_default()
 }
 
-/// Note a run and its key in `log`, as a boot does before the run writes.
-fn note_run(log: &jojobot_domain::log::sessions::Sessions, run: &str, bot: &str, key: &str) {
-    let (run, bot) = (jojobot_domain::log::RunId(run.into()), EntityId(bot.into()));
-    on_a_runtime(log.stage_key(run, bot, key, jiff::Timestamp::now())).expect("the run is noted");
+/// Note a run and its key, as a boot does before the run writes.
+fn note_run(runs: &Runs, run: &str, bot: &str, key: &str) {
+    on_a_runtime(runs.note(run, bot, key, jiff::Timestamp::now()));
 }
 
 /// **The key of a fresh run of `bot`**, noted in this handler's log.
@@ -78,7 +82,7 @@ pub(crate) fn key_of_a_run(jojobot: &Jojobot, bot: &str) -> String {
         jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN),
         jojobot_domain::session::mint_key(),
     );
-    note_run(&jojobot.session_log, &run, bot, &key);
+    note_run(&runs(jojobot), &run, bot, &key);
     key
 }
 
@@ -119,15 +123,11 @@ pub(crate) async fn issue_voucher(
 pub(crate) fn held_runs(
     jojobot: &Jojobot,
     bot: &EntityId,
-) -> Vec<jojobot_domain::log::sessions::Held> {
+) -> Vec<jojobot_domain::log::sessions::Run> {
     let now = jojobot.clock().now();
-    let runs = jojobot.session_log.read(|view| {
+    let runs = jojobot.seen(|view| {
         let bot = view.claims.resolve(bot.as_str())?;
-        Some(jojobot_domain::log::sessions::live_runs(
-            view.sessions,
-            bot,
-            now,
-        ))
+        Some(view.sessions.open(bot, now).into_iter().cloned().collect())
     });
     runs.expect("the State is lent").unwrap_or_default()
 }
@@ -161,7 +161,7 @@ pub(crate) fn writing_as_bot(jojobot: &Jojobot, bot: &str) -> String {
     let key = format!("sk-{}", drawn(26));
     let run = drawn(6);
     if jojobot.run_opened(&key).is_none() {
-        note_run(&jojobot.session_log, &run, bot, &key);
+        note_run(&runs(jojobot), &run, bot, &key);
     }
     key
 }
@@ -209,12 +209,9 @@ pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
     pub(crate) mail: Mail,
-    pub(crate) sessions: jojobot_domain::log::sessions::Sessions,
+    pub(crate) sessions: Runs,
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
-    /// The indexes built over this world, filled again after a staged write: a staged write
-    /// is raw events in the log, which the write verbs' publication never tells them of.
-    indexes: Arc<std::sync::Mutex<Vec<Arc<jojobot_adapters::search::IndexedMemory>>>>,
 }
 
 impl Served {
@@ -296,20 +293,6 @@ impl Served {
             sessions: harness.sessions.clone(),
             counting: harness.counting.clone(),
             harness: Arc::new(harness),
-            indexes: Default::default(),
-        }
-    }
-
-    /// Fill the indexes built over this world from the State as it stands, after a write
-    /// staged as raw events.
-    fn reindex(&self) {
-        let indexes = self
-            .indexes
-            .lock()
-            .expect("the indexes are not poisoned")
-            .clone();
-        for index in indexes {
-            on_a_runtime(index.rebuild()).expect("the index fills");
         }
     }
 
@@ -319,17 +302,6 @@ impl Served {
         self.harness
             .read_claims(|state| state.resolve(handle).map(|object| object.0.clone()))
             .unwrap_or_else(|| panic!("the thing is held by the State: {handle}"))
-    }
-
-    /// **The index over this world's State**, filled from it now, and filled again after a
-    /// staged write like the others a case builds.
-    pub(crate) async fn indexed(&self) -> Arc<jojobot_adapters::search::IndexedMemory> {
-        let indexed = Arc::new(self.harness.indexed().await);
-        self.indexes
-            .lock()
-            .expect("the indexes are not poisoned")
-            .push(indexed.clone());
-        indexed
     }
 
     /// What each run was taught, as this world's log holds it.
@@ -344,7 +316,6 @@ impl Served {
         crate::MemoryPorts {
             reads: self.reads.clone(),
             writes: self.writes.clone(),
-            sessions: self.sessions.clone(),
             counting: self.counting.clone(),
         }
     }
@@ -376,7 +347,6 @@ impl Served {
             sessions: self.sessions.clone(),
             counting: self.counting.clone(),
             harness: self.harness.clone(),
-            indexes: self.indexes.clone(),
         }
     }
 
@@ -619,7 +589,6 @@ impl Served {
             sessions: self.sessions.clone(),
             counting: self.counting.clone(),
             harness: self.harness.clone(),
-            indexes: self.indexes.clone(),
         }
     }
 }
@@ -921,7 +890,7 @@ impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
 /// **A plain handler over a world a case holds**, so a second connection to the same store
 /// can differ from the first only by the port it commits through ([`Served::over`]).
 pub(crate) fn handler_on(served: &Served) -> Jojobot {
-    handler_over(served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on_registry(served, seeded_registry())
 }
 
 /// [`handler_on`] over the registry the case gives it, so two connections that share one
@@ -930,22 +899,7 @@ pub(crate) fn handler_on_registry(
     served: &Served,
     registry: Arc<crate::sid::SessionRegistry>,
 ) -> Jojobot {
-    handler_over(served, Arc::new(SpySearch::default()), registry)
-}
-
-/// A handler over a world: its log, its mail and what it taught.
-fn handler_over(
-    served: &Served,
-    search: Arc<dyn jojobot_domain::memory::search::Search>,
-    registry: Arc<sid::SessionRegistry>,
-) -> Jojobot {
-    Jojobot::new(served.ports(), search, served.teachings(), registry)
-}
-
-/// [`handler_on`] with the search port a case gives it, so a type-only question is answered
-/// by the port with the hits the case chose.
-pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> Jojobot {
-    handler_over(served, search, seeded_registry())
+    Jojobot::new(served.ports(), served.teachings(), registry)
 }
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
@@ -969,13 +923,13 @@ pub(crate) fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T>
 /// refuse to write ([`Served::fields_past_the_guard`]) and read it back through the handler.
 pub(crate) fn handler_staged() -> (Jojobot, Served) {
     let served = Served::plain();
-    let jojobot = handler_over(&served, Arc::new(SpySearch::default()), seeded_registry());
+    let jojobot = handler_on(&served);
     (jojobot, served)
 }
 
 pub(crate) fn handler() -> Jojobot {
     let served = Served::plain();
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on(&served)
 }
 
 /// **A handler over a store that declares no keys for the shipped kinds** — the
@@ -984,7 +938,7 @@ pub(crate) fn handler() -> Jojobot {
 /// for a stated reason. Name that reason where it is used.
 pub(crate) fn handler_bare() -> Jojobot {
     let served = Served::bare();
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on(&served)
 }
 
 /// **A handler over a world that declares `shipped` and nothing else.** A type named for a
@@ -995,7 +949,7 @@ pub(crate) fn handler_declaring(
 ) -> Jojobot {
     let supplied = jojobot_domain::memory::owned::Provisions::default();
     let served = Served::of(served_declaring(&supplied, shipped));
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on(&served)
 }
 
 /// **A handler over a store with the mention layer in front of it**, which is how
@@ -1018,7 +972,7 @@ pub(crate) fn handler_with_mentions() -> Jojobot {
 /// [`handler`]. This is the one seam that can go red on the data.
 pub(crate) fn handler_shipped() -> Jojobot {
     let served = Served::of(served(&crate::provisions()));
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on(&served)
 }
 
 /// **[`handler_shipped`] over a store that already holds a row at each of these
@@ -1075,19 +1029,7 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
             .expect("the shipped keys are not blocked");
     }
     let harness = LogHarness::boot_over(first.log().clone(), &crate::provisions(), &shipped).await;
-    handler_over(
-        &Served::of(harness),
-        Arc::new(SpySearch::default()),
-        seeded_registry(),
-    )
-}
-
-/// **[`handler_shipped`] with the real index in front of it**, in the order
-/// `main.rs` wires them: the index over the store that already answers for
-/// what the build supplies.
-pub(crate) fn handler_shipped_indexed() -> Jojobot {
-    let served = Served::of(served(&crate::provisions()));
-    indexed_over(&served, jojobot_domain::attention::shipped())
+    handler_on(&Served::of(harness))
 }
 
 /// **A handler wired with `mention::Mentioning` in front of memory**, the
@@ -1113,81 +1055,22 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
         jojobot_domain::memory::owned::Provision::field(at, key, value),
     ]);
     let served = Served::of(served(&supplied));
-    handler_over(&served, Arc::new(SpySearch::default()), seeded_registry())
+    handler_on(&served)
 }
 
-/// [`handler_indexed_on`] reading through `reads`, a wrapped copy of the world's reads.
-pub(crate) fn handler_indexed_reading(
+/// [`handler_on`] reading through `reads`, a wrapped copy of the world's reads.
+pub(crate) fn handler_reading(
     served: &Served,
     reads: jojobot_domain::log::claims::Reads,
 ) -> Jojobot {
-    indexed_over_reads(served, reads, jojobot_domain::attention::shipped())
-}
-
-/// **The indexed handler over a world a case holds**: the search port is the real index over the
-/// State of `served`, and a write through the world reaches it.
-pub(crate) fn handler_indexed_on(served: &Served) -> Jojobot {
-    indexed_over(served, jojobot_domain::attention::shipped())
-}
-
-/// An indexed handler over a world of its own, with the world beside it so a case can
-/// stage a state the verbs refuse to write.
-pub(crate) fn handler_indexed_staged() -> (Jojobot, Served) {
-    let served = Served::plain();
-    let jojobot = indexed_over(&served, jojobot_domain::attention::shipped());
-    (jojobot, served)
-}
-
-/// [`handler_indexed_staged`] without the world.
-pub(crate) fn handler_indexed() -> Jojobot {
-    handler_indexed_staged().0
-}
-
-/// **A handler whose search port is the real index over the State of `served`**: a write of
-/// the world's verbs reaches the index through the writer, as it does in `main`.
-fn indexed_over(
-    served: &Served,
-    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
-) -> Jojobot {
-    indexed_over_reads(served, served.reads.clone(), carriers)
-}
-
-/// [`indexed_over`], with the index and the handler reading the State through `reads`, so a
-/// case can wrap the reads and see every read the query layer makes.
-fn indexed_over_reads(
-    served: &Served,
-    reads: jojobot_domain::log::claims::Reads,
-    carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
-) -> Jojobot {
-    use jojobot_adapters::search::{IndexedMemory, Retrieval};
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(reads.clone(), served.harness.writer()).expect("the index opens"),
-    );
-    on_a_runtime(indexed.rebuild()).expect("the index fills");
-    served
-        .indexes
-        .lock()
-        .expect("the indexes are not poisoned")
-        .push(indexed.clone());
-    let search = Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()]));
-    Jojobot::carrying(
+    Jojobot::new(
         crate::MemoryPorts {
             reads,
-            writes: served.writes.clone(),
-            sessions: served.sessions.clone(),
-            counting: served.counting.clone(),
+            ..served.ports()
         },
-        search,
         served.teachings(),
         seeded_registry(),
-        carriers,
     )
-}
-
-/// A handler whose search port is a spy the test keeps a handle on.
-pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
-    let served = Served::plain();
-    handler_over(&served, spy, seeded_registry())
 }
 
 /// **A tool called by its name with JSON.** A case here names the tool and the
@@ -1819,8 +1702,6 @@ mod tests {
                 "handler_field_provisioned",
                 handler_field_provisioned(EntityId("work:sigma".into()), "note", "x"),
             ),
-            ("handler_indexed", handler_indexed()),
-            ("handler_with", handler_with(Arc::new(SpySearch::default()))),
         ]
     }
 

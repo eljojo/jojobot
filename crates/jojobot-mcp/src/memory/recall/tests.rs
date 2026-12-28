@@ -1488,7 +1488,7 @@ async fn a_record_scoped_filter_says_what_it_left_out() {
 /// note is told only to the answer that needs it.
 #[tokio::test]
 async fn an_empty_thing_scoped_key_filter_says_a_claims_own_field_needs_record_scope() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     ensure(&jojobot, "ralph").await;
     capture_ok(
         &jojobot,
@@ -2091,7 +2091,7 @@ async fn a_thing_a_recall_returned_is_a_thing_a_later_creation_is_asked_about() 
 /// the record and carries no line.
 #[tokio::test]
 async fn an_empty_selection_names_the_population_it_looked_through() {
-    let jojobot = crate::harness::handler_indexed();
+    let jojobot = crate::harness::handler();
     ensure(&jojobot, "thing:jukebox").await;
     jojobot
         .writes
@@ -2156,7 +2156,7 @@ async fn an_empty_selection_names_the_population_it_looked_through() {
 /// would widen the wrong thing.
 #[tokio::test]
 async fn an_empty_selection_names_where_parent_and_follow_among_what_it_looked_through() {
-    let jojobot = crate::harness::handler_indexed();
+    let jojobot = crate::harness::handler();
     for live in ["thing:teapot", "thing:the-fern"] {
         ensure(&jojobot, live).await;
     }
@@ -3260,7 +3260,7 @@ async fn a_named_rhythm_still_lacks_optional_type_keys() {
 
 #[tokio::test]
 async fn recall_related_finds_the_unlinked_certificate_course() {
-    let jojobot = crate::harness::handler_indexed();
+    let jojobot = crate::harness::handler();
     let sid = writing_as(&jojobot);
     for (id, words) in [
         (

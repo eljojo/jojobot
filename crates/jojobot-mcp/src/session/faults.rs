@@ -117,9 +117,10 @@ impl SessionFaults {
             parked: Mutex::new(None),
         });
         let port = faults.clone();
-        let mut jojobot = jojobot.with_writes(served.over(|_| port).writes);
-        jojobot.session_log = jojobot_domain::log::sessions::Sessions::over_log(faults.clone())
-            .serialised_by(served.writer().serial());
+        let reads = jojobot_domain::log::claims::Reads::new(faults.clone(), Arc::new(|| Ok(())));
+        let jojobot = jojobot
+            .with_writes(served.over(|_| port).writes)
+            .with_reads(reads);
         (jojobot, faults)
     }
 
@@ -239,7 +240,7 @@ mod tests {
     async fn the_wrapper_counts_reads_and_refuses_the_one_it_is_told_to() {
         let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
-        let lend = || jojobot.session_log.read(|_| ());
+        let lend = || jojobot.seen(|_| ());
 
         let before = faults.reads();
         assert!(lend().is_some());

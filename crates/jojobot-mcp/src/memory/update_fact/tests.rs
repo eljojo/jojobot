@@ -2911,7 +2911,7 @@ async fn a_padded_key_is_judged_as_the_key_the_store_keeps_for_the_due_moment() 
 /// key and the read are asked, so neither can pass alone.
 #[tokio::test]
 async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     ensure(&jojobot, "project:atlas").await;
     jojobot
         .call(
@@ -3021,7 +3021,7 @@ async fn a_finished_work_item_is_not_owed_and_comes_back_when_it_is_reopened() {
 /// goes to that one, whichever order a read lists them in.
 #[tokio::test]
 async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
-    let jojobot = handler_indexed();
+    let jojobot = handler();
     ensure(&jojobot, "project:atlas").await;
     jojobot
         .call(
@@ -3068,7 +3068,7 @@ async fn a_finished_item_that_moved_its_due_day_loses_the_stored_moment() {
 /// and the same item at `now` is returned.
 #[tokio::test]
 async fn the_owed_read_leaves_out_a_finished_item_that_still_holds_a_stored_moment() {
-    let (jojobot, served) = crate::harness::handler_indexed_staged();
+    let (jojobot, served) = crate::harness::handler_staged();
     ensure(&jojobot, "project:atlas").await;
     for handle in ["phi", "first-mix"] {
         let added = json_of(
