@@ -13,7 +13,7 @@ async fn a_message_comes_back_in_the_same_ranked_list() {
     index
         .mail(&[message(
             "42",
-            "pm",
+            "gamma",
             "dev (implementer)",
             Some("the kiln slice"),
             "The kiln rebuild landed; the damper is still hand-cut.",
@@ -32,7 +32,7 @@ async fn a_message_comes_back_in_the_same_ranked_list() {
         "42",
         "…carrying the id read_message takes"
     );
-    assert_eq!(message.to.as_str(), "bot:pm", "…and whose it is");
+    assert_eq!(message.to.as_str(), "bot:gamma", "…and whose it is");
     assert_eq!(
         message.state,
         MessageState::Read,
