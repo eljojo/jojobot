@@ -196,18 +196,7 @@ fn served_declaring(
     shipped: &[jojobot_domain::memory::types::DeclaredType],
 ) -> jojobot_adapters::testing::log_harness::LogHarness {
     use jojobot_adapters::testing::log_harness::LogHarness;
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("a runtime for the boot")
-                    .block_on(LogHarness::boot(supplied, shipped))
-            })
-            .join()
-            .expect("the boot of the served stack does not panic")
-    })
+    on_a_runtime(LogHarness::boot(supplied, shipped))
 }
 
 /// **One world a handler and its reconnections share**: the reads and the writes over one
@@ -241,6 +230,24 @@ impl Served {
         events: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
     ) {
         self.harness.submit_events(events).await;
+    }
+
+    /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
+    pub(crate) fn bare() -> Served {
+        Served::of(served_declaring(
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &[],
+        ))
+    }
+
+    /// A bare world whose sessions import has not completed: a case imports the runs an older
+    /// build left with [`crate::session::testing::import_legacy_run`] and completes it.
+    pub(crate) fn before_the_sessions_import() -> Served {
+        use jojobot_adapters::testing::log_harness::LogHarness;
+        Served::noting_no_run(on_a_runtime(LogHarness::boot_before_the_sessions_import(
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &[],
+        )))
     }
 
     /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
