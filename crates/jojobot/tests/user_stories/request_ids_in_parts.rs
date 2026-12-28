@@ -655,6 +655,38 @@ async fn sealed_batch_story_a_failed_document_group_retries_all_sections_once() 
     );
 }
 
+/// "The store saved my manual and the answer never came. I sent it again; is it
+/// there twice?" A put whose outcome is unknown asks for the same call again,
+/// and that call writes nothing more.
+#[tokio::test]
+async fn a_put_with_an_unknown_outcome_sent_again_writes_the_manual_once() {
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    s.add("document:homer", "Fryer manual").await;
+    let manual = "# Fryer\n\nSwitch it on.\n\n## Closing\n\nDrain the oil.\n";
+    let args = json!({"document": "document:homer", "markdown": manual, "request_id": "put-9"});
+
+    use jojobot_domain::log::testing::{Fault, FaultLog};
+    story.log().inject(Fault::LandedWithNoFence).await;
+    let lost = s.refused("put_document", args.clone()).await;
+    lost.holds_at("/refusal_code", "Indeterminate");
+    let again = s.call("put_document", args).await.json();
+    assert_eq!(again["repeat"], true, "{again}");
+
+    let read = s
+        .call("read_document", json!({"document": "document:homer"}))
+        .await
+        .json();
+    assert_eq!(read["markdown"], manual, "{read}");
+    // The answer of the first call was lost, and the receipt saved with the
+    // manual names every section it wrote.
+    assert_eq!(
+        read["addresses"].as_array().map(Vec::len),
+        Some(2),
+        "{read}"
+    );
+    assert_eq!(again["landed"]["addresses"], read["addresses"], "{again}");
+}
+
 /// A failed group after an anchor changes no neighbour; retry preserves the requested order.
 #[tokio::test]
 async fn sealed_batch_story_a_failed_put_after_an_anchor_keeps_neighbors_until_retry() {
