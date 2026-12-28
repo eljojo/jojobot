@@ -218,6 +218,12 @@ impl Jojobot {
             Ok(written) => written,
             Err(_) => return unreadable(),
         };
+        // Asked first: parts nothing can finish are not finished by the first call either.
+        if let Some(first) = written.first()
+            && !finishes_parts(&first.verb, &written)
+        {
+            return Begun::Refused(unfinished_by_former_writer(verb));
+        }
         if let Some(first) = written.first()
             && (first.verb != verb || first.digest != digest)
         {
@@ -231,9 +237,6 @@ impl Jojobot {
                     crate::answer::counted(written.len(), "part", "parts"),
                 ),
             ));
-        }
-        if !written.is_empty() && !finishes_parts(verb, &written) {
-            return Begun::Refused(unfinished_by_former_writer(verb));
         }
         let request = Request {
             bot: caller.bot,

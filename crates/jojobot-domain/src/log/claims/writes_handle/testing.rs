@@ -29,7 +29,8 @@ impl Writes {
     ) -> Result<(Entity, crate::memory::Archived, Option<Fact>), MemoryError> {
         let (id, history) = (id.clone(), history.cloned());
         self.decide(by(None), session.map(str::to_string), move |turn| {
-            let restored = turn.restore(&id, history.as_ref())?;
+            let mut restored = turn.restore(&id, history.as_ref())?;
+            restored.1.reason = mention::rendered_reason_in(&turn.now, &restored.1.reason)?;
             let landed = landed(Some(&restored.0.id), restored.2.as_ref());
             Ok((restored, landed))
         })

@@ -1471,48 +1471,6 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it() {
-    let pool = shared_database("requests_restore")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let memory = Store::of(
-        jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    );
-    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
-    let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
-    thing(&memory, "bot:sigma", "Sigma").await;
-    memory
-        .writes
-        .archive_entity(&milhouse, "listed \"twice\"", None)
-        .await
-        .expect("archived");
-    let first = request_on("archive_entity", "restore-part-1");
-    let scope = Scope::new(first.clone());
-
-    let (_, was, _) = within(
-        Arc::clone(&scope),
-        jojobot_domain::request::armed_part(
-            "restore",
-            None,
-            memory.writes.restore_entity(&milhouse, None, None),
-        ),
-    )
-    .await
-    .expect("restored");
-
-    let parts = ledger.parts(&first.bot, &first.id).await.expect("readable");
-    assert_eq!(parts.len(), 1);
-    let landed: serde_json::Value =
-        serde_json::from_str(&parts[0].recorded.landed).expect("the row holds JSON");
-    assert_eq!(landed["archived_reason"], "listed \"twice\"");
-    assert_eq!(landed["archived_reason"], was.reason.as_str());
-    assert_eq!(landed["archived_at"], was.at.to_string());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
     let pool = shared_database("requests_rename")
         .await

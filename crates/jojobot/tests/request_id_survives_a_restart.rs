@@ -303,3 +303,65 @@ async fn a_write_sent_again_under_its_id_answers_as_a_repeat_before_its_guards_r
     }
     stop(child, surface).await;
 }
+
+/// **A restore whose receipt was never kept still says what it cleared.** The
+/// repeat gives the address of the claim that records the restore, and when and
+/// why the thing had been archived.
+#[tokio::test]
+async fn a_repeat_of_a_restore_whose_receipt_was_never_kept_says_what_it_cleared() {
+    let state_dir = jojobot_adapters::testing::scratch_path("jojobot-request-restore");
+    let _ = std::fs::remove_dir_all(&state_dir);
+    std::fs::create_dir_all(&state_dir).expect("a scratch directory");
+    let _scratch = Scratch(state_dir.clone());
+    let store_port = free_port();
+
+    let (child, surface, sid) = running(&state_dir, store_port).await;
+    for (tool, mut args) in [
+        (
+            "add_entity",
+            json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
+                   "source": "user-named"}),
+        ),
+        (
+            "archive_entity",
+            json!({"handle": "person:milhouse", "reason": "listed \"twice\""}),
+        ),
+    ] {
+        args["sid"] = sid.clone().into();
+        let done = parse(&surface.call(tool, args).await);
+        assert_ne!(done["status"], "blocked", "{done}");
+    }
+    let restore = |sid: &str| {
+        json!({"handle": "person:milhouse", "reason": "it was real", "restore": true,
+               "request_id": "restore-r1", "sid": sid})
+    };
+    let first = parse(&surface.call("archive_entity", restore(&sid)).await);
+    let address = first["recorded_as"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a restore says where it is recorded: {first}"))
+        .to_string();
+    stop(child, surface).await;
+
+    // The receipt is taken out of the stored row, as a stop in that window leaves it.
+    let mut store = jojobot_adapters::dolt::Dolt::start(&state_dir.join("db"), store_port)
+        .await
+        .expect("the store comes up");
+    let taken = jojobot_adapters::testing::drop_receipt_fills(store.pool()).await;
+    assert_eq!(taken, 1, "one batch held the receipt");
+    store.stop().await;
+
+    let (child, surface, sid) = running(&state_dir, store_port).await;
+    let again = parse(&surface.call("archive_entity", restore(&sid)).await);
+    assert_eq!(again["receipt_kept"], false, "{again}");
+    let landed = &again["landed"];
+    assert_eq!(landed["handle"], "person:milhouse", "{again}");
+    assert_eq!(landed["address"], address.as_str(), "{again}");
+    assert_eq!(landed["archived_reason"], "listed \"twice\"", "{again}");
+    assert!(
+        landed["archived_at"]
+            .as_str()
+            .is_some_and(|at| at.parse::<jiff::Timestamp>().is_ok()),
+        "{again}"
+    );
+    stop(child, surface).await;
+}

@@ -104,14 +104,13 @@ impl Turn<'_> {
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         memory::validate_write_subject_in(&self.now.kind_set(), id)?;
         let history = history.cloned();
-        let (events, mut was) = prepare_restore(&self.now, id.as_str(), &self.by)?;
+        let (events, was) = prepare_restore(&self.now, id.as_str(), &self.by)?;
         let handle = handle_of_revision(&self.now, &events)?;
         self.admit(events);
         let run = self.run.as_ref().map(|run| run.0.clone());
         let claim = history.map(|history| history.claim(&handle, &was, run.as_deref()));
         let record = claim.map(|claim| self.note_as_said(claim)).transpose()?;
         let fact = record.map(|record| self.fact(&record)).transpose()?;
-        was.reason = mention::rendered_reason_in(&self.now, &was.reason)?;
         Ok((entity_named(&self.now, handle.as_str())?, was, fact))
     }
 

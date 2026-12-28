@@ -81,18 +81,27 @@ impl Jojobot {
         let (named, reason) = (EntityId::person(&args.handle), args.reason);
         let decide = move |turn: &mut Turn<'_>| {
             let change = changing(turn, &named, Unread::IsSaid, |turn, thing| {
-                let (entity, fact) = match &restore {
-                    None => (turn.archive(thing, &reason)?, None),
+                let (entity, was, fact) = match &restore {
+                    None => (turn.archive(thing, &reason)?, None, None),
                     Some(history) => {
-                        let (entity, _, fact) = turn.restore(thing, Some(history))?;
-                        (entity, fact)
+                        let (entity, was, fact) = turn.restore(thing, Some(history))?;
+                        (entity, Some(was), fact)
                     }
                 };
-                Ok((entity.id.clone(), (entity, fact)))
+                Ok((entity.id.clone(), (entity, was, fact)))
             })?;
-            let (entity, fact) = change.done;
-            let landed = serde_json::json!({"handle": entity.id.as_str()}).to_string();
-            Ok(((entity, fact, change.changed), landed))
+            let (entity, was, fact) = change.done;
+            // What answers a resend whose receipt was lost: the row of a restore also holds
+            // the claim that records it and the archive it cleared.
+            let mut landed = serde_json::json!({"handle": entity.id.as_str()});
+            if let Some(was) = was {
+                if let Some(fact) = &fact {
+                    landed["address"] = fact.address().to_string().into();
+                }
+                landed["archived_at"] = was.at.to_string().into();
+                landed["archived_reason"] = was.reason.into();
+            }
+            Ok(((entity, fact, change.changed), landed.to_string()))
         };
         let done = self.in_a_turn(&call, decide).await;
         let (entity, fact, changed) =

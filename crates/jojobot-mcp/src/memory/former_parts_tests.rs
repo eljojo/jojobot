@@ -11,19 +11,23 @@ use super::*;
 use crate::harness::*;
 use crate::request::Begun;
 
-/// The answer of the door to `verb` under an id whose part `part` the former writer stored.
-async fn sent_again_over(verb: &str, part: &str) -> Begun {
+/// The answer of the door to `verb` under an id whose part `part` the former writer stored,
+/// sent again about `subject`; the first call was about `thing:alpha`.
+async fn sent_again_over(verb: &str, part: &str, subject: &str) -> Begun {
     let (jojobot, world) = handler_staged();
     let jojobot = jojobot.with_requests(world.requests());
     ensure(&jojobot, "bot:otto").await;
     ensure(&jojobot, "thing:alpha").await;
     let sid = writing_as(&jojobot);
-    let call = rmcp::model::CallToolRequestParams::new(verb.to_string()).with_arguments(
-        json!({"subject": "thing:alpha", "request_id": "left-1"})
-            .as_object()
-            .expect("arguments")
-            .clone(),
-    );
+    let sent = |subject: &str| {
+        rmcp::model::CallToolRequestParams::new(verb.to_string()).with_arguments(
+            json!({"subject": subject, "request_id": "left-1"})
+                .as_object()
+                .expect("arguments")
+                .clone(),
+        )
+    };
+    let call = sent("thing:alpha");
     let context = jojobot.call_context(Some(&sid), verb, false);
     let Begun::Fresh(scope, flight) = jojobot.begin_request(&call, &context).await else {
         panic!("the first call of {verb} runs");
@@ -37,7 +41,7 @@ async fn sent_again_over(verb: &str, part: &str) -> Begun {
     let stored = request::within(scope, stored).await;
     assert!(stored.is_ok(), "{stored:?}");
     drop(flight);
-    jojobot.begin_request(&call, &context).await
+    jojobot.begin_request(&sent(subject), &context).await
 }
 
 #[tokio::test]
@@ -57,18 +61,24 @@ async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
         ("journal", "entry"),
         ("start_here", "mark"),
     ] {
-        let Begun::Refused(answer) = sent_again_over(verb, part).await else {
-            panic!("{verb} ran over the part {part} of a former build");
-        };
-        let answer = json_of(&answer);
-        assert_eq!(answer["wrote"], false, "{verb} {part}: {answer}");
-        assert_eq!(answer["fix_by"], "person", "{verb} {part}: {answer}");
-        assert!(
-            answer["how_to_proceed"]
-                .as_str()
-                .is_some_and(|how| how.contains("Read the thing back")),
-            "{verb} {part}: {answer}"
-        );
+        // The id is not finished by the same call, nor by another one.
+        for subject in ["thing:alpha", "thing:omega"] {
+            let Begun::Refused(answer) = sent_again_over(verb, part, subject).await else {
+                panic!("{verb} ran over the part {part} of a former build");
+            };
+            let answer = json_of(&answer);
+            assert_eq!(answer["wrote"], false, "{verb} {part}: {answer}");
+            assert_eq!(
+                answer["fix_by"], "person",
+                "{verb} {part} about {subject}: {answer}"
+            );
+            assert!(
+                answer["how_to_proceed"]
+                    .as_str()
+                    .is_some_and(|how| how.contains("Read the thing back")),
+                "{verb} {part} about {subject}: {answer}"
+            );
+        }
     }
 }
 
@@ -77,7 +87,10 @@ async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
 async fn a_verb_that_still_writes_in_parts_goes_on_over_them() {
     for (verb, part) in [("capture", "chunk-1")] {
         assert!(
-            matches!(sent_again_over(verb, part).await, Begun::Fresh(..)),
+            matches!(
+                sent_again_over(verb, part, "thing:alpha").await,
+                Begun::Fresh(..)
+            ),
             "{verb} was refused over its own part {part}"
         );
     }
