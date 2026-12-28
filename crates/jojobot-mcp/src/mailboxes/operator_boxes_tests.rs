@@ -1,6 +1,4 @@
-//! **A post to an operator who owns more than one box says the sentence the
-//! operator's page says.** One function renders it, so the verb and the page cannot
-//! tell a caller different things (rule 498).
+//! **Who may post to the operator, and who may change that list.**
 
 use super::testing::*;
 use crate::harness::json_of;

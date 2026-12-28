@@ -522,8 +522,7 @@ pub(crate) mod tests {
 
     /// 🚨 **Every refusal kind the mailbox lane answers wears its word.** One
     /// row per kind, each reddening alone: `person` is a card nothing can read,
-    /// a quarantine a session decided, a bot holding two boxes and a kind set
-    /// nothing re-reads; `retry` is a failure the same call may get past; the
+    /// a quarantine a session decided and a kind set nothing re-reads; `retry` is a failure the same call may get past; the
     /// rest are a call that has to change. Held against the match, against the
     /// blocked answer the lane serves, and against the protocol error the
     /// backstop raises.
