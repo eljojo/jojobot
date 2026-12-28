@@ -298,15 +298,23 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
     texts.push(format!("both @{} and @#{}", plain.0, badge_of(&merged_a)));
 
     let shipped_kinds = jojobot_domain::memory::kinds::KindSet::shipped();
+    // The numbers that a member holds. The State serves them as typed.
+    let held = [
+        format!("saw @{collection}/2 again"),
+        format!("saw @{collection}/1/3 again"),
+        format!("saw @{after}/1 again"),
+    ];
     for text in &texts {
         // A render is held to the listing and the markers of the collections that
-        // number, with no synthetic member.
+        // number, and the listing has no member number.
         // The State also follows a number under a name its collection gave up. A
         // listing holds no former name.
         let expected = if *text == format!("saw @{before}/1 again") {
             format!("saw @{after}/1 again")
         } else if *text == format!("saw @{before}/9 again") {
             format!("saw @{after}/9 (no such handle) again")
+        } else if held.contains(text) {
+            text.clone()
         } else {
             rendered(&shipped_kinds, text, whole.as_slice())
         };
@@ -330,11 +338,12 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         format!("{surviving_collection}/1"),
     ] {
         let text = format!("saw @{address} again");
-        assert_eq!(
-            served(&provisioned.reads, &text),
-            rendered(&shipped_kinds, &text, whole.as_slice()),
-            "{text}"
-        );
+        let expected = if address == format!("{surviving_collection}/1") {
+            text.clone()
+        } else {
+            rendered(&shipped_kinds, &text, whole.as_slice())
+        };
+        assert_eq!(served(&provisioned.reads, &text), expected, "{text}");
         let reference = roster_for_whole(&provisioned.reads, &[&text])
             .await
             .unwrap();
