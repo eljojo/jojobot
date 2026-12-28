@@ -130,6 +130,34 @@ async fn a_filter_without_a_word_brings_pages_then_claims_then_things() {
 }
 
 #[tokio::test]
+async fn a_search_without_a_word_brings_mail_first_newest_first() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("bot:sigma", "Sigma").await;
+    otto.fact("bot:sigma", "keeps the quuxwort").await;
+    let sigma = story.as_bot("bot:sigma").await.asking_whole();
+    let mut newest_first = Vec::new();
+    for _ in 0..3 {
+        newest_first.insert(
+            0,
+            otto.post("bot:sigma", "a note", "the kiln is cold").await,
+        );
+    }
+
+    for clock in ["recorded_on", "happened_at"] {
+        let asked = json!({"query": "*", "include_mail": true, "limit": 50, "clock": clock,
+                           "reship": true});
+        let found = hits(&sigma, asked).await;
+        let first: Vec<&str> = found
+            .iter()
+            .take_while(|hit| hit["hit"] == "message")
+            .map(|hit| hit["id"].as_str().expect("an id"))
+            .collect();
+        assert_eq!(first, newest_first, "{clock}: {found:?}");
+        assert!(found.len() > first.len(), "{clock}: {found:?}");
+    }
+}
+
+#[tokio::test]
 async fn equal_messages_come_oldest_first() {
     let (story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("bot:sigma", "Sigma").await;
