@@ -304,14 +304,13 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt_log::DoltLog;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
@@ -605,7 +604,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
 ///
 /// **The consequence that matters is search, not the join alone**: a
 /// nickname the index cannot resolve to the entity's current handle is a
-/// nickname that finds nothing, silently. `Retrieval::search` refreshes from
+/// nickname that finds nothing, silently. a search reads
 /// the store before it answers, so this reaches the path a caller actually
 /// uses rather than stopping at `list_entities`.
 #[tokio::test]
@@ -617,11 +616,7 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
     booted(&pool).await;
 
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(world.reads.clone(), world.writer())
-            .expect("the search index opens"),
-    );
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+    let retrieval = jojobot_adapters::testing::Words(world.reads.clone());
 
     let was = EntityId::person("person:contract-alias-rename-was");
     world

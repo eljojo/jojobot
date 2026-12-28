@@ -114,7 +114,6 @@ async fn serve_over(
             reads
         },
         writes: stack.harness.writes.clone(),
-        search: stack.search.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,

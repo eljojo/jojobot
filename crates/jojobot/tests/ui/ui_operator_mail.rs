@@ -815,7 +815,6 @@ async fn serve(operator: &str) -> Served {
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
-        search: stack.search.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,

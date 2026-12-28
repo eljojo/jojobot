@@ -237,7 +237,7 @@ async fn a_page_with_only_unlisted_hits_does_not_say_nothing_found_or_name_mail(
 
 async fn searched(words: &str) -> jojobot_query_api::Searched {
     let board = seeded_log_board().await;
-    jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone())
+    jojobot_mcp::memory::view_run::handle(board.reads())
         .search(
             &Actor::Operator,
             SearchQuestion {

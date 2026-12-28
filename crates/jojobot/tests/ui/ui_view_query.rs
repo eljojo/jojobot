@@ -1052,7 +1052,7 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
         ],
     )
     .await;
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
     let view = run(&queries.moment().unwrap(), "view:gamma", &[]);
     assert_eq!(view.inputs.len(), 1);
     assert!(matches!(view.outcome, ViewOutcome::Refused(_)));
@@ -1092,7 +1092,7 @@ async fn fixture() -> (LogBoard, QueryHandle) {
         memory.add_entity(entity).await.unwrap();
         put(memory, handle, &fields).await;
     }
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
     (board, queries)
 }
 

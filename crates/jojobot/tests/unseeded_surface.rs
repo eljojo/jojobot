@@ -40,7 +40,6 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
         addr,
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
-        stack.search.clone(),
     );
     // **A store with its records, and a process that loses the set.** That is the
     // state `main` tolerates and logs: the kinds could not be reached, and it serves

@@ -1,9 +1,8 @@
 //! **What a search costs the real store after an edit of a thing, a rename, an
 //! archive, a restore or a page of prose.**
 //!
-//! Each of these writes re-reads the documents it changes, and the index is then
-//! current with the store, so the search that follows reads nothing but the
-//! store's signal. The instrument is the store's own statement log, counted per
+//! A search is answered from the State, so the search that follows each of these
+//! writes reads nothing from the store. The instrument is the store's own statement log, counted per
 //! write and per search. A rename also changes how every OTHER thing's stored
 //! handle renders, so its holders are re-read: a field, a claim's words, a page
 //! of prose and a record the build supplies each name the renamed thing, and the
@@ -12,15 +11,13 @@
 //! Run with `--nocapture` to read the counts, one line per verb.
 
 use jojobot_domain::testing::*;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
-use jojobot_adapters::testing::{free_port, migrated_database};
+use jojobot_adapters::testing::{Words, free_port, migrated_database};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
 use tracing_subscriber::layer::{Context, SubscriberExt};
@@ -98,16 +95,11 @@ async fn a_search_after_an_edit_a_rename_an_archive_a_restore_or_prose_costs_wha
     let _counting =
         tracing::subscriber::set_default(tracing_subscriber::registry().with(CountStatements));
 
-    // The index reads the same claims State the served reads render.
+    // The words are read from the same State the served reads render.
     let supplied = the_shipped_view();
     let world = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(world.reads.clone(), world.writer())
-            .expect("the search index opens"),
-    );
     let writes = world.writes.clone();
-    indexed.rebuild().await.expect("the boot scan reads");
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+    let retrieval = Words(world.reads.clone());
 
     let pet = EntityId("pet:contract-quokka-kept".into());
     let holder = EntityId::person("person:contract-bellringer");

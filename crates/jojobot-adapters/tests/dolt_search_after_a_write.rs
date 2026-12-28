@@ -1,8 +1,7 @@
 //! **What a search costs the real store after a write.**
 //!
-//! A write re-reads the one document it touched, and the index is then current
-//! with the store. A search that follows must not read the whole store to learn
-//! that, and a change made past the application must still be found. The
+//! A search is answered from the State, so a search that follows a write reads
+//! nothing from the store. The
 //! instrument is the store's own statement log, counted per search.
 
 use jojobot_domain::testing::*;
@@ -11,9 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
-use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+use jojobot_adapters::testing::{Words, free_port, migrated_database};
+use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
@@ -161,13 +159,8 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     let counter = Counter::default();
     let _counting = counter.install();
 
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(world.reads.clone(), world.writer())
-            .expect("the search index opens"),
-    );
-    indexed.rebuild().await.expect("the boot scan reads");
     let writes = world.writes.clone();
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+    let retrieval = Words(world.reads.clone());
 
     let bart = EntityId::person("person:bart");
     let milhouse = EntityId::person("person:milhouse");
@@ -225,12 +218,10 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
 
 /// **A search made while the outcome of a write is unknown says the answer may be behind.**
 /// The write may have landed what the State does not hold, and the State answers every read,
-/// so the answer says so (rule 130) beside the hits it found. **Paired**: the same search while
-/// every outcome is known is whole.
+/// so the reads say so (rule 130) beside the hits. **Paired**: the same search while every
+/// outcome is known is whole.
 #[tokio::test]
 async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
-    use jojobot_domain::memory::search::{Behind, Coverage};
-
     let scratch = Scratch(jojobot_adapters::testing::scratch_path(
         "jojobot-unknown-outcome-search",
     ));
@@ -244,13 +235,8 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
     jojobot_adapters::testing::begin_fresh_log(&pool).await;
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
     let world = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(world.reads.clone(), world.writer())
-            .expect("the search index opens"),
-    );
-    indexed.rebuild().await.expect("the boot scan reads");
     let writes = world.writes.clone();
-    let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
+    let retrieval = Words(world.reads.clone());
 
     // A role under a bot, and a thing folded into another.
     let (bot, role) = (
@@ -303,13 +289,12 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
         .await
         .expect("search ok");
     assert!(names(&found, &milhouse), "the merged survivor is found");
-    assert_eq!(
-        retrieval.memory_coverage(),
-        Coverage::Loaded,
+    assert!(
+        !world.reads.unsettled(),
         "the answer is whole while every outcome is known"
     );
 
-    indexed.writer().set_behind(true);
+    world.writer().set_behind(true);
     let found = retrieval
         .search(&SearchQuery::text("lasagna"))
         .await
@@ -318,9 +303,8 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
         names(&found, &milhouse),
         "the State still answers for the merged survivor"
     );
-    assert_eq!(
-        retrieval.memory_coverage(),
-        Coverage::Partial(Behind::Unsettled),
+    assert!(
+        world.reads.unsettled(),
         "the answer says it may be behind while an outcome is unknown"
     );
 

@@ -500,7 +500,7 @@ async fn the_operator_reads_a_bots_runs_newest_first() {
     for (n, beats) in [(1, 2), (2, 2), (3, 0)] {
         begin_run(&board, "bot:lambda", n, beats).await;
     }
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
 
     let read = runs_asked(&queries, &Actor::Operator, "bot:lambda").expect("the operator reads");
     let said = |focus: &str, beats| (focus.to_string(), beats);
@@ -523,7 +523,7 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     let board = seeded_log_board().await;
     begin_run(&board, "bot:lambda", 1, 1).await;
     begin_run(&board, "bot:omega", 2, 1).await;
-    let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
+    let queries = jojobot_mcp::memory::view_run::handle(board.reads());
     let bot = |handle: &str| Actor::Bot(EntityId(handle.into()));
     let app = Actor::App(jojobot_domain::app::AppId::parse("springfield-watch").unwrap());
 

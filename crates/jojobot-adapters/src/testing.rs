@@ -217,6 +217,18 @@ pub async fn start_run(writer: &crate::writer::Writer, run: &str, bot: &str) {
     runs_of(writer).begin(begin).await;
 }
 
+/// **The search of the reads, answering with the hits alone**, for a case that reads hits.
+pub struct Words(pub jojobot_domain::log::claims::Reads);
+
+impl Words {
+    pub async fn search(
+        &self,
+        query: &jojobot_domain::memory::search::SearchQuery,
+    ) -> Result<Vec<jojobot_domain::memory::search::Hit>, jojobot_domain::memory::MemoryError> {
+        self.0.search(query).map(|page| page.hits)
+    }
+}
+
 /// The runs `writer` holds, as a case sets them up.
 pub fn runs_of(writer: &crate::writer::Writer) -> jojobot_domain::log::sessions::testing::Runs {
     use jojobot_domain::log::claims::{Reads, Writes};

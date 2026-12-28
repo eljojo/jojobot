@@ -19,7 +19,6 @@ use std::time::Instant;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::search::IndexedMemory;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{
@@ -204,7 +203,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
         put(&memory_store, claim(&wide, &owner, n, Some(&anchor))).await;
     }
 
-    // The stack the server serves through, store to index: a restart over the log the seeding
+    // The stack the server serves through: a restart over the log the seeding
     // wrote. The seeding store lets go of the log first, because one writer holds a log at a
     // time, and the new store opens its ledgers on the log that is already begun.
     drop(memory_store);
@@ -214,10 +213,6 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
             .await
             .into_folded(),
     );
-    let indexed = Arc::new(
-        IndexedMemory::over_reads(folded.reads(), folded.writer()).expect("the search index opens"),
-    );
-    indexed.rebuild().await.expect("the boot scan reads");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().family_port(),
         jojobot_domain::clock::Clock::Real,

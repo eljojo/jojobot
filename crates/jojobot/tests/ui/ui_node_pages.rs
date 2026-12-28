@@ -946,7 +946,7 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
         .await
         .unwrap();
     let reads = board.reads();
-    let queries = jojobot_mcp::memory::view_run::handle(reads.clone(), board.stack.search.clone());
+    let queries = jojobot_mcp::memory::view_run::handle(reads.clone());
     let idp = support::TestIdp::new();
     let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
     let (addr, ct) = spawn_log_jojobot_clocked(

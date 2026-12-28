@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use super::*;
-use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_domain::memory::graph::{self, Along, Direction, Follow, GraphQuery};
-use jojobot_domain::memory::search::{EdgeFilter, Hit, Search, SearchQuery};
+use jojobot_domain::memory::search::{EdgeFilter, Hit, SearchQuery};
 
 #[tokio::test]
 async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
@@ -251,9 +250,7 @@ pub(super) async fn assert_log_links(
 
     // Search reads the same imported field-link decisions as the scalar reads.
     if search {
-        let indexed = Arc::new(IndexedMemory::over_reads(memory.clone(), writer.clone()).unwrap());
-        indexed.rebuild().await.unwrap();
-        let search = Retrieval::new(indexed.index(), vec![indexed]);
+        let search = jojobot_adapters::testing::Words(memory.clone());
         for claim in &linked {
             let hits = search
                 .search(&SearchQuery {
