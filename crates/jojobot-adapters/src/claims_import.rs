@@ -141,6 +141,20 @@ pub fn unfinished_imports(writer: &Writer) -> Result<Vec<&'static str>, ClaimsIm
     }
 }
 
+/// **What the log says of a run that no call can write**, with the run's name.
+pub fn odd_runs(writer: &Writer) -> Vec<(String, String)> {
+    let mut odd = Vec::new();
+    if let Some(seam) = writer.seam() {
+        seam.lend_now(&mut |view| {
+            let named = view.sessions.odd.iter();
+            odd = named
+                .map(|(run, shape)| (run.0.clone(), shape.clone()))
+                .collect();
+        });
+    }
+    odd
+}
+
 /// **The seam stages the import**, under the id it reads as a completed import:
 /// until the log holds one, the seam refuses every other claims event. The stage
 /// and commit that begin a fresh log.

@@ -295,7 +295,7 @@ pub(super) mod tests {
                 floor
             };
             let now = self.clock().now();
-            match self.session_log.read(|view| {
+            match self.seen(|view| {
                 let planned = match plan(view.claims) {
                     Ok(events) => events,
                     Err(refused) => return Some(refused),
@@ -420,7 +420,7 @@ pub(super) mod tests {
             rules: &[Fact],
             renamed: Option<&Entity>,
         ) -> Option<Floor> {
-            self.session_log.read(|view| {
+            self.seen(|view| {
                 let now = self.clock().now();
                 let mut state = view.claims.clone();
                 let bot = if let Some(renamed) = renamed {

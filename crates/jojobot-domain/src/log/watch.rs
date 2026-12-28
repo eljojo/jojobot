@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
-use super::LogError;
 use crate::memory::EntityId;
 
 /// The family an operation served.
@@ -16,46 +15,36 @@ use crate::memory::EntityId;
 pub enum Rail {
     Memory,
     Mailboxes,
-    Sessions,
     Requests,
     Teachings,
+    /// What jojobot keeps of a call that nobody asked it to write: its counts, and the moment a
+    /// charter was read.
+    Bookkeeping,
 }
 
 impl Rail {
     pub const ALL: [Rail; 5] = [
         Rail::Memory,
         Rail::Mailboxes,
-        Rail::Sessions,
         Rail::Requests,
         Rail::Teachings,
+        Rail::Bookkeeping,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Rail::Memory => "memory",
             Rail::Mailboxes => "mailboxes",
-            Rail::Sessions => "sessions",
             Rail::Requests => "requests",
             Rail::Teachings => "teachings",
-        }
-    }
-
-    /// The rail of a family's door, by the name the door was opened with.
-    pub(super) fn of_family(family: &str) -> Option<Rail> {
-        match family {
-            "claims" => Some(Rail::Memory),
-            "mail" => Some(Rail::Mailboxes),
-            "sessions" => Some(Rail::Sessions),
-            _ => None,
+            Rail::Bookkeeping => "bookkeeping",
         }
     }
 }
 
-/// What was asked. A family's door reads and writes, and the claims' door tells its writes
-/// alone; an id is looked up and its answer filled in.
+/// What was asked: a write of the memory or of mail; an id looked up and its answer filled in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
-    Read,
     Write,
     Lookup,
     Fill,
@@ -68,8 +57,7 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Operation; 10] = [
-        Operation::Read,
+    pub const ALL: [Operation; 9] = [
         Operation::Write,
         Operation::Lookup,
         Operation::Fill,
@@ -83,7 +71,6 @@ impl Operation {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Operation::Read => "read",
             Operation::Write => "write",
             Operation::Lookup => "lookup",
             Operation::Fill => "fill",
@@ -97,9 +84,7 @@ impl Operation {
     }
 }
 
-/// How an operation ended. A read of a family's door is `Ok` when the State was lent: the
-/// door does not see what the family made of it. A write is `Refused` when the family answers
-/// an error; a guard's answer that names what stopped the call is an answer, so it is `Ok`. A
+/// How an operation ended. A write is `Refused` when it answers an error; a guard's answer that names what stopped the call is an answer, so it is `Ok`. A
 /// write whose outcome is unknown, or that collided with another, is a `StoreError`: the
 /// caller did nothing wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,18 +92,6 @@ pub enum End {
     Ok,
     Refused,
     StoreError,
-}
-
-impl End {
-    pub(super) fn of_log_error(error: &LogError) -> End {
-        match error {
-            LogError::Store(_)
-            | LogError::InvalidBatch
-            | LogError::Indeterminate
-            | LogError::Conflict => End::StoreError,
-            LogError::Refused(_) => End::Refused,
-        }
-    }
 }
 
 /// **The things one landed write touched.**
@@ -165,8 +138,7 @@ impl Watched {
         }
     }
 
-    pub fn ended(&self, rail: Option<Rail>, operation: Operation, end: End, started: Instant) {
-        let Some(rail) = rail else { return };
+    pub fn ended(&self, rail: Rail, operation: Operation, end: End, started: Instant) {
         let elapsed = started.elapsed();
         for watch in &self.0 {
             watch.ended(rail, operation, end, elapsed);

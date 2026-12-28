@@ -38,9 +38,7 @@ async fn rails(board: &LogBoard) -> Rails {
         .stack
         .harness
         .sessions
-        .read(|view| jojobot_domain::log::sessions::all_sessions(view.sessions))
-        .expect("the State is lent")
-        .expect("the runs are readable")
+        .all()
         .iter()
         .map(|run| format!("{run:?}"))
         .collect();

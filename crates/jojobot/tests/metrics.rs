@@ -146,7 +146,7 @@ const SEAM_SITES: [&str; 26] = [
 ];
 
 /// The values the `rail` label of the store operation series can take.
-const STORE_RAILS: [&str; 5] = ["teachings", "memory", "mailboxes", "sessions", "requests"];
+const STORE_RAILS: [&str; 4] = ["teachings", "memory", "mailboxes", "requests"];
 
 #[tokio::test]
 async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_no_metrics() {

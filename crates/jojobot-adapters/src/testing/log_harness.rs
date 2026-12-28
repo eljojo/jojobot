@@ -152,8 +152,8 @@ pub struct LogHarness {
     /// The read verbs, answered from the State the seam holds.
     pub reads: Reads,
     pub mail: jojobot_domain::log::mail::testing::Mail,
-    /// The handle that sessions read and write the log through.
-    pub sessions: jojobot_domain::log::sessions::Sessions,
+    /// The runs, as a case puts them on the log and reads them back.
+    pub sessions: jojobot_domain::log::sessions::testing::Runs,
     /// The lane a call's count is queued on, written to the sessions log.
     pub counting: Arc<crate::counting::Counting>,
 }
@@ -322,9 +322,6 @@ impl LogHarness {
                 .await
                 .expect("the empty sessions import commits");
         }
-        let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
-            .serialised_by(writer.serial());
-        let counting = Arc::new(crate::counting::Counting::new(sessions.clone(), clock));
         // **The layer that follows the log is the one the served stack uses**: a landed write
         // is published to the writer the index subscribes to.
         let follower = ServedState::over(writer.clone());
@@ -335,8 +332,13 @@ impl LogHarness {
             .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
                 follower.clone(),
             )));
+        let counting = Arc::new(crate::counting::Counting::new(writes.clone(), clock));
         let reads = follower.reads();
         let mail = jojobot_domain::log::mail::testing::Mail {
+            reads: reads.clone(),
+            writes: writes.clone(),
+        };
+        let sessions = jojobot_domain::log::sessions::testing::Runs {
             reads: reads.clone(),
             writes: writes.clone(),
         };

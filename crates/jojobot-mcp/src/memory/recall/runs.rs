@@ -5,40 +5,20 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::sessions::{self as runs, Summary};
 use jojobot_domain::log::{
-    ObjectId, SessionCardId,
+    ObjectId,
     claims::{Among, Dropped, LeftOut, Picked},
 };
 use jojobot_domain::memory::{ChainWalk, REPORTS_TO, is_the_assistant, search::DocScan};
-use jojobot_domain::session::{self, SessionError, SessionId, mention};
-use jojobot_domain::usage::{self as weeks, RunUsage, ServedDay};
-use jojobot_query_api::{RunsFailed, runs_of};
+use jojobot_domain::session::{self, mention::rendered_in};
+use jojobot_domain::usage as weeks;
+use jojobot_query_api::runs_of;
 use serde_json::{Map, Value, json};
 
 use super::many::Source;
 use super::one::Parts;
 use super::show::{Left, Row, Show};
 use super::*;
-
-/// Why a question about runs or weeks has no answer.
-enum Unread {
-    /// The runs could not be read, for the run the call named when it named one.
-    Runs(SessionError),
-    Things(MemoryError),
-}
-
-impl From<MemoryError> for Unread {
-    fn from(error: MemoryError) -> Self {
-        Unread::Things(error)
-    }
-}
-
-impl From<SessionError> for Unread {
-    fn from(error: SessionError) -> Self {
-        Unread::Runs(error)
-    }
-}
 
 impl Jojobot {
     /// The answer to a question about runs or weeks, by the bot that asks it.
@@ -48,26 +28,18 @@ impl Jojobot {
         more: Vec<Layer>,
         asker: Option<&Caller>,
     ) -> Result<Answer, McpError> {
-        let sid = asker.map_or("", |asker| asker.sid.as_str());
-        match (
-            show.runs(asker.map(|asker| &asker.bot)),
-            &show.select.subject,
-        ) {
-            (Ok(mut parts), _) => {
+        match show.runs(asker.map(|asker| &asker.bot)) {
+            Ok(mut parts) => {
                 parts.layers.extend(more);
                 Ok(self.answered(show, parts))
             }
-            (Err(Unread::Things(error)), _) => memory_declined("recall", error),
-            (Err(Unread::Runs(error)), Some(run)) => {
-                session_declined_for(error, &SessionId(run.slug().into()), sid)
-            }
-            (Err(Unread::Runs(error)), None) => session_declined(error, sid),
+            Err(error) => memory_declined("recall", error),
         }
     }
 }
 
 impl Show<'_> {
-    fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, Unread> {
+    fn runs(&self, asker: Option<&EntityId>) -> Result<Parts, MemoryError> {
         let (select, name) = (self.select, self.select.subject.as_ref());
         let of_runs = name.and_then(EntityId::kind).or(select.kind) == Some(EntityKind::SESSION);
         let noun = if of_runs { "run" } else { "week" };
@@ -79,7 +51,7 @@ impl Show<'_> {
         let under = under.map(|parent| parent.row.id);
         let asked_of = |bot: &EntityId| under.as_ref().is_none_or(|under| under == bot);
         let (mut docs, mut others) = match of_runs {
-            true => self.runs_of(asker)?,
+            true => self.runs_of(asker),
             false => self.weeks_for(asker)?,
         };
         // How many of its own the asker would read without the filters.
@@ -87,23 +59,21 @@ impl Show<'_> {
         if let Some(name) = name {
             let of_name = |doc: &DocScan| doc.entity.as_ref().is_some_and(|row| &row.id == name);
             if !docs.iter().any(of_name) {
-                let view = self.now.view();
                 let there = match of_runs {
                     true => {
-                        asker.is_some()
-                            && runs::summary_named(view.sessions, name.slug())?.is_some()
+                        asker.is_some() && self.now.view().sessions.written(name.slug()).is_ok()
                     }
                     false => others.iter().any(|(_, week)| week.as_ref() == Some(name)),
                 };
                 let readable: Vec<_> = docs.iter().filter_map(|doc| doc.entity.clone()).collect();
                 let attempted = name.to_string();
-                return Err(Unread::Things(match there {
+                return Err(match there {
                     true => MemoryError::NotYours { attempted },
                     false => MemoryError::UnknownEntity {
                         nearest: guard::screen(name, &[], &readable),
                         attempted,
                     },
-                }));
+                });
             }
             docs.retain(of_name);
             (own, others) = (0, Vec::new());
@@ -205,13 +175,7 @@ impl Show<'_> {
             &Source {
                 row: &|at| {
                     let row = &docs[at].entity.as_ref().expect("a projected row").id;
-                    (
-                        row.clone(),
-                        self.run_row(&docs[at]).map_err(|error| match error {
-                            Unread::Things(error) => error,
-                            Unread::Runs(error) => MemoryError::Store(error.to_string()),
-                        }),
-                    )
+                    (row.clone(), self.run_row(&docs[at]))
                 },
                 also_left_out,
             },
@@ -243,89 +207,50 @@ impl Show<'_> {
 
     /// The runs of the bot that asks, newest first, and the bot of every other run. What a run
     /// was served by day and called by verb rides on the read of that one run.
-    fn runs_of(&self, asker: Option<&EntityId>) -> Result<Owned, Unread> {
+    fn runs_of(&self, asker: Option<&EntityId>) -> Owned {
         let view = self.now.view();
         let own = asker.and_then(|asker| view.claims.resolve(asker.as_str()));
-        let others = runs::run_counts(view.sessions)
+        let others = view
+            .sessions
+            .all()
             .into_iter()
-            .filter(|(bot, _)| Some(bot) != own);
+            .filter(|run| Some(&run.bot) != own);
         let others = others
-            .flat_map(|(bot, count)| {
-                std::iter::repeat_n((runs::handle_of(view.claims, &bot), None), count)
-            })
+            .map(|run| (view.claims.called(&run.bot), None))
             .collect();
         let Some(asker) = asker else {
-            return Ok((Vec::new(), others));
+            return (Vec::new(), others);
         };
         let named = self.select.subject.as_ref().map(EntityId::slug);
-        let mut docs = Vec::new();
-        let read = match runs_of(self.now, &Actor::Bot(asker.clone()), asker, 0) {
-            Err(RunsFailed::Unreadable(error)) => return Err(error.into()),
-            // A bot is never refused its own runs.
-            read => read.unwrap_or_default(),
-        };
-        for run in read.summaries {
-            let mut doc = session::projected_summary(&run, asker);
+        // A bot is never refused its own runs.
+        let own = runs_of(self.now, &Actor::Bot(asker.clone()), asker).unwrap_or_default();
+        let doc = |run: jojobot_query_api::Listed<'_>| {
+            let mut doc = session::projected(&run, &run.focus, run.state, asker);
             let began = run
                 .started_on
                 .unwrap_or_else(|| self.frame.day(run.started_at));
             doc.fields
                 .insert(session::STARTED_ON.into(), began.to_string());
-            if named == Some(run.id.0.as_str()) {
-                doc.fields.extend(self.cost_of(&run)?);
+            if named == Some(run.card.0.as_str()) {
+                let days = run.served_on.iter().filter(|(_, chars)| **chars > 0);
+                doc.fields.extend(session::served_on_keys(
+                    days.map(|(day, chars)| (*day, *chars)),
+                ));
+                doc.fields
+                    .extend(weeks::call_fields(&weeks::run_verbs(&run)));
             }
-            docs.push(doc);
-        }
-        Ok((docs, others))
-    }
-
-    /// What one run was served on each day, and what it called.
-    fn cost_of(&self, run: &Summary) -> Result<Vec<(String, String)>, SessionError> {
-        let view = self.now.view();
-        let days = runs::served_days(view.sessions)
-            .into_iter()
-            .filter(|day| day.run == run.run);
-        let mut fields = session::served_on_keys(days.map(|day| (day.day, day.chars)));
-        let calls = runs::run_calls(view.sessions, &run.run)?;
-        fields.extend(weeks::call_fields(&weeks::run_verbs(&calls, &run.run)));
-        Ok(fields)
+            doc
+        };
+        (own.into_iter().map(doc).collect(), others)
     }
 
     /// The weeks the asker may read, and the bot and the handle of every other week.
-    fn weeks_for(&self, asker: Option<&EntityId>) -> Result<Owned, Unread> {
+    fn weeks_for(&self, asker: Option<&EntityId>) -> Result<Owned, MemoryError> {
         let view = self.now.view();
-        let handle = |bot: &ObjectId| runs::handle_of(view.claims, bot);
-        let totals: Vec<_> = runs::run_totals(view.sessions)?
-            .into_iter()
-            .map(|run| RunUsage {
-                bot: handle(&run.bot),
-                began: run
-                    .started_on
-                    .unwrap_or_else(|| self.frame.day(run.started_at)),
-                served_chars: run.served_chars,
-                resets: run.resets,
-                dated_from: run.dated_from,
-            })
-            .collect();
-        let calls = usage::call_counts_of(view.claims, runs::call_counts(view.sessions)?);
-        let served: Vec<_> = runs::served_days(view.sessions)
-            .into_iter()
-            .map(|day| ServedDay {
-                run: SessionId(day.card.0),
-                bot: handle(&day.bot),
-                day: day.day,
-                chars: day.chars,
-            })
-            .collect();
+        let handle = |bot: &ObjectId| view.claims.called(bot);
         let mut readable = BTreeMap::new();
         let (mut docs, mut others) = (Vec::new(), Vec::new());
-        for week in weeks::weeks(
-            &totals,
-            &calls,
-            &served,
-            &|at| self.frame.day(at),
-            self.today,
-        ) {
+        for week in weeks::weeks(view.sessions, &handle, &|at| self.frame.day(at), self.today) {
             let doc = week.projected();
             let owner = doc.owner.clone().expect("a week has a bot");
             let may = match readable.get(&owner) {
@@ -365,7 +290,7 @@ impl Show<'_> {
     }
 
     /// A run or a week as the answer carries it.
-    fn run_row(&self, doc: &DocScan) -> Result<Row, Unread> {
+    fn run_row(&self, doc: &DocScan) -> Result<Row, MemoryError> {
         let thing = doc.entity.as_ref().expect("a projected row");
         let Value::Object(out) = entity_json(thing) else {
             unreachable!("a thing is an object")
@@ -379,10 +304,10 @@ impl Show<'_> {
         let wrote = doc.fields.get("beats").is_some_and(|beats| beats != "0");
         if thing.kind == EntityKind::SESSION {
             match self.args.prose {
-                Some(true) => row.put("prose", self.chronology(thing)?),
+                Some(true) => row.put("prose", self.chronology(&thing.id)),
                 _ => row.left.account.prose += usize::from(wrote),
             }
-            self.run_trail(&thing.id, &mut row)?;
+            self.run_trail(&thing.id, &mut row);
         } else if let Some(graph::Trace::Key(key)) = self.trace {
             row.put("history", json!({
                 "key": key, "count": 0, "shown": 0, "writes": [],
@@ -406,12 +331,14 @@ impl Show<'_> {
     }
 
     /// What a run did, beat by beat, oldest first.
-    fn chronology(&self, run: &Entity) -> Result<String, SessionError> {
+    fn chronology(&self, run: &EntityId) -> String {
         let view = self.now.view();
-        let mut held = runs::session_by_card(view.sessions, &SessionCardId(run.id.slug().into()))?;
-        mention::rendered_run(view.claims, &mut held);
-        let owner = run.parent.as_ref().expect("a run has a bot");
-        Ok(session::projected(&held, owner).prose)
+        let run = view.sessions.run(run.slug()).expect("the run was selected");
+        let said = run
+            .entries
+            .iter()
+            .map(|entry| rendered_in(view.claims, &entry.text));
+        said.collect::<Vec<_>>().join("\n\n")
     }
 }
 

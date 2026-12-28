@@ -1,7 +1,6 @@
 //! The run's runtime agent, kept before a boot can claim a role.
 
 use super::*;
-use jojobot_domain::log::sessions;
 use jojobot_domain::session::RetiredBy;
 
 impl Jojobot {
@@ -28,32 +27,33 @@ impl Jojobot {
         {
             return Some(crate::caller::retired_key_declined(&run, by, at));
         }
-        let run = self.session_log.read(|view| {
+        let run = self.seen(|view| {
             let runs = view.sessions;
-            let over = |run: &Run| {
-                let open = run.takes_writes() && !run.window_lapsed_at(now);
-                run.state == SessionState::Wrapped && !open
-            };
+            let over =
+                |run: &&Run| run.state == SessionState::Wrapped && run.takes_writes(now).is_err();
             let own = key
                 .as_deref()
-                .and_then(|key| sessions::opened_by(runs, key, now));
-            let own = own
-                .and_then(|held| sessions::session(runs, &held.run).ok())
+                .and_then(|key| runs.opened_by(key, now))
                 .filter(over);
             // An agent whose run lost its key reports a compaction by its bot, and hosts it still.
             let hosts = |agent: &&String| {
                 let reports = key.is_none() && args.compacted == Some(true);
                 let bot = bot.and_then(|bot| view.claims.resolve(bot.as_str()));
-                let live = sessions::live_by_agent(runs, agent, now).ok().flatten();
-                !reports || live.is_none_or(|live| Some(&live.bot) != bot)
+                let live = |run: &&&Run| {
+                    run.agent.as_ref() == Some(*agent)
+                        && run.read_state(now, None) == SessionState::Active
+                };
+                let all = runs.all();
+                !reports
+                    || all
+                        .iter()
+                        .find(live)
+                        .is_none_or(|live| Some(&live.bot) != bot)
             };
             let hosted = agent.as_ref().filter(hosts);
-            own.or_else(|| sessions::wrapped_by_agent(runs, hosted?).ok()?)
+            let run = own.or_else(|| runs.wrapped_by(hosted?, None))?;
+            Some((run.run.0.clone(), run.wrapped_at()))
         })??;
-        let name = run.sid.as_deref().unwrap_or(run.id.0.as_str());
-        Some(crate::caller::finished_session_declined(
-            name,
-            run.wrapped_at(),
-        ))
+        Some(crate::caller::finished_session_declined(&run.0, run.1))
     }
 }

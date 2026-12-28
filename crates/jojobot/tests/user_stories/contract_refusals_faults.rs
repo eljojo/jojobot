@@ -115,27 +115,6 @@ async fn an_operator_that_an_old_merge_folded_into_a_bot_gets_no_mail() {
 }
 
 #[tokio::test]
-async fn a_run_whose_counts_do_not_add_up_is_unreadable_and_so_is_the_list_of_runs() {
-    let (story, one) = Story::begin_with_session("bot:otto").await;
-    let two = story.session().await;
-    one.call("journal", json!({"entry": "the kiln is cold"}))
-        .await;
-    story.damage_the_counts_of_the_run_of("bot:otto").await;
-    let answer = refuses(
-        &story,
-        &two,
-        ("start_here", json!({"bot": "otto", "sid": null})),
-        "BoardUnread",
-        "person",
-    )
-    .await;
-    carries(&answer, Some(json!("bot:otto")), &[]);
-    // The run still writes: an entry reads none of the counts.
-    one.call("journal", json!({"entry": "the kiln is hot"}))
-        .await;
-}
-
-#[tokio::test]
 async fn an_app_claim_is_not_rewritten() {
     let (story, token) =
         Story::begin_with_an_app("bot:marge", "alpha-deployer", "thread:alpha", &["host"]).await;

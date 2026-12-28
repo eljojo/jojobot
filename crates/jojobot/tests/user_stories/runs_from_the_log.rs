@@ -365,9 +365,9 @@ fn names(listed: &Value) -> Vec<&str> {
 }
 
 /// **A folded bot's runs are the survivor's from the merge.** The survivor's
-/// list and board leave them out and its weeks count them. The calls of a run
-/// that is still going are not counted, and the number of runs another bot is
-/// shown is the sum of both.
+/// list and board leave them out and its weeks count them, with the calls of a
+/// run that is still going. The number of runs another bot is shown is the sum
+/// of both.
 #[tokio::test]
 async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
@@ -386,9 +386,6 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
         run.journal("working").await;
         marge.push(run);
     }
-    // Counts are saved after the answer, and a count still queued at the fold
-    // is refused with the ones made after it.
-    story.settle_counts().await;
     s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     let going = &lisa[1];
@@ -423,7 +420,7 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
         .json();
     let fields = &weeks["objects"][0]["fields"];
     assert_eq!(fields["runs"], "5", "{weeks}");
-    assert_eq!(fields["calls_journal"], "5", "{weeks}");
+    assert_eq!(fields["calls_journal"], "7", "{weeks}");
 
     let browsed = s
         .call("recall", json!({"kind": "session", "parent": "bot:marge"}))

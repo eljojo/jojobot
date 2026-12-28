@@ -2,27 +2,18 @@
 
 use jojobot_domain::testing::*;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use jojobot::metrics::{Metrics, Ports, router};
+use jojobot::metrics::{Metrics, router};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::Sid;
 use tower::ServiceExt;
 
-/// The ports of a scrape over a fresh world.
-async fn ports() -> Ports {
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-    Ports {
-        clock: jojobot_domain::clock::Clock::default(),
-        sessions: world.sessions.clone(),
-    }
-}
-
-async fn scrape(metrics: Arc<Metrics>, ports: Ports) -> String {
-    let response = router(metrics, ports)
+async fn scrape(metrics: Arc<Metrics>) -> String {
+    let response = router(metrics, jojobot_domain::clock::Clock::default())
         .oneshot(
             Request::builder()
                 .uri("/metrics")
@@ -43,9 +34,8 @@ async fn scrape(metrics: Arc<Metrics>, ports: Ports) -> String {
 #[tokio::test]
 async fn process_memory_is_on_each_metrics_scrape() {
     let metrics = Arc::new(Metrics::new());
-    let ports = ports().await;
     for _ in 0..2 {
-        let text = scrape(metrics.clone(), ports.clone()).await;
+        let text = scrape(metrics.clone()).await;
         assert!(
             sample(&text, "process_resident_memory_bytes", &[]).is_some_and(|bytes| bytes > 0.0),
             "resident bytes on every scrape: {text}"
@@ -112,14 +102,7 @@ async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
     world.mail.leave(word).await;
     let metrics = Arc::new(Metrics::new());
     metrics.watch_reads(world.reads.clone());
-    let text = scrape(
-        metrics,
-        Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: world.sessions.clone(),
-        },
-    )
-    .await;
+    let text = scrape(metrics).await;
 
     assert!(
         !text.contains("upsilon"),
@@ -150,8 +133,6 @@ const STORE_CALLS: &[(&str, &str)] = &[
     ("teachings", "has_contact"),
     ("memory", "write"),
     ("mailboxes", "write"),
-    ("sessions", "read"),
-    ("sessions", "write"),
     ("requests", "lookup"),
     ("requests", "fill"),
 ];
@@ -164,33 +145,6 @@ fn a_spent(id: &jojobot_domain::request::RequestId) -> jojobot_domain::request::
         id: id.clone(),
         generation: 1,
     }
-}
-
-/// A session write that decides nothing or is refused, through `door`.
-async fn session_write(
-    door: &jojobot_domain::log::sessions::Sessions,
-    refused: bool,
-) -> Result<(), jojobot_domain::session::SessionError> {
-    use jojobot_domain::log::command::Prepared;
-    use jojobot_domain::log::projection::Member;
-    use jojobot_domain::session::SessionError;
-
-    door.log()
-        .execute(
-            None,
-            jiff::Timestamp::UNIX_EPOCH,
-            Member::Sessions,
-            move |_| {
-                if refused {
-                    Err(SessionError::UnknownSession {
-                        attempted: "hmr1".into(),
-                    })
-                } else {
-                    Ok(Prepared::nothing(()))
-                }
-            },
-        )
-        .await
 }
 
 /// Both successful and failed calls pass through the assembly's observation
@@ -262,15 +216,6 @@ async fn observed_calls() -> String {
         );
         assert_eq!(mail.try_leave(word).await.is_ok(), answers);
     }
-    for (sessions, answers) in [
-        (memory.sessions.clone(), true),
-        (jojobot_domain::log::testing::unlent_sessions(), false),
-    ] {
-        let sessions = sessions.watched_by(observation.clone());
-        assert_eq!(sessions.read(|_| ()).is_some(), answers);
-        assert_eq!(session_write(&sessions, false).await.is_ok(), answers);
-    }
-
     let id = RequestId::parse("hmr1").unwrap();
     for (writes, answers) in [(memory.writes.clone(), true), (gone, false)] {
         let writes = writes.watched_by(observation.clone());
@@ -279,14 +224,7 @@ async fn observed_calls() -> String {
         assert_eq!(kept.is_ok(), answers);
     }
 
-    scrape(
-        metrics,
-        Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        },
-    )
-    .await
+    scrape(metrics).await
 }
 
 fn sample(text: &str, name: &str, labels: &[(&str, &str)]) -> Option<f64> {
@@ -389,11 +327,6 @@ async fn metrics_store_observer_times_the_mailboxes_rail() {
 }
 
 #[tokio::test]
-async fn metrics_store_observer_times_the_sessions_rail() {
-    each_operation_is_timed_once("sessions").await;
-}
-
-#[tokio::test]
 async fn metrics_store_observer_times_the_requests_rail() {
     each_operation_is_timed_once("requests").await;
 }
@@ -403,17 +336,24 @@ async fn metrics_store_observer_times_the_requests_rail() {
 async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
     let metrics = Arc::new(Metrics::new());
     let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
-    let sessions = ports().await.sessions.watched_by(observation);
-    session_write(&sessions, true)
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let by = jojobot_domain::actor::Actor::System("jojobot".into());
+    let refused = |_: &mut jojobot_domain::log::claims::turn::Turn<'_>| {
+        Err::<((), String), _>(MemoryError::InvalidQuery("no such thing".into()))
+    };
+    let writes = world.writes.watched_by(observation);
+    writes
+        .decide(by, None, refused)
         .await
         .expect_err("the write is refused");
-    let text = scrape(metrics, ports().await).await;
+    let text = scrape(metrics).await;
     let ends = ["ok", "refused", "store_error"].map(|outcome| {
         sample(
             &text,
             "jojobot_store_operation_duration_seconds_count",
             &[
-                ("rail", "sessions"),
+                ("rail", "memory"),
                 ("operation", "write"),
                 ("outcome", outcome),
             ],
@@ -442,14 +382,14 @@ async fn metrics_store_first_contact_keeps_its_inner_lookup_untimed() {
             expected
         );
     }
-    let text = scrape(metrics.clone(), ports().await).await;
+    let text = scrape(metrics.clone()).await;
     assert_eq!(
         timed(&text, "teachings", "first_contact"),
         [Some(2.0), None, None]
     );
     assert_eq!(timed(&text, "teachings", "has_contact"), [None, None, None]);
     assert!(ledger.has_contact(&sid, "upsilon").await.unwrap());
-    let text = scrape(metrics, ports().await).await;
+    let text = scrape(metrics).await;
     assert_eq!(
         timed(&text, "teachings", "has_contact"),
         [Some(1.0), None, None]
@@ -521,7 +461,7 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
         );
         assert!(mail.try_leave(word).await.is_err());
 
-        let text = scrape(metrics, ports().await).await;
+        let text = scrape(metrics).await;
         for (rail, operation) in [
             ("memory", "write"),
             ("mailboxes", "write"),
@@ -566,7 +506,7 @@ async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
     };
     for (seen_before, acts) in [(false, 1.0), (true, 2.0)] {
         assert_eq!(mail.read(&left.id).await.seen_before, seen_before);
-        let text = scrape(metrics.clone(), ports().await).await;
+        let text = scrape(metrics.clone()).await;
         assert_eq!(timed(&text, "mailboxes", "write"), [Some(acts), None, None]);
         assert_eq!(timed(&text, "mailboxes", "read"), [None, None, None]);
     }
@@ -603,7 +543,7 @@ async fn metrics_store_a_mail_write_that_is_refused_or_changes_nothing_is_counte
         .await;
     assert!(empty.expect("an empty box reads").messages.is_empty());
 
-    let text = scrape(metrics.clone(), ports().await).await;
+    let text = scrape(metrics.clone()).await;
     assert_eq!(
         timed(&text, "mailboxes", "write"),
         [Some(1.0), Some(1.0), None],
@@ -620,7 +560,7 @@ async fn metrics_store_times_each_verb_the_mcp_layer_answers() {
     use jojobot_mcp::observe::{CallEnd, CallObserver};
     let metrics = Arc::new(Metrics::new());
     metrics.call_answered("recall", CallEnd::Answered, "", Duration::from_millis(5));
-    let text = scrape(metrics, ports().await).await;
+    let text = scrape(metrics).await;
     assert_eq!(
         sample(
             &text,
@@ -705,7 +645,7 @@ fn live(text: &str) -> Option<f64> {
 #[tokio::test]
 async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     use jojobot_domain::log::RunId;
-    use jojobot_domain::log::sessions::Begin;
+    use jojobot_domain::log::sessions::testing::Begin;
 
     let world =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -722,33 +662,36 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let at = jiff::Timestamp::now();
     world
         .sessions
-        .begin(
-            Begin {
-                run: RunId("hmr1".into()),
-                bot: EntityId("bot:marge".into()),
-                focus: "working".into(),
-                started_at: at,
-                timezone: None,
-                started_on: None,
-                charter_told: None,
-            },
-            at,
-        )
-        .await
-        .expect("one live run");
-    let ports = Ports {
-        clock: jojobot_domain::clock::Clock::default(),
-        sessions: world.sessions.clone(),
-    };
-    let failed = Ports {
-        clock: jojobot_domain::clock::Clock::default(),
-        sessions: jojobot_domain::log::testing::unlent_sessions(),
-    };
+        .begin(Begin {
+            run: RunId("hmr1".into()),
+            bot: EntityId("bot:marge".into()),
+            focus: "working".into(),
+            started_at: at,
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
+    let lost = Arc::new(AtomicBool::new(true));
+    let gate = lost.clone();
     let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));
-    let first_failed = scrape(metrics.clone(), failed.clone()).await;
-    let healthy = scrape(metrics.clone(), ports.clone()).await;
-    let later_failed = scrape(metrics.clone(), failed).await;
-    let recovered = scrape(metrics, ports).await;
+    metrics.watch_reads(jojobot_domain::log::claims::Reads::new(
+        world
+            .reads
+            .claims_lender()
+            .expect("the harness lends its State"),
+        Arc::new(move || match gate.load(Ordering::SeqCst) {
+            true => Err(MemoryError::Store("the log is gone".into())),
+            false => Ok(()),
+        }),
+    ));
+    let first_failed = scrape(metrics.clone()).await;
+    lost.store(false, Ordering::SeqCst);
+    let healthy = scrape(metrics.clone()).await;
+    lost.store(true, Ordering::SeqCst);
+    let later_failed = scrape(metrics.clone()).await;
+    lost.store(false, Ordering::SeqCst);
+    let recovered = scrape(metrics).await;
     assert_eq!(
         [
             live(&first_failed),
@@ -772,7 +715,8 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
 #[tokio::test]
 async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
     use jojobot_domain::log::RunId;
-    use jojobot_domain::log::sessions::Begin;
+    use jojobot_domain::log::sessions::testing::Begin;
+    use jojobot_domain::log::sessions::{Change, SessionEvent};
 
     let world =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -793,31 +737,30 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
         let began = now;
         world
             .sessions
-            .begin(
-                Begin {
-                    run: RunId(run.into()),
-                    bot: EntityId("bot:marge".into()),
-                    focus: "working".into(),
-                    started_at: began,
-                    timezone: None,
-                    started_on: Some(began_on),
-                    charter_told: None,
-                },
-                began,
-            )
-            .await
-            .expect("the run begins");
+            .begin(Begin {
+                run: RunId(run.into()),
+                bot: EntityId("bot:marge".into()),
+                focus: "working".into(),
+                started_at: began,
+                timezone: None,
+                started_on: Some(began_on),
+                charter_told: None,
+            })
+            .await;
         world
             .sessions
-            .stated_day(&RunId(run.into()), stated, began)
-            .await
-            .expect("the run states its day");
+            .put(move |_, _| {
+                vec![SessionEvent::SessionChanged {
+                    run: RunId(run.into()),
+                    change: Change::StatedDay(Some(stated)),
+                    at: began,
+                }]
+            })
+            .await;
     }
-    let ports = Ports {
-        clock: jojobot_domain::clock::Clock::default(),
-        sessions: world.sessions.clone(),
-    };
-    let text = scrape(Arc::new(Metrics::new()), ports).await;
+    let metrics = Arc::new(Metrics::new());
+    metrics.watch_reads(world.reads.clone());
+    let text = scrape(metrics).await;
     assert_eq!(live(&text), Some(1.0), "{text}");
 }
 
@@ -826,7 +769,7 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
 /// as a number that moved and not as a line that appeared.
 #[tokio::test]
 async fn every_reason_a_boot_skips_a_snapshot_is_on_the_scrape() {
-    let text = scrape(Arc::new(Metrics::new()), ports().await).await;
+    let text = scrape(Arc::new(Metrics::new())).await;
     for (reason, _) in jojobot_adapters::log_snapshot::skip_counts() {
         assert!(
             sample(&text, "jojobot_snapshot_skips", &[("reason", reason)]).is_some(),

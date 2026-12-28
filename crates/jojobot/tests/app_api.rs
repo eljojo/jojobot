@@ -105,13 +105,8 @@ async fn serve_counting(
             metrics.watch_reads(state.reads.clone());
             let scraping = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let at = scraping.local_addr().unwrap();
-            let router = jojobot::metrics::router(
-                metrics.clone(),
-                jojobot::metrics::Ports {
-                    clock: jojobot_domain::clock::Clock::default(),
-                    sessions: state.session_log.clone(),
-                },
-            );
+            let router =
+                jojobot::metrics::router(metrics.clone(), jojobot_domain::clock::Clock::default());
             tokio::spawn(async move { axum::serve(scraping, router).await.unwrap() });
             Some(at)
         }

@@ -158,12 +158,6 @@ pub fn hash_key(key: &str) -> String {
         .collect()
 }
 
-/// **What a run's stored key hash says when its key was taken away.** A hash
-/// is 64 hex characters, so this word cannot be one. A run that never held a
-/// key (a run that began before keys existed) stores no hash at all, which is
-/// how it is told from a run whose key was voided.
-pub const KEY_VOID: &str = "void";
-
 /// **Why a key stopped opening its run.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum RetiredBy {
@@ -286,37 +280,14 @@ impl SessionState {
     }
 }
 
-/// **The window a wrap leaves open for one last change.** A wrap hands back a
-/// code; the run it closed stays `wrapped` the whole time, and the code is what
-/// lets that run take writes once more. Stored as one text on the session's own
-/// record, and absent on every run that never wrapped or whose window ended.
-///
-/// **Three things end it**: the second wrap, a newer run of the same bot, and the
-/// clock. It lasts [`WRAP_WINDOW_HOURS`] from the wrap's own moment
-/// ([`Session::wrapped_at`]), however many entries the run writes inside it, so
-/// no record of it is stored beyond the entries the run already holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WrapWindow {
-    /// The wrap handed the code back and nobody has used it yet. The run is
-    /// closed to writes.
-    Offered(String),
-    /// The code was used. The run takes writes, and is still `wrapped`.
-    Open(String),
-}
-
 /// **How many hours after its wrap a run takes writes on a wrap code.** One
-/// number, read where the window is judged ([`Session::window_lapsed_at`]).
+/// number, read where the window is judged.
 pub const WRAP_WINDOW_HOURS: i64 = 2;
 
 /// **Every wrap code starts with this**, so a caller's `resume` that is a code
 /// is told from a handle without looking anything up, and a spent code is
 /// refused in its own words rather than as a handle nobody holds.
 pub const WRAP_CODE_PREFIX: &str = "wc-";
-
-/// **A stored window keeps this prefix and then the hash of its code**, never the
-/// code. The code is handed back once; a read of the store must not produce one
-/// that reopens a run, as a read of the store produces no key.
-pub const WRAP_HASH_PREFIX: &str = "wh-";
 
 /// How many characters follow the prefix on a drawn wrap code.
 const WRAP_CODE_DRAWN: usize = 12;
@@ -330,42 +301,6 @@ pub fn mint_wrap_code() -> String {
 /// Whether a `resume` answer is a wrap code rather than a handle.
 pub fn is_wrap_code(answer: &str) -> bool {
     answer.starts_with(WRAP_CODE_PREFIX)
-}
-
-impl WrapWindow {
-    /// The code this window answers to.
-    pub fn code(&self) -> &str {
-        match self {
-            WrapWindow::Offered(code) | WrapWindow::Open(code) => code,
-        }
-    }
-
-    /// Whether the run takes writes.
-    pub fn is_open(&self) -> bool {
-        matches!(self, WrapWindow::Open(_))
-    }
-
-    /// The text this is stored as: the state, a space, the code.
-    pub fn to_stored(&self) -> String {
-        match self {
-            WrapWindow::Offered(code) => format!("offered {code}"),
-            WrapWindow::Open(code) => format!("open {code}"),
-        }
-    }
-
-    /// Read a stored window back. `None` for text this did not write: a value
-    /// that does not parse is no window, never a guess at one.
-    pub fn from_stored(stored: &str) -> Option<WrapWindow> {
-        let (state, code) = stored.split_once(' ')?;
-        if !is_wrap_code(code) && !code.starts_with(WRAP_HASH_PREFIX) {
-            return None;
-        }
-        match state {
-            "offered" => Some(WrapWindow::Offered(code.to_string())),
-            "open" => Some(WrapWindow::Open(code.to_string())),
-            _ => None,
-        }
-    }
 }
 
 impl std::fmt::Display for SessionState {
@@ -395,30 +330,6 @@ pub const ABANDONED_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_hou
 pub(crate) fn keeps_working_until(last: Date) -> Date {
     last.checked_add(jiff::Span::new().hours(ABANDONED_AFTER.as_hours()))
         .unwrap_or(Date::MAX)
-}
-
-/// **The one answer to "is this run abandoned", from its last beat.** A run stored active
-/// that has gone quiet reads as abandoned; every other state reads as it is stored, so a run
-/// that a takeover displaced stays abandoned. Nothing is written when a run goes quiet.
-///
-/// **One frame per call**: `frame` is the day the call is judged in, the caller's own day when it
-/// states one and else the run's. A run is quiet by that day when there is one and the run has a
-/// beat day, else by the server clock. Stating a day is not a beat.
-pub fn read_state(
-    stored: SessionState,
-    last_beat: Timestamp,
-    last_beat_on: Option<Date>,
-    frame: Option<Date>,
-    now: Timestamp,
-) -> SessionState {
-    let quiet = match (frame, last_beat_on) {
-        (Some(today), Some(last)) => today > keeps_working_until(last),
-        _ => now.duration_since(last_beat) >= ABANDONED_AFTER,
-    };
-    match stored == SessionState::Active && quiet {
-        true => SessionState::Abandoned,
-        false => stored,
-    }
 }
 
 /// **The last day a stopped run is still offered back**, on the same rule.
@@ -796,75 +707,24 @@ pub struct JournalEntry {
 }
 
 impl JournalEntry {
+    /// An entry the run wrote.
+    pub fn new(id: EntryId, text: impl Into<String>, at: Timestamp, on: Option<Date>) -> Self {
+        let (text, touched, beat, closing_focus) = (text.into(), None, None, None);
+        JournalEntry {
+            id,
+            at,
+            on,
+            text,
+            touched,
+            beat,
+            closing_focus,
+            closing: false,
+        }
+    }
+
     /// Whether jojobot wrote this entry rather than the session.
     pub fn is_auto(&self) -> bool {
         self.beat.is_some()
-    }
-}
-
-/// An entry about to be appended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewEntry {
-    /// The entry text.
-    pub text: String,
-    /// When — passed in rather than read off a clock, so the domain stays
-    /// deterministic.
-    pub at: Timestamp,
-    /// The verb class, for an automatic beat; `None` for a session's own entry.
-    pub beat: Option<String>,
-    /// **The day the caller's run says this happened on**, or nothing when the
-    /// run stated none. Passed in for the reason `at` is: the domain reads no
-    /// clock and invents no frame.
-    pub on: Option<Date>,
-    /// **The run's own focus, when this entry is closing the session.**
-    /// `None` for every ordinary entry — only `wrap_session` ever sets it, via
-    /// [`NewEntry::closing`].
-    pub closing_focus: Option<String>,
-    /// **Whether this entry closes the session** — see
-    /// [`JournalEntry::closing`]. Set by [`NewEntry::closing`] and by nothing
-    /// else.
-    pub closing: bool,
-}
-
-impl NewEntry {
-    /// An entry the session wrote.
-    pub fn manual(text: impl Into<String>, at: Timestamp, on: Option<Date>) -> Self {
-        NewEntry {
-            text: text.into(),
-            at,
-            on,
-            beat: None,
-            closing_focus: None,
-            closing: false,
-        }
-    }
-
-    /// A beat jojobot wrote about a verb class.
-    pub fn beat(
-        class: impl Into<String>,
-        text: impl Into<String>,
-        at: Timestamp,
-        on: Option<Date>,
-    ) -> Self {
-        NewEntry {
-            text: text.into(),
-            at,
-            on,
-            beat: Some(class.into()),
-            closing_focus: None,
-            closing: false,
-        }
-    }
-
-    /// **Mark this entry as the one closing the session**, carrying the run's
-    /// own focus at that moment. `None` when the run had none, which adds no
-    /// field rather than an empty one. **The entry is marked closing either
-    /// way**: the mark is what finds the story, and the focus is only a label.
-    #[must_use]
-    pub fn closing(mut self, focus: Option<String>) -> Self {
-        self.closing_focus = focus;
-        self.closing = true;
-        self
     }
 }
 
@@ -884,62 +744,6 @@ pub fn told_in_words(stored: &str) -> String {
         Ok(moment) if moment == NEVER_TOLD => "never told".to_string(),
         _ => stored.to_string(),
     }
-}
-
-/// **When a run began and what state it is in**, and nothing a call count or a
-/// served total could change: the answer of [`Sessions::run_starts`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunStart {
-    /// When it began.
-    pub started_at: Timestamp,
-    /// Which column it is stored in.
-    pub state: SessionState,
-    /// The newest moment the run has to show for itself.
-    pub last_beat: Timestamp,
-    /// The newest day a beat states, or the day the run began on.
-    pub last_beat_on: Option<Date>,
-    /// The day the run last stated it is in, the frame it is judged in.
-    pub stated_day: Option<Date>,
-    /// Whether the row could be read whole; a run that could not has no moment to
-    /// count.
-    pub readable: bool,
-}
-
-/// **The compactions a run reported, oldest first**, read off the changes kept
-/// beside it: a `served_reset` change holding the total it set back and the
-/// moment it was recorded. A change with neither is not a compaction this
-/// build can place, so it is not one. The one reading every caller shares, so
-/// the usage weeks, the run totals and a run's summary cannot come to disagree
-/// about what a compaction is.
-///
-/// **Each compaction also carries the day the run was in when it was reported**,
-/// the day a served total is counted on: the day the run stated when it began,
-/// moved by each change of that day before the compaction. A run that states no
-/// day has none, and its compactions are counted on the day they were recorded.
-/// `changes` is oldest first.
-pub fn resets_of(
-    changes: &[history::SessionChange],
-    started_on: Option<Date>,
-) -> Vec<crate::usage::Reset> {
-    let mut day = started_on;
-    let mut resets = Vec::new();
-    for change in changes {
-        match change.changed {
-            Some(history::ChangeKind::StatedDay) => {
-                day = change.value.as_deref().and_then(|text| text.parse().ok());
-            }
-            Some(history::ChangeKind::ServedReset) => {
-                if let (Some(total), Some(at)) = (
-                    change.value.as_deref().and_then(|text| text.parse().ok()),
-                    change.written_at,
-                ) {
-                    resets.push(crate::usage::Reset { total, at, day });
-                }
-            }
-            _ => {}
-        }
-    }
-    resets
 }
 
 /// Why a session operation failed. Adapters map their transport/parse errors
@@ -983,16 +787,7 @@ pub enum SessionError {
         /// Which end it reached.
         state: SessionState,
         /// The run that took this run's role over, when that closed it.
-        displaced_by: Option<Sid>,
-    },
-    /// A wrap window was set on a run that is not `wrapped`. Only a wrapped run
-    /// has one.
-    #[error("session '{attempted}' is {state}, so it has no wrap window: only a wrapped run does")]
-    NotWrapped {
-        /// The id that was addressed.
-        attempted: String,
-        /// The state it is in.
-        state: SessionState,
+        displaced_by: Option<crate::log::RunId>,
     },
     /// An amend that had nothing to amend. Refused rather than turned into an
     /// append: a caller who meant to correct a beat and silently wrote a new one
@@ -1005,21 +800,6 @@ pub enum SessionError {
     NoEntries {
         /// The id that was addressed.
         attempted: String,
-    },
-    /// An out-of-order amend reached for an entry the session wrote itself.
-    /// Only jojobot's own beats may be rewritten where they sit; a session's
-    /// account of what it was doing is append-only, and the newest entry is the
-    /// only one [`Sessions::amend_last`] will touch.
-    #[error(
-        "entry '{attempted}' on session '{session}' is not an automatic beat — it is what the \
-         session itself recorded, and those are append-only. Only the session's newest own \
-         entry can be amended, through amend_journal"
-    )]
-    NotABeat {
-        /// The entry that was addressed.
-        attempted: String,
-        /// The session it is on.
-        session: String,
     },
     /// The underlying store failed.
     #[error("store error: {0}")]
@@ -1062,24 +842,13 @@ pub enum SessionError {
     KindsNeverLoaded,
 }
 
-/// **A charter rewritten by another identity**: who, and when.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CharterChange {
-    /// The identity that rewrote the charter.
-    pub by: EntityId,
-    /// The moment of the rewrite, on the server's clock.
-    pub at: Timestamp,
-}
-
 /// A running tally of one verb class, as one chronology entry.
 ///
 /// **jojobot's own account of what a session did**, kept apart from what the
 /// session said about itself: one beat per class per session, its count and its
 /// examples corrected in place as the class repeats.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Beat {
-    /// The entry the tally lives in.
-    pub entry: EntryId,
     /// How many calls of this class this session has made.
     pub count: usize,
     /// The first few things it named, so the beat says what it touched and not
@@ -1148,30 +917,7 @@ pub fn parse_beat(phrase: &str, entry: &JournalEntry) -> Option<Beat> {
         .filter(|e| !e.is_empty())
         .map(str::to_string)
         .collect();
-    Some(Beat {
-        entry: entry.id.clone(),
-        count,
-        examples,
-    })
-}
-
-/// The tally this session already has, read off its chronology — what makes the
-/// one-beat-per-class rule belong to the SESSION rather than to whichever
-/// connection happens to be holding it.
-pub fn beats_of(entries: &[JournalEntry]) -> std::collections::HashMap<&'static str, Beat> {
-    let mut found = std::collections::HashMap::new();
-    for entry in entries {
-        let Some(class) = entry.beat.as_deref() else {
-            continue;
-        };
-        let Some((class, phrase)) = BEAT_CLASSES.iter().find(|(known, _)| *known == class) else {
-            continue;
-        };
-        if let Some(beat) = parse_beat(phrase, entry) {
-            found.insert(*class, beat);
-        }
-    }
-    found
+    Some(Beat { count, examples })
 }
 
 /// **The key a run's start day rides under** on the projected run. The walk
@@ -1181,16 +927,13 @@ pub const STARTED_ON: &str = "started_on";
 
 mod projection;
 pub use projection::{
-    COMPACTIONS, SERVED_LIFETIME, SERVED_SINCE_COMPACTION, projected, projected_summary,
-    served_on_keys,
+    COMPACTIONS, SERVED_LIFETIME, SERVED_SINCE_COMPACTION, projected, served_on_keys,
 };
-
-#[cfg(test)]
-mod reset_day_tests;
 
 #[cfg(test)]
 mod projection_tests {
     use super::*;
+    use crate::log::sessions::{SessionEvent, Started};
     use crate::memory::EntityKind;
 
     /// **A run projects into an object the query can select, owned by its bot.**
@@ -1206,52 +949,40 @@ mod projection_tests {
     #[test]
     fn a_run_projects_as_an_object_its_own_bot_owns() {
         let bot = EntityId("bot:gamma".into());
-        let session = crate::log::sessions::Run {
-            run: crate::log::RunId("contract-gamma-run".into()),
-            id: crate::log::SessionCardId("contract-gamma-run".into()),
-            sid: None,
+        let at =
+            |time: &str| -> Timestamp { format!("2026-07-24T{time}Z").parse().expect("a moment") };
+        let run = crate::log::RunId("contract-gamma-run".into());
+        let mut held = crate::log::sessions::State::default();
+        let started = SessionEvent::SessionStarted(Started {
+            run: run.clone(),
+            card: crate::log::SessionCardId(run.0.clone()),
             bot: crate::log::ObjectId("o-gamma".into()),
-            agent: None,
-            focus: "reading the roster gate".to_string(),
-            started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
-            state: SessionState::Active,
+            focus: "reading the roster gate".into(),
+            started_at: at("09:00:00"),
             timezone: None,
             started_on: None,
-            stated_day: None,
-            served_chars: 0,
-            window: crate::log::sessions::Window::Closed,
-            charter_told_at: None,
-            key_trail: crate::log::sessions::KeyTrail {
-                retired: None,
-                taken_at: None,
-                taken_on: None,
-                displaced_by: None,
-            },
-            entries: vec![
-                JournalEntry {
-                    id: EntryId("e1".into()),
-                    at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
-                    on: None,
-                    text: "set out to read the gate".to_string(),
-                    touched: None,
-                    beat: None,
-                    closing_focus: None,
-                    closing: false,
-                },
-                JournalEntry {
-                    id: EntryId("e2".into()),
-                    at: "2026-07-24T09:30:00Z".parse().expect("a timestamp"),
-                    on: None,
-                    text: "found the scan reads handles only".to_string(),
-                    touched: None,
-                    beat: None,
-                    closing_focus: None,
-                    closing: false,
-                },
-            ],
+        });
+        let wrote = |id: &str, ordinal, time, text: &str| SessionEvent::JournalEntryWritten {
+            run: run.clone(),
+            entry: EntryId(id.into()),
+            ordinal,
+            at: at(time),
+            on: None,
+            text: text.into(),
+            beat: None,
+            closing: false,
+            closing_focus: None,
         };
+        for event in [
+            started,
+            wrote("e1", 1, "09:05:00", "set out to read the gate"),
+            wrote("e2", 2, "09:30:00", "found the scan reads handles only"),
+        ] {
+            held.apply(&event).expect("a run and its entries");
+        }
+        let session = held.run(&run.0).expect("the run");
 
-        let doc = projected(&session, &bot);
+        let doc = projected(session, &session.focus, session.state, &bot);
         let entity = doc.entity.as_ref().expect("a run is an object");
 
         assert_eq!(entity.id, EntityId("session:contract-gamma-run".into()));
@@ -1271,12 +1002,6 @@ mod projection_tests {
             "the owner must not be a field, or a caller could write one and change who reads",
         );
         assert_eq!(doc.fields.get("beats").map(String::as_str), Some("2"));
-        assert!(
-            doc.prose.contains("set out to read the gate")
-                && doc.prose.contains("found the scan reads handles only"),
-            "the chronology is the run's prose, whole and in order: {}",
-            doc.prose,
-        );
     }
 }
 
@@ -1321,10 +1046,6 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(hash_key(&key), hash_key(&key), "the hash is deterministic");
-        assert!(
-            KEY_VOID.len() != 64 && !KEY_VOID.bytes().all(|b| b.is_ascii_hexdigit()),
-            "the void sentinel cannot be a hash"
-        );
     }
 
     /// **Every phrase, written out as a literal.**
@@ -1475,23 +1196,6 @@ mod tests {
         );
     }
 
-    /// **A window reads back as it was stored, whether it holds the hash of its
-    /// code or, from an older build, the code itself.**
-    #[test]
-    fn a_window_survives_being_stored_hashed_or_plain() {
-        for held in [
-            mint_wrap_code(),
-            format!("{WRAP_HASH_PREFIX}{}", hash_key("alpha")),
-        ] {
-            for window in [WrapWindow::Offered(held.clone()), WrapWindow::Open(held)] {
-                assert_eq!(
-                    WrapWindow::from_stored(&window.to_stored()).as_ref(),
-                    Some(&window)
-                );
-            }
-        }
-    }
-
     /// Shape is checked, and a near-miss is refused rather than repaired:
     /// correcting `1` to `l` is guessing which session somebody meant.
     #[test]
@@ -1509,23 +1213,13 @@ mod tests {
     #[test]
     fn an_automatic_beat_is_distinguishable_from_a_session_s_own_entry() {
         let at = Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-        let manual = NewEntry::manual("read the task", at, None);
-        let auto = NewEntry::beat("capture", "captured facts: person:milhouse", at, None);
-        assert_eq!(manual.beat, None);
-        assert_eq!(auto.beat.as_deref(), Some("capture"));
-
-        let entry = |new: NewEntry| JournalEntry {
-            id: EntryId("e1".into()),
-            at: new.at,
-            on: None,
-            text: new.text,
-            touched: None,
-            beat: new.beat,
-            closing_focus: new.closing_focus,
-            closing: new.closing,
+        let manual = JournalEntry::new(EntryId("e1".into()), "read the task", at, None);
+        let auto = JournalEntry {
+            beat: Some("capture".into()),
+            ..manual.clone()
         };
-        assert!(!entry(manual).is_auto());
-        assert!(entry(auto).is_auto());
+        assert!(!manual.is_auto());
+        assert!(auto.is_auto());
     }
 
     /// Normalization matches the mailbox body's, to a fixpoint — a store that

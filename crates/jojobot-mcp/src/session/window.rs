@@ -6,33 +6,9 @@
 //! this layer ends a window the clock has run out, in the one place each verb
 //! that writes to a run reaches, and says so in plain words.
 
-use jojobot_domain::session::{SessionError, SessionId};
-
 use crate::*;
 
-/// **The refusal of a write over a run the store cannot read**: `person`. The
-/// store answered and what it holds does not parse, so the same call meets the
-/// same damage. The field is named; the damaged cell is not.
-pub(crate) fn run_unreadable(card: &SessionId, why: &str) -> Answer {
-    tracing::warn!(run = %card, why, "a run could not be read to judge a write");
-
-    crate::answer::refuse(
-        "Unreadable",
-        crate::answer::WayForward::person(crate::boundary::damaged(
-            "write",
-            &format!("run {card}: {why}"),
-        )),
-        Some(serde_json::json!(card.as_str())),
-        serde_json::json!({}),
-    )
-}
-
 impl Jojobot {
-    /// **The run a card holds, read whole from the sessions State.**
-    pub(crate) fn run_of_card(&self, card: &SessionId) -> Result<Run, SessionError> {
-        self.session_log.served(card).map(|(run, _)| run)
-    }
-
     /// **When a window ends, in the run's own zone** (the instance's when the run
     /// stated none, UTC when the instance holds none), with the zone's name.
     pub(crate) async fn window_end_in_words(

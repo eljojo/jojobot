@@ -2,8 +2,7 @@
 
 use super::*;
 use jojobot_domain::actor::Attribution;
-use jojobot_domain::log::sessions::Begin;
-use jojobot_domain::session::{NewEntry, SessionState};
+use jojobot_domain::log::claims::turn::{Ask, Door, Refused, Start, Turn};
 
 #[derive(serde::Deserialize)]
 pub enum SeedWrite {
@@ -22,34 +21,51 @@ pub enum SeedWrite {
 }
 
 impl Harness {
-    /// **One sitting of a house bot, written to the sessions log**: the run starts, tells its
-    /// entry as the closing one, and wraps. Each step is decided over the State the step
-    /// before it reached.
+    /// **One sitting of a house bot**: a run starts on `day`, tells its story and wraps, through
+    /// the door and the wrap that every run goes through.
     async fn sitting(
         &self,
-        run: &jojobot_domain::log::RunId,
-        bot: &EntityId,
+        bot: EntityId,
         day: jiff::civil::Date,
-        at: jiff::Timestamp,
-        focus: &str,
-        entry: String,
+        focus: String,
+        story: String,
     ) -> Result<(), String> {
-        let log = &self.handler.session_log;
-        let begin = Begin {
-            run: run.clone(),
-            bot: bot.clone(),
-            focus: focus.to_string(),
-            started_at: at,
-            timezone: None,
-            started_on: Some(day),
-            charter_told: None,
+        let writes = self
+            .handler
+            .writes
+            .clone()
+            .on_clock(jojobot_domain::clock::Clock::stating(day));
+        let by = jojobot_domain::actor::Actor::Bot(bot.clone());
+        let sit = move |turn: &mut Turn<'_>| {
+            let start = Start {
+                bot: bot.clone(),
+                ask: Ask::New { offered_at: None },
+                carried: None,
+                compacted: false,
+                claim: None,
+                agent: None,
+                word: None,
+                key: jojobot_domain::session::mint_key(),
+                zone: None,
+                day: Some(day),
+                today: day,
+                quiet_after: jiff::SignedDuration::ZERO,
+            };
+            let Ok(Door::Begun(begun)) = turn.start(start)? else {
+                return Err(Refused::NoRun);
+            };
+            turn.first_write(&begun.run, &focus)?;
+            // The headline is only for a run that has no focus.
+            turn.wrap(
+                &bot,
+                &story,
+                "",
+                Some(day),
+                &jojobot_domain::session::mint_wrap_code(),
+            )?;
+            Ok(((), String::new()))
         };
-        log.begin(begin, at).await.map_err(err)?;
-        let told = NewEntry::manual(entry, at, Some(day)).closing(Some(focus.to_string()));
-        log.append(run, jojobot_domain::session::EntryId::drawn(), told, at)
-            .await
-            .map_err(err)?;
-        log.close(run, SessionState::Wrapped, at).await.map_err(err)
+        writes.decide(by, None, sit).await.map_err(err)
     }
 
     pub async fn seed(&self, author: &str, writes: Vec<SeedWrite>) -> Result<Value, String> {
@@ -86,12 +102,7 @@ impl Harness {
                 } => {
                     let bot = crate::memory::parse::bot_id(&bot).map_err(err)?;
                     let day: jiff::civil::Date = day.parse().map_err(err)?;
-                    let at = jojobot_domain::clock::Clock::stating(day).now();
-                    // This run is scenario history, never a harness login.
-                    let run = jojobot_domain::log::RunId(jojobot_domain::handle::draw(
-                        jojobot_domain::session::RUN_LEN,
-                    ));
-                    self.sitting(&run, &bot, day, at, &focus, entry).await?;
+                    self.sitting(bot, day, focus, entry).await?;
                     continue;
                 }
             };

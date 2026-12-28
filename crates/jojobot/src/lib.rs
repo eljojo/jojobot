@@ -56,10 +56,7 @@ pub struct AppState {
     /// A separate port, not a second store: in production both fields are the one
     /// indexed adapter, so every write keeps the index current.
     pub search: Arc<dyn Search>,
-    /// **The handle on the sessions the log holds**, on the writer's port and queue.
-    pub session_log: jojobot_domain::log::sessions::Sessions,
-    /// **The lane a call's count and served characters are queued on**, written to the
-    /// sessions log as one batch.
+    /// The lane a call's count and served characters are queued on, written to the log as one batch.
     pub counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// The Teachings port — whether a session's handle has already been
     /// taught how a domain behaves. Always the real adapter; no toy store
@@ -168,7 +165,6 @@ fn build_app_with(
     let reads = state.reads.clone();
     let writes = state.writes.clone();
     let search = state.search.clone();
-    let session_log = state.session_log.clone();
     let counting = state.counting.clone();
     let teachings = state.teachings.clone();
     // **One registry per process, never per connection** — a session handle is
@@ -186,7 +182,6 @@ fn build_app_with(
             jojobot_mcp::MemoryPorts {
                 reads: reads.clone(),
                 writes: writes.clone(),
-                sessions: session_log.clone(),
                 counting: counting.clone(),
             },
             search.clone(),
@@ -232,8 +227,14 @@ fn build_app_with(
     // read to name the verb inside the bearer check, so a caller who is refused
     // costs us no read of what it sent. The line is written outside it, so a
     // refused request is logged too, and a request's line covers its whole life.
-    let (sessions, clock) = (state.session_log.clone(), state.clock);
-    let whose_key = move |key: &str| sessions.whose_key(key, clock.now());
+    let (reads, clock) = (state.reads.clone(), state.clock);
+    let whose_key = move |key: &str| {
+        let opened = reads.over(|view| {
+            let run = view.sessions.opened_by(key, clock.now())?;
+            Some((view.claims.called(&run.bot).0, run.run.0.clone()))
+        });
+        opened.ok().flatten()
+    };
     let log = request_log::RequestLog::new(Arc::new(whose_key)).cut_by(cut);
     let mut mcp_router =
         Router::new()

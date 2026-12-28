@@ -55,11 +55,3 @@ pub fn rendered_in(claims: &crate::log::claims::State, text: &str) -> String {
     // A beat keeps a number nobody held as typed, so a read asks what holds it now.
     mention::rendered(&claims.kind_set(), text, &Written(claims))
 }
-
-/// **A run as a reader sees it**: its focus and every entry rendered.
-pub fn rendered_run(claims: &crate::log::claims::State, run: &mut crate::log::sessions::Run) {
-    run.focus = rendered_in(claims, &run.focus);
-    for entry in &mut run.entries {
-        entry.text = rendered_in(claims, &entry.text);
-    }
-}

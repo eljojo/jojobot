@@ -15,20 +15,6 @@ use imbl::OrdMap;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SharedMap<K: Ord, V>(OrdMap<K, V>);
 
-impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
-    /// Takes out the entries `keep` refuses, and leaves what the others share alone.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
-        let refused: Vec<K> = self
-            .iter()
-            .filter(|(key, value)| !keep(key, value))
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in &refused {
-            self.remove(key);
-        }
-    }
-}
-
 impl<K: Ord, V> Default for SharedMap<K, V> {
     fn default() -> Self {
         Self(OrdMap::new())

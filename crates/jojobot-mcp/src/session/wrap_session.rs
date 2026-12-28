@@ -71,7 +71,7 @@ impl Jojobot {
             "session": session_json(&after, &caller.bot),
             "entry": entry_receipt_json(&entry),
         });
-        let (session, state) = (after.id.0.as_str(), after.state.as_token());
+        let (session, state) = (after.card.0.as_str(), after.state.as_token());
         let mut changed = match &before {
             Some(_) => Changed::default(),
             None => Changed::created(session),

@@ -158,14 +158,10 @@ impl Jojobot {
     ///
     /// Reading the charter is what ends it and nothing else does.
     async fn charter_changed(&self, asking: &Caller) -> Option<serde_json::Value> {
-        let (by, at) = self.session_log.read(|view| {
+        let (by, at) = self.seen(|view| {
             let own = view.claims.resolve(asking.bot.as_str())?;
-            let notice = jojobot_domain::log::sessions::charter_change(view.sessions, own)?;
-            let by = view
-                .claims
-                .handle(&notice.by)
-                .unwrap_or_else(|| EntityId(notice.by.0.clone()));
-            Some((by, notice.at))
+            let (by, at) = view.sessions.charter_change(own)?;
+            Some((view.claims.called(by), *at))
         })??;
         if by == asking.bot {
             return None;

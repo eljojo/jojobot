@@ -14,7 +14,6 @@ use jojobot_domain::attention;
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
 use crate::memory::left_out;
-use crate::session::{session_declined, session_declined_for};
 use jojobot_domain::log::claims::{Passes, Reads};
 use jojobot_domain::memory::{entitlement, filter, graph, readiness};
 use jojobot_domain::text;
@@ -1648,7 +1647,6 @@ mod routed;
 mod story_only;
 #[cfg(test)]
 mod tests;
-pub(crate) mod usage;
 
 /// **What a caller with no identity is told about the runs or weeks it was
 /// shown none of**: it owns none, and the way to read its own is the door.

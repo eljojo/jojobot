@@ -137,22 +137,24 @@ async fn stamp_of_a_beat_over(
             .unwrap()
             .written()
             .unwrap();
-        jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
-            .serialised_by(writer.serial())
-            .begin(
-                jojobot_domain::log::sessions::Begin {
-                    run: jojobot_domain::log::RunId("hmr1".into()),
-                    bot: EntityId("bot:marge".into()),
-                    focus: "working".into(),
-                    started_at,
-                    timezone: None,
-                    started_on: None,
-                    charter_told: None,
-                },
-                started_at,
-            )
-            .await
-            .expect("the earlier process's run");
+        jojobot_domain::log::sessions::testing::Runs {
+            reads: jojobot_domain::log::claims::Reads::new(
+                std::sync::Arc::new(writer.clone()),
+                std::sync::Arc::new(|| Ok(())),
+            ),
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
+                .serialised_by(writer.serial()),
+        }
+        .begin(jojobot_domain::log::sessions::testing::Begin {
+            run: jojobot_domain::log::RunId("hmr1".into()),
+            bot: EntityId("bot:marge".into()),
+            focus: "working".into(),
+            started_at,
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
         drop(writer);
         seeding.stop().await;
     }

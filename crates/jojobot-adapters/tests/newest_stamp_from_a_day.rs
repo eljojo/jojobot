@@ -8,12 +8,11 @@
 use jiff::Timestamp;
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::testing::{runs_of, shared_database};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::sessions::{Begin, Sessions};
+use jojobot_domain::log::sessions::testing::Begin;
 use jojobot_domain::memory::{EntityId, NewEntity};
-use jojobot_domain::session::{EntryId, NewEntry};
 use jojobot_domain::testing::*;
 
 fn newest_stamp_from(
@@ -68,53 +67,19 @@ async fn bot(writer: &jojobot_adapters::writer::Writer) {
     .expect("not blocked");
 }
 
-fn sessions(writer: &jojobot_adapters::writer::Writer) -> Sessions {
-    Sessions::over_log(writer.family_port()).serialised_by(writer.serial())
-}
-
 /// A run begun at `started_at`, taken in then.
 async fn run(writer: &jojobot_adapters::writer::Writer, sid: &str, started_at: Timestamp) {
-    sessions(writer)
-        .begin(
-            Begin {
-                run: RunId(sid.into()),
-                bot: EntityId("bot:marge".into()),
-                focus: "working".into(),
-                started_at,
-                timezone: None,
-                started_on: None,
-                charter_told: None,
-            },
+    runs_of(writer)
+        .begin(Begin {
+            run: RunId(sid.into()),
+            bot: EntityId("bot:marge".into()),
+            focus: "working".into(),
             started_at,
-        )
-        .await
-        .expect("the run begins");
-}
-
-/// An entry of the run `sid`, taken in at `at`.
-async fn entry(
-    writer: &jojobot_adapters::writer::Writer,
-    sid: &str,
-    id: &str,
-    text: &str,
-    at: Timestamp,
-) {
-    sessions(writer)
-        .append(
-            &RunId(sid.into()),
-            EntryId(id.into()),
-            NewEntry {
-                text: text.into(),
-                at,
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-            at,
-        )
-        .await
-        .expect("the entry lands");
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
 }
 
 /// **The newest stamp on the day is found, wherever it sits.** The run began at
@@ -134,22 +99,12 @@ async fn the_newest_stamp_from_a_day_is_read_across_families_and_leaves_out_the_
     run(&writer, "nss2", at("2026-06-01T09:00:00Z")).await;
     // A fraction is the only thing that tells these two apart as text:
     // `…:00.5Z` sorts before `…:00Z`, and it is the later of the two.
-    entry(
-        &writer,
-        "nss1",
-        "e1",
-        "found the door",
-        at("2026-06-01T11:00:00.5Z"),
-    )
-    .await;
-    entry(
-        &writer,
-        "nss1",
-        "e2",
-        "opened the box",
-        at("2026-06-01T11:00:00Z"),
-    )
-    .await;
+    runs_of(&writer)
+        .say("nss1", "found the door", at("2026-06-01T11:00:00.5Z"))
+        .await;
+    runs_of(&writer)
+        .say("nss1", "opened the box", at("2026-06-01T11:00:00Z"))
+        .await;
     run(&writer, "nss3", at("2026-05-31T23:30:00Z")).await;
     let newest = newest_stamp_from(&writer, date(2026, 6, 1));
 

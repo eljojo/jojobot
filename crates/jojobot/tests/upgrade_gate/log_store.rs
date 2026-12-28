@@ -30,7 +30,18 @@ fn session_state(batches: &[SealedBatch]) -> family::State {
                 .map(|event| event.payload)
         })
         .collect();
-    family::State::replay(&events).expect("the log's sessions events replay")
+    replayed(&events)
+}
+
+/// The runs that `events` tell of.
+pub(super) fn replayed(events: &[family::SessionEvent]) -> family::State {
+    let mut state = family::State::default();
+    for event in events {
+        state
+            .apply(event)
+            .expect("the log's sessions events replay");
+    }
+    state
 }
 
 /// **The holder's run is given a key the gate holds, through the log.** The run is
@@ -40,20 +51,32 @@ fn session_state(batches: &[SealedBatch]) -> family::State {
 pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> String {
     let (log, held) = batches(pool).await;
     let state = session_state(&held);
-    let run = family::all_sessions(&state)
-        .expect("the runs of the log read")
-        .into_iter()
-        .find(|run| family::public_name(&state, &run.run) == Some(name))
-        .unwrap_or_else(|| panic!("neither a session row nor the log holds the holder run {name}"));
+    let run = state.written(name).unwrap_or_else(|_| {
+        panic!("neither a session row nor the log holds the holder run {name}")
+    });
     let key = jojobot_domain::session::mint_key();
     let verifier = family::Verifier::try_from(jojobot_domain::session::hash_key(&key))
         .expect("a key's hash is a verifier");
     let now = jiff::Timestamp::now();
     let at = now - jiff::SignedDuration::from_mins(10);
-    let planned = family::prepare_rekey(&state, &run.run, RetiredBy::Resumed, verifier, at, None)
-        .expect("the holder run takes a new key");
-    let members: Vec<Vec<u8>> = planned
-        .events
+    let mut events = Vec::new();
+    if let Some(held) = run.key.clone() {
+        events.push(family::SessionEvent::SessionKeyRetired {
+            run: run.run.clone(),
+            verifier: held,
+            by: RetiredBy::Resumed,
+            at,
+            replaced_by: Some(verifier),
+        });
+    } else {
+        events.push(family::SessionEvent::SessionKeyIssued {
+            run: run.run.clone(),
+            bot: run.bot.clone(),
+            verifier,
+            minted_at: at,
+        });
+    }
+    let members: Vec<Vec<u8>> = events
         .into_iter()
         .map(|payload| {
             family_codec::encode(&Event {
@@ -92,11 +115,7 @@ pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> Stri
         .await
         .expect("the event log reads");
     let state = session_state(&held);
-    let run = family::all_sessions(&state)
-        .expect("the runs of the log read")
-        .into_iter()
-        .find(|run| family::public_name(&state, &run.run) == Some(name))
-        .expect("the holder run is still held");
+    let run = state.written(name).expect("the holder run is still held");
     assert_eq!(
         run.read_state(now, None),
         SessionState::Active,
@@ -109,16 +128,8 @@ pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> Stri
 pub(super) async fn longest_run_history(pool: &sqlx::MySqlPool) -> usize {
     let (_, held) = batches(pool).await;
     let state = session_state(&held);
-    family::all_sessions(&state)
-        .expect("the runs of the log read")
-        .into_iter()
-        .map(|run| {
-            family::session_history(&state, &run.run)
-                .expect("a run's history reads")
-                .len()
-        })
-        .max()
-        .unwrap_or(0)
+    let changes = state.all().into_iter().map(|run| run.changes.len());
+    changes.max().unwrap_or(0)
 }
 
 fn aged_member<P: FamilyEvent>(member: &[u8], earlier: jiff::SignedDuration) -> Option<Vec<u8>> {

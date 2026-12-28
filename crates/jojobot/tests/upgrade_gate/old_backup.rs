@@ -163,20 +163,19 @@ async fn an_old_backup_with_the_old_row_shapes_reads_back() {
 
     let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
     let runs = old_rows::logged_runs(store.pool()).await;
-    let run = |card: &str| {
-        jojobot_domain::log::sessions::session_by_card(
-            &runs,
-            &jojobot_domain::log::SessionCardId(card.into()),
-        )
-        .unwrap()
-    };
+    let run = |card: &str| runs.written(card).unwrap();
+    let now = jiff::Timestamp::now();
     assert_eq!(run(cards[0]).state, SessionState::Abandoned);
     assert_eq!(run(cards[1]).state, SessionState::Abandoned);
     assert_eq!(run(cards[2]).state, SessionState::Wrapped);
     assert_eq!(run(cards[3]).state, SessionState::Wrapped);
     assert_eq!(run("keyless-void-offered").state, SessionState::Wrapped);
-    assert!(cards.iter().all(|card| !run(card).takes_writes()));
-    assert!(!run("keyless-void-offered").takes_writes());
+    assert!(
+        cards
+            .iter()
+            .all(|card| run(card).takes_writes(now).is_err())
+    );
+    assert!(run("keyless-void-offered").takes_writes(now).is_err());
     store.stop().await;
 }
 

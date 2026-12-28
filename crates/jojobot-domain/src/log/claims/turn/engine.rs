@@ -2,14 +2,12 @@
 //! it, the vouchers a run holds, and the codes the operator gives.
 
 use super::*;
-use crate::log::sessions::{Prepared, State as Runs, summary_named};
+use crate::log::sessions::{Change as Changed, SessionEvent};
 use crate::memory::filter::Test;
 use crate::memory::{EntityKind, FieldBacking, NewEntity};
 use crate::session::role_keys::role_claim_content;
 use crate::session::role_write::RoleWrite;
-use crate::session::{
-    self, LeaseClaim, ROLE_CLAIMED_AT, ROLE_HOLDER, SessionError, SessionState, role_state,
-};
+use crate::session::{self, LeaseClaim, ROLE_CLAIMED_AT, ROLE_HOLDER, SessionState, role_state};
 use crate::voucher::{self, VoucherState};
 
 /// What a claim of a role came to.
@@ -50,21 +48,6 @@ impl Turn<'_> {
         }
     }
 
-    /// **Ask a rule of the runs, and make what it admits part of this change.**
-    pub fn to_runs<T>(
-        &mut self,
-        rule: impl FnOnce(&Runs) -> Result<Prepared<T>, SessionError>,
-    ) -> Result<T, SessionError> {
-        let Prepared { events, answer } = rule(&self.runs)?;
-        for event in events {
-            self.runs
-                .apply(&event)
-                .map_err(|error| SessionError::Store(error.to_string()))?;
-            self.change.beside.push(Member::Sessions(self.said(event)));
-        }
-        Ok(answer)
-    }
-
     /// Note that a bot's charter was rewritten by another bot, so that its open runs are told.
     pub(in crate::log::claims) fn tell_of_a_charter(
         &mut self,
@@ -73,10 +56,17 @@ impl Turn<'_> {
         let object = |handle: &EntityId| self.now.resolve(handle.as_str()).cloned();
         let author = self.bot().and_then(object);
         let bot = object(written).filter(|_| written.kind() == Some(EntityKind::BOT));
-        let (Some(bot), Some(author), at) = (bot, author, self.at) else {
+        let (Some(bot), Some(by)) = (
+            bot.filter(|bot| Some(bot) != author.as_ref()),
+            author.clone(),
+        ) else {
             return Ok(());
         };
-        let noted = self.to_runs(|runs| sessions::prepare_charter_change(runs, bot, author, at));
+        let noted = self.file(SessionEvent::CharterChangeNoted {
+            bot,
+            by,
+            at: self.at,
+        });
         noted.map_err(|error| MemoryError::Store(error.to_string()))
     }
 
@@ -273,29 +263,42 @@ impl Turn<'_> {
         by: &RunId,
         holder: &str,
     ) -> Result<Option<Displaced>, Refused> {
-        let held = summary_named(&self.runs, holder)?;
         let owner = self.now.resolve(start.bot.as_str());
-        let Some(held) = held.filter(|held| Some(&held.bot) == owner) else {
+        let Some(held) = self
+            .runs
+            .written(holder)
+            .ok()
+            .filter(|held| Some(&held.bot) == owner)
+        else {
             return Ok(None);
         };
         let was = held.read_state(self.at, start.day);
         if was == SessionState::Active && start.word.is_none() {
             return Ok(None);
         }
+        // A run that is over already is told nothing.
+        let told = held.takes_writes(self.at).is_ok() && held.state != SessionState::Wrapped;
+        let told = told.then(|| held.run.clone());
         self.release_roles(&start.bot, holder, start.today)?;
-        let by = match start.word {
-            Some(_) => RunId(format!("op:{}", by.0)),
-            None => by.clone(),
-        };
-        let at = self.at;
-        match self.to_runs(|runs| sessions::prepare_close_displaced(runs, &held.run, by, at)) {
-            // A run that is over already is told nothing.
-            Ok(()) | Err(SessionError::Closed { .. }) => Ok(Some(Displaced {
-                run: holder.to_string(),
-                was,
-            })),
-            Err(refused) => Err(refused.into()),
+        if let Some(run) = told {
+            let by = Some(match start.word {
+                Some(_) => RunId(format!("op:{}", by.0)),
+                None => by.clone(),
+            });
+            let state = SessionState::Abandoned;
+            self.set(
+                &run,
+                Changed::State {
+                    state,
+                    by: by.clone(),
+                    displaced_by: by,
+                },
+            )?;
         }
+        Ok(Some(Displaced {
+            run: holder.to_string(),
+            was,
+        }))
     }
 
     /// **The bot a role belongs to, when that is not `claimant`**: a bot that carries the role by

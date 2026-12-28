@@ -2,11 +2,13 @@ use super::*;
 
 use jojobot_adapters::family_codec::FamilyEvent;
 use jojobot_adapters::testing::TestStore;
+use jojobot_domain::log::claims::turn::Counted;
 use jojobot_domain::log::mail::MailEvent;
-use jojobot_domain::log::sessions::{Begin, Counted, SessionEvent};
+use jojobot_domain::log::sessions::SessionEvent;
+use jojobot_domain::log::sessions::testing::Begin;
 use jojobot_domain::log::{Append, Event, RunId};
 use jojobot_domain::mailbox::MessageId;
-use jojobot_domain::usage::{CallKey, CallOutcome};
+use jojobot_domain::usage::{Call, CallOutcome};
 
 /// The recorder's seed is emitted by the real writer, with no legacy claim rows.
 /// Scaling must retain that seed and grow the claims, revisions and key trails
@@ -215,38 +217,26 @@ async fn seed_a_recording(pool: &sqlx::MySqlPool) {
             now,
         ))
         .await;
-    let sessions =
-        jojobot_domain::log::sessions::Sessions::over_log(fixture.writer().family_port())
-            .serialised_by(fixture.writer().serial());
-    let run = sessions
-        .begin(
-            Begin {
-                run: RunId("abc123".into()),
-                bot: bot.clone(),
-                focus: "Load the kettle".into(),
-                started_at: now,
-                timezone: None,
-                started_on: None,
-                charter_told: None,
-            },
-            now,
-        )
-        .await
-        .expect("the seed run begins");
-    let refused = sessions
-        .count(
-            vec![Counted::Call(CallKey {
-                bot: Some(bot),
-                day: jiff::civil::date(2026, 7, 1),
-                verb: "capture".into(),
-                outcome: CallOutcome::Landed,
-                run: Some(run.0),
-            })],
-            now,
-        )
-        .await
-        .expect("the seed call is counted");
-    assert!(refused.is_empty(), "{refused:?}");
+    let run = RunId("abc123".into());
+    let begin = Begin {
+        run: run.clone(),
+        bot: bot.clone(),
+        focus: "Load the kettle".into(),
+        started_at: now,
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    };
+    let runs = jojobot_adapters::testing::runs_of(&fixture.writer());
+    runs.begin(begin).await;
+    let call = Call {
+        bot: Some(bot),
+        verb: "capture".into(),
+        outcome: CallOutcome::Landed,
+        run: Some(run.0),
+    };
+    runs.count(vec![Counted::Call(call, jiff::civil::date(2026, 7, 1))])
+        .await;
     fixture.writer().drain().await;
 }
 

@@ -218,13 +218,9 @@ fn session_boundary(state: &Projection, member: &Member) -> Option<String> {
         },
         _ => return None,
     };
-    let bot = jojobot_domain::log::sessions::session(&state.sessions, run)
-        .ok()?
-        .bot;
     let bot = state
         .claims
-        .handle(&bot)
-        .map_or(bot.0, |handle| handle.to_string());
+        .called(&state.sessions.written(&run.0).ok()?.bot);
     Some(format!("session {} ({bot}) {how}", run.0))
 }
 
@@ -563,18 +559,13 @@ impl Seam {
                 "the log already holds a completed claims import".into(),
             ));
         }
-        let sessions = jojobot_domain::log::sessions::prepare_import_complete(&Default::default())
-            .map_err(|error| LedgerError::Refused(error.to_string()))?;
         let members = claims
             .into_iter()
             .map(Member::Claims)
-            .chain([Member::Mail(finishing(MailEvent::MailImportCompleted, at))])
-            .chain(
-                sessions
-                    .events
-                    .into_iter()
-                    .map(|event| Member::Sessions(finishing(event, at))),
-            )
+            .chain([
+                Member::Mail(finishing(MailEvent::MailImportCompleted, at)),
+                Member::Sessions(finishing(SessionEvent::SessionsImportCompleted, at)),
+            ])
             .collect();
         let members = self.checked(members)?;
         let head = Position(self.rows()?.head_in(tx).await.map_err(refused)?);

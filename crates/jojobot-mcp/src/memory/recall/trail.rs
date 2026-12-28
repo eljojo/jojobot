@@ -4,12 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use jojobot_domain::log::SessionCardId;
 use jojobot_domain::log::claims::Thing;
-use jojobot_domain::log::sessions as runs;
 use jojobot_domain::memory::{ClaimWrite, EntityVersion, FieldWrite};
 use jojobot_domain::session::history::{ChangeKind, JOURNAL};
-use jojobot_domain::session::{SessionError, mention, told_in_words};
+use jojobot_domain::session::{mention, told_in_words};
 use serde_json::{Map, Value, json};
 
 use super::show::{Row, Show};
@@ -90,22 +88,21 @@ impl Show<'_> {
 
     /// The history the call asked of a run: the changes of one field, or the wordings of the
     /// journal entries that were written more than once.
-    pub(super) fn run_trail(&self, run: &EntityId, row: &mut Row) -> Result<(), SessionError> {
+    pub(super) fn run_trail(&self, run: &EntityId, row: &mut Row) {
         let Some(graph::Trace::Key(key)) = self.trace else {
-            return Ok(());
+            return;
         };
         let view = self.now.view();
-        let run = runs::session_by_card(view.sessions, &SessionCardId(run.slug().into()))?;
+        let run = view.sessions.run(run.slug()).expect("the run was selected");
         let mut writes = Vec::new();
         if key == JOURNAL {
-            for entry in &run.entries {
-                let wordings = runs::journal_history(view.sessions, &run.run, &entry.id)?;
-                let of = wordings.len();
-                writes.extend(wordings.into_iter().filter(|_| of > 1).map(|wording| {
+            for entry in run.entries.iter().filter(|entry| !entry.before.is_empty()) {
+                let of = entry.before.len() + 1;
+                writes.extend(entry.wordings().zip(1..).map(|(wording, revision)| {
                     let mut said = json!({
                         "entry": entry.id.as_str(),
                         "of": of,
-                        "revision": wording.revision,
+                        "revision": revision,
                         "text": mention::rendered_in(view.claims, &wording.text),
                         "written_at": wording.written_at.to_string(),
                     });
@@ -117,9 +114,9 @@ impl Show<'_> {
             }
             writes.sort_by_key(|(at, _)| *at);
         } else {
-            let changes = runs::session_history(view.sessions, &run.run)?;
             let of_key = |kind: &ChangeKind| kind.field() == key;
-            for change in changes
+            for change in run
+                .changes
                 .iter()
                 .filter(|change| change.changed.as_ref().is_some_and(of_key))
             {
@@ -142,7 +139,6 @@ impl Show<'_> {
         }
         let writes = writes.into_iter().map(|(_, said)| said).collect();
         row.put("history", block("key", key.as_str(), "writes", writes));
-        Ok(())
     }
 }
 

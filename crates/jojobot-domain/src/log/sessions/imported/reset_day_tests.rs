@@ -1,6 +1,5 @@
 //! Which day a reset lands on, and how a change is picked from a run's writes.
 
-use super::history::{ChangeKind, SessionChange};
 use super::*;
 
 fn at(second: i64) -> Timestamp {

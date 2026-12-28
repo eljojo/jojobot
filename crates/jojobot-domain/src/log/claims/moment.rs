@@ -13,7 +13,7 @@ use super::reads_handle::{
 use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
 use crate::log::projection::{FamilyImage, FamilyView};
-use crate::log::sessions::{Summary, reads_active, summary_named};
+use crate::log::sessions::Run;
 use crate::memory::graph::{ChildCounts, REPLACEMENT_CHAIN_BOUND, decision_order};
 use crate::memory::{
     self as memory, Damaged, Entity, EntityId, EntityKind, EntityVersion, Fact, FieldAges,
@@ -133,7 +133,7 @@ impl Moment {
     }
 
     /// What a run is served as: one that went quiet reads as abandoned.
-    pub fn state_of(&self, run: &Summary) -> SessionState {
+    pub fn state_of(&self, run: &Run) -> SessionState {
         run.read_state(self.at, self.stated)
     }
 
@@ -233,8 +233,8 @@ impl<'m> Thing<'m> {
         }
         if self.is(EntityKind::ROLE)
             && let Some(holder) = fields.get(ROLE_HOLDER)
-            && let Ok(Some(run)) = summary_named(&now.held.sessions, holder)
-            && now.state_of(&run) == SessionState::Abandoned
+            && let Ok(run) = now.held.sessions.written(holder)
+            && now.state_of(run) == SessionState::Abandoned
         {
             fields.retain(|key, _| {
                 ![ROLE_HOLDER, ROLE_CLAIMED_AT, ROLE_AGENT].contains(&key.as_str())
@@ -245,7 +245,10 @@ impl<'m> Thing<'m> {
 
     /// Whether the thing holds a `working_on` whose session is gone.
     pub fn hides_working_on(&self) -> bool {
-        let live = |run: &String| reads_active(&self.now.held.sessions, run, self.now.at);
+        let live = |run: &String| {
+            let held = self.now.held.sessions.written(run);
+            held.is_ok_and(|held| held.read_state(self.now.at, None) == SessionState::Active)
+        };
         let writer = self.now.held.working_on_writers.get(&self.row.id);
         writer.is_some_and(|run| !run.as_ref().is_some_and(live))
     }

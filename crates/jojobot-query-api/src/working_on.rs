@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::{Moment, Reads, Thing};
-use jojobot_domain::log::sessions::summary_named;
 use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, MemoryError, kinds, mention};
 
 /// One time a bot said what it was working on.
@@ -58,14 +57,14 @@ fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declarati
             Some(run) => Some(run.clone()),
             None => run_of_its_claim(now, &writes, at)?,
         };
-        let run = run.and_then(|run| summary_named(now.view().sessions, &run).ok().flatten());
+        let run = run.and_then(|run| now.view().sessions.written(&run).ok());
         // A page links a run under its bot, so a run of another bot is no run of this one.
         let run = run.filter(|run| now.survivor(&run.bot) == &bot.object);
         found.push(Declaration {
             bot: bot.row.id.clone(),
             live: at + 1 == writes.len() && live_on.as_deref() == Some(handle.as_str()),
             on: handle,
-            run: run.and_then(|run| run.sid),
+            run: run.map(|run| run.run.0.clone()),
             at: write.written_at,
         });
     }

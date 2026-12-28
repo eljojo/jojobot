@@ -1,16 +1,21 @@
-//! **Runs as a case sets them up**: one rule of the runs at a time, straight on the log. A served
-//! build writes a run through a whole decision and has none of these. A room build has them, to
-//! write the history of a house bot.
+//! Runs as a case puts them on the log past the verbs: over the same memory and the same writer.
 
 use jiff::{Timestamp, civil::Date};
 
-use super::handle::owner_of;
-use super::{IssueKey, Run, Sessions, Started, State, Verifier, Window};
-use crate::log::projection::Member;
+use super::{Change, Run, SessionEvent, Started, State, Verifier};
+use crate::actor::Actor;
+use crate::log::claims::turn::{Counted, Turn};
+use crate::log::claims::{Reads, State as Claims, Writes};
+use crate::log::projection::FamilyView;
 use crate::log::{ObjectId, RunId, SessionCardId};
-use crate::memory::EntityId;
-use crate::session::mention::stored_in;
-use crate::session::{EntryId, NewEntry, RetiredBy, SessionError, SessionId, SessionState};
+use crate::memory::{EntityId, MemoryError};
+use crate::session::{EntryId, RetiredBy, SessionState};
+
+#[derive(Clone)]
+pub struct Runs {
+    pub reads: Reads,
+    pub writes: Writes,
+}
 
 /// A run to begin. Its name is its card's id too.
 #[derive(Debug, Clone)]
@@ -25,224 +30,159 @@ pub struct Begin {
     pub charter_told: Option<Timestamp>,
 }
 
-impl Sessions {
-    /// Begin a run.
-    pub async fn begin(&self, begin: Begin, at: Timestamp) -> Result<RunId, SessionError> {
-        let run = Some(begin.run.0.clone());
-        self.log()
-            .execute(run, at, Member::Sessions, move |view| {
-                let started = Started {
-                    card: SessionCardId(begin.run.0.clone()),
-                    run: begin.run,
-                    bot: owner_of(view.claims, &begin.bot)?.clone(),
-                    // A focus carrying the stored mark stays as sent: the verb that brought it
-                    // refuses it in its own words.
-                    focus: stored_in(view.claims, &begin.focus).unwrap_or(begin.focus),
-                    started_at: begin.started_at,
-                    timezone: begin.timezone,
-                    started_on: begin.started_on,
-                };
-                match begin.charter_told {
-                    Some(told) => super::prepare_begin(view.sessions, started, told),
-                    None => super::prepare_start(view.sessions, started),
-                }
-            })
-            .await
+impl Runs {
+    pub fn ask<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> T {
+        self.reads.over(read).expect("the runs are read")
     }
 
-    /// Keep the key a boot handed out, for a run that has not written yet.
-    pub async fn issue_key(
-        &self,
-        run: RunId,
-        bot: EntityId,
-        key_hash: String,
-        (timezone, day): (Option<String>, Option<Date>),
-        at: Timestamp,
-    ) -> Result<RunId, SessionError> {
-        self.log()
-            .execute(None, at, Member::Sessions, move |view| {
-                let issue = IssueKey {
-                    run,
-                    bot: owner_of(view.claims, &bot)?.clone(),
-                    verifier: Verifier::try_from(key_hash).map_err(SessionError::Refused)?,
-                    minted_at: at,
-                    timezone,
-                    day,
-                };
-                super::prepare_issue_key(view.sessions, issue)
-            })
-            .await
+    /// Every run that wrote, whosever it is, newest first.
+    pub fn all(&self) -> Vec<Run> {
+        self.ask(|view| view.sessions.all().into_iter().cloned().collect())
     }
 
-    /// **A run and the key that opens it**, straight into the log and past the writer's queue, for a
-    /// case that sets a run up outside its own runtime. A run that has written is given the key.
-    pub async fn stage_key(
-        &self,
-        run: RunId,
-        bot: EntityId,
-        key: &str,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        let prepared = self.ask(|view| {
-            if view.sessions.runs.contains_key(&run) {
-                let (by, key) = (RetiredBy::Resumed, Verifier::of(key));
-                let rekeyed = super::prepare_rekey(view.sessions, &run, by, key, at, None)?;
-                return Ok(rekeyed.events);
+    /// The runs of one bot, newest first.
+    pub fn of(&self, bot: &str) -> Vec<Run> {
+        let runs = |view: FamilyView<'_>| {
+            let owner = view.claims.resolve(bot)?;
+            Some(view.sessions.of(owner).into_iter().cloned().collect())
+        };
+        self.ask(runs).unwrap_or_default()
+    }
+
+    async fn turn(&self, act: impl FnOnce(&mut Turn<'_>) + Send + 'static) {
+        let act = move |turn: &mut Turn<'_>| {
+            act(turn);
+            Ok::<_, MemoryError>(((), String::new()))
+        };
+        let by = Actor::System("jojobot".into());
+        self.writes
+            .decide(by, None, act)
+            .await
+            .expect("the log takes the events");
+    }
+
+    /// Put what `events` makes of the State on the log.
+    pub async fn put<E>(&self, events: E)
+    where
+        E: FnOnce(&State, &Claims) -> Vec<SessionEvent> + Send + 'static,
+    {
+        let put = |turn: &mut Turn<'_>| {
+            for event in events(&turn.runs, &turn.now) {
+                turn.file(event).expect("the event applies");
             }
-            let owner = owner_of(view.claims, &bot).cloned();
-            let issue = IssueKey {
-                run,
-                // A case may have a run of a bot nothing has made.
-                bot: owner.unwrap_or(ObjectId(bot.0)),
-                verifier: Verifier::of(key),
-                minted_at: at,
-                timezone: None,
-                day: None,
+        };
+        self.turn(put).await;
+    }
+
+    pub async fn begin(&self, begin: Begin) {
+        self.put(move |_, claims| {
+            // A case may have a run of a bot nothing has made.
+            let bot = claims.resolve(begin.bot.as_str()).cloned();
+            let started = Started {
+                card: SessionCardId(begin.run.0.clone()),
+                run: begin.run.clone(),
+                bot: bot.unwrap_or(ObjectId(begin.bot.0)),
+                focus: begin.focus,
+                started_at: begin.started_at,
+                timezone: begin.timezone,
+                started_on: begin.started_on,
             };
-            Ok(super::prepare_issue_key(view.sessions, issue)?.events)
-        })?;
-        let event = |event| Member::Sessions(crate::log::Event::new("", 0, None, event));
-        let members = prepared.into_iter().map(event).collect();
-        let staged = self.log().port.submit(members, at).await;
-        staged.map_err(|error| SessionError::Store(error.to_string()))
-    }
-
-    /// Give a run another key, as a boot that takes it up does.
-    pub async fn rekey(
-        &self,
-        run: &RunId,
-        by: RetiredBy,
-        key_hash: String,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        self.to_run(run, at, move |view, run| {
-            let key = Verifier::try_from(key_hash).map_err(SessionError::Refused)?;
-            super::prepare_rekey(view.sessions, run, by, key, at, None)
+            let told = begin.charter_told.map(|told| SessionEvent::SessionChanged {
+                run: begin.run,
+                change: Change::CharterTold(told),
+                at: begin.started_at,
+            });
+            [SessionEvent::SessionStarted(started)]
+                .into_iter()
+                .chain(told)
+                .collect()
         })
-        .await
+        .await;
     }
 
-    /// Keep the day a run says it is in.
-    pub async fn stated_day(
-        &self,
-        run: &RunId,
-        day: Date,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        self.to_run(run, at, move |view, run| {
-            super::prepare_stated_day(view.sessions, run, Some(day), at)
+    /// Append an entry the run wrote at `at`.
+    pub async fn say(&self, run: &str, text: &str, at: Timestamp) {
+        let (run, text) = (RunId(run.into()), text.to_string());
+        self.put(move |runs, _| {
+            let ordinal = runs.run(&run.0).expect("the run is held").entries.len() as u64 + 1;
+            vec![SessionEvent::JournalEntryWritten {
+                run,
+                entry: EntryId(format!("e{ordinal}")),
+                ordinal,
+                at,
+                on: None,
+                text,
+                beat: None,
+                closing: false,
+                closing_focus: None,
+            }]
         })
-        .await
+        .await;
     }
 
-    /// Every run, whosever it is, newest first.
-    pub fn all(&self) -> Result<Vec<Run>, SessionError> {
-        self.ask(|view| super::all_sessions(view.sessions))
-    }
-
-    /// Append an entry as it stands.
-    pub async fn append(
-        &self,
-        run: &RunId,
-        entry: EntryId,
-        new: NewEntry,
-        at: Timestamp,
-    ) -> Result<EntryId, SessionError> {
-        self.to_run(run, at, move |view, run| {
-            super::prepare_append(view.sessions, run, entry, new)
+    /// Give a run another key, as a boot that takes it up does, or its first one.
+    pub async fn key(&self, run: &str, key: &str, at: Timestamp) {
+        let (run, key) = (RunId(run.into()), Verifier::of(key));
+        self.put(move |runs, _| {
+            let held = runs.run(&run.0).expect("the run is held");
+            vec![match held.key.clone() {
+                Some(verifier) => {
+                    let (by, replaced_by) = (RetiredBy::Resumed, Some(key));
+                    SessionEvent::SessionKeyRetired {
+                        run,
+                        verifier,
+                        by,
+                        at,
+                        replaced_by,
+                    }
+                }
+                None => {
+                    let bot = held.bot.clone();
+                    SessionEvent::SessionKeyIssued {
+                        run,
+                        bot,
+                        verifier: key,
+                        minted_at: at,
+                    }
+                }
+            }]
         })
-        .await
+        .await;
     }
 
-    /// Rewrite the newest entry the run wrote itself.
-    pub async fn amend_last(
-        &self,
-        run: &RunId,
-        text: String,
-        at: Timestamp,
-    ) -> Result<EntryId, SessionError> {
-        self.to_run(run, at, move |view, run| {
-            let text = stored_in(view.claims, &text)?;
-            super::prepare_amend_last(view.sessions, run, &text, at)
+    /// Note a run of `bot` that has a key and has written nothing.
+    pub async fn note(&self, run: &str, bot: &str, key: &str, at: Timestamp) {
+        let (run, bot, verifier) = (RunId(run.into()), bot.to_string(), Verifier::of(key));
+        self.put(move |_, claims| {
+            let bot = claims.resolve(&bot).cloned().unwrap_or(ObjectId(bot));
+            vec![SessionEvent::SessionKeyIssued {
+                run,
+                bot,
+                verifier,
+                minted_at: at,
+            }]
         })
-        .await
+        .await;
     }
 
-    pub async fn close(
-        &self,
-        run: &RunId,
-        to: SessionState,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        self.to_run(run, at, move |view, run| {
-            super::prepare_close(view.sessions, run, to, None, at)
-        })
-        .await
+    pub async fn abandon(&self, run: &str, at: Timestamp) {
+        let state = SessionState::Abandoned;
+        let change = Change::State {
+            state,
+            by: None,
+            displaced_by: None,
+        };
+        let run = RunId(run.into());
+        self.put(move |_, _| vec![SessionEvent::SessionChanged { run, change, at }])
+            .await;
     }
 
-    /// Offer a wrapped run's window under `code`, of which the log keeps the hash.
-    pub async fn offer_window(
-        &self,
-        run: &RunId,
-        code: &str,
-        at: Timestamp,
-    ) -> Result<(), SessionError> {
-        let code = Verifier::of(code);
-        self.to_run(run, at, move |view, run| {
-            let offered = Window::Offered(code);
-            super::prepare_wrap_window(view.sessions, run, offered, at)
-        })
-        .await
+    pub async fn count(&self, counted: Vec<Counted>) {
+        let count = |turn: &mut Turn<'_>| {
+            counted
+                .into_iter()
+                .for_each(|one| turn.count(one).expect("the count is kept"));
+        };
+        self.turn(count).await;
     }
-
-    /// Restart the running total of what a run was served.
-    pub async fn reset_served(&self, run: &RunId, at: Timestamp) -> Result<u64, SessionError> {
-        self.to_run(run, at, move |view, run| {
-            super::prepare_reset_served(view.sessions, run, &[], at)
-        })
-        .await
-    }
-
-    /// The run of a card, its words as the log stores them.
-    pub fn by_card(&self, card: &SessionId) -> Result<Run, SessionError> {
-        let card = SessionCardId(card.as_str().to_string());
-        self.ask(|view| super::session_by_card(view.sessions, &card))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyView {
-    pub run: RunId,
-    pub bot: crate::log::ObjectId,
-    pub verifier: Verifier,
-    pub minted_at: Timestamp,
-    pub zone: Option<String>,
-    pub day: Option<Date>,
-}
-
-pub fn key_verifiers(state: &State, now: Timestamp) -> Vec<KeyView> {
-    state
-        .keys
-        .iter()
-        .filter(|(run, _)| super::reads::fresh(state, run, now))
-        .filter_map(|(run, key)| {
-            Some(KeyView {
-                run: run.clone(),
-                bot: key.bot.clone(),
-                verifier: key.verifier.clone()?,
-                minted_at: key.minted_at,
-                zone: key.timezone.clone(),
-                day: key.day,
-            })
-        })
-        .collect()
-}
-
-pub fn minted_without_a_card(state: &State, now: Timestamp) -> Vec<KeyView> {
-    let mut keys: Vec<_> = key_verifiers(state, now)
-        .into_iter()
-        .filter(|k| !state.runs.contains_key(&k.run))
-        .collect();
-    keys.sort_by(|a, b| (a.minted_at, &a.run).cmp(&(b.minted_at, &b.run)));
-    keys
 }

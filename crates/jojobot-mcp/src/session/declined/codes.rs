@@ -11,9 +11,7 @@ session_refusal_code, SESSION_REFUSAL_CODES, session_lane, SessionError;
     InvalidEntry(..) => CHANGE, CLIENT;
     UnknownSession { .. } => CHANGE, CLIENT;
     Closed { .. } => CHANGE, CLIENT;
-    NotWrapped { .. } => CHANGE, CLIENT;
     NoEntries { .. } => CHANGE, CLIENT;
-    NotABeat { .. } => CHANGE, CLIENT;
     Store(..) => RETRY, SERVER;
     // Stored data that does not read is damage the same call meets again, so it is a
     // person's, whichever field holds it.

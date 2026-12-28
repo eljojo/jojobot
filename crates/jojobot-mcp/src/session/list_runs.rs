@@ -92,77 +92,23 @@ impl Jojobot {
             .moment(self.clock().now(), caller.day)
             .map_err(crate::answer::lane_error)?;
         let asker = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
-        let read = match jojobot_query_api::runs_of(&now, &asker, &caller.bot, 0) {
-            Ok(read) => read,
-            Err(jojobot_query_api::RunsFailed::Unreadable(e)) => {
-                return Err(crate::answer::lane_error(e));
-            }
-            // A bot asking for its own runs is never refused them.
-            Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
-        };
+        // A bot asking for its own runs is never refused them.
+        let read = jojobot_query_api::runs_of(&now, &asker, &caller.bot).unwrap_or_default();
         // **A run whose imported record could not be read is listed after the runs
         // that read**, named with why and with no moment (rule 130).
-        let runs: Vec<Listed> = read
-            .summaries
-            .into_iter()
-            .map(Listed::Run)
-            .chain(read.unreadable.into_iter().map(Listed::Damaged))
-            .collect();
+        let damaged = read
+            .iter()
+            .flat_map(|run| &run.unreadable)
+            .map(named_unreadable);
+        let runs: Vec<serde_json::Value> = read.iter().map(listed).chain(damaged).collect();
         // `limit` is the size of a page and `offset` is how many runs the caller
         // has already read, so a page is a window of the ordered list and the
         // ceiling can make it shorter.
         let held = runs.len();
         let limit = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
         let offset = args.offset.map_or(0, |o| o as usize);
-        let page: Vec<_> = runs.into_iter().skip(offset).take(limit).collect();
-
-        // **What each run on the page called and was refused**, in one read of the
-        // runs on it.
-        let calls = page
-            .iter()
-            .filter_map(|listed| match listed {
-                Listed::Run(run) => Some(run),
-                Listed::Damaged(_) => None,
-            })
-            .map(|run| jojobot_domain::log::sessions::run_calls(now.view().sessions, &run.run))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(crate::answer::lane_error)?
-            .concat();
-
-        // **Rendered first, so the page can be filled against the ceiling.**
-        let rendered: Vec<PageItem> = page
-            .iter()
-            .map(|listed| {
-                let session = match listed {
-                    Listed::Damaged(damaged) => return PageItem::new(named_unreadable(damaged)),
-                    Listed::Run(session) => session,
-                };
-                let mut json = serde_json::json!({
-                    // **The run's public name, read off the record — never
-                    // minted, and never a key.** A key is shown once, to the
-                    // run it opens. A card written before names were kept goes
-                    // by its own id.
-                    "run": session.run_name(),
-                    "working_on": session.focus,
-                    "state": session.state.as_token(),
-                    "started_at": session.started_at.to_string(),
-                    "last_beat": session.last_beat.to_string(),
-                    "entry_count": session.entry_count,
-                    "served_since_compaction": served_json(session.served_chars),
-                    "served_lifetime": served_json(session.served_lifetime()),
-                    "compactions": session.compactions,
-                });
-                // **A run with no count kept has no totals, and says nothing**
-                // rather than saying none: the counts began after the first runs.
-                let verbs = jojobot_domain::usage::run_verbs(&calls, &session.run);
-                if !verbs.is_empty() {
-                    let (made, refused) = jojobot_domain::usage::call_totals(&verbs);
-                    json["calls"] = made.into();
-                    json["refused"] = refused.into();
-                }
-                PageItem::new(json)
-            })
-            .collect();
+        let page = runs.into_iter().skip(offset).take(limit);
+        let rendered: Vec<PageItem> = page.map(PageItem::new).collect();
 
         let core = serde_json::json!({
             "bot": caller.bot.as_str(),
@@ -192,10 +138,28 @@ impl Jojobot {
     }
 }
 
-/// **One entry of the list**: a run that read, or an imported record that could not.
-enum Listed {
-    Run(jojobot_domain::log::sessions::Summary),
-    Damaged(jojobot_domain::log::sessions::Unreadable),
+/// One run of the list, by the name others call it, and never by a key.
+fn listed(run: &jojobot_query_api::Listed<'_>) -> serde_json::Value {
+    let mut json = serde_json::json!({
+        "run": run.run.0,
+        "working_on": run.focus,
+        "state": run.state.as_token(),
+        "started_at": run.started_at.to_string(),
+        "last_beat": run.last_beat().to_string(),
+        "entry_count": run.entries.len(),
+        "served_since_compaction": served_json(run.served),
+        "served_lifetime": served_json(run.served_lifetime()),
+        "compactions": run.resets.len(),
+    });
+    // **A run with no count kept has no totals, and says nothing** rather than saying none: the
+    // counts began after the first runs.
+    let verbs = jojobot_domain::usage::run_verbs(run);
+    if !verbs.is_empty() {
+        let (made, refused) = jojobot_domain::usage::call_totals(&verbs);
+        json["calls"] = made.into();
+        json["refused"] = refused.into();
+    }
+    json
 }
 
 /// **A run whose imported record cannot be read, named with why and with no moment**

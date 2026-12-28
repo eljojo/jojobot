@@ -38,7 +38,6 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
         stack.search.clone(),
-        stack.harness.sessions.clone(),
     );
     // The store is fine and the set is not loaded — what `main` tolerates when
     // the store was unreachable at startup, and serves anyway.

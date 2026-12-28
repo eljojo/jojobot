@@ -816,9 +816,8 @@ async fn serve(operator: &str) -> Served {
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: stack.harness.sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            stack.harness.sessions.clone(),
+            stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),

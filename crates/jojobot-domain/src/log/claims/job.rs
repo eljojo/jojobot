@@ -21,7 +21,7 @@ use super::{ClaimSize, State};
 use crate::actor::Actor;
 use crate::log::RunId;
 use crate::log::projection::FamilyView;
-use crate::memory::{EntityId, Fact, MemoryError};
+use crate::memory::{EntityId, Fact};
 
 /// A boot rendered from the writer's held families, with no reads outside them.
 pub type BootMeasure = dyn Fn(FamilyView<'_>, &EntityId) -> Option<super::BootSize> + Send + Sync;
@@ -42,27 +42,18 @@ pub struct CaptureJob {
     pub boot: Option<Arc<BootMeasure>>,
 }
 
-/// **Which bot each run belongs to, read from the sessions State** at the position
-/// the claims are read at. A run no card answers to names nobody. A read that fails
-/// refuses the write: a run whose bot was never read is not a run with no bot
-/// (rule 130).
+/// Which bot each run belongs to. A run that no record answers to names nobody.
 pub fn run_bots(
     view: &FamilyView<'_>,
     runs: impl IntoIterator<Item = RunId>,
-) -> Result<std::collections::BTreeMap<RunId, EntityId>, MemoryError> {
-    let mut bots = std::collections::BTreeMap::new();
-    for run in runs {
-        let found = crate::log::sessions::run_named(view.sessions, &run.0).map_err(|error| {
-            MemoryError::Store(format!(
-                "the bot of the run {} could not be read: {error}",
-                run.0
-            ))
-        })?;
-        if let Some(bot) = found.and_then(|found| view.claims.handle(&found.bot)) {
-            bots.insert(run, bot);
-        }
-    }
-    Ok(bots)
+) -> std::collections::BTreeMap<RunId, EntityId> {
+    let bot = |run: RunId| {
+        let bot = view
+            .claims
+            .handle(&view.sessions.written(&run.0).ok()?.bot)?;
+        Some((run, bot))
+    };
+    runs.into_iter().filter_map(bot).collect()
 }
 
 tokio::task_local! {

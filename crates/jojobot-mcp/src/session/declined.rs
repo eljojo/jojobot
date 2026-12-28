@@ -59,24 +59,6 @@ pub(crate) fn session_declined(e: SessionError, sid: &str) -> Result<Answer, Mcp
     })
 }
 
-/// **The refusal for a read of ANOTHER run than the caller's own**: a history or a
-/// chronology the caller asked for by the run's address. `sid` names the caller,
-/// and a refusal about stored damage must direct the repair at the run that is
-/// damaged, so an unreadable record is answered for `target`; every other kind
-/// is the caller's own refusal.
-pub(crate) fn session_declined_for(
-    e: SessionError,
-    target: &jojobot_domain::session::SessionId,
-    sid: &str,
-) -> Result<Answer, McpError> {
-    match e {
-        SessionError::Unreadable { what } => {
-            Ok(crate::session::window::run_unreadable(target, &what))
-        }
-        other => session_declined(other, sid),
-    }
-}
-
 fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError> {
     let code = session_refusal_code(&e);
     let word = session_lane(&e).0;
@@ -107,9 +89,9 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError>
             displaced_by: Some(by),
             ..
         } => {
-            let (by, operator) = match by.as_str().strip_prefix("op:") {
+            let (by, operator) = match by.0.strip_prefix("op:") {
                 Some(run) => (run, " at the operator's word"),
-                None => (by.as_str(), ""),
+                None => (by.0.as_str(), ""),
             };
             blocked(
                 sid,
@@ -163,20 +145,6 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<Answer, McpError>
             )
             .into(),
         ),
-        SessionError::NotABeat { attempted, session } => blocked(
-            &attempted.clone(),
-            format!(
-                "Nothing was written. Entry '{attempted}' on session '{session}' is one the \
-                 session recorded itself, and those are append-only wherever they sit. Only the \
-                 session's newest own entry can be amended, through amend_journal."
-            )
-            .into(),
-        ),
-        // **A malformed id or entry is a caller mistake, so it is an answer**
-        // (rule 68). The validator's own sentence says which fault it is and
-        // what the rule is, and it is carried rather than restated: a focus
-        // alone has three ways to be refused and the validators gain more, so
-        // naming them here would be a catalogue that goes stale (rule 106).
         SessionError::InvalidId(_) | SessionError::InvalidEntry(_) => blocked(
             "",
             format!(

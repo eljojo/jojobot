@@ -13,9 +13,12 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::sessions::{Counted, Sessions};
-use jojobot_domain::usage::{Call, CallKey, CountDay, Counter};
+use jojobot_domain::log::claims::turn::{Counted, Turn};
+use jojobot_domain::log::claims::{Unkept, Writes};
+use jojobot_domain::memory::instance::frame_of_state;
+use jojobot_domain::usage::{Call, CountDay, Counter};
 use tokio::sync::{mpsc, oneshot};
 
 /// The most one batch holds, so a long lane cannot hold the writer for long.
@@ -32,16 +35,16 @@ enum Work {
 }
 
 pub struct Counting {
-    log: Sessions,
+    writes: Writes,
     clock: Clock,
     /// Opened by the first count, so assembly needs no executor.
     lane: OnceLock<mpsc::UnboundedSender<Work>>,
 }
 
 impl Counting {
-    pub fn new(log: Sessions, clock: Clock) -> Self {
+    pub fn new(writes: Writes, clock: Clock) -> Self {
         Self {
-            log,
+            writes,
             clock,
             lane: OnceLock::new(),
         }
@@ -50,7 +53,7 @@ impl Counting {
     fn queue(&self, work: Work) {
         let lane = self.lane.get_or_init(|| {
             let (sender, mut queued) = mpsc::unbounded_channel::<Work>();
-            let (log, clock) = (self.log.clone(), self.clock);
+            let (writes, clock) = (self.writes.clone(), self.clock);
             tokio::spawn(async move {
                 while let Some(first) = queued.recv().await {
                     let mut batch = vec![first];
@@ -62,7 +65,7 @@ impl Counting {
                         }
                     }
                     // One batch that panics must not stop the lane for every later one.
-                    let ran = AssertUnwindSafe(flush(&log, clock, batch))
+                    let ran = AssertUnwindSafe(flush(&writes, clock, batch))
                         .catch_unwind()
                         .await;
                     if ran.is_err() {
@@ -100,43 +103,45 @@ impl Counter for Counting {
     }
 }
 
-/// Write the counts of one batch as one append, then release the waiters it holds.
-async fn flush(log: &Sessions, clock: Clock, batch: Vec<Work>) {
-    let zone = log
-        .read(|view| jojobot_domain::memory::instance::frame_of_state(view.claims))
-        .unwrap_or(jiff::tz::TimeZone::UTC);
-    // A backlog may cross midnight; the answer's moment fixes its accounting day.
-    let date_of = |when| match when {
-        CountDay::Known(day) => day,
-        CountDay::Answered(moment) => clock.day_of(moment, &zone),
-    };
-    let (mut counts, mut settled) = (Vec::new(), Vec::new());
+/// Write the counts of one batch as one append, then release the waiters it holds. A count that
+/// is refused stops none of the others.
+async fn flush(writes: &Writes, clock: Clock, batch: Vec<Work>) {
+    let mut settled = Vec::new();
+    let mut counts = Vec::new();
     for work in batch {
         match work {
-            Work::Call(call, when) => counts.push(Counted::Call(CallKey {
-                bot: call.bot,
-                day: date_of(when),
-                verb: call.verb,
-                outcome: call.outcome,
-                run: call.run,
-            })),
-            Work::Served { run, chars, day } => counts.push(Counted::Served {
-                run,
-                chars,
-                day: date_of(day),
-            }),
             Work::Settle(done) => settled.push(done),
+            count => counts.push(count),
         }
     }
-    if !counts.is_empty() {
-        match log.count(counts, clock.now()).await {
-            Ok(refused) => {
-                for error in refused {
-                    tracing::warn!(%error, "a count was refused by the sessions State");
-                }
+    let count = move |turn: &mut Turn<'_>| {
+        let zone = frame_of_state(&turn.now);
+        // A backlog may cross midnight; the answer's moment fixes its accounting day.
+        let date_of = |when| match when {
+            CountDay::Known(day) => day,
+            CountDay::Answered(moment) => clock.day_of(moment, &zone),
+        };
+        for work in counts {
+            let counted = match work {
+                Work::Call(call, when) => Counted::Call(call, date_of(when)),
+                Work::Served { run, chars, day } => Counted::Served {
+                    run,
+                    chars,
+                    day: date_of(day),
+                },
+                Work::Settle(_) => continue,
+            };
+            if let Err(error) = turn.count(counted) {
+                tracing::warn!(%error, "a count was refused by the sessions State");
             }
-            Err(error) => tracing::warn!(%error, "a batch of counts was not written"),
         }
+        Ok::<_, Unkept>(((), String::new()))
+    };
+    if let Err(error) = writes
+        .decide(Actor::System("jojobot".into()), None, count)
+        .await
+    {
+        tracing::warn!(%error, "a batch of counts was not written");
     }
     for done in settled {
         let _ = done.send(());

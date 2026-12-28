@@ -72,7 +72,7 @@ impl Jojobot {
             Ok(told) => told,
             Err(refused) => return self.run_declined("amend_journal", refused, &caller),
         };
-        let (session, said) = (after.id.0.as_str(), entry.text.as_str());
+        let (session, said) = (after.card.0.as_str(), entry.text.as_str());
         let before =
             before.and_then(|run| run.entries.into_iter().find(|held| held.id == entry.id));
         let body = serde_json::json!({ "session": session, "entry": entry_receipt_json(&entry) });

@@ -294,22 +294,16 @@ mod tests {
             .sessions
             .apply(&sessions::SessionEvent::SessionsImportCompleted)
             .unwrap();
-        let decision = sessions::prepare_start(
-            &state.sessions,
-            Started {
-                run: crate::log::RunId("abc123".into()),
-                card: crate::log::SessionCardId("alpha".into()),
-                bot: crate::log::ObjectId("alpha".into()),
-                focus: "working".into(),
-                started_at: late,
-                timezone: Some("UTC".into()),
-                started_on: Some(day),
-            },
-        )
-        .unwrap();
-        for event in decision.events {
-            state.sessions.apply(&event).unwrap();
-        }
+        let started = sessions::SessionEvent::SessionStarted(Started {
+            run: crate::log::RunId("abc123".into()),
+            card: crate::log::SessionCardId("alpha".into()),
+            bot: crate::log::ObjectId("alpha".into()),
+            focus: "working".into(),
+            started_at: late,
+            timezone: Some("UTC".into()),
+            started_on: Some(day),
+        });
+        state.sessions.apply(&started).unwrap();
         assert_eq!(
             state
                 .family_view(super::super::Position(0))

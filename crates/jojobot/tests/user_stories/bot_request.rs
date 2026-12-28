@@ -74,16 +74,7 @@ async fn an_app_binds_a_runtime_to_a_run_and_the_bot_reads_it() {
         )
         .await;
     assert_eq!(status, 200, "{observed}");
-    let runs = || {
-        story
-            .session_log()
-            .read(|view| {
-                let owner = view.claims.resolve("bot:homer").expect("the bot exists");
-                jojobot_domain::log::sessions::sessions_of(view.sessions, owner)
-            })
-            .expect("the sessions State answers")
-            .expect("the bot's runs are readable")
-    };
+    let runs = || story.session_log().of("bot:homer");
     assert!(runs().is_empty());
     for agent in [json!("rt-2"), serde_json::Value::Null] {
         let (refused, run) = story

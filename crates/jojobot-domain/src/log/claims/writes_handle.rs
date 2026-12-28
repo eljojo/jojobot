@@ -23,7 +23,7 @@ use super::{
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
-use crate::log::command::{Log, Prepared};
+use crate::log::command::{Prepared, serially};
 use crate::log::mail::{MailEvent, Post};
 use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::log::watch::{End, Landed, Operation, Rail, Watched};
@@ -41,7 +41,9 @@ use crate::session::{ROLE_HOLDER, renewal_is_due, role_state};
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
 pub struct Writes {
-    log: Log,
+    port: Arc<dyn FamilyPort>,
+    serial: Option<Serial>,
+    watched: Watched,
     clock: Clock,
     /// **A clock a case moves between two writes.** When it is held, each write reads the
     /// clock from it, and the fixed `clock` is the one the handle was made with.
@@ -133,6 +135,20 @@ impl Refuses for MailboxError {
     }
 }
 
+/// **Why a piece of bookkeeping was not kept**: a count, or the moment a charter was read. No caller
+/// asked for it, so it is counted apart from what callers write.
+#[derive(Debug, thiserror::Error)]
+pub enum Unkept {
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
+    #[error(transparent)]
+    Run(#[from] crate::session::SessionError),
+}
+
+impl Refuses for Unkept {
+    const RAIL: Rail = Rail::Bookkeeping;
+}
+
 /// The handle the object an admitted decision revised wears now.
 pub(in crate::log::claims) fn handle_of_revision(
     state: &State,
@@ -160,15 +176,19 @@ impl Writes {
     ) -> impl Future<Output = Result<T, E>> + Send {
         let work = Box::pin(work);
         async move {
-            self.log.has_its_writer().map_err(MemoryError::from)?;
+            // The store refuses such a call from inside, so it is refused before it is asked.
+            if self.serial.is_none() && self.port.needs_the_writer() {
+                let words = "the writes have no writer: build them with serialised_by";
+                return Err(MemoryError::Store(words.into()).into());
+            }
             #[cfg(feature = "testing")]
             if let Some(before) = &self.before {
                 before().await;
             }
             let began = std::time::Instant::now();
-            let answer = self.log.serially(work).await;
+            let answer = serially(self.serial.as_ref(), work).await;
             let end = answer.as_ref().map_or_else(E::end, |_| End::Ok);
-            self.log.watched.ended(Some(rail), operation, end, began);
+            self.watched.ended(rail, operation, end, began);
             answer
         }
     }
@@ -183,7 +203,7 @@ impl Writes {
 
     /// The State the log holds, for a decision that reads it more than once.
     fn lent(&self) -> Lent<'_> {
-        Lent(self.log.port.as_ref())
+        Lent(self.port.as_ref())
     }
 
     /// Run `read` over the State the log holds, or say the State cannot answer.
@@ -197,7 +217,9 @@ impl Writes {
     /// **The handle over the log**: each verb decides over its State and commits through it.
     pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
         Writes {
-            log: Log::new(port, "claims"),
+            port,
+            serial: None,
+            watched: Watched::default(),
             clock,
             hand: None,
             lease_home: None,
@@ -223,7 +245,7 @@ impl Writes {
     /// **Tell `watched` too of each write**: how it ended, and which things it touched when it
     /// landed.
     pub fn watched_by(mut self, watched: Watched) -> Writes {
-        self.log = self.log.watched_by(watched);
+        self.watched = self.watched.and(watched);
         self
     }
 
@@ -258,7 +280,7 @@ impl Writes {
     /// **Run every verb in `serial`**, the writer's queue, with an owned copy of its call. A
     /// handle with none runs a verb in the task that called it.
     pub fn serialised_by(mut self, serial: Serial) -> Writes {
-        self.log = self.log.serialised_by(serial);
+        self.serial = Some(serial);
         self
     }
 }
@@ -276,7 +298,7 @@ impl Writes {
     ) -> Result<T, E> {
         let me = self.clone();
         self.run(E::RAIL, Operation::Write, async move {
-            me.log.port.settle().await.map_err(MemoryError::from)?;
+            me.port.settle().await.map_err(MemoryError::from)?;
             me.decided(by, run, decide).await
         })
         .await
@@ -304,9 +326,8 @@ impl Writes {
                 .await;
         }
         let end = looked.as_ref().map_or_else(MailboxError::end, |_| End::Ok);
-        self.log
-            .watched
-            .ended(Some(Rail::Mailboxes), Operation::Write, end, began);
+        self.watched
+            .ended(Rail::Mailboxes, Operation::Write, end, began);
         looked.map(|looked| looked.answer)
     }
 
@@ -367,7 +388,7 @@ impl Writes {
         if members.is_empty() {
             return Ok(());
         }
-        self.log.port.submit(members, at).await?;
+        self.port.submit(members, at).await?;
         if let (Some(call), Some(key)) = (call, key) {
             call.spend(key);
         }
@@ -384,7 +405,7 @@ impl Writes {
             }
         }
         if let Ok(landed) = self.read(|state| touched_by(state, &change.events)) {
-            self.log.watched.landed(&landed).await;
+            self.watched.landed(&landed).await;
         }
         Ok(())
     }
@@ -421,7 +442,7 @@ impl Writes {
     ) -> Result<Option<Commit>, MemoryError> {
         let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
         self.run(Rail::Requests, Operation::Lookup, async move {
-            me.log.port.settle().await?;
+            me.port.settle().await?;
             let at = me.clock().now();
             let held = |view: FamilyView<'_>| {
                 view.ledger
@@ -438,8 +459,8 @@ impl Writes {
         let me = self.clone();
         let kept = Member::Ledger(LedgerEvent::RequestReceiptRecorded { key, receipt });
         self.run(Rail::Requests, Operation::Fill, async move {
-            me.log.port.settle().await?;
-            Ok(me.log.port.submit(vec![kept], me.clock().now()).await?)
+            me.port.settle().await?;
+            Ok(me.port.submit(vec![kept], me.clock().now()).await?)
         })
         .await
     }
@@ -566,8 +587,8 @@ impl Writes {
         );
         self.decide(Actor::Bot(caller.clone()), run.clone(), move |turn| {
             let reason = mention::prepared_reason(&turn.now, reason.as_deref(), true)?;
-            let mut runs = turn.runs(&folded)?;
-            runs.extend(turn.runs(&survivor)?);
+            let mut runs = turn.runs(&folded);
+            runs.extend(turn.runs(&survivor));
             let request = MergeRequest {
                 runs,
                 folded,
@@ -666,7 +687,7 @@ impl Writes {
         let (me, address) = (self.clone(), address.clone());
         let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
         let edited = self.run(Rail::Memory, Operation::Write, async move {
-            me.log.port.settle().await.map_err(MemoryError::from)?;
+            me.port.settle().await.map_err(MemoryError::from)?;
             if let Some(home) = &me.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
@@ -674,8 +695,7 @@ impl Writes {
                 // The renewal appended nothing: the batch has no events to read the thing from, so
                 // it names the role, which is what the layers re-read.
                 let touched = vec![renewed.home.clone()];
-                me.log
-                    .watched
+                me.watched
                     .landed(&Landed {
                         touched,
                         names_changed: false,

@@ -1,334 +1,187 @@
-use std::collections::{BTreeMap, BTreeSet};
+//! **The runs the log holds**, and the counts of their calls.
+
+use std::collections::BTreeSet;
 
 use jiff::{Timestamp, civil::Date};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Change, SessionEvent, Started, Unreadable, UsageKey, Verifier, Window};
-use crate::log::ObjectId;
+use super::{Change, Entry, Run, SessionEvent, Verifier, Window};
+use crate::log::claims::State as Claims;
 use crate::log::shared_map::SharedMap;
-use crate::log::{RunId, SessionCardId};
-use crate::session::{EntryId, JournalEntry, RetiredBy, SessionState};
+use crate::log::{ObjectId, RunId, SessionCardId};
+use crate::session::history::{ChangeKind, Wording};
+use crate::session::{JournalEntry, MINTED_NOTE_KEPT, RetiredBy, SessionError, SessionState};
+use crate::usage::{CallOutcome, Reset};
 
+/// Why an event cannot apply. No act makes such an event, so a log that holds one is damaged.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ApplyError {
-    #[error("the event names an unknown run: {0:?}")]
+    #[error("the event names a run the State does not hold: {0:?}")]
     UnknownRun(RunId),
-    #[error("the event repeats an identity already held")]
-    IdentityHeld,
-    #[error("the event names an unknown journal entry")]
-    UnknownEntry,
-    #[error("the event has an invalid stored ordinal")]
-    Ordinal,
-    #[error("the event exceeds a counter's range")]
-    Overflow,
+    #[error("the event names an entry the run {0:?} does not hold")]
+    UnknownEntry(RunId),
+    #[error("a run or a key of this name is already held: {0:?}")]
+    Held(RunId),
+    #[error("a call of {0} ended in no way a call ends")]
+    Outcome(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub(super) struct Key {
-    pub bot: ObjectId,
-    pub verifier: Option<Verifier>,
-    pub minted_at: Timestamp,
-    pub retired: Option<(Verifier, RetiredBy, Timestamp)>,
-    pub taken_at: Option<Timestamp>,
-    #[serde(default)]
-    pub taken_on: Option<Date>,
-    pub timezone: Option<String>,
-    pub day: Option<Date>,
-    /// When a run that has not written yet was handed its charter.
-    #[serde(default)]
-    pub charter_told: Option<Timestamp>,
-}
+/// The calls of one verb that ended one way, on one day, by a bot or by nobody.
+pub type Calls = (Option<ObjectId>, Date, String, CallOutcome);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub(super) struct History {
-    pub ordinal: u64,
-    pub kind: Option<String>,
-    pub value: Option<String>,
-    pub at: Option<Timestamp>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub(super) struct Wording {
-    pub ordinal: u64,
-    /// None on the newest wording, whose text is the entry's own.
-    pub text: Option<String>,
-    pub touched: Option<Timestamp>,
-    pub at: Timestamp,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub(super) struct Row {
-    pub started: Started,
-    pub stored_sid: Option<String>,
-    pub state: SessionState,
-    pub agent: Option<String>,
-    pub hosts: BTreeSet<String>,
-    pub stated_day: Option<Date>,
-    pub window: Window,
-    pub wrapped_at: Option<Timestamp>,
-    pub wraps: u64,
-    pub charter_told: Option<Timestamp>,
-    pub displaced_by: Option<RunId>,
-    pub entries: Vec<JournalEntry>,
-    pub entry_ordinals: BTreeMap<EntryId, u64>,
-    pub wordings: BTreeMap<EntryId, Vec<Wording>>,
-    pub history: Vec<History>,
-}
-
-/// Runtime facts only. The family is not a member of projection::State in S1.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct State {
-    pub(super) runs: SharedMap<RunId, Row>,
+    pub(super) runs: SharedMap<RunId, Run>,
+    /// The runs whose handle does not end in their name.
     pub(super) cards: SharedMap<SessionCardId, RunId>,
-    pub(super) keys: SharedMap<RunId, Key>,
-    /// Every key a run ever had. The one its row names opens it, and the others are told why not.
+    /// Every key a run ever had. The one the run names opens it, and the others are told why not.
     pub(super) verifiers: SharedMap<Verifier, RunId>,
-    pub(super) agents: SharedMap<String, BTreeSet<RunId>>,
+    /// Who last rewrote a bot's charter, when another bot did.
     pub(super) charters: SharedMap<ObjectId, (ObjectId, Timestamp)>,
     #[serde(with = "crate::log::shared_map::entries")]
-    #[schemars(with = "Vec<(UsageKey, u64)>")]
-    pub(super) usage: SharedMap<UsageKey, u64>,
-    pub(super) served: SharedMap<RunId, BTreeMap<Date, u64>>,
-    pub(super) baselines: SharedMap<RunId, u64>,
-    pub(super) imported_days: SharedMap<RunId, BTreeMap<Date, u64>>,
-    pub(super) imported_run_usage: SharedMap<RunId, Vec<super::ImportedRunUsage>>,
-    pub(super) imported_charters: SharedMap<ObjectId, BTreeMap<String, super::ImportedCharter>>,
-    pub(super) resets: SharedMap<RunId, Vec<(u64, Timestamp)>>,
-    pub(super) unreadable: Vec<Unreadable>,
-    /// Replaced from the durable heartbeat home at boot, never emitted as an event.
-    pub(super) leases: SharedMap<ObjectId, (RunId, Timestamp)>,
+    #[schemars(with = "Vec<(Calls, u64)>")]
+    calls: SharedMap<Calls, u64>,
     pub(super) imported: bool,
+    /// What the log says of a run that no call can write, each shape once. It is served all the
+    /// same, and the start names it.
+    pub odd: BTreeSet<(RunId, String)>,
+}
+
+/// What a boot finds of its bot's runs, as a reader is served them.
+#[derive(Debug, Default)]
+pub struct Board {
+    /// Every run still working. A bot may have several at once.
+    pub live: Vec<Run>,
+    /// The newest run that stopped and can go on.
+    pub offerable: Option<Run>,
+    /// The run that wrapped last, whose story is handed over.
+    pub handover: Option<Run>,
+}
+
+/// Count `more`. A count that reached the largest number stays there.
+pub(super) fn add(count: &mut u64, more: u64) {
+    *count = count.saturating_add(more);
 }
 
 impl State {
-    /// Run activity advances a stated clock; the heartbeat lease overlay does not.
-    pub fn newest_stamp_from(&self, day: Date) -> Option<Timestamp> {
-        self.runs
-            .values()
-            .flat_map(|row| {
-                [Some(row.started.started_at), row.charter_told]
-                    .into_iter()
-                    .flatten()
-                    .chain(row.history.iter().filter_map(|entry| entry.at))
-                    .chain(
-                        row.entries.iter().flat_map(|entry| {
-                            [Some(entry.at), entry.touched].into_iter().flatten()
-                        }),
-                    )
-                    .chain(row.wordings.values().flatten().flat_map(|wording| {
-                        [Some(wording.at), wording.touched].into_iter().flatten()
-                    }))
-            })
-            .chain(self.keys.values().flat_map(|key| {
-                [
-                    Some(key.minted_at),
-                    key.taken_at,
-                    key.retired.as_ref().map(|(_, _, at)| *at),
-                ]
-                .into_iter()
-                .flatten()
-            }))
-            .chain(self.charters.values().map(|(_, at)| *at))
-            .chain(
-                self.imported_charters
-                    .values()
-                    .flat_map(|sources| sources.values())
-                    .flat_map(|charter| {
-                        charter
-                            .current
-                            .iter()
-                            .map(|(_, at)| *at)
-                            .chain(charter.history.iter().map(|change| change.at))
-                    }),
-            )
-            .chain(self.unreadable.iter().filter_map(|row| row.at))
-            .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
-            .max()
-    }
-
     pub fn import_completed(&self) -> bool {
         self.imported
     }
 
-    pub fn replay<'a>(
-        events: impl IntoIterator<Item = &'a SessionEvent>,
-    ) -> Result<Self, ApplyError> {
-        let mut state = Self::default();
-        for event in events {
-            state.apply(event)?;
-        }
-        Ok(state)
-    }
-
-    pub(super) fn row(&self, run: &RunId) -> Result<&Row, ApplyError> {
+    fn held(&mut self, run: &RunId) -> Result<&mut Run, ApplyError> {
         self.runs
-            .get(run)
+            .get_mut(run)
             .ok_or_else(|| ApplyError::UnknownRun(run.clone()))
     }
 
-    pub(super) fn total(&self, run: &RunId) -> Result<u64, ApplyError> {
-        let total = self
-            .served
-            .get(run)
-            .into_iter()
-            .flat_map(|days| days.values())
-            .try_fold(
-                u128::from(self.baselines.get(run).copied().unwrap_or(0)),
-                |n, x| n.checked_add(u128::from(*x)),
-            )
-            .ok_or(ApplyError::Overflow)?;
-        let remaining = self
-            .resets
-            .get(run)
-            .into_iter()
-            .flatten()
-            .try_fold(total, |n, (x, _)| n.checked_sub(u128::from(*x)))
-            .ok_or(ApplyError::Overflow)?;
-        u64::try_from(remaining).map_err(|_| ApplyError::Overflow)
+    fn opens(&mut self, key: &Verifier, run: &RunId) -> Result<(), ApplyError> {
+        if let Some(held) = self.verifiers.get(key) {
+            return Err(ApplyError::Held(held.clone()));
+        }
+        self.verifiers.insert(key.clone(), run.clone());
+        Ok(())
     }
 
-    pub(super) fn day_total(&self, run: &RunId, day: &Date) -> Result<u64, ApplyError> {
-        self.served
-            .get(run)
-            .and_then(|days| days.get(day))
-            .copied()
-            .unwrap_or(0)
-            .checked_add(
-                self.imported_days
-                    .get(run)
-                    .and_then(|days| days.get(day))
-                    .copied()
-                    .unwrap_or(0),
-            )
-            .ok_or(ApplyError::Overflow)
-    }
-
-    fn record(&mut self, run: &RunId, kind: &str, value: Option<String>, at: Timestamp) {
-        let imported = self
-            .unreadable
-            .iter()
-            .filter(|row| &row.run == run)
-            .map(|row| row.ordinal)
-            .max()
-            .unwrap_or(0);
-        if let Some(row) = self.runs.get_mut(run) {
-            let ordinal = row.history.last().map_or(0, |h| h.ordinal).max(imported) + 1;
-            row.history.push(History {
-                ordinal,
-                kind: Some(kind.into()),
-                value,
-                at: Some(at),
-            });
+    /// The run and the shape of an event that no call can write.
+    fn odd<'e>(&self, event: &'e SessionEvent) -> Option<(&'e RunId, &'static str)> {
+        let key = |run| self.runs.get(run).and_then(|held| held.key.as_ref());
+        let entries = |run| self.runs.get(run).map(|held| &held.entries);
+        match event {
+            SessionEvent::SessionKeyIssued { run, .. } if key(run).is_some() => {
+                Some((run, "a new key while it still held one"))
+            }
+            SessionEvent::SessionKeyRetired { run, verifier, .. } if key(run) != Some(verifier) => {
+                Some((run, "the end of a key it did not hold"))
+            }
+            SessionEvent::JournalEntryWritten { run, ordinal, .. } => {
+                let last = entries(run)?.last().map_or(0, |entry| entry.number);
+                (last + 1 != *ordinal).then_some((run, "an entry out of its number"))
+            }
+            SessionEvent::JournalEntryRevised {
+                run,
+                entry,
+                wording_ordinal,
+                ..
+            } => {
+                let held = entries(run)?.iter().find(|held| held.id == *entry)?;
+                (held.wording + 1 != *wording_ordinal)
+                    .then_some((run, "a wording out of its number"))
+            }
+            SessionEvent::ServedCounted { run, chars, .. } => {
+                let past = self.runs.get(run)?.served.checked_add(*chars).is_none();
+                past.then_some((run, "a count past the largest number"))
+            }
+            _ => None,
         }
     }
 
-    /// Structural checks only, at a replay and at the admission of a batch alike. Policy
-    /// belongs to prepare.
     pub fn apply(&mut self, event: &SessionEvent) -> Result<(), ApplyError> {
+        if let Some((run, shape)) = self.odd(event) {
+            self.odd.insert((run.clone(), shape.into()));
+        }
         match event {
             SessionEvent::SessionKeyIssued {
                 run,
                 bot,
                 verifier,
-                minted_at,
+                minted_at: at,
             } => {
-                if self.verifiers.contains_key(verifier)
-                    || self
-                        .keys
-                        .get(run)
-                        .is_some_and(|key| key.verifier.is_some() || key.bot != *bot)
-                {
-                    return Err(ApplyError::IdentityHeld);
+                self.opens(verifier, run)?;
+                let key = Some(verifier.clone());
+                match self.runs.get_mut(run) {
+                    // A key for a run that is there already is a resume of it.
+                    Some(held) => {
+                        (held.key, held.taken_at) = (key, Some(*at));
+                        held.record(ChangeKind::Key, None, *at);
+                    }
+                    None => {
+                        let noted = Run {
+                            key,
+                            ..Run::new(run.clone(), bot.clone(), *at)
+                        };
+                        self.runs.insert(run.clone(), noted);
+                    }
                 }
-                if let Some(key) = self.keys.get_mut(run) {
-                    key.verifier = Some(verifier.clone());
-                    key.taken_at = Some(*minted_at);
-                } else {
-                    self.keys.insert(
-                        run.clone(),
-                        Key {
-                            bot: bot.clone(),
-                            verifier: Some(verifier.clone()),
-                            minted_at: *minted_at,
-                            retired: None,
-                            // A key minted for a run that already exists is a pick-up; the first key
-                            // of a run that starts with it is not a beat of its own.
-                            taken_at: self.runs.contains_key(run).then_some(*minted_at),
-                            taken_on: None,
-                            timezone: None,
-                            day: None,
-                            charter_told: None,
-                        },
-                    );
-                }
-                self.verifiers.insert(verifier.clone(), run.clone());
-                self.record(run, "key", None, *minted_at);
             }
             SessionEvent::SessionKeyRetired {
                 run,
-                verifier,
                 by,
                 at,
                 replaced_by,
+                ..
             } => {
-                let key = self
-                    .keys
-                    .get(run)
-                    .ok_or_else(|| ApplyError::UnknownRun(run.clone()))?;
-                if key.verifier.as_ref() != Some(verifier)
-                    || replaced_by
-                        .as_ref()
-                        .is_some_and(|v| self.verifiers.contains_key(v))
-                {
-                    return Err(ApplyError::IdentityHeld);
+                if let Some(key) = replaced_by {
+                    self.opens(key, run)?;
                 }
-                if let Some(next) = replaced_by {
-                    self.verifiers.insert(next.clone(), run.clone());
-                }
-                let key = self.keys.get_mut(run).expect("held above");
-                key.verifier = replaced_by.clone();
-                key.retired = Some((verifier.clone(), *by, *at));
+                let held = self.held(run)?;
+                (held.key, held.ended, held.displaced_by) =
+                    (replaced_by.clone(), Some((*by, *at)), None);
                 if *by == RetiredBy::Resumed {
-                    key.taken_at = Some(*at);
+                    held.taken_at = Some(*at);
                 }
-                if let Some(row) = self.runs.get_mut(run) {
-                    row.displaced_by = None;
-                }
-                self.record(run, "key", None, *at);
+                held.record(ChangeKind::Key, None, *at);
             }
             SessionEvent::SessionStarted(started) => {
-                if self.runs.contains_key(&started.run) || self.cards.contains_key(&started.card) {
-                    return Err(ApplyError::IdentityHeld);
+                let noted = self.runs.remove(&started.run);
+                if noted.as_ref().is_some_and(|noted| noted.wrote) {
+                    return Err(ApplyError::Held(started.run.clone()));
                 }
-                self.cards.insert(started.card.clone(), started.run.clone());
-                self.runs.insert(
-                    started.run.clone(),
-                    Row {
-                        started: started.clone(),
-                        stored_sid: Some(started.run.0.clone()),
-                        state: SessionState::Active,
-                        agent: None,
-                        hosts: BTreeSet::new(),
-                        stated_day: None,
-                        window: Window::Closed,
-                        wrapped_at: None,
-                        wraps: 0,
-                        charter_told: None,
-                        displaced_by: None,
-                        entries: Vec::new(),
-                        entry_ordinals: BTreeMap::new(),
-                        wordings: BTreeMap::new(),
-                        history: Vec::new(),
-                    },
-                );
-                self.record(
-                    &started.run,
-                    "begin",
-                    Some(started.focus.clone()),
-                    started.started_at,
-                );
+                let new = || Run::new(started.run.clone(), started.bot.clone(), started.started_at);
+                self.insert(Run {
+                    card: started.card.clone(),
+                    wrote: true,
+                    focus: started.focus.clone(),
+                    started_at: started.started_at,
+                    started_on: started.started_on,
+                    timezone: started.timezone.clone(),
+                    ..noted.unwrap_or_else(new)
+                });
+                let focus = Some(started.focus.clone());
+                self.held(&started.run)?
+                    .record(ChangeKind::Begin, focus, started.started_at);
             }
-            SessionEvent::SessionChanged { run, change, at } => self.change(run, change, *at)?,
+            SessionEvent::SessionChanged { run, change, at } => self.held(run)?.change(change, *at),
             SessionEvent::JournalEntryWritten {
                 run,
                 entry,
@@ -339,35 +192,23 @@ impl State {
                 beat,
                 closing,
                 closing_focus,
+                ..
             } => {
-                let row = self.row(run)?;
-                if *ordinal != row.entry_ordinals.values().copied().max().unwrap_or(0) + 1
-                    || row.wordings.contains_key(entry)
-                {
-                    return Err(ApplyError::Ordinal);
-                }
-                let row = self.runs.get_mut(run).expect("held above");
-                row.entry_ordinals.insert(entry.clone(), *ordinal);
-                row.entries.push(JournalEntry {
-                    id: entry.clone(),
-                    at: *at,
-                    on: *on,
-                    text: text.clone(),
-                    touched: None,
+                let said = JournalEntry {
                     beat: beat.clone(),
                     closing: *closing,
                     closing_focus: closing_focus.clone(),
+                    ..JournalEntry::new(entry.clone(), text.clone(), *at, *on)
+                };
+                let held = self.held(run)?;
+                held.entries.push(Entry {
+                    said,
+                    number: *ordinal,
+                    wording: 1,
+                    worded_at: *at,
+                    before: Vec::new(),
                 });
-                row.wordings.insert(
-                    entry.clone(),
-                    vec![Wording {
-                        ordinal: 1,
-                        text: None,
-                        touched: None,
-                        at: *at,
-                    }],
-                );
-                self.record(run, "entry", Some(entry.to_string()), *at);
+                held.record(ChangeKind::Entry, Some(entry.to_string()), *at);
             }
             SessionEvent::JournalEntryRevised {
                 run,
@@ -376,190 +217,277 @@ impl State {
                 text,
                 touched,
                 at,
+                ..
             } => {
-                let row = self.row(run)?;
-                let prior = row.wordings.get(entry).ok_or(ApplyError::UnknownEntry)?;
-                if *wording_ordinal != prior.last().map_or(1, |w| w.ordinal + 1) {
-                    return Err(ApplyError::Ordinal);
-                }
-                let row = self.runs.get_mut(run).expect("held above");
-                let held = row
-                    .entries
-                    .iter_mut()
-                    .find(|e| &e.id == entry)
-                    .ok_or(ApplyError::UnknownEntry)?;
-                let kind = if held.beat.is_some() {
-                    "amend_beat"
-                } else {
-                    "amend_last"
-                };
-                let before = std::mem::replace(&mut held.text, text.clone());
-                held.touched = *touched;
-                let wordings = row.wordings.get_mut(entry).expect("held above");
-                // The wording being replaced takes the text the entry held until now.
-                if let Some(previous) = wordings.last_mut() {
-                    previous.text.get_or_insert(before);
-                }
-                wordings.push(Wording {
-                    ordinal: *wording_ordinal,
-                    text: None,
-                    touched: *touched,
-                    at: *at,
+                let held = self.held(run)?;
+                let found = held.entries.iter_mut().find(|held| held.id == *entry);
+                let entry = found.ok_or_else(|| ApplyError::UnknownEntry(run.clone()))?;
+                entry.wording = *wording_ordinal;
+                entry.before.push(Wording {
+                    text: std::mem::replace(&mut entry.said.text, text.clone()),
+                    touched: std::mem::replace(&mut entry.said.touched, *touched),
+                    written_at: std::mem::replace(&mut entry.worded_at, *at),
                 });
-                self.record(run, kind, Some(entry.to_string()), *at);
+                let kind = if entry.is_auto() {
+                    ChangeKind::AmendBeat
+                } else {
+                    ChangeKind::AmendLast
+                };
+                let id = entry.id.to_string();
+                held.record(kind, Some(id), *at);
             }
             SessionEvent::CharterChangeNoted { bot, by, at } => {
                 self.charters.insert(bot.clone(), (by.clone(), *at));
             }
             SessionEvent::UsageCounted { key, increments } => {
-                let next = self
-                    .usage
-                    .get(key)
-                    .copied()
-                    .unwrap_or(0)
-                    .checked_add(*increments)
-                    .ok_or(ApplyError::Overflow)?;
-                self.usage.insert(key.clone(), next);
+                let word = |word: &Option<String>| word.clone().unwrap_or_default();
+                let outcome =
+                    CallOutcome::from_tokens(&key.outcome, &word(&key.fix_by), &word(&key.code));
+                let outcome = outcome.ok_or_else(|| ApplyError::Outcome(key.verb.clone()))?;
+                let calls = (key.bot.clone(), key.day, key.verb.clone(), outcome.clone());
+                add(self.calls.entry(calls).or_default(), *increments);
+                if let Some(run) = &key.run {
+                    add(
+                        self.held(run)?
+                            .calls
+                            .entry((key.verb.clone(), outcome))
+                            .or_default(),
+                        *increments,
+                    );
+                }
             }
             SessionEvent::ServedCounted { run, day, chars } => {
-                self.row(run)?;
-                self.day_total(run, day)?
-                    .checked_add(*chars)
-                    .ok_or(ApplyError::Overflow)?;
-                let next = self
-                    .served
-                    .get(run)
-                    .and_then(|d| d.get(day))
-                    .copied()
-                    .unwrap_or(0)
-                    .checked_add(*chars)
-                    .ok_or(ApplyError::Overflow)?;
-                self.total(run)?
-                    .checked_add(*chars)
-                    .ok_or(ApplyError::Overflow)?;
-                self.served
-                    .entry(run.clone())
-                    .or_default()
-                    .insert(*day, next);
+                let held = self.held(run)?;
+                add(&mut held.served, *chars);
+                add(held.served_on.entry(*day).or_default(), *chars);
             }
             SessionEvent::ServedReset {
                 run,
-                previous_total,
+                previous_total: total,
                 at,
             } => {
-                self.row(run)?;
-                self.total(run)?
-                    .checked_sub(*previous_total)
-                    .ok_or(ApplyError::Overflow)?;
-                self.resets
-                    .entry(run.clone())
-                    .or_default()
-                    .push((*previous_total, *at));
-                self.record(run, "served_reset", Some(previous_total.to_string()), *at);
+                let held = self.held(run)?;
+                held.served = held.served.saturating_sub(*total);
+                held.resets.push(Reset {
+                    total: *total,
+                    at: *at,
+                    day: held.day(),
+                });
+                held.record(ChangeKind::ServedReset, Some(total.to_string()), *at);
             }
             SessionEvent::ServedBaselineImported { run, chars } => {
-                self.row(run)?;
-                if self.baselines.contains_key(run) {
-                    return Err(ApplyError::IdentityHeld);
-                }
-                self.total(run)?
-                    .checked_add(*chars)
-                    .ok_or(ApplyError::Overflow)?;
-                self.baselines.insert(run.clone(), *chars);
+                add(&mut self.held(run)?.served, *chars)
             }
-            SessionEvent::UnreadableSessionImported(observed) => {
-                self.unreadable.push(observed.clone());
+            SessionEvent::UnreadableSessionImported(held) => {
+                self.held(&held.run)?.unreadable.push(held.clone());
             }
-            SessionEvent::SessionImported(image) => super::imported::apply_imported(self, image)?,
-            SessionEvent::RunUsageImported(usage) => super::imported::apply_run_usage(self, usage)?,
-            SessionEvent::CharterImported(charter) => {
-                super::imported::apply_charter(self, charter)?
-            }
-            SessionEvent::SessionsImportCompleted => {
-                self.imported = true;
-            }
+            SessionEvent::SessionImported(image) => self.import(image)?,
+            SessionEvent::RunUsageImported(usage) => self.import_calls(usage)?,
+            SessionEvent::CharterImported(charter) => self.import_charter(charter),
+            SessionEvent::SessionsImportCompleted => self.imported = true,
         }
         Ok(())
     }
 
-    fn change(&mut self, run: &RunId, change: &Change, at: Timestamp) -> Result<(), ApplyError> {
-        // An issued key already names a run, even before its first write creates a card.
-        if !self.runs.contains_key(run) {
-            let key = self
-                .keys
-                .get_mut(run)
-                .ok_or_else(|| ApplyError::UnknownRun(run.clone()))?;
-            match change {
-                Change::Timezone(zone) => key.timezone = zone.clone(),
-                Change::StatedDay(day) => key.day = *day,
-                Change::CharterTold(told) => key.charter_told = Some(*told),
-                Change::TakenOn(_) => {}
-                _ => return Err(ApplyError::UnknownRun(run.clone())),
-            }
-            return Ok(());
+    pub(super) fn insert(&mut self, run: Run) {
+        if run.card.0 != run.run.0 {
+            self.cards.insert(run.card.clone(), run.run.clone());
         }
-        let row = self.runs.get_mut(run).expect("held above");
+        self.runs.insert(run.run.clone(), run);
+    }
+
+    /// The run of this name, or of the handle that ends in it.
+    pub fn run(&self, name: &str) -> Option<&Run> {
+        let card = self.cards.get(&SessionCardId(name.into())).cloned();
+        self.runs.get(&card.unwrap_or_else(|| RunId(name.into())))
+    }
+
+    /// [`State::run`], where a run that wrote nothing for a week is gone.
+    pub fn named(&self, name: &str, now: Timestamp) -> Option<&Run> {
+        self.run(name).filter(|run| run.is_kept(now))
+    }
+
+    /// The run of this name, once it has written.
+    pub fn written(&self, name: &str) -> Result<&Run, SessionError> {
+        let held = self.run(name).filter(|run| run.wrote);
+        held.ok_or_else(|| SessionError::UnknownSession {
+            attempted: name.into(),
+        })
+    }
+
+    /// The run `key` opens, or opened until it was taken away.
+    fn of_key(&self, key: &str, now: Timestamp) -> Option<&Run> {
+        self.runs
+            .get(self.verifiers.get(&Verifier::of(key))?)
+            .filter(|run| run.is_kept(now))
+    }
+
+    pub fn opened_by(&self, key: &str, now: Timestamp) -> Option<&Run> {
+        self.of_key(key, now)
+            .filter(|run| run.key == Some(Verifier::of(key)))
+    }
+
+    /// The run `key` opened until it was taken away, how, and when.
+    pub fn closed_to(&self, key: &str, now: Timestamp) -> Option<(&Run, RetiredBy, Timestamp)> {
+        let run = self
+            .of_key(key, now)
+            .filter(|run| run.key != Some(Verifier::of(key)))?;
+        run.ended.map(|(by, at)| (run, by, at))
+    }
+
+    /// The wrapped run that `code` reopens, once.
+    pub fn offered_to(&self, code: &str) -> Option<&Run> {
+        let offered = Window::Offered(Verifier::of(code));
+        self.runs.values().find(|run| run.window == offered)
+    }
+
+    /// Every run that wrote, of every bot, the newest start first.
+    pub fn all(&self) -> Vec<&Run> {
+        let mut runs: Vec<&Run> = self.runs.values().filter(|run| run.wrote).collect();
+        runs.sort_by(|a, b| (b.started_at, &b.card).cmp(&(a.started_at, &a.card)));
+        runs
+    }
+
+    /// The run an agent wrapped last, other than `but`. An agent that wrapped one hosts no other.
+    pub fn wrapped_by(&self, agent: &str, but: Option<&RunId>) -> Option<&Run> {
+        let wrapped = self.runs.values().filter(|run| {
+            run.state == SessionState::Wrapped && Some(&run.run) != but && run.was_run_by(agent)
+        });
+        wrapped.max_by_key(|run| run.wrapped_at())
+    }
+
+    /// How many calls each bot made of each verb on each day, by how they ended.
+    pub fn calls(&self) -> impl Iterator<Item = (&Calls, u64)> {
+        self.calls.iter().map(|(calls, count)| (calls, *count))
+    }
+
+    /// The runs of `bot` that wrote, the newest start first.
+    pub fn of(&self, bot: &ObjectId) -> Vec<&Run> {
+        self.all()
+            .into_iter()
+            .filter(|run| run.bot == *bot)
+            .collect()
+    }
+
+    /// When each run of `bot` that wrote began, the newest first.
+    pub fn starts(&self, bot: &ObjectId) -> Vec<Timestamp> {
+        self.of(bot).into_iter().map(|run| run.started_at).collect()
+    }
+
+    /// The runs of `bot` that a key still opens and no reader calls over, by name.
+    pub fn open(&self, bot: &ObjectId, now: Timestamp) -> Vec<&Run> {
+        let open = |run: &&Run| {
+            let over = run.wrote && run.read_state(now, None) != SessionState::Active;
+            run.bot == *bot && run.key.is_some() && !over && run.is_kept(now)
+        };
+        self.runs.values().filter(open).collect()
+    }
+
+    /// Who last rewrote the charter of `bot`, and when, when another bot did.
+    pub fn charter_change(&self, bot: &ObjectId) -> Option<&(ObjectId, Timestamp)> {
+        self.charters.get(bot)
+    }
+
+    /// The runs of `bot` as a boot finds them. Nothing is closed by it.
+    pub fn board(
+        &self,
+        claims: &Claims,
+        bot: &ObjectId,
+        now: Timestamp,
+        today: Option<Date>,
+    ) -> Board {
+        let runs = self.of(bot);
+        let shown = |run: &&Run| run.shown(claims, now, today);
+        let live = |run: &&&Run| run.read_state(now, today) == SessionState::Active;
+        let wrapped = |run: &&&Run| run.state == SessionState::Wrapped;
+        Board {
+            live: runs.iter().filter(live).map(shown).collect(),
+            offerable: runs
+                .iter()
+                .find(|run| run.is_offerable(now, today))
+                .map(shown),
+            handover: runs
+                .iter()
+                .filter(wrapped)
+                .max_by_key(|run| run.wrapped_at())
+                .map(shown),
+        }
+    }
+
+    /// The newest moment of a run on `day` or after it.
+    pub fn newest_stamp_from(&self, day: Date) -> Option<Timestamp> {
+        let of_run = |run: &Run| {
+            let ended = run.ended.map(|(_, at)| at);
+            let own = [Some(run.started_at), run.charter_told, run.taken_at, ended];
+            own.into_iter()
+                .chain(run.changes.iter().map(|change| change.written_at))
+                .flatten()
+                .max()
+        };
+        let stamps = self.runs.values().filter_map(of_run);
+        stamps
+            .chain(self.charters.values().map(|(_, at)| *at))
+            .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
+            .max()
+    }
+}
+
+impl Run {
+    fn is_kept(&self, now: Timestamp) -> bool {
+        self.wrote || now.duration_since(self.started_at) <= MINTED_NOTE_KEPT
+    }
+
+    fn change(&mut self, change: &Change, at: Timestamp) {
         let (kind, value) = match change {
-            Change::TakenOn(day) => {
-                if let Some(key) = self.keys.get_mut(run) {
-                    key.taken_on = Some(*day);
-                }
-                return Ok(());
-            }
             Change::Focus(focus) => {
-                row.started.focus = focus.clone();
-                ("focus", Some(focus.clone()))
+                self.focus = focus.clone();
+                (ChangeKind::Focus, Some(focus.clone()))
             }
             Change::Timezone(zone) => {
-                row.started.timezone = zone.clone();
-                ("timezone", zone.clone())
+                self.timezone = zone.clone();
+                (ChangeKind::Timezone, zone.clone())
             }
             Change::StatedDay(day) => {
-                row.stated_day = *day;
-                ("stated_day", day.map(|d| d.to_string()))
+                *if self.wrote {
+                    &mut self.stated_day
+                } else {
+                    &mut self.started_on
+                } = *day;
+                (ChangeKind::StatedDay, day.map(|day| day.to_string()))
             }
+            Change::TakenOn(day) => return self.taken_on = Some(*day),
             Change::Agent(agent) => {
-                row.agent = Some(agent.clone());
-                row.hosts.insert(agent.clone());
-                self.agents
-                    .entry(agent.clone())
-                    .or_default()
-                    .insert(run.clone());
-                ("agent", Some(agent.clone()))
+                self.agent = Some(agent.clone());
+                (ChangeKind::Agent, Some(agent.clone()))
             }
             Change::WrapWindow(window) => {
-                row.window = window.clone();
-                (
-                    "wrap_window",
-                    match window {
-                        Window::Offered(_) => Some("offered".into()),
-                        Window::Open(_) => Some("open".into()),
-                        Window::Closed => None,
-                    },
-                )
+                self.window = window.clone();
+                let word = match window {
+                    Window::Offered(_) => Some("offered".into()),
+                    Window::Open(_) => Some("open".into()),
+                    Window::Closed => None,
+                };
+                (ChangeKind::WrapWindow, word)
             }
             Change::CharterTold(told) => {
-                row.charter_told = Some(*told);
-                ("charter_told", Some(told.to_string()))
+                self.charter_told = Some(*told);
+                (ChangeKind::CharterTold, Some(told.to_string()))
             }
             Change::State {
                 state,
                 displaced_by,
                 ..
             } => {
-                row.state = *state;
-                row.displaced_by = displaced_by.clone();
-                if *state == SessionState::Wrapped {
-                    row.wrapped_at = Some(at);
-                    row.wraps += 1;
-                }
+                (self.state, self.displaced_by) = (*state, displaced_by.clone());
                 if state.is_terminal() {
-                    row.window = Window::Closed;
+                    self.window = Window::Closed;
                 }
-                ("state", Some(state.as_token().into()))
+                (ChangeKind::State, Some(state.as_token().into()))
             }
         };
-        self.record(run, kind, value, at);
-        Ok(())
+        self.record(kind, value, at);
     }
 }
+
+#[cfg(test)]
+mod odd_tests;

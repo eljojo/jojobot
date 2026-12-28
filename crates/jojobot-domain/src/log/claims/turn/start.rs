@@ -4,12 +4,12 @@
 
 use super::*;
 use crate::challenge::Redemption;
-use crate::log::sessions::{Board, IssueKey, Run, Verifier, Window};
+use crate::log::sessions::{Board, Change as Changed, Run, SessionEvent, Verifier, Window};
 use crate::memory::EntityKind;
 use crate::memory::bot_request::{self, RequestBinding, request_binding};
 use crate::memory::filter::Test;
 use crate::session::role_agent::claim_lacks_required_agent;
-use crate::session::{self, EntryId, NewEntry, RetiredBy, SessionError, SessionState};
+use crate::session::{self, RetiredBy, SessionError, SessionState};
 use crate::text::FRESH_FOCUS;
 use crate::voucher::Voucher;
 
@@ -132,6 +132,8 @@ pub enum Refused {
     ChallengeOver(EntityId, Redemption),
     #[error("the request {0} asked for another agent")]
     AnotherAgent(EntityId),
+    #[error("the agent wrapped run {0} at {1}")]
+    AgentFinished(String, Timestamp),
     #[error("the role {0} needs an agent")]
     NeedsAgent(String),
     #[error("{} live runs", .0.len())]
@@ -158,7 +160,7 @@ impl Turn<'_> {
         let owner = self.now.resolve(start.bot.as_str()).cloned();
         let owner = owner.ok_or_else(|| self.now.unknown_entity(&start.bot))?;
         self.hear(&start)?;
-        let board = sessions::find(&self.runs, &self.now, &owner, self.at, start.day)?;
+        let board = self.runs.board(&self.now, &owner, self.at, start.day);
         if start.compacted && start.carried.is_none() {
             return self.reported(&owner, board);
         }
@@ -166,10 +168,8 @@ impl Turn<'_> {
         let role = self.role_asked(&start)?.filter(|_| !reopening);
         // A run goes on when its caller says its context was compacted, or claims a role while the
         // run is still open.
-        let open = |run: &RunId| {
-            !sessions::state_read(&self.runs, &run.0, self.at)
-                .is_some_and(|state| state.is_terminal())
-        };
+        let over = |run: &Run| run.wrote && run.read_state(self.at, None).is_terminal();
+        let open = |run: &RunId| !self.runs.run(&run.0).is_some_and(over);
         let goes_on = |run: &RunId| start.compacted || role.is_some() && open(run);
         let own = start.carried.clone().filter(goes_on);
         let request = match reopening {
@@ -181,12 +181,11 @@ impl Turn<'_> {
             (Ask::Look, None) if !board.live.is_empty() || board.offerable.is_some() => {
                 return Ok(Door::Choice(Box::new(board)));
             }
-            (Ask::Look, None) => (self.new_run(&start, owner, &board)?, How::New),
+            (Ask::Look, None) => (self.new_run(&start, owner)?, How::New),
             (Ask::New { offered_at }, _) => {
-                let run = self.new_run(&start, owner, &board)?;
+                let run = self.new_run(&start, owner)?;
                 // Its answer leaves the charter out, which the offer carried, if one did.
-                let told = offered_at.unwrap_or(session::NEVER_TOLD);
-                self.to_runs(|runs| sessions::prepare_charter_told(runs, &run, told))?;
+                self.charter_told(&run, offered_at.unwrap_or(session::NEVER_TOLD))?;
                 (run, How::New)
             }
             (Ask::PickUp(name), _) => self.pick_up(&start, &owner, name)?,
@@ -197,9 +196,15 @@ impl Turn<'_> {
             self.forget_context(&run)?;
         }
         if let Some(agent) = &start.agent {
+            let hosts = self.agent_of(&run).as_ref() == Some(agent);
+            if let Some(over) = self.runs.wrapped_by(agent, Some(&run)).filter(|_| !hosts) {
+                return Err(Refused::AgentFinished(
+                    over.run.0.clone(),
+                    over.wrapped_at(),
+                ));
+            }
             self.first_write(&run, FRESH_FOCUS)?;
-            let at = self.at;
-            self.to_runs(|runs| sessions::prepare_agent(runs, &run, agent, at))?;
+            self.set(&run, Changed::Agent(agent.clone()))?;
         }
         let word = start.word.as_ref();
         let granted = word
@@ -216,7 +221,7 @@ impl Turn<'_> {
         if let Some((role, Claim::Taken(_))) = &role {
             self.first_write(&run, &format!("claimed the {role} role"))?;
         }
-        let record = self.record_of(&run)?;
+        let record = self.record_of(&run);
         Ok(Door::Begun(Box::new(Begun {
             run,
             how,
@@ -228,25 +233,9 @@ impl Turn<'_> {
         })))
     }
 
-    /// The record of a run, as a reader is served it.
-    pub fn record_of(&self, run: &RunId) -> Result<Option<Run>, SessionError> {
-        let mut held = sessions::run_named(&self.runs, &run.0)?;
-        if let Some(held) = &mut held {
-            session::mention::rendered_run(&self.now, held);
-        }
-        Ok(held)
-    }
-
-    /// Make the run's record, where it has none.
-    pub fn first_write(&mut self, run: &RunId, focus: &str) -> Result<(), SessionError> {
-        let stored = session::mention::stored_in(&self.now, focus);
-        let focus = stored.unwrap_or_else(|_| focus.to_string());
-        self.to_runs(|runs| sessions::prepare_first_write(runs, run, &focus))
-    }
-
     /// The agent a run was last hosted by.
     pub(super) fn agent_of(&self, run: &RunId) -> Option<String> {
-        sessions::session(&self.runs, run).ok()?.agent
+        self.runs.run(&run.0)?.agent.clone()
     }
 
     /// The role the caller claims, or else the one its bot carries.
@@ -263,12 +252,11 @@ impl Turn<'_> {
     /// **A caller that lost its key reports the compaction of its bot's one live run.** A name is
     /// not a key, so the report is written and nothing else is: no agent, no role and no voucher.
     fn reported(&mut self, owner: &ObjectId, board: Board) -> Result<Door, Refused> {
-        let mut live = sessions::live_runs(&self.runs, owner, self.at);
-        let run = match live.len() {
-            1 => live.remove(0).run,
-            _ => {
+        let run = match self.runs.open(owner, self.at)[..] {
+            [run] => run.run.clone(),
+            ref live => {
                 return Err(Refused::WhichRun(
-                    live.into_iter().map(|held| held.name).collect(),
+                    live.iter().map(|run| run.run.0.clone()).collect(),
                 ));
             }
         };
@@ -330,26 +318,31 @@ impl Turn<'_> {
         }
     }
 
-    /// **A run under a name nothing has.** It ends the window of every run of the bot that wrapped.
-    /// Only its key is noted, so a start that never works leaves no record.
-    fn new_run(&mut self, start: &Start, bot: ObjectId, board: &Board) -> Result<RunId, Refused> {
-        let at = self.at;
-        for run in &board.windows_open {
-            self.to_runs(|runs| sessions::prepare_wrap_window(runs, run, Window::Closed, at))?;
-        }
+    /// **A run under a name nothing has.** Only its key is noted, so a start that never works leaves no record.
+    fn new_run(&mut self, start: &Start, bot: ObjectId) -> Result<RunId, Refused> {
+        self.end_windows(&bot)?;
         let drawn = (0..RUN_DRAWS).map(|_| crate::handle::draw(session::RUN_LEN));
-        let mut free = drawn.filter(|name| sessions::held_named(&self.runs, name, at).is_none());
+        let mut free = drawn.filter(|name| self.runs.run(name).is_none());
         let run = RunId(free.next().ok_or(Refused::NoFreeName)?);
-        let issue = IssueKey {
-            run: run.clone(),
-            bot,
-            verifier: Verifier::of(&start.key),
-            minted_at: at,
-            timezone: start.zone.clone(),
-            day: start.day,
-        };
-        self.to_runs(|runs| sessions::prepare_issue_key(runs, issue))?;
+        self.open(&run, bot, &start.key)?;
+        if start.zone.is_some() {
+            self.set(&run, Changed::Timezone(start.zone.clone()))?;
+        }
+        if start.day.is_some() {
+            self.set(&run, Changed::StatedDay(start.day))?;
+        }
         Ok(run)
+    }
+
+    /// Hand out the first key of a run, or another one of a run that has none.
+    fn open(&mut self, run: &RunId, bot: ObjectId, key: &str) -> Result<(), SessionError> {
+        let (run, verifier) = (run.clone(), Verifier::of(key));
+        self.file(SessionEvent::SessionKeyIssued {
+            run,
+            bot,
+            verifier,
+            minted_at: self.at,
+        })
     }
 
     /// **Take up a run that stopped, or went quiet long enough.** Another caller holds it from here
@@ -364,40 +357,64 @@ impl Turn<'_> {
         if !session::is_readable_sid(name) {
             return Err(Refused::NoName);
         }
-        let held = sessions::held_named(&self.runs, name, self.at).ok_or(Refused::NoRun)?;
+        let held = self
+            .runs
+            .named(name, self.at)
+            .ok_or(Refused::NoRun)?
+            .clone();
         if self.now.survivor(&held.bot) != owner {
             return Err(Refused::AnotherBots);
         }
-        if held.card.is_none() {
-            return Err(Refused::Unwritten(held.name));
+        if !held.wrote {
+            return Err(Refused::Unwritten(held.run.0));
         }
-        let (run, at) = (held.run, self.at);
-        let record = sessions::session(&self.runs, &run)?;
-        let last_wrote = record.last_beat();
+        let (run, at, last_wrote) = (held.run.clone(), self.at, held.last_beat());
         let free_at = last_wrote + start.quiet_after;
-        match record.state {
+        match held.state {
             SessionState::Active if at < free_at => {
                 return Err(Refused::StillWriting {
-                    run: held.name,
+                    run: run.0,
                     wrote: last_wrote,
                     free_at,
                 });
             }
-            SessionState::Wrapped => return Err(Refused::Wrapped(held.name)),
+            SessionState::Wrapped => return Err(Refused::Wrapped(run.0)),
             _ => {}
         }
-        self.void_vouchers(&held.name)?;
+        self.void_vouchers(&run.0)?;
         self.forget_teachings(&run);
-        let key = Verifier::of(&start.key);
-        self.to_runs(|runs| {
-            sessions::prepare_rekey(runs, &run, RetiredBy::Resumed, key, at, start.day)
-        })?;
-        self.to_runs(|runs| sessions::prepare_reopen(runs, &run, None, at))?;
-        if let Some(zone) = &start.zone {
-            self.to_runs(|runs| sessions::prepare_timezone(runs, &run, Some(zone), at))?;
+        match held.key {
+            Some(verifier) => {
+                let (by, replaced_by) = (RetiredBy::Resumed, Some(Verifier::of(&start.key)));
+                self.file(SessionEvent::SessionKeyRetired {
+                    run: run.clone(),
+                    verifier,
+                    by,
+                    at,
+                    replaced_by,
+                })?;
+            }
+            None => self.open(&run, held.bot, &start.key)?,
+        }
+        if let Some(day) = start.day.or(held.stated_day) {
+            self.set(&run, Changed::TakenOn(day))?;
+        }
+        if held.state != SessionState::Active {
+            let state = SessionState::Active;
+            self.set(
+                &run,
+                Changed::State {
+                    state,
+                    by: None,
+                    displaced_by: None,
+                },
+            )?;
+        }
+        if start.zone.is_some() {
+            self.set(&run, Changed::Timezone(start.zone.clone()))?;
         }
         if start.day.is_some() {
-            self.to_runs(|runs| sessions::prepare_stated_day(runs, &run, start.day, at))?;
+            self.set(&run, Changed::StatedDay(start.day))?;
         }
         Ok((run, How::PickedUp { last_wrote }))
     }
@@ -405,7 +422,7 @@ impl Turn<'_> {
     /// **Reopen the wrapped run a code was handed out for**, once, while its window is open and no
     /// newer run of the bot has begun.
     fn reopen(&mut self, start: &Start, owner: &ObjectId, code: &str) -> Result<RunId, Refused> {
-        let runs = sessions::sessions_of(&self.runs, owner)?;
+        let runs = self.runs.of(owner);
         let offered = Window::Offered(Verifier::of(code));
         let wrapped = runs
             .iter()
@@ -414,19 +431,16 @@ impl Turn<'_> {
         if runs.iter().any(|run| run.started_at > wrapped.started_at) {
             return Err(Refused::WrapCodeOutrun);
         }
-        if wrapped.window_lapsed_at(self.at)
-            && let Some(at) = wrapped.window_ends_at()
-        {
+        if let Some(at) = wrapped.window_ends_at().filter(|end| self.at >= *end) {
             return Err(Refused::WrapCodeLate {
                 at,
                 zone: wrapped.timezone.clone(),
             });
         }
-        let (code, key, at) = (Verifier::of(code), Verifier::of(&start.key), self.at);
-        self.to_runs(|runs| {
-            sessions::prepare_reopen_by_wrap_code(runs, &wrapped.run, code, key, at)
-        })?;
-        Ok(wrapped.run.clone())
+        let (run, bot) = (wrapped.run.clone(), wrapped.bot.clone());
+        self.set(&run, Changed::WrapWindow(Window::Open(Verifier::of(code))))?;
+        self.open(&run, bot, &start.key)?;
+        Ok(run)
     }
 
     /// What `run` was taught is taught again.
@@ -443,11 +457,20 @@ impl Turn<'_> {
     fn forget_context(&mut self, run: &RunId) -> Result<(), SessionError> {
         self.forget_teachings(run);
         self.first_write(run, "reported a compaction")?;
-        let at = self.at;
-        let day = sessions::held_named(&self.runs, &run.0, at).and_then(|held| held.day);
-        let mark = NewEntry::beat(COMPACTION_BEAT, COMPACTED, at, day);
-        self.to_runs(|runs| sessions::prepare_append(runs, run, EntryId::drawn(), mark))?;
-        self.to_runs(|runs| sessions::prepare_reset_served(runs, run, &[], at))
-            .map(drop)
+        let held = self.runs.written(&run.0)?;
+        let line = held
+            .entries
+            .iter()
+            .find(|entry| entry.beat.as_deref() == Some(COMPACTION_BEAT));
+        let (line, day, total) = (line.map(|line| line.id.clone()), held.day(), held.served);
+        self.line(run, line, COMPACTION_BEAT, COMPACTED.into(), day)?;
+        self.file(SessionEvent::ServedReset {
+            run: run.clone(),
+            previous_total: total,
+            at: self.at,
+        })
     }
 }
+
+#[cfg(test)]
+mod start_tests;

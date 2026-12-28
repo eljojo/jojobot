@@ -7,7 +7,6 @@ use serde_json::json;
 #[tokio::test]
 async fn a6b_each_served_call_reads_one_teaching_snapshot() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::memory::EntityId;
     use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
     use serde_json::Value;
     use std::sync::Arc;
@@ -52,19 +51,14 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
         ),
     ));
     let key = "sk-alpha";
-    let run = jojobot_domain::log::RunId("aaaaaa".into());
-    let hash = jojobot_domain::session::hash_key(key);
-    let bot = EntityId("bot:assistant".into());
     let sessions = &stack.harness.sessions;
     sessions
-        .issue_key(run, bot, hash, (None, None), jiff::Timestamp::now())
-        .await
-        .unwrap();
+        .note("aaaaaa", "bot:assistant", key, jiff::Timestamp::now())
+        .await;
     let handler = jojobot_mcp::Jojobot::new(
         jojobot_mcp::MemoryPorts {
             reads: stack.harness.reads.clone(),
             writes: stack.harness.writes.clone(),
-            sessions: stack.harness.sessions.clone(),
             counting: stack.harness.counting.clone(),
         },
         stack.search.clone(),

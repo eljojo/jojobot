@@ -1,10 +1,9 @@
 //! **What a run says of itself**: the entries of its chronology, and jojobot's tally of its calls.
 
 use super::*;
-use crate::log::sessions::Run;
+use crate::log::sessions::{Entry, Run};
 use crate::session::{
-    BEAT_EXAMPLES, Beat, EntryId, JournalEntry, NewEntry, SessionError, beat_text, beats_of,
-    mention::stored_in,
+    BEAT_EXAMPLES, EntryId, JournalEntry, SessionError, beat_text, mention::stored_in, parse_beat,
 };
 use crate::text::FRESH_FOCUS;
 
@@ -25,42 +24,43 @@ pub struct Told {
     /// None when the run had written nothing.
     pub before: Option<Run>,
     pub after: Run,
-    pub entry: JournalEntry,
+    pub entry: Entry,
 }
 
 impl Turn<'_> {
-    /// The run that writes.
-    pub(super) fn own(&self) -> Result<RunId, SessionError> {
-        self.run
-            .clone()
-            .ok_or_else(|| SessionError::Refused("no run is writing".into()))
-    }
-
     /// **A run says one thing**, and what it is working on.
     pub fn journal(&mut self, said: Said) -> Result<Told, SessionError> {
-        let (run, at) = (self.own()?, self.at);
-        let before = self.record_of(&run)?;
+        let run = self.own()?;
+        let before = self.record_of(&run);
         let focus = said
             .focus
             .as_deref()
             .map(|focus| stored_in(&self.now, focus))
             .transpose()?;
         self.first_write(&run, said.focus.as_deref().unwrap_or(&said.headline))?;
-        let new = NewEntry::manual(stored_in(&self.now, &said.entry)?, at, said.day);
-        let entry =
-            self.to_runs(|runs| sessions::prepare_append(runs, &run, EntryId::drawn(), new))?;
+        let text = stored_in(&self.now, &said.entry)?;
+        let entry = self.say(
+            &run,
+            JournalEntry::new(EntryId::drawn(), text, self.at, said.day),
+        )?;
         if let Some(focus) = focus.filter(|_| before.is_some()) {
-            self.to_runs(|runs| sessions::prepare_focus(runs, &run, &focus, at))?;
+            self.focus(&run, &focus)?;
         }
         self.told(before, &entry)
     }
 
     /// **The newest thing it said, said again.**
     pub fn amend(&mut self, text: &str) -> Result<Told, SessionError> {
-        let (run, at) = (self.own()?, self.at);
-        let before = self.record_of(&run)?;
+        let run = self.own()?;
+        let before = self.record_of(&run);
         let text = stored_in(&self.now, text)?;
-        let entry = self.to_runs(|runs| sessions::prepare_amend_last(runs, &run, &text, at))?;
+        let held = self.runs.written(&run.0)?;
+        held.takes_writes(self.at)?;
+        let newest = held.entries.iter().rev().find(|entry| !entry.is_auto());
+        let newest = newest.ok_or_else(|| SessionError::NoEntries {
+            attempted: run.0.clone(),
+        })?;
+        let entry = self.reword(&run, newest.id.clone(), &text, newest.touched)?;
         self.told(before, &entry)
     }
 
@@ -68,8 +68,8 @@ impl Turn<'_> {
         let gone = || SessionError::Unreadable {
             what: "the entry just written".into(),
         };
-        let after = self.record_of(&self.own()?)?.ok_or_else(gone)?;
-        let entry = after.entries.iter().find(|held| held.id == *entry).cloned();
+        let after = self.record_of(&self.own()?).ok_or_else(gone)?;
+        let entry = after.entry(entry).cloned();
         Ok(Told {
             entry: entry.ok_or_else(gone)?,
             before,
@@ -85,22 +85,20 @@ impl Turn<'_> {
         example: &str,
         day: Option<Date>,
     ) -> Result<(), SessionError> {
-        let (run, at) = (self.own()?, self.at);
+        let run = self.own()?;
         self.first_write(&run, FRESH_FOCUS)?;
-        let held = beats_of(&sessions::session(&self.runs, &run)?.entries).remove(class);
-        let fresh = || Beat {
-            entry: EntryId::drawn(),
-            count: 0,
-            examples: Vec::new(),
-        };
-        let mut beat = held.unwrap_or_else(fresh);
+        // A line that a person has rewritten is theirs, and the class starts another.
+        let mut lines = self.runs.written(&run.0)?.entries.iter().rev();
+        let held = lines.find_map(|line| {
+            let beat = parse_beat(phrase, line)?;
+            (line.beat.as_deref() == Some(class)).then(|| (line.id.clone(), beat))
+        });
+        let (held, mut beat) =
+            held.map_or_else(Default::default, |(line, beat)| (Some(line), beat));
         beat.count += 1;
         if beat.examples.len() < BEAT_EXAMPLES && !beat.examples.iter().any(|e| e == example) {
             beat.examples.push(example.to_string());
         }
-        // A line the run has for the class already is rewritten in place.
-        let line = NewEntry::beat(class, beat_text(phrase, &beat), at, day);
-        self.to_runs(|runs| sessions::prepare_append(runs, &run, beat.entry, line))
-            .map(drop)
+        self.line(&run, held, class, beat_text(phrase, &beat), day)
     }
 }

@@ -66,11 +66,12 @@ pub(crate) fn room_of(
         Some((fact.id.clone(), chain.last()?.written_at?))
     });
     let touched = touched.collect();
-    let runs =
-        jojobot_domain::log::sessions::run_starts(now.view().sessions, now.resolve(bot.as_str()));
     let setting = jojobot_domain::memory::ages_after_runs_setting(fields);
     let ages_after = setting.unwrap_or(jojobot_domain::memory::AGES_AFTER_RUNS);
-    let starts = jojobot_domain::session::history::start_moments(&runs);
+    let starts = now
+        .resolve(bot.as_str())
+        .map(|bot| now.view().sessions.starts(bot))
+        .unwrap_or_default();
     let cutoff = jojobot_domain::memory::aging_cutoff(&starts, ages_after);
     Some(RoomView {
         count: count_room(nominal, &touched, cutoff, capacity),

@@ -15,7 +15,11 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, ISOWeekDate, Weekday};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
+use crate::log::ObjectId;
+use crate::log::sessions::State;
 use crate::memory::search::DocScan;
 use crate::memory::{Entity, EntityId, EntityKind};
 
@@ -70,7 +74,7 @@ pub const REFUSED: &str = "refused";
 
 /// **How a call ended.** A call that reached a verb either landed, or was
 /// refused, and a refusal may name who fixes it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub enum CallOutcome {
     /// The verb answered.
     Landed,
@@ -111,25 +115,6 @@ impl CallOutcome {
     }
 }
 
-/// **What one call is counted under**: who made it, the day of the run's own
-/// clock, the verb and how it ended.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CallKey {
-    /// The bot behind the call's session. `None` is a call that carried no
-    /// session, which belongs to no bot and is counted all the same.
-    pub bot: Option<EntityId>,
-    /// The day the run was in when the call was answered.
-    pub day: Date,
-    /// The verb's name. Never an argument or any text the caller sent.
-    pub verb: String,
-    /// How the call ended.
-    pub outcome: CallOutcome,
-    /// **The public name of the run that made the call**, when it made one under
-    /// a handle. A store keeps it in the counts of that run and never in the
-    /// counts of the bot and the day.
-    pub run: Option<String>,
-}
-
 /// A call queued for accounting, before its day is prepared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
@@ -159,30 +144,8 @@ pub trait Counter: Send + Sync {
     async fn settle(&self);
 }
 
-/// How many calls one [`CallKey`] holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallCount {
-    /// What the calls are counted under.
-    pub key: CallKey,
-    /// How many calls.
-    pub count: u64,
-}
-
-/// **What one run was served on one day**, counted when each answer was served.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServedDay {
-    /// The run the answers were served to.
-    pub run: crate::session::SessionId,
-    /// The bot the run belongs to.
-    pub bot: EntityId,
-    /// The day the run was in when each answer was served.
-    pub day: Date,
-    /// The characters served that day.
-    pub chars: u64,
-}
-
 /// One compaction: the total it set back, and when it was recorded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Reset {
     /// The characters the run had been served when the compaction was reported.
     pub total: u64,
@@ -192,35 +155,6 @@ pub struct Reset {
     /// on. `None` for a run that stated none: it is counted on the day `at` falls
     /// on, in the reader's frame.
     pub day: Option<Date>,
-}
-
-/// **Everything a run was served over its life**: what it has been served since
-/// its last compaction, plus the totals its compactions set back. A compaction
-/// restarts the running total and keeps the old one only as a change, so this is
-/// the one place the two are added.
-pub fn lifetime_served(since_compaction: u64, set_back: u64) -> u64 {
-    since_compaction + set_back
-}
-
-/// **The totals these compactions set back, added.** The one sum: the usage
-/// weeks and a run's summary both call it, so they cannot add them two ways.
-pub fn set_back_total(resets: &[Reset]) -> u64 {
-    resets.iter().map(|reset| reset.total).sum()
-}
-
-/// **What one run contributes**, read off the run history.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunUsage {
-    /// The bot the run belongs to.
-    pub bot: EntityId,
-    /// The day the run began: the day it stated, else the day it started on.
-    pub began: Date,
-    /// The characters the run has been served since its last compaction.
-    pub served_chars: u64,
-    /// Every compaction the run reported.
-    pub resets: Vec<Reset>,
-    /// The earliest moment the store dated any change of this run.
-    pub dated_from: Option<Timestamp>,
 }
 
 /// **What one bot's calls of one verb came to in a week.**
@@ -313,68 +247,77 @@ fn week_in<'a>(
     })
 }
 
+/// The first day `days` holds for each bot.
+fn first_of(days: impl Iterator<Item = (EntityId, Date)>) -> BTreeMap<EntityId, Date> {
+    let mut first = BTreeMap::new();
+    for (bot, day) in days {
+        first
+            .entry(bot)
+            .and_modify(|held: &mut Date| *held = day.min(*held))
+            .or_insert(day);
+    }
+    first
+}
+
 /// Every bot's weeks, newest first, and within a week by bot. A week in which a
 /// bot began no run, reported no compaction and made no call has no record.
 ///
-/// The week of a call or of served characters comes from the day it was counted
-/// under, which the run's own clock named when it was answered. A call that
-/// belongs to no bot has no record to join.
+/// A call and what was served are in the week of the day they were counted on, which the run's
+/// own clock named when it was answered.
 ///
-/// `day_of` turns a recorded moment into a day in the frame the reader asked in.
-/// `today` is the reader's own day.
+/// `handle` names a bot, `day_of` turns a recorded moment into a day in the frame the reader
+/// asked in, and `today` is the reader's own day.
 pub fn weeks(
-    runs: &[RunUsage],
-    calls: &[CallCount],
-    served: &[ServedDay],
+    held: &State,
+    handle: &dyn Fn(&ObjectId) -> EntityId,
     day_of: &dyn Fn(Timestamp) -> Date,
     today: Date,
 ) -> Vec<Week> {
     let mut counted: BTreeMap<(EntityId, Date), Week> = BTreeMap::new();
-    let mut dated_from: BTreeMap<&EntityId, Date> = BTreeMap::new();
-    for run in runs {
-        let lifetime = lifetime_served(run.served_chars, set_back_total(&run.resets));
-        let began = week_in(&mut counted, &run.bot, run.began, today);
+    let runs: Vec<_> = held
+        .all()
+        .into_iter()
+        .map(|run| (handle(&run.bot), run))
+        .collect();
+    for (bot, run) in &runs {
+        let began = run.started_on.unwrap_or_else(|| day_of(run.started_at));
+        let began = week_in(&mut counted, bot, began, today);
         began.runs += 1;
-        began.served_by_run_start += lifetime;
+        began.served_by_run_start += run.served_lifetime();
         for reset in &run.resets {
             let on = reset.day.unwrap_or_else(|| day_of(reset.at));
-            let compacted = week_in(&mut counted, &run.bot, on, today);
+            let compacted = week_in(&mut counted, bot, on, today);
             compacted.compactions += 1;
             compacted.served_at_compaction += reset.total;
         }
-        if let Some(first) = run.dated_from.map(day_of) {
-            let held = dated_from.entry(&run.bot).or_insert(first);
-            *held = (*held).min(first);
+        for (day, chars) in &run.served_on {
+            *week_in(&mut counted, bot, *day, today)
+                .served_days
+                .entry(*day)
+                .or_default() += chars;
         }
     }
-    for held in calls {
-        let Some(bot) = &held.key.bot else {
-            continue;
-        };
-        let week = week_in(&mut counted, bot, held.key.day, today);
-        tally_calls(
-            &mut week.verbs,
-            &held.key.verb,
-            &held.key.outcome,
-            held.count,
-        );
+    // A call that belongs to no bot has no record to join.
+    let calls = || {
+        held.calls()
+            .filter_map(|((bot, day, verb, outcome), count)| {
+                Some((handle(bot.as_ref()?), *day, verb, outcome, count))
+            })
+    };
+    for (bot, day, verb, outcome, count) in calls() {
+        let week = week_in(&mut counted, &bot, day, today);
+        tally_calls(&mut week.verbs, verb, outcome, count);
     }
-    for held in served {
-        let week = week_in(&mut counted, &held.bot, held.day, today);
-        *week.served_days.entry(held.day).or_default() += held.chars;
-    }
-    let mut served_from: BTreeMap<&EntityId, Date> = BTreeMap::new();
-    for held in served {
-        let first = served_from.entry(&held.bot).or_insert(held.day);
-        *first = (*first).min(held.day);
-    }
-    let mut calls_from: BTreeMap<&EntityId, Date> = BTreeMap::new();
-    for held in calls {
-        if let Some(bot) = &held.key.bot {
-            let first = calls_from.entry(bot).or_insert(held.key.day);
-            *first = (*first).min(held.key.day);
-        }
-    }
+    let dated = runs.iter().flat_map(|(bot, run)| {
+        let moments = run.changes.iter().filter_map(|change| change.written_at);
+        moments.map(move |at| (bot.clone(), day_of(at)))
+    });
+    let dated_from = first_of(dated);
+    let served = runs
+        .iter()
+        .flat_map(|(bot, run)| run.served_on.keys().map(move |day| (bot.clone(), *day)));
+    let served_from = first_of(served);
+    let calls_from = first_of(calls().map(|(bot, day, ..)| (bot, day)));
     let mut all: Vec<Week> = counted.into_values().collect();
     for week in &mut all {
         week.served_counted_from = served_from.get(&week.bot).copied();
@@ -406,14 +349,11 @@ pub fn tally_calls(
     }
 }
 
-/// **What one run called**, by verb, from the counts of every run.
-pub fn run_verbs(
-    calls: &[crate::log::sessions::RunCount],
-    run: &crate::log::RunId,
-) -> BTreeMap<String, VerbCalls> {
+/// **What one run called**, by verb.
+pub fn run_verbs(run: &crate::log::sessions::Run) -> BTreeMap<String, VerbCalls> {
     let mut verbs = BTreeMap::new();
-    for held in calls.iter().filter(|held| &held.run == run) {
-        tally_calls(&mut verbs, &held.verb, &held.outcome, held.count);
+    for ((verb, outcome), count) in &run.calls {
+        tally_calls(&mut verbs, verb, outcome, *count);
     }
     verbs
 }
@@ -540,6 +480,11 @@ impl Week {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log::sessions::{
+        Imported, ImportedHistory, SessionEvent, Started, UsageKey, Window,
+    };
+    use crate::log::{RunId, SessionCardId};
+    use crate::session::history::ChangeKind;
 
     fn day(text: &str) -> Date {
         text.parse().expect("a test day")
@@ -553,21 +498,100 @@ mod tests {
         moment.to_zoned(jiff::tz::TimeZone::UTC).date()
     }
 
+    /// What a case says of one run.
+    #[derive(Clone)]
+    struct RunUsage {
+        bot: String,
+        began: Date,
+        served_chars: u64,
+        resets: Vec<(u64, Timestamp)>,
+        /// When the store dated its first change of the run, if it dated any.
+        dated_from: Option<Timestamp>,
+    }
+
     fn run(bot: &str, began: &str, served: u64, resets: &[(u64, &str)]) -> RunUsage {
         RunUsage {
-            bot: EntityId(format!("bot:{bot}")),
+            bot: format!("bot:{bot}"),
             began: day(began),
             served_chars: served,
             resets: resets
                 .iter()
-                .map(|(total, when)| Reset {
-                    total: *total,
-                    at: at(when),
-                    day: None,
-                })
+                .map(|(total, when)| (*total, at(when)))
                 .collect(),
             dated_from: resets.first().map(|(_, when)| at(when)),
         }
+    }
+
+    /// A run a store from before the log held.
+    fn image(name: usize, of: &RunUsage, served_days: Vec<(Date, u64)>) -> SessionEvent {
+        let change = |(ordinal, kind, value, at): (u64, ChangeKind, Option<u64>, Timestamp)| {
+            ImportedHistory {
+                ordinal,
+                kind: Some(kind.as_token().into()),
+                value: value.map(|value| value.to_string()),
+                at: Some(at),
+            }
+        };
+        let first = of.dated_from.map(|at| (0, ChangeKind::Focus, None, at));
+        let resets = of
+            .resets
+            .iter()
+            .zip(1..)
+            .map(|((total, at), n)| (n, ChangeKind::ServedReset, Some(*total), *at));
+        SessionEvent::SessionImported(Box::new(Imported {
+            started: Started {
+                run: RunId(format!("run{name:03}")),
+                card: SessionCardId(format!("run{name:03}")),
+                bot: ObjectId(of.bot.clone()),
+                focus: "working".into(),
+                started_at: at(&of.began.to_string()),
+                timezone: None,
+                started_on: None,
+            },
+            stored_sid: None,
+            state: crate::session::SessionState::Active,
+            agent: None,
+            stated_day: None,
+            window: Window::Closed,
+            charter_told: None,
+            displaced_by: None,
+            key: None,
+            entries: Vec::new(),
+            history: first.into_iter().chain(resets).map(change).collect(),
+            unreadable: Vec::new(),
+            served_total: of.served_chars,
+            served_days,
+        }))
+    }
+
+    /// The weeks of the runs, the calls and the served days a case names.
+    fn weeks(
+        runs: &[RunUsage],
+        calls: &[SessionEvent],
+        served: &[(String, Date, u64)],
+        day_of: &dyn Fn(Timestamp) -> Date,
+        today: Date,
+    ) -> Vec<Week> {
+        // Characters are served to a run. One that a case does not name began long before.
+        let served = served.iter().map(|(bot, on, chars)| {
+            let long_ago = RunUsage {
+                bot: bot.clone(),
+                ..run("", "2026-01-05", 0, &[])
+            };
+            (long_ago, vec![(*on, *chars)])
+        });
+        let runs = runs
+            .iter()
+            .cloned()
+            .map(|run| (run, Vec::new()))
+            .chain(served);
+        let runs = runs
+            .enumerate()
+            .map(|(name, (run, days))| image(name, &run, days));
+        let mut held = State::default();
+        runs.chain(calls.iter().cloned())
+            .for_each(|event| held.apply(&event).expect("a run or a count"));
+        super::weeks(&held, &|bot| EntityId(bot.0.clone()), day_of, today)
     }
 
     fn week_of<'a>(all: &'a [Week], bot: &str, from: &str) -> &'a Week {
@@ -661,10 +685,7 @@ mod tests {
         let mut early = run("bart", "2026-10-06", 1, &[]);
         early.dated_from = Some(at("2026-10-03"));
         let late = run("bart", "2026-10-13", 1, &[(9, "2026-10-14")]);
-        let undated = RunUsage {
-            dated_from: None,
-            ..run("marge", "2026-10-06", 1, &[])
-        };
+        let undated = run("marge", "2026-10-06", 1, &[]);
         let all = weeks(
             &[early, late, undated],
             &[],
@@ -738,16 +759,21 @@ mod tests {
         verb: &str,
         outcome: CallOutcome,
         count: u64,
-    ) -> CallCount {
-        CallCount {
-            key: CallKey {
-                bot: bot.map(|bot| EntityId(format!("bot:{bot}"))),
-                day: day(on),
-                verb: verb.to_string(),
-                outcome,
-                run: None,
-            },
-            count,
+    ) -> SessionEvent {
+        let (kept, word, code) = outcome.tokens();
+        let said = |word: &str| (!word.is_empty()).then(|| word.to_string());
+        let key = UsageKey {
+            bot: bot.map(|bot| ObjectId(format!("bot:{bot}"))),
+            run: None,
+            day: day(on),
+            verb: verb.to_string(),
+            outcome: kept.into(),
+            fix_by: said(word),
+            code: said(code),
+        };
+        SessionEvent::UsageCounted {
+            key,
+            increments: count,
         }
     }
 
@@ -888,13 +914,8 @@ mod tests {
         assert_eq!(CallOutcome::from_tokens("lost", "", ""), None);
     }
 
-    fn served(bot: &str, on: &str, chars: u64) -> ServedDay {
-        ServedDay {
-            run: crate::session::SessionId("aaaaaa".to_string()),
-            bot: EntityId(format!("bot:{bot}")),
-            day: day(on),
-            chars,
-        }
+    fn served(bot: &str, on: &str, chars: u64) -> (String, Date, u64) {
+        (format!("bot:{bot}"), day(on), chars)
     }
 
     /// Served characters count in the week of the day they were served, whatever

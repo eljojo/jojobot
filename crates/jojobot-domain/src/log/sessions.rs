@@ -1,25 +1,17 @@
-//! Sessions as a pure event family. Prepare decides; apply interprets decided values.
-//! Projection and ledger membership belong to integration, not this family module.
+//! **Runs**: the events the log keeps of them, and what those events come to. What a call may do
+//! to a run is decided in its turn (`log/claims/turn`).
 
-mod board;
 mod events;
-mod handle;
 mod imported;
-mod prepare;
-mod reads;
+mod run;
 mod state;
-#[cfg(any(test, feature = "testing", feature = "room-harness"))]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
-pub use board::*;
 pub use events::*;
-pub use handle::*;
 pub use imported::*;
-pub use prepare::*;
-pub use reads::*;
-pub use state::{ApplyError, State};
-#[cfg(any(test, feature = "testing", feature = "room-harness"))]
-pub use testing::*;
+pub use run::{Entry, Run};
+pub use state::{ApplyError, Board, Calls, State};
 
 impl From<crate::log::LogError> for crate::session::SessionError {
     fn from(error: crate::log::LogError) -> Self {
@@ -32,14 +24,3 @@ impl From<crate::log::LogError> for crate::session::SessionError {
         }
     }
 }
-
-#[cfg(test)]
-mod agreement_tests;
-#[cfg(test)]
-mod check_tests;
-#[cfg(test)]
-mod prepare_tests;
-#[cfg(test)]
-mod rekey_tests;
-#[cfg(test)]
-mod tests;

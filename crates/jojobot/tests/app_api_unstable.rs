@@ -61,7 +61,7 @@ struct Served {
     addr: SocketAddr,
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
-    session_log: jojobot_domain::log::sessions::Sessions,
+    sessions: jojobot_domain::log::sessions::testing::Runs,
     metrics: Arc<jojobot::metrics::Metrics>,
     _stop: CancellationToken,
 }
@@ -115,9 +115,8 @@ async fn serve_over(
         },
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        session_log: stack.harness.sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            stack.harness.sessions.clone(),
+            stack.harness.writes.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
@@ -178,7 +177,7 @@ async fn serve_over(
         addr,
         memory: reads,
         writes,
-        session_log: stack.harness.sessions.clone(),
+        sessions: stack.harness.sessions.clone(),
         metrics,
         _stop: ct,
     }
@@ -590,7 +589,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     let run = jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN);
     support::ui_board::seed_log_run(
-        &served.session_log,
+        &served.sessions,
         "bot:assistant",
         &run,
         "mowing",
@@ -1466,21 +1465,15 @@ async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
     assert_eq!(status, 403);
     let (status, _) = call(&served, &token, "caller_chosen", json!({})).await;
     assert_eq!(status, 404);
-    let response = jojobot::metrics::router(
-        served.metrics.clone(),
-        jojobot::metrics::Ports {
-            clock: Default::default(),
-            sessions: served.session_log.clone(),
-        },
-    )
-    .oneshot(
-        axum::http::Request::builder()
-            .uri("/metrics")
-            .body(axum::body::Body::empty())
-            .unwrap(),
-    )
-    .await
-    .unwrap();
+    let response = jojobot::metrics::router(served.metrics.clone(), Default::default())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/metrics")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();

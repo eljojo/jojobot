@@ -41,7 +41,6 @@ pub fn router(state: crate::AppState) -> Router<crate::AppState> {
         jojobot_mcp::MemoryPorts {
             reads: state.reads.clone(),
             writes: state.writes.clone(),
-            sessions: state.session_log.clone(),
             counting: state.counting.clone(),
         },
         state.search,
@@ -130,7 +129,6 @@ mod tests {
             jojobot_mcp::MemoryPorts {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
-                sessions: world.sessions.clone(),
                 counting: world.counting.clone(),
             },
             Arc::new(jojobot_adapters::search::Retrieval::new(

@@ -230,39 +230,6 @@ impl Story {
         harness.submit_events(vec![event]).await;
     }
 
-    /// **The newest live run of `bot` holds counts that do not add up**: two
-    /// resets that together pass the largest total. Every read of the run meets it.
-    pub async fn damage_the_counts_of_the_run_of(&self, bot: &str) {
-        use jojobot_domain::log::sessions::Counted;
-        use jojobot_domain::memory::EntityId;
-
-        let log = self.session_log();
-        let now = jiff::Timestamp::now();
-        let run = log
-            .board(&EntityId(bot.to_string()), now, None)
-            .expect("the runs of the bot read")
-            .live
-            .first()
-            .expect("the bot has a live run")
-            .run
-            .clone();
-        for day in [20, 21] {
-            let refused = log
-                .count(
-                    vec![Counted::Served {
-                        run: run.0.clone(),
-                        chars: u64::MAX,
-                        day: jiff::civil::date(2026, 10, day),
-                    }],
-                    now,
-                )
-                .await
-                .expect("the count lands");
-            assert!(refused.is_empty(), "{refused:?}");
-            log.reset_served(&run, now).await.expect("the reset lands");
-        }
-    }
-
     /// **A message in a box the store cannot read**, planted past the served
     /// surface and then seen by the server, as a restart would see it: the card
     /// is quarantined, so no verb lists it and a count reports it.

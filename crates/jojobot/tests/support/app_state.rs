@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use jojobot::AppState;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::log::sessions::Sessions;
 use jojobot_domain::memory::search::Search;
 
 pub fn app_state(
@@ -19,7 +18,6 @@ pub fn app_state(
     reads: Reads,
     writes: Writes,
     search: Arc<dyn Search>,
-    sessions: Sessions,
 ) -> AppState {
     AppState {
         apps: Default::default(),
@@ -29,13 +27,12 @@ pub fn app_state(
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
         reads,
-        writes,
         search,
-        session_log: sessions.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
-            sessions,
+            writes.clone(),
             jojobot_domain::clock::Clock::Real,
         )),
+        writes,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         ui: None,

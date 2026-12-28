@@ -80,9 +80,8 @@ impl Harness {
         view["identity"] = parts.identity;
         let board = self
             .handler
-            .session_log
-            .board(&bot, self.handler.clock.now(), today)
-            .map_err(|error| error.to_string())?;
+            .board_of(&bot, self.handler.clock.now(), today)
+            .ok_or("the runs of the bot could not be read")?;
         let choices: Vec<_> = board
             .live
             .iter()

@@ -59,7 +59,7 @@ impl Jojobot {
                 .or_else(|| run.entries.last())
                 .map(|e| e.text.clone()),
             "working_on": run.focus,
-            "session": run.id.0,
+            "session": run.card.0,
             "wrapped_at": run.wrapped_at().to_string(),
             "note": "the last run of this identity that was wrapped up. It is here to READ: a \
                      wrapped run is read-only unless you hold its wrap_code, and it cannot be \
@@ -521,6 +521,9 @@ impl Jojobot {
                 "available": false, "request": request, "wrote": false,
                 "error": "The boot agent does not match the request's runtime_ref.",
             })),
+            Refused::AgentFinished(run, at) => {
+                Err(crate::caller::finished_session_declined(&run, at))
+            }
             Refused::NeedsAgent(role) => {
                 let how = crate::memory::role_needs_agent_way_forward(&role);
                 let said = serde_json::json!({ "role": role, "status": "refused" });

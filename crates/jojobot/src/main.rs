@@ -209,10 +209,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(metrics) = &metrics {
         metrics.watch_reads(booted.reads.clone());
     }
-    let scraped = jojobot::metrics::Ports {
-        clock: booted.clock,
-        sessions: booted.sessions.clone(),
-    };
+    let scraped = booted.clock;
     // **The grants are resolved here, not when the configuration is read**: they
     // name kinds, and the kind set is loaded when the store comes up.
     let apps = config
@@ -229,7 +226,6 @@ async fn main() -> anyhow::Result<()> {
         writes: booted.writes,
         reads: booted.reads,
         search: booted.search,
-        session_log: booted.sessions,
         counting: booted.counting.clone(),
         teachings: booted.teachings,
         registry: booted.registry,

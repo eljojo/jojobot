@@ -78,7 +78,6 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
             indexed.index(),
             vec![indexed],
         )),
-        harness.sessions.clone(),
     );
     jojobot::wiring::run_startup_passes(&state.writes, &state.reads, &state.clock).await;
     let stop = CancellationToken::new();

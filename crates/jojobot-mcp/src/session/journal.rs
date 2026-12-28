@@ -124,7 +124,7 @@ impl Jojobot {
             Ok(told) => told,
             Err(refused) => return self.run_declined("journal", refused, &caller),
         };
-        let (session, now) = (after.id.0.as_str(), after.focus.as_str());
+        let (session, now) = (after.card.0.as_str(), after.focus.as_str());
         if let Some(unread) = unpointed {
             tracing::error!(error = %unread, "the entry landed and working_on did not");
             let body = serde_json::json!({

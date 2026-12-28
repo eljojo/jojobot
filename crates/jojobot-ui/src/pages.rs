@@ -19,7 +19,7 @@ use jojobot_domain::memory::{
 };
 use jojobot_domain::text;
 use jojobot_query_api::{
-    OperatorIs, RunsFailed, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
+    OperatorIs, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
 };
 
 use crate::{PageState, encode_component, home, org, shell, tree, typed};
@@ -659,8 +659,8 @@ fn operators_mailbox_section(
 
 /// **One run's row of the runs table.** The row is an anchor, so a page that names
 /// the run can link to it (the past runs on a piece of work's page do).
-fn run_row(run: &jojobot_domain::log::sessions::Summary) -> String {
-    let name = run.sid.as_deref().unwrap_or("");
+fn run_row(run: &jojobot_query_api::Listed<'_>) -> String {
+    let name = &run.run.0;
     format!(
         "<tr id=\"session-{}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
         escape(name),
@@ -668,7 +668,7 @@ fn run_row(run: &jojobot_domain::log::sessions::Summary) -> String {
         escape(run.state.as_token()),
         escape(&run.focus),
         escape(&run.started_at.to_string()),
-        run.entry_count,
+        run.entries.len(),
     )
 }
 
@@ -687,21 +687,9 @@ fn unreadable_row(run: &jojobot_domain::log::sessions::Unreadable) -> String {
 /// This is a read: it begins nothing, closes nothing and sweeps
 /// nothing. Booting is what starts a run, and this page is not a boot.
 fn sessions_section(now: &Moment, bot: &EntityId) -> String {
-    let read = match runs_of(now, &Actor::Operator, bot, RUNS_SHOWN) {
-        Ok(read) => read,
-        Err(RunsFailed::Unreadable(error)) => {
-            return blind("Runs", "the session records", &error.to_string());
-        }
-        Err(RunsFailed::NotYours) => {
-            return blind(
-                "Runs",
-                "the session records",
-                "the operator may not read them",
-            );
-        }
-    };
-    let runs = read.summaries;
-    if runs.is_empty() && read.unreadable.is_empty() {
+    // The operator reads the runs of every bot.
+    let runs = runs_of(now, &Actor::Operator, bot).unwrap_or_default();
+    if runs.is_empty() {
         return "<h2>Runs</h2>\n<p>This bot has never run.</p>\n".to_string();
     }
 
@@ -713,7 +701,7 @@ fn sessions_section(now: &Moment, bot: &EntityId) -> String {
     for run in &runs {
         out.push_str(&run_row(run));
     }
-    for run in &read.unreadable {
+    for run in runs.iter().flat_map(|run| &run.unreadable) {
         out.push_str(&unreadable_row(run));
     }
     out.push_str("</table>\n");
@@ -721,26 +709,29 @@ fn sessions_section(now: &Moment, bot: &EntityId) -> String {
     // The chronology is the record of the run, so it is on the page rather
     // than a click away. A beat jojobot wrote is marked apart from one the
     // session wrote, because they are different kinds of evidence.
-    for run in &read.chronologies {
+    let wrote: Vec<_> = runs.iter().filter(|run| !run.entries.is_empty()).collect();
+    for run in wrote.iter().take(RUNS_SHOWN) {
         out.push_str(&format!(
             "<h3>Chronology of {}</h3>\n<table>\n<tr><th>When</th><th>Beat</th><th>Entry</th></tr>\n",
-            escape(run.sid.as_deref().unwrap_or("")),
+            escape(&run.run.0),
         ));
         for entry in &run.entries {
             out.push_str(&format!(
                 "<tr><td>{}</td><td>{}</td><td>{}</td></tr>\n",
                 escape(&entry.at.to_string()),
                 escape(entry.beat.as_deref().unwrap_or("")),
-                block(&entry.text),
+                block(&jojobot_domain::session::mention::rendered_in(
+                    now.view().claims,
+                    &entry.text
+                )),
             ));
         }
         out.push_str("</table>\n");
     }
-    let with_beats = runs.iter().filter(|run| run.entry_count > 0).count();
-    if with_beats > RUNS_SHOWN {
+    if wrote.len() > RUNS_SHOWN {
         out.push_str(&left_out_line(
             "sessions-left-out",
-            with_beats - RUNS_SHOWN,
+            wrote.len() - RUNS_SHOWN,
             "older chronologies are",
             "`recall` with kind session and prose reads them.",
         ));

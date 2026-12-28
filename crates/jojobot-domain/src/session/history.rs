@@ -3,36 +3,11 @@
 //! the cut a read of them takes.
 
 use jiff::Timestamp;
-
-use super::SessionId;
-
-/// **The one order of runs: newest start first, the id breaking a tie**, so the
-/// order is total and two reads agree (rule 598). It compares the moments, never
-/// the text they are stored as: a moment written with a fraction and one written
-/// without sort apart as text the reverse of how they fall in time. The test
-/// store, the fold and the real store all order runs with this.
-pub fn newest_first(a: (Timestamp, &SessionId), b: (Timestamp, &SessionId)) -> std::cmp::Ordering {
-    b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1))
-}
-
-/// **When a run last had anything to show for itself**: the latest moment of any
-/// entry, written or touched, and the run's own start when it has no entry. Each
-/// beat is an entry's `at` and its `touched`. [`super::Session::last_beat`] and
-/// the real store's summaries both take it from here, so a summary reads what the
-/// run reads (rule 598).
-pub fn last_beat(
-    started_at: Timestamp,
-    beats: impl IntoIterator<Item = (Timestamp, Option<Timestamp>)>,
-) -> Timestamp {
-    beats
-        .into_iter()
-        .flat_map(|(at, touched)| [at, touched.unwrap_or(at)])
-        .max()
-        .unwrap_or(started_at)
-}
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// **Which change a record is of.** The token is what the store keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ChangeKind {
     /// The run began. Its value is the focus it began with.
     Begin,
@@ -132,7 +107,7 @@ impl ChangeKind {
 pub const JOURNAL: &str = "journal";
 
 /// **One change of a run, as it happened.**
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionChange {
     /// Which change this is for the run, counting from one.
     pub ordinal: usize,
@@ -147,26 +122,14 @@ pub struct SessionChange {
 }
 
 /// **One wording of a journal entry.**
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Wording {
-    /// Which wording this is for the entry, counting from one.
-    pub revision: usize,
     /// The text the entry held.
     pub text: String,
     /// The moment the entry was marked as moved, for a wording that moved it.
     pub touched: Option<Timestamp>,
     /// When the store made the record.
     pub written_at: Timestamp,
-}
-
-/// **The moments the runs of a bot began**, read from the sessions State, of the
-/// runs that could be read. A run whose row cannot be read has no moment to
-/// count, so it counts for none of the questions that ask when a bot's runs began.
-pub fn start_moments(runs: &[super::RunStart]) -> Vec<Timestamp> {
-    runs.iter()
-        .filter(|run| run.readable)
-        .map(|run| run.started_at)
-        .collect()
 }
 
 #[cfg(test)]

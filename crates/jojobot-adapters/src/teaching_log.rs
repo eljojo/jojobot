@@ -98,8 +98,7 @@ impl LoggedTeachings {
             Err(TeachingError::Refused(_)) => End::Refused,
             Err(_) => End::StoreError,
         };
-        self.watched
-            .ended(Some(Rail::Teachings), operation, end, started);
+        self.watched.ended(Rail::Teachings, operation, end, started);
         result
     }
 

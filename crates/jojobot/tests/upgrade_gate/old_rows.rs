@@ -111,6 +111,12 @@ async fn moved_mail(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
     .await
 }
 
+/// What release 9.3.6 kept in the place of the key of a run that had none.
+const KEY_VOID: &str = "void";
+
+/// What a wrap code that was already hashed began with there.
+const WRAP_HASH_PREFIX: &str = "wh-";
+
 async fn moved_sessions(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
     moved(pool, |event| {
         matches!(event, family::SessionEvent::SessionsImportCompleted)
@@ -121,7 +127,7 @@ async fn moved_sessions(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
 /// The runs the log holds, after every start.
 pub(super) async fn logged_runs(pool: &sqlx::MySqlPool) -> family::State {
     let events = moved_sessions(pool).await;
-    family::State::replay(&events).expect("the log's sessions events replay")
+    super::log_store::replayed(&events)
 }
 
 /// Compare the log of a store that release 9.3.6 has started over with its tables.
@@ -902,8 +908,7 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
             _ => None,
         };
         runs.push(Old {
-            key_hash: cell(&row, "key_hash")
-                .filter(|hash| !hash.is_empty() && hash != jojobot_domain::session::KEY_VOID),
+            key_hash: cell(&row, "key_hash").filter(|hash| !hash.is_empty() && hash != KEY_VOID),
             window: cell(&row, "wrap_window").filter(|window| !window.is_empty()),
             retired,
             taken_at: parsed(cell(&row, "taken_at")),
@@ -1031,8 +1036,13 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         "a recorded run holds a stated day, so this comparison is not empty"
     );
     let imported_events = moved_sessions(pool).await;
-    let state = family::State::replay(&imported_events).unwrap();
-    assert_eq!(family::all_sessions(&state).unwrap().len(), before.len());
+    let state = super::log_store::replayed(&imported_events);
+    assert_eq!(state.all().len(), before.len());
+    // The State answers by a key, and the tables hold the hash of one.
+    let opened: BTreeMap<String, String> = serde_json::from_value(
+        serde_json::to_value(&state).expect("the State encodes")["verifiers"].clone(),
+    )
+    .expect("the runs by the hashes of their keys");
     let object = |raw: &str| {
         jojobot_domain::log::ObjectId(
             known
@@ -1046,11 +1056,8 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         )
     };
     for old in &before {
-        let new = family::session_by_card(
-            &state,
-            &jojobot_domain::log::SessionCardId(old.card.clone()),
-        )
-        .unwrap();
+        let new = state.written(&old.card).unwrap();
+        assert_eq!(new.card.0, old.card);
         assert_eq!(new.bot, object(&old.bot));
         // The one difference allowed: a run that takes writes and holds no key is
         // closed by the move.
@@ -1076,22 +1083,20 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         assert_eq!(new.timezone, old.timezone);
         assert_eq!(new.started_on, old.started_on);
         assert_eq!(new.stated_day, old.stated_day);
-        assert_eq!(new.served_chars, old.served_chars);
-        assert_eq!(new.charter_told_at, old.charter_told_at);
-        assert_eq!(family::public_name(&state, &new.run), old.sid.as_deref());
+        assert_eq!(new.served, old.served_chars);
+        assert_eq!(new.charter_told, old.charter_told_at);
+        assert_eq!(&new.run.0, old.sid.as_ref().unwrap_or(&old.card));
         let mut expected = old.entries.clone();
         for entry in &mut expected {
             entry.text = mention::resolved(&kinds, &entry.text, known.as_slice()).unwrap();
         }
-        assert_eq!(new.entries, expected, "{}", old.card);
-        if let Some(hash) = &old.key_hash {
-            let verifier = family::Verifier::try_from(hash.clone()).unwrap();
-            assert_eq!(
-                family::resolve_verifier(&state, &verifier, old.started_at),
-                Some(&new.run),
-                "{}",
-                old.card
-            );
+        let entries: Vec<_> = new.entries.iter().map(|entry| entry.said.clone()).collect();
+        assert_eq!(entries, expected, "{}", old.card);
+        let key = new.key.as_ref().map(|key| key.as_str().to_string());
+        assert_eq!(key, old.key_hash, "{}", old.card);
+        let retired = old.retired.iter().map(|(hash, ..)| hash);
+        for hash in old.key_hash.iter().chain(retired) {
+            assert_eq!(opened.get(hash), Some(&new.run.0), "{}", old.card);
         }
         let window = |window: &family::Window| match window {
             family::Window::Closed => None,
@@ -1101,7 +1106,7 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         let stored_window = old.window.as_deref().map(|stored| {
             let (state, code) = stored.split_once(' ').unwrap();
             let hash = code
-                .strip_prefix(jojobot_domain::session::WRAP_HASH_PREFIX)
+                .strip_prefix(WRAP_HASH_PREFIX)
                 .map(str::to_owned)
                 .unwrap_or_else(|| jojobot_domain::session::hash_key(code));
             (if state == "open" { "open" } else { "offered" }, hash)
@@ -1109,25 +1114,20 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         let expected_window = if closed { None } else { stored_window };
         assert_eq!(window(&new.window), expected_window, "{}", old.card);
         assert_eq!(
-            new.key_trail.retired.as_ref().map(|key| (
-                key.verifier.as_str().to_string(),
-                key.by.as_token().to_string(),
-                key.at
-            )),
-            old.retired.clone(),
+            new.ended.map(|(by, at)| (by.as_token().to_string(), at)),
+            old.retired.clone().map(|(_, by, at)| (by, at)),
             "{}",
             old.card
         );
-        assert_eq!(new.key_trail.taken_at, old.taken_at, "{}", old.card);
+        assert_eq!(new.taken_at, old.taken_at, "{}", old.card);
         assert_eq!(
-            new.key_trail.displaced_by.as_ref().map(|run| run.0.clone()),
+            new.displaced_by.as_ref().map(|run| run.0.clone()),
             old.displaced_by,
             "{}",
             old.card
         );
-        let history: Vec<_> = family::session_history(&state, &new.run)
-            .unwrap()
-            .into_iter()
+        let changes = new.changes.iter().cloned();
+        let history: Vec<_> = changes
             .map(|change| {
                 (
                     change.ordinal,
@@ -1139,23 +1139,17 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
             .collect();
         assert_eq!(history, old.history, "{}", old.card);
         for (entry, held) in &old.wordings {
-            let wordings: Vec<_> = family::journal_history(
-                &state,
-                &new.run,
-                &jojobot_domain::session::EntryId(entry.clone()),
-            )
-            .unwrap()
-            .into_iter()
-            .map(|wording| {
-                (
-                    wording.revision,
-                    wording.text,
-                    wording.touched,
-                    wording.written_at,
-                )
-            })
-            .collect();
-            assert_eq!(&wordings, held, "{} {entry}", old.card);
+            let id = jojobot_domain::session::EntryId(entry.clone());
+            let wordings = new.entry(&id).unwrap().wordings();
+            let wordings: Vec<_> = wordings
+                .map(|wording| (wording.text, wording.touched, wording.written_at))
+                .collect();
+            // A wording is numbered by its place, so the number of its row is not compared.
+            let held = held.iter().cloned();
+            let held: Vec<_> = held
+                .map(|(_, text, touched, at)| (text, touched, at))
+                .collect();
+            assert_eq!(wordings, held, "{} {entry}", old.card);
         }
     }
     // **The newest wrapped run each agent hosted**, read off the recorded runs: an agent
@@ -1203,9 +1197,15 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
     }
     for (agent, (_, card)) in &newest {
         assert_eq!(
-            family::wrapped_by_agent(&state, agent)
-                .unwrap()
-                .map(|run| run.id.0),
+            state
+                .all()
+                .into_iter()
+                .filter(
+                    |run| run.state == jojobot_domain::session::SessionState::Wrapped
+                        && run.was_run_by(agent)
+                )
+                .max_by_key(|run| (run.wrapped_at(), &run.card))
+                .map(|run| run.card.0.clone()),
             Some(card.clone()),
             "{agent}"
         );
@@ -1216,8 +1216,11 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         .map(|(run, _, _)| run.clone())
         .collect::<std::collections::BTreeSet<_>>()
     {
-        for count in family::run_calls(&state, &jojobot_domain::log::RunId(name)).unwrap() {
-            actual_runs.insert((count.run.0, count.verb, count.outcome), count.count);
+        let run = serde_json::to_value(state.written(&name).unwrap()).expect("a run encodes");
+        let calls: Vec<((String, jojobot_domain::usage::CallOutcome), u64)> =
+            serde_json::from_value(run["calls"].clone()).expect("the calls of a run");
+        for ((verb, outcome), count) in calls {
+            actual_runs.insert((name.clone(), verb, outcome), count);
         }
     }
     assert_eq!(actual_runs, run_calls);
@@ -1232,30 +1235,16 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         let total = expected_calls.entry(key).or_insert(0u64);
         *total = total.checked_add(*count).unwrap();
     }
-    let actual_calls = family::call_counts(&state)
-        .unwrap()
-        .into_iter()
-        .map(|count| {
-            (
-                (
-                    count.key.bot,
-                    count.key.day,
-                    count.key.verb,
-                    jojobot_domain::usage::CallOutcome::from_tokens(
-                        &count.key.outcome,
-                        count.key.fix_by.as_deref().unwrap_or(""),
-                        count.key.code.as_deref().unwrap_or(""),
-                    )
-                    .unwrap(),
-                ),
-                count.count,
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
+    let actual_calls: BTreeMap<_, _> = state
+        .calls()
+        .map(|(calls, count)| (calls.clone(), count))
+        .collect();
     assert_eq!(actual_calls, expected_calls);
-    let actual_served = family::served_days(&state)
-        .into_iter()
-        .map(|day| ((day.card.0, day.day), day.chars))
-        .collect::<BTreeMap<_, _>>();
+    let days = |run: &family::Run| {
+        let card = run.card.0.clone();
+        let days = run.served_on.clone().into_iter();
+        days.map(move |(day, chars)| ((card.clone(), day), chars))
+    };
+    let actual_served: BTreeMap<_, _> = state.all().into_iter().flat_map(days).collect();
     assert_eq!(actual_served, served);
 }

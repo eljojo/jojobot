@@ -52,7 +52,7 @@ pub struct Story {
     world: World,
     /// **The counting lane and the sessions log** the server counts its calls through.
     counting: Arc<jojobot_adapters::counting::Counting>,
-    session_log: jojobot_domain::log::sessions::Sessions,
+    session_log: jojobot_domain::log::sessions::testing::Runs,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
     /// **The log stack the server serves from**, for what a story stages past the verbs.
@@ -588,7 +588,7 @@ impl Story {
     }
 
     /// The same sessions log the served handlers read and write.
-    pub fn session_log(&self) -> jojobot_domain::log::sessions::Sessions {
+    pub fn session_log(&self) -> jojobot_domain::log::sessions::testing::Runs {
         self.session_log.clone()
     }
 
@@ -600,21 +600,12 @@ impl Story {
 
     /// Issue or replace a fixture key through the same decision as a resume.
     pub async fn seed_run_key(&self, name: &str, key: &str, at: jiff::Timestamp) {
-        use jojobot_domain::session::{RetiredBy, hash_key};
-        let run = jojobot_domain::log::RunId(name.to_string());
-        self.session_log()
-            .rekey(&run, RetiredBy::Resumed, hash_key(key), at)
-            .await
-            .expect("the key is issued");
+        self.session_log().key(name, key, at).await;
     }
 
     /// The sweep's close of a seeded run, kept in its log for a restart.
     pub async fn abandon_seeded_run(&self, name: &str, at: jiff::Timestamp) {
-        let run = jojobot_domain::log::RunId(name.to_string());
-        self.session_log()
-            .close(&run, jojobot_domain::session::SessionState::Abandoned, at)
-            .await
-            .expect("the sweep closes the run");
+        self.session_log().abandon(name, at).await;
     }
 
     /// Flush pending accounting before a story reads the totals it is about.
@@ -627,14 +618,13 @@ impl Story {
     /// place the count shows. The counting lane settles first.
     pub async fn counted_under_no_bot(&self) -> Vec<(String, bool, u64)> {
         self.settle_counts().await;
+        let nobodys =
+            |((bot, _, verb, outcome), count): (&jojobot_domain::log::sessions::Calls, u64)| {
+                let refused = *outcome != jojobot_domain::usage::CallOutcome::Landed;
+                bot.is_none().then(|| (verb.clone(), refused, count))
+            };
         self.session_log
-            .read(|view| jojobot_domain::log::sessions::call_counts(view.sessions))
-            .expect("the log is lent")
-            .expect("the counts read")
-            .into_iter()
-            .filter(|held| held.key.bot.is_none())
-            .map(|held| (held.key.verb, held.key.outcome == "refused", held.count))
-            .collect()
+            .ask(|view| view.sessions.calls().filter_map(nobodys).collect())
     }
 
     /// **Refuse every count of a call from now on, or take them again**: the log stops
@@ -906,16 +896,18 @@ impl Story {
         let World::Log(log) = world;
         let opened = crate::support::log_stack::LogStack::open(clock, Some(log)).await;
         let faults = Arc::new(commit_faults::CommitFaults::default());
-        let session_log = jojobot_domain::log::sessions::Sessions::over_log(
-            faults.over(opened.harness.writer().family_port()),
-        )
-        .serialised_by(opened.harness.writer().serial());
+        let session_log = jojobot_domain::log::sessions::testing::Runs {
+            reads: opened.harness.reads.clone(),
+            writes: opened
+                .harness
+                .writes_over(faults.over(opened.harness.port()), clock),
+        };
         let indexed = opened.indexed.clone();
         let index = indexed.index();
         let memory_index = indexed.clone();
         let wired = jojobot::wiring::assemble_ports(
             indexed.clone(),
-            session_log.clone(),
+            session_log.writes.clone(),
             // **The server's own clock, as the binary wires it**: a run's history
             // is stamped on the day the server is acting out.
             clock,
@@ -1008,7 +1000,6 @@ impl Story {
             reads: reads.clone(),
             writes: writes.clone(),
             search,
-            session_log: session_log.clone(),
             counting: counting.clone(),
             teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(
                 stack.harness.writer(),

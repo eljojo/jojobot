@@ -16,7 +16,6 @@
 //! Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
-use jojobot_domain::log::sessions::Sessions;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -128,9 +127,13 @@ pub struct Wired {
 
 /// **Stage two: the port over memory, mail and the runs.** The index hears every write the writer
 /// publishes, and reads what changed before search answers.
-pub fn assemble_ports(indexed: Arc<IndexedMemory>, sessions: Sessions, clock: Clock) -> Wired {
+pub fn assemble_ports(
+    indexed: Arc<IndexedMemory>,
+    writes: jojobot_domain::log::claims::Writes,
+    clock: Clock,
+) -> Wired {
     Wired {
-        counting: Arc::new(jojobot_adapters::counting::Counting::new(sessions, clock)),
+        counting: Arc::new(jojobot_adapters::counting::Counting::new(writes, clock)),
         search: Arc::new(Retrieval::new(indexed.index(), vec![indexed])),
     }
 }
@@ -176,8 +179,6 @@ pub struct Booted {
     pub reads: jojobot_domain::log::claims::Reads,
     /// What `AppState.search` is.
     pub search: Arc<dyn Search>,
-    /// What `AppState.session_log` is.
-    pub sessions: Sessions,
     /// The counting lane over the sessions log, settled before the store stops.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// What `AppState.teachings` is.
@@ -420,6 +421,14 @@ pub async fn boot_store_observed(
         tracing::error!("{line}");
         anyhow::bail!("{line}");
     }
+    // The run is served all the same. What wrote it is what somebody has to find.
+    for (run, shape) in jojobot_adapters::claims_import::odd_runs(&writer) {
+        tracing::warn!(
+            run,
+            shape,
+            "RUN WRITTEN ODDLY: the log holds what no call can write"
+        );
+    }
     // **A clock that states a day continues after the newest stamp the store
     // already holds, on that day or after it.** It counts from midnight in every
     // process, so a process started over a store another process filled would
@@ -472,9 +481,6 @@ pub async fn boot_store_observed(
     declare_the_kinds(&served, &clock).await?;
     tracing::info!("fold: the claims State answers every memory read");
     open_provisioned(&served.reads(), supplied.clone())?;
-    let sessions = Sessions::over_log(served.writer().family_port())
-        .serialised_by(served.writer().serial())
-        .watched_by(observation.clone());
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =
@@ -483,14 +489,6 @@ pub async fn boot_store_observed(
             .map_err(|e| anyhow::anyhow!("TEACHING LEDGER UNAVAILABLE — {e}"))?;
     tracing::info!("teaching ledger: open over the event log");
     let teachings: Arc<dyn Teachings> = Arc::new(logged_teachings.watched_by(observation.clone()));
-
-    // **Wrapped in the same decorators the story harness shares** — see this
-    // module's own doc.
-    let wired = assemble_ports(indexed.clone(), sessions.clone(), clock);
-
-    // **The retrieval port brings the index level before it answers**, so a search finds the
-    // writes that landed before it or refuses.
-    let search = wired.search;
 
     // **A log begun by this boot is covered before anything serves**, so a stop with no
     // orderly end does not leave the next boot to replay it.
@@ -511,6 +509,14 @@ pub async fn boot_store_observed(
         .writes(clock, &heartbeat)
         .watched_by(observation.clone());
     let writes = if pushing { writes.pushing() } else { writes };
+
+    // **Wrapped in the same decorators the story harness shares** — see this
+    // module's own doc.
+    let wired = assemble_ports(indexed.clone(), writes.clone(), clock);
+
+    // **The retrieval port brings the index level before it answers**, so a search finds the
+    // writes that landed before it or refuses.
+    let search = wired.search;
 
     timed(
         "startup-passes",
@@ -552,7 +558,6 @@ pub async fn boot_store_observed(
         writes,
         reads: served.reads(),
         search,
-        sessions,
         counting: wired.counting.clone(),
         teachings,
         registry: Arc::default(),
@@ -824,14 +829,10 @@ mod tests {
     /// too.
     #[tokio::test]
     async fn a_cancelled_session_append_stays_findable_through_the_assembled_stack() {
-        use jojobot_domain::log::command::Prepared;
-        use jojobot_domain::log::projection::Member;
-        use jojobot_domain::log::sessions::{
-            Started, prepare_amend_last, prepare_append, prepare_start,
-        };
-        use jojobot_domain::log::{RunId, SessionCardId};
+        use jojobot_domain::log::RunId;
+        use jojobot_domain::log::sessions::SessionEvent;
+        use jojobot_domain::log::sessions::testing::Begin;
         use jojobot_domain::memory::search::{Hit, SearchQuery};
-        use jojobot_domain::session::{EntryId, NewEntry};
         use std::future::Future;
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
@@ -845,59 +846,21 @@ mod tests {
             .expect("not blocked");
         let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
-        let wired = assemble_ports(indexed, world.sessions.clone(), Clock::Real);
-        let log = world.sessions.clone();
+        let wired = assemble_ports(indexed, world.writes.clone(), Clock::Real);
+        let runs = world.sessions.clone();
         let run = RunId("ab12".into());
         let at = jiff::Timestamp::UNIX_EPOCH;
-        let write = |text: &'static str, amend: bool| {
-            let (log, run) = (log.clone(), run.clone());
-            let bot = bot.clone();
-            async move {
-                log.log()
-                    .execute(Some(run.0.clone()), at, Member::Sessions, move |view| {
-                        let events = if jojobot_domain::log::sessions::session(view.sessions, &run)
-                            .is_ok()
-                        {
-                            let decided = if amend {
-                                prepare_amend_last(view.sessions, &run, text, at)?
-                            } else {
-                                prepare_append(
-                                    view.sessions,
-                                    &run,
-                                    EntryId(format!("entry-{text}")),
-                                    NewEntry::manual(text, at, None),
-                                )?
-                            };
-                            decided.events
-                        } else {
-                            let owner =
-                                view.claims.resolve(bot.as_str()).cloned().ok_or_else(|| {
-                                    jojobot_domain::session::SessionError::Refused("no bot".into())
-                                })?;
-                            prepare_start(
-                                view.sessions,
-                                Started {
-                                    run: run.clone(),
-                                    card: SessionCardId(run.0.clone()),
-                                    bot: owner,
-                                    focus: text.into(),
-                                    started_at: at,
-                                    timezone: None,
-                                    started_on: None,
-                                },
-                            )?
-                            .events
-                        };
-                        Ok::<_, jojobot_domain::session::SessionError>(Prepared {
-                            events,
-                            answer: ((), "session write".to_string()),
-                        })
-                    })
-                    .await
-            }
+        let begin = Begin {
+            run: run.clone(),
+            bot: bot.clone(),
+            focus: "cobalt".into(),
+            started_at: at,
+            timezone: None,
+            started_on: None,
+            charter_told: None,
         };
-        write("cobalt", false).await.unwrap();
-        write("cobalt", false).await.unwrap();
+        runs.begin(begin).await;
+        runs.say("ab12", "cobalt", at).await;
         let query = |word| SearchQuery {
             asked_by: Some(bot.clone()),
             ..SearchQuery::text(word)
@@ -917,7 +880,7 @@ mod tests {
         );
 
         let before = writer.submitted_jobs();
-        let mut append = Box::pin(write("periwinkle", false));
+        let mut append = Box::pin(runs.say("ab12", "periwinkle", at));
         std::future::poll_fn(|cx| {
             assert!(append.as_mut().poll(cx).is_pending());
             assert_eq!(writer.submitted_jobs(), before + 1, "append is accepted");
@@ -932,7 +895,26 @@ mod tests {
         ));
         assert!(finds(&wired.search.search(&query("cobalt")).await.unwrap()));
         // A completed edit remains an ordinary, independently published write.
-        write("cerulean", true).await.unwrap();
+        let edited = run.clone();
+        runs.put(move |held, _| {
+            let newest = held
+                .run(&edited.0)
+                .expect("the run")
+                .entries
+                .last()
+                .expect("an entry")
+                .id
+                .clone();
+            vec![SessionEvent::JournalEntryRevised {
+                run: edited,
+                entry: newest,
+                wording_ordinal: 2,
+                text: "cerulean".into(),
+                touched: None,
+                at,
+            }]
+        })
+        .await;
         assert!(finds(
             &wired.search.search(&query("cerulean")).await.unwrap()
         ));

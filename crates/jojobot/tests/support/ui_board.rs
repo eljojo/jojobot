@@ -201,7 +201,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
 async fn seed_mail_and_runs(
     bot: &EntityId,
     mailboxes: &Mail,
-    sessions: &jojobot_domain::log::sessions::Sessions,
+    sessions: &jojobot_domain::log::sessions::testing::Runs,
 ) {
     mailboxes
         .leave(
@@ -259,55 +259,38 @@ async fn seed_mail_and_runs(
 /// **A run put onto the sessions log, with its beats**, as a boot and its journal leave it:
 /// the run starts under `name`, which is also its card, and each beat is one entry.
 pub async fn seed_log_run(
-    log: &jojobot_domain::log::sessions::Sessions,
+    log: &jojobot_domain::log::sessions::testing::Runs,
     bot: &str,
     name: &str,
     focus: &str,
     at: jiff::Timestamp,
     beats: &[(&str, jiff::Timestamp)],
 ) {
-    use jojobot_domain::log::RunId;
-    use jojobot_domain::log::sessions::Begin;
-    use jojobot_domain::session::{EntryId, NewEntry};
-    let run = RunId(name.to_string());
-    let begin = Begin {
-        run: run.clone(),
+    log.begin(jojobot_domain::log::sessions::testing::Begin {
+        run: jojobot_domain::log::RunId(name.to_string()),
         bot: EntityId(bot.to_string()),
         focus: focus.to_string(),
         started_at: at,
         timezone: None,
         started_on: None,
         charter_told: None,
-    };
-    log.begin(begin, at).await.expect("the run starts");
-    for (held, (text, written_at)) in beats.iter().enumerate() {
-        let (entry, new) = (
-            EntryId(format!("e{}", held + 1)),
-            NewEntry::manual(*text, *written_at, None),
-        );
-        log.append(&run, entry, new, *written_at)
-            .await
-            .expect("the beat is recorded");
+    })
+    .await;
+    for (text, written_at) in beats {
+        log.say(name, text, *written_at).await;
     }
 }
 
 /// **Characters served to a seeded run on a day**, as a served answer leaves them.
 pub async fn seed_log_served(
-    log: &jojobot_domain::log::sessions::Sessions,
+    log: &jojobot_domain::log::sessions::testing::Runs,
     run: &str,
     day: Date,
     chars: u64,
 ) {
-    let served = jojobot_domain::log::sessions::Counted::Served {
-        run: run.to_string(),
-        chars,
-        day,
-    };
-    let refused = log
-        .count(vec![served], jiff::Timestamp::now())
-        .await
-        .expect("the served characters are counted");
-    assert!(refused.is_empty(), "{refused:?}");
+    let run = run.to_string();
+    let served = jojobot_domain::log::claims::turn::Counted::Served { run, chars, day };
+    log.count(vec![served]).await;
 }
 
 /// **The board over the log**: the writes, the reads and the search index of one log stack,

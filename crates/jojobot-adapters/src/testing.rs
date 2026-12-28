@@ -205,48 +205,29 @@ async fn template() -> Result<&'static std::path::PathBuf, crate::dolt::StartErr
 /// since sessions moved to the log lives and where a write's run is named. `bot` is the handle
 /// or the stored key the State resolves.
 pub async fn start_run(writer: &crate::writer::Writer, run: &str, bot: &str) {
-    let sessions = jojobot_domain::log::sessions::Sessions::over_log(writer.family_port())
-        .serialised_by(writer.serial());
-    start_run_over(sessions, run, bot).await;
-}
-
-/// [`start_run`] over a sessions log the case built itself.
-pub(crate) async fn start_run_over(
-    sessions: jojobot_domain::log::sessions::Sessions,
-    run: &str,
-    bot: &str,
-) {
-    use jojobot_domain::log::sessions::{SessionEvent, Started};
-    let bot = sessions
-        .read(|view| view.claims.resolve(bot).cloned())
-        .expect("the State is lent")
-        .expect("the bot resolves");
-    let started = SessionEvent::SessionStarted(Started {
+    let begin = jojobot_domain::log::sessions::testing::Begin {
         run: jojobot_domain::log::RunId(run.into()),
-        card: jojobot_domain::log::SessionCardId(format!("card-{run}")),
-        bot,
+        bot: jojobot_domain::memory::EntityId(bot.into()),
         focus: "a case".into(),
         started_at: jiff::Timestamp::now(),
         timezone: None,
         started_on: None,
-    });
-    sessions
-        .log()
-        .execute(
-            None,
-            jiff::Timestamp::now(),
-            jojobot_domain::log::projection::Member::Sessions,
-            move |_| {
-                Ok::<_, jojobot_domain::session::SessionError>(
-                    jojobot_domain::log::command::Prepared {
-                        events: vec![started],
-                        answer: ((), String::new()),
-                    },
-                )
-            },
-        )
-        .await
-        .expect("the run starts");
+        charter_told: None,
+    };
+    runs_of(writer).begin(begin).await;
+}
+
+/// The runs `writer` holds, as a case sets them up.
+pub fn runs_of(writer: &crate::writer::Writer) -> jojobot_domain::log::sessions::testing::Runs {
+    use jojobot_domain::log::claims::{Reads, Writes};
+    jojobot_domain::log::sessions::testing::Runs {
+        reads: Reads::new(
+            std::sync::Arc::new(writer.clone()),
+            std::sync::Arc::new(|| Ok(())),
+        ),
+        writes: Writes::over_log(writer.family_port(), jojobot_domain::clock::Clock::Real)
+            .serialised_by(writer.serial()),
+    }
 }
 
 /// **A migrated database of its own on the one store this test binary shares.**

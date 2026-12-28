@@ -163,6 +163,44 @@ async fn the_operators_code_takes_a_live_role_and_the_old_run_reads_abandoned_by
     s.wrap("took a role at the operator's word").await;
 }
 
+/// **A run that lost its role and then its key is still told.** The operator's code gives gamma's
+/// role to a second run, and a third session picks the first run up again. The session that began
+/// it hears on its next call that its run went on without it, and that it must start again.
+#[tokio::test]
+async fn a_displaced_run_that_another_session_picked_up_tells_the_first_one_to_start_again() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    an_instance_with_an_operator(&s).await;
+    s.add("bot:gamma", "Gamma").await;
+    let boot = json!({"bot": "gamma", "brief": true, "claim": "carpool"});
+    let (_, first) = story.call("start_here", boot).await;
+    let first = first.expect("a run");
+    let beat = json!({"entry": "holding", "focus": "x"});
+    first.call("journal", beat.clone()).await;
+
+    let (challenge, code) = ask_and_read(&story, "gamma").await;
+    let mut with_code = claim_args();
+    with_code["challenge"] = json!(challenge);
+    with_code["code"] = json!(code);
+    let (_, taker) = story.call("start_here", with_code).await;
+    let taker = taker.expect("the coded boot hands back a run");
+    let displaced = first.refused("journal", beat.clone()).await;
+    displaced
+        .says(taker.run())
+        .says("was displaced")
+        .says("Call start_here");
+
+    let resume = json!({"bot": "gamma", "brief": true, "resume": first.run()});
+    let (_, again) = story.call("start_here", resume).await;
+    let again = again.expect("the run goes on under another key");
+    assert_eq!(again.run(), first.run());
+    again.call("journal", beat.clone()).await;
+    let told = first.refused("journal", beat).await;
+    told.says(first.run())
+        .says("was resumed")
+        .says("Boot again with start_here");
+}
+
 /// **A role whose holder reads abandoned names no holder.** The lease ran out long
 /// ago, so a claim would succeed either way; what the read changes is that the role is
 /// served as held by nobody, in the day the asking run stated.

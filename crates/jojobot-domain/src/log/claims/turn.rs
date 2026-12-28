@@ -33,6 +33,7 @@ mod journal;
 mod laid;
 mod mail;
 mod rules;
+mod runs;
 mod start;
 #[cfg(test)]
 pub(super) mod testing;
@@ -43,6 +44,7 @@ pub use journal::{Said, Told};
 use laid::Laid;
 use rules::Rules;
 pub(super) use rules::fits_an_answer;
+pub use runs::Counted;
 pub use start::*;
 pub use wrap::Wrapped;
 
@@ -214,14 +216,12 @@ impl<'a> Turn<'a> {
     fn quiet_before(&self, bot: &EntityId) -> Option<Timestamp> {
         let fields = Reads::fields_from(&self.now, bot).ok()?;
         limits::whole(&fields, memory::THOUGHT_CAPACITY)?;
-        let runs =
-            crate::log::sessions::run_starts(self.before.sessions, self.now.resolve(bot.as_str()));
-        let starts = crate::session::history::start_moments(&runs);
+        let starts = self.before.sessions.starts(self.now.resolve(bot.as_str())?);
         memory::aging_cutoff(&starts, memory::ages_after_runs_of(&fields))
     }
 
     /// The bot of each run that first wrote a claim on `home`, and of this one.
-    pub(super) fn runs(&self, home: &EntityId) -> Result<BTreeMap<RunId, EntityId>, MemoryError> {
+    pub(super) fn runs(&self, home: &EntityId) -> BTreeMap<RunId, EntityId> {
         let mut runs = self.now.first_runs_on(home.as_str());
         runs.extend(self.run.clone());
         job::run_bots(&self.before, runs)
@@ -362,7 +362,7 @@ impl<'a> Turn<'a> {
             was: &was,
             now: &self.now,
             declared,
-            runs: &self.runs(&laid.handle)?,
+            runs: &self.runs(&laid.handle),
             by: &self.by,
             laid: &laid,
             size: self.job.size.as_ref(),

@@ -1203,6 +1203,12 @@ impl State {
         self.handle_of(object)
     }
 
+    /// What an object is called today, or its permanent id where nothing calls it.
+    pub fn called(&self, object: &ObjectId) -> crate::memory::EntityId {
+        self.handle_of(object)
+            .unwrap_or_else(|| crate::memory::EntityId(object.0.clone()))
+    }
+
     /// **The things whose folded fields a declaration of `kind` moved**: those that hold a key
     /// the kind named before or names now. The State folds them again when it applies the
     /// declaration, so a layer that holds a copy of what they hold reads them again.
@@ -2033,7 +2039,7 @@ pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 #[cfg(any(test, feature = "testing"))]
 pub use writes_handle::tried;
-pub use writes_handle::{Refuses, Serial, Writes};
+pub use writes_handle::{Refuses, Serial, Unkept, Writes};
 mod rules;
 mod stored;
 pub mod turn;

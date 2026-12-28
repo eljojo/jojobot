@@ -107,9 +107,8 @@ impl LogStack {
             reads: self.harness.reads.clone(),
             writes: self.harness.writes.clone(),
             search: self.search.clone(),
-            session_log: self.harness.sessions.clone(),
             counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                self.harness.sessions.clone(),
+                self.harness.writes.clone(),
                 jojobot_domain::clock::Clock::Real,
             )),
             teachings: Arc::new(jojobot_adapters::teaching_log::LoggedTeachings::on_writer(

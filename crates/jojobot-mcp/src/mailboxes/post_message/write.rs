@@ -179,10 +179,6 @@ impl Jojobot {
             let why = "this actor does not send messages yet";
             return Err(declined(MailboxError::InvalidMessage(why.into())));
         };
-        let posted_by_session = match caller {
-            Some(caller) => self.session_for(caller, None).await.ok().map(|card| card.0),
-            None => None,
-        };
         let named = |id: Option<String>| {
             let id = id.map(|id| id.trim().to_string());
             id.filter(|id| !id.is_empty()).map(MessageId)
@@ -195,7 +191,10 @@ impl Jojobot {
             sent_at: self.clock().now(),
             in_reply_to: named(args.in_reply_to),
             supersedes: named(args.supersedes),
-            posted_by_session,
+            posted_by_session: caller.map(|caller| match &caller.card {
+                Some(card) => card.0.clone(),
+                None => caller.run.0.clone(),
+            }),
         };
         // Refused here and not when it is read, because then nobody could mend it.
         if let Some(room) = body_room_beyond(&new) {
@@ -206,12 +205,19 @@ impl Jojobot {
                 new.body.chars().count()
             ))));
         }
-        let run = caller.map(|caller| caller.sid.as_str().to_string());
-        let posting = self.writes.decide(actor.clone(), run, move |turn| {
-            let posting = turn.post(&new, true)?;
-            let landed = posting.posted.id.to_string();
-            Ok((posting, landed))
-        });
+        let run = caller.map(|caller| caller.run.clone());
+        let posting =
+            self.writes
+                .decide(actor.clone(), run.clone().map(|run| run.0), move |turn| {
+                    if let Some(run) = run {
+                        // A run that has nothing on its record gets one with its first message.
+                        turn.first_write(&run, FRESH_FOCUS)
+                            .map_err(|error| MailboxError::Store(error.to_string()))?;
+                    }
+                    let posting = turn.post(&new, true)?;
+                    let landed = posting.posted.id.to_string();
+                    Ok((posting, landed))
+                });
         posting.await.map_err(declined)
     }
 }

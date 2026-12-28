@@ -2163,14 +2163,11 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     async fn memory_report_call_latencies_read_each_verbs_real_histogram() {
         use axum::body::{Body, to_bytes};
         use axum::http::Request;
-        use jojobot::metrics::{Metrics, Ports, router};
+        use jojobot::metrics::{Metrics, router};
         use jojobot_mcp::observe::{CallEnd, CallObserver};
         use std::sync::Arc;
         use tower::ServiceExt;
 
-        let world =
-            jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[])
-                .await;
         let metrics = Arc::new(Metrics::new());
         for (verb, millis) in [
             ("recall", 50),
@@ -2180,16 +2177,10 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         ] {
             metrics.call_answered(verb, CallEnd::Answered, "", Duration::from_millis(millis));
         }
-        let response = router(
-            metrics,
-            Ports {
-                clock: jojobot_domain::clock::Clock::default(),
-                sessions: world.sessions.clone(),
-            },
-        )
-        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+        let response = router(metrics, jojobot_domain::clock::Clock::default())
+            .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let lines = call_latency_lines(core::str::from_utf8(&body).unwrap()).unwrap();
         assert_eq!(lines.len(), 3, "{lines:?}");

@@ -13,9 +13,8 @@ use super::*;
 /// **One run, as the door offers it.** The public name and never a key: a key
 /// is shown once, to the run it opens.
 pub(crate) fn choice_json(session: &Run) -> serde_json::Value {
-    let name = session.sid.clone().unwrap_or_else(|| session.id.0.clone());
     let mut choice = serde_json::json!({
-        "run": name,
+        "run": session.run.0,
         // **What it was working on is the whole point of the offer.** A bot may
         // have several runs at once, and a list of opaque handles is not a
         // choice anybody can make.
@@ -133,19 +132,26 @@ impl Jojobot {
         ))
     }
 
+    /// The runs of a bot as a boot finds them. None of a bot nothing answers to.
+    pub(crate) fn board_of(
+        &self,
+        bot: &EntityId,
+        now: Timestamp,
+        today: Option<jiff::civil::Date>,
+    ) -> Option<jojobot_domain::log::sessions::Board> {
+        self.seen(|view| {
+            let owner = view.claims.resolve(bot.as_str())?;
+            Some(view.sessions.board(view.claims, owner, now, today))
+        })?
+    }
+
     /// **The bot's runs as the door would offer them, read without a sweep**,
     /// each with the moment a name can take it when it is still its sitting's
     /// own. `None` when the board cannot be read: the refusal then stands as it
     /// was.
     async fn in_flight_of(&self, bot: &EntityId, wrapped: bool) -> Option<serde_json::Value> {
         let now = self.clock().now();
-        let board = match self.session_log.board(bot, now, None) {
-            Ok(board) => board,
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, "the board could not be read for a refusal");
-                return None;
-            }
-        };
+        let board = self.board_of(bot, now, None)?;
         let mut runs = Vec::new();
         let mut next: Option<String> = None;
         for session in board.live.iter().chain(board.offerable.iter()) {

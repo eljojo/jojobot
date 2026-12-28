@@ -477,60 +477,40 @@ async fn begin_run(board: &support::ui_board::LogBoard, bot: &str, n: i64, beats
     .await;
 }
 
-/// **Runs asked of the shared boundary** as the asker, the way the page asks.
+/// What `asker` reads of the runs of `bot` through the shared boundary, as the page asks.
 fn runs_asked(
     queries: &jojobot_query_api::QueryHandle,
     asker: &jojobot_domain::actor::Actor,
-    bot: &EntityId,
-    chronologies: usize,
-) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
+    bot: &str,
+) -> Option<Vec<(String, usize)>> {
     let now = queries.moment().expect("a moment of the memory");
-    jojobot_query_api::runs_of(&now, asker, bot, chronologies)
+    let runs = jojobot_query_api::runs_of(&now, asker, &EntityId(bot.into()))?;
+    Some(
+        runs.iter()
+            .map(|run| (run.focus.clone(), run.entries.len()))
+            .collect(),
+    )
 }
 
-/// **The operator reads a bot's runs through the shared boundary: every run,
-/// newest first, and the chronologies of the newest few that wrote any.** A run
-/// with no beat is in the list and has no chronology, so the count of
-/// chronologies is of runs with beats and not of runs.
+/// **The operator reads every run of a bot, newest first**, one that wrote no entry too.
 #[tokio::test]
-async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_the_newest_few() {
+async fn the_operator_reads_a_bots_runs_newest_first() {
     use jojobot_domain::actor::Actor;
     let board = seeded_log_board().await;
-    for n in 1..=5 {
-        begin_run(&board, "bot:lambda", n, 2).await;
+    for (n, beats) in [(1, 2), (2, 2), (3, 0)] {
+        begin_run(&board, "bot:lambda", n, beats).await;
     }
-    // The newest run wrote nothing: it is in the table and has no chronology.
-    begin_run(&board, "bot:lambda", 6, 0).await;
     let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
 
-    let read = runs_asked(
-        &queries,
-        &Actor::Operator,
-        &EntityId("bot:lambda".into()),
-        2,
-    )
-    .expect("the operator reads a bot's runs");
-    let focuses: Vec<&str> = read
-        .summaries
-        .iter()
-        .map(|run| run.focus.as_str())
-        .collect();
+    let read = runs_asked(&queries, &Actor::Operator, "bot:lambda").expect("the operator reads");
+    let said = |focus: &str, beats| (focus.to_string(), beats);
     assert_eq!(
-        focuses,
+        read,
         [
-            "focus-06", "focus-05", "focus-04", "focus-03", "focus-02", "focus-01"
-        ],
-        "every run, newest first"
-    );
-    let written: Vec<String> = read
-        .chronologies
-        .iter()
-        .map(|run| run.entries[0].text.clone())
-        .collect();
-    assert_eq!(
-        written,
-        ["beat-05-0", "beat-04-0"],
-        "the chronologies of the two newest runs that wrote a beat, and none for the empty one"
+            said("focus-03", 0),
+            said("focus-02", 2),
+            said("focus-01", 2)
+        ]
     );
 }
 
@@ -540,35 +520,23 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
 #[tokio::test]
 async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     use jojobot_domain::actor::Actor;
-    use jojobot_query_api::RunsFailed;
     let board = seeded_log_board().await;
     begin_run(&board, "bot:lambda", 1, 1).await;
     begin_run(&board, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(board.reads(), board.stack.search.clone());
-    let lambda = EntityId("bot:lambda".into());
+    let bot = |handle: &str| Actor::Bot(EntityId(handle.into()));
+    let app = Actor::App(jojobot_domain::app::AppId::parse("springfield-watch").unwrap());
 
-    let own = runs_asked(&queries, &Actor::Bot(lambda.clone()), &lambda, 5)
-        .expect("a bot reads its own runs");
-    assert_eq!(own.summaries.len(), 1);
-
-    let other = runs_asked(
-        &queries,
-        &Actor::Bot(EntityId("bot:omega".into())),
-        &lambda,
-        5,
+    let asked = |asker: &Actor| runs_asked(&queries, asker, "bot:lambda").map(|runs| runs.len());
+    assert_eq!(
+        asked(&bot("bot:lambda")),
+        Some(1),
+        "a bot reads its own runs"
     );
-    assert!(
-        matches!(other, Err(RunsFailed::NotYours)),
-        "another bot's runs are not a bot's to read: {other:?}"
+    assert_eq!(
+        asked(&bot("bot:omega")),
+        None,
+        "another bot's runs are not a bot's to read"
     );
-    let app = runs_asked(
-        &queries,
-        &Actor::App(jojobot_domain::app::AppId::parse("springfield-watch").unwrap()),
-        &lambda,
-        5,
-    );
-    assert!(
-        matches!(app, Err(RunsFailed::NotYours)),
-        "an app reads no run: {app:?}"
-    );
+    assert_eq!(asked(&app), None, "an app reads no run");
 }

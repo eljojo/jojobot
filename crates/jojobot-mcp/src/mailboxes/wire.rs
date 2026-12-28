@@ -226,9 +226,16 @@ impl Jojobot {
             return None;
         }
         let ended = self
-            .run_of_card(&SessionId(posted.to_string()))
-            .ok()
-            .map(|run| run.read_state(self.clock().now(), None).is_terminal());
+            .seen(|view| {
+                Some(
+                    view.sessions
+                        .written(posted)
+                        .ok()?
+                        .read_state(self.clock().now(), None),
+                )
+            })
+            .flatten()
+            .map(SessionState::is_terminal);
         Some((posted.to_string(), ended))
     }
 

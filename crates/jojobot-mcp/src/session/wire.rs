@@ -2,6 +2,7 @@
 //! the wire, and the one-line form a focus is cut to.
 
 use super::*;
+use jojobot_domain::log::sessions::Entry;
 
 /// Prose reduced to one line a display field can carry.
 ///
@@ -65,7 +66,7 @@ pub(crate) fn served_json(served_chars: u64) -> serde_json::Value {
 /// adding it here grew a boot past its own cap on the day it was tried.
 pub(crate) fn session_json(session: &Run, bot: &EntityId) -> serde_json::Value {
     let mut body = serde_json::json!({
-        "id": session.id.0,
+        "id": session.card.0,
         "bot": bot.as_str(),
         "focus": session.focus,
         "started_at": session.started_at.to_string(),
@@ -81,7 +82,7 @@ pub(crate) fn session_json(session: &Run, bot: &EntityId) -> serde_json::Value {
         // does not spend. The rendering happens twice, which a chronology is far
         // too small for anybody to notice.
         obj.extend(chronology_json(
-            session.id.0.as_str(),
+            session.card.0.as_str(),
             &text::SESSION_CHRONOLOGY.tail(&session.entries, |e| {
                 entry_json(e).to_string().chars().count()
             }),
@@ -98,14 +99,14 @@ pub(crate) fn session_json(session: &Run, bot: &EntityId) -> serde_json::Value {
 /// unskippable rather than remembered.
 fn chronology_json(
     session_id: &str,
-    kept: &Kept<'_, JournalEntry>,
+    kept: &Kept<'_, Entry>,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut fields = serde_json::Map::new();
     fields.insert(
         "chronology".into(),
         kept.kept()
             .iter()
-            .map(entry_json)
+            .map(|entry| entry_json(entry))
             .collect::<Vec<_>>()
             .into(),
     );

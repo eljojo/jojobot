@@ -9,7 +9,7 @@ use jojobot_adapters::dolt::{Dolt, migrate};
 use jojobot_adapters::testing::{Scratch, free_port, legacy};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::sessions::Begin;
+use jojobot_domain::log::sessions::testing::{Begin, Runs};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
 
@@ -64,22 +64,20 @@ async fn use_it(booted: &Booted) {
             at,
         ))
         .await;
-    booted
-        .sessions
-        .begin(
-            Begin {
-                run: RunId("mrg1".into()),
-                bot,
-                focus: "working".into(),
-                started_at: at,
-                timezone: None,
-                started_on: None,
-                charter_told: None,
-            },
-            at,
-        )
-        .await
-        .expect("the run begins");
+    let runs = Runs {
+        reads: booted.reads.clone(),
+        writes: booted.writes.clone(),
+    };
+    runs.begin(Begin {
+        run: RunId("mrg1".into()),
+        bot,
+        focus: "working".into(),
+        started_at: at,
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    })
+    .await;
 }
 
 /// What a caller is told about the things, the mail and the runs of a store.
@@ -96,15 +94,16 @@ async fn answers(booted: &Booted) -> [Vec<String>; 3] {
         .into_iter()
         .map(|message| format!("{} {}", message.sender, message.body))
         .collect();
-    let mut runs: Vec<_> = booted
-        .sessions
-        .all()
-        .expect("the runs read")
-        .into_iter()
-        // The bot's object id is drawn when the bot is made, so two stores that
-        // answer alike still differ in it.
-        .map(|run| format!("{run:?}").replace(&run.bot.0, "<bot>"))
-        .collect();
+    let mut runs: Vec<_> = Runs {
+        reads: booted.reads.clone(),
+        writes: booted.writes.clone(),
+    }
+    .all()
+    .into_iter()
+    // The bot's object id is drawn when the bot is made, so two stores that
+    // answer alike still differ in it.
+    .map(|run| format!("{run:?}").replace(&run.bot.0, "<bot>"))
+    .collect();
     things.sort();
     mail.sort();
     runs.sort();

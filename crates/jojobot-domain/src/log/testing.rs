@@ -78,8 +78,3 @@ pub fn unsettled_writes(error: LogError) -> claims::Writes {
         crate::clock::Clock::default(),
     )
 }
-
-/// The sessions handle over a State that cannot be lent.
-pub fn unlent_sessions() -> sessions::Sessions {
-    sessions::Sessions::over_log(std::sync::Arc::new(Unlent::default()))
-}

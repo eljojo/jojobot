@@ -16,6 +16,8 @@
 //! timeout, and a read that fails or runs out of time is a metric saying so.
 
 use jojobot_adapters::observe::SEAM_LOCK_HISTOGRAMS;
+use jojobot_domain::clock::Clock;
+use jojobot_domain::log::sessions::Run;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
@@ -486,7 +488,7 @@ impl Metrics {
     /// **Fill the gauges a scrape reads, then encode everything.** Each read is
     /// made once, over the memory. A read that fails leaves its gauges empty and says so on
     /// [`READ_OK`].
-    async fn scrape(&self, ports: &Ports) -> String {
+    async fn scrape(&self, clock: Clock) -> String {
         let mut last_read = self.scraping.lock().await;
         self.uptime.set(self.started.elapsed().as_secs_f64());
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -516,7 +518,7 @@ impl Metrics {
                 .set(i64::try_from(count).unwrap_or(i64::MAX));
         }
         if last_read.is_none_or(|at| at.elapsed() >= self.refresh_every) {
-            self.read_gauges(ports).await;
+            self.read_gauges(clock).await;
             *last_read = Some(Instant::now());
         }
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -534,33 +536,21 @@ impl Metrics {
     }
 
     /// **Read the store once for every gauge a scrape serves.**
-    async fn read_gauges(&self, ports: &Ports) {
+    async fn read_gauges(&self, clock: Clock) {
         self.sessions_live.clear();
-        // The runs the sessions State holds; a State the writer cannot lend gives no sample.
-        let now = ports.clock.now();
-        let read = match ports
-            .sessions
-            .read(|view| jojobot_domain::log::sessions::run_starts(view.sessions, None))
-        {
-            Some(runs) => {
-                let live = runs
-                    .iter()
-                    .filter(|run| {
-                        jojobot_domain::session::read_state(
-                            run.state,
-                            run.last_beat,
-                            run.last_beat_on,
-                            run.stated_day,
-                            now,
-                        ) == SessionState::Active
-                    })
-                    .count();
+        // A State the writer cannot lend gives no sample.
+        let live = self.reads.get().map(|reads| {
+            let active = |run: &&Run| run.read_state(clock.now(), None) == SessionState::Active;
+            reads.over(|view| view.sessions.all().into_iter().filter(active).count())
+        });
+        let read = match live {
+            Some(Ok(live)) => {
                 self.sessions_live
                     .get_or_create(&[])
                     .set(i64::try_from(live).unwrap_or(i64::MAX));
                 true
             }
-            None => false,
+            _ => false,
         };
         self.answered(READ_SESSIONS, read);
 
@@ -737,30 +727,23 @@ pub async fn track_app_write(
     response
 }
 
-/// The ports a scrape reads its gauges from.
-#[derive(Clone)]
-pub struct Ports {
-    /// The clock the server runs on, which says when a run went quiet.
-    pub clock: jojobot_domain::clock::Clock,
-    pub sessions: jojobot_domain::log::sessions::Sessions,
-}
-
 #[derive(Clone)]
 struct Scrape {
     metrics: Arc<Metrics>,
-    ports: Ports,
+    /// The clock the server runs on, which says when a run went quiet.
+    clock: Clock,
 }
 
 async fn serve_metrics(State(scrape): State<Scrape>) -> Response {
-    let text = scrape.metrics.scrape(&scrape.ports).await;
+    let text = scrape.metrics.scrape(scrape.clock).await;
     ([(header::CONTENT_TYPE, CONTENT_TYPE)], text).into_response()
 }
 
 /// **The metrics listener's router**: `/metrics`, and nothing else.
-pub fn router(metrics: Arc<Metrics>, ports: Ports) -> Router {
+pub fn router(metrics: Arc<Metrics>, clock: Clock) -> Router {
     Router::new()
         .route(PATH, get(serve_metrics))
-        .with_state(Scrape { metrics, ports })
+        .with_state(Scrape { metrics, clock })
 }
 
 /// **What the process holds beside what the State must hold**, read once.
@@ -869,10 +852,7 @@ mod tests {
             .expect("add")
             .written()
             .expect("not blocked");
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let closed = Metrics::new();
         closed.watch_reads(jojobot_domain::log::claims::Reads::new(
             memory
@@ -885,7 +865,7 @@ mod tests {
                 ))
             }),
         ));
-        let text = closed.scrape(&ports).await;
+        let text = closed.scrape(clock).await;
         assert!(
             !text.lines().any(|line| line.starts_with("jojobot_things{")),
             "{text}"
@@ -898,7 +878,7 @@ mod tests {
 
         let open = Metrics::new();
         open.watch_reads(reads_of(&memory));
-        let text = open.scrape(&ports).await;
+        let text = open.scrape(clock).await;
         assert!(
             text.lines()
                 .any(|line| line.starts_with(r#"jojobot_things{kind="person"}"#)),
@@ -908,7 +888,6 @@ mod tests {
 
     #[tokio::test]
     async fn refusal_statistics_scrape_labels_the_reason_without_unbounded_values() {
-        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new();
         metrics.call_answered("capture", CallEnd::Change, "InvalidFact", Duration::ZERO);
         metrics.call_answered(
@@ -918,11 +897,8 @@ mod tests {
             Duration::ZERO,
         );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
-        let text = metrics.scrape(&ports).await;
+        let clock = jojobot_domain::clock::Clock::default();
+        let text = metrics.scrape(clock).await;
         let lines: Vec<_> = text
             .lines()
             .filter(|line| line.starts_with("jojobot_mcp_calls_total{"))
@@ -955,15 +931,11 @@ mod tests {
     /// 0.15 s is not.
     #[tokio::test]
     async fn the_call_histogram_counts_calls_under_a_tenth_of_a_second_at_its_own_edge() {
-        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new();
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(50));
         metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
-        let text = metrics.scrape(&ports).await;
+        let clock = jojobot_domain::clock::Clock::default();
+        let text = metrics.scrape(clock).await;
         // The edges on each side are the ones the series had before.
         for (edge, calls) in [("0.064", "1"), ("0.1", "1"), ("0.128", "1"), ("0.256", "2")] {
             let label = format!("le=\"{edge}\"");
@@ -996,19 +968,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_allocator_read_keeps_the_last_heap_and_says_so_on_the_read_gauge() {
-        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new().with_allocator(answers_once);
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let line = |text: &str, name: &str| -> String {
             text.lines()
                 .find(|line| line.starts_with(name))
                 .unwrap_or_else(|| panic!("no {name} on the scrape:\n{text}"))
                 .to_string()
         };
-        let first = metrics.scrape(&ports).await;
+        let first = metrics.scrape(clock).await;
         assert!(
             line(&first, "process_heap_in_use_bytes").ends_with(" 5000"),
             "{first}"
@@ -1021,7 +989,7 @@ mod tests {
             line(&first, "jojobot_scrape_read_ok{read=\"allocator\"}").ends_with(" 1"),
             "{first}"
         );
-        let second = metrics.scrape(&ports).await;
+        let second = metrics.scrape(clock).await;
         assert!(
             line(&second, "process_heap_in_use_bytes").ends_with(" 5000"),
             "a failed read left a zero as the heap: {second}"
@@ -1066,10 +1034,7 @@ mod tests {
         let mut metrics = Metrics::new();
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let bytes = |text: &str| -> u64 {
             text.lines()
                 .find_map(|line| line.strip_prefix("jojobot_history_payload_bytes "))
@@ -1077,7 +1042,7 @@ mod tests {
                 .parse()
                 .unwrap()
         };
-        let baseline = bytes(&metrics.scrape(&ports).await);
+        let baseline = bytes(&metrics.scrape(clock).await);
         let fact = memory
             .writes
             .capture(build_new_fact(
@@ -1089,7 +1054,7 @@ mod tests {
             .unwrap()
             .written()
             .unwrap();
-        let before = bytes(&metrics.scrape(&ports).await);
+        let before = bytes(&metrics.scrape(clock).await);
         assert_eq!(
             before, baseline,
             "the newest wording reuses the current body"
@@ -1107,7 +1072,7 @@ mod tests {
             .unwrap()
             .written()
             .unwrap();
-        let after = bytes(&metrics.scrape(&ports).await);
+        let after = bytes(&metrics.scrape(clock).await);
         assert_eq!(
             after - before,
             13,
@@ -1130,10 +1095,7 @@ mod tests {
         let mut metrics = Metrics::new();
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let bytes = |text: &str| -> u64 {
             text.lines()
                 .find_map(|line| line.strip_prefix("jojobot_history_payload_bytes "))
@@ -1141,7 +1103,7 @@ mod tests {
                 .parse()
                 .unwrap()
         };
-        let before = bytes(&metrics.scrape(&ports).await);
+        let before = bytes(&metrics.scrape(clock).await);
         for (wording, value) in [("a", "x"), ("b", "y")] {
             let mut fact = build_new_fact(subject.clone(), wording, jiff::civil::date(2026, 1, 1));
             fact.fields.insert("abc".into(), value.into());
@@ -1153,7 +1115,7 @@ mod tests {
                 .written()
                 .unwrap();
         }
-        let after = bytes(&metrics.scrape(&ports).await);
+        let after = bytes(&metrics.scrape(clock).await);
         // New claims share their current bodies, so only field history adds bytes here.
         assert_eq!(after - before, 5, "one stream key and two values");
     }
@@ -1164,10 +1126,7 @@ mod tests {
     #[tokio::test]
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let subject = EntityId("person:milhouse".into());
         memory
             .writes
@@ -1197,7 +1156,7 @@ mod tests {
 
         let metrics = Metrics::new();
         metrics.watch_reads(reads_of(&memory));
-        let text = metrics.scrape(&ports).await;
+        let text = metrics.scrape(clock).await;
         let value = |name: &str| -> f64 {
             text.lines()
                 .find(|line| line.starts_with(&format!("{name} ")))
@@ -1251,10 +1210,7 @@ mod tests {
             .expect("add")
             .written()
             .expect("not blocked");
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: served.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let count = |lender: Arc<dyn jojobot_domain::log::projection::FamilyLender>| {
             let mut held = jojobot_domain::log::claims::Payload::default();
             lender.lend_claims(&mut |state| held = state.payload());
@@ -1267,7 +1223,7 @@ mod tests {
 
         let metrics = Metrics::new();
         metrics.watch_reads(reads_of(&served));
-        let text = metrics.scrape(&ports).await;
+        let text = metrics.scrape(clock).await;
         assert!(
             text.lines()
                 .any(|line| line == format!("jojobot_payload_records {}", watched.records)),
@@ -1309,10 +1265,7 @@ mod tests {
     #[tokio::test]
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
-        let ports = Ports {
-            clock: jojobot_domain::clock::Clock::default(),
-            sessions: memory.sessions.clone(),
-        };
+        let clock = jojobot_domain::clock::Clock::default();
         let people = |text: &str| {
             text.lines()
                 .any(|line| line.starts_with(r#"jojobot_things{kind="person"}"#))
@@ -1321,8 +1274,8 @@ mod tests {
         held.watch_reads(reads_of(&memory));
         let fresh = Metrics::new().refreshing_every(Duration::ZERO);
         fresh.watch_reads(reads_of(&memory));
-        assert!(!people(&held.scrape(&ports).await));
-        assert!(!people(&fresh.scrape(&ports).await));
+        assert!(!people(&held.scrape(clock).await));
+        assert!(!people(&fresh.scrape(clock).await));
         memory
             .writes
             .add_entity(NewEntity::new(
@@ -1335,11 +1288,11 @@ mod tests {
             .written()
             .expect("not blocked");
         assert!(
-            !people(&held.scrape(&ports).await),
+            !people(&held.scrape(clock).await),
             "a scrape inside the interval read the store"
         );
         assert!(
-            people(&fresh.scrape(&ports).await),
+            people(&fresh.scrape(clock).await),
             "a scrape past the interval reads the store"
         );
     }

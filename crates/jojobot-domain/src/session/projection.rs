@@ -1,86 +1,7 @@
 use super::*;
-
-/// **A session, as an object the graph query can select.**
-///
-/// ⭐ **The axis already existed; the handle is what a session lacked.** Give a
-/// run a handle and every question the query already answers reaches it —
-/// select by kind, follow the edge to the bot that owns it, read its
-/// chronology.
-///
-/// **The owner rides on the document rather than in its fields**, so a caller
-/// cannot change who may read a run by writing a key. A bot reads its own runs
-/// and nobody else's, and the count of what was withheld is what stops that
-/// reading as an empty store.
-///
-/// ⛔️ **The store holds no row for this.** It is projected at the read, the way
-/// the build's own records are, so nothing is migrated and no session is
-/// duplicated into the entity table. The write gate refuses a memory write onto
-/// the handle, which is what keeps the projection read-only.
-pub fn projected(
-    session: &crate::log::sessions::Run,
-    bot: &EntityId,
-) -> crate::memory::search::DocScan {
-    crate::memory::search::DocScan {
-        // **The chronology is the run's prose**, oldest first, which is the
-        // order it was written and the order it reads in.
-        prose: session
-            .entries
-            .iter()
-            .map(|entry| entry.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        ..projected_shell(
-            session.id.0.as_str(),
-            bot,
-            &session.focus,
-            session.state,
-            session.started_at,
-            session.entries.len(),
-            session.sid.as_deref(),
-        )
-    }
-}
-
-/// **A run, selectable and unreadable — deliberately, and only ever a
-/// starting point.** Same entity, same owner, same fields [`projected`]
-/// builds; the one thing this never carries is the chronology, because a
-/// [`SessionSummary`] never read it. **Never hand this to a caller as the
-/// answer**: it exists so a run can join `resolve`'s selection cheaply, and
-/// whatever it selects is read whole afterwards, through
-/// a read of the run and [`projected`] — see
-/// [`crate::memory::graph::walk`]'s own doc on why this file draws that
-/// line rather than fetching the chronology here.
-pub fn projected_summary(
-    summary: &crate::log::sessions::Summary,
-    bot: &EntityId,
-) -> crate::memory::search::DocScan {
-    let mut doc = crate::memory::search::DocScan {
-        prose: String::new(),
-        ..projected_shell(
-            summary.id.0.as_str(),
-            bot,
-            &summary.focus,
-            summary.state,
-            summary.started_at,
-            summary.entry_count,
-            summary.sid.as_deref(),
-        )
-    };
-    // **What the run cost, from its own record.** The days it was served on ride
-    // only on a read of the one run: see `served_on_keys`.
-    doc.fields.extend([
-        (
-            SERVED_SINCE_COMPACTION.to_string(),
-            summary.served_chars.to_string(),
-        ),
-        (
-            SERVED_LIFETIME.to_string(),
-            summary.served_lifetime().to_string(),
-        ),
-        (COMPACTIONS.to_string(), summary.compactions.to_string()),
-    ]);
-    doc
-}
+use crate::log::sessions::Run;
+use crate::memory::search::DocScan;
+use crate::memory::{Entity, EntityKind};
 
 /// The key that holds the characters a run has been served since its last
 /// compaction.
@@ -104,57 +25,41 @@ pub fn served_on_keys(days: impl IntoIterator<Item = (Date, u64)>) -> Vec<(Strin
         .collect()
 }
 
-/// **Everything [`projected`] and [`projected_summary`] share** — the
-/// entity, the owner, the cheap fields — with `prose` left for each caller
-/// to fill in its own way, since that is the one thing they answer
-/// differently.
-fn projected_shell(
-    id: &str,
-    bot: &EntityId,
-    focus: &str,
-    state: SessionState,
-    started_at: Timestamp,
-    entry_count: usize,
-    sid: Option<&str>,
-) -> crate::memory::search::DocScan {
-    let entity_id = EntityId::new(crate::memory::EntityKind::SESSION, id);
-    crate::memory::search::DocScan {
-        doc_id: id.to_string(),
+/// **A run, as an object the graph query can select**, by the handle of its bot, which alone may
+/// read it. The store holds no such thing: it is made at the read, and a write to its handle is
+/// refused. `focus` and `state` are as a reader sees them, and what the run did is read apart.
+pub fn projected(run: &Run, focus: &str, state: SessionState, bot: &EntityId) -> DocScan {
+    let id = EntityId::new(EntityKind::SESSION, &run.card.0);
+    let fields = [
+        ("state", state.as_token().to_string()),
+        ("started_at", run.started_at.to_string()),
+        ("beats", run.entries.len().to_string()),
+        ("sid", run.run.0.clone()),
+        (SERVED_SINCE_COMPACTION, run.served.to_string()),
+        (SERVED_LIFETIME, run.served_lifetime().to_string()),
+        (COMPACTIONS, run.resets.len().to_string()),
+    ];
+    DocScan {
+        doc_id: run.card.0.clone(),
         title: focus.to_string(),
         prose: String::new(),
-        entity: Some(crate::memory::Entity {
+        entity: Some(Entity {
             folded_names: Vec::new(),
-            id: entity_id,
-            kind: crate::memory::EntityKind::SESSION,
-            // A run is known by what it was working on, which is what tells two
-            // of them apart in an offer.
+            kind: EntityKind::SESSION,
+            id,
+            // What it works on is what tells two runs apart.
             name: focus.to_string(),
             aliases: Vec::new(),
             source: "jojobot".to_string(),
             crm: None,
-            // **The bot owns its runs**, so the tree already says whose it is
-            // and no second copy has to be kept in step.
             parent: Some(bot.clone()),
             boot: Default::default(),
             merged_into: None,
-            // A session is projected as an entity so search can rank it; it is
-            // no row in the entity table, so it wears no badge.
             badge: None,
             archived: None,
         }),
         facts: Vec::new(),
-        fields: std::collections::BTreeMap::from([
-            ("state".to_string(), state.as_token().to_string()),
-            ("started_at".to_string(), started_at.to_string()),
-            ("beats".to_string(), entry_count.to_string()),
-        ])
-        .into_iter()
-        // **The run's sid is a field of the run**, so its owner can filter on
-        // it and read it back, and the same value is what `start_here` takes
-        // as `resume`. Absent on a run written before it was kept. Only the
-        // owner ever reads this document, so it reaches nobody else.
-        .chain(sid.map(|sid| ("sid".to_string(), sid.to_string())))
-        .collect(),
+        fields: fields.map(|(key, value)| (key.to_string(), value)).into(),
         owner: Some(bot.clone()),
         field_links: Default::default(),
         unmapped: Vec::new(),

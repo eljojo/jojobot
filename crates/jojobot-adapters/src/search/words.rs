@@ -2,10 +2,10 @@
 //! the next search reads those from the State, so a post or a beat waits for no index.
 
 use super::*;
+use jojobot_domain::log::RunId;
 use jojobot_domain::log::mail::{MailEvent, Post, To};
 use jojobot_domain::log::projection::{FamilyView, Member};
-use jojobot_domain::log::sessions::{self, SessionEvent};
-use jojobot_domain::log::{ObjectId, RunId};
+use jojobot_domain::log::sessions::SessionEvent;
 use jojobot_domain::mailbox::{MessageId, box_name};
 use jojobot_domain::memory::{EntityKind, mention};
 use std::collections::BTreeSet;
@@ -99,13 +99,6 @@ impl Owed {
             )
             .collect()
     }
-}
-
-/// The handle a run's bot wears now.
-fn worn(view: FamilyView<'_>, bot: &ObjectId) -> EntityId {
-    view.claims
-        .handle(bot)
-        .unwrap_or_else(|| EntityId(bot.0.clone()))
 }
 
 impl FullTextIndex {
@@ -203,11 +196,11 @@ impl FullTextIndex {
         owed: &Owed,
     ) -> Result<Vec<TantivyDocument>, MemoryError> {
         let runs: Vec<_> = if owed.every {
-            sessions::chronicles(view.sessions).collect()
+            view.sessions.all()
         } else {
             owed.runs
                 .iter()
-                .filter_map(|run| sessions::chronicle(view.sessions, run))
+                .filter_map(|run| view.sessions.written(&run.0).ok())
                 .collect()
         };
         let kinds = view.claims.kind_set();
@@ -215,9 +208,9 @@ impl FullTextIndex {
         let f = &self.fields;
         let mut documents = Vec::new();
         for run in runs {
-            let bot = worn(view, run.bot);
-            let focus = render(run.focus);
-            for entry in run.entries {
+            let bot = view.claims.called(&run.bot);
+            let focus = render(&run.focus);
+            for entry in &run.entries {
                 let text = render(&entry.text);
                 documents.push(doc!(
                     f.class => CLASS_SESSION,
@@ -261,8 +254,8 @@ impl FullTextIndex {
         entry: &jojobot_domain::session::EntryId,
         terms: &[String],
     ) -> Option<Hit> {
-        let run = sessions::chronicle(view.sessions, run)?;
-        let text = &run.entries.iter().find(|held| held.id == *entry)?.text;
+        let run = view.sessions.written(&run.0).ok()?;
+        let text = &run.entry(entry)?.text;
         let kinds = view.claims.kind_set();
         let render = |text: &str| mention::rendered(&kinds, text, view.claims);
         let passage = render(text);
@@ -270,8 +263,8 @@ impl FullTextIndex {
             snippet: self.snippet(&passage, terms),
             passage,
             session: jojobot_domain::session::SessionId(run.card.0.clone()),
-            bot: worn(view, run.bot),
-            working_on: Some(render(run.focus)).filter(|focus| !focus.is_empty()),
+            bot: view.claims.called(&run.bot),
+            working_on: Some(render(&run.focus)).filter(|focus| !focus.is_empty()),
         })
     }
 }

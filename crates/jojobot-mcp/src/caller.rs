@@ -13,10 +13,8 @@
 
 use super::*;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::sessions::{
-    Held, State as Runs, closed_to, handle_of, held_named, offered_to, opened_by, state_read,
-    takes_writes,
-};
+use jojobot_domain::log::projection::FamilyView;
+use jojobot_domain::log::sessions::State as Runs;
 use jojobot_domain::session::{RetiredBy, Sid};
 
 /// **Who is calling**, resolved from the handle they carry.
@@ -246,7 +244,7 @@ impl Jojobot {
         // Only a token of the shape is looked up: among the keys that open a run, and among the
         // codes a wrap handed out and nobody has used.
         let (run, what, argument) = tokens.iter().find_map(|token| {
-            let code = || self.run_found(|runs, now| offered_to(runs, token, now));
+            let code = || self.run_found(|runs, _| runs.offered_to(token));
             let key = self.run_opened(token).map(|run| (run, "key", "sid"));
             key.or_else(|| code().map(|run| (run, "wrap code", "resume")))
         })?;
@@ -280,41 +278,46 @@ impl Jojobot {
         }
     }
 
+    /// Every family of the log at one moment, or none while the log cannot be read.
+    pub(crate) fn seen<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
+        self.reads.over(read).ok()
+    }
+
     /// The run `find` finds, as a caller of it.
     fn run_found(
         &self,
-        find: impl FnOnce(&Runs, jiff::Timestamp) -> Option<Held>,
+        find: impl for<'a> FnOnce(&'a Runs, jiff::Timestamp) -> Option<&'a Run>,
     ) -> Option<Caller> {
         let now = self.clock().now();
-        self.session_log.read(|view| {
+        self.seen(|view| {
             let held = find(view.sessions, now)?;
             Some(Caller {
-                sid: Sid(held.name),
-                bot: handle_of(view.claims, &held.bot),
-                card: held.card.map(|card| SessionId(card.0)),
-                run: held.run,
-                zone: held.zone,
-                day: held.day,
-                charter_told: held.charter_told,
+                sid: Sid(held.run.0.clone()),
+                bot: view.claims.called(&held.bot),
+                card: held.wrote.then(|| SessionId(held.card.0.clone())),
+                run: held.run.clone(),
+                zone: held.timezone.clone(),
+                day: held.day(),
+                charter_told: held.charter_told(),
             })
         })?
     }
 
     /// The run `key` opens.
     pub(crate) fn run_opened(&self, key: &str) -> Option<Caller> {
-        self.run_found(|runs, now| opened_by(runs, key.trim(), now))
+        self.run_found(|runs, now| runs.opened_by(key.trim(), now))
     }
 
     /// The run others call `name`.
     pub(crate) fn run_called(&self, name: &str) -> Option<Caller> {
-        self.run_found(|runs, now| held_named(runs, name, now))
+        self.run_found(|runs, now| runs.named(name, now))
     }
 
     /// The run `key` opened until it was taken away, how, and when.
     pub(crate) fn run_closed_to(&self, key: &str) -> Option<(Caller, RetiredBy, jiff::Timestamp)> {
         let mut ended = None;
         let run = self.run_found(|runs, now| {
-            let (held, by, at) = closed_to(runs, key.trim(), now)?;
+            let (held, by, at) = runs.closed_to(key.trim(), now)?;
             ended = Some((by, at));
             Some(held)
         })?;
@@ -329,7 +332,7 @@ impl Jojobot {
         if let Some(run) = self.run_opened(raw) {
             return Ok(Some(run));
         }
-        if self.session_log.read(|_| ()).is_none() {
+        if self.seen(|_| ()).is_none() {
             let unread = format!(
                 "{NOTHING_RAN}. jojobot could not read its log, so it cannot say which run this key \
                  opens. Send the same call again."
@@ -442,15 +445,9 @@ impl Jojobot {
     /// nothing to check.
     fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
         let now = self.clock().now();
-        let card = caller.card.as_ref()?;
-        match self
-            .session_log
-            .read(|view| takes_writes(view.sessions, &caller.run, now))
-        {
+        caller.card.as_ref()?;
+        match self.seen(|view| view.sessions.written(&caller.run.0)?.takes_writes(now)) {
             Some(Ok(())) => None,
-            Some(Err(SessionError::Unreadable { what })) => {
-                Some(crate::session::window::run_unreadable(card, &what))
-            }
             Some(Err(refused)) => session_declined(refused, caller.sid.as_str()).ok(),
             None => Some(handle_declined(
                 caller.sid.as_str(),
@@ -537,11 +534,9 @@ impl Jojobot {
             };
             // A run that has not written has no state beyond "still addresses a session".
             let now = self.clock().now();
-            let state = self
-                .session_log
-                .read(|view| state_read(view.sessions, &run.run.0, now));
-            match state.flatten() {
-                Some(state) if state.is_terminal() => state.as_token(),
+            let state = |run: &Run| run.read_state(now, None);
+            match self.seen(|view| view.sessions.written(&run.run.0).map(state)) {
+                Some(Ok(state)) if state.is_terminal() => state.as_token(),
                 _ => "held",
             }
         };
@@ -561,29 +556,6 @@ impl Jojobot {
             Some(caller) => Ok(caller),
             None => Err(session_unbound()),
         }
-    }
-
-    /// **The run's record, made by its first write** where it has none, as its start noted the run.
-    ///
-    /// The focus is DERIVED from what the caller wrote: an entry is prose of many lines, and a
-    /// focus is one line of display text.
-    pub(crate) async fn session_for(
-        &self,
-        caller: &Caller,
-        derive_from: Option<&str>,
-    ) -> Result<SessionId, McpError> {
-        if let Some(card) = &caller.card {
-            return Ok(card.clone());
-        }
-        let (run, focus) = (
-            caller.run.clone(),
-            display_line(derive_from.unwrap_or(FRESH_FOCUS)),
-        );
-        let made = self
-            .session_log
-            .first_write(&run, focus, self.clock().now());
-        made.await.map_err(crate::answer::lane_error)?;
-        Ok(SessionId(run.0))
     }
 }
 
