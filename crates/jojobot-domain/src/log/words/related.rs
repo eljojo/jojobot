@@ -7,7 +7,7 @@ use super::{Key, Words, stems};
 use crate::log::ObjectId;
 use crate::log::claims::{Reads, State as Claims};
 use crate::log::projection::FamilyView;
-use crate::memory::search::{EntityRef, relevance};
+use crate::memory::search::{EntityRef, RankClock, relevance};
 use crate::memory::{EntityId, FactStatus, MemoryError, mention};
 
 /// How few texts a word may be in to say that two of them are alike. One is the subject's own.
@@ -99,7 +99,12 @@ impl Words {
             let priority = claim.map_or(relevance::CURRENT, |claim| {
                 relevance::claim_priority(claim.status, claim.derived_from.is_some())
             });
-            alike.push((relevance::rank(priority, &[], score, 0, false), number));
+            // Of two that are alike in the same degree the newer claim leads.
+            let day = claim.map_or(0, |claim| {
+                let happened = claim.attributes.happened_at;
+                relevance::day(claim.recorded_at, happened, RankClock::default())
+            });
+            alike.push((relevance::rank(priority, &[], score, day, false), number));
         });
         alike.sort_by(|a, b| self.best_first(view, a, b));
         let mut offered = Vec::new();
