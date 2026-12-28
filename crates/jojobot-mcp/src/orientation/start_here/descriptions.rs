@@ -7,7 +7,7 @@ macro_rules! description {
             $crate::orientation::start_here::descriptions::sid_reads!(),
             ", and passing `sid` here tells you whether it still addresses your session. A bot with a run to pick up gets a resume-or-new choice and no sid until it answers with `resume`: the name of the run (its `run`), `new`, or the wrap_code a wrap handed back. CALLED THIS BEFORE? Pass brief: true to skip the essay; calling without brief reads the essay. ",
             $crate::orientation::start_here::descriptions::central_role_gate!(),
-            " A boot writes a missing box's repair, a key note and, when asked, a claim, a pick-up, a code's spend or wrong try or a wrap window.",
+            " A boot writes a key note and, when asked, a claim, a pick-up, a code's spend or wrong try or a wrap window.",
         )
     };
 }

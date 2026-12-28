@@ -155,7 +155,7 @@ impl Jojobot {
         description = "Bring a new entity into existence — the required first step before any \
                        other write may name it. The kinds are the `kind` argument's, which is \
                        the one place they are listed; creating a bot is creating an identity, \
-                       and it opens the mailbox that bot owns in the same act. Send `sets` \
+                       and that bot can be written to at once. Send `sets` \
                        to set keys on the new thing in the same call: they are written as \
                        its first claim, under every guard a capture faces, and a key that is \
                        refused refuses the whole call and creates nothing. The \
@@ -176,7 +176,7 @@ impl Jojobot {
                        handle \
                        collision can never be forced — a handle has exactly one owner. A creation whose aliases, or whose `sets` as a first claim, could not \
                        be read back whole in one answer is refused and nothing is made: send \
-                       fewer or shorter aliases, or move the long text onto a claim. A `request_id` makes a resend safe: a repeat returns the first receipt and writes nothing, and a bot whose box did not open is finished by the same call."
+                       fewer or shorter aliases, or move the long text onto a claim. A `request_id` makes a resend safe: a repeat returns the first receipt and writes nothing."
     )]
     pub(crate) async fn add_entity(
         &self,

@@ -18,11 +18,8 @@ pub struct OrientArgs {
     /// snapshot, and no sid.
     ///
     /// A run of that bot that has gone a day without a beat reads as `abandoned` (a run that
-    /// states its own day: once its stated day is two days past its last beat's), and an abandoned run is offered back at a later boot for {{offer}}. It
-    /// does REPAIR one thing: a bot whose box is missing gets it opened here,
-    /// because a box is part of what a bot is and its absence is damage rather than
-    /// a setup step, and the answer says so plainly. A boot that starts a new run
-    /// ends any wrap window the bot has open.
+    /// states its own day: once its stated day is two days past its last beat's), and an abandoned run is offered back at a later boot for {{offer}}. A boot that
+    /// starts a new run ends any wrap window the bot has open.
     #[serde(default)]
     pub(crate) bot: Option<String>,
     /// Your runtime's agent ID (for example, `PASEO_AGENT_ID` in Paseo). A boot records it on the

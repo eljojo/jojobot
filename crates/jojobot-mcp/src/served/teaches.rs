@@ -592,7 +592,7 @@ const POST_OPERATOR_ADDRESS: Pin = Pin::new(
         "person:",
         "handle",
     ],
-    "A post or code request opens the private person box.",
+    "The post names the operator by person handle.",
 );
 
 const POST_OPERATOR_TO: Pin = Pin::new(

@@ -149,8 +149,8 @@ impl Jojobot {
             };
             format!(
                 "No bot has the handle '{addressee}', so there is no box to write to, and \
-                 booting that name opens nothing. If you meant somebody else: {roster}. A bot's \
-                 box opens in the add_entity that creates the bot. To reach a person, write to \
+                 booting that name opens nothing. If you meant somebody else: {roster}. To make \
+                 a new bot, call add_entity with kind `bot`. To reach a person, write to \
                  the handle the boot names under operator."
             )
         };

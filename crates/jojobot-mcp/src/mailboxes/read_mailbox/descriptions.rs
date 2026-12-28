@@ -29,7 +29,7 @@ macro_rules! description {
             " was given). Either way it changes what is shipped, never what is owed. The ",
             "answer stops at the ceiling and takes every message anyway: a body that does not",
             " fit is flagged body_elided, and a message that does not fit even so is named ",
-            "under not_shown. No box to open comes back status: blocked and delivers nothing.",
+            "under not_shown. A caller that is not a bot has no box: status: blocked, and nothing is delivered.",
             " Reading your own box with your own sid, a poll included, renews a role claim ",
             "your session holds, so a session that only polls does not go stale. Mail its ",
             "sender replaced before anyone read it is superseded, a final state like ",

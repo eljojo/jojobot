@@ -39,8 +39,8 @@ macro_rules! kind {
   then `capture` the entry there with `derived_from` naming the old entry.
 - `document` holds long markdown: `put_document`, `read_document`.
 - `trip`: `departs_from`, `arrives_at`, `leaves_on`, `returns_on`.
-- `bot` opens its mailbox in the same act. `role` is made by jojobot at the
-  first claim.
+- `bot` is an identity that mail can be sent to at once. `role` is made by
+  jojobot at the first claim.
 - `bot-request` asks for a bot to run: a bot above the target writes
   `target_bot`, `desired`, `machine`, `model` and `bound_app`; only the
   bound app writes what it observed.",
