@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use super::claims::{State as Claims, supplied};
 use super::mail::{Post, Sender};
 use super::projection::{FamilyImage, FamilyView};
+use super::sessions::Run;
 use super::shared_map::changed;
 use super::{ObjectId, RecordId, RunId};
 use crate::mailbox::{MessageId, box_name};
@@ -127,14 +128,23 @@ impl Words {
         let letters = changed(&before.mail.letters, &view.mail.letters);
         stale.extend(letters.cloned().map(Key::Letter));
         for run in changed(&before.sessions.runs, &view.sessions.runs) {
-            let told = |view: FamilyView<'_>| {
-                view.sessions
-                    .runs
-                    .get(run)
-                    .map_or(0, |run| run.entries.len())
+            let was = before.sessions.runs.get(run);
+            let is = view.sessions.runs.get(run);
+            // Each line is found by its words and the focus of the run. Only a line that
+            // says something else is read again, unless the run itself reads otherwise.
+            let apart = was
+                .zip(is)
+                .is_none_or(|(was, is)| was.wrote != is.wrote || was.focus != is.focus);
+            let line = |run: Option<&Run>, at: usize| {
+                run.and_then(|run| run.entries.get(at))
+                    .map(|entry| entry.said.text.clone())
             };
-            let most = told(before).max(told(view));
-            stale.extend((0..most).map(|at| Key::Beat(run.clone(), at)));
+            let lines = |run: Option<&Run>| run.map_or(0, |run| run.entries.len());
+            stale.extend(
+                (0..lines(was).max(lines(is)))
+                    .filter(|at| apart || line(was, *at) != line(is, *at))
+                    .map(|at| Key::Beat(run.clone(), at)),
+            );
         }
         let mut again = 0;
         for key in stale {

@@ -48,6 +48,8 @@ mod fold_image_tests;
 mod fold_dropped_tests;
 
 #[cfg(test)]
+mod words_upkeep_tests;
+#[cfg(test)]
 mod writer_recovery_tests;
 
 #[cfg(test)]
