@@ -1707,6 +1707,18 @@ impl State {
             .map(|((_, key), stream)| (key, stream))
     }
 
+    /// The writes of one key of a subject, as [`Self::key_writes`] reads them.
+    fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyWrite> {
+        let mut out = Vec::new();
+        if let Some(stream) = self
+            .streams
+            .get(&(self.survivor(subject).clone(), key.clone()))
+        {
+            self.push_key_writes(key, stream, &mut out);
+        }
+        out
+    }
+
     fn push_key_writes(&self, key: &KeyId, stream: &SharedList<Write>, out: &mut Vec<KeyWrite>) {
         out.extend(stream.iter().filter_map(|write| self.key_write(key, write)));
     }
