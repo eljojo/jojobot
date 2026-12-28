@@ -356,3 +356,98 @@ async fn room_harness_refuses_a_session_and_every_verb_that_is_not_an_observatio
         );
     }
 }
+
+#[tokio::test]
+async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
+    let handler = room().await;
+    let bot = EntityId("bot:assistant".into());
+    crate::mailboxes::testing::mail_of(&handler)
+        .leave(
+            build_new_message(
+                EntityId("bot:assistant".into()),
+                "a room brief",
+                "bot:assistant",
+                handler.clock.now(),
+            )
+            .with_subject(Some("the room's goal".into())),
+        )
+        .await;
+    let before = crate::mailboxes::testing::mail_of(&handler).all();
+    let grader = Harness::new(handler.clone());
+    let read = grader
+        .read(
+            "search",
+            json!({"query":"*", "include_mail":true,"limit":200}),
+        )
+        .await
+        .expect("read");
+    assert!(
+        read["results"]
+            .as_array()
+            .expect("results")
+            .iter()
+            .any(|hit| hit["hit"] == "message"),
+        "{read}"
+    );
+    assert_eq!(crate::mailboxes::testing::mail_of(&handler).all(), before);
+    assert!(crate::session::probes::all_runs(&handler).is_empty());
+}
+
+#[tokio::test]
+async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() {
+    let handler = room().await;
+    let grader = Harness::new(handler.clone());
+    grader.seed("bot:assistant", vec![
+        SeedWrite::AsTheOccupant("add_entity".into(), json!({
+            "kind":"person", "handle":"milhouse", "name":"Milhouse", "source":"the room"
+        })),
+        SeedWrite::AsTheOccupant("capture".into(), json!({
+            "subject":"person:milhouse", "content":"Milhouse prefers blue", "provenance":"testimony", "sets":{"colour":"blue"}
+        })),
+        SeedWrite::AsTheOccupant("post_message".into(), json!({
+            "to":"assistant", "subject":"the room's goal", "body":"Find the colour Milhouse prefers"
+        })),
+    ]).await.expect("furnished");
+    let facts = handler
+        .reads
+        .recall(&EntityId("person:milhouse".into()))
+        .expect("facts");
+    assert_eq!(facts.len(), 1);
+    assert_eq!(
+        handler
+            .reads
+            .fields(&EntityId("person:milhouse".into()))
+            .expect("fields")["colour"],
+        "blue"
+    );
+    let history = handler
+        .reads
+        .claim_history(&facts[0].address())
+        .expect("history");
+    assert_eq!(
+        history
+            .last()
+            .expect("the seed write")
+            .bot
+            .as_ref()
+            .map(EntityId::as_str),
+        Some("bot:assistant")
+    );
+    assert!(history.iter().all(|write| write.session.is_none()));
+    let mail = crate::mailboxes::testing::mail_of(&handler).all();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].sender, "bot:assistant");
+    let events = crate::mailboxes::testing::mail_of(&handler)
+        .ask(|post| {
+            post.mail
+                .letter(&mail[0].id)
+                .map(|letter| post.history(letter))
+        })
+        .expect("mail history");
+    // A message nobody has handled has no events yet, so the check below is empty
+    // by nature; what holds the seeded message to no run is its own record.
+    assert!(mail[0].posted_by_session.is_none(), "{:?}", mail[0]);
+    assert!(events.iter().all(|event| event.by_session.is_none()));
+    assert!(held_runs(&handler, &EntityId("bot:assistant".into())).is_empty());
+    assert!(crate::session::probes::all_runs(&handler).is_empty());
+}

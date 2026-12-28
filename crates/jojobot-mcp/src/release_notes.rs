@@ -421,6 +421,49 @@ async fn tell(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::Served;
+    use jojobot_domain::log::mail::testing::Mail;
+    use jojobot_domain::mailbox::Message;
+    use jojobot_domain::memory::NewEntity;
+    use jojobot_domain::testing::*;
+    use std::sync::Arc;
+
+    const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
+    const THREE: &str = "title: Bart sends a note\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Notes go unsent.\n\n## What you can now do\n\nSend it.\n\n## Example\n\nBart sends it.\n\n## What to do\n\nRead it.";
+
+    fn ports() -> (Served, Mail) {
+        let memory = Served::bare();
+        let mail = memory.mail.clone();
+        (memory, mail)
+    }
+
+    /// The ids a message names on its last line.
+    fn listed(body: &str) -> BTreeSet<String> {
+        body.trim_end()
+            .lines()
+            .last()
+            .and_then(|line| line.strip_prefix(NOTES_LINE))
+            .map(|list| ids_in(list).collect())
+            .unwrap_or_default()
+    }
+
+    fn ledger_of(fields: &BTreeMap<String, String>) -> Option<BTreeSet<String>> {
+        fields
+            .get(RELEASE_NOTES_TOLD)
+            .map(|list| ids_in(list).collect())
+    }
+
+    /// Put a ledger on a bot, as a start that told it these notes left it.
+    async fn record_told(memory: &Served, bot: &EntityId, told: &BTreeSet<String>) {
+        let day = jiff::civil::date(2026, 10, 1);
+        let job = crate::memory::capture_job::engine_capture_job(&Clock::default());
+        let writing = memory.writes.capture(ledger_record(bot, told, day));
+        jojobot_domain::log::claims::job::within(job, writing)
+            .await
+            .expect("the ledger is written")
+            .written()
+            .expect("the ledger is admitted");
+    }
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";
 
@@ -721,3 +764,522 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) mod testing;
+
+/// The handle a pass writes through, over the port the case holds.
+fn writes_for(memory: &Served) -> Writes {
+    memory.writes.clone()
+}
+
+/// The reads a pass makes, over the State the store lends.
+fn reads_for(memory: &Served) -> Reads {
+    memory.reads.clone()
+}
+
+/// A bot with its box, the two made together as the software makes them.
+async fn a_bot(memory: &Served, mailboxes: &Mail, slug: &str) -> EntityId {
+    let id = EntityId(format!("bot:{slug}"));
+    memory
+        .writes
+        .add_entity(NewEntity::new(id.clone(), slug, "user-named"))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("an empty board blocks nothing");
+    id
+}
+
+async fn reports_to(memory: &Served, bot: &EntityId, manager: &EntityId) {
+    let mut fact = build_new_fact(
+        bot.clone(),
+        format!("{bot} reports to {manager}"),
+        jiff::civil::date(2026, 10, 1),
+    );
+    fact.fields.insert(REPORTS_TO.into(), manager.to_string());
+    fact.sets.insert(REPORTS_TO.into());
+    memory.writes.capture(fact).await.expect("capture ok");
+}
+
+async fn pass(notes: &[(&str, &str)], memory: &Served) {
+    send_from(
+        notes,
+        &writes_for(memory),
+        &reads_for(memory),
+        &Clock::default(),
+    )
+    .await;
+}
+
+/// The messages the system sender left for one bot, oldest first.
+async fn from_the_system(mail: &Mail, bot: &str) -> Vec<Message> {
+    mail.of(&format!("bot:{bot}"))
+        .into_iter()
+        .filter(|message| message.sender == SYSTEM_SENDER)
+        .collect()
+}
+
+/// **A bot told some notes is sent only the ones it was not told**: a ledger
+/// written for one note, then a pass over that note and a second, sends one
+/// message carrying the second alone and records both.
+#[tokio::test]
+async fn a_bot_told_a_note_is_sent_only_the_notes_shipped_after_it() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    let homer = a_bot(&memory, &mailboxes, "homer").await;
+    let told: BTreeSet<String> = ["tick".to_string()].into();
+    record_told(&memory, &homer, &told).await;
+
+    pass(&[("tick", ONE), ("history", TWO)], &memory).await;
+    let homers = from_the_system(&mailboxes, "homer").await;
+    assert_eq!(homers.len(), 1, "one message: {homers:?}");
+    assert_eq!(
+        listed(&homers[0].body),
+        ["history".to_string()].into(),
+        "only the note shipped after the bot was told"
+    );
+    let fields = memory.reads.fields(&homer).expect("the bot reads");
+    assert_eq!(
+        ledger_of(&fields),
+        Some(["history".to_string(), "tick".to_string()].into())
+    );
+}
+
+/// **The ruler, below the surface.** Two bots, two notes, the pass runs: each
+/// bot holds exactly one message from the system sender that lists both notes,
+/// Homer's names his manager and Marge's, who has none, names no one. A second
+/// pass sends nothing, a third note sends a message with only the third, and
+/// an archived bot is told nothing.
+#[tokio::test]
+async fn each_bot_is_sent_the_notes_it_has_not_been_sent_once() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    let homer = a_bot(&memory, &mailboxes, "homer").await;
+    let marge = a_bot(&memory, &mailboxes, "marge").await;
+    let bart = a_bot(&memory, &mailboxes, "bart").await;
+    reports_to(&memory, &homer, &marge).await;
+    memory
+        .writes
+        .archive_entity(&bart, "retired", None)
+        .await
+        .expect("archive ok");
+
+    pass(&[("tick", ONE), ("history", TWO)], &memory).await;
+    let homers = from_the_system(&mailboxes, "homer").await;
+    assert_eq!(homers.len(), 1, "one message, not one for each note");
+    let body = &homers[0].body;
+    assert!(
+        body.contains("Homer's list can be ticked") && body.contains("Marge reads her own history")
+    );
+    assert_eq!(
+        listed(body),
+        ["history", "tick"].into_iter().map(String::from).collect()
+    );
+    assert!(
+        body.contains("@bot:marge"),
+        "Homer is told who his manager is: {body}"
+    );
+    let marges = from_the_system(&mailboxes, "marge").await;
+    assert_eq!(marges.len(), 1, "Marge is sent her own");
+    assert!(
+        !marges[0].body.contains("@bot:") && !listed(&marges[0].body).is_empty(),
+        "Marge has no manager and so no mention of one, and the note is there: {}",
+        marges[0].body
+    );
+    assert!(
+        from_the_system(&mailboxes, "bart").await.is_empty(),
+        "an archived bot is told nothing"
+    );
+
+    // ── a restart sends nothing, and a third note sends only the third ────
+    pass(&[("tick", ONE), ("history", TWO)], &memory).await;
+    assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
+    pass(&[("tick", ONE), ("history", TWO), ("send", THREE)], &memory).await;
+    let homers = from_the_system(&mailboxes, "homer").await;
+    assert_eq!(homers.len(), 2);
+    assert_eq!(
+        listed(&homers[1].body),
+        ["send".to_string()].into_iter().collect(),
+        "only the note that was not sent"
+    );
+    assert!(!homers[1].body.contains("Homer's list can be ticked"));
+}
+
+/// **One start sends every unsent note, in as many messages as it takes.** The
+/// notes together are more than one message can be handed whole, so the start
+/// leaves two or more messages, each within the room a message has, each
+/// listing the whole notes it carries; together they carry every note, none in
+/// two; the ledger records all of them; and the next start sends nothing.
+#[tokio::test]
+async fn a_start_sends_every_unsent_note_in_as_many_messages_as_it_takes() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    let homer = a_bot(&memory, &mailboxes, "homer").await;
+    let long = |title: &str| {
+        format!(
+            "title: {title}\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Nothing.\n\n## What you can now do\n\n{}\n\n## Example\n\nA line.\n\n## What to do\n\nRead it.",
+            "word ".repeat(2_000)
+        )
+    };
+    let (a, b, c) = (long("First"), long("Second"), long("Third"));
+    let all: Vec<(&str, &str)> = vec![("a", a.as_str()), ("b", b.as_str()), ("c", c.as_str())];
+
+    pass(&all, &memory).await;
+    let messages = from_the_system(&mailboxes, "homer").await;
+    assert!(
+        messages.len() >= 2,
+        "the notes together do not fit one message, so a start sends several: {}",
+        messages.len()
+    );
+    for message in &messages {
+        let new = build_new_message(
+            message.to.clone(),
+            message.body.clone(),
+            message.sender.clone(),
+            message.sent_at,
+        )
+        .with_subject(message.subject.clone());
+        assert!(
+            crate::mailboxes::post_message::body_room_beyond(&new).is_none(),
+            "a message holds only what a message can be handed whole"
+        );
+        assert!(!listed(&message.body).is_empty(), "each lists its notes");
+    }
+    let every: Vec<String> = messages
+        .iter()
+        .flat_map(|message| listed(&message.body))
+        .collect();
+    assert_eq!(
+        every.iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&"a".to_string(), &"b".to_string(), &"c".to_string()]),
+        "every note arrives: {every:?}"
+    );
+    assert_eq!(every.len(), 3, "and none twice: {every:?}");
+    let fields = memory.reads.fields(&homer).expect("the bot reads");
+    assert_eq!(
+        ledger_of(&fields),
+        Some(BTreeSet::from(["a".into(), "b".into(), "c".into()])),
+        "the ledger records every note the start sent"
+    );
+    let subjects: BTreeSet<_> = messages.iter().map(|m| m.subject.clone()).collect();
+    assert_eq!(
+        subjects.len(),
+        messages.len(),
+        "two messages of one start can be told apart: {subjects:?}"
+    );
+
+    pass(&all, &memory).await;
+    assert_eq!(
+        from_the_system(&mailboxes, "homer").await.len(),
+        messages.len(),
+        "the next start sends none"
+    );
+}
+
+/// **A batch filled to the last character of the room still fits with the part in
+/// its subject.** Two notes are cut to the longest the room holds under the
+/// subject a single message would carry; a third forces a second message, so
+/// the first carries `(1 of 2)`. The suffix counts against the room, and a
+/// message over it is one a reader is handed with its body left out.
+#[tokio::test]
+async fn a_batch_filled_to_the_room_still_fits_with_the_part_in_its_subject() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    a_bot(&memory, &mailboxes, "homer").await;
+    let note = |filler: &str, title: &str| {
+        format!(
+            "title: {title}\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Nothing.\n\n## What you can now do\n\n{filler}\n\n## Example\n\nA line.\n\n## What to do\n\nRead it."
+        )
+    };
+    let (first, third) = (
+        note(&"word ".repeat(2_000), "First"),
+        note(&"word ".repeat(2_000), "Third"),
+    );
+    // The longest filler for the second note with which the first two, sent
+    // as one message with no part in its subject, are still handed whole.
+    let fits = |filler: usize| {
+        let second = note(&"x".repeat(filler), "Second");
+        let notes = [
+            parse("a", &first).expect("the first parses"),
+            parse("b", &second).expect("the second parses"),
+        ];
+        let both: Vec<&Note> = notes.iter().collect();
+        let probe = build_new_message(
+            EntityId("bot:homer".to_string()),
+            message_body(&both, None),
+            SYSTEM_SENDER.to_string(),
+            Clock::default().now(),
+        )
+        .with_subject(Some(subject(&both, None)));
+        crate::mailboxes::post_message::body_room_beyond(&probe).is_none()
+    };
+    let (mut low, mut high) = (0usize, 40_000usize);
+    assert!(fits(low) && !fits(high), "the search brackets the room");
+    while high - low > 1 {
+        let mid = (low + high) / 2;
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let second = note(&"x".repeat(low), "Second");
+
+    pass(&[("a", &first), ("b", &second), ("c", &third)], &memory).await;
+    let messages = from_the_system(&mailboxes, "homer").await;
+    assert!(messages.len() >= 2, "a third note forces a second message");
+    for message in &messages {
+        let posted = build_new_message(
+            message.to.clone(),
+            message.body.clone(),
+            message.sender.clone(),
+            message.sent_at,
+        )
+        .with_subject(message.subject.clone());
+        assert!(
+            crate::mailboxes::post_message::body_room_beyond(&posted).is_none(),
+            "a message holds only what a reader can be handed whole, subject included: {:?}",
+            message.subject
+        );
+    }
+    let every: Vec<String> = messages
+        .iter()
+        .flat_map(|message| listed(&message.body))
+        .collect();
+    assert_eq!(
+        every.iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&"a".to_string(), &"b".to_string(), &"c".to_string()]),
+        "every note arrives: {every:?}"
+    );
+    assert_eq!(every.len(), 3, "and none twice: {every:?}");
+}
+
+/// **A note longer than one message can be is sent to no one**, and the pass
+/// does not stop: a fitting note is sent at the next start.
+#[tokio::test]
+async fn a_note_longer_than_a_message_is_sent_to_no_one() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    a_bot(&memory, &mailboxes, "homer").await;
+    a_bot(&memory, &mailboxes, "marge").await;
+    let huge = format!(
+        "title: Huge\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Nothing.\n\n## What you can now do\n\n{}\n\n## Example\n\nA line.\n\n## What to do\n\nRead it.",
+        "word ".repeat(20_000)
+    );
+
+    pass(&[("huge", huge.as_str())], &memory).await;
+    for bot in ["homer", "marge"] {
+        assert!(
+            from_the_system(&mailboxes, bot).await.is_empty(),
+            "{bot} was sent nothing"
+        );
+    }
+    pass(&[("tick", ONE)], &memory).await;
+    assert_eq!(from_the_system(&mailboxes, "homer").await.len(), 1);
+}
+
+/// **A pass whose reads go through these `reads`**, the writes still through `memory`.
+async fn pass_over(notes: &[(&str, &str)], memory: &Served, reads: &Reads) {
+    send_from(notes, &writes_for(memory), reads, &Clock::default()).await;
+}
+
+/// **Reads that fail the one read numbered `failing`**, the closed gate of one read (counting from the first the
+/// pass makes) and answer every other, so one bot's read can fail and the rest read.
+fn reads_failing_one(memory: &Served, failing: usize) -> Reads {
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Reads::new(
+        memory
+            .reads
+            .claims_lender()
+            .expect("the fake lends a State"),
+        Arc::new(
+            move || match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
+                true => Err(MemoryError::Store("that one read failed".into())),
+                false => Ok(()),
+            },
+        ),
+    )
+}
+
+/// **The line that names the notes survives what a store does to the end of a
+/// body.** A body that gains a newline, or a blank line, still lists the same
+/// notes, so a restart over it sends nothing again.
+#[tokio::test]
+async fn the_ledger_line_survives_a_trailing_newline() {
+    let sent = listed("Text.\n\nNotes: tick, history");
+    assert_eq!(sent.len(), 2, "the positive these depart from: {sent:?}");
+    for tail in ["\n", "\n\n", " \n", "\r\n", "\n \n"] {
+        assert_eq!(
+            listed(&format!("Text.\n\nNotes: tick, history{tail}")),
+            sent,
+            "a body ending {tail:?} lists the same notes"
+        );
+    }
+
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    a_bot(&memory, &mailboxes, "homer").await;
+    mailboxes
+        .leave(build_new_message(
+            EntityId("bot:homer".into()),
+            "Text.\n\nNotes: tick\n\n",
+            SYSTEM_SENDER.to_string(),
+            Clock::default().now(),
+        ))
+        .await;
+    pass(&[("tick", ONE)], &memory).await;
+    assert_eq!(
+        from_the_system(&mailboxes, "homer").await.len(),
+        1,
+        "the note the stored message lists is not sent again"
+    );
+}
+
+/// **A pass that cannot list the bots sends nothing**, and the next start
+/// sends to every bot. The first read of the pass is the listing, and it is the
+/// one that fails; two bots stand, so a pass that listed them some other way would
+/// send to the one whose own read still answers.
+#[tokio::test]
+async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
+    let memory = Served::bare();
+    let mailboxes: Mail = memory.mail.clone();
+    a_bot(&memory, &mailboxes, "homer").await;
+    a_bot(&memory, &mailboxes, "marge").await;
+
+    pass_over(&[("tick", ONE)], &memory, &reads_failing_one(&memory, 0)).await;
+    for bot in ["homer", "marge"] {
+        assert!(
+            from_the_system(&mailboxes, bot).await.is_empty(),
+            "nothing was sent to {bot} on a bot list that could not be read"
+        );
+    }
+    pass(&[("tick", ONE)], &memory).await;
+    for bot in ["homer", "marge"] {
+        assert_eq!(from_the_system(&mailboxes, bot).await.len(), 1, "{bot}");
+    }
+}
+
+/// **A bot whose fields cannot be read is skipped, and the bots after it are
+/// still sent.** The next start sends to the one that was skipped, and sends
+/// again to no one else.
+#[tokio::test]
+async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
+    let memory = Served::bare();
+    let mailboxes: Mail = memory.mail.clone();
+    a_bot(&memory, &mailboxes, "gamma").await;
+    a_bot(&memory, &mailboxes, "marge").await;
+
+    // The first read of the pass lists the bots; the second is the first bot's fields.
+    let failing = reads_failing_one(&memory, 1);
+    pass_over(&[("tick", ONE)], &memory, &failing).await;
+    assert!(
+        from_the_system(&mailboxes, "gamma").await.is_empty(),
+        "the bot that could not be read was sent nothing"
+    );
+    assert_eq!(
+        from_the_system(&mailboxes, "marge").await.len(),
+        1,
+        "the bot after it was still sent"
+    );
+
+    pass(&[("tick", ONE)], &memory).await;
+    assert_eq!(from_the_system(&mailboxes, "gamma").await.len(), 1);
+    assert_eq!(
+        from_the_system(&mailboxes, "marge").await.len(),
+        1,
+        "and the one that was sent is not sent again"
+    );
+}
+
+/// **One note that does not read is left out, and the rest are sent.** A file
+/// listed twice is sent once.
+#[tokio::test]
+async fn one_bad_note_is_dropped_and_the_rest_are_sent() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    a_bot(&memory, &mailboxes, "homer").await;
+
+    pass(
+            &[
+                (
+                    "broken",
+                    "title: No sections\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Nothing.\n\nJust a line.",
+                ),
+                ("tick", ONE),
+                ("tick", TWO),
+                ("history", TWO),
+            ],
+            &memory
+        )
+        .await;
+    let homers = from_the_system(&mailboxes, "homer").await;
+    assert_eq!(homers.len(), 1, "one message carries the notes that read");
+    assert_eq!(
+        listed(&homers[0].body),
+        ["history", "tick"].into_iter().map(String::from).collect(),
+        "the broken note and the second 'tick' are not sent"
+    );
+    assert_eq!(
+        homers[0]
+            .body
+            .lines()
+            .filter(|line| line.starts_with("# "))
+            .count(),
+        2,
+        "each sent note is in the message once: {}",
+        homers[0].body
+    );
+}
+
+/// **A note that narrows a call is delivered first**, and its first sentence
+/// says an existing call can return less. The shipped order of the others is
+/// kept.
+#[tokio::test]
+async fn a_note_that_narrows_a_call_is_delivered_first_and_says_so() {
+    let (memory, concrete) = ports();
+    let mailboxes: Mail = concrete;
+    a_bot(&memory, &mailboxes, "homer").await;
+    let narrowing = REACH
+        .replace("miss:", "narrows: true\nmiss:")
+        .replace("Homer's steps can be ticked", "Marge's reads are cut");
+    pass(
+        &[
+            ("steps", REACH),
+            ("history", TWO_REACH),
+            ("cut", &narrowing),
+        ],
+        &memory,
+    )
+    .await;
+    let sent = from_the_system(&mailboxes, "homer").await;
+    assert_eq!(sent.len(), 1, "one message: {sent:?}");
+    let body = &sent[0].body;
+    let at = |title: &str| body.find(&format!("# {title}")).expect(title);
+    assert!(
+        at("Marge's reads are cut") < at("Homer's steps can be ticked")
+            && at("Marge's reads are cut") < at("Marge reads her own history"),
+        "the narrowing note comes first: {body}"
+    );
+    assert!(
+        at("Homer's steps can be ticked") < at("Marge reads her own history"),
+        "the others keep their shipped order: {body}"
+    );
+    let section = &body[at("Marge's reads are cut")..at("Homer's steps can be ticked")];
+    assert!(section.contains("return less"), "it says so: {section}");
+    assert_eq!(
+        body.matches("return less").count(),
+        1,
+        "only the narrowing note says so: {body}"
+    );
+    assert_eq!(
+        listed(body),
+        [
+            "cut".to_string(),
+            "steps".to_string(),
+            "history".to_string()
+        ]
+        .into(),
+        "all three are named"
+    );
+}
+
+/// The second note of the delivery case, in the new shape.
+const TWO_REACH: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you ask which runs you made and cannot find them\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";

@@ -1412,4 +1412,33 @@ mod tests {
             assert!(KEPT_NULLS.contains(&kept), "{kept}");
         }
     }
+
+    /// **The three words, each from its own constructor, and the word is the
+    /// key's value on the wire.** Pinned as literals because the spelling is
+    /// served and nothing outside this process declares it: a caller branches on
+    /// these three strings.
+    #[test]
+    fn each_constructor_writes_its_own_word_beside_the_prose() {
+        for (way, word) in [
+            (
+                WayForward::from("send a different call".to_string()),
+                "change",
+            ),
+            (WayForward::person("a person has to repair it"), "person"),
+        ] {
+            let mut body = serde_json::json!({"status": "blocked"});
+            way.write_into(&mut body);
+            assert_eq!(body["fix_by"], word, "{body}");
+            assert!(body["how_to_proceed"].is_string(), "{body}");
+        }
+        assert_eq!(FixBy::KEY, "fix_by");
+        assert_eq!(FixBy::Retry.as_token(), "retry");
+        let mut body = serde_json::json!({"status": "blocked"});
+        WayForward::mailbox_store_failure("the store failed").write_into(&mut body);
+        assert_eq!(
+            body["fix_by"].as_str(),
+            Some("retry"),
+            "a mailbox storage failure wears retry: {body}"
+        );
+    }
 }

@@ -3875,4 +3875,81 @@ mod tests {
         let plain = report_from(&jojobot, &sid).await;
         assert_eq!(plain["session"]["claim"]["status"], "taken", "{plain}");
     }
+
+    /// **One damaged bot request stops every named start**, and the answer names it. The offer
+    /// code is spent. No run starts and a compaction report marks nothing. An anonymous start and a wrap code still
+    /// answer. The same after a restart.
+    #[tokio::test]
+    async fn one_damaged_request_stops_every_named_start() {
+        use jojobot_domain::usage::Counter as _;
+
+        let (mut jojobot, served) = handler_staged();
+        writing_as(&jojobot);
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        seed_bot_in(&served, "epsilon").await;
+        let live = booted(&jojobot, "gamma").await;
+        journal_entry(&jojobot, &live, "working").await;
+        let name = run_name(&jojobot, &live);
+        let wrapping = booted(&jojobot, "delta").await;
+        journal_entry(&jojobot, &wrapping, "working").await;
+        let code = wrapped_for_its_code(&jojobot, &wrapping).await;
+        let sent = the_offer_code(&boot(&jojobot, "gamma").await);
+        let unsent = the_offer_code(&boot(&jojobot, "gamma").await);
+        ensure(&jojobot, "bot-request:theta").await;
+        let held = HeldUntilSettled::over(&mut jojobot);
+        served.damage_the_merge_chain_of("bot-request:theta");
+
+        let gamma = EntityId("bot:gamma".into());
+        let epsilon = EntityId("bot:epsilon".into());
+        let runs = runs_of(&jojobot, "gamma").len();
+        for args in [
+            json!({"bot": "gamma","resume": "new","offer_code": sent.clone()}),
+            json!({"bot": "epsilon"}),
+        ] {
+            let stopped = json_of(
+                &jojobot
+                    .call("start_here", args)
+                    .await
+                    .expect("start_here answers"),
+            );
+            assert_eq!(stopped["status"], "blocked", "{stopped}");
+            assert!(
+                stopped.to_string().contains("bot-request:theta"),
+                "{stopped}"
+            );
+        }
+        assert_eq!(runs_of(&jojobot, "gamma").len(), runs);
+        assert!(runs_of(&jojobot, "epsilon").is_empty());
+        assert!(jojobot.registry.take_offer(&sent, &gamma).is_none());
+        assert!(jojobot.registry.take_offer(&unsent, &gamma).is_some());
+
+        let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+        held.add_served(
+            &name,
+            100_000,
+            jojobot_domain::usage::CountDay::Known(today),
+        );
+        let error = jojobot
+            .call("start_here", json!({"compacted": true,"sid": live.clone()}))
+            .await
+            .expect_err("a report stops too");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+        assert_eq!(compaction_marks(&jojobot, &name), 1);
+        held.settle().await;
+        assert!(run_named(&jojobot, &name).served_chars < 100_000);
+
+        jojobot
+            .call("start_here", json!({}))
+            .await
+            .expect("an anonymous start answers");
+        let reopened = boot_answering(&jojobot, "delta", &code).await;
+        assert_eq!(reopened["session"]["resumed"], true, "{reopened}");
+
+        let error = restarted_over(&jojobot, &served)
+            .call("start_here", json!({"bot": "gamma"}))
+            .await
+            .expect_err("the damage outlives a restart");
+        assert!(error.message.contains("bot-request:theta"), "{error:?}");
+    }
 }

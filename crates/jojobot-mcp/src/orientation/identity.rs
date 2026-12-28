@@ -1157,4 +1157,61 @@ mod tests {
         let (listed, left_out) = capped_roster(many, None);
         assert_eq!((listed.len(), left_out), (20, 1));
     }
+
+    /// **The identity carries one mandatory core layer for each field**, even
+    /// when its fields exceed the answer ceiling.
+    #[tokio::test]
+    async fn the_identity_has_core_layers_under_its_served_keys() {
+        use crate::answer::compose::{self, Answer, Budget, Kind};
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let bot = EntityId("bot:gamma".into());
+        let index = jojobot.reads.list_entities(None).expect("the index");
+        let day = jiff::civil::date(2026, 6, 1);
+        let entity = index.iter().find(|e| e.id == bot).unwrap();
+        let layers = jojobot
+            .reads
+            .over(|view| {
+                super::super::orient::BootView {
+                    view,
+                    reads: Some(&jojobot.reads),
+                    clock: *jojobot.clock(),
+                }
+                .identity(entity, false, day)
+            })
+            .expect("view")
+            .expect("identity");
+        assert!(layers.iter().all(|l| l.kind == Kind::Core), "{layers:?}");
+        let names: Vec<_> = layers.iter().map(|l| l.name).collect();
+        assert!(
+            names.contains(&"bot") && names.contains(&"owned_mailbox"),
+            "{names:?}"
+        );
+        let served = compose::compose(
+            &Answer::new(serde_json::json!({}), layers),
+            Budget {
+                layers: 1,
+                ceiling: 1,
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
+        assert_eq!(served["bot"]["id"], "bot:gamma", "{served}");
+        assert_eq!(served["owned_mailbox"]["available"], true, "{served}");
+        assert_eq!(served["owned_mailbox"]["name"], "gamma", "{served}");
+        assert!(served["rules"].is_array(), "{served}");
+        assert!(served.get("over_budget").is_some(), "{served}");
+        let unknown = jojobot
+            .boot_parts(
+                Some(&EntityId("bot:nobody".into())),
+                Answering::Nothing,
+                day,
+            )
+            .await
+            .expect("a read");
+        assert!(
+            unknown.is_err(),
+            "an unknown bot answers with the nearest names"
+        );
+    }
 }

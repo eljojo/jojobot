@@ -593,6 +593,7 @@ mod tests {
     use crate::harness::through_the_router;
     use crate::harness::with_args;
     use crate::harness::*;
+    use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
@@ -1510,3 +1511,130 @@ mod begin_retry {
 
 #[cfg(test)]
 mod identity_tests;
+
+/// **A handle jojobot is not holding is refused by the write verbs, not
+/// quietly ignored.**
+///
+/// These seven verbs take an optional `sid`, and `beat` was the only place
+/// any of them looked at it. `beat` is silent by design — three cases where
+/// there is nobody to record for — and it swallowed the refusal along with
+/// them, because it read `caller()` as "some caller or none" when that
+/// method distinguishes THREE answers: nobody (fine), a handle that is not
+/// a handle, and a handle whose session is gone.
+///
+/// So a caller holding a dead sid wrote successfully, its chronology
+/// silently stopped, and it found out at wrap or never — which is the
+/// failure mode a handle exists to prevent, arriving in the one shape
+/// nothing reports.
+///
+/// **Refused BEFORE the write, not propagated out of `beat`**, which runs
+/// after it: `blocked` means `wrote: false` everywhere on this surface, and
+/// one handed back over a write that already landed would be a worse lie
+/// than the silence.
+#[tokio::test]
+async fn a_dead_sid_is_refused_by_the_write_verbs_rather_than_swallowed() {
+    let jojobot = with_sessions();
+    ensure(&jojobot, "alpha").await;
+    make_bot(&jojobot, "gamma").await;
+    make_box(&jojobot, "somewhere").await;
+    let posted = json_of(
+            &jojobot
+                .call("post_message", json!({"to": "somewhere","body": "something to retire later","sid": booted(&jojobot, "gamma").await}))
+                .await
+                .expect("post ok"),
+        );
+    let message = posted["id"].as_str().expect("an id").to_string();
+
+    // Well-formed and never minted: the shape a handle takes after a
+    // restart, or after the run it named was abandoned.
+    let dead = "2gf7".to_string();
+    assert!(sid::is_readable(&dead));
+
+    let refusals: Vec<(&str, serde_json::Value)> = vec![
+            (
+                "capture",
+                blocked(
+                    &jojobot
+                        .call("capture", with_args(capture_args("alpha", "plays go"), json!({"sid": dead.clone()})))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+            (
+                "add_entity",
+                blocked(
+                    &jojobot
+                        .call("add_entity", json!({"kind": "bot","handle": "delta","name": "Delta","source": "test-fixture","sid": dead.clone()}))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+            (
+                "update_entity",
+                blocked(
+                    &jojobot
+                        .call("update_entity", json!({"handle": "person:alpha","name": "Alpha","sid": dead.clone()}))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+            (
+                "update_fact",
+                blocked(
+                    &jojobot
+                        .call("update_fact", with_args(update_args("person:alpha#1"), json!({"sid": dead.clone()})))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+            (
+                "set_charter",
+                blocked(
+                    &jojobot
+                        .call("set_charter", json!({"bot": "gamma","prose": "a charter nobody asked for","sid": dead.clone()}))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+            (
+                "mark_processed",
+                blocked(
+                    &jojobot
+                        .call("mark_processed", json!({"message_id": message.clone(),"sid": dead.clone()}))
+                        .await
+                        .expect("call ok"),
+                ),
+            ),
+        ];
+    for (verb, body) in &refusals {
+        assert!(
+            !body.to_string().contains(dead.as_str()),
+            "{verb} repeats the value it refused: {body}"
+        );
+        let how = body["how_to_proceed"].as_str().expect("advice");
+        assert!(
+            how.contains("start_here"),
+            "{verb} must say where to get a key: {how}"
+        );
+    }
+
+    // …and every one of them wrote nothing, which is what `wrote: false`
+    // above is claiming.
+    assert!(
+        !jojobot
+            .reads
+            .list_entities(None)
+            .expect("list ok")
+            .iter()
+            .any(|e| e.id.as_str() == "bot:delta"),
+        "add_entity wrote an entity behind a refusal"
+    );
+    assert!(
+        jojobot
+            .reads
+            .recall(&EntityId("person:alpha".into()))
+            .expect("recall ok")
+            .is_empty(),
+        "capture wrote a fact behind a refusal"
+    );
+}

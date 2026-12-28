@@ -201,3 +201,44 @@ impl Jojobot {
         pile_notice(owed, manager.as_deref())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::key_of_a_run;
+    use crate::mailboxes::testing::{a_persons_box, mail_of, owning, send};
+
+    /// **A person's box is counted for nobody.** The block says how much mail
+    /// waits in the caller's own box. A handle bound to a person owns a person's
+    /// box, which is not a bot's own, and the count of mail waiting for the
+    /// operator is not the business of whoever holds such a handle. The bot
+    /// beside it, with mail waiting, is the positive: the block does count a
+    /// bot's own box.
+    #[tokio::test]
+    async fn a_persons_box_is_counted_for_nobody() {
+        let jojobot = crate::mailboxes::testing::mailbox_handler();
+        owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
+        let bot = owning(&jojobot, "gamma").await;
+        send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
+        send(&jojobot, "gamma", "epsilon", "for gamma").await;
+        assert_eq!(mail_of(&jojobot).counts(&held).new, 1);
+        let person = key_of_a_run(&jojobot, "person:milhouse");
+
+        assert_eq!(jojobot.mail_waiting(Some(&bot)).await, Some(1));
+        assert_eq!(jojobot.mail_waiting(Some(&person)).await, None);
+        assert_eq!(
+            jojobot
+                .own_new_count(&EntityId("person:milhouse".into()))
+                .await,
+            None
+        );
+        assert_eq!(
+            jojobot.own_new_count(&EntityId("bot:gamma".into())).await,
+            Some(1)
+        );
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing;

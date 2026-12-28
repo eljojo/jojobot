@@ -865,4 +865,91 @@ mod tests {
             ["pledge"]
         );
     }
+
+    /// **Only a name near a shipped one is a reason to make the bot anyway.** A creation
+    /// refused for anything else is reported, and no bot is written.
+    #[tokio::test]
+    async fn c12_a_creation_refused_for_another_reason_is_not_tried_again() {
+        let (memory, _) = ports();
+        memory
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("topic:rules-springfield".into()),
+                "Rules",
+                "test",
+            ))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("an empty store blocks nothing");
+        let taken = memory
+            .reads
+            .at(|state| {
+                state
+                    .resolve("topic:rules-springfield")
+                    .map(|key| key.0.clone())
+            })
+            .expect("the State")
+            .expect("the thing has a key");
+        let drawn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writes = writes_for(&memory).drawing(Arc::new(move || {
+            match drawn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                ..64 => taken.clone(),
+                _ => "freshk".to_string(),
+            }
+        }));
+
+        let seeded = ensure_identity(
+            &writes,
+            &reads_for(&memory),
+            &Clock::default(),
+            DEFRAG_BOT,
+            "Defrag",
+        )
+        .await;
+
+        assert!(matches!(seeded, Seeded::Unreachable(_)), "{seeded:?}");
+    }
+
+    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
+    /// The State is the reader here: when its rail cannot answer, a bot or the instance
+    /// record that exists is not "missing", so seeding on it would write over what the
+    /// State could not show. Each is told as unreachable, and the store holds nothing
+    /// the seed made.
+    #[tokio::test]
+    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
+        let (memory, _) = ports();
+        let closed = Reads::new(
+            memory
+                .reads
+                .claims_lender()
+                .expect("the world lends a State"),
+            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
+        );
+
+        assert!(
+            matches!(
+                ensure_default_identity(&writes_for(&memory), &closed).await,
+                Seeded::Unreachable(_)
+            ),
+            "a bot the State could not show is not a bot that is missing"
+        );
+        assert!(
+            matches!(
+                ensure_instance_record(&writes_for(&memory), &closed).await,
+                Seeded::Unreachable(_)
+            ),
+            "an instance record the State could not show is not a record that is missing"
+        );
+        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
+            assert!(
+                memory
+                    .reads
+                    .list_entities(Some(kind))
+                    .expect("list ok")
+                    .is_empty(),
+                "the seed wrote a {kind:?} over reads that could not answer"
+            );
+        }
+    }
 }

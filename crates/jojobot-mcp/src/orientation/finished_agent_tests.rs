@@ -930,3 +930,92 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
     assert_eq!(answer["status"], "blocked", "{answer}");
     assert!(answer.to_string().contains("2 live runs"), "{answer}");
 }
+
+#[tokio::test]
+async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
+    use jojobot_domain::log::{LogStore, Position};
+    let harness =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let log = harness.log().clone();
+    let served = Served::of(harness);
+    let jojobot = handler_on(&served);
+    seed_bot_in(&served, "gamma").await;
+    jojobot
+        .writes
+        .capture(
+            build_new_fact(
+                EntityId("bot:gamma".into()),
+                "Boot with an agent",
+                jiff::civil::date(2026, 8, 1),
+            )
+            .with_fields([("requires_agent".into(), "true".into())].into())
+            .with_sets(["requires_agent".into()].into()),
+        )
+        .await
+        .expect("the manager marks the bot");
+    let bot = EntityId("bot:gamma".into());
+    let before = held_runs(&jojobot, &bot).len();
+    let batches_before = log
+        .read_from(Position(0), 100_000)
+        .await
+        .expect("the log reads")
+        .len();
+    assert!(batches_before > 0);
+    let plain = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
+    assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
+    assert_eq!(plain["session"]["claim"]["wrote"], false, "{plain}");
+    assert_eq!(
+        plain["session"]["claim"]["refusal_code"], "HandleDeclined",
+        "{plain}"
+    );
+    assert!(plain["session"]["sid"].is_null(), "{plain}");
+    assert_eq!(held_runs(&jojobot, &bot).len(), before);
+    assert_eq!(
+        log.read_from(Position(0), 100_000).await.unwrap().len(),
+        batches_before,
+        "a refused boot appends no write"
+    );
+    assert!(crate::session::probes::runs_of(&jojobot, bot.as_str()).is_empty());
+    let claim = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(
+        plain["session"]["claim"]["how_to_proceed"],
+        claim["session"]["claim"]["how_to_proceed"]
+    );
+    let advice = plain["session"]["claim"]["how_to_proceed"]
+        .as_str()
+        .unwrap();
+    let generic = advice
+        .find("<runtime-agent-id>")
+        .expect("the served refusal gives a runtime-independent agent argument");
+    let example = advice
+        .find("$PASEO_AGENT_ID")
+        .expect("the runtime-specific variable remains an example");
+    assert!(generic < example, "the generic route comes first: {advice}");
+    assert!(advice.contains("start_here"), "{advice}");
+    let named = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
+    )
+    .await;
+    let sid = sid_of(&named);
+    let resumed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "sid":sid, "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(resumed["session"]["claim"]["status"], "taken", "{resumed}");
+    let resumed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":named["session"]["run"], "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(resumed["session"]["claim"]["status"], "taken", "{resumed}");
+    assert!(
+        log.read_from(Position(0), 100_000).await.unwrap().len() > batches_before,
+        "a taken role exercises the write counter"
+    );
+}

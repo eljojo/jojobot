@@ -918,4 +918,38 @@ mod tests {
         let redeemed = serde_json::json!({"spent": false});
         assert_eq!(jojobot.trust(Some(redeemed.clone()))["redeemed"], redeemed);
     }
+
+    /// **A code goes to a person.** The record of the instance names a bot as its operator, as a
+    /// store of an older build can, and a code asked for is refused with no mail sent.
+    #[tokio::test]
+    async fn a_code_is_not_sent_to_an_operator_that_is_a_bot() {
+        let world = Served::bare();
+        let jojobot = instance_over(world.clone()).await;
+        make_bot(&jojobot, "otto").await;
+        let (instance, otto) = (
+            EntityId("topic:instance".into()),
+            EntityId("bot:otto".into()),
+        );
+        world
+            .beneath()
+            .plant_a_claim_past_the_kind(
+                &instance,
+                "who the operator is",
+                "operator",
+                otto.as_str(),
+                Some(&otto),
+            )
+            .await;
+        let answer = jojobot
+            .ask_for_code(&EntityId("bot:gamma".into()), day())
+            .await;
+        let refused = json_of(&answer.expect("an answer"));
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert!(refused.to_string().contains("not a person"), "{refused}");
+        let mail = crate::mailboxes::testing::mail_of(&jojobot).all();
+        assert!(
+            mail.iter().all(|message| !message.body.contains("Code:")),
+            "{mail:?}"
+        );
+    }
 }
