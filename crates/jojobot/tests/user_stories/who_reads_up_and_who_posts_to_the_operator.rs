@@ -58,7 +58,7 @@ async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
             )
             .await;
         let refused = refused.never_says("wiggum").json();
-        assert_eq!(refused["refusal_code"], "NotYourMessage", "{refused}");
+        assert_eq!(refused["refusal_code"], "NotYours", "{refused}");
     }
     assert_eq!(story.log_events().await, before, "a refused read wrote");
 
@@ -127,6 +127,14 @@ async fn a_new_operator_gets_the_new_mail_and_the_old_one_keeps_theirs() {
     s.post("person:milhouse", "the second", "kilnreport").await;
     assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
     assert_eq!(story.mail_held_by("person:milhouse").await, (1, 0, 0));
+    story
+        .page("person:milhouse")
+        .await
+        .says("the second")
+        .never_says("the first");
+
+    // ── the first operator again: what they were left is still theirs ───────
+    on_the_instance(&head, json!({"operator": "person:lisa"})).await;
     story
         .page("person:lisa")
         .await
