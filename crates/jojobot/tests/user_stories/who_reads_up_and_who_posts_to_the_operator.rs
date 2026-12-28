@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use super::dsl::{Session, Story};
 
-async fn reports_to(s: &Session, bot: &str, manager: &str) {
-    s.event_with(
+/// The head of the chart writes it: who reports to whom is the head's to say.
+async fn reports_to(head: &Session, bot: &str, manager: &str) {
+    head.event_with(
         bot,
         "who manages this bot",
         json!({"reports_to": manager}),
@@ -42,7 +43,8 @@ async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     s.add("bot:sigma", "Sigma").await;
-    reports_to(&s, "bot:marge", "bot:otto").await;
+    let head = story.as_bot("bot:assistant").await;
+    reports_to(&head, "bot:marge", "bot:otto").await;
     let sigma = story.as_bot("bot:sigma").await;
     let marge = story.as_bot("bot:marge").await;
     let id = sigma.post("bot:otto", "the figure", "wiggum").await;
@@ -70,13 +72,17 @@ async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
 async fn the_operators_record_says_who_may_post_to_the_operator() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:marge", "Marge").await;
-    reports_to(&s, "bot:marge", "bot:otto").await;
+    let head = story.as_bot("bot:assistant").await;
+    reports_to(&head, "bot:otto", "bot:assistant").await;
+    reports_to(&head, "bot:marge", "bot:otto").await;
     s.names_lisa_the_operator().await;
     let marge = story.as_bot("bot:marge").await;
 
     // ── no list: the head of the chart, and nobody else ─────────────────────
     may_not_page(&marge, "person:lisa").await;
-    s.post("person:lisa", "from the head", "kilnreport").await;
+    may_not_page(&s, "person:lisa").await;
+    head.post("person:lisa", "from the head", "kilnreport")
+        .await;
     assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
 
     // ── a list: the bots on it, the head no longer among them ───────────────
@@ -84,7 +90,7 @@ async fn the_operators_record_says_who_may_post_to_the_operator() {
     marge
         .post("person:lisa", "from the listed", "kilnreport")
         .await;
-    may_not_page(&s, "person:lisa").await;
+    may_not_page(&head, "person:lisa").await;
 
     // ── taken off the list: refused on the next call ────────────────────────
     s.add("bot:sigma", "Sigma").await;
@@ -92,8 +98,8 @@ async fn the_operators_record_says_who_may_post_to_the_operator() {
     may_not_page(&marge, "person:lisa").await;
 
     // ── an empty list: nobody ───────────────────────────────────────────────
-    on_the_instance(&s, json!({"operator_posters": ""})).await;
-    may_not_page(&s, "person:lisa").await;
+    on_the_instance(&head, json!({"operator_posters": ""})).await;
+    may_not_page(&head, "person:lisa").await;
     may_not_page(&marge, "person:lisa").await;
     assert_eq!(story.mail_held_by("person:lisa").await, (2, 0, 0));
 }
@@ -107,7 +113,8 @@ async fn a_new_operator_gets_the_new_mail_and_the_old_one_keeps_theirs() {
     s.post("person:lisa", "the first", "kilnreport").await;
     assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
 
-    on_the_instance(&s, json!({"operator": "person:milhouse"})).await;
+    let head = story.as_bot("bot:assistant").await;
+    on_the_instance(&head, json!({"operator": "person:milhouse"})).await;
 
     let refused = s
         .refused(

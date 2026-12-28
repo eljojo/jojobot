@@ -176,8 +176,12 @@ impl Jojobot {
     }
 
     /// How many messages of a bot are new, and how many are read and not closed; none when jojobot
-    /// could not tell.
+    /// could not tell, and none for a name that is not a bot's: a person's waiting mail is
+    /// counted for nobody.
     pub(crate) fn own_mail_counts(&self, bot: &EntityId) -> Option<(usize, usize)> {
+        if bot.kind() != Some(jojobot_domain::memory::EntityKind::BOT) {
+            return None;
+        }
         let counted = self
             .reads
             .mail(|post| Some(post.count(post.owner(bot)?).counts));

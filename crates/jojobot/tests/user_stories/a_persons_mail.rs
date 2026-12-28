@@ -65,6 +65,12 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
         let refused = told(&kappa, tool, args).await;
         assert_eq!(refused["status"], "blocked", "{tool}: {refused}");
     }
+    told(
+        &kappa,
+        "search",
+        json!({"query": "secret figure", "include_mail": true}),
+    )
+    .await;
 
     // ── a post hands the sender its waiting mail, and this sender has none to hand
     s.add("bot:sigma", "Sigma").await;
@@ -89,8 +95,8 @@ async fn a_damaged_message_to_the_operator_tells_no_bot_anything() {
     story.permit_operator_posts("bot:sigma").await;
     let sigma = story.as_bot("bot:sigma").await;
     let marge = story.as_bot("bot:marge").await;
-    let private = sigma.post("person:lisa", "the figure", FIGURE).await;
-    let own = sigma.post("bot:sigma", "a note", "the flue is cold").await;
+    // A card neither box can read, planted in each.
+    let (private, own) = ("4212".to_string(), "4213".to_string());
     story.mail_is_unreadable_in("person:lisa", &private).await;
     story.mail_is_unreadable_in("bot:sigma", &own).await;
 
@@ -173,7 +179,15 @@ async fn a_bot_an_old_log_folded_a_person_into_is_handed_none_of_their_mail() {
     let private = s.post("person:milhouse", "the figure", FIGURE).await;
     s.post("bot:marge", "a note", "the flue is cold").await;
     // The operator changes, so the person left with the mail can be folded.
-    s.names_lisa_the_operator().await;
+    s.add("person:lisa", "Lisa").await;
+    let head = story.as_bot("bot:assistant").await;
+    head.event_with(
+        "topic:instance",
+        "who the operator is now",
+        json!({"operator": "person:lisa"}),
+        &[],
+    )
+    .await;
     let story = story
         .folded_by_an_older_build("person:milhouse", "bot:marge")
         .await;
