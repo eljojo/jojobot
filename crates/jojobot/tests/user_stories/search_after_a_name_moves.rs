@@ -22,18 +22,18 @@ async fn a_thing_given_another_handle_alone_is_found_by_it() {
     s.call("search", json!({"query": "milhouse"})).await;
     s.call(
         "rename_entity",
-        json!({"handle": "person:milhouse", "to": "person:thrillhouse"}),
+        json!({"handle": "person:milhouse", "to": "person:rod-flanders"}),
     )
     .await;
     let found = s
         .call(
             "search",
-            json!({"query": "person:thrillhouse", "reship": true}),
+            json!({"query": "person:rod-flanders", "reship": true}),
         )
         .await;
     assert_eq!(
         hits(&found.json()),
-        ["person:thrillhouse"],
+        ["person:rod-flanders"],
         "{}",
         found.raw()
     );
