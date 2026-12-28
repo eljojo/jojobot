@@ -843,7 +843,7 @@ mod tests {
             .expect("an empty store blocks nothing");
         let day = Clock::default().today_in(&jiff::tz::TimeZone::UTC);
         for note in [false, true] {
-            let claim = NewFact::about(EntityId("bot:gamma".into()), "Gamma", day);
+            let claim = build_new_fact(EntityId("bot:gamma".into()), "Gamma", day);
             let written = writes_for(&memory)
                 .decide(Actor::System("jojobot".into()), None, move |turn| {
                     if note {
