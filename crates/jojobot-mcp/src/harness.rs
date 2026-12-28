@@ -903,16 +903,20 @@ pub(crate) fn handler_on_registry(
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
 /// call an async harness verb inside or outside a runtime.
+///
+/// **The runtime lives as long as the process.** A writer starts its task on the runtime of
+/// its first write, so a runtime that ended with this call would end the writer too.
 pub(crate) fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> T {
+    static STAGING: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime for the staging")
+    });
     std::thread::scope(|scope| {
         scope
-            .spawn(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("a runtime for the staging")
-                    .block_on(future)
-            })
+            .spawn(|| STAGING.block_on(future))
             .join()
             .expect("the staging does not panic")
     })
