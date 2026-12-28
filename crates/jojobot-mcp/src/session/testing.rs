@@ -511,20 +511,6 @@ pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
         })
         .await;
 }
-
-/// **The run a handle opens, wrapped**, on the log: the wrap retires the key, which is the change a
-/// run's key history shows.
-pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
-    let held = jojobot.run_opened(sid).expect("the key opens a run");
-    close_seeded(
-        jojobot,
-        &held.run,
-        SessionState::Wrapped,
-        jiff::Timestamp::now(),
-    )
-    .await;
-}
-
 /// **A beat on a run at the moment a case chose**, not now: the cases that order runs by what
 /// they wrote need it. The entry takes the next free id.
 pub(crate) async fn seed_append(

@@ -820,7 +820,10 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     // The key: a wrap takes it away, the history says it changed and when, and no
     // value of any kind is in the answer. Read by a second run of the same bot,
     // because the wrapped run's own key is gone.
-    seeded_wrap(&jojobot, &sid).await;
+    jojobot
+        .call("wrap_session", json!({"story": "done", "sid": sid}))
+        .await
+        .expect("the wrap answers");
     let reader = key_of_a_run(&jojobot, "bot:otto");
     let keyed = recall_json(
         &jojobot,

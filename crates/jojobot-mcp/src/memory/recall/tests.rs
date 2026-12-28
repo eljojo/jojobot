@@ -9,7 +9,7 @@ use support::{
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
-use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry, seeded_wrap};
+use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry};
 
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 
