@@ -132,6 +132,10 @@ and for no other.
     `scripts/check-landing` passes (rule 747).
   - A line never tags, merges into `main`, deletes a branch, deploys, or runs
     a reset, restore, stash or clean.
+- **The architect** has its own checkout, as a dev line has, and the same grant
+  on its own work branches (`architect-<card>-…-work`): create, switch, commit,
+  amend, rebase and push to `forgejo`. It never pushes a release trunk or
+  `main`.
 - **The engineering manager**, without asking: any git verb in the jojobot
   checkouts, including the carry (rebase a line's branch onto `main`, then
   fast-forward), branch moves and worktree upkeep, and pushes of its carry
@@ -149,6 +153,12 @@ and for no other.
   file, for example putting a detached checkout back on its branch at the
   same commit with the uncommitted work intact. A restore that changes or
   drops a file is not covered.
+
+**Work moves between agents through git (rule 831).** A hand-over is a branch and
+a sha, never a patch file or a folder on one machine. An agent pushes its work
+branch at each point that compiles, and before it waits. An outside reader gets
+a base sha and a head sha. A tool that others run lives on a branch that never
+lands; a plan or a design lives in jojobot.
 
 **Never, for anyone, without the user's word:** a merge commit, a push to
 `main` (it moves only through a Forgejo pull request merged fast-forward
