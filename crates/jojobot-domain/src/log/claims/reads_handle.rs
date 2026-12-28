@@ -26,9 +26,11 @@ use crate::log::ObjectId;
 pub use held::{ClaimHeld, EntityHeld};
 use std::collections::{BTreeMap, HashMap};
 
+#[cfg(any(test, feature = "testing"))]
+use crate::memory::FormerHandle;
 use crate::memory::{
     self as memory, ClaimWrite, Damaged, Entity, EntityId, EntityVersion, Fact, FactAddress,
-    FactId, FieldAges, FieldWrite, FormerHandle, KeyTrails, MemoryError, mention, search::DocScan,
+    FactId, FieldAges, FieldWrite, KeyTrails, MemoryError, mention, search::DocScan,
     types::DeclaredType,
 };
 

@@ -9,6 +9,7 @@ use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::{ClaimEvent, State};
 use jojobot_domain::log::projection::{ApplyError, Member, State as Projection};
 
+#[cfg(any(test, feature = "testing"))]
 use crate::replica::{Replica, StoredBatch};
 
 pub mod codec;

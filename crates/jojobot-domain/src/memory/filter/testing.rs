@@ -18,3 +18,7 @@ impl Filter {
         Filter::leaf(Some(key), Test::In(owned(wanted)))
     }
 }
+
+fn owned(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}

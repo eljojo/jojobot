@@ -12,6 +12,7 @@ use imbl::OrdSet;
 
 use super::super::shared_map::SharedMap;
 use super::{ObjectId, State};
+#[cfg(any(test, feature = "testing"))]
 use crate::memory::EntityKind;
 use crate::memory::mention::MARK;
 

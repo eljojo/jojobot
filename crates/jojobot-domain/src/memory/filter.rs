@@ -411,10 +411,6 @@ impl Filter {
     }
 }
 
-fn owned(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
-}
-
 impl Test {
     /// The test a comparison and a value ask: equality for `Equals`, the
     /// ordering for the four an existing recall can ask.
