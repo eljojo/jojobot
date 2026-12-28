@@ -20,6 +20,7 @@ async fn entity_hits(s: &Session, query: &str, handle: &str) -> usize {
 #[tokio::test]
 async fn an_archived_thing_and_a_restored_one_are_each_found_one_time() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("thing:gamma", "Gamma").await;
     assert_eq!(entity_hits(&s, "gamma", "thing:gamma").await, 1);
 
@@ -41,6 +42,7 @@ async fn an_archived_thing_and_a_restored_one_are_each_found_one_time() {
 #[tokio::test]
 async fn a_claim_taken_back_is_found_only_when_the_archive_is_asked_for() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("thing:gamma", "Gamma").await;
     let claim = s.fact("thing:gamma", "painted vermilion").await;
     assert_eq!(carrying(&hits(&s, "vermilion").await, "vermilion"), 1);
@@ -72,6 +74,7 @@ async fn states(s: &Session, word: &str) -> Vec<Value> {
 #[tokio::test]
 async fn a_message_is_found_one_time_in_the_state_it_has_now() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("bot:sigma", "Sigma").await;
     let sigma = story.as_bot("bot:sigma").await;
     let first = s.post("bot:sigma", "a note", "the kiln is relined").await;

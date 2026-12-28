@@ -48,7 +48,8 @@ async fn four_links_to_gamma(story: &Story, s: Session) -> Session {
         .await;
     s.journal("varnished the stand of @thing:gamma").await;
     s.wrap("noted four things").await;
-    story.session().await
+    // A hit served before is served in full again, so a count reads every hit.
+    story.session().await.asking_whole()
 }
 
 /// Each linking record is found by `name`, one time.
@@ -123,24 +124,25 @@ async fn after_a_merge_the_name_that_stays_finds_what_linked_either_one() {
 #[tokio::test]
 async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_into() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("thing:gamma", "Gamma").await;
-    s.add("thing:omega", "Omega").await;
+    let s = s.asking_whole();
+    s.add("document:gamma", "Gamma").await;
+    s.add("document:omega", "Omega").await;
     s.add("thing:kettle", "Kettle").await;
     s.call(
         "put_document",
-        json!({"document": "thing:gamma", "markdown": "## Care\n\nMind the gasket.\n"}),
+        json!({"document": "document:gamma", "markdown": "## Care\n\nMind the gasket.\n"}),
     )
     .await;
     s.call(
         "capture",
-        json!({"subject": "thing:omega", "content": "lives by the stove",
+        json!({"subject": "document:omega", "content": "lives by the stove",
                "shape": "about", "object": "thing:kettle",
                "provenance": "testimony"}),
     )
     .await;
     s.call(
         "merge_entities",
-        json!({"duplicate": "thing:gamma", "survivor": "thing:omega",
+        json!({"duplicate": "document:gamma", "survivor": "document:omega",
                "reason": "entered twice"}),
     )
     .await;
@@ -153,6 +155,7 @@ async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_
 #[tokio::test]
 async fn a_link_to_a_thing_made_later_is_found_by_that_things_name_once_it_is_made() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
     s.add("bot:sigma", "Sigma").await;
     s.post("bot:sigma", "a note", "the crate for @thing:delta came")
         .await;
@@ -170,7 +173,7 @@ async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
     s.add("document:kappa", "Kappa").await;
     s.call(
         "put_document",
-        json!({"document": "document:kappa", "markdown": "## Care\n\nMind the gasket.\n"}),
+        json!({"document": "document:kappa", "markdown": "Mind the gasket.\n"}),
     )
     .await;
     s.call("journal", json!({"entry": "started", "focus": "soldering"}))
@@ -178,7 +181,7 @@ async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
     s.call("journal", json!({"entry": "moved on", "focus": "painting"}))
         .await;
     s.wrap("two jobs").await;
-    let s = story.session().await;
+    let s = story.session().await.asking_whole();
     assert_eq!(carrying(&hits(&s, "gasket").await, "gasket"), 1);
 
     let shown = s
@@ -187,7 +190,7 @@ async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
         .json();
     s.call(
         "update_fact",
-        json!({"address": shown["addresses"][0], "content": "## Care\n\nMind the hinge.\n"}),
+        json!({"address": shown["addresses"][0], "content": "Mind the hinge."}),
     )
     .await;
 
