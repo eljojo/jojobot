@@ -36,7 +36,8 @@ HEAD needs a successful report or check job on its own SHA, or on a commit whose
 differs from HEAD in `.md` files only (docs on top of a green head, or a rebase over docs-only
 trunk commits); a rebase over any other change needs a new run.
 If that report left a touched crate's jobs to the boundary, a successful pull-request
-run on the same SHA must supply them.
+run on the same SHA must supply them. A run whose red jobs hold only known reds counts
+for HEAD as a successful one does.
 """
 import argparse
 import datetime
@@ -174,7 +175,7 @@ def docs_only_between(sha, head):
     return diff.returncode == 0 and all(path.endswith(".md") and not path.startswith("crates/") for path in diff.stdout.splitlines())
 
 
-def head_omissions(trunk):
+def head_omissions(trunk, known):
     """Boundary jobs omitted on HEAD, less proof that executed their owning crate.
     **A run on another sha covers HEAD when the two trees differ in `.md` files outside `crates/` only**: a
     commit of documentation on top of a green head, or a rebase over trunk commits that
@@ -182,17 +183,23 @@ def head_omissions(trunk):
     head = git("rev-parse", "HEAD")
     omitted, full, covered = set(), False, False
 
+    def proves(run):
+        status = wr.settled_status(run)
+        return status == "success" or status == "failure" and only_known_reds(run, known)
+
     def read(run):
         nonlocal full, covered
         jobs = json.loads(wr.fetch(f"/actions/runs/{run['id']}/jobs"))
         for job in jobs:
-            if job["status"] != "success":
+            # In a run that proves, a red gating job is one the known reds excuse.
+            excused = job["status"] == "failure" and job["name"] not in wr.NON_GATING
+            if job["status"] != "success" and not excused:
                 continue
             covered |= job["name"] in {"report", "check"}
             text = wr.fetch(f"/actions/jobs/{job['id']}/logs")
             omitted.update(wr.boundary_jobs(text))
             kind, block = wr.classify(text, False)
-            if kind != "block" or block[0] != "verdict: GREEN":
+            if kind != "block" or block[0] != ("verdict: RED" if excused else "verdict: GREEN"):
                 continue
             lines = [re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", "", line) for line in text.splitlines()]
             if run["workflow_id"] == "pull-request.yml":
@@ -201,7 +208,7 @@ def head_omissions(trunk):
     for page in range(1, wr.PAGES + 1):
         runs = wr.runs_of(head_sha=head, page=page)
         for run in runs:
-            if run["commit_sha"] == head and wr.settled_status(run) == "success":
+            if run["commit_sha"] == head and proves(run):
                 read(run)
         if len(runs) < wr.PAGE:
             break
@@ -214,7 +221,7 @@ def head_omissions(trunk):
         for run in runs:
             if (run["commit_sha"] != head
                     and docs_only_between(run["commit_sha"], head)
-                    and wr.settled_status(run) == "success"):
+                    and proves(run)):
                 read(run)
         if covered or len(runs) < wr.PAGE:
             break
@@ -274,7 +281,7 @@ def main():
             raise ValueError("known_reds must be a comma list of exact test names")
         known = {name.strip() for name in value.split(",") if name.strip()}
         owed_inventory(args.trunk, args.release)
-        missing = head_omissions(args.trunk)
+        missing = head_omissions(args.trunk, known)
         if missing:
             print(f"REFUSE: HEAD's own runs do not cover {', '.join(sorted(missing))}; ticket the EM to dispatch pull-request.yml on HEAD")
             return 1

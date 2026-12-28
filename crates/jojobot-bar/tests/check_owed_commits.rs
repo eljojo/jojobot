@@ -342,7 +342,7 @@ m.subprocess.run=run
 with tempfile.NamedTemporaryFile(mode='w', suffix='.json') as release:
     json.dump({}, release);release.flush()
     m.wr.API='fixture'
-    m.head_omissions=lambda trunk: set()
+    m.head_omissions=lambda trunk, known: set()
     m.newest_verdict=lambda trunk: None
     m.wr.resolve=lambda trunk: (f'{trunk} at the forge', trunk)
     sys.argv=['check-landing','carry','--release',release.name]

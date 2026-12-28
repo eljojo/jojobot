@@ -3061,3 +3061,112 @@ fn an_explicit_api_root_wins_over_the_forgejo_remote() {
         "{code} {out}{err}"
     );
 }
+
+/// **A run that is red only in known tests covers HEAD as a green one does**: its green jobs,
+/// and its red jobs that the known reds excuse. Any other failure in the run covers nothing.
+#[test]
+#[cfg(not(jojobot_sandbox))]
+fn check_landing_covers_a_head_by_a_run_that_is_red_only_in_known_tests() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-known-red-head"));
+    std::fs::create_dir_all(dir.join("crates/jojobot-adapters/src")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Case",
+                "-c",
+                "user.email=case@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    git(&["init", "-q"]);
+    write(
+        "crates/jojobot-adapters/Cargo.toml",
+        "[package]\nname = \"jojobot-adapters\"\n",
+    );
+    git(&["add", "."]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    write("crates/jojobot-adapters/src/lib.rs", "// code\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "code"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    write("CLAUDE.md", "# docs\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "docs on top"]);
+    let docs_on_top = git(&["rev-parse", "HEAD"]);
+
+    let red = "level: boundary, 92 jobs\nverdict: RED\nbuild: ok\ntest: FAILED — 1 failed\n  FAILED: tests::known\nlint: ok\nlog: target/bar/check.log\n";
+    let partial = "level: branch; left to the boundary: lib-jojobot-adapters;\nverdict: GREEN\nlog: target/bar/report.log\n";
+    for (what, checkout, check_log, other, refused) in [
+        ("only a known red", &head, red.to_string(), None, false),
+        (
+            "documentation on top",
+            &docs_on_top,
+            red.to_string(),
+            None,
+            false,
+        ),
+        (
+            "a test that is not known",
+            &head,
+            red.replace("tests::known", "tests::new"),
+            None,
+            true,
+        ),
+        (
+            "a red lint beside the known test",
+            &head,
+            red.replace("lint: ok", "lint: FAILED"),
+            None,
+            true,
+        ),
+        (
+            "another job red in its own way",
+            &head,
+            red.to_string(),
+            Some(red.replace("tests::known", "tests::new")),
+            true,
+        ),
+        (
+            "an omitted job that the red run did not run in full",
+            &head,
+            red.replace("level: boundary, 92 jobs\n", ""),
+            None,
+            true,
+        ),
+    ] {
+        git(&["checkout", "-q", "--detach", checkout]);
+        let mut gate = trunk_gate(101, "success");
+        gate["commit_sha"] = json!(base);
+        let mut proof = run(103, "dev-case-work", &head, "failure");
+        proof["workflow_id"] = json!("pull-request.yml");
+        let mut more_jobs = vec![(103, "report", "success", partial.to_string())];
+        if let Some(log) = other {
+            more_jobs.push((103, "rooms", "failure", log));
+        }
+        let standing = stand(Forge {
+            branches: vec![("em-carry", base.clone())],
+            runs: vec![(proof, check_log), (gate, String::new())],
+            job_name: Some("check"),
+            more_jobs,
+            unproven_head: true,
+            ..Default::default()
+        });
+        let (code, output) =
+            landing_in(&standing, json!({"known_reds": "tests::known"}), Some(&dir));
+        assert_eq!(code, i32::from(refused), "{what}: {output}");
+        assert_eq!(
+            output.contains("pull-request.yml on HEAD"),
+            refused,
+            "{what}: {output}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
