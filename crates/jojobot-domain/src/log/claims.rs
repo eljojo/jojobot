@@ -1428,12 +1428,21 @@ impl State {
         self.redirects.insert(folded.clone(), named.clone());
         self.relist(folded);
         self.merge_positions.insert(folded.clone(), position);
-        let mut under = self.folded_under.remove(folded).unwrap_or_default();
-        under.insert(folded.clone());
+        // A thing that an old log folds a second time leaves its first survivor, and takes with it
+        // what was folded into it.
+        let kept_under = before.as_ref().unwrap_or(folded);
+        let under = self.folded_under.remove(kept_under).unwrap_or_default();
+        let (mut goes, stays): (BTreeSet<_>, BTreeSet<_>) = under
+            .into_iter()
+            .partition(|thing| self.folded_through(thing, folded));
+        if !stays.is_empty() {
+            self.folded_under.insert(kept_under.clone(), stays);
+        }
+        goes.insert(folded.clone());
         self.folded_under
             .entry(survivor.clone())
             .or_default()
-            .extend(under);
+            .extend(goes);
         let mut relabelled = Vec::new();
         for moved in records {
             if let Some(held) = self.records.get_mut(&moved.record) {

@@ -389,13 +389,17 @@ impl State {
     /// under: its home and its label, which holds no `/`.
     pub(super) fn address_of(&self, record: &RecordId) -> Option<FactAddress> {
         let (home, label) = match self.records.get(record) {
-            Some(held) => (held.claim.home.clone(), held.claim.label.as_str()),
+            // One that a merge left on the folded thing keeps the address it has there.
+            Some(held) => (
+                self.handle_worn_by(&held.claim.home),
+                held.claim.label.as_str(),
+            ),
             None => {
                 let (home, label) = record.0.rsplit_once('/')?;
-                (ObjectId(home.into()), label)
+                (self.called(&ObjectId(home.into())), label)
             }
         };
-        Some(FactAddress::new(self.called(&home), FactId(label.into())))
+        Some(FactAddress::new(home, FactId(label.into())))
     }
 
     /// The edge a claim draws, at the handle its object answers to now.

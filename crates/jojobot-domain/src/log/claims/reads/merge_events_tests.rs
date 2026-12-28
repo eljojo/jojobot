@@ -411,6 +411,80 @@ fn an_old_address_ends_where_the_state_serves_the_claim() {
     );
 }
 
+/// Alpha, beta and gamma, and what happened to them.
+fn three_things(events: impl IntoIterator<Item = Event<ClaimEvent>>) -> State {
+    let things = made("k1", "person:alpha")
+        .into_iter()
+        .chain(made("k2", "person:beta"))
+        .chain(made("k3", "person:gamma"));
+    state_of(things.map(plain).chain(events))
+}
+
+/// **A thing that an old log folds twice belongs to the second survivor alone**, with all that
+/// was folded into it before.
+#[test]
+fn a_second_fold_takes_a_thing_and_its_names_from_the_first_survivor() {
+    let folds = [
+        merged("k4", "k3", &[]),
+        merged("k3", "k1", &[]),
+        merged("k3", "k2", &[]),
+    ];
+    let state = three_things(
+        made("k4", "person:delta")
+            .map(plain)
+            .into_iter()
+            .chain(folds),
+    );
+    let named = |handle: &str| {
+        let row = state.resolved_entity(&EntityId(handle.into()));
+        row.expect("it is there").folded_names
+    };
+    assert_eq!(named("person:alpha"), Vec::<String>::new());
+    assert_eq!(named("person:beta"), ["person:delta", "person:gamma"]);
+}
+
+/// **The newest of two merges that moved one claim says where it went.** Each of them names the
+/// label it had under the thing it came from.
+#[test]
+fn the_newest_of_two_merges_of_one_claim_says_where_it_went() {
+    let state = three_things([
+        claim_made("k3/f1", "f1", "k3"),
+        merged("k3", "k1", &[("k3/f1", "f4")]),
+        merged("k3", "k2", &[("k3/f1", "f7")]),
+    ]);
+    let filed = crate::memory::FactAddress::new(handle("person:gamma"), FactId("f1".into()));
+    let now = state.address_now(&filed).expect("the thing can be read");
+    assert_eq!(now.to_string(), "person:beta#f7");
+}
+
+/// **A source that a merge left on the folded thing is named by the address it has there.** The
+/// survivor has another claim under that label.
+#[test]
+fn a_source_that_a_merge_left_behind_is_not_named_as_the_survivors_claim() {
+    let mut built = claim("f2", "k1", "worked out", 1);
+    built.derived_from = Some(record("k2/f1"));
+    built.stands_for = vec![record("k2/f1")];
+    let state = three_things([
+        claim_made("k1/f1", "f1", "k1"),
+        claim_made("k2/f1", "f1", "k2"),
+        plain(ClaimEvent::RecordCreated {
+            record: record("k1/f2"),
+            claim: built,
+        }),
+        merged("k2", "k1", &[]),
+    ]);
+    let built = state.fact(&record("k1/f2")).expect("it is there");
+    let source = built.derived_from.expect("it names its source");
+    assert_eq!(source.to_string(), "person:beta#f1");
+    assert_eq!(built.stands_for, std::slice::from_ref(&source));
+    let named = state.record_named(&source);
+    assert_eq!(
+        named,
+        Some(&record("k2/f1")),
+        "the address reads that claim"
+    );
+}
+
 /// **A claim stored under the folded thing that no merge lists is named, not
 /// dropped.** The survivor serves the claims the merge moved, names the one it
 /// did not move with the merge that left it, and the address named reads it.
