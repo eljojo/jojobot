@@ -155,3 +155,37 @@ fn a_later_use_of_an_id_has_a_greater_number_on_both_sides_of_the_epoch() {
         "{numbers:?}"
     );
 }
+
+/// **The parts of one id are held together, and the whole write replaces them.** The literal is
+/// pinned because a snapshot stores it.
+#[test]
+fn the_parts_of_one_id_are_held_together_and_a_whole_write_replaces_them() {
+    let part = |name: &str, second| Commit {
+        landed: crate::request::left_in_parts(name, "there"),
+        ..spent("k1", "update_fact", second)
+    };
+    let mut state = after(&[
+        LedgerEvent::RequestCommitted(part("claim", 100)),
+        LedgerEvent::RequestCommitted(part("archive", 101)),
+    ]);
+    let landed = |state: &State| {
+        state
+            .lookup(&bot("k1"), &id("r1"), at(102))
+            .expect("still kept")
+            .landed
+            .clone()
+    };
+    assert_eq!(landed(&state), "in-parts\nclaim\tthere\narchive\tthere");
+    assert_eq!(
+        crate::request::parts_left(&landed(&state)),
+        Some(vec![("claim", "there"), ("archive", "there")])
+    );
+
+    state.apply(&LedgerEvent::RequestCommitted(spent(
+        "k1",
+        "update_fact",
+        102,
+    )));
+    assert_eq!(landed(&state), "update_fact landed");
+    assert_eq!(crate::request::parts_left(&landed(&state)), None);
+}

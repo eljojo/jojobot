@@ -3,6 +3,7 @@ use jojobot_domain::log::{Event, ObjectId, RequestId};
 use jojobot_domain::request::events::{
     AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
+use jojobot_domain::request::parts_left;
 
 use super::*;
 
@@ -217,10 +218,10 @@ fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
         let LedgerEvent::RequestCommitted(commit) = event else {
             panic!("a commit, not {event:?}");
         };
-        let landed: serde_json::Value = serde_json::from_str(&commit.landed).unwrap();
-        assert!(landed["unfinished"].is_string(), "{landed}");
-        assert_eq!(landed["part"], "entity", "{landed}");
-        (landed["landed"].clone(), commit)
+        let parts = parts_left(&commit.landed).expect("left in parts");
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        assert_eq!(parts[0].0, "entity", "{parts:?}");
+        (parts[0].1.to_string(), commit)
     };
 
     let (landed, part) = unfinished(read(BEFORE_PART));
@@ -251,11 +252,10 @@ fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
     assert_eq!(attempt.written_at, at(3));
 }
 
-/// **A request id that the build before left half written answers `unfinished`.** A start over
-/// a log that holds one part of the write keeps the id spent, and the answer to a resend names
-/// the part and what landed.
+/// **A request id that the build before left half written stays spent.** A start over a log
+/// that holds one part of the write keeps the id, with the part and what it returned.
 #[tokio::test]
-async fn an_id_that_the_build_before_left_half_written_answers_unfinished() {
+async fn an_id_that_the_build_before_left_half_written_stays_spent_with_its_part() {
     use std::sync::Arc;
 
     use jojobot_domain::log::testing::InMemoryLog;
@@ -281,10 +281,12 @@ async fn an_id_that_the_build_before_left_half_written_answers_unfinished() {
         .read(|ledger| ledger.lookup(&actor(), &id(), at(1)).cloned())
         .expect("the id stays spent");
 
-    let answer: serde_json::Value = serde_json::from_str(&spent.landed).expect("json");
-    assert!(answer["unfinished"].is_string(), "{answer}");
-    assert_eq!(answer["part"], "entity", "{answer}");
-    assert_eq!(answer["landed"], "entity", "{answer}");
+    assert_eq!(
+        parts_left(&spent.landed),
+        Some(vec![("entity", "entity")]),
+        "{}",
+        spent.landed
+    );
 }
 
 const STORED_BYTES: [&str; 3] = [

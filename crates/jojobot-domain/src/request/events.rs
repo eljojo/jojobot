@@ -83,10 +83,17 @@ impl State {
         match event {
             LedgerEvent::RequestCommitted(commit) => {
                 let RequestKey { actor, id, .. } = commit.request.key.clone();
-                if let Some(old) = self
+                // The build before this one stored one event for each part of a write.
+                let mut held = commit.clone();
+                if let Some(parts) = self
                     .requests
-                    .insert((actor.clone(), id.clone()), commit.clone())
+                    .get(&(actor.clone(), id.clone()))
+                    .filter(|old| old.expires_at >= commit.written_at)
+                    .and_then(|old| super::joined_parts(&old.landed, &commit.landed))
                 {
+                    held.landed = parts;
+                }
+                if let Some(old) = self.requests.insert((actor.clone(), id.clone()), held) {
                     self.kept_to
                         .remove(&(old.expires_at, actor.clone(), id.clone()));
                 }

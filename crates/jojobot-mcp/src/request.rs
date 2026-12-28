@@ -3,7 +3,8 @@
 //! **One lookup, ahead of everything a verb does.** A call that carries a
 //! `request_id` is authenticated, and the id is looked up before the verb runs,
 //! before its beat, its teaching and its served accounting. A spent id returns
-//! the stored receipt and runs none of them.
+//! the stored receipt and runs none of them. An id that the build before this
+//! one left half written is refused, and runs none of them either.
 //!
 //! **A call that wrote nothing spends no id.** The id is spent by the commit that
 //! stores the write, in that commit's own transaction. A refusal, a block or a
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::request::events::Commit;
-use jojobot_domain::request::{Request, RequestId, Scope, digest_of};
+use jojobot_domain::request::{Request, RequestId, Scope, digest_of, parts_left};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
 
@@ -200,7 +201,16 @@ impl Jojobot {
             ));
         };
         match self.writes.spent(&caller.bot, &id).await {
-            Ok(Some(spent)) => return Begun::Repeat(replay(&spent, verb, &digest)),
+            // **Refused, never a repeat**: a caller reads a repeat as done, and a part
+            // of this write never was.
+            Ok(Some(spent)) => {
+                return match parts_left(&spent.landed) {
+                    Some(parts) => {
+                        Begun::Refused(left_unfinished(verb, &spent.request.verb, &parts))
+                    }
+                    None => Begun::Repeat(replay(&spent, verb, &digest)),
+                };
+            }
             Ok(None) => {}
             Err(_) => return unreadable(),
         }
@@ -261,6 +271,27 @@ impl Jojobot {
         }
         None
     }
+}
+
+/// **The answer to a call under an id that holds parts the former build left.** Every verb
+/// saves once now, so no later call finishes them.
+fn left_unfinished(verb: &str, first: &str, parts: &[(&str, &str)]) -> crate::Answer {
+    let landed: Vec<String> = parts
+        .iter()
+        .map(|(part, landed)| match part == landed {
+            true => (*part).to_string(),
+            false => format!("{part} ({landed})"),
+        })
+        .collect();
+    handle_declined(
+        verb,
+        WayForward::person(format!(
+            "This request_id holds a {first} that the former writer began in parts and did not \
+             finish. These parts landed: {}. Read the thing back, then send only what is missing \
+             under a new request_id.",
+            landed.join(", ")
+        )),
+    )
 }
 
 /// **A stored receipt holds no session key.** The answer to a compaction report
@@ -861,11 +892,11 @@ pub(crate) mod old_build_tests {
 
     /// **A log the build before this one wrote**: a bot with one claim, and the events of a
     /// write that build saved in parts under the id `alpha`. The write was a call of `verb` with
-    /// `sent`, and `part` is the part it stored. `answer` is the kept answer of the event that
+    /// `sent`, and `parts` are the parts it stored. `answer` is the kept answer of the event that
     /// closed the write; with none, the log has no such event.
     pub(crate) async fn old_log(
         verb: &str,
-        part: &str,
+        parts: &[&str],
         sent: &Value,
         answer: Option<&Value>,
     ) -> InMemoryLog {
@@ -921,19 +952,21 @@ pub(crate) mod old_build_tests {
         request.verb = verb.to_string();
         request.digest = digest_of(&canonical_arguments(sent.as_object().expect("an object")));
 
-        append_stored(
-            &log,
-            "old:part",
-            stored_by_the_old_build(
-                "LedgerRequestPartCommitted",
-                Some(part),
-                serde_json::json!({
-                    "request": request, "name": part, "landed": part, "note": "",
-                    "written_at": seed.written_at, "expires_at": seed.expires_at,
-                }),
-            ),
-        )
-        .await;
+        for part in parts {
+            append_stored(
+                &log,
+                &format!("old:{part}"),
+                stored_by_the_old_build(
+                    "LedgerRequestPartCommitted",
+                    Some(part),
+                    serde_json::json!({
+                        "request": request, "name": part, "landed": part, "note": "",
+                        "written_at": seed.written_at, "expires_at": seed.expires_at,
+                    }),
+                ),
+            )
+            .await;
+        }
         if let Some(answer) = answer {
             let kept = CallToolResult::success(vec![ContentBlock::text(answer.to_string())]);
             let closed = Commit {
@@ -963,11 +996,14 @@ pub(crate) mod old_build_tests {
         let params = CallToolRequestParams::new("capture")
             .with_arguments(arguments.as_object().expect("an object").clone());
         let context = jojobot.call_context(Some(TEST_SID), "capture", false);
-        let Begun::Repeat(answer) = jojobot.begin_request(&params, &context).await else {
-            panic!("a spent id answers as a repeat");
+        let answer = match jojobot.begin_request(&params, &context).await {
+            Begun::Refused(answer) => json_of(&answer),
+            Begun::Repeat(answer) => {
+                serde_json::from_str(&answer.content[0].as_text().expect("text").text)
+                    .expect("json")
+            }
+            _ => panic!("a spent id does not run"),
         };
-        let answer =
-            serde_json::from_str(&answer.content[0].as_text().expect("text").text).expect("json");
         let recalled = json_of(
             &jojobot
                 .call(
@@ -982,23 +1018,19 @@ pub(crate) mod old_build_tests {
 
     /// **A write the build before this one left half made is not made again.** That build saved a
     /// write in parts, each under the request id, and one last event closed it. With no closing
-    /// event, the same call sent again writes nothing and says that the write may not be whole.
-    /// With it, the kept answer comes back as a repeat.
+    /// event, the same call sent again writes nothing and is refused. With it, the kept answer
+    /// comes back as a repeat.
     #[tokio::test]
     async fn a_request_the_old_build_left_in_parts_is_answered_and_not_made_again() {
         let sent = capture_arguments();
-        let (half, claims) = sent_again(&old_log("capture", "entity", &sent, None).await).await;
-        assert_eq!(half["repeat"], true, "{half}");
-        assert_eq!(half["landed"]["part"], "entity", "{half}");
-        let told = half["landed"]["unfinished"]
-            .as_str()
-            .unwrap_or_else(|| panic!("it says the write may not be whole: {half}"));
-        assert!(!told.contains('\n') && !told.contains("  "), "{told}");
-        assert!(half.get("arguments_differed").is_none(), "{half}");
+        let (half, claims) = sent_again(&old_log("capture", &["entity"], &sent, None).await).await;
+        assert_eq!(half["wrote"], false, "{half}");
+        assert_eq!(half["fix_by"], "person", "{half}");
+        assert!(half.get("repeat").is_none(), "{half}");
         assert_eq!(claims, 1, "only the claim the log held");
 
         let kept = serde_json::json!({"address": "bot:otto#f1", "wrote": true});
-        let log = old_log("capture", "entity", &sent, Some(&kept)).await;
+        let log = old_log("capture", &["entity"], &sent, Some(&kept)).await;
         let (whole, claims) = sent_again(&log).await;
         assert_eq!(whole["repeat"], true, "{whole}");
         assert_eq!(whole["address"], kept["address"], "{whole}");

@@ -110,6 +110,34 @@ pub fn claim_landed(address: &str, handle: Option<&str>) -> String {
     format!("{{{handle}\"address\":{}}}", json_text(address))
 }
 
+/// The first line of `landed` for a write that is held in parts. No save returns it.
+const IN_PARTS: &str = "in-parts\n";
+
+/// **What `landed` holds for a write that the build before this one saved in parts and did not
+/// finish**: the part's name and what it returned, one line for each part. The ledger's codec
+/// writes it, the ledger joins the parts of one id, and the door reads it and refuses the id.
+pub fn left_in_parts(part: &str, landed: &str) -> String {
+    format!("{IN_PARTS}{part}\t{landed}")
+}
+
+/// Each part `landed` holds and what it returned, when the write was left in parts.
+pub fn parts_left(landed: &str) -> Option<Vec<(&str, &str)>> {
+    let lines = landed.strip_prefix(IN_PARTS)?;
+    Some(
+        lines
+            .lines()
+            .map(|line| line.split_once('\t').unwrap_or((line, "")))
+            .collect(),
+    )
+}
+
+/// `held` with the parts of `added` after its own, when both were left in parts.
+pub(crate) fn joined_parts(held: &str, added: &str) -> Option<String> {
+    let lines = added.strip_prefix(IN_PARTS)?;
+    held.starts_with(IN_PARTS)
+        .then(|| format!("{held}\n{lines}"))
+}
+
 /// A digest of the canonical text of a call's arguments.
 pub fn digest_of(canonical: &str) -> String {
     let mut hasher = Sha256::new();

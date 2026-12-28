@@ -1,77 +1,94 @@
-//! **An id the former writer left in parts is answered unfinished at the door**, whatever verb
-//! stored the part: every verb saves once, so no later call finishes it. The answer says that the
-//! write may not be whole and to read the thing back, and the verb does not run.
+//! **An id the former writer left in parts is answered unfinished at the door**, for every verb:
+//! every verb saves once, so no later call finishes a part. The call is refused and writes
+//! nothing, the answer names the parts that landed and says to read the thing back, and the verb
+//! does not run.
 
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 
-use crate::harness::{Served, TEST_SID};
+use crate::harness::{Served, TEST_SID, json_of};
 use crate::request::Begun;
 use crate::request::old_build_tests::{booted_over, old_log};
 use crate::session::testing::connection;
-
-/// Each verb the former writer saved in parts, with a part it stored.
-const LEFT_IN_PARTS: [(&str, &str); 15] = [
-    ("capture", "claim"),
-    ("capture", "check_in_schedule"),
-    ("capture", "clear_due"),
-    ("update_fact", "claim"),
-    ("update_fact", "archive"),
-    ("update_fact", "section"),
-    ("update_fact", "review_mark"),
-    ("update_entity", "claim"),
-    ("add_entity", "entity"),
-    ("rename_entity", "rename"),
-    ("archive_entity", "restore"),
-    ("journal", "entry"),
-    ("start_here", "mark"),
-    ("post_message", "post"),
-    ("set_charter", "charter"),
-];
 
 /// The arguments of a call under the id `alpha` about `subject`.
 fn about(subject: &str) -> Value {
     json!({"subject": subject, "request_id": "alpha", "sid": TEST_SID})
 }
 
-/// The answer of the door to a call of `verb` with `arguments`.
-async fn answered(jojobot: &crate::Jojobot, verb: &'static str, arguments: Value) -> Value {
+/// The refusal of the door to a call of `verb` with `arguments`.
+async fn refused(jojobot: &crate::Jojobot, verb: &'static str, arguments: Value) -> Value {
     let params = CallToolRequestParams::new(verb)
         .with_arguments(arguments.as_object().expect("an object").clone());
     let context = jojobot.call_context(Some(TEST_SID), verb, false);
-    let Begun::Repeat(answer) = jojobot.begin_request(&params, &context).await else {
-        panic!("{verb} ran over an id the former writer left in parts");
+    let Begun::Refused(answer) = jojobot.begin_request(&params, &context).await else {
+        panic!("{verb} was not refused over an id the former writer left in parts");
     };
-    serde_json::from_str(&answer.content[0].as_text().expect("text").text).expect("json")
+    json_of(&answer)
 }
 
-/// **The same call, a call with other arguments and a call of another verb all get the
-/// unfinished answer**, and the last two are told what differs.
+/// The answer says that nothing was written, that a person has to read the thing back, and
+/// which parts landed.
+fn names_what_landed(answer: &Value, parts: &[&str], case: &str) {
+    assert_eq!(answer["wrote"], false, "{case}: {answer}");
+    assert_eq!(answer["fix_by"], "person", "{case}: {answer}");
+    let how = answer["how_to_proceed"].as_str().unwrap_or_default();
+    assert!(how.contains("Read the thing back"), "{case}: {answer}");
+    assert!(
+        !how.contains('\n') && !how.contains("  "),
+        "{case}: {answer}"
+    );
+    for part in parts {
+        assert!(how.contains(part), "{case}: {part} is not named: {answer}");
+    }
+}
+
 #[tokio::test]
-async fn an_id_left_in_parts_is_answered_unfinished_for_every_call_under_it() {
-    for (verb, part) in LEFT_IN_PARTS {
-        let log = old_log(verb, part, &about("bot:otto"), None).await;
+async fn a_verb_that_saves_once_answers_an_id_left_in_parts_unfinished() {
+    for (verb, part) in [
+        ("capture", "claim"),
+        ("capture", "check_in_schedule"),
+        ("capture", "clear_due"),
+        ("update_fact", "claim"),
+        ("update_fact", "archive"),
+        ("update_fact", "section"),
+        ("update_fact", "review_mark"),
+        ("update_entity", "claim"),
+        ("add_entity", "entity"),
+        ("rename_entity", "rename"),
+        ("archive_entity", "restore"),
+        ("journal", "entry"),
+        ("start_here", "mark"),
+        ("post_message", "post"),
+        ("set_charter", "charter"),
+    ] {
+        let log = old_log(verb, &[part], &about("bot:otto"), None).await;
         let jojobot = connection(Served::of(booted_over(&log).await));
         let another_verb = match verb {
             "capture" => "update_fact",
             _ => "capture",
         };
+        // The id is not finished by the same call, nor by another one.
         for (sent_as, subject) in [
             (verb, "bot:otto"),
             (verb, "bot:gamma"),
             (another_verb, "bot:otto"),
         ] {
-            let answer = answered(&jojobot, sent_as, about(subject)).await;
-            let case = format!("{verb} {part}, sent as {sent_as} about {subject}: {answer}");
-            assert_eq!(answer["repeat"], true, "{case}");
-            assert_eq!(answer["landed"]["part"], part, "{case}");
-            assert!(answer["landed"]["unfinished"].is_string(), "{case}");
-            assert_eq!(
-                answer["arguments_differed"] == true,
-                subject != "bot:otto",
-                "{case}"
-            );
-            assert_eq!(answer["first_verb"] == verb, sent_as != verb, "{case}");
+            let answer = refused(&jojobot, sent_as, about(subject)).await;
+            let case = format!("{verb} {part}, sent as {sent_as} about {subject}");
+            names_what_landed(&answer, &[part], &case);
         }
     }
+}
+
+/// **Every part of one id is named**, not the last one alone.
+#[tokio::test]
+async fn an_id_left_in_two_parts_names_both() {
+    let parts = ["review_mark", "archive"];
+    let log = old_log("update_fact", &parts, &about("bot:otto"), None).await;
+    let jojobot = connection(Served::of(booted_over(&log).await));
+
+    let answer = refused(&jojobot, "update_fact", about("bot:otto")).await;
+
+    names_what_landed(&answer, &parts, "two parts");
 }

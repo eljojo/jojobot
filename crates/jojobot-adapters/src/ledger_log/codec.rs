@@ -4,12 +4,12 @@
 
 use jiff::Timestamp;
 use jojobot_domain::log::{Event, ObjectId, RequestId};
-use jojobot_domain::request::KEPT_FOR;
 use jojobot_domain::request::events::{
     AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
+use jojobot_domain::request::{KEPT_FOR, left_in_parts};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const MEANING_VERSION: u32 = 1;
 /// What every kind of this family starts with.
@@ -143,7 +143,7 @@ fn attempt(wire: AppWire) -> AppAttempt {
 }
 
 /// **What a log from before this build holds.** A write was saved in parts then, each under the
-/// id, and a last event closed it. A part reads as a write that says it is not whole; the event
+/// id, and a last event closed it. A part reads as a write that is held in parts; the event
 /// that closed it, when there is one, comes after and takes its place.
 mod before {
     use super::*;
@@ -188,12 +188,6 @@ mod before {
         written_at: Timestamp,
     }
 
-    fn unfinished(part: &str, landed: &str) -> String {
-        let told = "This write was made in parts by the build before this one and may not be \
-                    whole. Read the thing back, and send what is missing under a new request_id.";
-        json!({"unfinished": told, "part": part, "landed": landed}).to_string()
-    }
-
     pub(super) fn decode(kind: &str, value: Value) -> Result<Option<LedgerEvent>, DecodeError> {
         let commit = match kind {
             "LedgerRequestPartCommitted" => {
@@ -204,7 +198,7 @@ mod before {
                     written_at,
                     expires_at,
                 } = payload(value)?;
-                let landed = unfinished(&name, &landed);
+                let landed = left_in_parts(&name, &landed);
                 Commit {
                     request,
                     landed,
@@ -234,7 +228,7 @@ mod before {
                         digest: row.args_digest,
                     },
                     landed: match row.part {
-                        Some(part) => unfinished(&part, &row.landed),
+                        Some(part) => left_in_parts(&part, &row.landed),
                         None => row.landed,
                     },
                     receipt: row.receipt,
