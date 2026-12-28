@@ -888,7 +888,7 @@ async fn a_cut_document_hit_takes_its_document_note_with_it() {
         .writes
         .add_entity(NewEntity::new(
             home.clone(),
-            &"A".repeat(8_000),
+            "A".repeat(8_000),
             "user-named",
         ))
         .await

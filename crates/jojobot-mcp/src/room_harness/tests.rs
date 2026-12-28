@@ -237,7 +237,7 @@ async fn seed_run_on(
         charter_told: None,
     };
     let run = begin.run.clone();
-    runs(&handler).begin(begin).await;
+    runs(handler).begin(begin).await;
     run
 }
 

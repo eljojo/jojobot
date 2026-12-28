@@ -2316,10 +2316,6 @@ mod tests {
         );
     }
 
-    /// **The characters a page may differ from the sum of its parts by**: the
-    /// digits of `count` and the brackets of the list the fill did not render.
-    const PAGE_EDGE_SLACK: usize = 4;
-
     /// **Continuing until the end returns every hit exactly once.** The same call
     /// with the offset each answer names walks the whole ranking, no hit comes
     /// back twice, none is missed, and the count each part states as left out is
