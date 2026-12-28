@@ -125,7 +125,7 @@ impl Jojobot {
             format!(
                 "Only the operator has a mailbox among people, and '{addressee}' is not the \
                  operator. To reach the operator, write to the handle the boot names under \
-                 operator."
+                 operator with post_message."
             )
         } else if addressee.as_str() == release_notes {
             format!(

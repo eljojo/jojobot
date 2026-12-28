@@ -462,6 +462,9 @@ mod tests {
 
     /// **An id that names nothing is blocked, not an error** — the same answer
     /// `mark_processed` gives, so one client branch handles both.
+    ///
+    /// A call with no `sid` is refused because nobody calls, and the answer does
+    /// not say whether the id exists: who calls is asked first.
     #[tokio::test]
     async fn reading_an_unknown_message_is_blocked_not_an_error() {
         let jojobot = mailbox_handler();
@@ -482,6 +485,24 @@ mod tests {
                 .expect("candidates key")
                 .is_empty(),
             "nothing resembles a message id: {body}"
+        );
+
+        let sent = send(&jojobot, "kappa", "epsilon", "the parcel").await;
+        let nobody = |id: serde_json::Value| {
+            let jojobot = &jojobot;
+            async move {
+                let answer = jojobot
+                    .call("read_message", json!({"message_id": id}))
+                    .await;
+                blocked(&answer.expect("a blocked read is a successful call"))
+            }
+        };
+        let unknown = nobody("999999".into()).await;
+        assert_eq!(unknown["refusal_code"], "NoBoxFor", "{unknown}");
+        assert_eq!(
+            unknown,
+            nobody(sent["id"].clone()).await,
+            "an id that names a message is answered the same"
         );
     }
 }

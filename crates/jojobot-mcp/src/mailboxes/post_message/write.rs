@@ -98,7 +98,7 @@ impl Jojobot {
                 "OperatorsBox",
                 ". Only the operator has a mailbox among people, and this person is not the \
                  operator. To reach the operator, write to the handle the boot names under \
-                 operator."
+                 operator with post_message."
                     .into(),
             )),
             Ok(OperatorIs::NotAPerson(held)) => {
