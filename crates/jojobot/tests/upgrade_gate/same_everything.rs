@@ -237,6 +237,39 @@ fn without_the_row_writes(before: &mut Value, after: &mut Value) {
     }
 }
 
+/// **A thing's row history past the answer ceiling is cut and read on with an `offset`**
+/// (path 4, line 10). It is allowed only when the old answer was over the ceiling, the new
+/// one keeps the newest versions unchanged, and `not_shown` counts each version it left.
+fn without_the_cut_of_a_row_history(before: &mut Value, after: &mut Value) {
+    let was = &before["objects"][0]["entity_history"];
+    let now = &after["objects"][0]["entity_history"];
+    let (Some(all), Some(kept)) = (was["versions"].as_array(), now["versions"].as_array()) else {
+        return;
+    };
+    let cut = before.get("over_budget").is_some()
+        && after.get("over_budget").is_none()
+        && was.get("not_shown").is_none()
+        && was["shown"] == all.len()
+        && now["shown"] == kept.len()
+        && now["not_shown"]["offset"] == kept.len()
+        && all.len().checked_sub(kept.len()).is_some_and(|left| {
+            left > 0 && now["not_shown"]["count"] == left && all[left..] == kept[..]
+        });
+    if !cut {
+        return;
+    }
+    if let Some(answer) = before.as_object_mut() {
+        answer.remove("over_budget");
+    }
+    for answer in [before, after] {
+        if let Some(history) = answer["objects"][0]["entity_history"].as_object_mut() {
+            for key in ["shown", "versions", "not_shown"] {
+                history.remove(key);
+            }
+        }
+    }
+}
+
 /// One line for each field that differs, so a reader of a red gate sees the field and not
 /// the two whole answers. A long value is cut.
 fn parts(path: &str, was: &Value, now: &Value) -> String {
@@ -279,6 +312,7 @@ pub(super) fn differences(old: &Answers, new: &Answers) -> Vec<String> {
                 without_the_new_mail(&mut before, &mut after, !added.notes.is_empty());
                 if key.starts_with("thing-history/") {
                     without_the_row_writes(&mut before, &mut after);
+                    without_the_cut_of_a_row_history(&mut before, &mut after);
                 }
                 if records(old).any(|record| record == key) {
                     without_the_new_note(&before, &mut after);
@@ -433,4 +467,31 @@ fn a_folded_things_history_may_trade_an_empty_held_block_for_its_row_writes() {
     let full = json!({"count": 1, "items": ["thing:beta"]});
     let found = differences(&folded("held", &full), &folded("entity_history", &writes));
     assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_cut_row_history_passes_only_when_the_newest_versions_are_kept_and_the_rest_counted() {
+    let versions = |from: u64| -> Vec<Value> {
+        (from..=3)
+            .map(|nth| json!({"nth": nth, "prose": "beta"}))
+            .collect()
+    };
+    let history = |answer: Value| Answers::from([("thing-history/bot:alpha".into(), answer)]);
+    let old = history(json!({
+        "objects": [{"entity_history": {"shown": 3, "versions": versions(1)}}],
+        "over_budget": 7,
+    }));
+    let cut = |kept: Vec<Value>, count: u64| {
+        history(json!({"objects": [{"entity_history": {
+            "shown": kept.len(),
+            "versions": kept,
+            "not_shown": {"count": count, "offset": 1},
+        }}]}))
+    };
+    assert!(differences(&old, &cut(versions(3), 2)).is_empty());
+    assert_eq!(differences(&old, &cut(versions(3), 1)).len(), 1);
+    assert_eq!(
+        differences(&old, &cut(versions(1)[..1].to_vec(), 2)).len(),
+        1
+    );
 }
