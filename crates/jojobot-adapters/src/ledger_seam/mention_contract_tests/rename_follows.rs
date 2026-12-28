@@ -397,7 +397,7 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
     let address = FactAddress::new(pet.clone(), written.id.clone());
     let stored_first = harness
         .reads
-        .history(&pet, "friends")
+        .stored_history(&pet, "friends")
         .expect("history answers")
         .into_iter()
         .find(|w| w.fact == address)
@@ -442,7 +442,7 @@ async fn a_reference_listing_field_is_lowered_and_a_served_write_back_does_not_t
         .expect("nothing blocks the write-back");
     let stored_second = harness
         .reads
-        .history(&pet, "friends")
+        .stored_history(&pet, "friends")
         .expect("history answers")
         .into_iter()
         .last()

@@ -21,7 +21,7 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::claims::{self, Moment, Reads, State, turn::Mark, turn::Turn};
+use jojobot_domain::log::claims::{self, Moment, State, turn::Mark, turn::Turn};
 use jojobot_domain::log::watch::End;
 use jojobot_domain::memory::done_gate::Override;
 use jojobot_domain::memory::search::DocScan;
@@ -159,7 +159,7 @@ impl Lifts {
 }
 
 pub(super) fn scan(state: &State, thing: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-    Reads::scan_entity_from(state, thing)
+    state.page_of(thing, true)
 }
 
 /// **What the words of status on `held` mean here.** Only a word the operator named asks the
@@ -176,7 +176,7 @@ pub(super) fn words_of(
     }
     let record = EntityId(crate::orientation::instance_zone::INSTANCE_RECORD.to_string());
     match turn.now.resolve(record.as_str()) {
-        Some(_) => Reads::fields_from(&turn.now, &record),
+        Some(_) => turn.now.fields_of(&record),
         None => Ok(Fields::new()),
     }
 }
@@ -197,7 +197,7 @@ pub(super) fn mark_reviewed(
     };
     let derived = [stamp.0.clone()].into();
     let stamp: Fields = [stamp].into();
-    let facts = Reads::recall_from(&turn.now, thing)?;
+    let facts = turn.now.claims_of(thing)?;
     if let Some(mark) = facts.into_iter().find(marks) {
         let patch = FactPatch {
             fields: stamp,
@@ -309,7 +309,7 @@ impl Jojobot {
         if let Some(refused) = jojobot_domain::memory::refuses_role_fields(thing, sent.keys()) {
             return Err(refused.into());
         }
-        let held = Reads::fields_from(was, thing).ok();
+        let held = was.fields_of(thing).ok();
         self.refuses_a_hand_written_due_moment(thing, held, sent, cleared)
             .or_else(|| self.refuses_a_hand_written_review_stamp(thing, sent, cleared))
             .map_or(Ok(()), |answer| Err(Refused::Said(answer)))
@@ -359,7 +359,7 @@ impl Jojobot {
     ) -> Result<RecordId, MemoryError> {
         let start = turn.mark();
         let record = write(turn, None)?;
-        let has = Reads::fields_from(&turn.now, thing)?;
+        let has = turn.now.fields_of(thing)?;
         match self.due_moved(turn, thing, named, before, &has, today)? {
             attention::DueMove::Unchanged => {}
             attention::DueMove::Cleared => turn.clear_due(thing)?,
@@ -386,7 +386,7 @@ impl Jojobot {
         let Some(bot) = turn.bot().cloned() else {
             return;
         };
-        let held = Reads::fields_from(&turn.now, work).unwrap_or_default();
+        let held = turn.now.fields_of(work).unwrap_or_default();
         let words = words_of(turn, work, &[&held]).unwrap_or_default();
         let starts = status.is_some_and(|word| kinds::meaning_of(word, &words) == Some("now"));
         let owns = held.get("owner").is_some_and(|owner| owner == bot.as_str());

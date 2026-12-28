@@ -11,7 +11,9 @@ impl Writer {
         self.0.sql.get().is_some()
     }
 
-    pub(crate) fn hold_publication(&self) -> std::sync::MutexGuard<'_, Vec<publish::Change>> {
+    pub(crate) fn hold_publication(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Vec<Arc<crate::replica::StoredBatch>>> {
         self.0.publication.pending.lock().expect("pending lock")
     }
 

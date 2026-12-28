@@ -117,7 +117,7 @@ impl Shown<'_> {
         let mut layers = Vec::new();
         // A long question can miss a thing that one of its words names, and a caller who then
         // creates it makes a second.
-        let things = Reads::list_entities_from(self.now, query.kind).unwrap_or_default();
+        let things = self.now.listed(query.kind);
         let sharing = query.terms().map(|text| sharing_a_word(text, &things));
         let sharing = sharing.unwrap_or_default();
         if !sharing.is_empty() {

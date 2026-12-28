@@ -2,8 +2,6 @@
 //! names, a handle is an address the State keeps, a merge is a redirect, and a numbered
 //! collection says which key it numbers by, so each is one lookup and no list is built.
 
-use std::collections::BTreeSet;
-
 use super::super::State;
 use crate::log::ObjectId;
 use crate::memory::guard::EntityMatch;
@@ -17,38 +15,16 @@ use crate::memory::{Entity, EntityId};
 impl Named for State {
     fn wearer(&self, badge: &str) -> Option<EntityId> {
         let worn = ObjectId(badge.to_string());
-        if self
-            .objects
-            .get(&worn)?
-            .metadata
-            .get("badge")
-            .map(String::as_str)
-            != Some(badge)
-        {
-            return None;
-        }
+        self.badge_worn_by(&worn).filter(|held| *held == badge)?;
         let own = self.own_handle_of(&worn)?;
-        let mut at = &worn;
-        let mut visited: BTreeSet<&ObjectId> = BTreeSet::new();
-        while let Some(next) = self.redirects.get(at) {
-            // A row whose forwarding loops reads as itself.
-            if !visited.insert(at) {
-                return Some(own);
-            }
-            at = next;
-        }
-        Some(self.own_handle_of(at).unwrap_or(own))
+        Some(self.handle_of(&worn).unwrap_or(own))
     }
 
     fn holds(&self, handle: &EntityId) -> bool {
-        if let Some(collection) = handle.as_str().strip_suffix("/#") {
-            return self.wearer_of(collection).is_some_and(|object| {
-                self.objects.get(object).is_some_and(|held| !held.archived)
-                    && !self.redirects.contains_key(object)
-                    && self.numbers_by(object).is_some()
-            });
+        match handle.as_str().strip_suffix("/#") {
+            Some(collection) => (self.wearer_of(collection)).is_some_and(|it| self.numbers(it)),
+            None => self.row_named(handle).is_some() || Written(self).member(handle).is_some(),
         }
-        self.row_named(handle).is_some() || Written(self).member(handle).is_some()
     }
 
     fn renumbered(&self, handle: &EntityId) -> Option<EntityId> {
@@ -59,6 +35,14 @@ impl Named for State {
 }
 
 impl State {
+    fn badge_worn_by(&self, object: &ObjectId) -> Option<&str> {
+        self.objects
+            .get(object)?
+            .metadata
+            .get("badge")
+            .map(String::as_str)
+    }
+
     /// The row that wears `handle` as its own, and whether it is the record the
     /// build supplies, which takes a handle back once a stored row gives it up,
     /// whatever handle its own row has by then.
@@ -76,16 +60,11 @@ impl State {
         .then_some((supplied, true))
     }
 
-    /// Whether `spelling`, typed before `/N`, leads to a collection that numbers: by
-    /// its own handle, one it gave up, or a numbered address.
-    pub(crate) fn numbers_at(&self, spelling: &EntityId) -> bool {
-        self.resolved_entity(spelling).is_some_and(|held| {
-            held.archived.is_none()
-                && self
-                    .resolve(&held.id.0)
-                    .and_then(|object| self.numbers_by(object))
-                    .is_some()
-        })
+    /// Whether a thing stands and numbers its members.
+    fn numbers(&self, object: &ObjectId) -> bool {
+        self.objects.get(object).is_some_and(|held| !held.archived)
+            && !self.redirects.contains_key(object)
+            && self.numbers_by(object).is_some()
     }
 
     /// **The handle a value names by the member's number**, for a line that compares a value
@@ -104,18 +83,13 @@ impl Written<'_> {
     /// The member a numbered address holds. A number read through a merged
     /// collection stays the text that was typed, so it names no member here.
     fn member(&self, address: &EntityId) -> Option<Entity> {
-        let mut at = Some(numbered_handle(address)?.0);
-        while let Some(spelling) = at {
-            if self
-                .0
-                .wearer_of(&spelling.0)
-                .is_some_and(|object| self.0.redirects.contains_key(object))
-            {
-                return None;
-            }
-            at = numbered_handle(&spelling).map(|(outer, _)| outer);
-        }
-        self.0.resolved_entity(address)
+        let outer = |at: &EntityId| numbered_handle(at).map(|(collection, _)| collection);
+        let mut through = std::iter::successors(Some(outer(address)?), outer);
+        let merged = through.any(|collection| {
+            let worn = self.0.wearer_of(&collection.0);
+            worn.is_some_and(|object| self.0.redirects.contains_key(object))
+        });
+        (!merged).then(|| self.0.resolved_entity(address))?
     }
 }
 
@@ -125,11 +99,12 @@ impl Named for Written<'_> {
     }
 
     fn holds(&self, handle: &EntityId) -> bool {
-        self.0.holds(handle)
-            || handle
-                .as_str()
-                .strip_suffix("/#")
-                .is_some_and(|spelling| self.0.numbers_at(&EntityId(spelling.into())))
+        // The collection by its own handle, one it gave up, or a numbered address.
+        let numbers = |collection: &str| {
+            let object = self.0.resolved_object(&EntityId(collection.into()));
+            object.is_some_and(|object| self.0.numbers(object))
+        };
+        self.0.holds(handle) || handle.as_str().strip_suffix("/#").is_some_and(numbers)
     }
 }
 
@@ -137,20 +112,18 @@ impl Binds for Written<'_> {
     fn badge_of(&self, handle: &EntityId) -> Option<String> {
         let badge = match self.member(handle) {
             Some(member) => member.badge,
-            None => {
+            None => match self.0.row_named(handle)? {
+                (object, false) => self.0.badge_worn_by(&object).map(str::to_string),
                 // The build's own record wears no badge.
-                let (object, false) = self.0.row_named(handle)? else {
-                    return None;
-                };
-                self.0.objects.get(&object)?.metadata.get("badge").cloned()
-            }
+                (_, true) => None,
+            },
         };
         badge.filter(|badge| !badge.is_empty())
     }
 
     fn near(&self, handle: &EntityId) -> Vec<EntityMatch> {
-        let listing = self.0.listing();
-        let unheld = numbered_handle(handle).filter(|_| self.0.resolved_entity(handle).is_none());
+        let listing = self.0.listing(None);
+        let unheld = numbered_handle(handle).filter(|_| self.0.resolved_object(handle).is_none());
         let through = unheld.and_then(|(collection, number)| {
             let current = self.0.resolved_entity(&collection)?.id;
             Some((collection, EntityId(format!("{current}/{number}"))))

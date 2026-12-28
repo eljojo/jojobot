@@ -10,7 +10,9 @@ use crate::memory::guard::{self, Decision, EntityMatch};
 /// What the guard answers for `name` over the State: the near names, empty when
 /// nothing resembles it. A name the State resolves has none.
 pub(in crate::log::claims) fn of(state: &State, name: &str) -> Vec<EntityMatch> {
-    match guard::decide_named(&EntityId(name.to_string()), None, &state.entities()) {
+    let mut standing = state.listing(None);
+    standing.retain(|row| row.merged_into.is_none());
+    match guard::decide_named(&EntityId(name.to_string()), None, &standing) {
         Decision::Block(matches) => matches,
         Decision::Proceed => Vec::new(),
     }

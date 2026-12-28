@@ -62,7 +62,6 @@ impl Story {
             bare,
             World::fresh(),
             Timing {
-                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),

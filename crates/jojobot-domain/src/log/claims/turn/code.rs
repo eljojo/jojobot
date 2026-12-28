@@ -117,7 +117,9 @@ impl Turn<'_> {
         start: &Start,
         run: &RunId,
     ) -> Result<(EntityId, Voucher), MemoryError> {
-        let instance = Reads::fields_from(&self.now, &EntityId(memory::INSTANCE_RECORD.into()));
+        let instance = self
+            .now
+            .fields_of(&EntityId(memory::INSTANCE_RECORD.into()));
         let operator = instance
             .ok()
             .and_then(|mut held| held.remove(memory::OPERATOR));
@@ -148,7 +150,7 @@ pub fn challenge_of(state: &State, handle: &EntityId) -> Result<Option<Challenge
     if handle.kind() != Some(EntityKind::CHALLENGE) {
         return Ok(None);
     }
-    match Reads::fields_from(state, handle) {
+    match state.fields_of(handle) {
         Err(MemoryError::UnknownEntity { .. }) => Ok(None),
         fields => Ok(Challenge::from_fields(&fields?)),
     }

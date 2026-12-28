@@ -17,7 +17,7 @@ use crate::teaching::*;
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
-use jojobot_domain::log::claims::{Reads, State, turn::Turn};
+use jojobot_domain::log::claims::{State, turn::Turn};
 
 /// What a call says, in the types the rules read.
 struct Asked {
@@ -365,7 +365,7 @@ impl Jojobot {
         today: jiff::civil::Date,
     ) -> Result<Written, Refused> {
         let subject = fact.subject.clone();
-        let held = |turn: &Turn<'_>| Reads::fields_from(&turn.now, &subject).unwrap_or_default();
+        let held = |turn: &Turn<'_>| turn.now.fields_of(&subject).unwrap_or_default();
         let (before, mut derives) = (held(turn), false);
         let (mut body, mut links) = (Map::new(), None);
         if let Some(tick) = tick {
@@ -649,7 +649,7 @@ fn turned(state: &State, new: &NewFact, outcome: &str) -> Result<Fields, Refused
     let snooze = new.fields.get(attention::SNOOZED_UNTIL).map(String::as_str);
     attention::snooze_day_of(outcome, snooze, new.recorded_at)
         .map_err(|why| refuse(format!(": {why}.")))?;
-    let mut held = Reads::fields_from(state, subject)?;
+    let mut held = state.fields_of(subject)?;
     held.extend(new.fields.clone());
     attention::check_in(&held, outcome, new.recorded_at).map_err(|why| {
         refuse(match why.names_its_own_way_through() {
@@ -677,8 +677,8 @@ fn schedule(state: &State, said: &NewFact, record: &RecordId, turned: &Fields) -
 
 /// The list as it stands: its claims, and how it is ticked.
 fn list(state: &State, subject: &EntityId) -> Result<(Vec<Fact>, Setting), MemoryError> {
-    let setting = Setting::of(&Reads::fields_from(state, subject)?);
-    Ok((Reads::recall_from(state, subject)?, setting))
+    let setting = Setting::of(&state.fields_of(subject)?);
+    Ok((state.claims_of(subject)?, setting))
 }
 
 /// The keys that place `count` new entries, one bag for each.
@@ -703,7 +703,7 @@ fn placed(
     };
     let mut placement = entries::parse_placement(after).map_err(refused)?;
     if let entries::Placement::After(address) = &mut placement {
-        *address = Reads::served_address_in(state, address)?;
+        *address = state.address_now(address)?;
     }
     let (held, setting) = list(state, subject)?;
     let places = entries::place_new_many(&held, setting, subject, &placement, count);

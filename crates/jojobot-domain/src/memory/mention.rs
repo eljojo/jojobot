@@ -93,6 +93,7 @@ pub trait Binds: Named {
     fn near(&self, handle: &EntityId) -> Vec<super::guard::EntityMatch>;
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Named for [Entity] {
     fn wearer(&self, badge: &str) -> Option<EntityId> {
         wearing(self, badge).map(|e| e.id.clone())
@@ -103,6 +104,7 @@ impl Named for [Entity] {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Binds for [Entity] {
     fn badge_of(&self, handle: &EntityId) -> Option<String> {
         let badge = self.iter().find(|e| e.id == *handle)?.badge.clone();
@@ -661,25 +663,19 @@ const GONE: &str = "(gone)";
 /// **Text shaped like a handle that jojobot never made a link.**
 const UNKNOWN: &str = "(no such handle)";
 
-/// **The entity a badge reads as**: the one wearing it, or the one it was folded
-/// into when a merge folded it away, through a survivor folded in its turn. The
-/// badge is a pointer to the row and the row forwards, so the mention is served
-/// as the thing the row became and the stored text is left as it is. A row whose
-/// forwarding loops reads as itself, since a rendering has no way to refuse.
+/// **The entity a badge reads as**, among some listed: the one wearing it, or the one it was folded
+/// into, through one folded in its turn. One in a loop of merges reads as itself.
+#[cfg(any(test, feature = "testing"))]
 fn wearing<'a>(known: &'a [Entity], badge: &str) -> Option<&'a Entity> {
-    let worn = known
-        .iter()
-        .find(|e| e.badge.as_deref().is_some_and(|worn| worn == badge))?;
-    let end = super::claim_walk::follow_thing::<_, super::claim_walk::MergeLoop>(&worn.id, |at| {
-        Ok(known
-            .iter()
-            .find(|e| &e.id == *at)
-            .and_then(|e| e.merged_into.as_ref()))
-    });
-    Some(match end {
-        Ok(id) => known.iter().find(|e| &e.id == id).unwrap_or(worn),
-        Err(_) => worn,
-    })
+    let worn = (known.iter()).find(|one| one.badge.as_deref() == Some(badge))?;
+    let mut at = worn;
+    for _ in known {
+        let Some(into) = &at.merged_into else {
+            return Some(at);
+        };
+        at = known.iter().find(|one| one.id == *into).unwrap_or(worn);
+    }
+    Some(worn)
 }
 
 /// Walk every `@` in the text and let `at` decide what replaces it, told
@@ -1023,6 +1019,8 @@ pub(crate) enum Text<'a> {
     /// Field values: the archive reason is words, a key declared to hold an
     /// expression holds operands, and every other value is served as stored.
     Fields(&'a mut std::collections::BTreeMap<String, String>),
+    /// A value a history shows: a stored mark in it reads as the handle its badge answers to.
+    Value(&'a mut String),
 }
 
 /// **A record a reader is served**, naming the places it holds stored text.
@@ -1050,6 +1048,9 @@ impl Stored for super::FieldWrite {
         self.note
             .iter_mut()
             .for_each(|note| visit(Text::Line(note)));
+        self.value
+            .iter_mut()
+            .for_each(|value| visit(Text::Value(value)));
     }
 }
 
@@ -1099,11 +1100,17 @@ fn serve<'a, S: Stored + 'a, N: Named + ?Sized>(
     known: &N,
     records: impl IntoIterator<Item = &'a mut S>,
 ) {
+    let mut records = records.into_iter().peekable();
+    if records.peek().is_none() {
+        return;
+    }
     let kinds = state.kind_set();
     let declared = state.declared_types_shared();
     for record in records {
         record.texts(&mut |text| match text {
             Text::Line(line) => *line = rendered(&kinds, line, known),
+            Text::Value(value) if !value.contains(MARK) => {}
+            Text::Value(value) => *value = unbound_expression(value, known),
             Text::Words(content, details) => {
                 (*content, *details) = rendered_words(&kinds, content, details.as_deref(), known);
             }
@@ -1298,7 +1305,7 @@ pub fn prepare_edit(
         .as_deref()
         .filter(|_| editing != Some(TextField::Details));
     let stored_beside = if editing.is_none() && sent_content.is_some() != sent_details.is_some() {
-        crate::log::claims::stored_chain_in(state, address)?.pop()
+        state.stored_wordings_at(address)?.pop()
     } else {
         None
     };
@@ -1347,7 +1354,7 @@ pub fn prepare_edit(
         // served and the splice lands in what is kept. The write carries the
         // revision of this read, so the store refuses it if the claim has
         // moved since.
-        let chain = crate::log::claims::stored_chain_in(state, address)?;
+        let chain = state.stored_wordings_at(address)?;
         if let Some(refused) =
             super::refuses_a_stale_revision(address, expected_revision, chain.len())
         {

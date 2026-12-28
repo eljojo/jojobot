@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::{Key, Words, stems};
 use crate::log::ObjectId;
-use crate::log::claims::{Reads, State as Claims};
+use crate::log::claims::State as Claims;
 use crate::log::projection::FamilyView;
 use crate::memory::search::relevance;
 use crate::memory::{Entity, EntityId, FactStatus, MemoryError, mention};
@@ -23,7 +23,7 @@ impl Words {
         subject: &EntityId,
     ) -> Result<Vec<Entity>, MemoryError> {
         let claims = view.claims;
-        let Some(scan) = Reads::scan_entity_from(claims, subject)? else {
+        let Some(scan) = claims.page_of(subject, true)? else {
             return Ok(Vec::new());
         };
         let Some(own) = claims.resolve(subject.as_str()) else {

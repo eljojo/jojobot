@@ -170,7 +170,9 @@ fn a_browse_looks_at_every_thing_once_and_builds_only_what_it_returns() {
     let state = a_state_of_the_calibration_size();
 
     State::reset_folds_counted();
-    let calm = state.keys_holding("mood", &Test::Equals("calm".to_string()), None);
+    let calm = state
+        .keys_holding("mood", &Test::Equals("calm".to_string()), None)
+        .unwrap();
     assert_eq!(calm.len(), THINGS / 2, "half the things are calm");
     assert_eq!(
         costs(),
@@ -196,7 +198,6 @@ fn the_writers_of_a_thread_build_no_document_and_look_at_every_thing_once() {
 
 #[test]
 fn listing_by_kind_read_builds_stay_constant_when_the_world_doubles() {
-    use super::super::Reads;
     let names = [
         "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
         "lambda", "mu", "nu", "xi", "omicron", "pi", "rho",
@@ -222,9 +223,9 @@ fn listing_by_kind_read_builds_stay_constant_when_the_world_doubles() {
                 ],
             );
         }
-        assert_eq!(state.listing().len(), size + 1);
+        assert_eq!(state.listing(None).len(), size + 1);
         State::reset_read_builds();
-        let listed = Reads::list_entities_from(&state, Some(EntityKind::BOT)).unwrap();
+        let listed = state.listed(Some(EntityKind::BOT));
         costs.push(State::read_builds());
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id.0, "bot:alpha");

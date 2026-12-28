@@ -20,7 +20,7 @@ use super::logstore_tests::booted;
 use crate::ledger_log::LedgerError;
 use crate::replica::StoredBatch;
 use crate::testing::log_harness::LogHarness;
-use crate::writer::publish::{Change, Subscriber};
+use crate::writer::publish::Subscriber;
 
 fn mail() -> Vec<Member> {
     [
@@ -132,12 +132,10 @@ struct AppliedSubscriber {
 
 #[async_trait::async_trait]
 impl Subscriber for AppliedSubscriber {
-    async fn changed(&self, changes: &[Change]) {
-        for change in changes {
-            if let Change::Appended(batch) = change {
-                assert_applied(&self.seam);
-                self.ranges.lock().unwrap().push(batch.range);
-            }
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        for batch in batches {
+            assert_applied(&self.seam);
+            self.ranges.lock().unwrap().push(batch.range);
         }
     }
 }
@@ -597,11 +595,11 @@ impl jojobot_domain::log::projection::FamilyPort for HeldMailReply {
     }
 }
 #[derive(Default)]
-struct MailPublication(Mutex<Vec<Vec<Change>>>);
+struct MailPublication(Mutex<Vec<Vec<Arc<StoredBatch>>>>);
 #[async_trait::async_trait]
 impl Subscriber for MailPublication {
-    async fn changed(&self, changes: &[Change]) {
-        self.0.lock().unwrap().push(changes.to_vec());
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        self.0.lock().unwrap().push(batches.to_vec());
     }
 }
 
@@ -681,7 +679,7 @@ async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_ca
         {
             let batches = seen.0.lock().unwrap();
             assert!(
-                matches!(batches.as_slice(), [changes] if matches!(changes.as_slice(), [Change::Appended(_)])),
+                matches!(batches.as_slice(), [batches] if batches.len() == 1),
                 "{command}: {batches:?}"
             );
         }

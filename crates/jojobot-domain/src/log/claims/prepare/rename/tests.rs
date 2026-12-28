@@ -677,7 +677,7 @@ fn a_survivor_is_renamed_without_an_override_and_never_near_misses_its_folded_si
     }
     // The forwarding row names the survivor as it is called now, after both renames.
     let forwarded = state
-        .listing()
+        .listing(None)
         .into_iter()
         .find(|row| row.id == id("person:contract-survives-first"))
         .and_then(|row| row.merged_into);

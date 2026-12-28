@@ -31,7 +31,6 @@ use sqlx::{MySql, Transaction};
 use crate::dolt_log::{DoltLog, Staged};
 use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION, refused};
 use crate::replica::{READ_BOUND, Replica, StoredBatch};
-use crate::writer::publish::Change as PublishedChange;
 use crate::writer::{Writer, sql};
 
 mod write_port;
@@ -58,17 +57,15 @@ mod two_families_tests;
 mod family_tests;
 
 #[cfg(test)]
-mod after_append_tests;
-#[cfg(test)]
 mod app_event_tests;
+#[cfg(test)]
+mod call_end_tests;
 #[cfg(test)]
 mod declare_type_tests;
 #[cfg(test)]
 mod declared_read_tests;
 #[cfg(test)]
 mod entity_receipt_tests;
-#[cfg(test)]
-mod follower_tests;
 #[cfg(test)]
 mod graph_walk_tests;
 #[cfg(test)]
@@ -298,7 +295,7 @@ impl Seam {
         }
         drop((held, hold));
         if let Some(writer) = Writer::current() {
-            writer.publish(PublishedChange::Appended(batch.clone()));
+            writer.publish(batch.clone());
         }
         batch
     }
@@ -526,12 +523,7 @@ impl Seam {
                     held.apply(&batch)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
                     if let Some(writer) = Writer::current() {
-                        // No write tells what a recovered batch touched.
-                        writer.publish(PublishedChange::Things {
-                            touched: Vec::new(),
-                            names_changed: true,
-                        });
-                        writer.publish(PublishedChange::Appended(Arc::new(batch)));
+                        writer.publish(Arc::new(batch));
                     }
                     Ok(())
                 });

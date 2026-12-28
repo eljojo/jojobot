@@ -356,7 +356,7 @@ pub fn prepare_overlay_edit(
 fn screened(state: &State) -> Vec<memory::Entity> {
     let declared = state.declared_types();
     state
-        .listing()
+        .listing(None)
         .into_iter()
         .map(|row| match state.resolve(row.id.as_str()) {
             Some(object) if state.is_supplied(object) => {
@@ -386,7 +386,7 @@ pub fn written_about(
 /// exactly this handle, or the name nothing holds and the names it resembles.
 pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, MemoryError> {
     state
-        .listing()
+        .listing(None)
         .into_iter()
         .find(|row| row.id.as_str() == handle)
         .ok_or_else(|| MemoryError::UnknownEntity {

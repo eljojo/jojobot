@@ -57,13 +57,12 @@ async fn set_agent(s: &Session, handle: &str, agent: &str) -> Value {
 /// both have been counted, so `ours` selected before `theirs` landed.
 async fn ours_selects_before_theirs_lands<T>(
     story: &Story,
-    store: &super::dsl::Blindable,
     held: impl std::future::Future<Output = String>,
     theirs: impl std::future::Future<Output = T>,
     ours: impl std::future::Future<Output = Value>,
 ) -> Value {
     let writer = story.writer.clone();
-    let gate = store.holds_the_next_write();
+    let gate = story.holds_the_next_landed_write();
     let theirs_may_start = tokio::sync::Notify::new();
     let ours_may_start = tokio::sync::Notify::new();
     let admitted = |count: u64| {
@@ -137,7 +136,7 @@ async fn a_bot_setting_the_same_key_again_rewrites_its_own_record() {
 /// record. Setting again must append after that write, preserving both values.
 #[tokio::test]
 async fn a_set_selected_before_another_bots_edit_appends_instead_of_rewriting_it() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, marge) = gamma_and_marge(&story).await;
     set_agent(&gamma, "role:gamma", "a1").await;
     let before = set_records(&gamma, "role:gamma").await;
@@ -145,7 +144,6 @@ async fn a_set_selected_before_another_bots_edit_appends_instead_of_rewriting_it
 
     ours_selects_before_theirs_lands(
         &story,
-        &store,
         marge.fact("bot:marge", "a note that holds the queue"),
         marge.call(
             "update_fact",
@@ -177,7 +175,7 @@ async fn a_set_selected_before_another_bots_edit_appends_instead_of_rewriting_it
 /// newer claim and leave the old record as it was.
 #[tokio::test]
 async fn a_set_selected_before_another_bots_newer_claim_on_the_key_appends() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let (gamma, marge) = gamma_and_marge(&story).await;
     set_agent(&gamma, "role:gamma", "a1").await;
     let before = set_records(&gamma, "role:gamma").await;
@@ -185,7 +183,6 @@ async fn a_set_selected_before_another_bots_newer_claim_on_the_key_appends() {
 
     ours_selects_before_theirs_lands(
         &story,
-        &store,
         marge.fact("bot:marge", "a note that holds the queue"),
         set_agent(&marge, "role:gamma", "a2"),
         set_agent(&gamma, "role:gamma", "a3"),

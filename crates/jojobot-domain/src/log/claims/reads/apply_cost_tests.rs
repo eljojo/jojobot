@@ -138,7 +138,7 @@ fn fields_from_apply_selectors_are_restored_before_the_next_write() {
     let decoded: State = serde_json::from_slice(&snapshot).unwrap();
     let mut restored = decoded.restored().unwrap();
     let answer = |state: &State| {
-        let facts = Reads::recall_from(state, &EntityId("work:alpha".into())).unwrap();
+        let facts = state.claims_of(&EntityId("work:alpha".into())).unwrap();
         let links = state.held_targets(&object("work:alpha"));
         (serde_json::to_vec(&facts).unwrap(), format!("{links:?}"))
     };
@@ -175,7 +175,7 @@ fn fields_from_apply_fact_selectors_examine_one_write_per_fact() {
         .unwrap()
         .facts;
     reset();
-    let facts = Reads::recall_from(&state, &EntityId("work:alpha".into())).unwrap();
+    let facts = state.claims_of(&EntityId("work:alpha".into())).unwrap();
     assert_eq!(
         serde_json::to_vec(&facts).unwrap(),
         serde_json::to_vec(&reference).unwrap()
@@ -298,7 +298,7 @@ fn fields_from_apply_fact_only_recall_builds_only_facts() {
         .unwrap()
         .facts;
     reset();
-    let facts = Reads::recall_from(&state, &EntityId("work:alpha".into())).unwrap();
+    let facts = state.claims_of(&EntityId("work:alpha".into())).unwrap();
     assert_eq!(
         serde_json::to_vec(&facts).unwrap(),
         serde_json::to_vec(&reference).unwrap()
@@ -323,7 +323,7 @@ fn fields_from_apply_key_history_seeks_one_stream_and_skips_record_writes() {
     events.push(stays);
     let state = replay(&events);
     let reference = state
-        .key_trails_served(&object("work:alpha"))
+        .key_trails(&object("work:alpha"))
         .history
         .remove("mood")
         .unwrap();

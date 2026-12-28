@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::log::claims::ObjectBody;
-use crate::log::claims::reads_handle::points_at_sound_things;
 use crate::memory::FactStatus;
 use crate::memory::filter::{Ordered, Test};
 use crate::memory::graph::{Days, FieldFilter, Follow, Scope, Selection};
@@ -68,7 +67,7 @@ impl Moment {
         let by_record = select.near.is_some() || by_field;
         let (mut picked, mut refusals) = (Picked::default(), BTreeMap::new());
         for (handle, kind, object, body) in asked {
-            if let Err(damage) = self.sound(object, handle) {
+            if let Err(damage) = self.answers(object) {
                 picked.unreadable.insert(EntityId(handle.into()), damage);
                 continue;
             }
@@ -151,14 +150,15 @@ impl Moment {
 
     /// Whether a thing can be read, its claims included. While nothing at all is damaged no
     /// claim is looked at.
-    fn sound(&self, object: &ObjectId, handle: &str) -> Result<(), MemoryError> {
-        served_object(self, object, &EntityId(handle.into()))?;
+    fn answers(&self, object: &ObjectId) -> Result<(), MemoryError> {
+        self.readable(object)?;
         if self.merge_damage.is_empty() {
             return Ok(());
         }
-        self.facts_homed_on(object)
+        let claims = self.facts_homed_on(object);
+        claims
             .iter()
-            .try_for_each(|claim| points_at_sound_things(self, claim))
+            .try_for_each(|claim| self.names_readable(claim))
     }
 
     /// One thing as a question over its kind and its parent meets it, archived or not.
@@ -343,8 +343,8 @@ impl Moment {
 
     /// One of the things a question kept.
     pub fn one_of(&self, object: &ObjectId) -> Result<Thing<'_>, MemoryError> {
-        self.standing(object)
-            .ok_or_else(|| super::super::reads_handle::contradicted(&EntityId(object.0.clone())))
+        let gone = || self.unknown_entity(&EntityId(object.0.clone()));
+        self.standing(object).ok_or_else(gone)
     }
 }
 

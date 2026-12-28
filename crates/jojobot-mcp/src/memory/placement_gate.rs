@@ -10,7 +10,7 @@
 //! domain owns which read keys are copied and which section keys stay refused.
 
 use super::*;
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::{FactAddress, FactId, document, entries};
 
 #[derive(Clone, Default)]
@@ -106,8 +106,8 @@ impl Jojobot {
             return Ok((now.unwrap_or_else(|| thing.clone()).kind(), None));
         };
         let served = FactAddress::new(thing.clone(), local.clone());
-        let served = Reads::served_address_in(state, &served)?;
-        let carried = match Reads::recall_from(state, &served.home) {
+        let served = state.address_now(&served)?;
+        let carried = match state.claims_of(&served.home) {
             Ok(carried) => carried,
             Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
             Err(e) => return Err(e),

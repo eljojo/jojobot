@@ -108,7 +108,7 @@ impl World {
     fn held(&self, thing: &str) -> BTreeMap<String, String> {
         self.jojobot
             .reads
-            .at(|state| Reads::fields_from(state, &EntityId(thing.into())))
+            .at(|state| state.fields_of(&EntityId(thing.into())))
             .expect("the State")
             .expect("the thing is held")
     }
@@ -346,7 +346,7 @@ async fn c8_a_journal_over_damaged_linked_data_leaves_working_on_as_it_was() {
     let held = world
         .jojobot
         .reads
-        .at(|state| Reads::fields_from(state, &EntityId("bot:otto".into())))
+        .at(|state| state.fields_of(&EntityId("bot:otto".into())))
         .expect("the State");
     let holds = held.as_ref().ok().and_then(|held| held.get("working_on"));
     assert_ne!(

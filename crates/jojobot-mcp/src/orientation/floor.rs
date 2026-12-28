@@ -419,15 +419,11 @@ pub(super) mod tests {
                     bot
                 };
                 for fact in rules {
-                    if claims::Reads::recall_from(&state, bot)
-                        .ok()?
-                        .iter()
-                        .any(|held| {
-                            held.content == fact.content
-                                && held.fields == fact.fields
-                                && held.inserted_at == fact.inserted_at
-                        })
-                    {
+                    if state.claims_of(bot).ok()?.iter().any(|held| {
+                        held.content == fact.content
+                            && held.fields == fact.fields
+                            && held.inserted_at == fact.inserted_at
+                    }) {
                         continue;
                     }
                     let new = build_new_fact(bot.clone(), &fact.content, fact.recorded_at)

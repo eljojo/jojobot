@@ -31,14 +31,15 @@ pub mod authorship;
 pub(crate) mod bookkeeping;
 pub mod bot_request;
 pub mod capacity;
-pub mod claim_walk;
 pub mod document;
 pub mod done_gate;
 pub mod entitlement;
 pub mod entries;
 mod field_writes;
 pub mod filter;
-pub use field_writes::{FieldWrite, KeyTrails, RecordFieldWrite};
+pub use field_writes::FieldWrite;
+#[cfg(any(test, feature = "testing"))]
+pub use field_writes::{KeyTrails, RecordFieldWrite};
 pub mod completion;
 pub mod dependencies;
 pub mod graph;

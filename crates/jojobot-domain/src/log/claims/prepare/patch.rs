@@ -8,15 +8,19 @@ use super::candidates;
 use crate::log::claims::{ClaimBody, FieldValue, ObjectId, RecordId, State};
 use crate::memory::{self, Fact, FactAddress, FactStatus, MemoryError, WriteClass};
 
-/// The claim an address names, or the refusal of an address that names none.
+/// The claim an address names, or the refusal of an address that names none. One that a merge left
+/// where it was, and listed nowhere, is nobody's to edit.
 pub(in crate::log::claims) fn located(
     state: &State,
     address: &str,
 ) -> Result<RecordId, MemoryError> {
-    state
-        .claim_at_before_merges(address)
-        .or_else(|| state.claim_at(address))
-        .map(|located| located.record)
+    let named = FactAddress::parse(address).ok();
+    if let Some(thing) = (named.as_ref()).and_then(|named| state.resolved_object(&named.home)) {
+        state.readable(thing)?;
+    }
+    let named = named.and_then(|address| state.record_named(&address).cloned());
+    named
+        .filter(|record| state.has_served_address(record))
         .ok_or_else(|| unknown_claim(state, address))
 }
 

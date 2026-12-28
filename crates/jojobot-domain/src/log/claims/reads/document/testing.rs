@@ -1,6 +1,7 @@
 //! What only the cases call.
 
 use super::*;
+use crate::memory::FactAddress;
 
 impl State {
     /// **The writes of each claim a merge left on the thing's object and no read

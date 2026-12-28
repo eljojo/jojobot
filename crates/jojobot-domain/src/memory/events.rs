@@ -237,62 +237,6 @@ pub struct MergeEvent {
     pub claims: Vec<(FactId, FactId)>,
 }
 
-/// **Name on each survivor the things that were folded into it.** A merge carries
-/// no name: the folded thing keeps its own, and the survivor answers to them
-/// because the stores set [`Entity::folded_names`] from the folds when they list.
-/// The names come in the handle order of the folded things, each with its display
-/// name first and then its aliases, so every store gives the same order. A name the survivor already answers to is
-/// left out, compared without regard to case, and so is a name repeated within
-/// the list. A thing that was itself folded away is named for nobody. Shared by
-/// every store so a fold gives the same answer in each.
-pub fn with_folded_names(entities: &mut [Entity]) -> Result<(), claim_walk::MergeLoop> {
-    let mut survivors: Vec<EntityId> = Vec::new();
-    for row in entities.iter() {
-        if let Some(into) = &row.merged_into
-            && !survivors.contains(into)
-        {
-            survivors.push(into.clone());
-        }
-    }
-    for survivor in survivors {
-        let mut folded = folded_into(&survivor, entities)?;
-        // One order in every store, whatever order the rows were listed in.
-        folded.sort();
-        let named: Vec<String> = {
-            let Some(own) = entities
-                .iter()
-                .find(|row| row.id == survivor && row.merged_into.is_none())
-            else {
-                continue;
-            };
-            let mut seen: Vec<String> = std::iter::once(own.name.as_str())
-                .chain(own.aliases.iter().map(String::as_str))
-                .map(str::to_lowercase)
-                .collect();
-            let mut named = Vec::new();
-            for id in &folded {
-                let Some(row) = entities.iter().find(|row| &row.id == id) else {
-                    continue;
-                };
-                for name in
-                    std::iter::once(row.name.as_str()).chain(row.aliases.iter().map(String::as_str))
-                {
-                    let key = name.to_lowercase();
-                    if !seen.contains(&key) {
-                        seen.push(key);
-                        named.push(name.to_string());
-                    }
-                }
-            }
-            named
-        };
-        if let Some(row) = entities.iter_mut().find(|row| row.id == survivor) {
-            row.folded_names = named;
-        }
-    }
-    Ok(())
-}
-
 /// The result of a write that names an entity: it either happened, or the write
 /// guard stopped it and is asking. Modelled as a value rather than an error so
 /// every caller has to face the question — a blocked write is a decision the AI

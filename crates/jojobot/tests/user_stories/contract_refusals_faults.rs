@@ -259,7 +259,7 @@ async fn a_charter_that_repeats_the_shipped_one_is_refused() {
 /// keeps the writer busy while the two calls queue behind it in order.
 #[tokio::test]
 async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let held = story.session().await;
     let first = story.session().await;
     let second = story.session().await;
@@ -273,7 +273,7 @@ async fn an_edit_of_a_text_that_changed_under_it_is_refused() {
         .await;
     let claim = captured["address"].clone();
 
-    let gate = store.holds_the_next_write();
+    let gate = story.holds_the_next_landed_write();
     let before = story.log_events().await;
     let busy = held.call(
         "capture",

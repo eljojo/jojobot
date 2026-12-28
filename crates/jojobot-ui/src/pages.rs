@@ -34,10 +34,7 @@ pub(crate) async fn index(
     State(state): State<PageState>,
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
-    let read = state
-        .queries
-        .moment()
-        .and_then(|now| Ok((now.rows()?, now)));
+    let read = state.queries.moment().map(|now| (now.listed(None), now));
     let (entities, now) = match read {
         Ok(read) => read,
         Err(err) => return unreadable(err),
@@ -191,10 +188,7 @@ pub(crate) async fn node(
     let Some(handles) = tree::segments(&path) else {
         return not_found();
     };
-    let read = state
-        .queries
-        .moment()
-        .and_then(|now| Ok((now.rows()?, now)));
+    let read = state.queries.moment().map(|now| (now.listed(None), now));
     let (entities, now) = match read {
         Ok(read) => read,
         Err(err) => return unreadable(err),
@@ -264,11 +258,8 @@ pub(crate) async fn node(
     // was decided.** A kind with no rendering of its own is the generic page.
     match entity.kind {
         EntityKind::WORK => {
-            let writes = thing
-                .key_writes(kinds::STATUS)
-                .map_err(|error| error.to_string());
-            let writes = writes.as_deref().map_err(String::as_str);
-            typed_page.push_str(&typed::work(entity, &held, &by_id, writes));
+            let writes = thing.key_writes(kinds::STATUS);
+            typed_page.push_str(&typed::work(entity, &held, &by_id, &writes));
         }
         EntityKind::RHYTHM => typed_page.push_str(&typed::rhythm(&state, &thing, &held)),
         // **A thread or a topic leads with the decisions that stand**, as the verb puts them first.
@@ -801,12 +792,6 @@ fn unreadable_id(what: &str) -> String {
     format!("unreadable-{}", words.join("-"))
 }
 
-/// The section a page shows when the writes behind a key cannot be read. **The
-/// heading goes in unescaped**: [`blind`] escapes it, once.
-fn blind_history(key: &str, err: &str) -> String {
-    blind(&format!("Writes of {key}"), "the writes behind a key", err)
-}
-
 /// The path as links, one per ancestor, so any level is a click away.
 fn trail(handles: &[EntityId]) -> String {
     let mut out = String::from("<p><a href=\"/\">/</a>");
@@ -1044,7 +1029,7 @@ pub(crate) fn answer_named_view<'m>(
     const HEADING: &str = "What this view answers";
     let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
     let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock).map_err(unread)?;
-    let form = inputs_form(&answer.inputs, sent, &now.rows().map_err(unread)?);
+    let form = inputs_form(&answer.inputs, sent, &now.listed(None));
     let (query, picked, dropped) = match answer.outcome {
         ViewOutcome::NeedsInputs => {
             return Err(format!(
@@ -1319,10 +1304,7 @@ fn history_section(thing: &Thing<'_>, key: Option<&str>) -> String {
         None | Some("") => return String::new(),
         Some(key) => key,
     };
-    let writes = match thing.key_writes(key) {
-        Ok(writes) => writes,
-        Err(error) => return blind_history(key, &error.to_string()),
-    };
+    let writes = thing.key_writes(key);
     if writes.is_empty() {
         return format!(
             "<h2>Writes of {}</h2>\n<p>Nothing has been written under this key.</p>\n",
@@ -1631,16 +1613,7 @@ mod run_row_tests;
 #[cfg(test)]
 mod tests {
 
-    /// **The blind heading escapes the key once.** `blind` escapes its heading,
-    /// so a caller that escaped the key first showed `&amp;amp;`.
-    #[test]
-    fn a_blind_history_heading_shows_the_key_escaped_once() {
-        let section = blind_history("a&b", "the store is down");
-        assert!(section.contains("<h2>Writes of a&amp;b</h2>"), "{section}");
-        assert!(!section.contains("amp;amp;"), "{section}");
-    }
-
-    use super::{blind_history, block, escape};
+    use super::{block, escape};
 
     /// **A fold is a promise that there is more behind it.** The long half is
     /// the positive the short half depends on: without it, a `block` that never

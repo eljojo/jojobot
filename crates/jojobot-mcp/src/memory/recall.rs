@@ -14,7 +14,7 @@ use jojobot_domain::attention;
 use super::*;
 use crate::answer::compose::{Answer, Layer, Rows, Weight};
 use crate::memory::left_out;
-use jojobot_domain::log::claims::{Moment, Reads};
+use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::{entitlement, graph};
 use jojobot_domain::text;
 use serde_json::Value;
@@ -1124,7 +1124,7 @@ fn recall_records(
                 continue;
             }
         };
-        let record = match Reads::claim_history_from(now, &address) {
+        let record = match now.wordings_at(&address) {
             Ok(writes) => match writes.last() {
                 Some(newest) => record_json(&address, newest, writes.len(), details_asked, account),
                 None => missing_record(asked, "the record holds no write"),

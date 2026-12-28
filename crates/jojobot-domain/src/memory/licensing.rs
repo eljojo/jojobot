@@ -218,25 +218,6 @@ pub fn named_in(subject: &EntityId, written: &BTreeMap<String, String>) -> Optio
     named.and_then(|value| manager_in(value))
 }
 
-/// **The things folded into `survivor`, directly or through other folds.** Their
-/// rows stay and forward, and their names are carried onto the survivor, so they
-/// are the survivor's own earlier selves. A screen of a rename against other
-/// things leaves them out, or the survivor would be a near miss of itself.
-/// A forwarding row that loops is the walk's [`claim_walk::MergeLoop`], by the
-/// one walk in [`claim_walk`].
-pub fn folded_into(
-    survivor: &EntityId,
-    index: &[Entity],
-) -> Result<Vec<EntityId>, claim_walk::MergeLoop> {
-    claim_walk::folded_into_walk(survivor.clone(), |at| {
-        index
-            .iter()
-            .filter(|row| row.merged_into.as_ref() == Some(at))
-            .map(|row| row.id.clone())
-            .collect()
-    })
-}
-
 /// **The keys a fold is served with the handle they name**: the manager a bot
 /// reports to, and who the operator is. Each holds the permanent id of an entity,
 /// and a licence is judged on handles, so two folds are only comparable once both

@@ -1,36 +1,34 @@
-//! **The memory reads, served from the claims State through one handle.**
+//! **The memory reads, through one handle.**
 //!
-//! A [`Reads`] holds the State's lender and a gate, and each read it offers is the
-//! State branch the fold already answers from, with the render a reader is served
-//! (a mention as the handle the thing wears now) done here, once, beside it. It
-//! keeps the port's read names, argument types and [`MemoryError`] results, so a
-//! caller changes its type and nothing else.
+//! A [`Reads`] holds the State's lender and a gate. A read takes the State once and asks it, so
+//! what a read says is written on the State, once, for a reader with a handle and for one that
+//! holds a moment of the memory.
 //!
 //! **It reads the State and nothing else.** Where the State cannot answer (it is
 //! behind its log) the read is an error, not a read of the store: there is no store
 //! beneath.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::State;
+use super::{KeyId, State};
+use crate::log::ObjectId;
 use crate::log::mail::Post;
 use crate::log::projection::{FamilyLender, FamilyView};
 use crate::log::words::Index;
-use crate::memory::search::{RankedPage, SearchQuery};
+use crate::memory::filter::Test;
+use crate::memory::search::{DocScan, RankedPage, SearchQuery};
+use crate::memory::{
+    self, ClaimWrite, Entity, EntityId, EntityKind, Fact, FactAddress, MemoryError, kinds,
+    types::{DeclaredType, Origin},
+};
+
 #[cfg(feature = "testing")]
 mod faults;
 mod held;
 #[cfg(any(test, feature = "testing"))]
-mod testing;
-use crate::log::ObjectId;
+pub(super) mod testing;
 pub use held::{ClaimHeld, EntityHeld};
-use std::collections::{BTreeMap, HashMap};
-
-use crate::memory::{
-    self as memory, ClaimWrite, Damaged, Entity, EntityId, EntityVersion, Fact, FactAddress,
-    FactId, FieldAges, FieldWrite, KeyTrails, MemoryError, mention, search::DocScan,
-    types::DeclaredType,
-};
 
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
@@ -48,11 +46,6 @@ pub struct Reads {
     faults: faults::Faults,
 }
 
-/// What a counted read answers for each thing: when it was last written and what sits
-/// under it.
-pub type CountedThings =
-    HashMap<EntityId, (Option<jiff::Timestamp>, Option<memory::graph::ChildCounts>)>;
-
 impl Reads {
     pub fn new(lender: Arc<dyn FamilyLender>, gate: ReadGate) -> Reads {
         Reads {
@@ -64,29 +57,29 @@ impl Reads {
         }
     }
 
-    /// The injected fault of a read of this name about this thing, when a case set one.
+    /// The fault a case put into the read of this name about this thing.
     #[inline]
-    fn named_of(&self, _read: &'static str, _subject: &str) -> Result<(), MemoryError> {
+    fn asked(&self, _read: &'static str, _about: Option<&str>) -> Result<(), MemoryError> {
         #[cfg(feature = "testing")]
-        self.faults.named_of(_read, _subject)?;
-        Ok(())
-    }
-
-    /// The injected fault of a read of this name, when a case set one.
-    #[inline]
-    fn named(&self, _read: &'static str) -> Result<(), MemoryError> {
-        #[cfg(feature = "testing")]
-        self.faults.named(_read)?;
+        self.faults.asked(_read, _about)?;
         Ok(())
     }
 
     /// Check a named read before answering it from an already borrowed view.
-    pub fn check_read(&self, read: &'static str, subject: Option<&str>) -> Result<(), MemoryError> {
-        self.named(read)?;
-        if let Some(subject) = subject {
-            self.named_of(read, subject)?;
-        }
+    pub fn check_read(&self, read: &'static str, about: Option<&str>) -> Result<(), MemoryError> {
+        self.asked(read, about)?;
         (self.gate)()
+    }
+
+    /// One read of the State, by its name.
+    fn read<T>(
+        &self,
+        name: &'static str,
+        about: &str,
+        read: impl FnOnce(&State) -> Result<T, MemoryError>,
+    ) -> Result<T, MemoryError> {
+        self.asked(name, Some(about))?;
+        self.at(read)?
     }
 
     /// **The one question a verb asks before it reads**: whether the rail the State
@@ -155,391 +148,81 @@ impl Reads {
         self.over(|view| self.words.at(view).1)
     }
 
-    /// **A read of one thing**, the thing a spelling answers to. A spelling nothing
-    /// answers to is the miss the port gives; a thing the State declines is an error.
-    fn served<T>(
-        &self,
-        entity: &EntityId,
-        read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
-        self.at(|state| Self::served_from(state, entity, read))?
-    }
-
-    fn served_from<T>(
-        state: &State,
-        entity: &EntityId,
-        read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
-        let object = state
-            .resolved_object(entity)
-            .ok_or_else(|| state.unknown_entity(entity))?;
-        served_object(state, object, entity)?;
-        read(state, object, &state.declared_types_shared())
-    }
-
-    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<memory::MergeEvent> {
-        self.lent(|state| match entity {
-            Some(entity) => state.merge_events_of(entity),
-            None => state.merge_events(None),
-        })
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn moved_address(&self, address: &FactAddress) -> Result<Option<FactAddress>, MemoryError> {
-        self.at(|state| moved_address_in(state, address))?
-    }
-
-    /// **The keys of a write whose value is the build's default**, which a receipt
-    /// names. The build's defaults are in the State and nowhere else, so a State that
-    /// cannot answer is an error and never an empty list: a receipt that names none
-    /// would say that nothing matched.
-    pub fn echoed_defaults(
-        &self,
-        entity: &EntityId,
-        fields: &std::collections::BTreeMap<String, String>,
-    ) -> Vec<String> {
-        self.lent(|state| state.echoed_defaults(entity.as_str(), fields))
-    }
-
-    pub fn image_field(&self, entity: &EntityId, key: &str) -> Option<Option<String>> {
-        self.named("image_field").ok()?;
-        self.at(|state| {
-            let found = state.resolved_entity(entity)?;
-            let object = state.resolve(&found.id.0)?;
-            if state.in_merge_damage(object) {
-                return None;
-            }
-            Some(
-                state
-                    .fields(object, &state.declared_types_shared())
-                    .get(key)
-                    .cloned(),
-            )
-        })
-        .ok()
-        .flatten()
-    }
-
     pub fn claims_lender(&self) -> Option<Arc<dyn FamilyLender>> {
         Some(self.lender.clone())
     }
 
+    /// Every document there is, those of folded things too, by handle.
     pub fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
-        self.at(Self::scan_from)?
-    }
-
-    pub fn scan_from(state: &State) -> Result<Vec<DocScan>, MemoryError> {
-        let declared = state.declared_types_shared();
-        let mut docs = Vec::new();
-        for entity in state.listing() {
-            let object = state
-                .resolve(&entity.id.0)
-                .ok_or_else(|| contradicted(&entity.id))?;
-            served_object(state, object, &entity.id)?;
-            // **Each listed thing's own document**, as `scan_entity` serves it: a folded
-            // row stays in the listing and resolves to its survivor, so the survivor's
-            // document would be served twice and the folded thing's forwarding document
-            // never.
-            docs.push(
-                state
-                    .document_scan_named(&entity.id, &declared, true)
-                    .ok_or_else(|| contradicted(&entity.id))?,
-            );
-        }
-        mention::serve_read(state, &mut docs);
-        Ok(docs)
-    }
-
-    pub fn backing(
-        &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
-        self.named("backing")?;
-        self.named_of("backing", entity.as_str())?;
-        self.at(|state| Self::backing_from(state, entity))?
-    }
-
-    pub fn backing_from(
-        state: &State,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
-        Self::served_from(state, entity, |state, object, declared| {
-            let mut backing = state.backing(object, declared);
-            mention::serve_read(state, backing.values_mut());
-            Ok(backing)
-        })
-    }
-
-    pub fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        self.named_of("built_on", source.home.as_str())?;
-        self.at(|state| Self::built_on_from(state, source))?
-    }
-
-    /// [`Self::built_on`] over one State.
-    pub fn built_on_from(state: &State, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        read_subject(state, &source.home)?;
-        let moved = moved_address_in(state, source)?;
-        rendered_facts(state, state.built_on(moved.as_ref().unwrap_or(source)))
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.at(|state| {
-            read_subject(state, target)?;
-            rendered_facts(state, state.referring(target))
+            let mut documents = Vec::new();
+            for object in state.objects.keys() {
+                state.readable(object)?;
+                documents.extend(state.document(object, true));
+            }
+            memory::mention::serve_read(state, &mut documents);
+            documents.sort_by_cached_key(|page| page.entity.as_ref().map(|row| row.id.clone()));
+            Ok(documents)
         })?
     }
 
-    pub fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| {
-            read_subject(state, parent)?;
-            let found = state
-                .resolved_entity(parent)
-                .and_then(|found| state.resolve(found.id.as_str()))
-                .ok_or_else(|| state.unknown_entity(parent))?;
-            let mut children: Vec<EntityId> = state
-                .children_filed_under(found)
-                .iter()
-                .filter_map(|child| state.own_handle_of(child))
-                .filter(|child| child.kind().is_some())
-                .collect();
-            children.sort();
-            Ok(children)
-        })?
-    }
-
-    pub fn keys_holding(
-        &self,
-        key: &str,
-        test: &memory::filter::Test,
-        kind: Option<memory::EntityKind>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| Self::keys_holding_from(state, key, test, kind))?
-    }
-
-    /// [`Self::keys_holding`], of one State.
-    pub fn keys_holding_from(
-        state: &State,
-        key: &str,
-        test: &memory::filter::Test,
-        kind: Option<memory::EntityKind>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let damaged = state.declined_among(kind);
-        if !damaged.is_empty() {
-            return Err(damage_among(damaged));
-        }
-        Ok(state.keys_holding(key, test, kind))
-    }
-
-    /// **The claims on a thing, as a reader is served them.**
-    pub fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        self.named_of("recall", subject.as_str())?;
-        self.at(|state| Self::recall_from(state, subject))
-            .and_then(std::convert::identity)
-    }
-
-    pub fn recall_from(state: &State, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        Self::served_from(state, subject, |state, object, _| {
-            rendered_facts(state, state.facts_homed_on(object))
-        })
-    }
-
-    /// **A thing's document, as a reader is served it.** `None` for a spelling that is
-    /// not the thing's own handle.
-    pub fn scan_entity(&self, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        self.named("scan_entity")?;
-        self.named_of("scan_entity", entity.as_str())?;
-        self.at(|state| Self::scan_entity_from(state, entity))?
-    }
-
-    pub fn scan_entity_from(
-        state: &State,
-        entity: &EntityId,
-    ) -> Result<Option<DocScan>, MemoryError> {
-        Self::document_from(state, entity, true)
-    }
-
-    /// **One thing's document with none of its claims**: its row, its page and what it
-    /// holds, for a reader that names the claims it wants by address.
-    pub fn page_from(state: &State, entity: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        Self::document_from(state, entity, false)
-    }
-
-    /// **One claim as a read serves it**, by the address it is served at now. `None` for an
-    /// address that names no claim, and for one a claim gave up in a rename or a merge.
-    pub fn claim_from(state: &State, address: &FactAddress) -> Result<Option<Fact>, MemoryError> {
-        let held = state
-            .claim_at(&address.to_string())
-            .and_then(|at| state.fact(&at.record))
-            .filter(|fact| fact.address() == *address);
-        Ok(rendered_facts(state, held.into_iter().collect())?.pop())
-    }
-
-    fn document_from(
-        state: &State,
-        entity: &EntityId,
-        claims: bool,
-    ) -> Result<Option<DocScan>, MemoryError> {
-        let Some(found) = state.resolved_entity(entity) else {
-            return Ok(None);
-        };
-        let object = state
-            .resolve(&found.id.0)
-            .ok_or_else(|| contradicted(entity))?;
-        served_object(state, object, entity)?;
-        let declared = state.declared_types_shared();
-        // A spelling with no document of its own has none; a thing folded away
-        // answers with its row's forwarding stub.
-        let Some(mut doc) = state.document_scan_named(entity, &declared, claims) else {
-            return Ok(None);
-        };
-        if claims && doc.prose.is_empty() && doc.facts.is_empty() {
-            return Ok(Some(doc));
-        }
-        mention::serve_read(state, [&mut doc]);
-        Ok(Some(doc))
+    /// **What a thing holds.**
+    pub fn fields(&self, thing: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
+        self.read("fields", &thing.0, |state| state.fields_of(thing))
     }
 
     /// An absent instance carries no settings. Building near misses here
     /// would list every thing for suggestions no caller can see.
     pub fn instance_fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
         let id = EntityId(memory::INSTANCE_RECORD.into());
-        self.named("fields")?;
-        self.named_of("fields", id.as_str())?;
-        self.at(|state| {
-            let Some(object) = state.resolved_object(&id) else {
-                return Ok(BTreeMap::new());
-            };
-            served_object(state, object, &id)?;
-            fields_in(state, object, &state.declared_types_shared())
-        })?
+        self.read("fields", &id.0, |state| match state.resolved_object(&id) {
+            Some(object) => state.readable(object).map(|()| state.fields_read(object)),
+            None => Ok(BTreeMap::new()),
+        })
     }
 
-    /// **A thing's fields, as `fields` serves them**: an expression unbound.
-    pub fn fields(
+    /// One key of a thing as it is stored, `None` for a thing that is not there or cannot be read.
+    pub fn image_field(&self, thing: &EntityId, key: &str) -> Option<Option<String>> {
+        let read = self.read("image_field", &thing.0, |state| {
+            let object = state.resolved_object(thing);
+            let object = object.filter(|object| state.readable(object).is_ok());
+            let declared = state.declared_types_shared();
+            Ok(object.map(|object| state.fields(object, &declared).remove(key)))
+        });
+        read.ok().flatten()
+    }
+
+    /// The claims on a thing.
+    pub fn recall(&self, thing: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        self.read("recall", &thing.0, |state| state.claims_of(thing))
+    }
+
+    /// A thing's document. `None` for a name that is not the thing's own handle.
+    pub fn scan_entity(&self, thing: &EntityId) -> Result<Option<DocScan>, MemoryError> {
+        self.read("scan_entity", &thing.0, |state| state.page_of(thing, true))
+    }
+
+    /// Every wording of one claim.
+    pub fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
+        self.read("claim_history", &address.home.0, |state| {
+            state.wordings_at(address)
+        })
+    }
+
+    /// Every stored thing, or every one of a kind.
+    pub fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
+        let about = kind.map_or("", |kind| kind.as_token());
+        self.read("list_entities", about, |state| Ok(state.listed(kind)))
+    }
+
+    /// The things whose key passes a test.
+    pub fn keys_holding(
         &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        self.named("fields")?;
-        self.named_of("fields", entity.as_str())?;
-        self.at(|state| Self::fields_from(state, entity))?
-    }
-
-    /// **Where an address a caller holds reads now**: past the merges that moved its claim, under
-    /// the handle its thing wears.
-    pub fn served_address_in(
-        state: &State,
-        address: &FactAddress,
-    ) -> Result<FactAddress, MemoryError> {
-        let moved = moved_address_in(state, address)?.unwrap_or_else(|| address.clone());
-        let home = state
-            .canonical_handle(moved.home.as_str())
-            .or_else(|| state.resolved_entity(&moved.home).map(|found| found.id));
-        Ok(FactAddress::new(home.unwrap_or(moved.home), moved.local))
-    }
-
-    pub fn fields_from(
-        state: &State,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        Self::served_from(state, entity, fields_in)
-    }
-
-    /// **The things that need this one**: those whose `depends_on` holds it now,
-    /// by handle, in handle order. Read from the State's links, so the cost follows
-    /// the pointers to the thing and not the size of the State. A thing the State
-    /// does not know is needed by none.
-    pub fn needed_by(&self, entity: &EntityId) -> Vec<EntityId> {
-        self.lent(|state| {
-            state
-                .resolve(&entity.0)
-                .map(|object| state.needing(object))
-                .unwrap_or_default()
-        })
-    }
-
-    /// The complete entity version, from one State position.
-    pub fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
-        self.at(|state| state.entity_held(entity))?
-    }
-
-    /// **When each key of a thing was last written.**
-    pub fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        self.served(entity, |state, object, declared| {
-            Ok(state.field_ages_of(object, declared))
-        })
-    }
-
-    /// **The newest write and the child counts of each thing named**, from one
-    /// lend of the State and no document of any thing: the values a counted walk
-    /// gives the same things. The newest write is the one [`Reads::field_ages`]
-    /// serves, so a thing the State cannot serve has none. A thing with nothing
-    /// under it has no counts.
-    pub fn counted(&self, things: &[EntityId]) -> CountedThings {
-        self.lent(|state| {
-            things
-                .iter()
-                .map(|thing| {
-                    let newest = Self::served_from(state, thing, |state, object, declared| {
-                        Ok(state.field_ages_of(object, declared).newest)
-                    })
-                    .ok()
-                    .flatten();
-                    let children = state.child_counts(thing, &HashMap::new()).if_any();
-                    (thing.clone(), (newest, children))
-                })
-                .collect()
-        })
-    }
-
-    /// **Whether a thing's page holds prose of its own.**
-    pub fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        self.named_of("has_prose", entity.as_str())?;
-        self.at(|state| {
-            let Some(found) = state.resolved_entity(entity) else {
-                return Ok(false);
-            };
-            if found.id != *entity {
-                return Ok(false);
-            }
-            let object = state
-                .resolve(&found.id.0)
-                .ok_or_else(|| contradicted(entity))?;
-            served_object(state, object, entity)?;
-            Ok(state.has_prose(object))
-        })?
-    }
-
-    /// **The keys a claim kept off the thing.**
-    /// The keys the claim at `address` holds for itself. A claim nobody made holds none.
-    pub fn keys_kept_off_in(
-        state: &State,
-        address: &FactAddress,
-    ) -> std::collections::BTreeSet<String> {
-        let object = state.resolved_object(&address.home);
-        object.map_or_else(Default::default, |object| {
-            state.keys_kept_off(object, &address.local)
-        })
-    }
-
-    pub fn keys_kept_off_the_thing(
-        &self,
-        address: &FactAddress,
-    ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
-        self.named_of("keys_kept_off_the_thing", address.home.as_str())?;
-        self.served(&address.home, |state, object, declared| {
-            if state
-                .claim_chain_of(object, &address.local)
-                .is_none_or(|chain| chain.is_empty())
-            {
-                let scan = state
-                    .document_scan(object, declared)
-                    .ok_or_else(|| contradicted(&address.home))?;
-                let held = scan.facts.iter().map(|fact| fact.address().to_string());
-                return Err(memory::no_such_claim(address, held.collect()));
-            }
-            Ok(state.keys_kept_off(object, &address.local))
-        })
+        key: &str,
+        test: &Test,
+        kind: Option<EntityKind>,
+    ) -> Result<Vec<EntityId>, MemoryError> {
+        self.at(|state| state.keys_holding(key, test, kind))?
     }
 
     /// **The declarations in force.**
@@ -547,514 +230,43 @@ impl Reads {
         self.lent(|state| state.declared_types_shared().as_ref().clone())
     }
 
-    /// **What a caller's own declaration of `name` held before a shipped one took the
-    /// name.** `None` when nothing was taken from the name.
-    pub fn displaced_type(&self, name: &str) -> Option<crate::memory::types::Displaced> {
-        self.lent(|state| state.displaced_type(name))
-    }
-
     /// **The kinds declared**, each with its origin. An empty list is a State that no
     /// reconcile has filled with kinds, which a caller must not read as "no kinds".
-    pub fn declared_kinds(&self) -> Vec<(String, crate::memory::types::Origin)> {
-        self.lent(|state| state.declared_kinds())
+    pub fn declared_kinds(&self) -> Vec<(String, Origin)> {
+        self.lent(State::declared_kinds)
     }
 
     /// **The kinds declared, as the set a handle is judged against** (see
     /// [`State::kind_set`]).
-    pub fn kind_set(&self) -> memory::kinds::KindSet {
-        self.lent(|state| state.kind_set())
-    }
-
-    /// **The declarations in force, as the State's one shared list.**
-    pub fn declared_types_shared(&self) -> Arc<Vec<DeclaredType>> {
-        self.lent(|state| state.declared_types_shared())
+    pub fn kind_set(&self) -> kinds::KindSet {
+        self.lent(State::kind_set)
     }
 
     /// **The thing a name answers to, folded or not**: its permanent id and the
     /// handle it wears now, for a handle it wears, one it wore or a member's number.
     /// Read from the State's addresses, so it lists nothing.
     pub fn resolve(&self, name: &EntityId) -> Option<(ObjectId, EntityId)> {
-        self.lent(|state| {
-            state
-                .thing_named(name)
-                .filter(|(_, handle)| handle.kind().is_some())
-        })
+        let named = self.lent(|state| state.thing_named(name));
+        named.filter(|(_, handle)| handle.kind().is_some())
     }
-
-    /// **Every stored thing, optionally of one kind.** The reason an archived thing
-    /// was archived for is served rendered.
-    pub fn list_entities(
-        &self,
-        kind: Option<crate::memory::EntityKind>,
-    ) -> Result<Vec<Entity>, MemoryError> {
-        self.named("list_entities")?;
-        self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
-        self.at(|state| Self::list_entities_from(state, kind))?
-    }
-
-    pub fn list_entities_from(
-        state: &State,
-        kind: Option<memory::EntityKind>,
-    ) -> Result<Vec<Entity>, MemoryError> {
-        let listed = match kind {
-            Some(kind) => state.listing_of_kind(kind),
-            None => state.listing(),
-        };
-        Self::render_listing(state, listed)
-    }
-
-    fn render_listing(state: &State, mut listed: Vec<Entity>) -> Result<Vec<Entity>, MemoryError> {
-        let marked = |e: &Entity| {
-            e.archived
-                .as_ref()
-                .is_some_and(|a| a.reason.contains(mention::MARK))
-        };
-        if listed.iter().any(marked) {
-            mention::serve_read(state, &mut listed);
-        }
-        Ok(listed)
-    }
-
-    /// **The writes of one key of a thing**, each note served rendered.
-    pub fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
-        self.served(entity, |state, object, _| key_writes_in(state, object, key))
-    }
-
-    /// **The trails of every key a thing holds**, each note served rendered.
-    pub fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
-        self.at(|state| Self::key_trails_from(state, entity))?
-    }
-
-    pub fn key_trails_from(state: &State, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
-        Self::served_from(state, entity, |state, object, _| {
-            let mut trails = state.key_trails_served(object);
-            // **The notes and the values a reader is served**: a value holding a stored mark
-            // reads as the handle its badge answers to, as the fields of the thing do.
-            let unbound = |value: &mut Option<String>| {
-                if let Some(held) = value
-                    && held.contains(mention::MARK)
-                {
-                    *held = mention::unbound_expression(held, state);
-                }
-            };
-            mention::serve_read(state, trails.history.values_mut().flatten());
-            for write in trails.history.values_mut().flatten() {
-                unbound(&mut write.value);
-            }
-            for write in &mut trails.record_writes {
-                unbound(&mut write.value);
-            }
-            Ok(trails)
-        })
-    }
-
-    /// **Every wording of every claim of a thing**, served rendered.
-    pub fn claim_histories(
-        &self,
-        entity: &EntityId,
-    ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
-        self.named("claim_histories")?;
-        self.at(|state| Self::claim_histories_from(state, entity))?
-    }
-
-    pub fn claim_histories_from(
-        state: &State,
-        entity: &EntityId,
-    ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
-        Self::served_from(state, entity, |state, object, _| {
-            let mut chains = state.claim_chains_of(object);
-            mention::serve_read(state, chains.values_mut().flatten());
-            Ok(chains)
-        })
-    }
-
-    /// **Every wording of one claim**, served rendered. A claim the thing holds none
-    /// of is the miss the port gives, naming the claims it does hold.
-    pub fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
-        self.named("claim_history")?;
-        self.at(|state| Self::claim_history_from(state, address))?
-    }
-
-    pub fn claim_history_from(
-        state: &State,
-        address: &FactAddress,
-    ) -> Result<Vec<ClaimWrite>, MemoryError> {
-        let mut chain = stored_chain_in(state, address)?;
-        mention::serve_read(state, &mut chain);
-        Ok(chain)
-    }
-
-    /// **The versions of one thing's own row**, each page served rendered.
-    pub fn entity_history(&self, entity: &EntityId) -> Result<Vec<EntityVersion>, MemoryError> {
-        self.named("entity_history")?;
-        self.served(entity, |state, object, _| Ok(versions_in(state, object)))
-    }
-}
-
-/// The writes of one key of a thing, each note rendered.
-pub(super) fn key_writes_in(
-    state: &State,
-    object: &ObjectId,
-    key: &str,
-) -> Result<Vec<FieldWrite>, MemoryError> {
-    let mut writes = state.key_history(object, key);
-    mention::serve_read(state, &mut writes);
-    Ok(writes)
-}
-
-/// The versions of a thing's own row, each page rendered.
-pub(super) fn versions_in(state: &State, object: &ObjectId) -> Vec<EntityVersion> {
-    let mut versions = state.entity_versions_of(object);
-    mention::serve_read(state, &mut versions);
-    versions
-}
-
-/// **Every wording of one claim, as the State stores it.** An address on a thing merged
-/// away is moved first, when the merge kept an event that maps it; a claim the thing
-/// holds none of is the miss the port gives, naming the claims it does hold.
-pub(crate) fn stored_chain_in(
-    state: &State,
-    address: &FactAddress,
-) -> Result<Vec<ClaimWrite>, MemoryError> {
-    Ok(state.chain_of(&record_in(state, address)?))
-}
-
-/// Locate a claim without rendering histories or copying the merge ledger.
-pub(super) fn record_in(
-    state: &State,
-    address: &FactAddress,
-) -> Result<crate::log::RecordId, MemoryError> {
-    Reads::served_from(state, &address.home, |state, object, declared| {
-        // A folded thing can hold an unmapped claim with the same local label as a
-        // survivor's own claim. Its listed address names that history, not the survivor's.
-        let record = state
-            .claim_at_before_merges(&address.to_string())
-            .map(|at| at.record)
-            .or_else(|| match state.stored_object_named(&address.home) {
-                Some(home) if home != object => state
-                    .records_homed_on(object)
-                    .into_iter()
-                    .find(|id| {
-                        state.records.get(*id).is_some_and(|held| {
-                            held.claim.home == *home && held.claim.label == address.local.0
-                        })
-                    })
-                    .cloned(),
-                _ => state
-                    .claim_at(&address.to_string())
-                    .map(|at| at.record)
-                    .filter(|id| state.records[id].claim.home == *object)
-                    // `labels` keeps one slot per label: a folded thing's claim of the same
-                    // label can hold it, so the survivor's own claim is found by its home.
-                    .or_else(|| {
-                        state
-                            .records_homed_on(object)
-                            .into_iter()
-                            .find(|id| {
-                                state.records.get(*id).is_some_and(|held| {
-                                    held.claim.home == *object
-                                        && held.claim.label == address.local.0
-                                })
-                            })
-                            .cloned()
-                    }),
-            });
-        if let Some(record) = record.filter(|id| !state.claim_history(id).is_empty()) {
-            return Ok(record);
-        }
-        // A thing folded into another has its claims served by the survivor: an address
-        // that names none there says where the thing went, as an edit of it does.
-        if let Some(merged) = state.already_merged(address.home.as_str()) {
-            return Err(merged);
-        }
-        let scan = state
-            .document_scan(object, declared)
-            .ok_or_else(|| contradicted(&address.home))?;
-        let held = scan.facts.iter().map(|fact| fact.address().to_string());
-        Err(memory::no_such_claim(address, held.collect()))
-    })
-}
-
-fn moved_address_in(
-    state: &State,
-    address: &FactAddress,
-) -> Result<Option<FactAddress>, MemoryError> {
-    use memory::claim_walk::{MergeLoop, follow_claim, moves_in};
-    let Some(home) = state.own_handle_named(&address.home) else {
-        return Ok(None);
-    };
-    // A claim on a thing whose chain a merge loop damaged has no end to move to, and the
-    // closing merge is not kept in the log of merges the walk follows: the answer is the
-    // damage, as a read of the thing gives it.
-    if let Some(damage) = state
-        .resolve(address.home.as_str())
-        .and_then(|object| merge_damage(state, object))
-    {
-        return Err(damage);
-    }
-    let events = state.merge_events(None);
-    let moved = follow_claim::<_, MergeLoop>(home, address.local.clone(), moves_in(&events))?;
-    Ok(moved.map(|(home, local)| FactAddress::new(home, local)))
-}
-
-pub(super) fn numbered_scope_in(
-    state: &State,
-    collection: &EntityId,
-    all: &[Entity],
-) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-    numbered_scope_under_in(state, collection, all, &state.declared_types_shared())
 }
 
 impl State {
-    /// **The numbering of a collection as it would read under `declared`**, in place of
-    /// the declarations in force: what a declaration would make of every member's
-    /// number, asked before it is made.
-    pub fn numbered_scope_under(
-        &self,
-        collection: &EntityId,
-        all: &[Entity],
-        declared: &[DeclaredType],
-    ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-        numbered_scope_under_in(self, collection, all, declared)
-    }
-
-    /// **The collections that number their members by one of `keys`**, as they stand.
-    pub fn collections_numbering_by(
-        &self,
-        keys: &std::collections::BTreeSet<&str>,
-    ) -> Vec<EntityId> {
-        self.listing()
-            .into_iter()
-            .filter(|entity| {
-                self.resolve(&entity.id.0)
-                    .and_then(|object| self.numbers_by(object))
-                    .is_some_and(|key| keys.contains(key.as_str()))
-            })
-            .map(|entity| entity.id)
-            .collect()
-    }
-}
-
-fn numbered_scope_under_in(
-    state: &State,
-    collection: &EntityId,
-    all: &[Entity],
-    declared: &[DeclaredType],
-) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-    use memory::numbered;
-    let found = state
-        .resolved_entity(collection)
-        .ok_or_else(|| state.unknown_entity(collection))?;
-    let object = state
-        .resolve(&found.id.0)
-        .ok_or_else(|| contradicted(collection))?;
-    served_object(state, object, collection)?;
-    let held = fields_in(state, object, declared)?;
-    let Some(key) = held
-        .get(numbered::NUMBERS_BY)
-        .map(|key| key.trim().to_string())
-        .filter(|key| !key.is_empty())
-    else {
-        return Ok(None);
-    };
-    let mut fields = std::collections::BTreeMap::from([(collection.clone(), held)]);
-    for member in numbered::descendants(collection, all) {
-        let object = state
-            .resolve(&member.id.0)
-            .ok_or_else(|| contradicted(&member.id))?;
-        served_object(state, object, &member.id)?;
-        if let Some(value) = fields_in(state, object, declared)?.get(&key) {
-            fields.insert(
-                member.id.clone(),
-                std::collections::BTreeMap::from([(key.clone(), value.clone())]),
-            );
-        }
-    }
-    let issued = state.issued_numbers(object, &key).collect();
-    let mut scope = numbered::collection_of(collection, all, &fields, &issued);
-    if let Some(scope) = &mut scope {
-        scope.withdrawn = state.issued_unheld(object, &key);
-    }
-    Ok(scope)
-}
-
-pub(super) fn rendered_facts(state: &State, facts: Vec<Fact>) -> Result<Vec<Fact>, MemoryError> {
-    facts
-        .iter()
-        .try_for_each(|fact| points_at_sound_things(state, fact))?;
-    Ok(rendered_sound(state, facts))
-}
-
-fn rendered_sound(state: &State, mut facts: Vec<Fact>) -> Vec<Fact> {
-    if !facts.is_empty() {
-        mention::serve_read(state, &mut facts);
-    }
-    facts
-}
-
-/// **The claims among these that can be read**, and in `damaged` the thing of each that cannot.
-pub(super) fn readable_facts(
-    state: &State,
-    mut facts: Vec<Fact>,
-    damaged: &mut Damaged,
-) -> Vec<Fact> {
-    facts.retain(|fact| match points_at_sound_things(state, fact) {
-        Ok(()) => true,
-        Err(damage) => {
-            damaged.insert(fact.subject.clone(), damage);
-            false
-        }
-    });
-    rendered_sound(state, facts)
-}
-
-/// A sound subject cannot make a pointer into damaged identity history sound.
-pub(super) fn points_at_sound_things(state: &State, fact: &Fact) -> Result<(), MemoryError> {
-    let edge = fact.edge.iter().map(|edge| &edge.object);
-    let homes = fact
-        .derived_from
-        .iter()
-        .chain(&fact.stands_for)
-        .map(|address| &address.home);
-    let mut targets = edge
-        .chain(&fact.refs)
-        .chain(homes)
-        .chain(fact.field_links.values().flatten());
-    targets.try_for_each(|target| match state.resolve(target.as_str()) {
-        Some(object) => served_object(state, object, target),
-        None => Ok(()),
-    })
-}
-
-/// **A thing's fields as `fields` serves them**: an expression unbound.
-fn fields_in(
-    state: &State,
-    object: &ObjectId,
-    declared: &[DeclaredType],
-) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-    let mut fields = state.fields_served(object, declared);
-    for (key, value) in fields.iter_mut() {
-        if mention::holds_an_expression(key, declared) {
-            *value = mention::unbound_expression(value, state);
-        }
-    }
-    Ok(fields)
-}
-
-/// **A thing whose chain a merge loop damaged is not served**: the damage is a
-/// person's to repair, and the answer names the things in the loop as handles.
-pub(super) fn served_object(
-    state: &State,
-    object: &ObjectId,
-    entity: &EntityId,
-) -> Result<(), MemoryError> {
-    if !state.reads_from_the_store(object) {
-        return Ok(());
-    }
-    Err(merge_damage(state, object).unwrap_or_else(|| damage_among(vec![entity.clone()])))
-}
-
-/// **The damage a merge loop made of the chain a thing is on**, naming the things in the
-/// loop by their handles; `None` when no loop touches the chain.
-fn merge_damage(state: &State, object: &ObjectId) -> Option<MemoryError> {
-    let named = state.merge_damage_named(object);
-    if named.is_empty() {
-        return None;
-    }
-    let among = named
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(MemoryError::StoredDamage {
-        what: format!("merge events lead back to where they began, among {among}"),
-        things: named,
-    })
-}
-
-/// **Damage named by the things it was found on**, for a read that met a merge loop on things
-/// it was not asked about one by one: a key filter over a kind that holds them.
-pub(super) fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
-    things.sort();
-    things.dedup();
-    let among = things
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    MemoryError::StoredDamage {
-        what: format!("merge events lead back to where they began, among {among}"),
-        things,
-    }
-}
-
-// Reachable only through a damaged snapshot: the events bind a spelling and its address together
-// (claims.rs `apply` AddressBound, `retire_address`), and `State::entity` resolves the handle
-// it returns (reads.rs:284-286), so a thing found by handle always places and a listed one too.
-pub(super) fn contradicted(entity: &EntityId) -> MemoryError {
-    MemoryError::StoredDamage {
-        what: format!(
-            "the claims State found {entity} and could not place it: the State contradicts itself"
-        ),
-        things: vec![entity.clone()],
-    }
-}
-
-/// **A read of an existing thing decodes its handle**, so a thing stored under a kind
-/// that is no longer declared still reads (rule 677). The State shows the process its
-/// kinds first, archived ones included.
-fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
-    state.intern_every_kind();
-    memory::validate_read_subject(subject)
-}
-
-impl State {
-    /// The session that wrote each bot's held `working_on`, read while a batch applies, by the
-    /// same field, backing and history rules the served read used. Whether that session is
-    /// still live is decided when the value is read, because it depends on the moment.
-    pub(crate) fn working_on_writers(
-        &self,
-    ) -> std::collections::BTreeMap<EntityId, Option<String>> {
-        let mut writers = std::collections::BTreeMap::new();
-        for bot in self.listing_of_kind(memory::EntityKind::BOT) {
-            if !Reads::fields_from(self, &bot.id)
-                .is_ok_and(|held| held.contains_key(memory::kinds::WORKING_ON))
-            {
-                continue;
-            }
-            let run = (|| -> Result<Option<String>, MemoryError> {
-                let Some(held) =
-                    Reads::backing_from(self, &bot.id)?.remove(memory::kinds::WORKING_ON)
-                else {
-                    return Ok(None);
-                };
-                let chain =
-                    Reads::claim_history_from(self, &FactAddress::new(bot.id.clone(), held.fact))?;
-                Ok(chain.last().and_then(|write| write.session.clone()))
-            })();
-            writers.insert(bot.id, run.ok().flatten());
-        }
-        writers
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// **A State that finds a thing and cannot place it is stored damage, not a failure to try
-    /// again.** The same call meets the same answer, and a person repairs it, so the answer is
-    /// the damage kind that the surface words as one a person must repair, naming the thing.
-    /// Sabotage: answer it as a store error again.
-    #[test]
-    fn a_thing_found_and_not_placed_is_damage_naming_it() {
-        let thing = EntityId("work:gamma".into());
-        match contradicted(&thing) {
-            MemoryError::StoredDamage { what, things } => {
-                assert_eq!(things, [thing]);
-                assert!(what.contains("work:gamma"), "{what}");
-            }
-            other => panic!("answered as {other:?}, which a caller is told to retry"),
-        }
+    /// The session that last wrote the claim behind each bot's `working_on`, read while a batch
+    /// applies. Whether that session is still live is decided when the value is read, because it
+    /// depends on the moment.
+    pub(crate) fn working_on_writers(&self) -> BTreeMap<EntityId, Option<String>> {
+        let key = KeyId(kinds::WORKING_ON.into());
+        let holding = self
+            .values_from(kinds::WORKING_ON, "")
+            .flat_map(|(_, held)| held);
+        let written = holding.filter_map(|bot| {
+            let own = self.own_handle_of(bot)?;
+            let held = self.holding_write(bot, &key)?;
+            let run = self.records.get(&held.record)?.history.last()?.run.as_ref();
+            let bot = own.kind() == Some(EntityKind::BOT);
+            bot.then(|| (own, run.map(|run| run.0.clone())))
+        });
+        written.collect()
     }
 }

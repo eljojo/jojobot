@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use super::events::*;
 use super::state::{Letter, State};
 use crate::log::ObjectId;
-use crate::log::claims::{Reads, State as Claims, Written};
+use crate::log::claims::{State as Claims, Written};
 use crate::log::command;
 use crate::log::projection::FamilyView;
 use crate::mailbox::visibility::{MailReader, MessageVisibility};
@@ -204,7 +204,7 @@ impl<'a> Post<'a> {
 
     /// Everybody who has mail of their own: each bot, and anybody else once something was left.
     pub fn owners(&self) -> Vec<&'a ObjectId> {
-        let named = Reads::list_entities_from(self.claims, None).unwrap_or_default();
+        let named = self.claims.listed(None);
         let theirs = named.into_iter().filter_map(|thing| {
             let owner = self.claims.wearer_of(thing.id.as_str())?;
             let bot = thing.kind == EntityKind::BOT && thing.merged_into.is_none();

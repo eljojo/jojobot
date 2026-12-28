@@ -16,7 +16,7 @@ use super::import::live;
 use super::job::{self, BootMeasure, CaptureJob};
 use super::lease_home::renewal_moment;
 use super::prepare::{self, limits};
-use super::{ClaimEvent, FieldValue, KeyId, Reads, State};
+use super::{ClaimEvent, FieldValue, KeyId, State};
 use crate::actor::Actor;
 use crate::attention::DUE_ON;
 use crate::log::projection::{FamilyImage, FamilyView, Member};
@@ -222,7 +222,7 @@ impl<'a> Turn<'a> {
     /// **The moment before which a thought on `bot` has gone quiet**, by the runs it began since.
     /// None for a thing with no room.
     fn quiet_before(&self, bot: &EntityId) -> Option<Timestamp> {
-        let fields = Reads::fields_from(&self.now, bot).ok()?;
+        let fields = self.now.fields_of(bot).ok()?;
         limits::whole(&fields, memory::THOUGHT_CAPACITY)?;
         let starts = self.before.sessions.starts(self.now.resolve(bot.as_str())?);
         memory::aging_cutoff(&starts, memory::ages_after_runs_of(&fields))
@@ -355,7 +355,7 @@ impl<'a> Turn<'a> {
     /// **The day a thing falls due is taken off the claim that holds it**, when nothing on the
     /// thing sets one any more.
     pub fn clear_due(&mut self, thing: &EntityId) -> Result<(), MemoryError> {
-        let backing = Reads::backing_from(&self.now, thing)?;
+        let backing = self.now.backing_of(thing)?;
         let Some(held) = backing.get(DUE_ON) else {
             return Ok(());
         };
@@ -426,9 +426,7 @@ impl<'a> Turn<'a> {
     /// holds the role, as after this same change released it: no renewal is kept for it then.
     fn leases(&mut self, thing: &EntityId, fields: &Fields) {
         let held = |held: Fields| crate::session::role_state(Some(&held)).holder.is_some();
-        if memory::role_named_by(thing).is_some()
-            && Reads::fields_from(&self.now, thing).is_ok_and(held)
-        {
+        if memory::role_named_by(thing).is_some() && self.now.fields_of(thing).is_ok_and(held) {
             self.change.leases.push((thing.clone(), fields.clone()));
         }
     }

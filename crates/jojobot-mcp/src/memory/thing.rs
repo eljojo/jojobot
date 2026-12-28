@@ -7,7 +7,7 @@
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
-use jojobot_domain::log::claims::{Reads, State, turn::Turn};
+use jojobot_domain::log::claims::{State, turn::Turn};
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{kinds, review, types, validate_subject_in};
 use serde_json::{Map, Value, json};
@@ -358,7 +358,7 @@ impl Jojobot {
             }
         };
         if let Some(reason) = reason {
-            let held = Reads::fields_from(&was, &thing).unwrap_or_default();
+            let held = was.fields_of(&thing).unwrap_or_default();
             let said = [
                 held.get(guard::TOLD_APART_BY),
                 sets.get(guard::TOLD_APART_BY),
@@ -469,7 +469,7 @@ impl Jojobot {
             false => own_settings(turn, &claim, &sets)?,
         };
         let named: Vec<String> = sets.keys().cloned().collect();
-        let before = Reads::fields_from(&turn.now, &thing)?;
+        let before = turn.now.fields_of(&thing)?;
         let record = self.with_its_day(turn, &thing, &named, &before, today, |turn, moved| {
             let due = moved.map(|(day, _)| (attention::DUE_ON.to_string(), day.to_string()));
             let derived = due.iter().map(|(key, _)| key.clone());
@@ -602,8 +602,7 @@ impl Landed<'_> {
     /// only when few other things of the kind carry it.
     fn beside_what_was_shown(&self, made: &Entity) -> Option<Layer> {
         let kind = made.id.kind()?;
-        let others = Reads::list_entities_from(&self.now, Some(kind));
-        let mut others = self.or_left(super::reads_left::NEAR_NAME_QUESTION, others);
+        let mut others = self.now.listed(Some(kind));
         others.retain(|held| held.id != made.id);
         let rarity = jojobot_domain::memory::words::Rarity::of(&others);
         let mut seen = self.call.server.registry.seen();
@@ -792,7 +791,7 @@ fn own_settings(
     sets: &Fields,
 ) -> Result<Option<FactAddress>, MemoryError> {
     let thing = &claim.subject;
-    let backing = Reads::backing_from(&turn.now, thing)?;
+    let backing = turn.now.backing_of(thing)?;
     let mut holders = sets
         .keys()
         .map(|key| backing.get(key).map(|held| &held.fact));
@@ -801,7 +800,7 @@ fn own_settings(
     };
     let declared = turn.now.declared_types();
     let sums = |key: &String| types::fold_of(key, &declared) == types::Fold::Sum;
-    let facts = Reads::recall_from(&turn.now, thing)?;
+    let facts = turn.now.claims_of(thing)?;
     let held = facts
         .iter()
         .find(|fact| fact.id == *newest && fact.status == FactStatus::Active);
@@ -819,7 +818,7 @@ fn own_settings(
         return Ok(None);
     }
     let address = FactAddress::new(thing.clone(), newest.clone());
-    let writes = Reads::claim_history_from(&turn.now, &address)?;
+    let writes = turn.now.wordings_at(&address)?;
     let runs: Option<Vec<_>> = writes
         .into_iter()
         .map(|write| write.session.map(jojobot_domain::log::RunId))

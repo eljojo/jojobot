@@ -165,3 +165,36 @@ async fn a_read_that_names_keys_brings_holders_and_backing_only_as_asked() {
     assert_eq!(backed, ["color"], "{with}");
     assert!(object["fields"].get("size").is_none(), "{with}");
 }
+
+/// **The history of a key names a thing by the handle it wears now**, as the thing that holds the
+/// value does, for the write that stands and for the one it replaced.
+#[tokio::test]
+async fn the_history_of_a_key_names_a_thing_as_the_value_does() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    for handle in ["place:alpha", "place:beta"] {
+        made(&s, handle, "bot:otto", json!({})).await;
+    }
+    s.add("person:bart", "Bart").await;
+    for place in ["place:alpha", "place:beta"] {
+        s.call(
+            "capture",
+            json!({"subject": "person:bart", "content": "Bart goes there",
+                   "provenance": "testimony", "sets": {"admits": place}}),
+        )
+        .await;
+    }
+    s.call(
+        "rename_entity",
+        json!({"handle": "place:alpha", "to": "place:gamma"}),
+    )
+    .await;
+
+    let read = asked(&s, json!({"subject": "person:bart", "history": "admits"})).await;
+    let held = &read["objects"][0];
+    let writes = held["history"]["writes"].as_array();
+    let writes: Vec<&Value> = (writes.expect("the writes").iter())
+        .map(|write| &write["value"])
+        .collect();
+    assert_eq!(writes, ["place:gamma", "place:beta"], "{read}");
+    assert_eq!(held["fields"]["admits"], "place:beta", "{read}");
+}

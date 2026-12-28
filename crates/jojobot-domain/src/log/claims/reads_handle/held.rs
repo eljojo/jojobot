@@ -1,4 +1,7 @@
 use super::*;
+use crate::log::RecordId;
+use crate::log::claims::FieldValue;
+use crate::memory::mention;
 use jiff::Timestamp;
 use std::collections::{BTreeSet, HashMap};
 
@@ -31,18 +34,11 @@ pub struct ClaimHeld {
     pub around: Option<Timestamp>,
 }
 
-impl Reads {
-    pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
-        self.named("claim_held")?;
-        self.at(|state| state.claim_held(address))?
-    }
-}
-
 impl State {
     /// A keyed version read does not build a claim's history or its home.
     pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
-        let id = record_in(self, address)?;
-        let held = &self.records[&id];
+        let id = self.claim_named(address)?;
+        let held = &self.records[id];
         let source = held
             .claim
             .derived_from
@@ -50,8 +46,8 @@ impl State {
             .and_then(|id| self.records.get(id))
             .map(|held| (held.history.len(), held.claim.status.as_token().into()));
         let mut sources = BTreeSet::new();
-        if let Some(mut fact) = self.fact(&id).filter(|fact| fact.address() == *address) {
-            fact = rendered_facts(self, vec![fact])?.remove(0);
+        let served = self.fact(id).filter(|fact| fact.address() == *address);
+        for fact in self.claims_read(served.into_iter().collect())? {
             let kinds = self.kind_set();
             sources.extend(fact.field_links.values().flatten().cloned());
             sources.extend(fact.refs);
@@ -64,149 +60,109 @@ impl State {
             sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
         }
         let newest = |source| {
-            Reads::served_from(self, &source, |state, object, _| {
-                Ok(state.newest_change(object))
-            })
+            self.sound(&source)
+                .ok()
+                .and_then(|it| self.newest_change(it))
         };
         Ok(ClaimHeld {
             writes: held.history.len(),
             status: held.claim.status.as_token().into(),
             source,
-            around: sources
-                .into_iter()
-                .filter_map(|source| newest(source).ok()?)
-                .max(),
+            around: sources.into_iter().filter_map(newest).max(),
         })
     }
 
-    /// Dependencies need identities, not a second projection of the claims.
-    /// List links are watched at every status, as the list's rendered records are.
+    /// **What a thing's served text is worked out from**, by identity, with no claim built: what
+    /// its page, its claims and its keys name, the things that point at it, and for a list the
+    /// things that hold what was worked out from its claims. A claim counts whatever its status,
+    /// as the list shows it.
     fn held_sources(&self, object: &ObjectId) -> BTreeSet<EntityId> {
         let kinds = self.kind_set();
-        let mut targets = BTreeSet::new();
-        let body = &self.objects[object];
-        let (mut badges, mut handles) = mention::named_in_texts(
-            &kinds,
-            &body
-                .metadata
-                .iter()
-                .filter(|(key, _)| matches!(key.as_str(), "prose" | "archived_reason"))
-                .map(|(_, value)| value.as_str())
-                .collect::<Vec<_>>(),
-        );
-        let list = self.handle_of(object).and_then(|handle| handle.kind())
-            == Some(memory::EntityKind::LIST);
-        for record in self.records_homed_on(object) {
-            let Some(held) = self
-                .records
-                .get(record)
-                .filter(|held| held.claim.home == *object)
-            else {
-                continue;
-            };
-            targets.extend(held.claim.refs.iter().cloned());
-            targets.extend(held.claim.edge.iter().map(|(_, target)| target.clone()));
-            let words = std::iter::once(held.claim.content.as_str())
-                .chain(held.claim.details.as_deref())
-                .collect::<Vec<_>>();
-            let (more_badges, more_handles) = mention::named_in_texts(&kinds, &words);
-            badges.extend(more_badges);
-            handles.extend(more_handles);
+        let (mut targets, mut badges) = (BTreeSet::new(), BTreeSet::new());
+        let mut handles = BTreeSet::new();
+        let mut name = |texts: &[&str]| {
+            let (marked, typed) = mention::named_in_texts(&kinds, texts);
+            badges.extend(marked.into_iter().map(ObjectId));
+            handles.extend(typed);
+        };
+        let page = ["archived_reason", "prose"].map(|key| self.objects[object].metadata.get(key));
+        let page: Vec<&str> = page.into_iter().flatten().map(String::as_str).collect();
+        name(&page);
+        let list = self.is_a(object, EntityKind::LIST);
+        for (record, held) in self.claims_on(object).0 {
+            let claim = &held.claim;
+            targets.extend(claim.refs.iter().cloned());
+            targets.extend(claim.edge.iter().map(|(_, target)| target.clone()));
+            let words = std::iter::once(claim.content.as_str()).chain(claim.details.as_deref());
+            name(&words.collect::<Vec<_>>());
             if list {
-                targets.extend(
-                    self.records_built_on(record)
-                        .into_iter()
-                        .filter_map(|source| {
-                            self.records.get(source).map(|held| held.claim.home.clone())
-                        }),
-                );
+                targets.extend(self.homes_of(self.records_built_on(record)));
             }
         }
         for (_, stream) in self.streams_of(object) {
             let mut seen = BTreeSet::new();
-            for write in stream
-                .iter()
-                .rev()
-                .filter(|write| seen.insert(&write.record))
-            {
+            let newest = stream.iter().rev();
+            for write in newest.filter(|write| seen.insert(&write.record)) {
                 targets.extend(write.targets.iter().cloned());
-                if let crate::log::claims::FieldValue::Set(value) = &write.write {
-                    let (more_badges, more_handles) = mention::named_in_texts(&kinds, &[value]);
-                    badges.extend(more_badges);
-                    handles.extend(more_handles);
+                if let FieldValue::Set(value) = &write.write {
+                    name(&[value]);
                 }
             }
         }
-        targets.extend(badges.into_iter().map(ObjectId));
-        let mut sources: BTreeSet<_> = targets
+        targets.extend(self.homes_of(self.records_naming(object)));
+        targets.extend(badges);
+        let typed = handles
             .iter()
-            .filter_map(|target| self.handle_of(target))
-            .collect();
-        sources.extend(
-            handles
-                .iter()
-                .filter_map(|handle| self.resolved_entity(handle).map(|row| row.id)),
-        );
-        sources.extend(
-            self.records_naming(object)
-                .into_iter()
-                .filter_map(|record| {
-                    self.records
-                        .get(record)
-                        .and_then(|held| self.handle_of(&held.claim.home))
-                }),
-        );
-        sources
+            .filter_map(|typed| Some(self.resolved_entity(typed)?.id));
+        let targets = targets.iter().filter_map(|target| self.handle_of(target));
+        targets.chain(typed).collect()
+    }
+
+    fn homes_of<'a>(
+        &'a self,
+        records: BTreeSet<&'a RecordId>,
+    ) -> impl Iterator<Item = ObjectId> + 'a {
+        let held = records.into_iter().filter_map(|id| self.records.get(id));
+        held.map(|held| held.claim.home.clone())
+    }
+
+    fn is_a(&self, object: &ObjectId, kind: EntityKind) -> bool {
+        self.handle_of(object).and_then(|handle| handle.kind()) == Some(kind)
     }
 
     /// The dependencies of an entity actually served or already held.
     pub fn entity_held(&self, handle: &EntityId) -> Result<EntityHeld, MemoryError> {
         #[cfg(any(test, feature = "testing"))]
         State::note_held_read();
-        let entity = self
-            .resolved_entity(handle)
-            .ok_or_else(|| self.unknown_entity(handle))?;
-        let object = self
-            .resolve(entity.id.as_str())
-            .ok_or_else(|| contradicted(handle))?;
-        served_object(self, object, handle)?;
-        let declared = self.declared_types_shared();
+        let object = self.sound(handle)?;
         let kinds = self.kind_set();
         let below = self.members_below(object);
-        let direct = self.children_filed_under(object);
         let own_sources = self.held_sources(object);
         let mut sources = own_sources.clone();
-        for value in fields_in(self, object, &declared)?.values() {
-            sources.extend(memory::handles_in_value(&kinds, value));
-        }
-        let lists: Vec<_> = if handle.kind() == Some(memory::EntityKind::LIST) {
-            vec![object]
-        } else if handle.kind() == Some(memory::EntityKind::WORK) {
-            direct
-                .iter()
-                .filter(|id| {
-                    self.handle_of(id).and_then(|handle| handle.kind())
-                        == Some(memory::EntityKind::LIST)
-                })
-                .collect()
-        } else {
-            Vec::new()
+        let held_by = |object: &ObjectId, sources: &mut BTreeSet<EntityId>| {
+            for value in self.fields_read(object).values() {
+                sources.extend(memory::handles_in_value(&kinds, value));
+            }
         };
-        for list in lists {
-            let linked = if list == object {
-                own_sources.clone()
-            } else {
-                self.held_sources(list)
+        held_by(object, &mut sources);
+        // A list shows the work its entries link, and a piece of work shows the lists under it.
+        let mut lists = BTreeSet::new();
+        if self.is_a(object, EntityKind::LIST) {
+            lists.insert(object.clone());
+        } else if self.is_a(object, EntityKind::WORK) {
+            lists.extend(self.children_filed_under(object));
+            lists.retain(|child| self.is_a(child, EntityKind::LIST));
+        }
+        for list in &lists {
+            let linked = match list == object {
+                true => own_sources.clone(),
+                false => self.held_sources(list),
             };
-            for work in &linked {
+            if !linked.is_empty() {
                 sources.insert(EntityId(memory::INSTANCE_RECORD.into()));
-                if let Some(id) = self.resolve(work.as_str())
-                    && let Ok(fields) = fields_in(self, id, &declared)
-                {
-                    for value in fields.values() {
-                        sources.extend(memory::handles_in_value(&kinds, value));
-                    }
-                }
+            }
+            for work in linked.iter().filter_map(|work| self.resolve(work.as_str())) {
+                held_by(work, &mut sources);
             }
             sources.extend(linked);
         }
@@ -222,7 +178,7 @@ impl State {
         Ok(EntityHeld {
             own: self.newest_change(object),
             around,
-            children: self.child_counts(&entity.id, &HashMap::new()),
+            children: self.child_counts(&self.handle_worn_by(object), &HashMap::new()),
             all_descendants: below.len(),
         })
     }

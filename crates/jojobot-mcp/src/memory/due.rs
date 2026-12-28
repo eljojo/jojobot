@@ -11,7 +11,6 @@ use super::written::{Landed, SentKeys};
 use super::*;
 use crate::answer::compose::Layer;
 use jojobot_domain::attention;
-use jojobot_domain::log::claims::Reads;
 
 /// **Which keys make a thing fall due, in words**, built from the carriers so a
 /// carrier added later is named with no edit here.
@@ -151,7 +150,7 @@ impl Landed<'_> {
     pub(super) fn reach(&self, fact: &Fact, sent: &SentKeys) -> Result<Vec<Layer>, MemoryError> {
         use jojobot_domain::memory::entries;
         let labels = crate::seed::describing_keys();
-        let off = Reads::keys_kept_off_in(&self.now, &fact.address());
+        let off = self.now.keys_kept_by(&fact.address());
         // **A record that is not active is off the thing**, so a key written with an archive
         // stays on the record whatever its class, and no advice is given on it: `sets` would not
         // reach the thing from it either.
@@ -212,7 +211,7 @@ impl Landed<'_> {
     pub(super) fn view_narrows_nothing(&self, subject: &EntityId) -> Option<Layer> {
         use jojobot_domain::memory::graph::{VIEW_NARROWS_BY, view_narrows};
         let view = subject.kind() == Some(EntityKind::VIEW);
-        let held = view.then(|| Reads::fields_from(&self.now, subject).ok());
+        let held = view.then(|| self.now.fields_of(subject).ok());
         held.flatten().filter(|held| !view_narrows(held))?;
         let note = format!(
             "{subject} holds none of the keys that narrow a view ({}), so asked as it is, it is \

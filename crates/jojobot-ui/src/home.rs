@@ -302,10 +302,7 @@ pub(crate) async fn kind_page(
     Path(kind): Path<String>,
     Query(sort): Query<Sort>,
 ) -> Response {
-    let read = state
-        .queries
-        .moment()
-        .and_then(|now| Ok((now.rows()?, now)));
+    let read = state.queries.moment().map(|now| (now.listed(None), now));
     let (entities, now) = match read {
         Ok(read) => read,
         Err(err) => return pages::unreadable(err),

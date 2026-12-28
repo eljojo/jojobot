@@ -111,8 +111,7 @@ async fn the_writes_of_a_claim_a_survivor_cannot_serve_are_read_from_the_state()
             .with_home(home.clone())
             .with_subject(home.clone())
             .with_content(words.into());
-        let object =
-            world.read_claims(|state| state.stored_object_named(&home).expect("stored").clone());
+        let object = world.read_claims(|state| state.wearer_of(&home.0).expect("stored").clone());
         let body = emit::claim_body(
             &fact,
             Served {

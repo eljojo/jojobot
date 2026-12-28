@@ -1,7 +1,6 @@
 //! **What a thing leads to**, one hop at a time.
 
 use super::*;
-use crate::log::claims::reads_handle::readable_facts;
 use crate::memory::graph::{Along, Direction, Follow, Link, Via, relation_field};
 use crate::memory::{FactStatus, mention::served_names};
 
@@ -33,7 +32,7 @@ impl<'m> Thing<'m> {
                 let view = self.now.view();
                 let (words, _) = self.now.index.at(view);
                 let named = words.claims_naming(view, &self.object);
-                readable_facts(self.now, self.now.served(&named), damaged)
+                self.now.claims_readable(self.now.served(&named), damaged)
             }
         };
         let asked: Vec<&Fact> = if inward {

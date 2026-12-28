@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::entries::{self, PlaceError, Placement};
 
 /// **Plan the move of the entry at `address` to where `after` says**: `first`,
@@ -20,15 +20,15 @@ pub(crate) fn plan_entry_move(
     address: &FactAddress,
     after: &str,
 ) -> Result<BTreeMap<String, String>, MemoryError> {
-    let entry = Reads::served_address_in(state, address)?;
+    let entry = state.address_now(address)?;
     let placement = match entries::parse_placement(Some(after)) {
         // An address from before a merge is followed to where its entry is now.
-        Ok(Placement::After(named)) => Placement::After(Reads::served_address_in(state, &named)?),
+        Ok(Placement::After(named)) => Placement::After(state.address_now(&named)?),
         Ok(other) => other,
         Err(e) => return Err(refused(&entry.home, e)),
     };
-    let facts = Reads::recall_from(state, &entry.home)?;
-    let setting = entries::Setting::of(&Reads::fields_from(state, &entry.home)?);
+    let facts = state.claims_of(&entry.home)?;
+    let setting = entries::Setting::of(&state.fields_of(&entry.home)?);
     let moved = entries::move_entry(&facts, setting, &entry, &placement)
         .map_err(|e| refused(&entry.home, e))?;
     Ok([

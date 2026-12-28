@@ -41,8 +41,8 @@ pub(super) async fn two_people() -> (Arc<Seam>, Writes, EntityId, EntityId) {
 fn stored_page(seam: &Seam, entity: &EntityId) -> String {
     seam.read_claims(|state| {
         let declared = state.declared_types();
-        state
-            .document_scan_named(entity, &declared, true)
+        (state.wearer_of(&entity.0))
+            .and_then(|object| state.document_scan(object, &declared))
             .expect("the thing has a document")
             .prose
     })
@@ -107,8 +107,8 @@ async fn set_prose_through_the_writes_handle_stores_plain_words_as_written() {
 fn stored_claims(seam: &Seam, entity: &EntityId) -> Vec<String> {
     seam.read_claims(|state| {
         let declared = state.declared_types();
-        state
-            .document_scan_named(entity, &declared, true)
+        (state.wearer_of(&entity.0))
+            .and_then(|object| state.document_scan(object, &declared))
             .expect("the thing has a document")
             .facts
             .into_iter()
@@ -166,7 +166,7 @@ async fn capture_through_the_writes_handle_blocks_a_mention_that_names_nothing()
 fn stored_reason(seam: &Seam, entity: &EntityId) -> String {
     seam.read_claims(|state| {
         state
-            .listing()
+            .listing(None)
             .into_iter()
             .find(|row| &row.id == entity)
             .and_then(|row| row.archived)
@@ -210,7 +210,7 @@ async fn archive_through_the_writes_handle_refuses_a_forged_mark_in_the_reason()
     let refused = writes.archive_entity(&homer, &forged, None).await;
 
     assert!(refused.is_err(), "{refused:?}");
-    let listed = seam.read_claims(|state| state.listing());
+    let listed = seam.read_claims(|state| state.listing(None));
     assert!(
         listed
             .iter()

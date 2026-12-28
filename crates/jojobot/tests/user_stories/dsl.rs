@@ -95,61 +95,6 @@ const READER: &str = "sub-the-operator";
 /// The client id the listing registers with its issuer.
 const UI_CLIENT: &str = "jojobot-ui";
 
-/// **A write held inside its verb once it has landed**, as the story arms it: the write is in
-/// the log and its call has not answered, so a resend of it arrives while the first is in flight,
-/// and a second write waits behind it in the writer's queue.
-#[derive(Default)]
-pub struct Blindable {
-    write_gate: std::sync::Mutex<Option<Arc<DocumentGate>>>,
-}
-
-impl Blindable {
-    /// **The next write waits, once it has landed, until the gate is released.**
-    pub fn holds_the_next_write(&self) -> Arc<DocumentGate> {
-        let gate = Arc::new(DocumentGate {
-            reached: tokio::sync::Notify::new(),
-            released: tokio::sync::Notify::new(),
-        });
-        *self.write_gate.lock().expect("the gate is not poisoned") = Some(gate.clone());
-        gate
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::watch::Watch for Blindable {
-    async fn landed(&self, _landed: &jojobot_domain::log::watch::Landed) {
-        let gate = self
-            .write_gate
-            .lock()
-            .expect("the gate is not poisoned")
-            .take();
-        if let Some(gate) = gate {
-            gate.reached.notify_one();
-            gate.released.notified().await;
-        }
-    }
-}
-
-/// **A read of one document held until the story lets it go.** The image of the
-/// memory reads a document again after each write, so a read held here is a
-/// write that has reached the store and not yet the image.
-pub struct DocumentGate {
-    reached: tokio::sync::Notify,
-    released: tokio::sync::Notify,
-}
-
-impl DocumentGate {
-    /// Resolves once a read is waiting on the gate.
-    pub async fn reached(&self) {
-        self.reached.notified().await;
-    }
-
-    /// Lets the waiting read go on.
-    pub fn release(&self) {
-        self.released.notify_one();
-    }
-}
-
 /// **When a served jojobot thinks it is, and how long a run must be quiet
 /// before its name can pick it up.** `None` is the lease an instance really
 /// runs with.
@@ -159,35 +104,9 @@ struct Timing {
     /// **A clock the story moves**, which the served writes stamp with. `None` stamps with
     /// `clock`.
     hand: Option<Arc<std::sync::Mutex<jojobot_domain::clock::Clock>>>,
-    /// **A hook the served writes tell once each write has landed**, which a story arms to hold
-    /// a write inside its verb.
-    after: Option<Arc<dyn jojobot_domain::log::watch::Watch>>,
 }
 
 impl Story {
-    /// Serve a fresh jojobot over the log whose next write a story can hold inside its verb.
-    /// Hands back the double beside the story, because holding the write is the story's move.
-    pub async fn begin_over_a_store_that_can_go_away(bot: &str) -> (Self, Arc<Blindable>) {
-        let blind = Arc::new(Blindable::default());
-        let name = bot
-            .strip_prefix("bot:")
-            .expect("a bot handle carries its kind prefix");
-        let story = Self::spawn_with(
-            name,
-            World::fresh(),
-            Timing {
-                clock: jojobot_domain::clock::Clock::default(),
-                quiet_after: Some(jiff::SignedDuration::ZERO),
-                hand: None,
-                after: Some(blind.clone()),
-            },
-            None,
-        )
-        .await;
-        story.stand_up_the_bot().await;
-        (story, blind)
-    }
-
     /// Serve a fresh jojobot and stand the bot up, the way an operator would.
     ///
     /// **Wired exactly as the binary wires it**, decorator included: the store,
@@ -213,7 +132,6 @@ impl Story {
             bot,
             World::fresh(),
             Timing {
-                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -260,7 +178,6 @@ impl Story {
             bare,
             World::fresh(),
             Timing {
-                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -474,7 +391,6 @@ impl Story {
                 clock: jojobot_domain::clock::Clock::stating(day),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
                 hand: Some(hand.shared()),
-                after: None,
             },
             None,
         )
@@ -494,7 +410,6 @@ impl Story {
             bot,
             World::fresh(),
             Timing {
-                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: None,
@@ -518,7 +433,6 @@ impl Story {
             bot,
             World::fresh(),
             Timing {
-                after: None,
                 hand: None,
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(
@@ -548,6 +462,13 @@ impl Story {
     /// decided and saved while the first has made its reads and written nothing.
     pub fn holds_the_next_write(&self) -> Arc<HeldWrite> {
         let held = self.faults.held_write();
+        held.arm();
+        held
+    }
+
+    /// **Hold the next write of the memory inside its verb, once it has landed.**
+    pub fn holds_the_next_landed_write(&self) -> Arc<HeldWrite> {
+        let held = self.faults.landed_write();
         held.arm();
         held
     }
@@ -762,7 +683,6 @@ impl Story {
             &self.bot,
             self.world_for_a_restart().await,
             Timing {
-                after: None,
                 hand: None,
                 clock,
                 quiet_after: None,
@@ -826,7 +746,6 @@ impl Story {
             bot,
             world,
             Timing {
-                after: None,
                 hand: None,
                 clock,
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -882,7 +801,6 @@ impl Story {
             clock,
             quiet_after,
             hand,
-            after,
         } = timing;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -948,12 +866,6 @@ impl Story {
                 });
                 let writes = match hand {
                     Some(hand) => writes.on_a_clock_that_moves(hand),
-                    None => writes,
-                };
-                let writes = match after {
-                    Some(after) => {
-                        writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
-                    }
                     None => writes,
                 };
                 if push.is_some() {

@@ -57,7 +57,7 @@ impl Landed<'_> {
         &self,
         facts: impl IntoIterator<Item = &'a Fact>,
     ) -> Option<Layer> {
-        let known = self.or_left("possible_subject_note", self.now.rows());
+        let known = self.now.listed(None);
         let told = |lesson: &str| self.call.server.told(&self.call.caller, lesson);
         let (mut notes, mut lessons) = (Vec::new(), Vec::new());
         for fact in facts {

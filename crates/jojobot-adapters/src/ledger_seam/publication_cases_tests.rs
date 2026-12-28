@@ -19,9 +19,10 @@ use super::logstore_tests::{
     a_call, booted, creating, landed_under_alpha, writes_over_a_role, writes_with_a_bot_and_homer,
 };
 use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION};
+use crate::replica::StoredBatch;
 use crate::testing::log_harness::LogHarness;
 use crate::writer::Writer;
-use crate::writer::publish::{Change, Subscriber};
+use crate::writer::publish::Subscriber;
 
 const UNREADABLE_CLAIM: &[u8] = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
 
@@ -252,28 +253,20 @@ async fn a_delayed_commit_blocks_writes_until_it_ends_either_way() {
     }
 }
 
-/// What each delivery told, by the kind of change.
+/// Where each batch a delivery told ends in the log.
 #[derive(Default)]
-struct Told(Mutex<Vec<String>>);
+struct Told(Mutex<Vec<Position>>);
 
 #[async_trait]
 impl Subscriber for Told {
-    async fn changed(&self, changes: &[Change]) {
-        let mut told = self.0.lock().expect("told");
-        for change in changes {
-            told.push(match change {
-                Change::Appended(batch) => format!("appended {}", batch.range.last.0),
-                Change::Things {
-                    touched,
-                    names_changed,
-                } => format!("things {} {names_changed}", touched.len()),
-            });
-        }
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        let ends = batches.iter().map(|batch| batch.range.last);
+        self.0.lock().expect("told").extend(ends);
     }
 }
 
-/// **A batch the seam recovers from the log is published as renamed things of unknown reach,
-/// then as the batch**: after a lost confirmation and after a conflict alike.
+/// **A batch the seam recovers from the log is published once**: after a lost confirmation and
+/// after a conflict alike.
 #[tokio::test]
 async fn a_recovered_batch_is_published_after_a_lost_confirmation_and_after_a_conflict() {
     for conflict in [false, true] {
@@ -304,11 +297,7 @@ async fn a_recovered_batch_is_published_after_a_lost_confirmation_and_after_a_co
             })
             .await;
 
-        assert_eq!(
-            *told.0.lock().expect("told"),
-            ["things 0 true".to_string(), format!("appended {}", end.0)],
-            "conflict: {conflict}"
-        );
+        assert_eq!(*told.0.lock().expect("told"), [end], "conflict: {conflict}");
     }
 }
 

@@ -128,11 +128,13 @@ impl Jojobot {
         let bodies = args.include_bodies.unwrap_or(false);
         let limit = args.limit.map_or(DEFAULT_LIMIT, |limit| limit as usize);
         let offset = args.offset.map_or(0, |offset| offset as usize);
-        let reader = self.mail_reader(caller.as_ref().map(|caller| &caller.bot))?;
-        let sent = self
-            .reads
-            .mail(|post| Sent::of(&post, &sender, to.as_ref(), &reader, offset, limit));
-        let sent = sent.map_err(crate::answer::lane_error)?;
+        let asker = caller.as_ref().map(|caller| &caller.bot);
+        let sent = self.reads.mail(|post| {
+            let reader = self.mail_reader(post.claims, asker)?;
+            let sent = Sent::of(&post, &sender, to.as_ref(), &reader, offset, limit);
+            Ok((sent, reader))
+        });
+        let (sent, reader) = sent.flatten().map_err(crate::answer::lane_error)?;
         let rendered = sent.page.iter().map(|message| {
             if message.to.kind() == Some(EntityKind::PERSON) {
                 return (private_listing_json(message), None);

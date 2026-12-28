@@ -151,8 +151,11 @@ fn a_renewal_is_what_every_read_of_the_lease_serves() {
         Some(&at(RENEWED)),
         "the age is the renewal's"
     );
-    let holding =
-        |value: &str| state.keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None);
+    let holding = |value: &str| {
+        state
+            .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None)
+            .unwrap()
+    };
     assert_eq!(holding(RENEWED), vec![EntityId("role:alpha".to_string())]);
     assert!(
         holding(CLAIMED).is_empty(),

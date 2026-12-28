@@ -61,7 +61,7 @@ struct Deliveries(AtomicUsize);
 
 #[async_trait::async_trait]
 impl crate::writer::publish::Subscriber for Deliveries {
-    async fn changed(&self, _changes: &[crate::writer::publish::Change]) {
+    async fn applied(&self, _batches: &[Arc<crate::replica::StoredBatch>]) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -93,10 +93,7 @@ impl Rows {
             }),
             Clock::Real,
         )
-        .serialised_by(world.writer().serial())
-        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-            world.follower.clone(),
-        )));
+        .serialised_by(world.writer().serial());
         let delivered = Arc::new(Deliveries::default());
         world
             .writer()

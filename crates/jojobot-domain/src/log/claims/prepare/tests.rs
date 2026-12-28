@@ -702,8 +702,15 @@ fn a_number_under_a_collection_names_its_member_in_a_capture() {
 #[test]
 fn a_counter_member_is_judged_on_the_total_of_its_writes() {
     use crate::memory::types::{DeclaredType, Field};
-    let (state, _) = numbered_world();
+    let (mut state, _) = numbered_world();
     let declared = vec![DeclaredType::new("a-counter", vec![Field::summing("num")])];
+    apply(
+        &mut state,
+        &ClaimEvent::TypeDeclared {
+            kind: object("a-counter"),
+            declaration: declared[0].clone(),
+        },
+    );
     assert!(
         prepare(&state, &declared, &numbering("kettle", "0")).is_ok(),
         "the member keeps the total it holds"

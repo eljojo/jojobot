@@ -110,6 +110,9 @@ async fn a_claim_that_no_merge_lists_is_named() {
     otto.add("thing:theta", "Theta").await;
     otto.event_with("thing:gamma", "a thing said of gamma", json!({}), &[])
         .await;
+    let derived = json!({"subject": "thing:theta", "content": "worked out from it",
+                         "derived_from": "thing:gamma#f1"});
+    otto.call("capture", derived).await;
     story
         .merge_listing_no_claims("thing:gamma", "thing:theta")
         .await;
@@ -121,6 +124,19 @@ async fn a_claim_that_no_merge_lists_is_named() {
     let left_out = &read["objects"][0]["claims_left_out"];
     assert_eq!(left_out["count"], 1, "{read}");
     assert_eq!(left_out["claims"][0]["address"], "thing:gamma#f1", "{read}");
+
+    // Its address answers its own history and what was worked out from it. An edit by it is
+    // told where the thing went.
+    let history = json!({"history_record": "thing:gamma#f1"});
+    otto.call("recall", history)
+        .await
+        .says("a thing said of gamma");
+    let edit = json!({"address": "thing:gamma#f1", "content": "another thing said"});
+    otto.refused("update_fact", edit).await.says("thing:theta");
+    let built_on = json!({"built_on": "thing:gamma#f1"});
+    let built_on = otto.call("recall", built_on).await.json();
+    let claims = &built_on["built_on"]["claims"];
+    assert_eq!(claims[0]["address"], "thing:theta#f1", "{built_on}");
 }
 
 /// **A view whose stored `where` does not read answers a call that brings its

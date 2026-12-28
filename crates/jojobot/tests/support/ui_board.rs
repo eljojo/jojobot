@@ -367,7 +367,7 @@ impl LogBoard {
 
     /// The reads of the State, which answer nothing while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
-        let writer = self.stack.harness.follower.writer();
+        let writer = self.stack.harness.writer();
         let lender = LentUnlessDown {
             port: writer.family_port(),
             down: self.state_down.clone(),

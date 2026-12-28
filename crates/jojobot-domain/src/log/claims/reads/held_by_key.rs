@@ -6,11 +6,11 @@
 
 use std::borrow::Cow;
 
-use super::super::{KeyId, ObjectBody, State};
+use super::super::{KeyId, State};
 use crate::log::ObjectId;
 use crate::memory::filter::{Filter, Leaf, Test};
 use crate::memory::readiness::{DEPENDS_ON, NEEDED_BY, needed_by_words};
-use crate::memory::{EntityId, EntityKind};
+use crate::memory::{EntityId, EntityKind, MemoryError};
 
 impl State {
     /// **The things a browse offers, borrowed**: every thing that is not archived and
@@ -21,29 +21,19 @@ impl State {
         &self,
         kind: Option<EntityKind>,
     ) -> impl Iterator<Item = (&ObjectId, &str)> + '_ {
-        self.objects
-            .iter()
-            .filter_map(move |(object, body)| self.offered(object, body, kind))
-    }
-
-    /// One thing as [`State::browse`] offers it, or `None` for one it leaves out.
-    fn offered<'a>(
-        &'a self,
-        object: &'a ObjectId,
-        body: &ObjectBody,
-        kind: Option<EntityKind>,
-    ) -> Option<(&'a ObjectId, &'a str)> {
-        #[cfg(test)]
-        State::note_visit();
-        #[cfg(test)]
-        State::note_recall_visit(object);
-        if body.archived || self.redirects.contains_key(object) {
-            return None;
-        }
-        let handle = self.own_handle_str(object)?;
-        let found = EntityKind::from_token(handle.split_once(':')?.0)?;
-        kind.is_none_or(|wanted| wanted == found)
-            .then_some((object, handle))
+        self.objects.iter().filter_map(move |(object, body)| {
+            #[cfg(test)]
+            State::note_visit();
+            #[cfg(test)]
+            State::note_recall_visit(object);
+            if body.archived || self.redirects.contains_key(object) {
+                return None;
+            }
+            let handle = self.own_handle_str(object)?;
+            let found = EntityKind::from_token(handle.split_once(':')?.0)?;
+            kind.is_none_or(|wanted| wanted == found)
+                .then_some((object, handle))
+        })
     }
 
     /// **The things `tree` can keep, read from the postings**: every thing it keeps and
@@ -118,7 +108,10 @@ impl State {
             Some(_) => None,
             // **`needed_by` is worked out where nothing holds it**, as the read
             // of the thing works it out.
-            None if key == NEEDED_BY => return self.needed_by_value(object).map(Cow::Owned),
+            None if key == NEEDED_BY => {
+                let needing = self.needing(object);
+                return (!needing.is_empty()).then(|| Cow::Owned(needed_by_words(&needing)));
+            }
             None => Some(self.supplied_value(object, key)?),
         };
         // **A renewal is served over the value beneath it**, the build's default
@@ -138,22 +131,16 @@ impl State {
         })
     }
 
-    /// **The things a browse offers that this State does not decide a read of**: a
-    /// thing a merge loop damaged, which only the store answers. A holder query
-    /// leaves them to the store.
-    pub fn declined_among(&self, kind: Option<EntityKind>) -> Vec<EntityId> {
-        if self.merge_damage.is_empty() {
-            return Vec::new();
-        }
-        self.browse(kind)
-            .filter(|(object, _)| self.reads_from_the_store(object))
-            .map(|(_, handle)| EntityId(handle.to_string()))
-            .collect()
-    }
-
     /// **The things whose fields hold a leaf**, in handle order: a thing a browse
-    /// offers, of `kind` when one is named, whose `key` meets `test`.
-    pub fn keys_holding(&self, key: &str, test: &Test, kind: Option<EntityKind>) -> Vec<EntityId> {
+    /// offers, of `kind` when one is named, whose `key` meets `test`. A damaged thing among them
+    /// refuses the question, because nobody can say what it holds.
+    pub fn keys_holding(
+        &self,
+        key: &str,
+        test: &Test,
+        kind: Option<EntityKind>,
+    ) -> Result<Vec<EntityId>, MemoryError> {
+        self.readable_kind(kind)?;
         let key = key.trim();
         let mut held: Vec<EntityId> = self
             .browse(kind)
@@ -164,7 +151,7 @@ impl State {
             .map(|(_, handle)| EntityId(handle.to_string()))
             .collect();
         held.sort();
-        held
+        Ok(held)
     }
 
     /// **The things whose `depends_on` holds this one now**, by handle, in handle
@@ -177,12 +164,5 @@ impl State {
             .collect();
         needing.sort();
         needing
-    }
-
-    /// **What a thing is served under [`NEEDED_BY`]**, or `None` when nothing
-    /// needs it: such a thing carries no key.
-    fn needed_by_value(&self, object: &ObjectId) -> Option<String> {
-        let needing = self.needing(object);
-        (!needing.is_empty()).then(|| needed_by_words(&needing))
     }
 }

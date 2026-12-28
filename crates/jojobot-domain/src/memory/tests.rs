@@ -1559,144 +1559,29 @@ fn a_bot_over_its_seats_keeps_the_newest_rules_by_age_not_by_the_text_of_their_i
     assert_eq!(seats::unstar_to_fit(&text_order, 3), 0);
 }
 
-/// **A field value is served as the thing each link in it became.** The links are
-/// followed to the end of the merges by the one thing walk, a list that comes to
-/// name a thing twice names it once, and a value naming no folded thing is left
-/// as it was. A loop among the merges is the one error.
+/// **A field value is served as the thing each link in it became.** A list that comes to name a
+/// thing twice names it once, and a value naming no folded thing is left as it was.
 #[test]
-fn a_field_value_is_forwarded_to_the_end_of_the_merges() {
-    use claim_walk::MergeLoop;
-    let survivor_of = |pairs: &'static [(&'static str, &'static str)]| {
-        move |thing: &EntityId| -> Result<Option<EntityId>, MergeLoop> {
-            Ok(pairs
-                .iter()
-                .find(|(folded, _)| *folded == thing.as_str())
-                .map(|(_, survivor)| EntityId((*survivor).into())))
-        }
+fn a_field_value_is_forwarded_to_what_its_links_became() {
+    let survivor_of = |thing: &str| match thing {
+        "a" | "b" => "c".to_string(),
+        other => other.to_string(),
     };
     let marked = |ids: &[&str]| {
-        ids.iter()
-            .map(|id| marked_stored_handle(id))
-            .collect::<Vec<_>>()
-            .join(", ")
+        let marked: Vec<_> = ids.iter().map(|id| marked_stored_handle(id)).collect();
+        marked.join(", ")
     };
-    let chain: &'static [(&str, &str)] = &[("a", "b"), ("b", "c")];
-
-    assert_eq!(
-        forward_field_value(&marked(&["a"]), survivor_of(chain)),
-        Ok(Some(marked(&["c"]))),
-        "a link is followed through a survivor folded in its turn"
-    );
-    assert_eq!(
-        forward_field_value(&marked(&["a", "c", "z"]), survivor_of(chain)),
-        Ok(Some(marked(&["c", "z"]))),
-        "a list that comes to name a thing twice names it once"
-    );
-    assert_eq!(
-        forward_field_value(&marked(&["c", "z"]), survivor_of(chain)),
-        Ok(None),
-        "a value naming no folded thing is left as it was"
-    );
-    let looped: &'static [(&str, &str)] = &[("a", "b"), ("b", "a")];
-    assert_eq!(
-        forward_field_value(&marked(&["a"]), survivor_of(looped)),
-        Err(MergeLoop {
-            things: vec!["a".into(), "b".into()]
-        }),
-        "a loop among the merges is the one error"
-    );
-}
-
-/// **A survivor is named the folded display name and then its aliases, once
-/// each, leaving out a name the survivor already answers to, whatever its case,
-/// and a name repeated within the list.** Through a survivor folded in its turn,
-/// and for nobody that was folded away itself.
-#[test]
-fn a_survivor_is_named_each_folded_name_once() {
-    let row = |slug: &str, name: &str, aliases: &[&str], into: Option<&str>| {
-        let mut entity = thing(&format!("org:{slug}"), None);
-        entity.name = name.to_string();
-        entity.aliases = aliases.iter().map(|alias| alias.to_string()).collect();
-        entity.merged_into = into.map(|slug| EntityId(format!("org:{slug}")));
-        entity
-    };
-    let mut rows = vec![
-        row("kept", "Kept", &["Shared"], None),
-        row(
-            "spare",
-            "Spare",
-            &["SHARED", "Extra", "extra"],
-            Some("kept"),
-        ),
-        row("older", "Older", &["Ancient"], Some("spare")),
-        row("alone", "Alone", &["Solo"], None),
-    ];
-    with_folded_names(&mut rows).expect("no loop");
-    assert_eq!(
-        rows[0].folded_names,
-        ["Older", "Ancient", "Spare", "Extra"],
-        "the folded things come in handle order, each with its display name first; a name the survivor wears is skipped, a repeat is kept once, and what was folded into the folded thing is named too"
-    );
-    let mut reversed = rows.clone();
-    for row in &mut reversed {
-        row.folded_names.clear();
+    for (value, now) in [
+        (&["a"][..], &["c"][..]),
+        (&["a", "c", "z"], &["c", "z"]),
+        (&["c", "z"], &["c", "z"]),
+    ] {
+        assert_eq!(
+            forward_field_value(&marked(value), survivor_of),
+            marked(now),
+            "{value:?}"
+        );
     }
-    reversed.reverse();
-    with_folded_names(&mut reversed).expect("no loop");
-    let survivor = reversed
-        .iter()
-        .find(|row| row.id.as_str() == format!("org:{}", "kept"))
-        .expect("the survivor");
-    assert_eq!(
-        survivor.folded_names, rows[0].folded_names,
-        "the order does not follow the order the rows were listed in"
-    );
-    assert!(
-        rows[1].folded_names.is_empty(),
-        "a thing that was folded away is named for nobody: {:?}",
-        rows[1].folded_names
-    );
-    assert!(
-        rows[3].folded_names.is_empty(),
-        "nothing was folded into it"
-    );
-    assert_eq!(rows[0].aliases, ["Shared"], "no alias was moved");
-}
-
-/// **Things folded into each other are a loop, and no survivor is named for them.**
-/// The listing names the folded things on a survivor through the walk of what was
-/// folded in, and a loop among the rows is the walk's one error, naming the
-/// things in it. **Paired** with the same rows without the loop.
-#[test]
-fn a_loop_among_the_rows_is_the_one_error_and_not_a_survivor_named_for_it() {
-    let row = |slug: &str, name: &str, into: Option<&str>| {
-        let mut entity = thing(&format!("org:{slug}"), None);
-        entity.name = name.to_string();
-        entity.merged_into = into.map(|slug| EntityId(format!("org:{slug}")));
-        entity
-    };
-    let mut sound = vec![
-        row("kept", "Kept", None),
-        row("spare", "Spare", Some("kept")),
-    ];
-    with_folded_names(&mut sound).expect("rows that end name their survivor");
-    assert_eq!(sound[0].folded_names, ["Spare"]);
-
-    // The spare thing and the older one are each folded into the other.
-    let mut looped = vec![
-        row("kept", "Kept", None),
-        row("spare", "Spare", Some("older")),
-        row("older", "Older", Some("spare")),
-    ];
-    let refused = with_folded_names(&mut looped);
-    let Err(found) = refused else {
-        panic!("a loop among the rows named a survivor: {looped:?}");
-    };
-    assert_eq!(
-        found.things.len(),
-        2,
-        "the two things in the loop are named, and no more: {found:?}"
-    );
 }
 
 /// **A ceiling is a whole number of zero or more, and anything else is refused

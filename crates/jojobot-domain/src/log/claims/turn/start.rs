@@ -244,7 +244,7 @@ impl Turn<'_> {
         if start.claim.is_some() {
             return Ok(start.claim.clone());
         }
-        let carried = Reads::fields_from(&self.now, &start.bot)?.remove(memory::CLAIMS_ROLE);
+        let carried = self.now.fields_of(&start.bot)?.remove(memory::CLAIMS_ROLE);
         Ok(carried
             .map(|role| role.trim().to_string())
             .filter(|role| !role.is_empty()))
@@ -291,13 +291,12 @@ impl Turn<'_> {
             _ => None,
         };
         let sent = start.agent.as_deref();
-        let requests = Reads::keys_holding_from(
-            &self.now,
+        let requests = self.now.keys_holding(
             bot_request::TARGET_BOT,
             &Test::Equals(start.bot.to_string()),
             EntityKind::from_token(bot_request::KIND),
         )?;
-        let fields = |thing: EntityId| Ok((thing.clone(), Reads::fields_from(&self.now, &thing)?));
+        let fields = |thing: EntityId| Ok((thing.clone(), self.now.fields_of(&thing)?));
         let requests = requests
             .into_iter()
             .map(fields)

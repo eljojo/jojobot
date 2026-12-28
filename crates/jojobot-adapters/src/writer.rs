@@ -94,7 +94,7 @@ impl Default for Writer {
 }
 
 impl Writer {
-    /// Read every change this writer publishes, after the State holds it, for as
+    /// Read every batch this writer publishes, after the State holds it, for as
     /// long as the caller keeps the subscriber alive. **The publication never
     /// owns a subscriber:** one that holds this writer would close a cycle back
     /// to it, and the instance could not release its writer.
@@ -102,10 +102,10 @@ impl Writer {
         self.0.publication.subscribe_borrowed(subscriber);
     }
 
-    /// Record a change the State just applied. The writer delivers it once,
+    /// Record a batch the State just applied. The writer delivers it once,
     /// when the write that made it has finished.
-    pub(crate) fn publish(&self, change: publish::Change) {
-        self.0.publication.record(change);
+    pub(crate) fn publish(&self, batch: Arc<crate::replica::StoredBatch>) {
+        self.0.publication.record(batch);
     }
 
     /// **End the native connection and hold its lock**, on a connection of its own: what the old

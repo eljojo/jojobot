@@ -158,7 +158,7 @@ impl Turn<'_> {
         self.admit(events);
         let lifted = memory::Override::new(request.token.as_deref(), request.reason.as_deref());
         if let Some(reason) = lifted.kept_reason() {
-            let held = Reads::fields_from(&self.now, to)?;
+            let held = self.now.fields_of(to)?;
             let held = held.get(guard::TOLD_APART_BY).map(String::as_str);
             let name = entity_named(&self.now, to.as_str())?.name;
             let run = self.run.as_ref().map(|run| run.0.as_str());

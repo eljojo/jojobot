@@ -428,11 +428,7 @@ impl State {
     /// merged object's follows it to its survivor. `None` for a spelling no object
     /// ever wore.
     pub fn canonical_handle(&self, spelling: &str) -> Option<crate::memory::EntityId> {
-        let object = match self.resolve(spelling) {
-            Some(object) => object,
-            None => self.survivor(self.retired_addresses.get(spelling)?),
-        };
-        self.handle_of(object)
+        self.handle_of(self.survivor(self.wearer_of(spelling)?))
     }
 
     /// **The record created under a home and a label**, as the store's rows file it:
@@ -461,14 +457,7 @@ impl State {
     /// survivor.
     pub fn claim_at(&self, address: &str) -> Option<Located> {
         let (spelling, label) = address.rsplit_once('#')?;
-        let object = match self.resolve(spelling) {
-            Some(object) => object,
-            None => self.survivor(self.retired_addresses.get(spelling)?),
-        };
-        let record = self
-            .indexes
-            .labels
-            .get(&(object.clone(), label.to_string()))?;
+        let record = self.labelled(self.wearer_of(spelling)?, label)?;
         let home = self.survivor(&self.records.get(record)?.claim.home).clone();
         Some(Located {
             record: record.clone(),
@@ -476,39 +465,10 @@ impl State {
         })
     }
 
-    /// **The claim an address minted before a merge names**: the label a merge gave
-    /// the claim it moved, when the spelling is a folded thing's and the merge listed
-    /// that label. Asked by a write: an edit through the address a claim was made
-    /// under changes that claim, not the survivor's own claim at the same label.
-    /// `None` when no merge listed it, and the plain reading stands.
-    pub fn claim_at_before_merges(&self, address: &str) -> Option<Located> {
-        let (spelling, label) = address.rsplit_once('#')?;
-        let named = match self.addresses.get(spelling) {
-            Some(object) => object,
-            None => self.retired_addresses.get(spelling)?,
-        };
-        let mut at = named.clone();
-        let mut label = label.to_string();
-        let mut moved = false;
-        while let Some(entry) = self.merge_log.iter().find(|entry| entry.folded == at) {
-            if let Some((_, new)) = entry.relabelled.iter().find(|(old, _)| *old == label) {
-                label = new.clone();
-                moved = true;
-            }
-            at = entry.survivor.clone();
-        }
-        if !moved {
-            return None;
-        }
-        let record = self
-            .indexes
-            .labels
-            .get(&(self.survivor(&at).clone(), label))?;
-        let home = self.survivor(&self.records.get(record)?.claim.home).clone();
-        Some(Located {
-            record: record.clone(),
-            home,
-        })
+    /// The claim that holds a label on an object, or on the one it was folded into.
+    pub(super) fn labelled(&self, home: &ObjectId, label: &str) -> Option<&RecordId> {
+        let at = (self.survivor(home).clone(), label.to_string());
+        self.indexes.labels.get(&at)
     }
 
     // The hooks `apply` calls. Each keeps the maps above with the change.

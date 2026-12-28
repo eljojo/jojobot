@@ -211,7 +211,7 @@ pub fn prepare_rename(
     }
     let events = events(state, &object, request, &renamed);
     if let Some(parent) = &parent {
-        reparent_numbers(state, declared, &object, parent, &events)?;
+        reparent_numbers(state, &object, parent, &events)?;
     }
     Ok(events)
 }
@@ -234,8 +234,10 @@ fn screens(
     renamed: &Entity,
     parent: Option<&EntityId>,
 ) -> Result<(), MemoryError> {
-    let known = state.listing();
-    let earlier_selves = memory::folded_into(&request.from, &known).unwrap_or_default();
+    let known = state.listing(None);
+    let own = state.resolve(&request.from.0).into_iter();
+    let folded = own.flat_map(|own| state.folded_into(own));
+    let earlier_selves: Vec<_> = folded.filter_map(|it| state.own_handle_of(it)).collect();
     let others: Vec<Entity> = known
         .into_iter()
         .filter(|row| row.id != request.from && !earlier_selves.contains(&row.id))
@@ -308,7 +310,6 @@ fn retype_fits(
 /// at or above the new parent.
 fn reparent_numbers(
     state: &State,
-    declared: &[DeclaredType],
     object: &ObjectId,
     parent: &EntityId,
     events: &[ClaimEvent],
@@ -345,7 +346,6 @@ fn reparent_numbers(
         if let Some(refused) = numbering::compare(
             state,
             after,
-            declared,
             scope,
             &subtree,
             &Default::default(),

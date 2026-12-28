@@ -17,12 +17,12 @@ use super::dsl::Story;
 #[tokio::test]
 async fn a_resend_made_while_the_first_call_is_still_inside_the_verb_waits_and_then_finds_the_write()
  {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let s = story.session().await;
     s.add("person:milhouse", "Milhouse").await;
 
     // ── the first call has reached the store and is not yet in the image ────
-    let gate = store.holds_the_next_write();
+    let gate = story.holds_the_next_landed_write();
     let write = json!({
         "subject": "person:milhouse",
         "content": "allergic to shellfish",
@@ -65,14 +65,14 @@ async fn a_resend_made_while_the_first_call_is_still_inside_the_verb_waits_and_t
 
 #[tokio::test]
 async fn a_resend_on_another_connection_waits_for_the_first_call_too() {
-    let (story, store) = Story::begin_over_a_store_that_can_go_away("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     let s = story.session().await;
     s.add("person:milhouse", "Milhouse").await;
     // A real client opens a connection for each call, and the server builds a
     // handler for each of them.
     let again = story.on_a_fresh_connection(&s).await;
 
-    let gate = store.holds_the_next_write();
+    let gate = story.holds_the_next_landed_write();
     let write = json!({
         "subject": "person:milhouse",
         "content": "allergic to shellfish",

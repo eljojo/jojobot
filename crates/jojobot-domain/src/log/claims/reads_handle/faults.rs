@@ -19,14 +19,10 @@ pub(super) struct Faults {
 }
 
 impl Faults {
-    pub(super) fn named(&self, read: &'static str) -> Result<(), MemoryError> {
-        self.read.as_ref().map_or(Ok(()), |fault| fault(read))
-    }
-
-    pub(super) fn named_of(&self, read: &'static str, subject: &str) -> Result<(), MemoryError> {
-        self.subject
-            .as_ref()
-            .map_or(Ok(()), |fault| fault(read, subject))
+    pub(super) fn asked(&self, read: &'static str, about: Option<&str>) -> Result<(), MemoryError> {
+        self.read.as_ref().map_or(Ok(()), |fault| fault(read))?;
+        let subject = self.subject.as_ref().zip(about);
+        subject.map_or(Ok(()), |(fault, about)| fault(read, about))
     }
 }
 
@@ -50,14 +46,5 @@ impl Reads {
     ) -> Reads {
         self.faults.subject = Some(Arc::new(fault));
         self
-    }
-
-    /// The scope a collection numbers, over the things a case lists.
-    pub fn numbered_scope(
-        &self,
-        collection: &EntityId,
-        all: &[Entity],
-    ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-        self.at(|state| numbered_scope_in(state, collection, all))?
     }
 }

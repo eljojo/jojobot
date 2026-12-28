@@ -67,7 +67,9 @@ fn every_read_serves_a_survivor_under_its_own_handle() {
             ]),
     );
     let gamma = EntityId("person:gamma".into());
-    let handles: Vec<String> = state.entities().iter().map(|e| e.id.to_string()).collect();
+    let listed = state.listing(None).into_iter();
+    let standing = listed.filter(|row| row.merged_into.is_none());
+    let handles: Vec<String> = standing.map(|row| row.id.to_string()).collect();
     assert_eq!(handles, ["person:gamma"]);
     assert!(state.entity(&gamma).is_some(), "the survivor is served");
     let fact = state.fact(&record("k1/f1")).unwrap();

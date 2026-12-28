@@ -77,12 +77,13 @@ impl Turn<'_> {
         key: &str,
         value: &str,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        Reads::keys_holding_from(&self.now, key, &Test::Equals(value.into()), Some(kind))
+        self.now
+            .keys_holding(key, &Test::Equals(value.into()), Some(kind))
     }
 
     /// Where each key of a record jojobot keeps is written.
     fn kept(&self, thing: &EntityId) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
-        Reads::backing_from(&self.now, thing)
+        self.now.backing_of(thing)
     }
 
     /// **A record jojobot makes for itself**, under a name nothing has.
@@ -146,7 +147,7 @@ impl Turn<'_> {
         let mut voided = 0;
         let live = [VoucherState::Held, VoucherState::Issued].map(VoucherState::as_token);
         for held in self.holding(EntityKind::VOUCHER, voucher::HOLDER, run)? {
-            let state = Reads::fields_from(&self.now, &held)?.remove(voucher::STATE);
+            let state = self.now.fields_of(&held)?.remove(voucher::STATE);
             if state.is_some_and(|state| live.contains(&state.as_str())) {
                 let void = (voucher::STATE, VoucherState::Void.as_token().to_string());
                 self.rewrite(&held, voucher::STATE, [void])?;
@@ -232,9 +233,7 @@ impl Turn<'_> {
                 .chain(self.now.chart_heads(true));
             return Ok(Claim::Archived(may.collect()));
         }
-        let fields = held
-            .map(|_| Reads::fields_from(&self.now, &object))
-            .transpose()?;
+        let fields = held.map(|_| self.now.fields_of(&object)).transpose()?;
         let lease = role_state(fields.as_ref());
         let (holder, since) = (lease.holder.as_deref(), lease.claimed_at);
         let claimed = session::claim_role(&run.0, holder, since, self.at, session::LEASE_FRESHNESS);

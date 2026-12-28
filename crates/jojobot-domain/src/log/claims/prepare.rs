@@ -172,25 +172,6 @@ pub(super) fn edge_named(state: &State, edge: &Edge) -> Result<(String, ObjectId
     Ok((edge.shape.to_string(), object))
 }
 
-/// **A write to a thing whose chain a merge loop damaged is refused**, by a capture and
-/// by an edit alike: the damage is a person's to repair, and the answer names the
-/// things in the loop (rule 130). `home` is the thing the write lands on.
-pub(super) fn refuses_a_merge_loop(state: &State, home: &ObjectId) -> Option<MemoryError> {
-    if !state.in_merge_damage(home) {
-        return None;
-    }
-    let named = state.merge_damage_named(home);
-    let among = named
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(MemoryError::StoredDamage {
-        what: format!("merge events lead back to where they began, among {among}"),
-        things: named,
-    })
-}
-
 /// **A key jojobot writes itself is not a caller's to send**, and neither is the end of a need
 /// that a read works out from the other end.
 pub(super) fn refuses_a_key_of_ours(fact: &NewFact) -> Option<MemoryError> {

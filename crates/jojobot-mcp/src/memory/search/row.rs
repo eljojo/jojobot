@@ -29,7 +29,7 @@ impl Shown<'_> {
         };
         let mut row = match &hit.found {
             Found::Thing(thing) => {
-                let holds = Reads::fields_from(now, &thing.id).unwrap_or_default();
+                let holds = now.fields_of(&thing.id).unwrap_or_default();
                 let typed = self.query.typed.as_ref();
                 let answers = typed.and_then(|(declared, _)| declared.matched_by(&holds));
                 let mut row = entity_json(thing);
@@ -111,7 +111,7 @@ impl Shown<'_> {
             "alternateName": home.as_ref().map(|home| &home.aliases),
         });
         if document::is_section(claim) {
-            let holds = Reads::fields_from(now, &claim.home).unwrap_or_default();
+            let holds = now.fields_of(&claim.home).unwrap_or_default();
             row["document"] = json!({
                 "handle": claim.home.as_str(),
                 "name": name,

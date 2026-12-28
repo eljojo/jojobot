@@ -18,11 +18,14 @@ pub struct CommitFaults {
     refusing_counts: AtomicBool,
     stopped: Mutex<Option<Stopped>>,
     held_write: Arc<HeldWrite>,
+    landed_write: Arc<HeldWrite>,
 }
 
-/// **One write a story holds where it enters the writer's queue**: after its verb has made
-/// every read it makes outside the writer, and before the writer decides it. A call sent
-/// while it is held is decided and saved first.
+/// **One write a story holds**, at one of two places. Where it enters the writer's queue, it has
+/// made every read its verb makes outside the writer and the writer has not decided it, so a
+/// call sent while it is held is decided and saved first. Where it has landed, it is in the log
+/// and its call has not answered, so a resend of it arrives while the first is in flight, and a
+/// second write waits behind it in the writer's queue.
 #[derive(Default)]
 pub struct HeldWrite {
     armed: AtomicBool,
@@ -31,12 +34,12 @@ pub struct HeldWrite {
 }
 
 impl HeldWrite {
-    /// The next write that reaches the writer's queue waits there.
+    /// The next write that reaches this place waits there.
     pub fn arm(&self) {
         self.armed.store(true, Ordering::SeqCst);
     }
 
-    /// What every write passes on its way into the queue. Only the one armed for waits.
+    /// What every write passes at this place. Only the one armed for waits.
     pub async fn pass(&self) {
         if self.armed.swap(false, Ordering::SeqCst) {
             self.reached.notify_one();
@@ -71,9 +74,14 @@ fn store() -> LogError {
 }
 
 impl CommitFaults {
-    /// The hold the served writes pass through.
+    /// The hold the served writes pass on their way into the writer's queue.
     pub fn held_write(&self) -> Arc<HeldWrite> {
         self.held_write.clone()
+    }
+
+    /// The hold a write passes once it has landed.
+    pub fn landed_write(&self) -> Arc<HeldWrite> {
+        self.landed_write.clone()
     }
 
     /// Every batch of session counts fails from now on, or is taken again.
@@ -171,7 +179,16 @@ impl FamilyPort for FaultingPort {
     async fn submit(&self, members: Vec<Member>, at: jiff::Timestamp) -> Result<(), LogError> {
         match self.faults.meets(&members) {
             Some(error) => Err(error),
-            None => self.inner.submit(members, at).await,
+            None => {
+                let claims = members
+                    .iter()
+                    .any(|member| matches!(member, Member::Claims(_)));
+                self.inner.submit(members, at).await?;
+                if claims {
+                    self.faults.landed_write.pass().await;
+                }
+                Ok(())
+            }
         }
     }
 }

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{Moment, Reads, Thing};
-use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, MemoryError, kinds, mention};
+use jojobot_domain::log::claims::{Moment, Thing};
+use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, MemoryError, kinds};
 
 /// One time a bot said what it was working on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,20 +37,13 @@ pub fn declarations(
 
 fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declaration>, MemoryError> {
     let now = bot.now;
-    let writes = bot.key_writes(kinds::WORKING_ON)?;
+    let writes = bot.key_writes(kinds::WORKING_ON);
     let live_on = bot.fields()?.remove(kinds::WORKING_ON);
     let mut found = Vec::new();
     for (at, write) in writes.iter().enumerate() {
-        // A stored link holds the permanent id of the thing, behind its mark.
-        let Some(stored) = &write.value else { continue };
-        let named = match stored.strip_prefix(mention::MARK) {
-            Some(badge) => Some(ObjectId(badge.into())),
-            None => now.resolve(stored).cloned(),
-        };
-        let Some(on) = named.map(|named| now.survivor(&named).clone()) else {
-            continue;
-        };
-        let Some(handle) = now.handle(&on).filter(|_| things.contains(&on)) else {
+        let on = write.value.as_ref().and_then(|named| now.resolve(named));
+        let on = on.filter(|on| things.contains(*on));
+        let Some(handle) = on.and_then(|on| now.handle(on)) else {
             continue;
         };
         let run = match &write.run {
@@ -78,7 +71,7 @@ fn run_of_its_claim(
     at: usize,
 ) -> Result<Option<String>, MemoryError> {
     let claim = &writes[0].fact;
-    let chain = Reads::claim_history_from(now, claim)?;
+    let chain = now.wordings_at(claim)?;
     let one_claim = writes.iter().all(|write| &write.fact == claim);
     let line_up = one_claim && chain.len() == writes.len();
     Ok(chain

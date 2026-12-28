@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 
 use super::{Key, stems};
-use crate::log::claims::{Reads, State as Claims};
+use crate::log::claims::State as Claims;
 use crate::log::mail::Post;
 use crate::log::projection::FamilyView;
 use crate::log::{ObjectId, RecordId};
@@ -57,7 +57,7 @@ pub(super) fn hit(
         },
         Key::Page(object) => {
             let handle = claims.own_handle(object);
-            let page = handle.map(|handle| Reads::page_from(claims, &handle));
+            let page = handle.map(|handle| claims.page_of(&handle, false));
             let page = page.transpose()?.flatten();
             let Some((thing, text)) = page.and_then(|page| Some((page.entity?, page.prose))) else {
                 return Ok(None);
@@ -66,7 +66,7 @@ pub(super) fn hit(
         }
         Key::Claim(record) => {
             let address = claims.fact(record).map(|claim| claim.address());
-            let claim = address.map(|address| Reads::claim_from(claims, &address));
+            let claim = address.map(|address| claims.claim_served_at(&address));
             let Some(claim) = claim.transpose()?.flatten() else {
                 return Ok(None);
             };

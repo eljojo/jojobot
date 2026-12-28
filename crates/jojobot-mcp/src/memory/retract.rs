@@ -7,7 +7,7 @@ mod descriptions;
 
 use super::thing::{Unread, changing};
 use super::*;
-use jojobot_domain::log::claims::{Reads, turn::Turn};
+use jojobot_domain::log::claims::turn::Turn;
 use serde_json::json;
 
 /// Arguments to `retract`.
@@ -98,12 +98,12 @@ impl Jojobot {
         let date = call.day(args.recorded_at.as_deref()).await?;
         let (named, reason) = (address.clone(), args.reason.clone());
         let decide = move |turn: &mut Turn<'_>| {
-            let home = Reads::served_address_in(&turn.now, &named)?.home;
+            let home = turn.now.address_now(&named)?.home;
             let change = changing(turn, &home, Unread::Refuses, |turn, home| {
                 let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
                 Ok((home.clone(), [turn.fact(&retracted)?, turn.fact(&record)?]))
             })?;
-            let built_on = Reads::built_on_from(&turn.now, &change.done[0].address())?;
+            let built_on = turn.now.claims_built_on(&change.done[0].address())?;
             let landed = json!({"address": change.done[0].address().to_string()}).to_string();
             Ok(((change, built_on), landed))
         };

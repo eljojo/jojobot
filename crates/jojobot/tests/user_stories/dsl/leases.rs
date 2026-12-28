@@ -49,7 +49,6 @@ impl Story {
             &self.bot,
             self.world_for_a_restart().await,
             Timing {
-                after: None,
                 hand: None,
                 clock,
                 quiet_after: Some(

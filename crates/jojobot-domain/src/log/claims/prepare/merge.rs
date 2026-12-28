@@ -223,20 +223,14 @@ fn plan_of(
 /// the place of a section.
 fn place_the_folded_records(
     state: &State,
-    declared: &[DeclaredType],
     plan: &MergePlan,
     folded_handle: &EntityId,
 ) -> Result<Placement, MemoryError> {
     if !memory::entries::places_its_records(folded_handle.kind()) {
         return Ok((Vec::new(), Vec::new()));
     }
-    let claims_of = |object: &ObjectId| -> Vec<Fact> {
-        state
-            .document_scan(object, declared)
-            .map(|scan| scan.facts)
-            .unwrap_or_default()
-    };
-    let (survivor_records, folded_records) = (claims_of(&plan.survivor), claims_of(&plan.folded));
+    let survivor_records = state.facts_homed_on(&plan.survivor);
+    let folded_records = state.facts_homed_on(&plan.folded);
     let is_list = folded_handle.kind() == Some(memory::EntityKind::LIST);
     // An entry of a list carries nothing on, so a list hands over no map.
     let moves: &[_] = if is_list { &[] } else { &plan.moves };
@@ -298,7 +292,7 @@ pub fn prepare_merge(
     // refused only after the merge has been judged: a merge that breaks a rule is
     // told that rule and not the place of a section.
     let first = plan_of(state, &folded_object, &survivor_object, None);
-    let placement = place_the_folded_records(state, declared, &first, folded);
+    let placement = place_the_folded_records(state, &first, folded);
     // The merge is judged over the State its event leaves, and the writes the
     // placement appends are not in that State yet.
     refuses_what_the_merge_leaves(state, declared, &first)?;
@@ -529,8 +523,8 @@ fn refuses_what_the_merge_leaves(
     for scope in &scopes {
         let (container, key) = scope;
         if *container == plan.folded && survivor_key.as_ref() == Some(key) {
-            let folded = super::numbering::collection(state, declared, &plan.folded, key);
-            let survivor = super::numbering::collection(state, declared, survivor, key);
+            let folded = super::numbering::collection(state, &plan.folded, key);
+            let survivor = super::numbering::collection(state, survivor, key);
             if let Some(refused) =
                 crate::memory::numbered::refuses_issued_by_both(&folded, &survivor)
             {
@@ -541,7 +535,6 @@ fn refuses_what_the_merge_leaves(
         if let Some(refused) = super::numbering::compare(
             state,
             &after,
-            declared,
             scope,
             &touched,
             &Default::default(),
@@ -552,7 +545,7 @@ fn refuses_what_the_merge_leaves(
     }
     if survivor_key.is_none()
         && after.numbers_by(survivor).is_some()
-        && let Some(refused) = super::numbering::own_change(state, &after, declared, survivor)
+        && let Some(refused) = super::numbering::own_change(state, &after, survivor)
     {
         return Err(refused);
     }

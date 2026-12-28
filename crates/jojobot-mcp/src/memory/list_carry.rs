@@ -8,7 +8,7 @@
 //! from here (rule 498), so the two cannot teach it differently. Nothing is stored: the open state is read from the entries
 //! after the ticks landed.
 
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::entries::{self, Setting};
 
 use super::*;
@@ -28,7 +28,7 @@ pub(super) fn carry_line(
     now: &State,
     list: &EntityId,
 ) -> Result<Option<&'static str>, MemoryError> {
-    let fields = Reads::fields_from(now, list)?;
+    let fields = now.fields_of(list)?;
     let covers = fields.get("covers").map(|covers| covers.trim());
     if covers
         .and_then(jojobot_domain::memory::types::period_span)
@@ -36,7 +36,7 @@ pub(super) fn carry_line(
     {
         return Ok(None);
     }
-    let held = Reads::recall_from(now, list)?;
+    let held = now.claims_of(list)?;
     let seen = entries::view(&held, Setting::of(&fields));
     let open = seen.states.values().any(|state| *state == entries::OPEN);
     Ok(open.then_some(CARRY_LINE))

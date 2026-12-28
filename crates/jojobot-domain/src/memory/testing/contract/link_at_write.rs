@@ -295,8 +295,6 @@ pub async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &LogMemory
     for (id, name) in [(&old, "History"), (&survivor, "Survivor")] {
         super::support::add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
     }
-    let old_mark = crate::memory::marked_stored_handle(&badge_of(store, &old).await);
-    let survivor_mark = crate::memory::marked_stored_handle(&badge_of(store, &survivor).await);
     let claim = written(
         store,
         &holder,
@@ -413,9 +411,9 @@ pub async fn mixed_rename_reuse_and_merge_preserve_the_history(store: &LogMemory
             .into_iter()
             .map(|word| {
                 Some(if stage == 3 {
-                    format!("{word}, {survivor_mark}, {word}")
+                    format!("{word}, {survivor}, {word}")
                 } else {
-                    format!("{word}, {old_mark}, {word}, {survivor_mark}")
+                    format!("{word}, {current}, {word}, {survivor}")
                 })
             })
             .collect();

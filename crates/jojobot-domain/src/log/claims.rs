@@ -1207,34 +1207,6 @@ impl State {
             .unwrap_or_else(|| crate::memory::EntityId(object.0.clone()))
     }
 
-    /// **The things whose folded fields a declaration of `kind` moved**: those that hold a key
-    /// the kind named before or names now. The State folds them again when it applies the
-    /// declaration, so a layer that holds a copy of what they hold reads them again.
-    pub fn holders_of_declared_keys(
-        &self,
-        kind: &ObjectId,
-        declared: &DeclaredType,
-    ) -> Vec<crate::memory::EntityId> {
-        let mut keys: BTreeSet<String> = declared
-            .fields
-            .iter()
-            .map(|field| field.key.clone())
-            .collect();
-        for held in self.declarations.get(kind).into_iter().flatten() {
-            keys.extend(held.fields.iter().map(|field| field.key.clone()));
-        }
-        let subjects: BTreeSet<&ObjectId> = self
-            .streams
-            .keys()
-            .filter(|(_, key)| keys.contains(&key.0))
-            .map(|(subject, _)| subject)
-            .collect();
-        subjects
-            .into_iter()
-            .filter_map(|subject| self.handle(subject))
-            .collect()
-    }
-
     /// **The handle an object wears itself**, and not the survivor's it was merged into:
     /// [`handle`](State::handle) follows a merge, so a folded object answers the survivor's.
     /// A merge names both objects, and the folded one's own handle is the name the index
@@ -1620,32 +1592,6 @@ impl State {
         at
     }
 
-    /// **Whether a merge the log holds closed a loop on the thing's chain**: damage
-    /// a person repairs, which only the store answers as such.
-    pub fn in_merge_damage(&self, object: &ObjectId) -> bool {
-        self.merge_damage.contains_key(self.survivor(object))
-    }
-
-    /// **The handles of the things a damaging merge named**, for the person who
-    /// repairs it; empty when the object's chain is not damaged.
-    pub fn merge_damage_named(&self, object: &ObjectId) -> Vec<crate::memory::EntityId> {
-        let mut handles: Vec<_> = self
-            .merge_damage
-            .get(self.survivor(object))
-            .into_iter()
-            .flatten()
-            .filter_map(|thing| self.own_handle_of(thing).or_else(|| self.handle_of(thing)))
-            .collect();
-        handles.sort();
-        handles
-    }
-
-    /// **Whether a read of the object goes to the store**: a merge loop damaged its
-    /// chain.
-    pub fn reads_from_the_store(&self, object: &ObjectId) -> bool {
-        self.in_merge_damage(object)
-    }
-
     /// **The spellings an object answers to now**, in order.
     pub fn addresses_of(&self, object: &ObjectId) -> Vec<String> {
         self.addresses
@@ -2009,7 +1955,6 @@ impl State {
     }
 }
 
-mod after_append;
 pub mod capture_write;
 #[cfg(any(test, feature = "testing"))]
 mod counters;
@@ -2033,7 +1978,6 @@ mod who;
 mod writes_handle;
 pub use moment::{Among, Dropped, LeftOut, Moment, Passes, Picked, Reached, Thing, Unlicensed};
 pub use reads::Written;
-pub(crate) use reads_handle::stored_chain_in;
 pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
 #[cfg(any(test, feature = "testing"))]
 pub use writes_handle::tried;

@@ -4,95 +4,56 @@
 //! the store's read runs ([`memory::folded_backing`], [`memory::folded_ages`]):
 //! the value and what stands behind it cannot come from two passes that disagree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 
-use super::{
-    ClaimBody, FieldValue, KeyId, ObjectBody, ObjectVersion, ObservedWrite, Record, Revision,
-    State, Write,
-};
+use super::{ClaimBody, FieldValue, KeyId, ObjectBody, Record, Revision, State, Write};
+use crate::actor::Actor;
 use crate::log::{ObjectId, RecordId};
 use crate::memory::{
-    self, EntityId, FactAddress, FactId, FieldBacking, FieldWrite, KeyTrails, RecordFieldWrite,
-    WriteClass, types::DeclaredType,
+    self, EntityId, FactAddress, FactId, FieldBacking, FieldWrite, WriteClass, types::DeclaredType,
 };
 
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 
+/// A claim as the State keeps it, with its id.
+type Filed<'a> = (&'a RecordId, &'a Record);
+
 impl State {
-    /// **The address a claim is served at when the State does not hold its record.** A
-    /// claim the import carried as written points at a record nothing holds, by the
-    /// id it was filed under: the home the claim was filed on and its local id. The
-    /// local id has no `/` in it, so the last one splits them. The home is served
-    /// under the handle its object wears now when the State holds that object, as
-    /// the store serves a stored home, and as filed when it holds none. An id that
-    /// is not of that shape is no address.
-    fn filed_address(&self, record: &RecordId) -> Option<FactAddress> {
-        let (home, local) = record.0.rsplit_once('/')?;
-        let home = self
-            .handle_of(&ObjectId(home.to_string()))
-            .unwrap_or_else(|| EntityId(home.to_string()));
-        Some(FactAddress::new(home, FactId(local.to_string())))
+    /// A thing's own row, under the handle it wears: one folded into another names where it went.
+    /// `None` for one with no handle.
+    fn own_row(&self, object: &ObjectId) -> Option<memory::Entity> {
+        #[cfg(test)]
+        State::note_recall_visit(object);
+        let row = self.entity_row(self.objects.get(object)?, self.own_handle_of(object)?)?;
+        let mut row = self.overlaid_row(object, row);
+        let into = self.redirects.get(object);
+        row.merged_into = into.map(|survivor| self.handle_worn_by(survivor));
+        Some(row)
     }
 
-    /// **One thing as the guard and the measure read it**: the handle it answers
-    /// to now, its names and its parent as a handle. `None` for a thing folded
-    /// into another, which is served by its survivor, and for a thing with no
-    /// handle.
-    fn entity_of(&self, object: &ObjectId, body: &ObjectBody) -> Option<memory::Entity> {
-        if self.redirects.contains_key(object) {
-            return None;
-        }
+    /// **The row of one thing, with the names it answers to for what was folded into it**: each
+    /// folded thing's name and then its aliases, in the order of their handles, without a name the
+    /// thing answers to already, whatever its case.
+    pub(in crate::log) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
         #[cfg(test)]
         State::note_build();
-        let members = std::iter::once((object, body)).chain(
-            self.folded_under
-                .get(object)
-                .into_iter()
-                .flatten()
-                .filter_map(|folded| self.objects.get(folded).map(|body| (folded, body))),
-        );
-        self.named_rows(members)
-            .into_iter()
-            .find(|row| row.merged_into.is_none())
-    }
-
-    fn named_rows<'a>(
-        &self,
-        objects: impl IntoIterator<Item = (&'a ObjectId, &'a ObjectBody)>,
-    ) -> Vec<memory::Entity> {
-        let mut rows: Vec<_> = objects
-            .into_iter()
-            .filter_map(|(object, body)| {
-                #[cfg(test)]
-                State::note_recall_visit(object);
-                let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
-                row = self.overlaid_row(object, row);
-                row.merged_into = self
-                    .redirects
-                    .get(object)
-                    .map(|survivor| self.handle_worn_by(survivor));
-                Some(row)
-            })
-            .collect();
-        rows.sort_by(|a, b| a.id.cmp(&b.id));
-        // **The names the survivor answers to for what was folded into it**, by the one
-        // function every store names them with: each folded thing's name and then its
-        // aliases, in handle order, a name the survivor already answers to left out.
-        // A fold that loops names nobody, and the rows stay as they are.
-        let _ = memory::with_folded_names(&mut rows);
-        rows
-    }
-
-    /// The row of one object under the handle it wears itself, folded away or not.
-    pub(in crate::log) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
-        let body = self.objects.get(object)?;
-        match self.redirects.contains_key(object) {
-            true => self.named_rows([(object, body)]).pop(),
-            false => self.entity_of(object, body),
+        let mut row = self.own_row(object)?;
+        if row.merged_into.is_none() {
+            let folded = self.folded_into(object);
+            let mut folded: Vec<_> = folded.filter_map(|it| self.own_row(it)).collect();
+            folded.sort_by(|a, b| a.id.cmp(&b.id));
+            let names =
+                |row: &memory::Entity| std::iter::once(row.name.clone()).chain(row.aliases.clone());
+            let mut seen: BTreeSet<_> = names(&row).map(|name| name.to_lowercase()).collect();
+            let named = folded.iter().flat_map(names);
+            row.folded_names = named
+                .filter(|name| seen.insert(name.to_lowercase()))
+                .collect();
         }
+        Some(row)
     }
 
     /// **A supplied record as the build ships it**, with no overlay laid over it,
@@ -136,10 +97,7 @@ impl State {
             crm: body.metadata.get("crm").cloned(),
             // A parent no handle answers to is served as the name it was filed under,
             // so a thing with a dangling parent reads as damaged and not as a root.
-            parent: body.parent.as_ref().map(|parent| {
-                self.handle_of(parent)
-                    .unwrap_or_else(|| EntityId(parent.0.clone()))
-            }),
+            parent: body.parent.as_ref().map(|parent| self.called(parent)),
             boot: memory::Boot::from_token(body.boot.as_deref().unwrap_or_default()),
             badge: body.metadata.get("badge").cloned(),
             archived: body.archived.then(|| memory::Archived {
@@ -157,72 +115,27 @@ impl State {
         })
     }
 
-    /// Every thing the State holds, as entities, in the order of their ids.
-    pub fn entities(&self) -> Vec<memory::Entity> {
-        self.objects
-            .iter()
-            .filter_map(|(object, body)| self.entity_of(object, body))
+    /// **Every thing there is, or every one of a kind**, those folded into another too, in the
+    /// order of their handles.
+    pub fn listing(&self, kind: Option<memory::EntityKind>) -> Vec<memory::Entity> {
+        #[cfg(any(test, feature = "testing"))]
+        State::note_listing();
+        let under = kind.map_or_else(String::new, |kind| format!("{}:", kind.as_token()));
+        let worn = self.addresses.range(under.clone()..);
+        worn.take_while(|(handle, _)| handle.starts_with(&under))
+            .filter(|(handle, object)| self.own_handle_str(object) == Some(handle.as_str()))
+            .filter_map(|(_, object)| self.row_worn_by(object))
             .collect()
     }
 
-    /// **Every thing the State holds, folded rows too**, in the order of their
-    /// handles, each wearing the handle it wore itself. A folded row names what
-    /// it was folded into, and what was folded into a thing is named on it.
-    pub fn listing(&self) -> Vec<memory::Entity> {
-        self.listing_where()
-    }
-
-    /// Read one kind's current spellings from the applied address index. Folded
-    /// names still need the rows folded into a selected survivor, across kinds.
-    pub fn listing_of_kind(&self, kind: memory::EntityKind) -> Vec<memory::Entity> {
-        let token = kind.as_token();
-        let selected: std::collections::BTreeSet<&ObjectId> = self
-            .addresses
-            .range(format!("{token}:")..format!("{token};"))
-            .filter(|(handle, object)| self.own_handle_str(object) == Some(handle.as_str()))
-            .map(|(_, object)| object)
-            .collect();
-        let mut needed = selected.clone();
-        for object in selected {
-            needed.extend(self.folded_under.get(object).into_iter().flatten());
-        }
-        self.named_rows(
-            needed
-                .into_iter()
-                .filter_map(|object| self.objects.get(object).map(|body| (object, body))),
-        )
-        .into_iter()
-        .filter(|entity| entity.kind == kind)
-        .collect()
-    }
-
-    fn listing_where(&self) -> Vec<memory::Entity> {
-        #[cfg(any(test, feature = "testing"))]
-        State::note_listing();
-        self.named_rows(self.objects.iter())
-    }
-
-    /// **Which claims were worked out from this one**, of every status, oldest
-    /// first. At one instant they go by the key they are filed under and the
-    /// number in their labels. That key is drawn, so it does not order claims of
-    /// two things by itself.
+    /// **The claims worked out from this one**, of every status, oldest first, and those of one
+    /// instant as [`State::served`] orders them.
     pub fn built_on(&self, source: &FactAddress) -> Vec<memory::Fact> {
-        let Some(located) = self.claim_at(&format!("{}#{}", source.home.0, source.local.0)) else {
-            return Vec::new();
-        };
-        let mut facts: Vec<memory::Fact> = self
-            .records_built_on(&located.record)
-            .into_iter()
-            .filter(|record| self.has_served_address(record))
-            .filter_map(|record| self.fact(record))
-            .collect();
-        facts.sort_by(|a, b| {
-            a.inserted_at
-                .cmp(&b.inserted_at)
-                .then_with(|| a.home.0.cmp(&b.home.0))
-                .then_with(|| memory::claim_label_order(a.id.as_str(), b.id.as_str()))
-        });
-        facts
+        let source = self.record_named(source);
+        let built = source.map_or_else(BTreeSet::new, |source| self.records_built_on(source));
+        let mut claims = self.served(built);
+        claims.sort_by_key(|claim| claim.inserted_at);
+        claims
     }
 
     /// **Which records point at a thing through a field**, whatever key they
@@ -259,7 +172,12 @@ impl State {
         let mut facts: Vec<(&str, memory::Fact)> = records
             .into_iter()
             .filter(|record| self.has_served_address(record))
-            .filter_map(|record| Some((self.filed_under(record)?, self.fact(record)?)))
+            .filter_map(|record| {
+                // The home is the key a record is served under: a rename does not change it, a
+                // merge moves it to the survivor's, and an unmapped claim has no served address.
+                let home = &self.records.get(record)?.claim.home;
+                Some((home.0.as_str(), self.fact(record)?))
+            })
             .collect();
         facts.sort_by(|a, b| {
             memory::referring_holder_order(a.0, b.0)
@@ -268,22 +186,10 @@ impl State {
         facts.into_iter().map(|(_, fact)| fact).collect()
     }
 
-    /// **The key a claim's records are filed under as they are served**: its home,
-    /// which a rename does not change. A merge rewrites the home of every claim it
-    /// moves to the survivor's, and a claim it leaves unmapped has no served
-    /// address, so the home is the key a record is served under. A holder's
-    /// records stand at this key.
-    fn filed_under(&self, record: &RecordId) -> Option<&str> {
-        self.records
-            .get(record)
-            .map(|held| held.claim.home.0.as_str())
-    }
-
     /// The thing a handle names, when the handle is the one it answers to now.
     pub fn entity(&self, handle: &EntityId) -> Option<memory::Entity> {
         let object = self.resolve(&handle.0)?;
-        let found = self.entity_of(object, self.objects.get(object)?)?;
-        (found.id == *handle).then_some(found)
+        (self.own_handle_str(object) == Some(handle.as_str())).then(|| self.row_worn_by(object))?
     }
 }
 
@@ -302,41 +208,17 @@ impl State {
     }
 }
 
-/// **One thing as the store's scan serves it, in the State's own terms**: the
-/// object as it stands, the claims homed on it, what it holds, and the objects
-/// the held values point at. The prose of the page, the store's document id and
-/// the owner are not in the State; the shell supplies them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThingScan<'a> {
-    pub object: ObjectId,
-    pub body: &'a ObjectBody,
-    /// The claims homed on the thing, every status, ordered by the number of
-    /// the label and then the label.
-    pub claims: Vec<(&'a RecordId, &'a Record)>,
-    /// **The claims a merge left under the home of a folded thing and listed in
-    /// no moved record**: the thing cannot serve them as its own, and they are
-    /// named here, never dropped. They may share a label with a claim above.
-    pub unmapped: Vec<(&'a RecordId, &'a Record)>,
-    pub fields: BTreeMap<String, String>,
-    /// For each held key, the objects its holding write pointed at when it was
-    /// written, followed to their merge survivors. A key with none is absent.
-    pub field_links: BTreeMap<String, Vec<ObjectId>>,
-}
-
 impl State {
     /// **The targets of the write holding each key of a thing**, from the
     /// streams of that thing alone: the newest write that reaches the thing from
     /// an active claim, a cleared key pointing at none.
     fn held_targets(&self, subject: &ObjectId) -> BTreeMap<String, Vec<ObjectId>> {
-        let mut out = BTreeMap::new();
-        for (key, _) in self.streams_of(subject) {
-            if let Some(write) = self.holding_write(subject, key)
-                && !write.targets.is_empty()
-            {
-                out.insert(key.0.clone(), self.targets_in_value_order(write));
-            }
-        }
-        out
+        let held = self.streams_of(subject).filter_map(|(key, _)| {
+            let write = self.holding_write(subject, key)?;
+            let named = (!write.targets.is_empty()).then(|| self.targets_in_value_order(write))?;
+            Some((key.0.clone(), named))
+        });
+        held.collect()
     }
 
     /// **The things a write names, in the order its value names them**, each once
@@ -369,10 +251,8 @@ impl State {
         declared: &[DeclaredType],
     ) -> BTreeMap<String, String> {
         let mut fields = self.fields(subject, declared);
-        for (key, value) in fields.clone() {
-            if let Some(served) = self.serve_handles(&value) {
-                fields.insert(key, served);
-            }
+        for value in fields.values_mut() {
+            *value = self.serve_handles(value).unwrap_or(std::mem::take(value));
         }
         fields
     }
@@ -381,29 +261,19 @@ impl State {
     /// `None` when it wears none. The one composition a thing's fields and a
     /// record's own fields are served through.
     pub(in crate::log::claims) fn serve_handles(&self, value: &str) -> Option<String> {
-        let items: Vec<&str> = value.split(',').map(str::trim).collect();
-        if !items
-            .iter()
-            .any(|item| memory::stored_handle_id(item).is_some())
-        {
+        if !value.contains(memory::mention::MARK) {
             return None;
         }
-        let composed = items
-            .into_iter()
-            .map(|item| {
-                // A mark naming a thing with no handle is served as the id it
-                // names, mark off, as the store serves it.
-                let handle = memory::stored_handle_id(item).map(|id| {
-                    self.handle_of(&ObjectId(id.to_string()))
-                        .unwrap_or_else(|| EntityId(id.to_string()))
-                });
-                let text = handle
-                    .as_ref()
-                    .map_or_else(|| item.to_string(), |handle| handle.to_string());
-                (handle, text)
-            })
-            .collect();
-        Some(memory::list::serve_values(composed))
+        let items = value.split(',').map(str::trim).map(|item| {
+            // A mark naming a thing with no handle is served as the id it names, mark off.
+            let marked = memory::stored_handle_id(item);
+            let handle = marked.map(|id| self.called(&ObjectId(id.into())));
+            let text = (handle.as_ref()).map_or_else(|| item.to_string(), EntityId::to_string);
+            (handle, text)
+        });
+        let items: Vec<_> = items.collect();
+        let marked = items.iter().any(|(handle, _)| handle.is_some());
+        marked.then(|| memory::list::serve_values(items))
     }
 
     /// **Whether a claim has an ordinary served address.** A claim a merge left
@@ -432,58 +302,35 @@ impl State {
         let held = self.records.get(record)?;
         let claim = &held.claim;
         let home = self.handle_of(&claim.home)?;
-        let handle = |object: &ObjectId| {
-            self.handle_of(object)
-                .unwrap_or_else(|| EntityId(object.0.clone()))
-        };
-        let address = |source: &RecordId| match self.records.get(source) {
-            Some(held) => Some(FactAddress::new(
-                self.handle_of(&held.claim.home)?,
-                FactId(held.claim.label.clone()),
-            )),
-            None => self.filed_address(source),
-        };
+        let called = |object: &ObjectId| self.called(object);
         let mut fields = BTreeMap::new();
-        let mut sets = std::collections::BTreeSet::new();
-        let mut reaching = std::collections::BTreeSet::new();
+        let mut sets = BTreeSet::new();
+        let mut reaching = BTreeSet::new();
         let mut field_links = BTreeMap::new();
-        for (object, key) in self.streams_written_by(record) {
-            let Some(write) = self.newest_write(record, &object, &key) else {
+        for (key, write) in self.newest_writes(record) {
+            if !write.targets.is_empty() {
+                let named = self.targets_in_value_order(write);
+                field_links.insert(key.0.clone(), named.iter().map(called).collect());
+            }
+            // A clear takes the key out of both bags.
+            let FieldValue::Set(value) = &write.write else {
                 continue;
             };
-            #[cfg(test)]
-            apply_cost_tests::note(0);
-            // A clear takes the key out of both bags.
-            if matches!(write.write, FieldValue::Set(_)) {
-                if memory::reaches_the_thing(write.class) {
-                    reaching.insert(key.0.clone());
-                }
-                if write.class == WriteClass::Sets {
-                    sets.insert(key.0.clone());
-                }
+            if memory::reaches_the_thing(write.class) {
+                reaching.insert(key.0.clone());
             }
-            if let FieldValue::Set(value) = &write.write {
-                fields.insert(
-                    key.0.clone(),
-                    self.serve_handles(value).unwrap_or_else(|| value.clone()),
-                );
+            if write.class == WriteClass::Sets {
+                sets.insert(key.0.clone());
             }
-            if !write.targets.is_empty() {
-                field_links.insert(
-                    key.0.clone(),
-                    self.targets_in_value_order(write)
-                        .iter()
-                        .map(handle)
-                        .collect(),
-                );
-            }
+            let served = self.serve_handles(value).unwrap_or_else(|| value.clone());
+            fields.insert(key.0, served);
         }
         let edge = self.edge_of(claim);
         let written_by_another = edge
             .as_ref()
             .is_some_and(|edge| edge.shape == memory::EdgeShape::Connection)
             && match &held.first_writer {
-                Some(crate::actor::Actor::Bot(bot)) => {
+                Some(Actor::Bot(bot)) => {
                     memory::authorship::another_bots_claim(&home, Some(bot), |bot| {
                         // **The writer is kept as the id its bot is filed under**,
                         // which a rename never changes, so the id is compared
@@ -514,13 +361,41 @@ impl State {
             written_by_another,
             edge,
             fields,
-            refs: claim.refs.iter().map(handle).collect(),
-            derived_from: claim.derived_from.as_ref().and_then(address),
-            stands_for: claim.stands_for.iter().filter_map(address).collect(),
+            refs: claim.refs.iter().map(called).collect(),
+            derived_from: (claim.derived_from.as_ref()).and_then(|source| self.address_of(source)),
+            stands_for: (claim.stands_for.iter())
+                .filter_map(|source| self.address_of(source))
+                .collect(),
             sets,
             reaching,
             field_links,
         })
+    }
+
+    /// The newest write of each key a claim wrote.
+    pub(super) fn newest_writes(&self, record: &RecordId) -> Vec<(KeyId, &Write)> {
+        let streams = self.streams_written_by(record).into_iter();
+        let newest = streams.filter_map(|(object, key)| {
+            #[cfg(test)]
+            apply_cost_tests::note(0);
+            let write = self.newest_write(record, &object, &key)?;
+            Some((key, write))
+        });
+        newest.collect()
+    }
+
+    /// **The address a claim is served at now**: the handle of its home and its label. One that
+    /// the import carried as written points at a record nothing holds, by the id it was filed
+    /// under: its home and its label, which holds no `/`.
+    pub(super) fn address_of(&self, record: &RecordId) -> Option<FactAddress> {
+        let (home, label) = match self.records.get(record) {
+            Some(held) => (held.claim.home.clone(), held.claim.label.as_str()),
+            None => {
+                let (home, label) = record.0.rsplit_once('/')?;
+                (ObjectId(home.into()), label)
+            }
+        };
+        Some(FactAddress::new(self.called(&home), FactId(label.into())))
     }
 
     /// The edge a claim draws, at the handle its object answers to now.
@@ -528,57 +403,33 @@ impl State {
         let (shape, object) = claim.edge.as_ref()?;
         Some(memory::Edge {
             shape: memory::EdgeShape::from_token(shape)?,
-            object: self
-                .handle_of(object)
-                .unwrap_or_else(|| EntityId(object.0.clone())),
+            object: self.called(object),
         })
     }
 
-    /// **A thing as its scan serves it**, from that thing's own objects, claims
-    /// and streams. A thing the State does not hold has none.
-    pub fn scan(&self, subject: &ObjectId, declared: &[DeclaredType]) -> Option<ThingScan<'_>> {
-        #[cfg(test)]
-        State::note_scan();
-        let subject = self.survivor(subject);
-        let body = self.objects.get(subject)?;
-        let (claims, unmapped) = self
-            .ordered_claims(self.records_homed_on(subject))
-            .into_iter()
-            .partition(|(_, held)| held.claim.home == *subject);
-        Some(ThingScan {
-            object: subject.clone(),
-            body,
-            claims,
-            unmapped,
-            fields: self.fields_served(subject, declared),
-            field_links: self.held_targets(subject),
-        })
-    }
-
-    fn ordered_claims<'a>(
-        &'a self,
-        records: impl IntoIterator<Item = &'a RecordId>,
-    ) -> Vec<(&'a RecordId, &'a Record)> {
-        let mut claims: Vec<_> = records
-            .into_iter()
-            .filter_map(|id| self.records.get(id).map(|held| (id, held)))
+    /// **The claims filed on a thing**, whatever their status, by the number of the label and then
+    /// the label: its own, and apart from them those a merge left under a folded thing and listed
+    /// nowhere, which no read serves as the thing's own.
+    pub(super) fn claims_on(&self, object: &ObjectId) -> (Vec<Filed<'_>>, Vec<Filed<'_>>) {
+        let home = self.survivor(object);
+        let claims = self.records_homed_on(home).into_iter();
+        let mut claims: Vec<Filed<'_>> = claims
+            .filter_map(|record| self.records.get_key_value(record))
             .collect();
         claims.sort_by(|a, b| {
             memory::claim_label_order(&a.1.claim.label, &b.1.claim.label).then_with(|| a.0.cmp(b.0))
         });
         claims
+            .into_iter()
+            .partition(|(_, held)| held.claim.home == *home)
     }
 
-    pub(super) fn facts_homed_on(&self, subject: &ObjectId) -> Vec<memory::Fact> {
-        let records = self.records_homed_on(subject).into_iter().filter(|id| {
-            self.records
-                .get(*id)
-                .is_some_and(|held| held.claim.home == *subject)
-        });
-        self.ordered_claims(records)
-            .into_iter()
-            .filter_map(|(id, _)| self.fact(id))
-            .collect()
+    /// The claims filed on this very object: on a folded thing, those a merge left there.
+    pub(super) fn facts_homed_on(&self, object: &ObjectId) -> Vec<memory::Fact> {
+        let (own, left) = self.claims_on(object);
+        let claims = own.into_iter().chain(left);
+        let filed = claims.filter(|(_, held)| held.claim.home == *object);
+        filed.filter_map(|(id, _)| self.fact(id)).collect()
     }
 
     /// **The handle an object wore itself**, folded or not, else the id.
@@ -586,34 +437,6 @@ impl State {
         self.own_handle_of(object)
             .or_else(|| self.handle_of(object))
             .unwrap_or_else(|| EntityId(object.0.clone()))
-    }
-
-    /// **The merges the State holds, as the port serves them**, in the order they
-    /// were made. With a handle, only the merges that folded that thing or folded
-    /// something into it.
-    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<memory::MergeEvent> {
-        self.merge_log
-            .iter()
-            // The sides of a merge are the two things it joined, by the handle
-            // each wore: a thing folded in by a later merge is not a side of this.
-            .filter(|entry| {
-                entity.is_none_or(|handle| {
-                    self.handle_worn_by(&entry.folded) == *handle
-                        || self.handle_worn_by(&entry.survivor) == *handle
-                })
-            })
-            .map(|entry| memory::MergeEvent {
-                folded: self.handle_worn_by(&entry.folded),
-                survivor: self.handle_worn_by(&entry.survivor),
-                merged_at: entry.at.unwrap_or(Timestamp::UNIX_EPOCH),
-                session: entry.run.as_ref().map(|run| run.0.clone()),
-                claims: entry
-                    .relabelled
-                    .iter()
-                    .map(|(old, new)| (FactId(old.clone()), FactId(new.clone())))
-                    .collect(),
-            })
-            .collect()
     }
 
     /// Whether the original row's forwarding chain passes through `target`.
@@ -631,24 +454,13 @@ impl State {
         }
     }
 
-    /// **The writes of a thing's own row that were filed under the thing itself.**
-    /// A thing folded into it keeps its own writes, and the merge's row is filed
-    /// under the folded thing too: the store counts neither as the survivor's.
-    fn own_entity_versions(&self, subject: &ObjectId) -> Vec<&ObjectVersion> {
-        self.entity_versions(subject)
-            .into_iter()
-            .filter(|version| version.thing == *subject)
-            .collect()
-    }
-
-    /// The observed writes of a thing's own row, apart from those of the things
-    /// folded into it.
-    fn own_observed(&self, subject: &ObjectId) -> Vec<&ObservedWrite> {
-        self.observed_chain(subject)
-            .into_iter()
-            .filter(|(object, _)| **object == *subject)
-            .map(|(_, write)| write)
-            .collect()
+    /// When each write of a thing's own row was taken in, those of a thing folded into it apart:
+    /// the row and the merge's own write are filed under the folded thing.
+    pub(super) fn own_moments(&self, object: &ObjectId) -> impl Iterator<Item = Timestamp> {
+        let versions = self.versions.get(object).into_iter().flatten();
+        let observed = self.observed.get(object).into_iter().flatten();
+        (versions.filter_map(|version| version.written_at))
+            .chain(observed.filter_map(|write| write.source_time))
     }
 
     /// **The newest moment any write on a thing was taken in**: its own row, and
@@ -673,15 +485,6 @@ impl State {
                 (key.0.as_str(), value, write.record.clone())
             })
         }));
-        let own = self
-            .own_entity_versions(subject)
-            .into_iter()
-            .filter_map(|version| version.written_at)
-            .chain(
-                self.own_observed(subject)
-                    .into_iter()
-                    .filter_map(|write| write.source_time),
-            );
         let fields = streams
             .iter()
             .flat_map(|(key, stream)| stream.iter().map(move |write| (key, write)))
@@ -695,46 +498,7 @@ impl State {
             .filter(|record| memory::review::counts_as_a_change(None, *record, &ledgers))
             .filter_map(|record| self.records.get(record))
             .flat_map(|held| held.history.iter().filter_map(|write| write.written_at));
-        own.chain(fields).chain(claimed).max()
-    }
-
-    /// **Every write of a thing's own row that an import observed**, and of every
-    /// thing folded into it, each with the object it was written under. Found from
-    /// the thing and what was folded into it alone.
-    pub(super) fn observed_chain<'a>(
-        &'a self,
-        subject: &ObjectId,
-    ) -> Vec<(&'a ObjectId, &'a ObservedWrite)> {
-        let root = self.survivor(subject).clone();
-        let mut objects: Vec<&'a ObjectId> = Vec::new();
-        if let Some((held, _)) = self.observed.get_key_value(&root) {
-            objects.push(held);
-        }
-        objects.extend(self.folded_under.get(&root).into_iter().flatten());
-        objects
-            .into_iter()
-            .flat_map(|object| {
-                self.observed
-                    .get(object)
-                    .into_iter()
-                    .flatten()
-                    .map(move |write| (object, write))
-            })
-            .collect()
-    }
-
-    /// **Every write of a thing's own row, and of every thing folded into it**,
-    /// in the order they were made. Found from the thing and what was folded
-    /// into it alone.
-    pub fn entity_versions(&self, subject: &ObjectId) -> Vec<&ObjectVersion> {
-        let subject = self.survivor(subject);
-        let mut versions: Vec<&ObjectVersion> = std::iter::once(subject)
-            .chain(self.folded_under.get(subject).into_iter().flatten())
-            .filter_map(|object| self.versions.get(object))
-            .flatten()
-            .collect();
-        versions.sort_by_key(|version| version.seq);
-        versions
+        self.own_moments(subject).chain(fields).chain(claimed).max()
     }
 
     /// **Every write of one claim, oldest first**, the last being the claim now.
@@ -747,124 +511,75 @@ impl State {
             .map_or(&*EMPTY, |held| &held.history)
     }
 
-    /// **The writes of every claim homed on a thing**, each claim by its
-    /// identity. Found from the claims of that thing alone.
-    pub fn claim_histories(
-        &self,
-        subject: &ObjectId,
-    ) -> BTreeMap<&RecordId, &super::SharedList<Revision>> {
-        self.records_homed_on(subject)
-            .into_iter()
-            .map(|record| (record, self.claim_history(record)))
+    /// The writes of one key that reach a thing, oldest first, built for that key and no other.
+    pub fn key_history(&self, object: &ObjectId, key: &str) -> Vec<FieldWrite> {
+        let folded = self.redirects.contains_key(object);
+        let stream = self.streams.get(&(object.clone(), KeyId(key.into())));
+        #[cfg(test)]
+        if stream.is_some() {
+            apply_cost_tests::note(2);
+        }
+        let writes = stream.filter(|_| !folded).into_iter();
+        let writes = writes.flat_map(|stream| self.in_order(stream));
+        let reaching = writes.filter(|(write, _)| memory::reaches_the_thing(write.class));
+        reaching
+            .map(|(write, record)| self.history_write(write, record))
             .collect()
     }
 
-    /// **A stored value with every link in it served as the thing it became**, by
-    /// the one rule the store forwards a history by
-    /// ([`memory::forward_field_value`]), the survivor of a thing found by this
-    /// State's own walk. The value as written when no link in it names a folded
-    /// thing. A loop among the merges is the walk's error in the store; this State
-    /// never holds one, because its apply refuses a merge that would close a loop.
-    fn forwarded_value(&self, value: &str) -> String {
-        memory::forward_field_value::<memory::claim_walk::MergeLoop>(value, |thing| {
-            let object = ObjectId(thing.0.clone());
-            let survivor = self.survivor(&object);
-            Ok((survivor != &object).then(|| EntityId(survivor.0.clone())))
-        })
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| value.to_string())
+    /// **The keys a claim keeps off its thing**: those whose newest write there set a value and
+    /// does not reach the thing.
+    pub(super) fn keys_kept(&self, record: &RecordId) -> BTreeSet<String> {
+        let newest = self.newest_writes(record).into_iter();
+        let kept = newest.filter(|(_, write)| {
+            matches!(write.write, FieldValue::Set(_)) && !memory::reaches_the_thing(write.class)
+        });
+        kept.map(|(key, _)| key.0).collect()
     }
 
-    /// **Every write on a thing, and the records they were written in**, as the
-    /// store's `key_trails` answers it: a key's trail is its writes that reach
-    /// the thing, a key that stays on its record keeps its writes with their
-    /// moments, and a record's key is kept off the thing when its newest write
-    /// of that key, unless a later one took the key off, was made under a class
-    /// that does not reach it. A write whose claim the State does not hold is
-    /// left out. The home of an address is the thing's permanent key.
-    pub fn key_trails(&self, subject: &ObjectId) -> KeyTrails {
-        let subject = self.survivor(subject);
-        let mut writes: Vec<(&KeyId, &Write)> = self
-            .streams_of(subject)
-            .flat_map(|(key, stream)| stream.iter().map(move |write| (key, write)))
+    /// The writes of a key in the order they were made, each with the claim it came in.
+    pub(super) fn in_order<'a>(
+        &'a self,
+        stream: &'a super::SharedList<Write>,
+    ) -> Vec<(&'a Write, &'a Record)> {
+        let writes = stream.iter();
+        let mut writes: Vec<_> = writes
+            .filter_map(|write| Some((write, self.records.get(&write.record)?)))
             .collect();
-        writes.sort_by_key(|(_, write)| write.ordinal);
-        let mut trails = KeyTrails::default();
-        let mut held: BTreeMap<(FactId, String), WriteClass> = BTreeMap::new();
-        for (key, write) in writes {
-            let Some(record) = self.records.get(&write.record) else {
-                continue;
-            };
-            let carried = FactId(record.claim.label.clone());
-            let value = match &write.write {
-                FieldValue::Set(value) => Some(self.forwarded_value(value)),
-                FieldValue::Clear | FieldValue::Removed => None,
-            };
-            match &value {
-                Some(_) => {
-                    held.insert((carried.clone(), key.0.clone()), write.class);
-                }
-                None => {
-                    held.remove(&(carried.clone(), key.0.clone()));
-                }
-            }
-            if !memory::reaches_the_thing(write.class) {
-                #[cfg(test)]
-                apply_cost_tests::note(3);
-                trails.record_writes.push(RecordFieldWrite {
-                    fact: carried,
-                    key: key.0.clone(),
-                    ordinal: write.ordinal,
-                    value,
-                    written_at: write.written_at,
-                });
-                continue;
-            }
-            trails
-                .history
-                .entry(key.0.clone())
-                .or_default()
-                .push(self.history_write(write, record, value));
-        }
-        for ((fact, key), class) in held {
-            if !memory::reaches_the_thing(class) {
-                trails.kept_off.entry(fact).or_default().insert(key);
-            }
-        }
-        trails
-            .record_writes
-            .sort_by(|a, b| (&a.key, a.ordinal).cmp(&(&b.key, b.ordinal)));
-        trails
+        writes.sort_by_key(|(write, _)| write.ordinal);
+        writes
     }
 
-    fn history_write(&self, write: &Write, record: &Record, value: Option<String>) -> FieldWrite {
+    /// What a write set, a link in it to a folded thing moved to the survivor. `None` for a write
+    /// that took the key off.
+    pub(super) fn value_of(&self, write: &Write) -> Option<String> {
+        let survivor = |thing: &str| self.survivor(&ObjectId(thing.into())).0.clone();
+        match &write.write {
+            FieldValue::Set(value) => Some(memory::forward_field_value(value, survivor)),
+            FieldValue::Clear | FieldValue::Removed => None,
+        }
+    }
+
+    fn history_write(&self, write: &Write, record: &Record) -> FieldWrite {
         #[cfg(test)]
         State::note_trail_write();
+        let claim = &record.claim;
         FieldWrite {
             written_at: write.written_at,
-            recorded_by: record.claim.app.clone(),
-            // **The writer is kept as the id its bot is filed under**; the
-            // port serves the handle the bot answers to now, which follows
-            // a merge to the survivor, as `ClaimWrite.bot` does.
+            recorded_by: claim.app.clone(),
+            // The writer is kept as the id its bot is filed under.
             writer: write.writer.as_ref().map(|actor| match actor {
-                crate::actor::Actor::Bot(bot) => {
-                    let id = ObjectId(bot.0.clone());
-                    crate::actor::Actor::Bot(self.handle_of(&id).unwrap_or(EntityId(id.0)))
-                }
+                Actor::Bot(bot) => Actor::Bot(self.called(&ObjectId(bot.0.clone()))),
                 other => other.clone(),
             }),
             run: write.run.as_ref().map(|run| run.0.clone()),
-            value,
-            fact: FactAddress::new(
-                EntityId(record.claim.home.0.clone()),
-                FactId(record.claim.label.clone()),
-            ),
-            recorded_at: record.claim.recorded_at,
-            status: record.claim.status,
-            provenance: record.claim.provenance,
-            standing: record.claim.standing,
-            note: record.claim.details.clone(),
+            value: self.value_of(write),
+            fact: FactAddress::new(self.called(&claim.home), FactId(claim.label.clone())),
+            recorded_at: claim.recorded_at,
+            status: claim.status,
+            provenance: claim.provenance,
+            standing: claim.standing,
+            note: claim.details.clone(),
         }
     }
 }
@@ -873,6 +588,7 @@ impl State {
 pub(super) mod apply_cost_tests;
 #[cfg(test)]
 mod built_on_tests;
+mod by_name;
 #[cfg(test)]
 mod cost_tests;
 #[cfg(test)]

@@ -260,7 +260,7 @@ async fn a_rival_that_spent_the_same_attempt_is_answered_as_a_repeat() {
     );
     let held = seam.read_claims(|state| {
         state
-            .listing()
+            .listing(None)
             .iter()
             .filter(|row| row.id == EntityId("event:alpha".into()))
             .count()

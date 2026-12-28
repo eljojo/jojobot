@@ -77,13 +77,7 @@ impl Rules<'_> {
                     overriding: patch.needs_override.as_ref(),
                 },
             ))?;
-            told(prepare::numbering::refuses(
-                was,
-                now,
-                declared,
-                home,
-                &patch.fields,
-            ))?;
+            told(prepare::numbering::refuses(was, now, home, &patch.fields))?;
         }
         let given_up = self.fits_the_room(&fact, &after)?;
         told(self.over_the_ceiling(&before, given_up.as_ref()))?;

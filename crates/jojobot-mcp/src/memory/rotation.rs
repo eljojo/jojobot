@@ -6,7 +6,7 @@
 //! then A). A plain value never counts: a status word cycles the same way.
 //! Nothing is stored and the line is the receipt's `hint` (rules 456, 498).
 
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::{Fact, FactStatus};
 
 use super::*;
@@ -28,7 +28,7 @@ pub(super) fn rotation_line(
     if !written.sets.iter().any(|key| sets_a_person(written, key)) {
         return Ok(None);
     }
-    let held = Reads::recall_from(now, &written.subject)?;
+    let held = now.claims_of(&written.subject)?;
     let back = written
         .sets
         .iter()

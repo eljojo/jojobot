@@ -7,10 +7,6 @@
 //! completed claims import, the kinds this build ships, the declarations of the kinds
 //! and types it ships, and the records it supplies. A test that wants a thing in the
 //! log writes it through [`LogHarness::writes`], as a caller does.
-//!
-//! **The layers that follow the log are told as the served stack tells them**: a write
-//! that landed publishes what it touched into the harness's writer, so a subscriber
-//! reads a moved thing again.
 
 use jojobot_domain::testing::*;
 use std::sync::Arc;
@@ -145,8 +141,6 @@ pub struct LogHarness {
     clock: Clock,
     /// The heartbeat home the write verbs keep a role's renewals in.
     lease_home: Arc<MapLeaseHome>,
-    /// The layer that follows the log: it publishes each landed write.
-    pub follower: ServedState,
     /// The write verbs, serialised as the served stack serialises them.
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
@@ -324,18 +318,12 @@ impl LogHarness {
                 .await
                 .expect("the empty sessions import commits");
         }
-        // **The layer that follows the log is the one the served stack uses**: a landed write
-        // is published to the writer the subscribers follow.
-        let follower = ServedState::over(writer.clone());
         let lease_home = Arc::new(MapLeaseHome::default());
         let writes = Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())
-            .with_lease_home(lease_home.clone())
-            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-                follower.clone(),
-            )));
+            .with_lease_home(lease_home.clone());
         let counting = Arc::new(crate::counting::Counting::new(writes.clone(), clock));
-        let reads = follower.reads();
+        let reads = ServedState::over(writer.clone()).reads();
         let mail = jojobot_domain::log::mail::testing::Mail {
             reads: reads.clone(),
             writes: writes.clone(),
@@ -354,7 +342,6 @@ impl LogHarness {
             writer,
             clock,
             lease_home,
-            follower,
             writes,
             reads,
             mail,
@@ -591,23 +578,20 @@ impl LogHarness {
         self.writer.family_port()
     }
 
-    /// **The write verbs of this harness at another clock**: the same seam, writer, lease home
-    /// and follower, and a stamp of the clock given. A case that needs writes made on different
+    /// **The write verbs of this harness at another clock**: the same seam, writer and lease
+    /// home, and a stamp of the clock given. A case that needs writes made on different
     /// days takes one handle for each.
     pub fn writes_at(&self, clock: Clock) -> Writes {
         self.writes_over(self.port(), clock)
     }
 
     /// **The write verbs of this harness over a port a case wraps**, stamping with `clock`: the
-    /// same seam, writer, lease home and follower, and the commits go through the port given, so
+    /// same seam, writer and lease home, and the commits go through the port given, so
     /// a case can fail the ones it names.
     pub fn writes_over(&self, port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
         Writes::over_log(port, clock)
             .serialised_by(self.writer.serial())
             .with_lease_home(self.lease_home.clone())
-            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-                self.follower.clone(),
-            )))
     }
 
     /// Read the State the seam holds.
@@ -1267,8 +1251,7 @@ mod tests {
         );
     }
 
-    /// **A write whose caller is dropped after the commit is still served and still told to the
-    /// index.** The write's work is owned by the writer: a caller that stops waiting once the
+    /// **A write whose caller is dropped after the commit is still served and still found.** The write's work is owned by the writer: a caller that stops waiting once the
     /// batch is on the log cannot cut what follows the commit, and a search finds the write.
     #[tokio::test]
     async fn a_write_whose_caller_was_dropped_after_the_commit_still_reaches_the_index() {
@@ -1326,10 +1309,7 @@ mod tests {
             }),
             Clock::Real,
         )
-        .serialised_by(harness.writer().serial())
-        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-            harness.follower.clone(),
-        )));
+        .serialised_by(harness.writer().serial());
 
         let marge = EntityId("person:marge".into());
         let call = {
@@ -1371,7 +1351,7 @@ mod tests {
         }
         assert!(
             found(&hits),
-            "the write whose caller was dropped is told to the index: {hits:?}"
+            "a search finds the write whose caller was dropped: {hits:?}"
         );
         assert!(
             harness.reads.fields(&marge).is_ok(),
@@ -1379,113 +1359,9 @@ mod tests {
         );
     }
 
-    /// **A rename and a merge publish both things they touch, that a handle moved, and the things
-    /// that hold either name.** A subscriber of the writer hears it once the write's job has
-    /// finished.
-    #[tokio::test]
-    async fn a_rename_and_a_merge_publish_what_they_touched_and_that_a_handle_moved() {
-        use crate::writer::publish::{Change, Subscriber};
-        #[derive(Default)]
-        struct Records(std::sync::Mutex<Vec<Change>>);
-        #[async_trait::async_trait]
-        impl Subscriber for Records {
-            async fn changed(&self, changes: &[Change]) {
-                self.0.lock().expect("the list").extend_from_slice(changes);
-            }
-        }
-        // The changes of the things a write touched, in order.
-        let things = |records: &Records| {
-            records
-                .0
-                .lock()
-                .expect("the list")
-                .iter()
-                .filter_map(|change| match change {
-                    Change::Things {
-                        touched,
-                        names_changed,
-                    } => Some((touched.clone(), *names_changed)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let harness = LogHarness::boot(&Provisions::default(), &[]).await;
-        let lisa = a_person_and_a_writer(&harness, "person:lisa", "Lisa").await;
-        let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
-        let ralph = a_person_and_a_writer(&harness, "person:ralph", "Ralph").await;
-        // Ralph holds a field whose value is Lisa's handle, so he holds her name.
-        harness
-            .writes
-            .capture(
-                build_new_fact(ralph.clone(), "likes her", jiff::civil::date(2026, 9, 1))
-                    .with_sets(["likes".to_string()].into())
-                    .with_fields([("likes".to_string(), lisa.to_string())].into()),
-            )
-            .await
-            .expect("captured")
-            .written()
-            .expect("not blocked");
-
-        let records = Arc::new(Records::default());
-        harness
-            .writer()
-            .subscribe_borrowed(Arc::downgrade(&records) as std::sync::Weak<dyn Subscriber>);
-        let before = things(&records).len();
-
-        harness
-            .writes
-            .rename_entity(
-                &lisa,
-                &EntityId("person:milhouse".into()),
-                None,
-                jiff::civil::date(2026, 9, 2),
-                jojobot_domain::memory::Override::none(),
-                None,
-            )
-            .await
-            .expect("the rename lands")
-            .written()
-            .expect("not blocked");
-        let renamed = things(&records);
-        assert_eq!(renamed.len(), before + 1, "one publication for the rename");
-        let (touched, names_changed) = renamed.last().cloned().expect("a change");
-        assert!(names_changed, "a rename says a handle moved");
-        assert!(
-            touched.contains(&EntityId("person:milhouse".into())) && touched.contains(&ralph),
-            "the renamed thing and the thing that holds its name are published: {touched:?}"
-        );
-
-        harness
-            .writes
-            .merge(
-                &bart,
-                &EntityId("person:milhouse".into()),
-                Some("filed twice"),
-                jiff::civil::date(2026, 9, 3),
-                &EntityId("bot:gamma".into()),
-                None,
-            )
-            .await
-            .expect("the merge lands");
-        let merged = things(&records);
-        assert_eq!(
-            merged.len(),
-            renamed.len() + 1,
-            "one publication for the merge"
-        );
-        let (touched, names_changed) = merged.last().cloned().expect("a change");
-        assert!(names_changed, "a merge says a handle moved");
-        assert!(
-            touched.contains(&EntityId("person:milhouse".into())),
-            "the survivor of the merge is published: {touched:?}"
-        );
-    }
-
-    /// **A declaration that makes a key a counter refreshes the document of each thing that
-    /// holds the key.** The key was held by its newest write, and a summing declaration folds
-    /// it again to the sum of its writes, so the document the index holds for the thing says
-    /// a value the thing no longer holds until the declaration publishes the holders.
+    /// **Once a declaration makes a key a counter, a search finds each holder by the sum.** The
+    /// key was held by its newest write, and the declaration folds it again to the sum of its
+    /// writes.
     #[tokio::test]
     async fn declaring_a_key_a_counter_refreshes_the_documents_of_its_holders() {
         use jojobot_domain::memory::testing::contract::holding_the_value;
@@ -1549,9 +1425,8 @@ mod tests {
         );
     }
 
-    /// **A merge takes the folded thing out of the index.** The write publishes the things it
-    /// touched; the folded thing is one of them, so the index reads it again, finds it served
-    /// as the survivor and drops the document it held under the folded name.
+    /// **A merge takes the folded thing out of the index**: it is served as the survivor, and no
+    /// search finds it under its own name.
     #[tokio::test]
     async fn a_merge_takes_the_folded_thing_out_of_the_index() {
         use jojobot_domain::memory::search::{Hit, SearchQuery};

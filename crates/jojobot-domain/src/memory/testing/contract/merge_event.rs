@@ -310,9 +310,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
 }
 
 /// **An address from before two merges names its claim after both**, and the
-/// address the first merge gave it names the same claim. Every store follows a
-/// chain of merges to the same end, which is what the one walk in
-/// [`crate::memory::claim_walk`] gives them.
+/// address the first merge gave it names the same claim.
 pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end(
     store: &LogMemory,
 ) {

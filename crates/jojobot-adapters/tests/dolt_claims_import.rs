@@ -1,7 +1,6 @@
 //! Supply reconciliation and operator overlays over the real log store.
 
 use jojobot_domain::testing::*;
-use std::sync::Arc;
 
 use jiff::{Timestamp, civil::date};
 use jojobot_adapters::claims_import::{ClaimsImportError, Imported, begin_a_fresh_log};
@@ -532,10 +531,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
                 writer.family_port(),
                 jojobot_domain::clock::Clock::Real,
             )
-            .serialised_by(writer.serial())
-            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-                (*folded).clone(),
-            ))),
+            .serialised_by(writer.serial()),
             view.clone(),
         );
         writer
@@ -586,10 +582,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
-    .serialised_by(writer.serial())
-    .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-        (*folded).clone(),
-    )));
+    .serialised_by(writer.serial());
     writer
         .run_as_a_job(Box::pin(async move {
             job::within(

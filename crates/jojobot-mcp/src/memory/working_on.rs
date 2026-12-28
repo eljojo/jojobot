@@ -13,7 +13,7 @@
 
 use super::*;
 
-use jojobot_domain::log::claims::{Reads, turn::Turn};
+use jojobot_domain::log::claims::turn::Turn;
 use jojobot_domain::memory::kinds::WORKING_ON;
 use jojobot_domain::memory::{FactPatch, NewFact};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +36,7 @@ pub(crate) fn point(
         .collect();
     let sets = fields.keys().cloned().collect();
     // A record that cannot be read is not a record that is not there.
-    let held = match Reads::recall_from(&turn.now, bot) {
+    let held = match turn.now.claims_of(bot) {
         Ok(held) => held,
         Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
         Err(unread) => return Err(unread),

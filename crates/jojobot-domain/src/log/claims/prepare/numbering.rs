@@ -6,40 +6,26 @@ use super::super::{ObjectId, State};
 use crate::memory::numbered::{EDITED, Member, Numbered, refuses_numbering};
 use crate::memory::{EntityId, MemoryError, types::DeclaredType};
 
-fn handle(state: &State, object: &ObjectId) -> EntityId {
-    state
-        .handle_of(object)
-        .unwrap_or_else(|| EntityId(object.0.clone()))
-}
-
 /// Members hold live values. The collection alone holds the issued record.
-pub(super) fn collection(
+pub(in crate::log::claims) fn collection(
     state: &State,
-    declared: &[DeclaredType],
     container: &ObjectId,
     key: &str,
 ) -> Numbered {
-    collection_named(state, state, declared, container, key)
+    collection_named(state, state, container, key)
 }
 
-fn collection_named(
-    state: &State,
-    names: &State,
-    declared: &[DeclaredType],
-    container: &ObjectId,
-    key: &str,
-) -> Numbered {
+fn collection_named(state: &State, names: &State, container: &ObjectId, key: &str) -> Numbered {
+    let declared = state.declared_types_shared();
+    let members = state.members_below(container).into_iter();
+    let member = |member: ObjectId| Member {
+        handle: names.called(&member),
+        value: state.fields(&member, &declared).remove(key),
+    };
     Numbered {
-        collection: handle(names, container),
+        collection: names.called(container),
         key: key.to_string(),
-        members: state
-            .members_below(container)
-            .iter()
-            .map(|member| Member {
-                handle: handle(names, member),
-                value: state.fields(member, declared).get(key).cloned(),
-            })
-            .collect(),
+        members: members.map(member).collect(),
         issued: state.issued_numbers(container, key).collect(),
         withdrawn: state.issued_unheld(container, key),
     }
@@ -47,22 +33,18 @@ fn collection_named(
 
 /// Compare one unchanged collection, and the key it numbers by, using the same names on both
 /// sides of a rename.
-pub(super) fn compare(
+pub(in crate::log::claims) fn compare(
     before: &State,
     after: &State,
-    declared: &[DeclaredType],
     (container, key): &(ObjectId, String),
     touched: &[ObjectId],
     written: &BTreeMap<String, String>,
     way: &str,
 ) -> Option<MemoryError> {
-    let old = collection(before, declared, container, key);
+    let old = collection(before, container, key);
     let new = (after.survivor(container) == container)
-        .then(|| collection_named(after, before, declared, container, key));
-    let touched: BTreeSet<EntityId> = touched
-        .iter()
-        .map(|object| handle(before, object))
-        .collect();
+        .then(|| collection_named(after, before, container, key));
+    let touched: BTreeSet<EntityId> = touched.iter().map(|object| before.called(object)).collect();
     let blank = if written
         .get(key)
         .is_some_and(|value| !crate::memory::types::holds_a_value(value))
@@ -78,24 +60,22 @@ pub(super) fn compare(
 pub(in crate::log::claims) fn refuses(
     before: &State,
     after: &State,
-    declared: &[DeclaredType],
     home: &ObjectId,
     written: &BTreeMap<String, String>,
 ) -> Option<MemoryError> {
-    if let Some(refused) = own_change(before, after, declared, home) {
+    if let Some(refused) = own_change(before, after, home) {
         return Some(refused);
     }
     for scope in &before.numbering_scopes(home) {
         if let Some(mut refused) = compare(
             before,
             after,
-            declared,
             scope,
             std::slice::from_ref(home),
             written,
             EDITED,
         ) {
-            written_words(&mut refused, written, declared);
+            written_words(&mut refused, written, &before.declared_types_shared());
             return Some(refused);
         }
     }
@@ -103,30 +83,15 @@ pub(in crate::log::claims) fn refuses(
 }
 
 /// The subject's own numbering before and after, judged by the same question.
-pub(super) fn own_change(
-    before: &State,
-    after: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-) -> Option<MemoryError> {
-    let key_of = |state: &State, declared: &[DeclaredType]| {
-        state
-            .fields(home, declared)
-            .get(crate::memory::numbered::NUMBERS_BY)
-            .map(|key| key.trim().to_string())
-            .filter(|key| !key.is_empty())
-    };
-    let old_key = key_of(before, declared);
-    let new_key = key_of(after, declared);
+pub(super) fn own_change(before: &State, after: &State, home: &ObjectId) -> Option<MemoryError> {
+    let (old_key, new_key) = (before.numbers_by(home), after.numbers_by(home));
     if old_key == new_key {
         return None;
     }
-    let old = old_key
-        .as_ref()
-        .map(|key| collection(before, declared, home, key));
+    let old = old_key.as_ref().map(|key| collection(before, home, key));
     let new = new_key
         .as_ref()
-        .map(|key| collection_named(after, before, declared, home, key));
+        .map(|key| collection_named(after, before, home, key));
     refuses_numbering(
         old.as_ref(),
         new.as_ref(),

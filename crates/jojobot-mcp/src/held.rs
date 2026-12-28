@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use crate::seen::{Held, Served, Session, Version};
 use collapse::Named;
 use jiff::Timestamp;
-use jojobot_domain::log::claims::{Moment, Reads, Thing};
+use jojobot_domain::log::claims::{Moment, Thing};
 use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::memory::{ClaimWrite, FactAddress, FactId};
 use serde_json::{Map, Value, json};
@@ -133,11 +133,11 @@ fn news_of(
     Ok(match (what, was, stands) {
         (Held::Entity(handle), Version::Entity(was), _) => {
             let thing = now.found(&EntityId(handle.clone()))?;
-            let writes = Reads::claim_histories_from(now, &EntityId(handle.clone()))?;
+            let writes = now.wordings_of(&EntityId(handle.clone()))?;
             thing.and_then(|thing| entity_news(&thing, &writes, handle, was.own, me))
         }
         (Held::Claim(address), Version::Claim(was), Version::Claim(stands)) => {
-            let chain = Reads::claim_history_from(now, &FactAddress::parse(address)?)?;
+            let chain = now.wordings_at(&FactAddress::parse(address)?)?;
             let since = chain.iter().skip(was.writes);
             let what = ["archived", "edited"][usize::from(stands.status == "active")];
             another_wrote(since.map(|write| write.session.as_deref()), me)

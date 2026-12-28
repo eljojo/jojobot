@@ -75,16 +75,18 @@ fn a_read_folds_nothing() {
         assert_eq!(state.fields(thing, &declared).len(), 2);
         assert_eq!(state.fields_served(thing, &declared).len(), 2);
     }
-    let held = state.keys_holding(
-        "mood",
-        &crate::memory::filter::Test::Equals("calm".to_string()),
-        None,
-    );
+    let held = state
+        .keys_holding(
+            "mood",
+            &crate::memory::filter::Test::Equals("calm".to_string()),
+            None,
+        )
+        .unwrap();
     assert_eq!(
         held.len(),
         3,
         "the three things hold the mood: entities {:?}, fields {:?}",
-        state.entities().len(),
+        state.listing(None).len(),
         state.fields_served(&object("k1"), &declared)
     );
     let _ = state.unknown_entity(&EntityId("person:delta".to_string()));

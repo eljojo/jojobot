@@ -83,27 +83,24 @@ impl Jojobot {
             Ok(None) => return Ok(nobody_asks()),
             Err(refused) => return Ok(refused),
         };
-        let reader = self.mail_reader(Some(&caller.bot))?;
         let found = self.reads.mail(|post| {
-            let letter = post.mail.letter(&id)?;
-            Some((post.message(letter)?, post.seen_by(&reader, letter)))
+            let reader = self.mail_reader(post.claims, Some(&caller.bot))?;
+            let letter = post.mail.letter(&id);
+            Ok(letter.and_then(|letter| {
+                let seen = post.seen_by(&reader, letter);
+                Some((post.message(letter)?, seen, post.history(letter), reader))
+            }))
         });
-        let found = found.map_err(crate::answer::lane_error)?;
+        let found = found.flatten().map_err(crate::answer::lane_error)?;
         // An id no message answers to goes on, and the read words its refusal.
-        if let Some((message, seen)) = &found {
+        if let Some((message, seen, events, reader)) = &found {
             if *seen != MessageVisibility::Readable {
                 return Ok(not_yours(&id, &message.to, reader.answers_to(&message.to)));
             }
             let upward = !reader.reads_all_of(&message.to);
             if args.history.unwrap_or(false) {
-                let events = self
-                    .reads
-                    .mail(|post| post.mail.letter(&id).map(|letter| post.history(letter)));
-                let events = events
-                    .map_err(crate::answer::lane_error)?
-                    .unwrap_or_default();
                 return Ok(Answer::new(
-                    history_json(message, &events, upward),
+                    history_json(message, events, upward),
                     Vec::new(),
                 ));
             }

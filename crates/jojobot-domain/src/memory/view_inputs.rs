@@ -416,7 +416,7 @@ pub fn bind(
                     return Err(wrong(format!("'{sent}' is not a handle {of_kind}")).into());
                 }
                 let Some((_, handle)) = state.thing_named(&named) else {
-                    let nearest = super::guard::screen(&named, &[], &state.listing());
+                    let nearest = super::guard::screen(&named, &[], &state.listing(None));
                     return Err(wrong(format!("'{sent}' names nothing"))
                         .showing("candidates", Shown::Nearest(nearest))
                         .into());

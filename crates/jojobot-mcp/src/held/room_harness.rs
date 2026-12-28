@@ -14,7 +14,7 @@ impl Jojobot {
         };
         let now = self.moment(None);
         let now = now.map_err(|error| error.to_string())?;
-        let things = Reads::list_entities_from(&now, None).map_err(|error| error.to_string())?;
+        let things = now.listed(None);
         let mut wanted: Vec<Held> = things
             .into_iter()
             .map(|entity| Held::Entity(entity.id.to_string()))

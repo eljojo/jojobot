@@ -13,7 +13,7 @@
 //! request id see nothing different.
 
 use super::*;
-use jojobot_domain::log::claims::{Reads, State};
+use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::filter::declares;
 use jojobot_domain::memory::types::ValueType;
 
@@ -57,7 +57,7 @@ pub(crate) fn resolve_list_deltas(
             )));
         }
     }
-    let held = Reads::fields_from(state, thing)?;
+    let held = state.fields_of(thing)?;
     for key in keys {
         let items = |from: &BTreeMap<String, String>| -> Vec<String> {
             from.get(key)

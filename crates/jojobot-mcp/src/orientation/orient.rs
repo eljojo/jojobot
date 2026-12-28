@@ -7,7 +7,6 @@
 use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
 use crate::answer::compose::{Answer, Layer};
-use jojobot_domain::log::claims::Reads;
 use jojobot_domain::log::claims::turn::{Ask, Start, Word};
 use jojobot_domain::log::mail::Post;
 
@@ -40,7 +39,7 @@ impl BootView<'_> {
 
     pub fn index(&self) -> Result<Vec<Entity>, MemoryError> {
         self.checked("list_entities", Some(""), || {
-            Reads::list_entities_from(self.view.claims, None)
+            Ok(self.view.claims.listed(None))
         })
     }
 
@@ -56,21 +55,17 @@ impl BootView<'_> {
             None
         } else {
             self.checked("scan_entity", Some(bot.as_str()), || {
-                Reads::scan_entity_from(state, bot)
+                state.page_of(bot, true)
             })
             .map_err(crate::answer::lane_error)?
             .map(|doc| doc.prose)
         };
         let in_force = jojobot_domain::memory::rules_in_force(
             &self
-                .checked("recall", Some(bot.as_str()), || {
-                    Reads::recall_from(state, bot)
-                })
+                .checked("recall", Some(bot.as_str()), || state.claims_of(bot))
                 .map_err(crate::answer::lane_error)?,
         );
-        let fields = self.checked("fields", Some(bot.as_str()), || {
-            Reads::fields_from(state, bot)
-        });
+        let fields = self.checked("fields", Some(bot.as_str()), || state.fields_of(bot));
         let reads = crate::memory::reads_left::ReadsLeft::default();
         let seat_count = match fields {
             Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
@@ -127,12 +122,7 @@ impl BootView<'_> {
         let fields = self.checked(
             "fields",
             Some(jojobot_domain::memory::INSTANCE_RECORD),
-            || {
-                Reads::fields_from(
-                    state,
-                    &EntityId(jojobot_domain::memory::INSTANCE_RECORD.into()),
-                )
-            },
+            || state.fields_of(&EntityId(jojobot_domain::memory::INSTANCE_RECORD.into())),
         );
         let fields = match fields {
             Err(MemoryError::UnknownEntity { .. }) => Ok(Default::default()),

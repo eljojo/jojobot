@@ -11,7 +11,7 @@ use super::written::{Refused, scan};
 use super::*;
 use crate::changed::Changed;
 use jojobot_domain::log::RecordId;
-use jojobot_domain::log::claims::{Reads, State, turn::Turn};
+use jojobot_domain::log::claims::{State, turn::Turn};
 use jojobot_domain::memory::document::{self, Section};
 use jojobot_domain::memory::{mention, numbered};
 
@@ -214,7 +214,7 @@ impl Jojobot {
     /// The decision of a put: see [`Self::put_markdown`].
     fn sections_put(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Put, String), Refused> {
         let subject = document_named(&turn.now, &asked.document)?;
-        let held = Reads::recall_from(&turn.now, &subject)?;
+        let held = turn.now.claims_of(&subject)?;
         let live = live_sections(&held);
         // What the new sections sit behind and before: the order keys, and the edges whose
         // seams the put joins.

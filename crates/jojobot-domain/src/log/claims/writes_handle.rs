@@ -10,21 +10,20 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, civil::Date};
 
-use super::after_append::touched_by;
 use super::capture_write::{Lent, jobless_actor, jobless_job};
 use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
-use super::{ClaimEvent, MergeRequest, Reads, RenameRequest, State, job, prepare_merge};
+use super::{ClaimEvent, MergeRequest, RenameRequest, State, job, prepare_merge};
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
 use crate::log::command::{Prepared, serially};
 use crate::log::mail::{MailEvent, Post};
 use crate::log::projection::{FamilyPort, FamilyView, Member};
-use crate::log::watch::{End, Landed, Operation, Rail, Watched};
+use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
     self as memory, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
@@ -211,11 +210,9 @@ impl Writes {
         self
     }
 
-    /// **Tell `watched` too of each write**: how it ended, and which things it touched when it
-    /// landed.
-    pub fn watched_by(mut self, watched: Watched) -> Writes {
-        self.watched = self.watched.and(watched);
-        self
+    /// **Tell `watched` how each write ended.**
+    pub fn watched_by(self, watched: Watched) -> Writes {
+        Writes { watched, ..self }
     }
 
     /// This handle, where a person is told of new mail by a push.
@@ -358,9 +355,9 @@ impl Writes {
         Ok(answer)
     }
 
-    /// **Save a change and tell who follows the log, in the one order**: the leases it claims are
-    /// asked of the heartbeat home, then the append with the id it spends, then the home, then the
-    /// layers behind the log. The call has landed at the append, so no later step fails it.
+    /// **Save a change, in the one order**: the leases it claims are asked of the heartbeat home,
+    /// then the append with the id it spends, then the home. The call has landed at the append, so
+    /// no later step fails it.
     async fn save(&self, change: Change, landed: String, at: Timestamp) -> Result<(), MemoryError> {
         let lent = self.lent();
         if let Some(home) = &self.lease_home {
@@ -403,9 +400,6 @@ impl Writes {
             if let Some(folded) = &change.folded_role {
                 let _ = home.clear(folded).await;
             }
-        }
-        if let Ok(landed) = self.read(|state| touched_by(state, &change.events)) {
-            self.watched.landed(&landed).await;
         }
         Ok(())
     }
@@ -682,15 +676,6 @@ impl Writes {
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
             {
-                // The renewal appended nothing: the batch has no events to read the thing from, so
-                // it names the role, which is what the layers re-read.
-                let touched = vec![renewed.home.clone()];
-                me.watched
-                    .landed(&Landed {
-                        touched,
-                        names_changed: false,
-                    })
-                    .await;
                 return Ok(renewed);
             }
             me.decided(by, patch.session.clone(), |turn| {
@@ -708,11 +693,12 @@ impl Writes {
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
         let due = self.read(|state| {
             let test = memory::filter::Test::Equals(run.to_string());
-            let roles = Reads::keys_holding_from(state, ROLE_HOLDER, &test, Some(EntityKind::ROLE));
+            let roles = state.keys_holding(ROLE_HOLDER, &test, Some(EntityKind::ROLE));
             let due = |role: EntityId| {
-                let since = Reads::fields_from(state, &role).map(|held| role_state(Some(&held)));
-                let kept =
-                    Reads::backing_from(state, &role).map(|mut kept| kept.remove(ROLE_HOLDER));
+                let since = state.fields_of(&role).map(|held| role_state(Some(&held)));
+                let kept = state
+                    .backing_of(&role)
+                    .map(|mut kept| kept.remove(ROLE_HOLDER));
                 match (since, kept) {
                     (Ok(since), Ok(Some(kept))) if renewal_is_due(since.claimed_at, at) => {
                         Some(Ok(FactAddress::new(role, kept.fact)))

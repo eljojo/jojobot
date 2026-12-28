@@ -14,7 +14,7 @@ use super::*;
 use crate::changed::Changed;
 use jiff::civil::Date;
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::{self, Reads, State, turn::Turn};
+use jojobot_domain::log::claims::{self, State, turn::Turn};
 use jojobot_domain::memory::FactId;
 use jojobot_domain::memory::document;
 use jojobot_domain::memory::order;
@@ -342,7 +342,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
     } = restore;
     let subject = document_named(&turn.now, &document)?;
     let then = facts_as_of_in(&turn.now, &subject, moment)?;
-    let now_facts = Reads::recall_from(&turn.now, &subject)?;
+    let now_facts = turn.now.claims_of(&subject)?;
     let then_live = live_sections(&then.facts);
     if then_live.is_empty() {
         return Err(bad(format!(
@@ -364,7 +364,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         let Ok(address) = FactAddress::parse(mark) else {
             continue;
         };
-        let served = Reads::served_address_in(&turn.now, &address)?;
+        let served = turn.now.address_now(&address)?;
         marks.insert(mark.clone(), served.to_string());
     }
     let plan = plan_restore(&subject, &then_live, &now_live, &marks, &session, day);
@@ -499,20 +499,15 @@ fn facts_as_of_in(
     subject: &EntityId,
     moment: jiff::Timestamp,
 ) -> Result<AsOf, MemoryError> {
-    let facts = Reads::recall_from(state, subject)?;
-    let chains = Reads::claim_histories_from(state, subject)?;
-    let trails = Reads::key_trails_from(state, subject)?;
+    let facts = state.claims_of(subject)?;
+    let chains = state.wordings_of(subject)?;
+    let held = SECTION_KEYS.map(|key| state.kept_at(subject, key, moment).map(|held| (key, held)));
+    let held = held.into_iter().collect::<Result<Vec<_>, _>>()?;
     let by_then = |written_at: Option<jiff::Timestamp>| written_at.is_none_or(|at| at <= moment);
     // **A claim that came in through a merge made after `moment` was not on
     // this document then.** A merge moves claims and keeps their dates, so
     // their writes alone would place them here from the day they were made.
-    // The merge event names the ids they wear under this document.
-    let arrived_later: std::collections::HashSet<FactId> = state
-        .merge_events(Some(subject))
-        .into_iter()
-        .filter(|event| &event.survivor == subject && event.merged_at > moment)
-        .flat_map(|event| event.claims.into_iter().map(|(_, now)| now))
-        .collect();
+    let arrived_later = state.brought_after(subject, moment)?;
     let mut kept = Vec::with_capacity(facts.len());
     let mut unplaced = Vec::new();
     for mut fact in facts {
@@ -533,21 +528,11 @@ fn facts_as_of_in(
         fact.status = write.status;
         fact.provenance = write.provenance;
         fact.standing = write.standing;
-        for key in SECTION_KEYS {
-            let held = trails
-                .record_writes
-                .iter()
-                .filter(|w| w.fact == fact.id && w.key == key && by_then(w.written_at))
-                .max_by_key(|w| w.ordinal)
-                .and_then(|w| w.value.clone());
-            match held {
-                Some(value) => {
-                    fact.fields.insert(key.to_string(), value);
-                }
-                None => {
-                    fact.fields.remove(key);
-                }
-            }
+        for (key, held) in &held {
+            match held.get(&fact.id) {
+                Some(value) => fact.fields.insert(key.to_string(), value.clone()),
+                None => fact.fields.remove(*key),
+            };
         }
         kept.push(fact);
     }
@@ -717,9 +702,9 @@ pub(crate) fn plan_move(
     // handle the document answers to today, and past a merge. A caller holds
     // an address from before a rename or a merge, and the sections below
     // are listed under the handle they wear now.
-    let address = &Reads::served_address_in(state, address)?;
-    let target = Reads::served_address_in(state, &FactAddress::parse(after)?)?;
-    let facts = Reads::recall_from(state, &address.home)?;
+    let address = &state.address_now(address)?;
+    let target = state.address_now(&FactAddress::parse(after)?)?;
+    let facts = state.claims_of(&address.home)?;
     let live = live_sections(&facts);
     let is = |held: &Held<'_>, wanted: &FactAddress| {
         held.fact.home == wanted.home && held.fact.id == wanted.local

@@ -7,9 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
-use super::reads_handle::{
-    key_writes_in, readable_facts, record_in, rendered_facts, served_object, versions_in,
-};
+use super::prepare::numbering;
 use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
 use crate::log::projection::{FamilyImage, FamilyView};
@@ -121,17 +119,9 @@ impl Moment {
 
     /// [`Moment::thing`], or `None` for a name nothing answers to.
     pub fn found(&self, name: &EntityId) -> Result<Option<Thing<'_>>, MemoryError> {
-        let object = self
-            .wearer_of(name.as_str())
-            .or_else(|| self.member_numbered(name));
-        let found = object.and_then(|object| self.standing(object));
+        let found = self.named(name).and_then(|object| self.standing(object));
         found.iter().try_for_each(Thing::sound)?;
         Ok(found)
-    }
-
-    /// Every thing there is, by handle, archived and folded ones too.
-    pub fn rows(&self) -> Result<Vec<Entity>, MemoryError> {
-        Reads::list_entities_from(self, None)
     }
 
     /// **What a question finds in the words of the memory**, the best first, and how much of it
@@ -235,7 +225,7 @@ impl<'m> Thing<'m> {
 
     /// Whether a read of this thing is refused, because a merge damaged it.
     pub fn sound(&self) -> Result<(), MemoryError> {
-        served_object(self.now, &self.object, &self.row.id)
+        self.now.readable(&self.object)
     }
 
     /// **What the thing holds, as a reader is served it.** Who needs it is worked out here. A
@@ -279,7 +269,7 @@ impl<'m> Thing<'m> {
 
     /// Every claim filed on the thing, whatever its status, in the order of their numbers.
     pub fn claims(&self) -> Result<Vec<Fact>, MemoryError> {
-        rendered_facts(self.now, self.now.facts_homed_on(&self.object))
+        self.now.claims_read(self.now.facts_homed_on(&self.object))
     }
 
     /// What the thing that holds this one's records holds: its settings say how those
@@ -294,32 +284,35 @@ impl<'m> Thing<'m> {
     /// it was folded into another.
     pub fn survivor_claims(&self) -> Result<Vec<Fact>, MemoryError> {
         let holder = self.now.survivor(&self.object);
-        rendered_facts(self.now, self.now.facts_homed_on(holder))
+        self.now.claims_read(self.now.facts_homed_on(holder))
     }
 
     /// How many times one of its claims was written.
     pub fn times_written(&self, claim: &Fact) -> Result<usize, MemoryError> {
-        Ok(self
-            .now
-            .claim_history(&record_in(self.now, &claim.address())?)
-            .len())
+        let record = self.now.claim_named(&claim.address())?;
+        Ok(self.now.claim_history(record).len())
     }
 
     /// Every write of one key of the thing, oldest first. Those of a thing folded into another
     /// went with it.
-    pub fn key_writes(&self, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
-        key_writes_in(self.now, self.now.survivor(&self.object), key)
+    pub fn key_writes(&self, key: &str) -> Vec<FieldWrite> {
+        let survivor = self.now.survivor(&self.object);
+        let mut writes = self.now.key_history(survivor, key);
+        mention::serve_read(self.now, &mut writes);
+        writes
     }
 
     /// Every version of the thing's own row, oldest first, those of a thing folded into it too.
     pub fn versions(&self) -> Vec<EntityVersion> {
-        versions_in(self.now, &self.object)
+        let mut versions = self.now.entity_versions_of(&self.object);
+        mention::serve_read(self.now, &mut versions);
+        versions
     }
 
     /// The claim behind each value the thing holds. A value nobody is served has none.
     pub fn backing(&self) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
         let holds = self.fields()?;
-        let mut backing = Reads::backing_from(self.now, &self.row.id)?;
+        let mut backing = self.now.backing_of(&self.row.id)?;
         backing.retain(|key, _| holds.contains_key(key));
         Ok(backing)
     }
@@ -327,7 +320,8 @@ impl<'m> Thing<'m> {
     /// Every claim anywhere that points at the thing. The thing of one that cannot be read goes
     /// to `damaged`.
     pub fn pointing(&self, damaged: &mut Damaged) -> Vec<Fact> {
-        readable_facts(self.now, self.now.referring(&self.row.id), damaged)
+        let pointing = self.now.referring(&self.row.id);
+        self.now.claims_readable(pointing, damaged)
     }
 
     /// The page of the thing, with the build's own half in front. A thing folded into another
@@ -417,11 +411,11 @@ impl<'m> Thing<'m> {
 
     /// The number the next member of a numbered collection takes.
     pub fn next_number(&self) -> Option<u64> {
-        self.now.numbers_by(&self.object)?;
-        let scope =
-            super::reads_handle::numbered_scope_in(self.now, &self.row.id, &self.now.listing());
-        scope
-            .ok()?
-            .map(|scope| memory::numbered::Numbering::from(&scope).next_number)
+        let key = self.now.numbers_by(&self.object)?;
+        let members = self.now.members_below(&self.object);
+        let read = members
+            .iter()
+            .all(|member| self.now.readable(member).is_ok());
+        read.then(|| numbering::collection(self.now, &self.object, &key).next())
     }
 }

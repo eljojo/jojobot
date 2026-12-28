@@ -3,7 +3,7 @@
 //! thing by name, on its page and beside a call's own words (rule 51).
 
 use super::*;
-use crate::log::claims::{Reads, Thing};
+use crate::log::claims::Thing;
 use crate::memory::filter::expression::{self, Values};
 use crate::memory::view_inputs::{self, Bound, filled};
 
@@ -296,7 +296,7 @@ impl Moment {
             // What a view that was folded into another asks is what the other one asks.
             return self.one_of(self.survivor(&view.object));
         }
-        let known = Reads::list_entities_from(self, Some(EntityKind::VIEW))?;
+        let known = self.listed(Some(EntityKind::VIEW));
         let known: Vec<_> = known.iter().map(|view| view.id.as_str()).collect();
         let known = match known.is_empty() {
             true => "there are no views here yet. Declare one with add_entity of kind view".into(),

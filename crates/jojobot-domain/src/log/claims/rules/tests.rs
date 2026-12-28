@@ -5,7 +5,7 @@ use jiff::civil::date;
 
 use super::super::prepare::{CaptureRequest, ClaimSize, Door, Measures, Route, prepare};
 use super::super::tests::{archived, body, claim, created, moment, object, replay, write};
-use super::super::{ClaimEvent, ObjectBody, Reads};
+use super::super::{ClaimEvent, ObjectBody};
 use crate::actor::Actor;
 use crate::log::RecordId;
 use crate::memory::{EdgeShape, EntityId, Provenance, capacity, review, rules_in_force, seats};
@@ -41,7 +41,7 @@ fn labels(events: &[ClaimEvent]) -> Vec<String> {
         .iter()
         .map(|rule| state.fact(rule).expect("a held rule").id.0)
         .collect();
-    let recalled = Reads::recall_from(&state, &EntityId("bot:alpha".to_string()));
+    let recalled = state.claims_of(&EntityId("bot:alpha".to_string()));
     let in_force = rules_in_force(&recalled.expect("the bot is read"));
     let booted: Vec<String> = seats::starred_by_age(&in_force)
         .into_iter()

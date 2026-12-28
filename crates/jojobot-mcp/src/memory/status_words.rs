@@ -9,7 +9,6 @@
 use super::written::Landed;
 use super::*;
 use crate::answer::compose::Layer;
-use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::kinds;
 
 impl Landed<'_> {
@@ -36,7 +35,7 @@ impl Landed<'_> {
         let own = Some(subject.clone()).filter(project);
         let project = filed.filter(project).or(own);
         let board = project.as_ref();
-        let board = board.map(|board| Reads::fields_from(&self.now, board));
+        let board = board.map(|board| self.now.fields_of(board));
         let accepted = kinds::accepted_words(instance, board.transpose()?.as_ref());
         if accepted.iter().any(|held| held == word) {
             return Ok(None);

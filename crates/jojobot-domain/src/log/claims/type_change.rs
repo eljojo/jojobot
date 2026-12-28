@@ -6,10 +6,11 @@
 use jiff::Timestamp;
 
 use super::import::live;
+use super::prepare::numbering::compare;
 use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
 use crate::memory::kinds::KindSet;
-use crate::memory::numbered::{EDITED, refuses_numbering};
+use crate::memory::numbered::{EDITED, NUMBERS_BY};
 use crate::memory::types::{DeclaredType, Kinds};
 use crate::memory::{MemoryError, types};
 
@@ -40,7 +41,7 @@ pub fn fold_moves_on_held_keys(
     }
     let mut counts = vec![0usize; moves.len()];
     for thing in state
-        .listing()
+        .listing(None)
         .iter()
         .filter(|thing| thing.merged_into.is_none())
     {
@@ -180,36 +181,27 @@ pub fn prepare_declare_type(
                 .flat_map(|held| held.fields.iter().map(|field| field.key.as_str())),
         )
         .collect();
-    let all = state.listing();
-    let mut before = Vec::new();
-    for collection in state.collections_numbering_by(&named) {
-        if let Some(scope) =
-            state.numbered_scope_under(&collection, &all, &state.declared_types())?
-        {
-            before.push(scope);
-        }
-    }
+    let numbering = state.values_from(NUMBERS_BY, "");
+    let numbering = numbering.filter(|(key, _)| named.contains(key.trim()));
+    let scopes: Vec<(ObjectId, String)> = numbering
+        .flat_map(|(key, things)| {
+            things
+                .iter()
+                .map(|thing| (thing.clone(), key.trim().into()))
+        })
+        .collect();
     let events = type_declaration_events(held.as_ref(), &declared, at, run);
-    if !before.is_empty() {
+    if !scopes.is_empty() {
         let after = (!events.is_empty())
             .then(|| crate::log::projection::stage_claims(state, events.iter().cloned()));
         let after = after.as_ref().unwrap_or(state);
-        let under = after.declared_types();
-        for scope in before {
-            let next = after.numbered_scope_under(&scope.collection, &all, &under)?;
-            let touched = next
-                .iter()
-                .flat_map(|scope| scope.members.iter().map(|member| member.handle.clone()))
-                .collect();
-            if let Some(refusal) = refuses_numbering(
-                Some(&scope),
-                next.as_ref(),
-                &touched,
-                &Default::default(),
-                EDITED,
-            ) {
-                return Err(refusal);
-            }
+        for scope in &scopes {
+            let members = state.members_below(&scope.0);
+            let read = std::iter::once(&scope.0).chain(&members);
+            read.into_iter()
+                .try_for_each(|thing| state.readable(thing))?;
+            let refused = compare(state, after, scope, &members, &Default::default(), EDITED);
+            refused.map_or(Ok(()), Err)?;
         }
     }
     Ok((declared, events))

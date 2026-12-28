@@ -1,4 +1,4 @@
-//! What the writer owes its subscribers: each write's changes once, in the order
+//! What the writer owes its subscribers: each write's batches once, in the order
 //! the State recorded them, after the commit, whatever happens to the caller, and
 //! one job at a time.
 
@@ -13,16 +13,17 @@ use jojobot_domain::memory::EntityId;
 use tokio::sync::Notify;
 
 use super::Writer;
-use super::publish::{Change, Subscriber};
+use super::publish::Subscriber;
+use crate::replica::StoredBatch;
 
 /// Keeps every batch it was handed, one entry per delivery.
 #[derive(Default)]
-struct Batches(Mutex<Vec<Vec<Change>>>);
+struct Batches(Mutex<Vec<Vec<Arc<StoredBatch>>>>);
 
 #[async_trait]
 impl Subscriber for Batches {
-    async fn changed(&self, changes: &[Change]) {
-        self.0.lock().expect("batches").push(changes.to_vec());
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        self.0.lock().expect("batches").push(batches.to_vec());
     }
 }
 
@@ -36,27 +37,19 @@ fn a_post(to: &str) -> NewMessage {
 }
 
 /// Where each batch of each delivery ends in the log.
-fn ends(deliveries: &[Vec<Change>]) -> Vec<Vec<u64>> {
-    let end = |change: &Change| match change {
-        Change::Appended(batch) => batch.range.last.0,
-        other => panic!("not an appended batch: {other:?}"),
-    };
+fn ends(deliveries: &[Vec<Arc<StoredBatch>>]) -> Vec<Vec<u64>> {
     deliveries
         .iter()
-        .map(|changes| changes.iter().map(end).collect())
+        .map(|batches| batches.iter().map(|batch| batch.range.last.0).collect())
         .collect()
 }
 
-fn change(position: u64) -> Change {
+fn batch(position: u64) -> Arc<StoredBatch> {
     let range = jojobot_domain::log::Range {
         first: jojobot_domain::log::Position(position),
         last: jojobot_domain::log::Position(position),
     };
-    Change::Appended(Arc::new(crate::replica::StoredBatch::committed(
-        range,
-        Vec::new(),
-        false,
-    )))
+    Arc::new(StoredBatch::committed(range, Vec::new(), false))
 }
 
 /// Each committed mail command publishes its applied range once. A command
@@ -88,28 +81,8 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
     {
         let batches = seen.0.lock().unwrap();
         assert_eq!(batches.len(), 2);
-        // Beside its batch a command may say that no thing changed.
-        let applied: Vec<Vec<Change>> = batches
-            .iter()
-            .map(|changes| {
-                changes
-                    .iter()
-                    .filter(|change| match change {
-                        Change::Appended(_) => true,
-                        Change::Things {
-                            touched,
-                            names_changed,
-                        } => {
-                            assert!(touched.is_empty() && !names_changed, "{change:?}");
-                            false
-                        }
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .collect();
-        assert!(applied.iter().all(|changes| changes.len() == 1));
-        assert_ne!(ends(&applied[..1]), ends(&applied[1..2]));
+        assert!(batches.iter().all(|batches| batches.len() == 1));
+        assert_ne!(ends(&batches[..1]), ends(&batches[1..2]));
     }
     writer.drain().await;
     assert_eq!(
@@ -138,7 +111,7 @@ async fn a_write_whose_caller_stopped_waiting_is_still_published() {
                 .run(async move {
                     reached.notify_one();
                     gate.notified().await;
-                    inner.publish(change(7));
+                    inner.publish(batch(7));
                 })
                 .await;
         }
@@ -165,7 +138,7 @@ struct Panicking(AtomicBool);
 
 #[async_trait]
 impl Subscriber for Panicking {
-    async fn changed(&self, _: &[Change]) {
+    async fn applied(&self, _: &[Arc<StoredBatch>]) {
         if self.0.swap(false, Ordering::SeqCst) {
             panic!("a subscriber failed");
         }
@@ -194,7 +167,7 @@ async fn a_subscriber_panic_leaves_the_committed_write_answered_and_is_counted()
             writer
                 .run(async move {
                     committed.store(true, Ordering::SeqCst);
-                    inner.publish(change(1));
+                    inner.publish(batch(1));
                     "stored"
                 })
                 .await
@@ -213,7 +186,7 @@ async fn a_subscriber_panic_leaves_the_committed_write_answered_and_is_counted()
     assert_eq!(writer.subscriber_panics(), 1, "the panic is counted");
 
     let inner = writer.clone();
-    writer.run(async move { inner.publish(change(2)) }).await;
+    writer.run(async move { inner.publish(batch(2)) }).await;
     assert_eq!(
         ends(&seen.0.lock().expect("batches")),
         vec![vec![1], vec![2]],
@@ -235,7 +208,7 @@ async fn a_change_recorded_by_a_job_that_panicked_rides_out_with_the_next_delive
         async move {
             writer
                 .run(async move {
-                    inner.publish(change(1));
+                    inner.publish(batch(1));
                     panic!("the job failed after it recorded");
                 })
                 .await
@@ -249,7 +222,7 @@ async fn a_change_recorded_by_a_job_that_panicked_rides_out_with_the_next_delive
     );
 
     let inner = writer.clone();
-    writer.run(async move { inner.publish(change(2)) }).await;
+    writer.run(async move { inner.publish(batch(2)) }).await;
     assert_eq!(ends(&seen.0.lock().expect("batches")), vec![vec![1, 2]]);
 }
 
@@ -311,8 +284,8 @@ struct Suspending(Arc<Mutex<Vec<String>>>);
 
 #[async_trait]
 impl Subscriber for Suspending {
-    async fn changed(&self, changes: &[Change]) {
-        let Some(Change::Appended(batch)) = changes.first() else {
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        let Some(batch) = batches.first() else {
             return;
         };
         let n = batch.range.last.0;
@@ -341,7 +314,7 @@ async fn a_delivery_that_suspends_ends_before_the_caller_is_answered_and_the_nex
         let (writer, log) = (writer.clone(), log.clone());
         async move {
             let inner = writer.clone();
-            writer.run(async move { inner.publish(change(1)) }).await;
+            writer.run(async move { inner.publish(batch(1)) }).await;
             log.lock().expect("log").clone()
         }
     });
@@ -355,7 +328,7 @@ async fn a_delivery_that_suspends_ends_before_the_caller_is_answered_and_the_nex
             writer
                 .run(async move {
                     log.lock().expect("log").push("job 2".into());
-                    inner.publish(change(2));
+                    inner.publish(batch(2));
                 })
                 .await;
         }

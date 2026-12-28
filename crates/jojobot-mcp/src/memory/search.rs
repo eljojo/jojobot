@@ -3,7 +3,7 @@
 //! A call is one question, asked of one moment of the memory, and every row and every note of
 //! the answer is read from that moment.
 
-use jojobot_domain::log::claims::{Moment, Reads};
+use jojobot_domain::log::claims::Moment;
 use serde_json::{Map, Value, json};
 
 use super::*;
@@ -36,10 +36,10 @@ impl Jojobot {
         let caller = self.caller(args.sid.as_deref())?;
         let caller = caller.as_ref();
         let asker = caller.map(|caller| caller.bot.clone());
-        let mail = args.include_mail == Some(true);
-        let mail = mail.then(|| self.mail_reader(asker.as_ref())).transpose()?;
-
         let now = self.moment(caller).map_err(refused)?;
+        let mail = args.include_mail == Some(true);
+        let mail = mail.then(|| self.mail_reader(&now, asker.as_ref()));
+        let mail = mail.transpose().map_err(crate::answer::lane_error)?;
         let (some, every) = (args.answers_type.as_ref(), args.fits_type.as_ref());
         if some.and(every).is_some() {
             let words = format!("{BOTH_TYPES}. {}", now.types_there_are());

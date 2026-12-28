@@ -8,8 +8,9 @@
 
 use std::sync::Arc;
 
+use crate::replica::StoredBatch;
 use crate::writer::Writer;
-use crate::writer::publish::{Change, Subscriber};
+use crate::writer::publish::Subscriber;
 use async_trait::async_trait;
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::projection::Member;
@@ -30,11 +31,8 @@ impl NudgeOnPost {
 
 #[async_trait]
 impl Subscriber for NudgeOnPost {
-    async fn changed(&self, changes: &[Change]) {
-        for change in changes {
-            let Change::Appended(batch) = change else {
-                continue;
-            };
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        for batch in batches {
             let queued = batch.members.iter().any(|(_, member)| {
                 matches!(member, Member::Mail(event)
                     if matches!(event.payload, MailEvent::PushQueued { .. }))

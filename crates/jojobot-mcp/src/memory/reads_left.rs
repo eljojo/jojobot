@@ -117,7 +117,3 @@ pub(crate) const BOOT_FLOOR: &str = "boot_floor";
 /// **The note that a key did not reach a thing the claim names**: not made, since
 /// the listing or the fields of a named thing could not be read.
 pub(crate) const KEYS_MISSED_NOTE: &str = "keys_missed_note";
-
-/// **The question about a creation that resembles a thing the session was shown**:
-/// not asked, since the listing of that kind could not be read.
-pub(crate) const NEAR_NAME_QUESTION: &str = "near_name_question";

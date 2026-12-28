@@ -608,19 +608,16 @@ fn a_number_taken_back_before_a_stamped_merge_stays_issued_on_the_survivor() {
         next + 100,
     );
     // Reads and admission use the same collection record after the merge.
-    let moved = super::super::numbering::collection(&state, &[], &object("thing:beta"), "num");
+    let moved = super::super::numbering::collection(&state, &object("thing:beta"), "num");
     assert_eq!(
         moved.next(),
         10,
         "the admission: 9 was issued and taken back"
     );
-    let served = crate::log::claims::reads_handle::numbered_scope_in(
-        &state,
-        &handle("beta"),
-        &state.listing(),
-    )
-    .expect("the numbering reads")
-    .expect("the survivor numbers its members");
+    let served =
+        crate::log::claims::reads_handle::testing::numbered_scope_in(&state, &handle("beta"))
+            .expect("the numbering reads")
+            .expect("the survivor numbers its members");
     assert_eq!(served.next(), 10, "the read: 9 was issued and taken back");
 }
 
@@ -1554,7 +1551,7 @@ fn every_pointer_at_a_folded_thing_is_served_as_its_survivor() {
     );
     assert_eq!(fact("r-alone").derived_from, None, "no source");
 
-    let listing = state.listing();
+    let listing = state.listing(None);
     let under = |row: &&crate::memory::Entity| {
         row.parent == Some(handle("beta")) && row.merged_into.is_none()
     };
@@ -1598,14 +1595,10 @@ fn the_next_number_counts_only_what_a_member_was_given_in_the_collection() {
     let mut state = crate::log::claims::tests::shipped_state();
     let at = apply_stamped(&mut state, &events, 0);
     let next = |state: &State| {
-        crate::log::claims::reads_handle::numbered_scope_in(
-            state,
-            &handle("alpha"),
-            &state.listing(),
-        )
-        .expect("the numbering reads")
-        .expect("the thing numbers its members")
-        .next()
+        crate::log::claims::reads_handle::testing::numbered_scope_in(state, &handle("alpha"))
+            .expect("the numbering reads")
+            .expect("the thing numbers its members")
+            .next()
     };
     let joined = [ClaimEvent::ObjectRevised {
         object: object("thing:zeta"),

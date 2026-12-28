@@ -1256,7 +1256,8 @@ fn the_state_serves_each_thing_as_an_entity() {
         .concat(),
     );
 
-    let served = state.entities();
+    let mut served = state.listing(None);
+    served.retain(|row| row.merged_into.is_none());
     let handles: Vec<String> = served.iter().map(|e| e.id.to_string()).collect();
     assert_eq!(handles, ["thing:alpha", "thing:beta"]);
     let alpha = state
@@ -1642,7 +1643,7 @@ fn entity_and_listing_serve_one_thing_with_the_same_names() {
     );
     declare_shipped_kinds(&mut state);
     State::reset_listings_examined();
-    let listed = state.listing();
+    let listed = state.listing(None);
     assert_eq!(State::listings_examined(), 1);
     let alpha = memory::EntityId("thing:alpha".into());
     let from_listing = listed.iter().find(|row| row.id == alpha).unwrap();
@@ -1699,7 +1700,7 @@ fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_rea
     ]);
     declare_shipped_kinds(&mut state);
     let alpha = memory::EntityId("thing:alpha".into());
-    let listed = state.listing();
+    let listed = state.listing(None);
     let from_listing = listed.iter().find(|row| row.id == alpha).unwrap();
     assert_eq!(from_listing.folded_names, ["Beta", "Beta-nickname"]);
     assert_eq!(

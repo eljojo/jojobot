@@ -13,7 +13,7 @@ use super::*;
 use crate::answer::compose::Layer;
 use crate::teaching::*;
 use jojobot_domain::attention;
-use jojobot_domain::log::claims::{Reads, State, turn::Turn};
+use jojobot_domain::log::claims::{State, turn::Turn};
 use jojobot_domain::memory::text_edit::read_text_edit;
 use jojobot_domain::memory::{Edge, EdgeShape, FieldBacking, document, kinds, seats};
 
@@ -126,7 +126,7 @@ impl Jojobot {
         {
             edge.object = held.id;
         }
-        let address = Reads::served_address_in(&was, &asked.address)?;
+        let address = was.address_now(&asked.address)?;
         let home = &address.home;
         let (mut place, mut rest) = (Fields::new(), Vec::new());
         if let Some(after) = &asked.after {
@@ -193,11 +193,11 @@ impl Jojobot {
         }
         let text = (patch.text_edit.as_ref())
             .map(|edit| {
-                let chain = Reads::claim_history_from(&was, &address)?;
+                let chain = was.wordings_at(&address)?;
                 read_text_edit(&chain, &address, edit, patch.expected_revision)
             })
             .transpose()?;
-        let kept = Reads::keys_kept_off_in(&was, &address);
+        let kept = was.keys_kept_by(&address);
         let moved: Vec<_> = patch
             .sets
             .iter()
@@ -205,7 +205,7 @@ impl Jojobot {
             .cloned()
             .collect();
         let (before, start) = (scan(&was, home)?, turn.mark());
-        let had = Reads::fields_from(&was, home)?;
+        let had = was.fields_of(home)?;
         let named: Vec<String> = patch
             .sets
             .iter()
@@ -274,7 +274,7 @@ impl Jojobot {
         self.points_the_bot(turn, home, status.flatten(), today);
 
         let fact = turn.fact(&record)?;
-        let (after, has) = (scan(&turn.now, home)?, Reads::fields_from(&turn.now, home)?);
+        let (after, has) = (scan(&turn.now, home)?, turn.now.fields_of(home)?);
         let changed = crate::changed::Changed::of_thing(before.as_ref(), after.as_ref());
         let mut done = Written {
             keys,
@@ -337,7 +337,7 @@ fn still_held<'a>(
     cleared: impl Iterator<Item = &'a String>,
     has: &Fields,
 ) -> Result<Vec<Value>, MemoryError> {
-    let backing = Reads::backing_from(now, thing)?;
+    let backing = now.backing_of(thing)?;
     let kept = cleared
         .map(|key| key.trim())
         .filter(|key| has.contains_key(*key));

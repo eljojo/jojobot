@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{Moment, Reached, Reads, Thing, Unlicensed};
+use jojobot_domain::log::claims::{Moment, Reached, Thing, Unlicensed};
 use jojobot_domain::memory::{FactStatus, completion, entries, kinds, review, types};
 use serde_json::{Map, Value, json};
 
@@ -787,7 +787,7 @@ impl<'s> Show<'s> {
             return Ok(None);
         };
         let whole = self.args.details == Some(true);
-        let claims = Reads::built_on_from(self.now, source)?;
+        let claims = self.now.claims_built_on(source)?;
         left.account.records(claims.iter(), whole);
         Ok(Some(json!({
             "source": source.to_string(),

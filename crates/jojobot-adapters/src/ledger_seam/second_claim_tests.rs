@@ -28,8 +28,8 @@ async fn batches(log: &InMemoryLog) -> usize {
 fn claims_on(seam: &Seam, entity: &EntityId) -> Vec<String> {
     seam.read_claims(|state| {
         let declared = state.declared_types();
-        state
-            .document_scan_named(entity, &declared, true)
+        (state.wearer_of(&entity.0))
+            .and_then(|object| state.document_scan(object, &declared))
             .map(|doc| doc.facts.into_iter().map(|fact| fact.content).collect())
             .unwrap_or_default()
     })

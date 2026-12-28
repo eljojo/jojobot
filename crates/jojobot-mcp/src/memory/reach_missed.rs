@@ -13,7 +13,6 @@ use super::possible_subject::{claim_text, points_at};
 use super::written::Landed;
 use super::*;
 use crate::answer::compose::Layer;
-use jojobot_domain::log::claims::Reads;
 
 /// **How many things one sentence names.**
 const NAMED_AT_MOST: usize = 3;
@@ -33,7 +32,7 @@ impl Landed<'_> {
         if landed.is_empty() {
             return Ok(Vec::new());
         }
-        let (known, text) = (self.now.rows()?, claim_text(fact));
+        let (known, text) = (self.now.listed(None), claim_text(fact));
         let subject = known.iter().find(|entity| entity.id == fact.subject);
         let parent = subject.and_then(|entity| entity.parent.as_ref());
         // **The named things, refs first**, in the order a reader sees them. A thing the build
@@ -52,7 +51,7 @@ impl Landed<'_> {
                 && !missed.iter().any(|(seen, _)| *seen == id)
             {
                 // One that cannot be read is left out alone, and the receipt says so.
-                let held = Reads::fields_from(&self.now, id).map(Some);
+                let held = self.now.fields_of(id).map(Some);
                 let held = self.or_left(super::reads_left::KEYS_MISSED_NOTE, held);
                 if held.is_some_and(|held| !landed.iter().any(|key| held.contains_key(*key))) {
                     missed.push((id, how));

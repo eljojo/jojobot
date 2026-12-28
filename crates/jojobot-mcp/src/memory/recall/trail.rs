@@ -92,7 +92,7 @@ impl Show<'_> {
         Ok(match &self.query.history {
             // One folded into another holds no key, and its survivor's are not its own.
             Some(graph::Trace::Key(key)) if thing.row.merged_into.is_none() => {
-                let writes = thing.key_writes(key)?;
+                let writes = thing.key_writes(key);
                 let writes = writes.iter().map(key_write).collect();
                 Some(Trail::new(
                     "history",
@@ -102,7 +102,7 @@ impl Show<'_> {
                 ))
             }
             Some(graph::Trace::Record(address)) if is(&address.home)? => {
-                let writes = Reads::claim_history_from(self.now, address)?;
+                let writes = self.now.wordings_at(address)?;
                 let whole = self.args.details == Some(true);
                 let hidden = writes.iter().filter(|w| w.details.is_some() && !whole);
                 row.left.account.details += hidden.count();

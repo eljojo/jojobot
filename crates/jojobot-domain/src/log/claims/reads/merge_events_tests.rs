@@ -114,7 +114,7 @@ fn the_listing_holds_the_folded_rows_and_names_what_was_folded_into_a_survivor()
                 }),
             ]),
     );
-    let rows = state.listing();
+    let rows = state.listing(None);
     let seen: Vec<(&str, Option<&str>)> = rows
         .iter()
         .map(|row| {
@@ -268,6 +268,71 @@ fn a_merge_event_names_the_survivor_its_event_named() {
     );
 }
 
+/// A thing called by a name and its aliases.
+fn called(id: &str, handle: &str, name: &str, aliases: &[&str]) -> [ClaimEvent; 2] {
+    let mut made = made(id, handle);
+    if let ClaimEvent::ObjectCreated { body, .. } = &mut made[0] {
+        body.name = name.into();
+        body.aliases = aliases.iter().map(|alias| alias.to_string()).collect();
+    }
+    made
+}
+
+/// **A survivor answers to each folded name once**, the folded things in the order of their
+/// handles, each with its name before its aliases: without a name the survivor wears, whatever its
+/// case, and without a repeat. What was folded into the folded thing is named too, and a thing that
+/// was folded away answers for nobody.
+#[test]
+fn a_survivor_is_named_each_folded_name_once() {
+    let state = state_of(
+        called("k1", "person:alpha", "Kept", &["Shared"])
+            .into_iter()
+            .chain(called(
+                "k2",
+                "person:gamma",
+                "Spare",
+                &["SHARED", "Extra", "extra"],
+            ))
+            .chain(called("k3", "person:beta", "Older", &["Ancient"]))
+            .chain(called("k4", "person:sigma", "Alone", &["Solo"]))
+            .map(plain)
+            .chain([merged("k3", "k2", &[]), merged("k2", "k1", &[])]),
+    );
+    let rows = state.listing(None);
+    let named: Vec<_> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.folded_names.join(" ")))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("person:alpha", "Older Ancient Spare Extra".to_string()),
+            ("person:beta", String::new()),
+            ("person:gamma", String::new()),
+            ("person:sigma", String::new()),
+        ]
+    );
+    assert_eq!(rows[0].aliases, ["Shared"], "no alias was moved");
+}
+
+/// **A merge that closes a loop folds nothing**: each thing is still listed, and the listing is
+/// the one the merges before it made.
+#[test]
+fn a_merge_that_closes_a_loop_changes_no_row_of_the_listing() {
+    let listed = |merges: Vec<Event<ClaimEvent>>| {
+        let things = called("k1", "person:alpha", "Kept", &[])
+            .into_iter()
+            .chain(called("k2", "person:beta", "Spare", &[]))
+            .chain(called("k3", "person:gamma", "Older", &[]));
+        state_of(things.map(plain).chain(merges)).listing(None)
+    };
+    let before = listed(vec![merged("k2", "k3", &[])]);
+    assert_eq!(before.len(), 3);
+    assert_eq!(before[2].folded_names, ["Spare"]);
+    let after = listed(vec![merged("k2", "k3", &[]), merged("k3", "k2", &[])]);
+    assert_eq!(after, before);
+}
+
 fn claim_made(id: &str, label: &str, home: &str) -> Event<ClaimEvent> {
     plain(ClaimEvent::RecordCreated {
         record: record(id),
@@ -290,57 +355,13 @@ fn merged(folded: &str, survivor: &str, moves: &[(&str, &str)]) -> Event<ClaimEv
     })
 }
 
-/// **When two merge events give one folded claim an address, the claim is served
-/// where the newest event put it.** The State holds one event for a thing it
-/// folded, so the two events are the list a store edited by hand serves, and the
-/// position of an event in the list is its order. **Paired**: the claim the
-/// second event does not name keeps the label the first gave it.
-#[test]
-fn a_claim_given_an_address_by_two_events_is_served_where_the_newest_put_it() {
-    use crate::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
-    let event = |claims: &[(&str, &str)]| MergeEvent {
-        folded: handle("person:beta"),
-        survivor: handle("person:alpha"),
-        merged_at: moment("2026-04-02T00:00:00Z"),
-        session: None,
-        claims: claims
-            .iter()
-            .map(|(was, now)| (FactId(was.to_string()), FactId(now.to_string())))
-            .collect(),
-    };
-    let events = [
-        event(&[("f1", "f4"), ("f2", "f5")]),
-        event(&[("f1", "f77")]),
-    ];
-    let walked = |local: &str| {
-        follow_claim::<_, MergeLoop>(
-            handle("person:beta"),
-            FactId(local.into()),
-            moves_in(&events),
-        )
-        .expect("the walk ends")
-        .map(|(home, local)| (home.0, local.0))
-    };
-    assert_eq!(
-        walked("f1"),
-        Some(("person:alpha".to_string(), "f77".to_string())),
-        "the newest merge decides"
-    );
-    assert_eq!(
-        walked("f2"),
-        Some(("person:alpha".to_string(), "f5".to_string())),
-        "the claim the newest merge does not move keeps its first label"
-    );
-}
-
 /// **The place the events say a claim went is the place the State serves it.** A
-/// claim is moved by two merges, and the walk of its old address over the merge
-/// events names the survivor of the last merge and the label it gave. The State
+/// claim is moved by two merges, and its old address names the survivor of the last
+/// merge and the label it gave. The State
 /// serves the claim there under that label. A read through the first survivor
 /// forwards to that document; the first label no longer belongs to the claim.
 #[test]
-fn the_walk_of_an_address_ends_where_the_state_serves_the_claim() {
-    use crate::memory::claim_walk::{MergeLoop, follow_claim, moves_in};
+fn an_old_address_ends_where_the_state_serves_the_claim() {
     let state = state_of(
         made("k1", "person:alpha")
             .into_iter()
@@ -353,18 +374,12 @@ fn the_walk_of_an_address_ends_where_the_state_serves_the_claim() {
                 merged("k1", "k3", &[("k2/f1", "f7")]),
             ]),
     );
-    let events = state.merge_events(None);
-    let (home, local) = follow_claim::<_, MergeLoop>(
-        handle("person:beta"),
-        FactId("f1".into()),
-        moves_in(&events),
-    )
-    .expect("the walk ends")
-    .expect("the claim moved");
+    let filed = crate::memory::FactAddress::new(handle("person:beta"), FactId("f1".into()));
+    let now = state.address_now(&filed).expect("the thing can be read");
     assert_eq!(
-        (home.0.as_str(), local.0.as_str()),
-        ("person:gamma", "f7"),
-        "the walk follows both merges"
+        now.to_string(),
+        "person:gamma#f7",
+        "both merges are followed"
     );
     let served = state
         .document_scan(&object("k3"), &[])
@@ -500,45 +515,6 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
         write.refs,
         Some(vec![handle("person:gamma")]),
         "the reference to the folded thing names the survivor of the last merge, as the stand-in does"
-    );
-}
-
-/// **A corpus scan over a State that lists a thing it cannot place says so.** Every State the
-/// events build binds a spelling and its address together, so a listed thing always places;
-/// a snapshot is read back with both maps as they were written, and one whose address of a
-/// listed handle is missing is damage. The scan names the thing and says the State
-/// contradicts itself, and the same State with the address answers the document.
-#[tokio::test]
-async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_contradicts_itself()
-{
-    use std::sync::{Arc, Mutex};
-    let state = state_of(made("k1", "person:alpha").into_iter().map(plain));
-    let whole = super::super::Reads::new(Arc::new(Mutex::new(state.clone())), Arc::new(|| Ok(())));
-    let docs = whole.scan().expect("a sound State scans");
-    assert_eq!(
-        docs.iter()
-            .filter_map(|doc| doc.entity.as_ref().map(|entity| entity.id.0.as_str()))
-            .collect::<Vec<_>>(),
-        ["person:alpha"],
-        "the sound State serves the one thing"
-    );
-
-    let mut value = serde_json::to_value(&state).expect("the State serializes");
-    value["addresses"]
-        .as_object_mut()
-        .expect("the addresses are a map")
-        .remove("person:alpha")
-        .expect("the handle was bound");
-    let damaged: State = serde_json::from_value(value).expect("the damaged snapshot reads back");
-    let blind = super::super::Reads::new(Arc::new(Mutex::new(damaged)), Arc::new(|| Ok(())));
-    let refused = blind
-        .scan()
-        .expect_err("a thing the State cannot place is not served");
-    assert!(
-        matches!(&refused, crate::memory::MemoryError::StoredDamage { what, things }
-            if what.contains("contradicts itself")
-                && things.iter().map(|thing| thing.0.as_str()).collect::<Vec<_>>() == ["person:alpha"]),
-        "{refused:?}"
     );
 }
 

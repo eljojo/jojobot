@@ -6,7 +6,7 @@
 //! another leaves it out.
 
 use super::*;
-use jojobot_domain::log::claims::{Moment, Reads};
+use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::{RoomCount, THOUGHT_CAPACITY, count_room, thought_room};
 
 /// A counted room, and the threshold that decided what is quiet.
@@ -62,7 +62,7 @@ pub(crate) fn room_of(
     }
     // A thought whose history cannot be read counts as untouched, so it may age out.
     let touched = nominal.iter().filter_map(|fact| {
-        let chain = Reads::claim_history_from(now, &fact.address()).ok()?;
+        let chain = now.wordings_at(&fact.address()).ok()?;
         Some((fact.id.clone(), chain.last()?.written_at?))
     });
     let touched = touched.collect();

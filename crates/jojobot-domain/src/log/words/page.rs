@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{FORMER, Key, NAME, Text, Words, hits, name_forms, stems};
 use crate::log::ObjectId;
-use crate::log::claims::{Reads, State as Claims};
+use crate::log::claims::State as Claims;
 use crate::log::mail::Post;
 use crate::log::projection::FamilyView;
 use crate::mailbox::MessageId;
@@ -352,7 +352,7 @@ fn answers(claims: &Claims, object: &ObjectId, query: &SearchQuery) -> bool {
         return true;
     };
     let handle = claims.own_handle(object);
-    let fields = handle.and_then(|handle| Reads::fields_from(claims, &handle).ok());
+    let fields = handle.and_then(|handle| claims.fields_of(&handle).ok());
     let found = fields.and_then(|fields| declared.matched_by(&fields));
     found.is_some_and(|found| !whole || found.complete())
 }

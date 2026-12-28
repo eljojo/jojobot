@@ -65,9 +65,9 @@ fn a_merge_loop_sends_the_reads_it_touches_to_the_store() {
             ("person:homer", "person:apu"),
         ],
     );
-    assert!(state.reads_from_the_store(&object("person:homer")));
-    assert!(state.reads_from_the_store(&object("person:apu")));
-    assert!(!state.reads_from_the_store(&object("person:marge")));
+    assert!(state.readable(&object("person:homer")).is_err());
+    assert!(state.readable(&object("person:apu")).is_err());
+    assert!(state.readable(&object("person:marge")).is_ok());
 }
 
 /// **A role merged twice into one thing declines nothing**: the lease the role held is

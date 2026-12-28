@@ -124,7 +124,7 @@ pub(crate) fn told_apart(
     mut candidates: Vec<EntityMatch>,
 ) -> Vec<EntityMatch> {
     for near in &mut candidates {
-        let held = jojobot_domain::log::claims::Reads::fields_from(state, &near.handle);
+        let held = state.fields_of(&near.handle);
         let said = held
             .ok()
             .and_then(|mut held| held.remove(guard::TOLD_APART_BY));

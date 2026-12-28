@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jiff::civil::date;
-use jojobot_adapters::served_state::ServedState;
+use jojobot_adapters::replica::StoredBatch;
 use jojobot_adapters::testing::{TestStore, booted, claims_events, shared_database};
-use jojobot_adapters::writer::publish::{Change, Subscriber};
+use jojobot_adapters::writer::publish::Subscriber;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, State, Writes};
 use jojobot_domain::log::projection::FamilyPort;
@@ -61,25 +61,14 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
     }
 }
 
-/// What the writer's subscribers were told, in order.
+/// How many batches the writer's subscribers were told.
 #[derive(Default)]
-struct Told(Mutex<Vec<Change>>);
+struct Told(AtomicUsize);
 
 #[async_trait::async_trait]
 impl Subscriber for Told {
-    async fn changed(&self, changes: &[Change]) {
-        self.0.lock().expect("told").extend_from_slice(changes);
-    }
-}
-
-impl Told {
-    fn things(&self) -> usize {
-        self.0
-            .lock()
-            .expect("told")
-            .iter()
-            .filter(|change| matches!(change, Change::Things { .. }))
-            .count()
+    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
+        self.0.fetch_add(batches.len(), Ordering::SeqCst);
     }
 }
 
@@ -114,10 +103,7 @@ impl World {
             }),
             Clock::Real,
         )
-        .serialised_by(writer.serial())
-        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-            ServedState::over(writer),
-        )));
+        .serialised_by(writer.serial());
         World {
             pool,
             told,
@@ -165,7 +151,7 @@ impl World {
         let events_before = claims_events(&self.pool).await.len();
         let served_before = served(&self.store.reads).await;
         let landed_before = self.landed.load(Ordering::SeqCst);
-        let told_before = self.told.things();
+        let told_before = self.told.0.load(Ordering::SeqCst);
         let running = tokio::spawn(call(self.hanging.clone()));
         let mut waited = 0;
         while self.landed.load(Ordering::SeqCst) == landed_before {
@@ -198,7 +184,7 @@ impl World {
             "{verb}: the write changed what is served"
         );
         assert_eq!(
-            self.told.things(),
+            self.told.0.load(Ordering::SeqCst),
             told_before + 1,
             "{verb}: the subscribers were told once, though the caller was gone"
         );
