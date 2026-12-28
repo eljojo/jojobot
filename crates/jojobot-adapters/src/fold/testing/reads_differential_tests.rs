@@ -27,7 +27,7 @@ impl Store {
         let events: Vec<_> = batches
             .iter()
             .flat_map(|batch| batch.members().iter())
-            .filter_map(|bytes| crate::claims_log::codec::decode_own(bytes).expect("claims decode"))
+            .filter_map(|bytes| crate::codec::decode_own(bytes).expect("claims decode"))
             .collect();
         Reads::new(
             Arc::new(std::sync::Mutex::new(

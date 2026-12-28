@@ -1,6 +1,6 @@
 use super::*;
 
-use jojobot_adapters::family_codec::FamilyEvent;
+use jojobot_adapters::codec::FamilyEvent;
 use jojobot_adapters::testing::TestStore;
 use jojobot_domain::log::claims::turn::Counted;
 use jojobot_domain::log::mail::MailEvent;
@@ -109,7 +109,7 @@ async fn scale_to_grows_the_retained_log_population() {
         let ordinals: Vec<_> = batches
             .iter()
             .flat_map(|batch| batch.members())
-            .filter_map(|member| jojobot_adapters::claims_log::codec::decode_own(member).unwrap())
+            .filter_map(|member| jojobot_adapters::codec::decode_own(member).unwrap())
             .filter_map(|event| match event.payload {
                 jojobot_domain::log::claims::ClaimEvent::FieldWritten {
                     subject,
@@ -294,7 +294,7 @@ fn of_family<P: FamilyEvent>(batches: &[SealedBatch]) -> Vec<Event<P>> {
         .iter()
         .flat_map(|batch| batch.members())
         .filter_map(|member| {
-            jojobot_adapters::family_codec::decode_own(member).expect("the event decodes")
+            jojobot_adapters::codec::decode_own(member).expect("the event decodes")
         })
         .collect()
 }
@@ -342,7 +342,7 @@ fn copied_mail(batches: &[SealedBatch], target: i64) -> Vec<Vec<u8>> {
                 let short = (PRODUCTION_MAIL_BYTES as usize).saturating_sub(message.body.len());
                 message.body.push_str(&padding[..short]);
             }
-            jojobot_adapters::family_codec::encode(&copy).expect("a message encodes")
+            jojobot_adapters::codec::encode_own(&copy)
         })
         .collect()
 }
@@ -374,7 +374,7 @@ fn added_calls(batches: &[SealedBatch], tool_calls: i64, run_calls: i64) -> Vec<
                 }
                 *increments = more as u64;
             }
-            jojobot_adapters::family_codec::encode(&count).expect("a count encodes")
+            jojobot_adapters::codec::encode_own(&count)
         })
         .collect()
 }
@@ -430,8 +430,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             .iter()
             .flat_map(|batch| batch.members())
             .filter_map(|member| {
-                jojobot_adapters::claims_log::codec::decode_own(member)
-                    .expect("the population event decodes")
+                jojobot_adapters::codec::decode_own(member).expect("the population event decodes")
             })
             .collect()
     }
@@ -482,7 +481,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
                     *next += 1;
                     *ordinal = *next;
                 }
-                jojobot_adapters::claims_log::codec::encode(&event)
+                jojobot_adapters::codec::encode_own(&event)
             })
             .collect()
     }
@@ -543,7 +542,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&copy)];
+        let mut claim_events = vec![jojobot_adapters::codec::encode_own(&copy)];
         let copied = copy_fields(&fields[source], &record, &mut ordinals, usize::MAX);
         held[3] += copied.len() as i64;
         claim_events.extend(copied);
@@ -565,7 +564,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             record: record.clone(),
             claim,
         };
-        let mut claim_events = vec![jojobot_adapters::claims_log::codec::encode(&revision)];
+        let mut claim_events = vec![jojobot_adapters::codec::encode_own(&revision)];
         held[2] += 1;
         let copied = copy_fields(
             &fields[record],

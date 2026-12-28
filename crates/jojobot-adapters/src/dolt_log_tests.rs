@@ -724,12 +724,13 @@ async fn one_slot_upgrade_boot() {
     use tracing::instrument::WithSubscriber;
     let _counting = crate::log_snapshot::FINGERPRINT_SKIPS.lock().await;
     let (_scratch, mut server, pool, log) = fixture().await;
-    let event =
-        crate::teaching_log::encode(&jojobot_domain::teaching::events::TeachingEvent::Recorded {
+    let event = crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+        jojobot_domain::teaching::events::TeachingEvent::Recorded {
             run: jojobot_domain::log::RunId("homer".into()),
             domain: "claims".into(),
             taught_at: jiff::Timestamp::UNIX_EPOCH,
-        });
+        },
+    ));
     let first = batch("alpha", 0, &[&event]);
     appended(&log, &pool, Position(0), &first).await;
     let writer = crate::writer::Writer::default();

@@ -356,7 +356,7 @@ async fn agrees(
         .expect("the sealed log reads")
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter_map(|bytes| crate::codec::decode_own(&bytes).ok().flatten())
         .collect();
     for key in ["mood", "hat"] {
         let wanted = expected.iter().find(|(named, _, _)| *named == key);
@@ -514,7 +514,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
         .unwrap()
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter_map(|bytes| crate::codec::decode_own(&bytes).ok().flatten())
         .filter(|event| {
             matches!(
                 event.payload,
@@ -1192,7 +1192,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
         .unwrap()
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter_map(|bytes| crate::codec::decode_own(&bytes).ok().flatten())
         .filter_map(|event| match event.payload {
             jojobot_domain::log::claims::ClaimEvent::RecordCreated { record, .. } => Some(record),
             _ => None,
@@ -1304,7 +1304,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         .unwrap()
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter_map(|bytes| crate::codec::decode_own(&bytes).ok().flatten())
         .filter_map(|event| match event.payload {
             jojobot_domain::log::claims::ClaimEvent::RecordCreated { record, .. } => Some(record),
             _ => None,
@@ -1452,7 +1452,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
         .expect("the log reads")
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).ok().flatten())
+        .filter_map(|bytes| crate::codec::decode_own(&bytes).ok().flatten())
         .filter_map(|event| match event.payload {
             jojobot_domain::log::claims::ClaimEvent::RecordCreated { claim, .. } => {
                 Some(claim.content)

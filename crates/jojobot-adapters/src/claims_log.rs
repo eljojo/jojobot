@@ -9,10 +9,9 @@ use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::{ClaimEvent, State};
 use jojobot_domain::log::projection::{ApplyError, Member, State as Projection};
 
-pub mod codec;
 
 #[cfg(test)]
-mod codec_tests;
+pub(crate) mod codec_tests;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

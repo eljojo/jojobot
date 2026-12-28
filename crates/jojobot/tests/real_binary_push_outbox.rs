@@ -185,7 +185,7 @@ async fn wait_for_pushes(
             let mut finished = Vec::new();
             for payload in payloads {
                 for bytes in jojobot_adapters::testing::stored_members(&payload) {
-                    let Some(event) = jojobot_adapters::family_codec::decode_own::<MailEvent>(&bytes)
+                    let Some(event) = jojobot_adapters::codec::decode_own::<MailEvent>(&bytes)
                         .expect("the mail member reads")
                     else {
                         continue;

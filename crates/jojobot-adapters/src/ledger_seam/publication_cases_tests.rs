@@ -8,16 +8,14 @@ use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::sessions::testing::Begin;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, SealedBatch};
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
-use jojobot_domain::request;
+use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::testing::{build_new_fact, build_new_message};
 
 use super::Seam;
-use super::fixtures::{actor, at, request_id, spent};
-use super::logstore_tests::{
-    a_call, booted, creating, landed_under_alpha, writes_over_a_role, writes_with_a_bot_and_homer,
-};
+use super::fixtures::{actor, at, request_id};
+use super::logstore_tests::{booted, creating, writes_over_a_role};
 use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION};
 use crate::replica::StoredBatch;
 use crate::testing::log_harness::LogHarness;
@@ -27,10 +25,7 @@ use crate::writer::publish::Subscriber;
 const UNREADABLE_CLAIM: &[u8] = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
 
 fn encoded(events: &[Event<ClaimEvent>]) -> Vec<Vec<u8>> {
-    events
-        .iter()
-        .map(crate::claims_log::codec::encode)
-        .collect()
+    events.iter().map(crate::codec::encode_own).collect()
 }
 
 /// The last position the log holds.
@@ -70,78 +65,52 @@ fn holds_bart(seam: &Seam) -> bool {
     seam.read_claims(|state| state.resolve("person:bart").is_some())
 }
 
-fn holds_the_spent_id(seam: &Seam) -> bool {
-    seam.read(|ledger| ledger.lookup(&actor(), &request_id(), at(1)).is_some())
-}
-
-/// **A claims member that does not read holds back every claims member of its batch**, the
-/// readable ones on both sides too, while the other families of the batch apply.
+/// **A member that does not read refuses the whole batch**, live and at boot, whatever its
+/// family: nothing of it applies, the position stays and no boot opens over it. The refusal
+/// names the kind and the position of the member in the log.
 #[tokio::test]
-async fn one_unreadable_claims_member_holds_every_claim_of_its_batch() {
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    let before = seam.applied().expect("settled");
-    let mut members = encoded(&creating(&seam, "person:bart", "badge-9"));
-    members.insert(1, UNREADABLE_CLAIM.to_vec());
-    assert_eq!(members.len(), 3);
-    members.push(crate::ledger_log::codec::encode(&spent()));
-    let end = append_raw(&log, "damaged", members).await;
-
-    seam.catch_up().await.expect("the other families go on");
-
-    assert!(!holds_bart(&seam), "a claim of the damaged batch applied");
-    assert!(holds_the_spent_id(&seam), "the ledger member did not apply");
-    assert_eq!(seam.applied(), Some(end));
-    assert_eq!(seam.lock("test").0.claims_applied, before);
-    assert!(!seam.answers_now() && seam.encoded().is_err());
-}
-
-/// **A member of another family that does not read refuses the whole batch**, live and at
-/// boot: nothing of it applies, the position stays and no boot opens over it.
-#[tokio::test]
-async fn an_unreadable_member_of_another_family_refuses_the_whole_batch() {
-    for bad in [
-        r#"{"event_kind":"TeachingSomethingNew"}"#,
-        r#"{"event_kind":"LedgerSomethingNew"}"#,
-        r#"{"event_kind":"MailSomethingNew"}"#,
-        r#"{"event_kind":"SessionsSomethingNew"}"#,
-        r#"{}"#,
-        "not json",
+async fn an_unreadable_member_refuses_the_whole_batch() {
+    for (bad, kind) in [
+        (r#"{"event_kind":"TeachingSomethingNew"}"#, "Teaching"),
+        (r#"{"event_kind":"LedgerSomethingNew"}"#, "Ledger"),
+        (r#"{"event_kind":"MailSomethingNew"}"#, "Mail"),
+        (r#"{"event_kind":"SessionsSomethingNew"}"#, "Sessions"),
+        (
+            std::str::from_utf8(UNREADABLE_CLAIM).expect("text"),
+            "ClaimsSomethingNew",
+        ),
+        (
+            r#"{"event_kind":"OtherSomethingNew","meaning_version":1}"#,
+            "OtherSomethingNew",
+        ),
+        (r#"{}"#, "unnamed"),
+        ("not json", "unnamed"),
     ] {
         let log = InMemoryLog::default();
         let seam = booted(&log).await;
-        let before = seam.applied();
+        let before = seam.applied().expect("settled");
         append_raw(&log, "damaged", around(&seam, bad.as_bytes())).await;
 
         let read = seam.catch_up().await;
 
+        let Err(LedgerError::Store(why)) = &read else {
+            panic!("{bad}: {read:?}");
+        };
+        // The bad member is the second of its batch.
         assert!(
-            matches!(read, Err(LedgerError::Store(_))),
-            "{bad}: {read:?}"
+            why.contains(&format!("position {}", before.0 + 2)),
+            "{bad}: {why}"
         );
-        assert_eq!(seam.applied(), before, "{bad}");
+        assert!(why.contains(kind), "{bad}: {why}");
+        assert_eq!(seam.applied(), Some(before), "{bad}");
         assert!(!holds_bart(&seam), "{bad}");
+        // Only a claims member takes the claims State out of service.
+        assert_eq!(seam.answers_now(), !kind.starts_with("Claims"), "{bad}");
         assert!(
             Seam::over(Arc::new(log)).await.is_err(),
             "{bad}: a boot opened over it"
         );
     }
-}
-
-/// **A member of a family this build does not have is skipped**, and the members around it
-/// apply at their own positions.
-#[tokio::test]
-async fn a_member_of_no_known_family_is_skipped_between_the_others() {
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    let members = around(&seam, br#"{"event_kind":"OtherSomethingNew"}"#);
-    let end = append_raw(&log, "foreign", members).await;
-
-    seam.catch_up().await.expect("the batch applies");
-
-    assert!(holds_bart(&seam));
-    assert_eq!(seam.applied(), Some(end));
-    assert!(seam.answers_now());
 }
 
 /// **A head moved by a batch that does not read refuses every later write, and nothing marks
@@ -164,30 +133,73 @@ async fn a_head_moved_by_an_unreadable_mail_batch_refuses_writes_and_leaves_read
     assert!(!seam.behind() && seam.answers_now() && seam.encoded().is_ok());
 }
 
-/// **While the claims are behind, a claims write spends no request id** and a write of the
-/// ledgers alone lands.
+/// A ledger event that spends `request_id()` for the next minute.
+fn spending() -> Vec<LedgerEvent> {
+    let now = jiff::Timestamp::now();
+    vec![LedgerEvent::RequestCommitted(Commit {
+        request: Request {
+            key: RequestKey {
+                actor: actor(),
+                id: request_id(),
+                generation: 1,
+            },
+            verb: "capture".into(),
+            digest: "digest-alpha".into(),
+        },
+        landed: "{}".into(),
+        receipt: None,
+        written_at: now,
+        expires_at: now + std::time::Duration::from_secs(60),
+    })]
+}
+
+/// **A seam whose claims State lags**: the other families have read a batch the claims
+/// State has not, and cannot. No claims event fails to apply, so the case sets the lag.
+async fn lagging(log: &InMemoryLog) -> Arc<Seam> {
+    let seam = booted(log).await;
+    let whole = head(log).await;
+    let end = append_raw(log, "unread", vec![UNREADABLE_CLAIM.to_vec()]).await;
+    {
+        let (mut held, _hold) = seam.lock_mut("test");
+        held.claims_unreadable = Some("a member not read".into());
+        held.claims_applied = whole;
+        held.applied = end;
+    }
+    seam
+}
+
+fn spent(seam: &Seam) -> bool {
+    let now = jiff::Timestamp::now();
+    seam.read(|state| state.lookup(&actor(), &request_id(), now).is_some())
+}
+
+/// **A write that carries claims is refused while the claims State lags**: it appends
+/// nothing and its request id stays free.
 #[tokio::test]
-async fn a_write_refused_behind_a_damaged_claim_spends_no_id_and_the_ledgers_go_on() {
-    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
-    append_raw(&log, "damaged", vec![UNREADABLE_CLAIM.to_vec()]).await;
-    seam.catch_up().await.expect("the other families go on");
+async fn a_claims_write_is_refused_while_the_claims_lag_and_spends_no_request_id() {
+    let log = InMemoryLog::default();
+    let seam = lagging(&log).await;
     let end = head(&log).await;
 
-    let scope = a_call("alpha");
-    let refused = request::within(scope.clone(), async {
-        writes.set_prose(&homer, "Homer keeps bees.", None).await
-    })
-    .await;
+    let claims = creating(&seam, "person:bart", "badge-9");
+    let refused = seam.submit(spending(), claims, at(1)).await;
 
-    assert!(matches!(refused, Err(MemoryError::Store(_))), "{refused:?}");
-    assert!(scope.spent().is_none());
-    assert_eq!(landed_under_alpha(&seam), None);
-    assert_eq!(head(&log).await, end, "the refused write appended");
+    assert!(matches!(refused, Err(LedgerError::Store(_))), "{refused:?}");
+    assert_eq!(head(&log).await, end, "a refused write appended");
+    assert!(!spent(&seam), "a refused write spent its request id");
+}
 
-    seam.submit(vec![spent()], vec![], at(1))
+/// **A write of the ledgers alone still lands while the claims State lags.**
+#[tokio::test]
+async fn a_ledger_write_lands_while_the_claims_lag() {
+    let log = InMemoryLog::default();
+    let seam = lagging(&log).await;
+
+    seam.submit(spending(), vec![], at(1))
         .await
-        .expect("a write of the ledgers alone lands");
-    assert!(holds_the_spent_id(&seam));
+        .expect("a ledger write lands");
+
+    assert!(spent(&seam));
 }
 
 /// **A claims State that lags is read up to the log exactly**: it ends where an independent

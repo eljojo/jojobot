@@ -21,7 +21,7 @@ pub(crate) async fn replayed_from(log: &dyn jojobot_domain::log::LogStore) -> St
         for batch in batches {
             for (index, member) in batch.members().iter().enumerate() {
                 if let Some(event) =
-                    codec::decode_own(member).expect("a stored claims member reads")
+                    crate::codec::decode_own(member).expect("a stored claims member reads")
                 {
                     let position = Position(batch.range().first.0 + index as u64);
                     let _ = state.apply_at(&event, position);

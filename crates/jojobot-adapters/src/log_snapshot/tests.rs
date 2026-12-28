@@ -1,8 +1,6 @@
 use super::*;
 use std::sync::Mutex;
 
-use crate::{ledger_log::codec as ledger, teaching_log as teaching};
-
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{Append, BatchId, ObjectId, RequestId, RunId, SealedBatch};
@@ -60,7 +58,7 @@ async fn an_unknown_mail_meaning_refuses_boot() {
         imported_source_time: None,
         payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
     };
-    let bytes = crate::family_codec::encode(&event).unwrap();
+    let bytes = crate::codec::encode_own(&event);
     let mut stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     stored["meaning_version"] = 2.into();
     append(
@@ -96,21 +94,18 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
         })),
         MailEvent::MailImportCompleted,
     ] {
-        members.push(
-            crate::family_codec::encode(&jojobot_domain::log::Event {
-                event_kind: String::new(),
-                meaning_version: 0,
-                actor: None,
-                run: None,
-                session_card: None,
-                request: None,
-                occurred_at: None,
-                written_at: Some(jiff::Timestamp::UNIX_EPOCH),
-                imported_source_time: None,
-                payload,
-            })
-            .unwrap(),
-        );
+        members.push(crate::codec::encode_own(&jojobot_domain::log::Event {
+            event_kind: String::new(),
+            meaning_version: 0,
+            actor: None,
+            run: None,
+            session_card: None,
+            request: None,
+            occurred_at: None,
+            written_at: Some(jiff::Timestamp::UNIX_EPOCH),
+            imported_source_time: None,
+            payload,
+        }));
     }
     append(&log, "mail-alpha", members).await;
     let replayed = boot(&log).await.unwrap();
@@ -144,27 +139,33 @@ async fn prefix(log: &dyn LogStore, run: &str) {
         log,
         "alpha",
         vec![
-            teaching::encode(&TeachingEvent::Recorded {
-                run: RunId(run.into()),
-                domain: "claims".into(),
-                taught_at: jiff::Timestamp::UNIX_EPOCH,
-            }),
-            ledger::encode(&LedgerEvent::RequestCommitted(Commit {
-                request: request(),
-                landed: "alpha".into(),
-                receipt: Some(run.into()),
-                written_at: jiff::Timestamp::UNIX_EPOCH,
-                expires_at: jiff::Timestamp::from_second(10_000).unwrap(),
-            })),
-            ledger::encode(&LedgerEvent::AppAttemptCommitted(AppAttempt {
-                key: AppKey {
-                    app_id: "springfield-watch".into(),
-                    event_key: "alpha".into(),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+                TeachingEvent::Recorded {
+                    run: RunId(run.into()),
+                    domain: "claims".into(),
+                    taught_at: jiff::Timestamp::UNIX_EPOCH,
                 },
-                digest: "alpha".into(),
-                landed: run.into(),
-                written_at: jiff::Timestamp::UNIX_EPOCH,
-            })),
+            )),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Ledger(
+                LedgerEvent::RequestCommitted(Commit {
+                    request: request(),
+                    landed: "alpha".into(),
+                    receipt: Some(run.into()),
+                    written_at: jiff::Timestamp::UNIX_EPOCH,
+                    expires_at: jiff::Timestamp::from_second(10_000).unwrap(),
+                }),
+            )),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Ledger(
+                LedgerEvent::AppAttemptCommitted(AppAttempt {
+                    key: AppKey {
+                        app_id: "springfield-watch".into(),
+                        event_key: "alpha".into(),
+                    },
+                    digest: "alpha".into(),
+                    landed: run.into(),
+                    written_at: jiff::Timestamp::UNIX_EPOCH,
+                }),
+            )),
         ],
     )
     .await;
@@ -175,18 +176,24 @@ async fn tail(log: &dyn LogStore) {
         log,
         "beta",
         vec![
-            teaching::encode(&TeachingEvent::Cleared {
-                run: RunId("homer".into()),
-            }),
-            teaching::encode(&TeachingEvent::Recorded {
-                run: RunId("marge".into()),
-                domain: "mail".into(),
-                taught_at: jiff::Timestamp::from_second(1).unwrap(),
-            }),
-            ledger::encode(&LedgerEvent::RequestReceiptRecorded {
-                key: request().key,
-                receipt: "beta".into(),
-            }),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+                TeachingEvent::Cleared {
+                    run: RunId("homer".into()),
+                },
+            )),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+                TeachingEvent::Recorded {
+                    run: RunId("marge".into()),
+                    domain: "mail".into(),
+                    taught_at: jiff::Timestamp::from_second(1).unwrap(),
+                },
+            )),
+            crate::codec::encode(&jojobot_domain::log::projection::Member::Ledger(
+                LedgerEvent::RequestReceiptRecorded {
+                    key: request().key,
+                    receipt: "beta".into(),
+                },
+            )),
         ],
     )
     .await;
@@ -634,12 +641,7 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
         },
     };
     let log = InMemoryLog::default();
-    append(
-        &log,
-        "alpha",
-        vec![crate::claims_log::codec::encode(&declaration)],
-    )
-    .await;
+    append(&log, "alpha", vec![crate::codec::encode_own(&declaration)]).await;
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("a snapshot of the State is published");
@@ -785,33 +787,31 @@ async fn each_defect_of_a_snapshot_has_its_own_named_reason() {
     append(
         &claiming,
         "claims",
-        vec![crate::claims_log::codec::encode(
-            &jojobot_domain::log::Event {
-                event_kind: String::new(),
-                meaning_version: 1,
-                actor: None,
-                run: None,
-                session_card: None,
-                request: None,
-                occurred_at: None,
-                written_at: None,
-                imported_source_time: None,
-                payload: ClaimEvent::ObjectCreated {
-                    object: ObjectId("k1".into()),
-                    body: ObjectBody {
-                        kind: KindId("person".into()),
-                        parent: None,
-                        name: "person:homer".into(),
-                        source: "operator".into(),
-                        aliases: Vec::new(),
-                        boot: None,
-                        metadata: Default::default(),
-                        archived: false,
-                        bound_to: None,
-                    },
+        vec![crate::codec::encode_own(&jojobot_domain::log::Event {
+            event_kind: String::new(),
+            meaning_version: 1,
+            actor: None,
+            run: None,
+            session_card: None,
+            request: None,
+            occurred_at: None,
+            written_at: None,
+            imported_source_time: None,
+            payload: ClaimEvent::ObjectCreated {
+                object: ObjectId("k1".into()),
+                body: ObjectBody {
+                    kind: KindId("person".into()),
+                    parent: None,
+                    name: "person:homer".into(),
+                    source: "operator".into(),
+                    aliases: Vec::new(),
+                    boot: None,
+                    metadata: Default::default(),
+                    archived: false,
+                    bound_to: None,
                 },
             },
-        )],
+        })],
     )
     .await;
     take_snapshot(&claiming, jiff::Timestamp::UNIX_EPOCH)

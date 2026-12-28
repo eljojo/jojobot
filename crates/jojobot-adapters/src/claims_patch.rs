@@ -86,7 +86,7 @@ mod tests {
         let actors: Vec<_> = events
             .iter()
             .flat_map(|batch| batch.members().to_vec())
-            .filter_map(|member| crate::claims_log::codec::decode_own(&member).ok().flatten())
+            .filter_map(|member| crate::codec::decode_own(&member).ok().flatten())
             .filter(|event| matches!(event.payload, ClaimEvent::RecordRevised { .. }))
             .map(|event| event.actor)
             .collect();

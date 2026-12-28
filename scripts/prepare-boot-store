@@ -30,7 +30,7 @@ BUILD_TIMEOUT = 3600
 LOCK_TIMEOUT = BUILD_TIMEOUT + 300
 # What decides the bytes of the grown store. The deployed build's commit is the
 # other half of the key. The recorder writes its copies through the adapters'
-# claims codec and log, in the domain's stored types, over a store the current
+# codec and log, in the domain's stored types, over a store the current
 # migrations ran on.
 GROWER_INPUTS = (
     "scripts/prepare-boot-store",
@@ -50,8 +50,7 @@ GROWER_INPUTS = (
     "crates/jojobot-adapters/Cargo.toml",
     "crates/jojobot-adapters/migrations/*.sql",
     "crates/jojobot-adapters/src/claims_log.rs",
-    "crates/jojobot-adapters/src/claims_log/codec.rs",
-    "crates/jojobot-adapters/src/family_codec.rs",
+    "crates/jojobot-adapters/src/codec.rs",
     "crates/jojobot-adapters/src/dolt.rs",
     "crates/jojobot-adapters/src/dolt/migrate.rs",
     "crates/jojobot-adapters/src/dolt/migrate/**/*",

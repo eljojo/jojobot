@@ -10,10 +10,10 @@
 pub mod claims_import;
 pub mod claims_log;
 pub(crate) mod claims_patch;
+pub mod codec;
 pub mod counting;
 pub mod dolt;
 pub mod dolt_log;
-pub mod family_codec;
 pub mod fold;
 pub mod ledger_log;
 pub(crate) mod ledger_seam;
@@ -23,7 +23,6 @@ pub mod observe;
 pub mod replica;
 pub mod served_state;
 pub mod snapshot_keeper;
-pub mod teaching_log;
 pub mod writer;
 
 // The port helper the suites share lives behind this feature, exactly as the
@@ -39,11 +38,16 @@ pub mod testing;
 mod log_capture;
 
 #[cfg(test)]
+mod codec_frozen_tests;
+
+#[cfg(test)]
 mod fold_image_tests;
 
 #[cfg(test)]
 mod fold_dropped_tests;
 
+#[cfg(test)]
+mod teaching_log_tests;
 #[cfg(test)]
 mod words_upkeep_tests;
 #[cfg(test)]

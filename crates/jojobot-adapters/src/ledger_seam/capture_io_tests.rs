@@ -99,9 +99,9 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
         &[],
     )
     .iter()
-    .map(crate::claims_log::codec::encode)
+    .map(crate::codec::encode_own)
     .collect();
-    members.push(crate::claims_log::codec::encode(&event(
+    members.push(crate::codec::encode_own(&event(
         ClaimEvent::ImportCompleted { events: 0 },
     )));
     let import = SealedBatch::seal(

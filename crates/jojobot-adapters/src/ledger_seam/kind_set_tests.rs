@@ -11,9 +11,7 @@
 use std::sync::Arc;
 
 use jojobot_domain::log::claims::ClaimEvent;
-use jojobot_domain::log::{
-    BatchId, Event, LogStore, ObjectId, Position, RequestId, RunId, SealedBatch,
-};
+use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, RunId, SealedBatch};
 use jojobot_domain::memory::EntityKind;
 use jojobot_domain::memory::types::{DeclaredType, Field, Fold, Kinds, Origin, ValueType};
 use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
@@ -67,7 +65,7 @@ fn declaration_event() -> Event<ClaimEvent> {
 
 /// The stored member of a declaration whose field points at `person` and `bot`.
 fn declaration_member() -> Vec<u8> {
-    crate::claims_log::codec::encode(&declaration_event())
+    crate::codec::encode_own(&declaration_event())
 }
 
 /// The same declaration, pointing at the two kinds in `pair` (`first|second`).
@@ -89,21 +87,23 @@ fn declaration_unreadable() -> Vec<u8> {
 /// A ledger member: a request that spent its id, kept for the next minute.
 fn commit_member() -> Vec<u8> {
     let now = jiff::Timestamp::now();
-    crate::ledger_log::codec::encode(&LedgerEvent::RequestCommitted(Commit {
-        request: Request {
-            key: RequestKey {
-                actor: actor(),
-                id: request_id(),
-                generation: 1,
+    crate::codec::encode(&jojobot_domain::log::projection::Member::Ledger(
+        LedgerEvent::RequestCommitted(Commit {
+            request: Request {
+                key: RequestKey {
+                    actor: actor(),
+                    id: request_id(),
+                    generation: 1,
+                },
+                verb: "capture".into(),
+                digest: "digest-alpha".into(),
             },
-            verb: "capture".into(),
-            digest: "digest-alpha".into(),
-        },
-        landed: "{}".into(),
-        receipt: None,
-        written_at: now,
-        expires_at: now + std::time::Duration::from_secs(60),
-    }))
+            landed: "{}".into(),
+            receipt: None,
+            written_at: now,
+            expires_at: now + std::time::Duration::from_secs(60),
+        }),
+    ))
 }
 
 /// A seam opened over a log that already holds the given batches, one member list
@@ -112,7 +112,6 @@ struct Opened {
     _scratch: Scratch,
     server: Dolt,
     writer: Writer,
-    pool: sql::Pool,
     seam: Arc<Seam>,
 }
 
@@ -164,7 +163,6 @@ async fn open_over(batches: Vec<Vec<Vec<u8>>>) -> Result<Opened, LedgerError> {
             _scratch: scratch,
             server,
             writer,
-            pool,
             seam,
         }),
         Err(error) => {
@@ -266,90 +264,16 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
     opened.finish().await;
 }
 
-/// **A claims member the seam cannot read leaves the ledger serving.** The log holds
-/// a request that spent its id and then a declaration whose fold no build names.
-/// The open succeeds, the ledger answers the request, and the claims state is
-/// behind the log and says so; it is not served as if it were whole.
+/// **A claims member the build cannot read stops the open**, and the request that spent its
+/// id before it does not save the start.
 #[tokio::test]
-async fn a_claims_member_the_seam_cannot_read_leaves_the_ledger_serving() {
+async fn a_claims_member_the_build_cannot_read_stops_the_open() {
     let _kinds = KINDS.lock().await;
-    let opened = open_over(vec![vec![commit_member()], vec![declaration_unreadable()]])
-        .await
-        .expect("an unreadable claims member does not fail the ledger's open");
-    let answer = opened.seam.read(|state| {
-        state
-            .lookup(&actor(), &request_id(), jiff::Timestamp::now())
-            .cloned()
-    });
+    let opened = open_over(vec![vec![commit_member()], vec![declaration_unreadable()]]).await;
     assert!(
-        answer.is_some(),
-        "the request that spent its id is still found"
+        opened.is_err(),
+        "a start opened over a claim it cannot read"
     );
-    assert!(
-        opened.seam.claims_behind(),
-        "the claims state is behind the log"
-    );
-    assert!(
-        opened
-            .seam
-            .read_claims(|claims| claims.declared(&ObjectId("k5".into())).is_none()),
-        "the declaration it could not read is not in the claims state"
-    );
-    opened.finish().await;
-}
-
-/// **While the claims are behind, a write of the ledgers alone still lands and a
-/// write that carries claims is refused.** The ledger is what every id-spending
-/// write needs; a claims event prepared against a state that is behind the log
-/// would be built on what the log has moved past.
-#[tokio::test]
-async fn while_the_claims_are_behind_ledger_writes_land_and_claims_writes_are_refused() {
-    let _kinds = KINDS.lock().await;
-    let opened = open_over(vec![vec![declaration_unreadable()]])
-        .await
-        .expect("the open does not fail");
-    assert!(opened.seam.claims_behind());
-
-    let landed = opened
-        .seam
-        .append_event_batch(
-            &opened.pool,
-            vec![LedgerEvent::RequestCommitted(Commit {
-                request: Request {
-                    key: RequestKey {
-                        actor: actor(),
-                        id: RequestId("beta".into()),
-                        generation: 1,
-                    },
-                    verb: "capture".into(),
-                    digest: "digest-beta".into(),
-                },
-                landed: "{}".into(),
-                receipt: None,
-                written_at: jiff::Timestamp::now(),
-                expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(60),
-            })],
-            jiff::Timestamp::now(),
-        )
-        .await;
-    assert!(landed.is_ok(), "a ledger write lands: {landed:?}");
-
-    let mut tx = opened.pool.writer().begin().await.expect("a transaction");
-    let refused = opened
-        .seam
-        .stage_members(
-            &mut tx,
-            Seam::members(Vec::new(), vec![declaration_event()]),
-            jiff::Timestamp::now(),
-        )
-        .await;
-    assert!(
-        matches!(refused, Err(LedgerError::Store(_))),
-        "a claims write is refused while the claims are behind: {:?}",
-        refused.err()
-    );
-    let _ = tx.rollback().await;
-    opened.finish().await;
 }
 
 /// **A served read is lent the State at its last applied batch while the seam is

@@ -278,7 +278,7 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
         let events: Vec<_> = batch
             .members()
             .iter()
-            .filter_map(|member| jojobot_adapters::claims_log::codec::decode(member).ok())
+            .filter_map(|member| jojobot_adapters::codec::decode_own(member).ok().flatten())
             .collect();
         {
             let mut badges = self.badges.lock().expect("the badges are not poisoned");

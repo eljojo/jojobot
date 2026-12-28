@@ -511,8 +511,14 @@ impl Seam {
                     #[cfg(test)]
                     self.reread
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let batch = StoredBatch::read(&batch)
-                        .map_err(|error| LedgerError::Store(error.to_string()))?;
+                    let batch = StoredBatch::read(&batch).map_err(|error| {
+                        // The log holds a claim that the claims State cannot take,
+                        // so that State is no longer served.
+                        if error.of_claims() {
+                            held.claims_unreadable = Some(error.to_string());
+                        }
+                        LedgerError::Store(error.to_string())
+                    })?;
                     // Checked before any of it applies, so a batch a family refuses leaves the
                     // State as it was.
                     held.projection
@@ -609,9 +615,9 @@ impl Seam {
             .into_iter()
             .map(|member| match member {
                 Member::Claims(event) => {
-                    crate::claims_log::codec::decode(&crate::claims_log::codec::encode(&event))
-                        .map(Member::Claims)
+                    crate::codec::decode_own(&crate::codec::encode_own(&event))
                         .map_err(|error| LedgerError::Refused(error.to_string()))
+                        .map(|read| Member::Claims(read.unwrap_or(event)))
                 }
                 other => Ok(other),
             })
@@ -630,11 +636,7 @@ impl Seam {
         at: Timestamp,
         import: Option<usize>,
     ) -> Result<SealedBatch, LedgerError> {
-        let members: Vec<Vec<u8>> = members
-            .iter()
-            .map(crate::family_codec::encode_member)
-            .collect::<Result<_, _>>()
-            .map_err(|error| LedgerError::Refused(error.to_string()))?;
+        let members: Vec<Vec<u8>> = members.iter().map(crate::codec::encode).collect();
         let identity = jojobot_domain::request::digest_of(&format!(
             "{head}:{}",
             members

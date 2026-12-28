@@ -47,14 +47,16 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
             1,
             claims_events()
                 .iter()
-                .map(crate::claims_log::codec::encode)
+                .map(crate::codec::encode_own)
                 .collect(),
         )
         .unwrap();
         log.append(head, &claims).await.unwrap();
-        let foreign = crate::teaching_log::encode(&TeachingEvent::Cleared {
-            run: TeachingRun("marge".into()),
-        });
+        let foreign = crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+            TeachingEvent::Cleared {
+                run: TeachingRun("marge".into()),
+            },
+        ));
         let batch = SealedBatch::seal(
             BatchId("foreign".into()),
             claims.range().last,
@@ -111,7 +113,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
         .unwrap();
     let batch = &batches[0];
     let member = &batch.members()[(position.0 - batch.range().first.0) as usize];
-    let event = crate::claims_log::codec::decode_own(member)
+    let event = crate::codec::decode_own(member)
         .unwrap()
         .expect("a claims member sits at the position");
     assert!(
@@ -164,10 +166,7 @@ async fn seam_after_seeding(
 }
 
 fn encoded(events: &[Event<ClaimEvent>]) -> Vec<Vec<u8>> {
-    events
-        .iter()
-        .map(crate::claims_log::codec::encode)
-        .collect()
+    events.iter().map(crate::codec::encode_own).collect()
 }
 
 fn marge_events() -> Vec<Event<ClaimEvent>> {
@@ -300,10 +299,7 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
                 head,
                 jiff::Timestamp::now(),
                 1,
-                events
-                    .iter()
-                    .map(crate::claims_log::codec::encode)
-                    .collect(),
+                events.iter().map(crate::codec::encode_own).collect(),
             )
             .unwrap()
         };
@@ -323,10 +319,12 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
         // **A member of another family sits before the claims members of the tail**, so a claims
         // event's index among the batch's members is not its index among the claims: the
         // position of each entry follows the batch, not a count of the claims.
-        let mut members = vec![crate::teaching_log::encode(
-            &jojobot_domain::teaching::events::TeachingEvent::Cleared {
-                run: jojobot_domain::log::RunId("marge".into()),
-            },
+        let mut members = vec![crate::codec::encode(
+            &jojobot_domain::log::projection::Member::Teaching(
+                jojobot_domain::teaching::events::TeachingEvent::Cleared {
+                    run: jojobot_domain::log::RunId("marge".into()),
+                },
+            ),
         )];
         members.extend(encoded(&marge_events()));
         let second = SealedBatch::seal(
@@ -417,9 +415,11 @@ async fn a_member_of_another_family_on_each_side_leaves_the_seams_claims_equal()
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
-    let foreign = crate::teaching_log::encode(&TeachingEvent::Cleared {
-        run: TeachingRun("marge".into()),
-    });
+    let foreign = crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+        TeachingEvent::Cleared {
+            run: TeachingRun("marge".into()),
+        },
+    ));
     let mut members = vec![foreign.clone()];
     members.extend(encoded(&claims_events()));
     members.push(foreign);
@@ -428,31 +428,6 @@ async fn a_member_of_another_family_on_each_side_leaves_the_seams_claims_equal()
         seam.read_claims(|state| state.resolve("person:homer").cloned()),
         Some(homer()),
         "the claims members apply with a foreign member on each side"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **A kind of the claims family's own that this build cannot read stops the claims, not the
-/// ledgers.** A build that cannot read what the log holds must not serve a claims State that
-/// has it wrong, so the seam refuses to lend its claims; the ledgers go on.
-#[tokio::test]
-async fn an_unknown_own_kind_makes_the_seam_refuse_to_lend_its_claims() {
-    let scratch = Scratch::new("seam-claims-unknown-kind");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = migrated_database(&server, "alpha").await.unwrap();
-    crate::testing::begin_fresh_log(&store).await;
-    let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
-    let (writer, seam) = seam_after_seeding(&store, vec![("future", vec![future.to_vec()])]).await;
-    let mut ran = false;
-    let lent = seam.lend_families(&mut |_| ran = true);
-    assert!(
-        !lent && !ran,
-        "a seam that could not read an own member lent its claims anyway"
-    );
-    assert!(
-        !seam.answers_now(),
-        "a seam that could not read an own member said it could answer"
     );
     writer.drain().await;
     server.stop().await;

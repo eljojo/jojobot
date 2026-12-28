@@ -6,10 +6,8 @@
 
 use jojobot_domain::log::LogError;
 
-pub mod codec;
-
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) const REPRESENTATION_VERSION: u32 = 1;
 

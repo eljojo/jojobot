@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jojobot_domain::log::projection::{ApplyError, Member, State};
 use jojobot_domain::log::{Position, Range, SealedBatch};
 
-use crate::family_codec::{CodecError, Undecoded, decode_member};
+use crate::codec::{self, CodecError};
 
 /// The batches one read of the log returns.
 pub(crate) const READ_BOUND: usize = 256;
@@ -18,41 +18,45 @@ pub(crate) const READ_BOUND: usize = 256;
 #[derive(Debug)]
 pub struct StoredBatch {
     pub range: Range,
-    /// The members this build could read, of every family.
+    /// Every member of the batch, of every family.
     pub members: Vec<(Position, Member)>,
-    /// Why the first claims member that could not be read could not. None of the batch's
-    /// claims is applied then.
-    unreadable_claim: Option<String>,
     /// The batch is the claims import, by the id it carries.
     import: bool,
 }
 
-impl StoredBatch {
-    /// **Read a batch the log holds.** A member that cannot be read is an error, except a
-    /// claims member: that one leaves the batch's claims unread and says why, because every
-    /// write that spends a request id needs the ledgers, and the claims can catch up later.
-    pub(crate) fn read(batch: &SealedBatch) -> Result<Self, CodecError> {
-        let range = batch.range();
-        let mut members = Vec::new();
-        let mut unreadable_claim = None;
-        for (index, bytes) in batch.members().iter().enumerate() {
-            match decode_member(bytes) {
-                Ok(Some(member)) => {
-                    members.push((Position(range.first.0 + index as u64), member));
-                }
-                Ok(None) => {}
-                Err(Undecoded::Claim(why)) => {
-                    unreadable_claim.get_or_insert_with(|| {
-                        format!("the batch ending at {}: {why}", range.last.0)
-                    });
-                }
-                Err(Undecoded::Other(error)) => return Err(error),
-            }
+/// A member of the log that this build cannot read. No read passes it.
+#[derive(Debug, thiserror::Error)]
+#[error("the log cannot be read at position {}: {error}", position.0)]
+pub(crate) struct ReadError {
+    position: Position,
+    error: CodecError,
+}
+
+impl ReadError {
+    /// Whether the member is of the claims family, which its kind names.
+    pub(crate) fn of_claims(&self) -> bool {
+        match &self.error {
+            CodecError::Unreadable { family, .. } => *family == "Claims",
+            CodecError::Unknown(kind, _) => kind.starts_with("Claims"),
         }
+    }
+}
+
+impl StoredBatch {
+    /// **Read a batch the log holds**, all of its members or none.
+    pub(crate) fn read(batch: &SealedBatch) -> Result<Self, ReadError> {
+        let range = batch.range();
+        let members = (range.first.0..)
+            .map(Position)
+            .zip(batch.members())
+            .map(|(position, bytes)| match codec::decode(bytes) {
+                Ok(member) => Ok((position, member)),
+                Err(error) => Err(ReadError { position, error }),
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             range,
             members,
-            unreadable_claim,
             import: crate::ledger_seam::is_claims_import(batch),
         })
     }
@@ -62,7 +66,6 @@ impl StoredBatch {
         Self {
             range,
             members: (range.first.0..).map(Position).zip(members).collect(),
-            unreadable_claim: None,
             import,
         }
     }
@@ -79,11 +82,9 @@ pub struct Replica {
     /// The position of the last batch applied.
     pub applied: Position,
     /// **The position of the last batch whose claims members were applied.** It follows
-    /// `applied` while every claims member reads. A claims member the process cannot read (a
-    /// declaration naming a kind the set does not hold yet) stops it, and `claims_unreadable`
-    /// says why: the other families go on, the claims State stays at the last batch it could
-    /// read whole, and [`Seam::settle_claims`](crate::ledger_seam::Seam::settle_claims) reads
-    /// on from here once the member can be read.
+    /// `applied` while every claims member applies. A claims member that does not apply
+    /// stops it, and `claims_unreadable` says why: the other families go on, and
+    /// [`Seam::settle_claims`](crate::ledger_seam::Seam::settle_claims) reads on from here.
     pub claims_applied: Position,
     /// Why the claims State stopped behind the log, while it is behind.
     pub claims_unreadable: Option<String>,
@@ -145,12 +146,8 @@ impl Replica {
         Ok(())
     }
 
-    /// **Apply the claims events of one batch, all of them or none**, and say why when one
-    /// cannot be read.
+    /// **Apply the claims events of one batch**, and say why when one does not apply.
     pub(crate) fn apply_claims(&mut self, batch: &StoredBatch) -> Result<(), String> {
-        if let Some(why) = &batch.unreadable_claim {
-            return Err(why.clone());
-        }
         for (position, member) in &batch.members {
             if matches!(member, Member::Claims(_)) {
                 crate::claims_log::apply(Arc::make_mut(&mut self.projection), member, *position)

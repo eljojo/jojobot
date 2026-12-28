@@ -15,7 +15,7 @@ use jojobot_domain::memory::{EntityId, FactAddress, Guarded, MemoryError, Overri
 use jojobot_domain::testing::*;
 
 use super::{ensure, other_caller, plant, raw, served, world};
-use crate::claims_log::codec::decode_own;
+use crate::codec::decode_own;
 use crate::testing::log_harness::LogHarness;
 
 const OLD: &str = "person:otto";
@@ -91,7 +91,11 @@ async fn logged(harness: &LogHarness) -> Vec<String> {
         .expect("the log reads")
         .iter()
         .flat_map(|batch| batch.members())
-        .filter(|bytes| decode_own(bytes).expect("a logged event decodes").is_some())
+        .filter(|bytes| {
+            decode_own::<jojobot_domain::log::claims::ClaimEvent>(bytes)
+                .expect("a logged event decodes")
+                .is_some()
+        })
         .map(|bytes| String::from_utf8(bytes.clone()).expect("an event is text"))
         .collect()
 }

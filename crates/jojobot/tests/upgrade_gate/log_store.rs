@@ -2,7 +2,7 @@
 //! event log**, as release 9.3.6 does. A store an older release filled keeps them in
 //! tables, and the gate reads those where they hold the row.
 use super::*;
-use jojobot_adapters::family_codec::{self, FamilyEvent};
+use jojobot_adapters::codec::{self, FamilyEvent};
 use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::sessions as family;
@@ -25,7 +25,7 @@ fn session_state(batches: &[SealedBatch]) -> family::State {
         .iter()
         .flat_map(|batch| batch.members())
         .filter_map(|member| {
-            family_codec::decode_own::<family::SessionEvent>(member)
+            codec::decode_own::<family::SessionEvent>(member)
                 .expect("a sessions event of the log decodes")
                 .map(|event| event.payload)
         })
@@ -79,7 +79,7 @@ pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> Stri
     let members: Vec<Vec<u8>> = events
         .into_iter()
         .map(|payload| {
-            family_codec::encode(&Event {
+            codec::encode_own(&Event {
                 event_kind: String::new(),
                 meaning_version: 0,
                 actor: None,
@@ -91,7 +91,6 @@ pub(super) async fn rekey_the_holder(pool: &sqlx::MySqlPool, name: &str) -> Stri
                 imported_source_time: None,
                 payload,
             })
-            .expect("a sessions event encodes")
         })
         .collect();
     let last = held.last().expect("the log holds the recording's batches");
@@ -134,7 +133,7 @@ pub(super) async fn longest_run_history(pool: &sqlx::MySqlPool) -> usize {
 
 fn aged_member<P: FamilyEvent>(member: &[u8], earlier: jiff::SignedDuration) -> Option<Vec<u8>> {
     let decode = |bytes: &[u8]| {
-        family_codec::decode_own::<P>(bytes).unwrap_or_else(|e| {
+        codec::decode_own::<P>(bytes).unwrap_or_else(|e| {
             panic!(
                 "the ageing cannot read a {} event of the log: {e}",
                 P::FAMILY
@@ -185,9 +184,9 @@ fn aging_a_sessions_or_mail_event_moves_each_moment_it_carries() {
         previous_total: 7,
         at: moment,
     };
-    let stored = family_codec::encode(&event(reset(then), then)).expect("it encodes");
+    let stored = codec::encode_own(&event(reset(then), then));
     let aged = aged_run_or_mail_member(&stored, six_hours).expect("a sessions event is aged");
-    let read = family_codec::decode_own::<family::SessionEvent>(&aged)
+    let read = codec::decode_own::<family::SessionEvent>(&aged)
         .expect("it decodes")
         .expect("it is a sessions event");
     assert_eq!(read.written_at, Some(earlier));
@@ -197,9 +196,9 @@ fn aging_a_sessions_or_mail_event_moves_each_moment_it_carries() {
         message: jojobot_domain::mailbox::MessageId("alpha".into()),
         due_at: moment,
     };
-    let stored = family_codec::encode(&event(queued(then), then)).expect("it encodes");
+    let stored = codec::encode_own(&event(queued(then), then));
     let aged = aged_run_or_mail_member(&stored, six_hours).expect("a mail event is aged");
-    let read = family_codec::decode_own::<MailEvent>(&aged)
+    let read = codec::decode_own::<MailEvent>(&aged)
         .expect("it decodes")
         .expect("it is a mail event");
     assert_eq!(read.written_at, Some(earlier));

@@ -652,8 +652,8 @@ async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
         .expect("the shape log reads")
     {
         for member in batch.members() {
-            let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
-                .expect("the shape claim decodes")
+            let Some(event) =
+                jojobot_adapters::codec::decode_own(member).expect("the shape claim decodes")
             else {
                 continue;
             };
@@ -706,8 +706,8 @@ async fn calibration_histories(pool: &sqlx::MySqlPool) -> ClaimHistories {
         .expect("the calibration history reads")
     {
         for member in batch.members() {
-            let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
-                .expect("the calibration claim decodes")
+            let Some(event) =
+                jojobot_adapters::codec::decode_own(member).expect("the calibration claim decodes")
             else {
                 continue;
             };
@@ -828,7 +828,7 @@ async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
     {
         for member in batch.members() {
             if let Some(event) =
-                jojobot_adapters::claims_log::codec::decode_own(member).expect("the claim decodes")
+                jojobot_adapters::codec::decode_own(member).expect("the claim decodes")
             {
                 let record = match &event.payload {
                     ClaimEvent::RecordCreated { record, .. }
@@ -883,7 +883,7 @@ async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
             claim,
         };
         let count = target.saturating_sub(writes).max(1);
-        let members = vec![jojobot_adapters::claims_log::codec::encode(&event); count];
+        let members = vec![jojobot_adapters::codec::encode_own(&event); count];
         let sealed = SealedBatch::seal(
             BatchId(format!("memory-calibrate-{}", record.0)),
             head,
@@ -1206,8 +1206,7 @@ fn things_in_the_log(batches: &[SealedBatch]) -> i64 {
         .iter()
         .flat_map(|batch| batch.members())
         .filter_map(|member| {
-            jojobot_adapters::claims_log::codec::decode_own(member)
-                .expect("the claims event decodes")
+            jojobot_adapters::codec::decode_own(member).expect("the claims event decodes")
         })
         .filter(|event| matches!(event.payload, ClaimEvent::ObjectCreated { .. }))
         .count() as i64
@@ -1219,8 +1218,8 @@ fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
     let mut records = 0;
     let mut imports = 0;
     for member in batches.iter().flat_map(|batch| batch.members()) {
-        if let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
-            .expect("the claims event decodes")
+        if let Some(event) =
+            jojobot_adapters::codec::decode_own(member).expect("the claims event decodes")
         {
             // The supply reconcile appends the build's page as a record of its own
             // under the supply identity; the import counts the stored claims only.
@@ -1559,11 +1558,13 @@ fn batch(id: &str, head: Position, first: u64, count: u64) -> SealedBatch {
     let at = jiff::Timestamp::from_second(1_700_000_000).unwrap();
     let members = (first..first + count)
         .map(|n| {
-            jojobot_adapters::teaching_log::encode(&TeachingEvent::Recorded {
-                run: RunId(format!("r{n:06}")),
-                domain: "claims".into(),
-                taught_at: at,
-            })
+            jojobot_adapters::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+                TeachingEvent::Recorded {
+                    run: RunId(format!("r{n:06}")),
+                    domain: "claims".into(),
+                    taught_at: at,
+                },
+            ))
         })
         .collect();
     SealedBatch::seal(BatchId(id.into()), head, at, 1, members).unwrap()

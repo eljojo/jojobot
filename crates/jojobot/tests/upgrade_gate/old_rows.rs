@@ -29,7 +29,7 @@ struct Rows {
 }
 
 /// Every event of one family, up to and with the one that finished the move.
-async fn moved<P: jojobot_adapters::family_codec::FamilyEvent>(
+async fn moved<P: jojobot_adapters::codec::FamilyEvent>(
     pool: &sqlx::MySqlPool,
     finished: fn(&P) -> bool,
 ) -> Vec<P> {
@@ -40,7 +40,7 @@ async fn moved<P: jojobot_adapters::family_codec::FamilyEvent>(
 
 /// The events of one family in log order, up to and with the first one `last` names,
 /// and whether there was such an event.
-async fn logged<P: jojobot_adapters::family_codec::FamilyEvent>(
+async fn logged<P: jojobot_adapters::codec::FamilyEvent>(
     pool: &sqlx::MySqlPool,
     last: fn(&P) -> bool,
 ) -> (Vec<P>, bool) {
@@ -53,7 +53,7 @@ async fn logged<P: jojobot_adapters::family_codec::FamilyEvent>(
     let mut events = Vec::new();
     for payload in payloads {
         for bytes in jojobot_adapters::testing::stored_members(&payload) {
-            if let Some(event) = jojobot_adapters::family_codec::decode_own::<P>(&bytes)
+            if let Some(event) = jojobot_adapters::codec::decode_own::<P>(&bytes)
                 .expect("an event of the family decodes")
             {
                 let ends = last(&event.payload);

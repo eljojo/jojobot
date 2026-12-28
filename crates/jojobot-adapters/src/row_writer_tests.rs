@@ -157,9 +157,7 @@ async fn claim_events(
         .expect("the log reads")
         .iter()
         .flat_map(|batch| batch.members().iter())
-        .filter_map(|bytes| {
-            crate::claims_log::codec::decode_own(bytes).expect("every claims event decodes")
-        })
+        .filter_map(|bytes| crate::codec::decode_own(bytes).expect("every claims event decodes"))
         .collect()
 }
 

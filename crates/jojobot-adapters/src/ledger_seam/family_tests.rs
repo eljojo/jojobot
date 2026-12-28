@@ -378,7 +378,7 @@ async fn a_post_commits_its_closure_delivery_and_request_as_one_batch() {
     let events: Vec<_> = batch
         .members()
         .iter()
-        .filter_map(|bytes| crate::family_codec::decode_own::<MailEvent>(bytes).unwrap())
+        .filter_map(|bytes| crate::codec::decode_own::<MailEvent>(bytes).unwrap())
         .collect();
     assert_eq!(events.len(), 3);
     assert!(
@@ -931,7 +931,7 @@ async fn a_post_to_a_person_queues_a_push_only_with_a_configured_notifier() {
             .unwrap()
             .iter()
             .flat_map(|batch| batch.members())
-            .filter_map(|bytes| crate::family_codec::decode_own::<MailEvent>(bytes).unwrap())
+            .filter_map(|bytes| crate::codec::decode_own::<MailEvent>(bytes).unwrap())
             .any(|event| {
                 matches!(event.payload, MailEvent::PushQueued { message, .. } if message == posted.id)
             });

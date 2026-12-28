@@ -1,4 +1,4 @@
-//! What the shared family codec writes and reads. The golden table pins the exact bytes
+//! What the codec writes and reads of the enveloped families. The golden table pins the exact bytes
 //! of one event of every kind: a change to a payload is a change to these bytes, and so a
 //! representation change that must be made on purpose.
 
@@ -9,6 +9,8 @@ use jojobot_domain::log::mail::{
     Transition, Unreadable,
 };
 use jojobot_domain::mailbox::{MessageId, MessageState, TakenBy};
+
+use jojobot_domain::log::Event;
 
 use super::*;
 
@@ -32,7 +34,7 @@ fn posted() -> Posted {
     }
 }
 
-fn envelope(payload: MailEvent) -> Event<MailEvent> {
+pub(crate) fn envelope(payload: MailEvent) -> Event<MailEvent> {
     Event {
         event_kind: format!("Mail{}", payload.kind()),
         meaning_version: 1,
@@ -48,7 +50,7 @@ fn envelope(payload: MailEvent) -> Event<MailEvent> {
 }
 
 /// One event of every kind, and the bytes it is written as.
-fn every_kind() -> Vec<(MailEvent, &'static str)> {
+pub(crate) fn every_kind() -> Vec<(MailEvent, &'static str)> {
     vec![
         (
             MailEvent::MailboxCreated {
@@ -150,7 +152,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
 fn the_bytes_of_every_kind_are_pinned() {
     for (event, golden) in every_kind() {
         let event = envelope(event);
-        let bytes = encode(&event).expect("an event encodes");
+        let bytes = encode_own(&event);
         let text = String::from_utf8(bytes).expect("the bytes are text");
         assert_eq!(text, golden, "the bytes of {}", event.payload.kind());
     }
@@ -174,7 +176,7 @@ fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
 fn every_kind_reads_back_as_it_was_written() {
     for (event, _) in every_kind() {
         let event = envelope(event);
-        let bytes = encode(&event).expect("an event encodes");
+        let bytes = encode_own(&event);
         let back: Option<Event<MailEvent>> = decode_own(&bytes).expect("an event decodes");
         assert_eq!(back, Some(event));
     }
@@ -206,7 +208,7 @@ fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
             at: at(),
         }),
     };
-    let bytes = encode(&written).expect("the stored envelope encodes");
+    let bytes = encode_own(&written);
     let decoded = decode_own::<MailEvent>(&bytes)
         .expect("the stored mail event decodes")
         .expect("the event belongs to mail");
@@ -241,7 +243,7 @@ fn another_familys_kind_is_not_this_familys_and_an_unknown_mail_kind_is_an_error
     assert_eq!(decode_own::<MailEvent>(other), Ok(None));
 
     let (event, _) = every_kind().remove(0);
-    let bytes = encode(&envelope(event)).expect("encodes");
+    let bytes = encode_own(&envelope(event));
     let text = String::from_utf8(bytes).expect("text");
     // A kind of this family this build does not know is an error, never skipped.
     let unknown = text.replace("MailMailboxCreated", "MailSomethingNew");
@@ -255,7 +257,7 @@ fn another_familys_kind_is_not_this_familys_and_an_unknown_mail_kind_is_an_error
     // Bytes that are no event at all are unreadable.
     assert!(matches!(
         decode_own::<MailEvent>(b"not json"),
-        Err(CodecError::Unreadable(_))
+        Err(CodecError::Unreadable { .. })
     ));
 }
 
@@ -285,7 +287,7 @@ fn every_typed_sender_is_kept_through_the_codec_the_index_and_a_snapshot() {
             .expect("a typed sender decodes")
             .unwrap();
         state.apply_in_run(&event.payload, None).unwrap();
-        let encoded: serde_json::Value = serde_json::from_slice(&encode(&event).unwrap()).unwrap();
+        let encoded: serde_json::Value = serde_json::from_slice(&encode_own(&event)).unwrap();
         assert_eq!(encoded["payload"]["MessagePosted"]["sender"], sender);
         let typed: Sender = serde_json::from_value(sender).unwrap();
         senders.push((typed, id));
@@ -317,7 +319,7 @@ fn session_import_codec_pins_the_completion_marker_and_meaning() {
         imported_source_time: None,
         payload: SessionEvent::SessionsImportCompleted,
     };
-    let bytes = encode(&event).unwrap();
+    let bytes = encode_own(&event);
     let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(stored["event_kind"], "SessionsSessionsImportCompleted");
     assert_eq!(stored["meaning_version"], 1);

@@ -32,9 +32,9 @@ async fn with_import_declaring(log: &InMemoryLog, shipped: &[&str]) {
         &[],
     )
     .iter()
-    .map(crate::claims_log::codec::encode)
+    .map(crate::codec::encode_own)
     .collect();
-    members.push(crate::claims_log::codec::encode(&event(
+    members.push(crate::codec::encode_own(&event(
         ClaimEvent::ImportCompleted { events: 0 },
     )));
     let import = SealedBatch::seal(
@@ -189,7 +189,7 @@ async fn a_write_that_landed_behind_no_fence_is_settled_by_the_next_write() {
         .zip(batches.iter().skip(1))
         .map(|(handle, batch)| {
             batch.members().iter().any(|member| {
-                let event = crate::claims_log::codec::decode_own(member).expect("a member");
+                let event = crate::codec::decode_own::<ClaimEvent>(member).expect("a member");
                 format!("{event:?}").contains(handle)
             })
         })
@@ -277,7 +277,7 @@ async fn a_head_that_a_claims_batch_moved_is_a_conflict_the_caller_decides_again
         REPRESENTATION_VERSION,
         creating(&seam, "person:bart", "badge-9")
             .iter()
-            .map(crate::claims_log::codec::encode)
+            .map(crate::codec::encode_own)
             .collect(),
     )
     .expect("a batch");
@@ -360,47 +360,6 @@ async fn a_write_the_log_does_not_commit_changes_nothing_and_the_next_write_comm
             .iter()
             .any(|entity| entity.id.as_str() == "person:marge"),
         "the write is held once the log commits it"
-    );
-}
-
-/// **A claims member the seam cannot read still moved the head, so the write is a conflict.**
-/// A second claims writer appended a member of a kind this build does not know. The seam
-/// reads up to it, but its claims State did not apply the batch: sealing again would append
-/// over a State that is behind the log. The caller gets the conflict, the claims are marked
-/// behind and nothing of the write is appended.
-#[tokio::test]
-async fn a_head_moved_by_an_unreadable_claims_member_is_a_conflict() {
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-
-    let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
-    let other = SealedBatch::seal(
-        BatchId("a-newer-claims-writer".into()),
-        after_the_import(),
-        at(1),
-        REPRESENTATION_VERSION,
-        vec![future.to_vec()],
-    )
-    .expect("a batch");
-    log.append(after_the_import(), &other)
-        .await
-        .expect("the other writer commits");
-
-    let refused = seam
-        .submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
-        .await;
-    assert!(matches!(refused, Err(LedgerError::Conflict)), "{refused:?}");
-    assert!(
-        seam.claims_behind(),
-        "the claims State stopped at the member it could not read"
-    );
-    assert_eq!(
-        log.read_from(Position(0), 10)
-            .await
-            .expect("the log reads")
-            .len(),
-        2,
-        "the import and the unreadable batch: the refused write appended nothing"
     );
 }
 

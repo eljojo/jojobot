@@ -2,9 +2,10 @@
 //! No SQL dump is committed; a cache miss records the deployed tag again.
 #![cfg(not(jojobot_sandbox))]
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::teaching_log;
+use jojobot_adapters::codec;
 use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_domain::log::RunId;
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::teaching::events::TeachingEvent;
 use jojobot_exercise::surface::Surface;
 use serde_json::json;
@@ -128,7 +129,7 @@ async fn append_to_the_log(log: &jojobot_adapters::dolt_log::DoltLog, event: &Te
     use jojobot_domain::log::{Append, BatchId, LogStore, SealedBatch};
     let head = log.head().expect("the log is settled");
     let (id, at) = (BatchId(format!("mark:{}", head.0)), jiff::Timestamp::now());
-    let batch = SealedBatch::seal(id, head, at, 1, vec![teaching_log::encode(event)]);
+    let batch = SealedBatch::seal(id, head, at, 1, vec![lesson_bytes(event.clone())]);
     let batch = batch.expect("a batch seals");
     let appended = log.append(head, &batch).await.expect("the mark lands");
     assert!(matches!(appended, Append::Committed(_)), "{appended:?}");
@@ -139,9 +140,16 @@ fn lesson_in(member: &[u8]) -> Option<TeachingEvent> {
     let event: serde_json::Value = serde_json::from_slice(member).expect("an event is plain JSON");
     let kind = event["event_kind"].as_str().expect("an event has a kind");
     kind.starts_with("Teaching").then(|| {
-        teaching_log::decode(member)
-            .unwrap_or_else(|e| panic!("this build cannot decode an event of the log: {e}"))
+        match codec::decode(member) {
+            Ok(Member::Teaching(event)) => event,
+            other => panic!("this build cannot decode an event of the log: {other:?}"),
+        }
     })
+}
+
+/// A lesson event as the log stores it.
+fn lesson_bytes(event: TeachingEvent) -> Vec<u8> {
+    codec::encode(&Member::Teaching(event))
 }
 
 struct Booted {
@@ -271,15 +279,15 @@ fn move_moments(value: &mut serde_json::Value, earlier: jiff::SignedDuration) {
 /// event is read as plain JSON so that a moment inside any payload moves, and it
 /// must still decode as the claims family's event afterwards.
 fn aged_claim_member(member: &[u8], earlier: jiff::SignedDuration) -> Option<Vec<u8>> {
-    use jojobot_adapters::claims_log::codec;
-    codec::decode_own(member).unwrap_or_else(|e| {
+    use jojobot_adapters::codec;
+    codec::decode_own::<jojobot_domain::log::claims::ClaimEvent>(member).unwrap_or_else(|e| {
         panic!("the ageing cannot decode a claims event of the recording's log: {e}")
     })?;
     let mut value: serde_json::Value =
         serde_json::from_slice(member).expect("a claims event is plain JSON");
     move_moments(&mut value, earlier);
     let aged = serde_json::to_vec(&value).expect("a claims event is plain data");
-    codec::decode_own(&aged)
+    codec::decode_own::<jojobot_domain::log::claims::ClaimEvent>(&aged)
         .unwrap_or_else(|e| panic!("the aged claims event no longer decodes: {e}"))
         .expect("the aged event is still of the claims family");
     Some(aged)
@@ -287,7 +295,6 @@ fn aged_claim_member(member: &[u8], earlier: jiff::SignedDuration) -> Option<Vec
 
 #[test]
 fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
-    use jojobot_adapters::claims_log::codec;
     use jojobot_domain::log::Event;
     use jojobot_domain::log::claims::ClaimEvent;
     let at = |text: &str| Some(text.parse::<jiff::Timestamp>().expect("a moment"));
@@ -303,17 +310,17 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
         imported_source_time: Some(jiff::Timestamp::UNIX_EPOCH),
         payload: ClaimEvent::ImportCompleted { events: 3 },
     };
-    let stored = codec::encode(&event);
+    let stored = codec::encode_own(&event);
     let aged = aged_claim_member(&stored, jiff::SignedDuration::from_hours(6))
         .expect("a claims event is aged");
-    let read = codec::decode_own(&aged)
+    let read = codec::decode_own::<ClaimEvent>(&aged)
         .expect("it decodes")
         .expect("it is a claims event");
     assert_eq!(read.occurred_at, at("2026-11-12T00:00:00Z"));
     assert_eq!(read.written_at, at("2026-11-12T00:00:01Z"));
     assert_eq!(read.imported_source_time, Some(jiff::Timestamp::UNIX_EPOCH));
     assert_eq!(read.payload, event.payload);
-    let teaching = teaching_log::encode(&TeachingEvent::Recorded {
+    let teaching = lesson_bytes(TeachingEvent::Recorded {
         run: RunId("r000001".into()),
         domain: "claims".into(),
         taught_at: "2026-11-12T06:00:00Z".parse().expect("a moment"),
@@ -381,11 +388,11 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
                     .expect("a ledger event is text")
                     .replacen(r#""part":null,"#, "", 1);
                 assert_eq!(
-                    teaching_log::encode(&event),
+                    lesson_bytes(event.clone()),
                     held.into_bytes(),
                     "the ageing would drop something an event of the recording's log carries"
                 );
-                teaching_log::encode(&match event {
+                lesson_bytes(match event {
                     TeachingEvent::Recorded {
                         run,
                         domain,
@@ -1465,10 +1472,8 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     assert!(!before.is_empty(), "the seed wrote a batch");
     let cleared = before.last().expect("the clear wrote its batch").members();
     assert_eq!(cleared.len(), 1);
-    assert!(matches!(
-        teaching_log::decode(&cleared[0]),
-        Ok(TeachingEvent::Cleared { run }) if run.0 == "alpha"
-    ));
+    let clear = lesson_in(&cleared[0]);
+    assert!(matches!(clear, Some(TeachingEvent::Cleared { run }) if run.0 == "alpha"));
     age_the_recording(&pool, 6).await;
     let after = {
         let log = DoltLog::open(pool.clone(), Writer::default())

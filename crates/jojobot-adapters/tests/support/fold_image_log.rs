@@ -26,8 +26,8 @@ pub async fn replayed_reads(pool: &sqlx::MySqlPool) -> Reads {
             .iter()
             .enumerate()
         {
-            if let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
-                .expect("a stored claims event reads")
+            if let Some(event) =
+                jojobot_adapters::codec::decode_own(member).expect("a stored claims event reads")
             {
                 state.apply_at(&event, jojobot_domain::log::Position(first + index as u64));
             }

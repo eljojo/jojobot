@@ -302,11 +302,12 @@ impl Served {
     /// entry, so the length is the count of writes that kept a lesson.
     pub(crate) fn lessons_written(&self) -> Vec<Vec<String>> {
         use jojobot_domain::log::{LogStore, Position};
+        use jojobot_domain::log::projection::Member;
         use jojobot_domain::teaching::events::TeachingEvent;
         let batches = on_a_runtime(self.harness.log().read_from(Position(0), 100_000))
             .expect("the log reads");
-        let told = |member: &Vec<u8>| match jojobot_adapters::teaching_log::decode(member) {
-            Ok(TeachingEvent::Recorded { domain, .. }) => Some(domain),
+        let told = |member: &Vec<u8>| match jojobot_adapters::codec::decode(member) {
+            Ok(Member::Teaching(TeachingEvent::Recorded { domain, .. })) => Some(domain),
             _ => None,
         };
         batches
@@ -447,7 +448,7 @@ impl Served {
         batches
             .iter()
             .flat_map(|batch| batch.members().iter())
-            .filter_map(|member| jojobot_adapters::claims_log::codec::decode_own(member).ok()?)
+            .filter_map(|member| jojobot_adapters::codec::decode_own(member).ok()?)
             .filter_map(|event| match &event.payload {
                 ClaimEvent::TypeDeclared { declaration, .. } if declaration.name == name => {
                     Some(event.run.as_ref().map(|run| run.0.clone()))

@@ -7,7 +7,30 @@ use jojobot_domain::request::parts_left;
 
 use super::*;
 
-pub(super) fn at(second: i64) -> Timestamp {
+/// The ledger's side of the one codec.
+mod codec {
+    use jojobot_domain::log::projection::Member;
+    use jojobot_domain::request::events::LedgerEvent;
+
+    pub(super) use crate::codec::CodecError as DecodeError;
+
+    pub(super) fn encode(event: &LedgerEvent) -> Vec<u8> {
+        crate::codec::encode(&Member::Ledger(event.clone()))
+    }
+
+    pub(super) fn decode_own(bytes: &[u8]) -> Result<Option<LedgerEvent>, DecodeError> {
+        Ok(match crate::codec::decode(bytes)? {
+            Member::Ledger(event) => Some(event),
+            _ => None,
+        })
+    }
+
+    pub(super) fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
+        decode_own(bytes).map(|event| event.expect("a ledger event"))
+    }
+}
+
+pub(crate) fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_700_000_000 + second).expect("a moment")
 }
 
@@ -58,7 +81,7 @@ fn app() -> AppAttempt {
 }
 
 /// Every event shape of the family.
-fn every_event() -> Vec<LedgerEvent> {
+pub(crate) fn every_event() -> Vec<LedgerEvent> {
     vec![
         LedgerEvent::RequestCommitted(commit(1)),
         LedgerEvent::RequestReceiptRecorded {
@@ -133,13 +156,12 @@ fn an_unknown_own_kind_or_version_is_refused_and_a_foreign_kind_is_left_alone() 
         codec::decode_own(&stored("LedgerRequestCommitted", 2)),
         Err(codec::DecodeError::Unknown(kind, 2)) if kind == "LedgerRequestCommitted"
     ));
-    assert_eq!(
-        codec::decode_own(&stored("TeachingCleared", 1)).unwrap(),
-        None
-    );
+    // A teaching event as the release at `deploy-9.3.6.1` stored it.
+    let foreign = r##"{"event_kind":"TeachingCleared","meaning_version":1,"actor":null,"run":"homer","session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{}}"##;
+    assert_eq!(codec::decode_own(foreign.as_bytes()).unwrap(), None);
     assert!(matches!(
         codec::decode_own(b"not an envelope"),
-        Err(codec::DecodeError::Unreadable(_))
+        Err(codec::DecodeError::Unreadable { .. })
     ));
 }
 

@@ -4,7 +4,7 @@ use jojobot_domain::testing::*;
 
 use jiff::{Timestamp, civil::date};
 use jojobot_adapters::claims_import::{ClaimsImportError, Imported, begin_a_fresh_log};
-use jojobot_adapters::claims_log::codec;
+use jojobot_adapters::codec;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{open_seam, shared_database};
 use jojobot_adapters::writer::Writer;

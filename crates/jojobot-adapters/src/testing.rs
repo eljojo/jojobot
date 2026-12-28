@@ -894,7 +894,14 @@ pub async fn plant_ledger_event(
     name: &str,
     event: &jojobot_domain::request::events::LedgerEvent,
 ) -> u64 {
-    plant_member(pool, name, crate::ledger_log::codec::encode(event)).await
+    plant_member(
+        pool,
+        name,
+        crate::codec::encode(&jojobot_domain::log::projection::Member::Ledger(
+            event.clone(),
+        )),
+    )
+    .await
 }
 
 /// **Append one live receipt to the ledger through the log's own write path**: a
@@ -940,9 +947,11 @@ pub async fn plant_a_live_receipt(
 pub async fn plant_foreign_member(pool: &sqlx::MySqlPool, name: &str) -> u64 {
     use jojobot_domain::log::RunId;
     use jojobot_domain::teaching::events::TeachingEvent;
-    let member = crate::teaching_log::encode(&TeachingEvent::Cleared {
-        run: RunId("homer".into()),
-    });
+    let member = crate::codec::encode(&jojobot_domain::log::projection::Member::Teaching(
+        TeachingEvent::Cleared {
+            run: RunId("homer".into()),
+        },
+    ));
     plant_member(pool, name, member).await
 }
 
@@ -1017,9 +1026,7 @@ pub async fn claims_events(
     let mut events = Vec::new();
     for payload in payloads {
         for bytes in stored_members(&payload) {
-            if let Some(event) =
-                crate::claims_log::codec::decode_own(&bytes).expect("a claims event reads")
-            {
+            if let Some(event) = crate::codec::decode_own(&bytes).expect("a claims event reads") {
                 events.push(event);
             }
         }
@@ -1033,7 +1040,7 @@ pub async fn plant_claim_event(
     name: &str,
     event: &jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>,
 ) -> u64 {
-    plant_member(pool, name, crate::claims_log::codec::encode(event)).await
+    plant_member(pool, name, crate::codec::encode_own(event)).await
 }
 
 /// **Take the receipt fills out of the log, as a stop between a write's commit
@@ -1050,8 +1057,10 @@ pub async fn drop_receipt_fills(pool: &sqlx::MySqlPool) -> u64 {
     for (slot, payload) in rows {
         let only_fills = stored_members(&payload).iter().all(|bytes| {
             matches!(
-                crate::ledger_log::codec::decode_own(bytes).expect("a member reads"),
-                Some(LedgerEvent::RequestReceiptRecorded { .. })
+                crate::codec::decode(bytes).expect("a member reads"),
+                jojobot_domain::log::projection::Member::Ledger(
+                    LedgerEvent::RequestReceiptRecorded { .. }
+                )
             )
         });
         if only_fills {
@@ -1152,10 +1161,7 @@ pub mod legacy {
             Position(0),
             at,
             crate::ledger_log::REPRESENTATION_VERSION,
-            members
-                .iter()
-                .map(|member| crate::family_codec::encode_member(member).expect("it encodes"))
-                .collect(),
+            members.iter().map(crate::codec::encode).collect(),
         )
         .expect("the batch seals");
         let writer = crate::writer::Writer::default();

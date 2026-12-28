@@ -1,5 +1,7 @@
 //! Test-only items moved out of the product file; compiled only where the file's gate is on.
 
+use jojobot_domain::log::projection::Member;
+
 use super::*;
 
 /// **Every ledger event the log holds, oldest first**, read from the stored batches
@@ -19,7 +21,9 @@ pub(crate) async fn read_events(
         let batch =
             crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| store(e.to_string()))?;
         for bytes in batch.members() {
-            if let Some(event) = codec::decode_own(bytes).map_err(|e| store(e.to_string()))? {
+            if let Member::Ledger(event) =
+                crate::codec::decode(bytes).map_err(|e| store(e.to_string()))?
+            {
                 events.push(event);
             }
         }

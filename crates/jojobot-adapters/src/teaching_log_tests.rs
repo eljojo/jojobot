@@ -1,14 +1,28 @@
+//! The lessons as the log holds them, and a memory booted over them.
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{Append, BatchId, LogStore, Position, RunId, SealedBatch};
+use jojobot_domain::log::projection::Member;
+use jojobot_domain::teaching::events::TeachingEvent;
 use jojobot_domain::teaching::testing::Lessons;
 
-use super::*;
 use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::testing::log_harness::LogHarness;
+
+fn encode(event: &TeachingEvent) -> Vec<u8> {
+    crate::codec::encode(&Member::Teaching(event.clone()))
+}
+
+fn decode(bytes: &[u8]) -> Result<TeachingEvent, crate::codec::CodecError> {
+    crate::codec::decode(bytes).map(|member| match member {
+        Member::Teaching(event) => event,
+        other => panic!("a teaching event, not {other:?}"),
+    })
+}
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_700_000_000 + second).expect("a moment")
@@ -127,47 +141,12 @@ async fn a_restart_replays_to_the_same_lessons() {
     assert!(second.told("homer", "claims").unwrap());
 }
 
-/// A member another family emits: the envelope of the first event the claims
-/// import makes for one entity row, so it carries no run and the family's own
-/// kind. The claims payload has no encoder yet, so the payload is a stand-in
-/// object; teaching can pass the member only by reading the family before the
-/// rest.
+/// A member of another family: a claims event as the release at `deploy-9.3.6.1` stored it. It
+/// carries the claims family's own kind.
 fn foreign_member() -> Vec<u8> {
-    use jojobot_domain::log::ObjectId;
-    use jojobot_domain::log::claims::import::{EntityRow, Rows, import};
-    let rows = Rows {
-        entities: vec![EntityRow {
-            key: ObjectId("alpha".into()),
-            handle: "person:alpha".into(),
-            kind: "person".into(),
-            name: "Alpha".into(),
-            source: "fixture".into(),
-            boot: None,
-            parent: None,
-            aliases: Vec::new(),
-            crm: None,
-            prose: String::new(),
-            badge: None,
-            archived: None,
-            merged_into: None,
-            taken_in: None,
-        }],
-        ..Rows::default()
-    };
-    let made = import(&rows).expect("one entity row imports").remove(0);
-    let envelope = jojobot_domain::log::Event {
-        event_kind: made.event_kind,
-        meaning_version: made.meaning_version,
-        actor: made.actor,
-        run: made.run,
-        session_card: made.session_card,
-        request: made.request,
-        occurred_at: made.occurred_at,
-        written_at: made.written_at,
-        imported_source_time: made.imported_source_time,
-        payload: serde_json::json!({ "ObjectCreated": {} }),
-    };
-    serde_json::to_vec(&envelope).unwrap()
+    r##"{"event_kind":"ClaimsObjectCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","part":"part-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectCreated","object":"k1","body":{"kind":"person","parent":"k0","name":"person:homer","source":"operator","aliases":["Homie"],"boot":"on-demand","metadata":{"crm":"c7"},"archived":false,"bound_to":"watchbot"}}}"##
+        .as_bytes()
+        .to_vec()
 }
 
 /// One batch of these members, appended at the log's head.

@@ -932,7 +932,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_reconcile_retires_a_renamed_address_on_the_instances_day() {
         use jojobot_adapters::claims_import::begin_a_fresh_log;
-        use jojobot_adapters::claims_log::codec;
+        use jojobot_adapters::codec;
         use jojobot_adapters::testing::{Scratch, free_port};
         use jojobot_adapters::writer::Writer;
         use jojobot_domain::log::claims::ClaimEvent;

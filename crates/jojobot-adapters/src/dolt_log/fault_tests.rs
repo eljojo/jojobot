@@ -1100,8 +1100,8 @@ async fn declaration_recovery_precedes_redeclaring_the_old_type() {
             }
             for batch in batches {
                 for (index, member) in batch.members().iter().enumerate() {
-                    if let Some(event) = crate::claims_log::codec::decode_own(member)
-                        .expect("a stored claims member reads")
+                    if let Some(event) =
+                        crate::codec::decode_own(member).expect("a stored claims member reads")
                     {
                         let at =
                             jojobot_domain::log::Position(batch.range().first.0 + index as u64);

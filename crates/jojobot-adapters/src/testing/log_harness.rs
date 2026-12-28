@@ -258,7 +258,7 @@ impl LogHarness {
                 Position(0),
                 jiff::Timestamp::UNIX_EPOCH,
                 REPRESENTATION_VERSION,
-                vec![crate::claims_log::codec::encode(&import_completed(0))],
+                vec![crate::codec::encode_own(&import_completed(0))],
             )
             .expect("a batch");
             store

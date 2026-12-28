@@ -14,8 +14,50 @@ use jojobot_domain::memory::{
     ClaimAttributes, EntityKind, FactStatus, Provenance, Receipt, Standing, WriteClass,
 };
 
-use super::codec::test_only::shapes_of_the_enum;
-use super::codec::{DecodeError, SHAPES, decode, decode_own, encode};
+use crate::codec::{CodecError as DecodeError, encode_own as encode};
+
+fn decode_own(bytes: &[u8]) -> Result<Option<Event<ClaimEvent>>, DecodeError> {
+    crate::codec::decode_own(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<Event<ClaimEvent>, DecodeError> {
+    decode_own(bytes).map(|event| event.expect("a claims event"))
+}
+
+/// **Every shape the claims family stores.** A new shape is added here and to the enum.
+const SHAPES: [&str; 16] = [
+    "ObjectCreated",
+    "ObjectRevised",
+    "ObjectBaselined",
+    "ObjectWriteObserved",
+    "AddressBound",
+    "AddressRetired",
+    "ObjectsMerged",
+    "ObjectRedirected",
+    "MergeNumbersLeftEmpty",
+    "ImportCompleted",
+    "RecordCreated",
+    "RecordRevised",
+    "FieldWritten",
+    "FieldRemoved",
+    "TypeDeclared",
+    "TypeWithdrawn",
+];
+
+/// **The shapes serde itself says `ClaimEvent` has**, read from the error it gives for a name it
+/// does not know. A case holds [`SHAPES`] to this list, so a variant added to the enum and left
+/// out of the inventory fails there instead of passing with every hand-kept list one short.
+fn shapes_of_the_enum() -> Vec<String> {
+    let error = serde_json::from_str::<ClaimEvent>(r#"{"shape":"NoSuchShape"}"#)
+        .expect_err("a shape the enum does not have is refused")
+        .to_string();
+    error
+        .split('`')
+        .skip(3)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
 
 fn object(key: &str) -> ObjectId {
     ObjectId(key.to_string())
@@ -112,7 +154,7 @@ fn declaration() -> DeclaredType {
 }
 
 /// One event of every kind the family has, each carrying a value in every field.
-fn every_kind() -> Vec<ClaimEvent> {
+pub(crate) fn every_kind() -> Vec<ClaimEvent> {
     vec![
         ClaimEvent::ObjectCreated {
             object: object("k1"),
@@ -209,7 +251,7 @@ fn every_kind() -> Vec<ClaimEvent> {
     ]
 }
 
-fn enveloped(payload: ClaimEvent) -> Event<ClaimEvent> {
+pub(crate) fn enveloped(payload: ClaimEvent) -> Event<ClaimEvent> {
     Event {
         event_kind: "whatever the caller wrote".into(),
         meaning_version: 99,
@@ -439,7 +481,7 @@ fn a_stored_claim_may_leave_an_optional_key_out_and_may_not_leave_a_list_out() {
     }
     for key in ["refs", "stands_for"] {
         assert!(
-            matches!(without(key), Err(DecodeError::Unknown(_, 1))),
+            matches!(without(key), Err(DecodeError::Unreadable { .. })),
             "{key} left out"
         );
     }
@@ -475,7 +517,7 @@ fn another_familys_kind_is_passed_over_and_an_unknown_claims_kind_is_an_error() 
     let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
     assert!(matches!(
         decode_own(future),
-        Err(DecodeError::Unknown(kind, 1)) if kind == "ClaimsSomethingNew"
+        Err(DecodeError::Unreadable { kind, .. }) if kind == "ClaimsSomethingNew"
     ));
 
     let later = br#"{"event_kind":"ClaimsAddressBound","meaning_version":2,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{}}"#;
@@ -484,7 +526,7 @@ fn another_familys_kind_is_passed_over_and_an_unknown_claims_kind_is_an_error() 
 
 /// **A kind that does not match its payload is not read.**
 #[test]
-fn a_kind_that_does_not_match_its_payload_is_unreadable() {
+fn a_kind_that_does_not_match_its_payload_is_unknown() {
     let stored = encode(&enveloped(ClaimEvent::AddressBound {
         object: object("k1"),
         address: "person:homer".into(),
@@ -493,13 +535,12 @@ fn a_kind_that_does_not_match_its_payload_is_unreadable() {
     let forged = text.replace("ClaimsAddressBound", "ClaimsAddressRetired");
     assert!(matches!(
         decode(forged.as_bytes()),
-        Err(DecodeError::Unreadable(_))
+        Err(DecodeError::Unknown(_, 1))
     ));
 }
 
 /// **A stored token this build cannot read is unreadable and the error names the token.** The
-/// text reaches the replay's and the snapshot's refusals, so it is not folded into the
-/// answer for a kind this build does not know.
+/// text reaches the replay's and the snapshot's refusals.
 #[test]
 fn a_stored_token_that_names_nothing_is_unreadable_and_named() {
     for (event, from, to, named) in [
@@ -544,7 +585,7 @@ fn a_stored_token_that_names_nothing_is_unreadable_and_named() {
         assert!(stored.contains(from), "{stored}");
         let forged = stored.replace(from, to);
         match decode(forged.as_bytes()) {
-            Err(DecodeError::Unreadable(why)) => assert!(why.contains(named), "{why}"),
+            Err(DecodeError::Unreadable { why, .. }) => assert!(why.contains(named), "{why}"),
             other => panic!("expected an unreadable event, got {other:?}"),
         }
     }

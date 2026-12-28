@@ -486,7 +486,7 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
         .expect("the log reads")
         .iter()
         .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|member| crate::claims_log::codec::decode_own(&member).ok().flatten())
+        .filter_map(|member| crate::codec::decode_own(&member).ok().flatten())
         .filter_map(|event| match event.payload {
             jojobot_domain::log::claims::ClaimEvent::AddressRetired { day, .. } => {
                 Some(day.to_string())

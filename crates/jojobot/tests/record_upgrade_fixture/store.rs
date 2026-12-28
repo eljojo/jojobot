@@ -42,7 +42,7 @@ async fn logged_mail(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
         .iter()
         .flat_map(|payload| jojobot_adapters::testing::stored_members(payload))
         .filter_map(|member| {
-            jojobot_adapters::family_codec::decode_own::<MailEvent>(&member)
+            jojobot_adapters::codec::decode_own::<MailEvent>(&member)
                 .expect("a mail event of the log decodes")
                 .map(|event| event.payload)
         })

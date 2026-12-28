@@ -474,7 +474,7 @@ inputs = [
     'crates/jojobot-domain/src/usage.rs',
     # The client the grower writes its seed through.
     'crates/jojobot-exercise/src/surface.rs',
-    'crates/jojobot-adapters/src/claims_log/codec.rs',
+    'crates/jojobot-adapters/src/codec.rs',
     'crates/jojobot-adapters/src/dolt_log.rs',
     'crates/jojobot-adapters/src/writer/sql.rs',
     'crates/jojobot-adapters/src/testing.rs',
