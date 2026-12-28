@@ -152,7 +152,9 @@ impl Rules<'_> {
             .filter(|(key, _)| !laid.patch.derived.contains(key))
             .map(|(key, value)| (key, value.unwrap_or_default()))
             .collect();
-        // A new claim is judged by what it names itself, an edit by what the thing ends with.
+        // A new claim is judged by what it names itself, and an edit by what the thing ends with: a
+        // key it sets is moved when the words differ, even if they name what is held. The record
+        // number is judged by its name: a bot that writes into a thing does not name it.
         let new = laid.before.is_none();
         let moved = |rule: &&memory::GuardedKey| {
             let (held, named) = (before.get(rule.key), sent.get(rule.key));
@@ -162,8 +164,10 @@ impl Rules<'_> {
                     named.is_some() || cleared.any(|key| key.trim() == rule.key)
                 }
                 _ => {
-                    let other = |value: &String| Some(value.trim()) != held.map(|v| v.trim());
-                    held != after.get(rule.key) || new && named.is_some_and(other)
+                    let other = |value: &String| Some(value) != held;
+                    let ends = laid.sets(rule.key) && after.contains_key(rule.key);
+                    let by_name = new || ends || rule.key == capacity::RECORD_CAPACITY;
+                    held != after.get(rule.key) || by_name && named.is_some_and(other)
                 }
             }
         };
