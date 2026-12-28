@@ -77,7 +77,9 @@ impl Words {
         let mut rare: Vec<(f32, String)> = times
             .into_iter()
             .filter_map(|(word, times)| {
-                let held = self.held(&word, false);
+                // Everyone's word is known by the first text too many.
+                let most = HOLDERS.end() + 1;
+                let held = self.holders(&word, false).take(most).count();
                 HOLDERS
                     .contains(&held)
                     .then(|| (times as f32 * self.rarity(held), word))

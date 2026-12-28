@@ -14,6 +14,13 @@ use crate::memory::search::relevance::{self, Rank};
 use crate::memory::search::{RankedPage, SearchQuery};
 use crate::memory::{Entity, EntityId, MemoryError, guard, guard::MatchReason, kinds};
 
+#[cfg(test)]
+thread_local! {
+    /// How many places the counts of holders went over on this thread.
+    pub(in crate::log) static PLACES_COUNTED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// A question, with the things it names found once.
 struct Asked<'a> {
     query: &'a SearchQuery,
@@ -180,7 +187,7 @@ impl Words {
         let mut lists: Vec<_> = terms
             .iter()
             .map(|(term, weight)| {
-                let rarity = self.rarity(self.held(term, former));
+                let rarity = self.rarity(self.holders(term, former).count());
                 (self.places_of(term), weight * rarity)
             })
             .collect();
@@ -212,15 +219,15 @@ impl Words {
         }
     }
 
-    /// How many texts hold a word.
-    pub(super) fn held(&self, word: &str, former: bool) -> usize {
-        let places = self.places_of(word).iter();
-        let mut texts: Vec<_> = places
-            .filter(|place| former || place.1 < FORMER)
-            .map(|place| place.0)
-            .collect();
-        texts.dedup();
-        texts.len()
+    /// The texts that hold a word, each once. The places of a text stand together, and what it
+    /// says now stands before what it said.
+    pub(super) fn holders(&self, word: &str, former: bool) -> impl Iterator<Item = u32> {
+        let texts = self.places_of(word).chunk_by(|a, b| a.0 == b.0);
+        #[cfg(test)]
+        let texts = texts.inspect(|places| PLACES_COUNTED.set(PLACES_COUNTED.get() + places.len()));
+        texts
+            .filter(move |places| former || places[0].1 < FORMER)
+            .map(|places| places[0].0)
     }
 
     pub(super) fn rarity(&self, held: usize) -> f32 {

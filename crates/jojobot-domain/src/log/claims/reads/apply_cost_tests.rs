@@ -340,3 +340,24 @@ fn fields_from_apply_key_history_seeks_one_stream_and_skips_record_writes() {
     assert_eq!(costs()[3], 0, "record-only writes built");
     assert_eq!(state.fact(&record("r1")).unwrap().fields["mood"], "tired");
 }
+
+#[test]
+fn what_is_alike_does_not_walk_a_word_that_everyone_says() {
+    use crate::log::words::PLACES_COUNTED;
+    use std::sync::{Arc, Mutex};
+    let mut events = home();
+    events.extend((1..=200).map(|n| {
+        let said = format!("the kiln {}", "relined ".repeat(20));
+        created(
+            &format!("r{n}"),
+            claim(&format!("f{n}"), "work:alpha", &said, 3),
+        )
+    }));
+    let reads = Reads::new(Arc::new(Mutex::new(replay(&events))), Arc::new(|| Ok(())));
+    PLACES_COUNTED.set(0);
+    let alike = reads.related(&EntityId("work:alpha".into())).unwrap();
+    assert!(alike.is_empty());
+    // Four texts of each of its few words, and none of the other 196.
+    let counted = PLACES_COUNTED.get();
+    assert!((1..=200).contains(&counted), "places counted: {counted}");
+}

@@ -22,6 +22,9 @@ mod page;
 mod related;
 mod stems;
 
+#[cfg(test)]
+pub(in crate::log) use page::PLACES_COUNTED;
+
 /// **One text that a search finds.**
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Key {
