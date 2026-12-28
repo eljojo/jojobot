@@ -161,6 +161,41 @@ async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_
     assert_eq!(carrying(&found, "thing:kettle"), 0, "{found:?}");
 }
 
+/// The snippet of each message hit of a search for `word`.
+async fn snippets(s: &Session, word: &str) -> Vec<String> {
+    hits(s, word)
+        .await
+        .iter()
+        .filter(|hit| hit["hit"] == "message")
+        .map(|hit| hit["snippet"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A message is found by its own words. The note that its link names nothing
+/// goes once the thing is made, and the thing's display name does not find the
+/// message.
+#[tokio::test]
+async fn a_message_that_links_a_thing_made_later_loses_the_note_once_it_is_made() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("bot:sigma", "Sigma").await;
+    s.post("bot:sigma", "a note", "the crate is for @thing:kettle")
+        .await;
+    let before = snippets(&s, "crate").await;
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(before[0].ends_with("(no such handle)"), "{before:?}");
+
+    s.add("thing:kettle", "Theodolite").await;
+
+    assert_eq!(
+        snippets(&s, "crate").await,
+        ["the crate is for @thing:kettle"]
+    );
+    let by_name = hits(&s, "theodolite").await;
+    assert_eq!(entity_hits(&by_name, "thing:kettle"), 1, "{by_name:?}");
+    assert_eq!(snippets(&s, "theodolite").await, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn a_word_edited_away_finds_nothing_on_a_page_or_in_the_focus_of_a_run() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
