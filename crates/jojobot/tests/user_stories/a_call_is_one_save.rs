@@ -8,13 +8,6 @@ use serde_json::{Value, json};
 
 use super::dsl::{Answer, Story};
 
-const CHARTER: &str = "Holds the plan and does not implement.";
-
-/// The entrant a session's status bar carries for a rewritten charter.
-fn charter_notice(answer: &Answer) -> Value {
-    answer.json()["status_bar"]["charter_changed"].clone()
-}
-
 /// How many versions the thing's own row has.
 async fn row_versions(s: &super::dsl::Session, handle: &str) -> i64 {
     s.shape("the versions of a row", json!({ "history_record": handle }))

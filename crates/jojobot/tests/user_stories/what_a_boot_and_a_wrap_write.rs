@@ -6,8 +6,6 @@
 use serde_json::{Value, json};
 
 use super::dsl::{Session, Story};
-use super::folded_bot_box::without_a_box;
-
 /// The fields `role:carpool` reads now.
 async fn role(reader: &Session) -> Value {
     reader

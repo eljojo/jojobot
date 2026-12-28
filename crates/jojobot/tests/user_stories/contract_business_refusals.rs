@@ -7,24 +7,6 @@ use serde_json::json;
 
 use super::dsl::{Session, Story};
 
-const AS_A_PERSONS_BOX: &str = "person-milhouse";
-
-async fn an_operator(story: &Story, one: &Session) {
-    one.call(
-        "add_entity",
-        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
-               "source": "user-named", "root": true}),
-    )
-    .await;
-    one.call(
-        "capture",
-        json!({"subject": "topic:instance", "content": "who the operator is",
-               "sets": {"operator": "person:milhouse"}}),
-    )
-    .await;
-    story.permit_operator_posts("bot:otto").await;
-}
-
 /// **A call with two faults is answered for one of them**, and these are the
 /// ones that answer.
 #[tokio::test]

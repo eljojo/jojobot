@@ -53,8 +53,7 @@ fn minute(n: usize) -> jiff::Timestamp {
 
 /// Otto and the box it owns, with no mail in it and no run.
 async fn otto_bare_over_the_log() -> LogBoard {
-    let board = otto_without_mail_over_the_log_at(jojobot_domain::clock::Clock::Real).await;
-    board
+    otto_without_mail_over_the_log_at(jojobot_domain::clock::Clock::Real).await
 }
 
 /// The page of a bot holding `n` messages, the first sent earliest.

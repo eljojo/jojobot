@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, carries, check, first, marge, refuses};
+use super::contract_refusal_table::{Call, Row, check, first, marge};
 use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
@@ -189,28 +189,4 @@ async fn every_refusal_about_a_post_answers_from_outside() {
 #[tokio::test]
 async fn every_refusal_about_the_operators_mail_answers_from_outside() {
     check(operator_rows()).await;
-}
-
-/// A bot whose box wears the name a box of `person:milhouse` takes.
-const AS_A_PERSONS_BOX: &str = "person-milhouse";
-
-/// `person:milhouse` is the operator, and `bot:otto` may post to them.
-async fn an_operator(story: &Story, one: &Session) {
-    one.call(
-        "add_entity",
-        json!({"kind": "person", "handle": "milhouse", "name": "Milhouse",
-               "source": "user-named", "root": true}),
-    )
-    .await;
-    one.call(
-        "capture",
-        json!({"subject": "topic:instance", "content": "who the operator is",
-               "sets": {"operator": "person:milhouse"}}),
-    )
-    .await;
-    story.permit_operator_posts("bot:otto").await;
-}
-
-fn to_the_operator() -> Value {
-    json!({"to": "person:milhouse", "body": "the kiln is cold"})
 }

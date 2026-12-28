@@ -8,7 +8,6 @@ use std::net::SocketAddr;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
-use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::memory::search::Search;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;

@@ -5,9 +5,6 @@
 //! requests bound to it, writes what it observed, and no bot writes that.
 
 use jojobot_domain::app::operations::OperationSpec;
-use jojobot_domain::memory::testing::contract;
-use jojobot_domain::memory::{EntityId, NewEntity};
-use jojobot_domain::testing::*;
 use serde_json::json;
 
 use super::dsl::{Session, Story};
