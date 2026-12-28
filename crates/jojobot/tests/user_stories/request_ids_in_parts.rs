@@ -268,6 +268,11 @@ async fn a_numbered_rename_moves_the_thing_and_its_box_in_one_save() {
     story.fails_the_next_whole_commit();
     let first = gamma.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
+    let unmoved = gamma
+        .call("recall", json!({"subject": "topic:alpha/2"}))
+        .await
+        .json();
+    assert_eq!(unmoved["objects"][0]["id"], "bot:delta", "{unmoved}");
     assert!(has_a_box(&story, "delta").await);
     assert!(!has_a_box(&story, "epsilon").await);
 
