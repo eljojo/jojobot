@@ -26,7 +26,7 @@ async fn a_thread_with_a_claim(world: &Served) -> String {
     let writer = healthy(world.clone());
     make_bot(&writer, "defrag").await;
     // Its run is noted while the store takes writes, for the connections that refuse them.
-    as_bot(&writer, "defrag");
+    writing_as_bot(&writer, "bot:defrag");
     ensure(&writer, "thread:alpha").await;
     let landed = capture_ok(
         &writer,
@@ -54,7 +54,7 @@ async fn defrag_archives_after(
     request_id: Option<&str>,
     after: Option<&str>,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
-    let sid = as_bot(jojobot, "defrag");
+    let sid = writing_as_bot(jojobot, "bot:defrag");
     let args = with_args(
         update_args(address),
         json!({"status": "archived","details": "folded into the timetable","sid": sid.clone(),"request_id": request_id.map(str::to_string),"after": after.map(str::to_string)}),

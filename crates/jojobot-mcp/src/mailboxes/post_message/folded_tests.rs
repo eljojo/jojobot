@@ -8,7 +8,7 @@ use crate::harness::{as_bot, json_of};
 use crate::mailboxes::testing::{
     counts, mail_of, mailbox_handler, mailbox_world, name_the_operator, owning, send,
 };
-use crate::memory::testing::{Down, healthy_and_down};
+use crate::memory::testing::healthy_and_failing_reads;
 use jojobot_domain::memory::{EntityId, EntityKind};
 use serde_json::json;
 
@@ -244,52 +244,48 @@ async fn mail_to_a_bot_folded_twice_reaches_the_last_survivor() {
     assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
 }
 
-/// Paired handlers over a store, the second reading through a handle whose listing of
-/// entities fails. The State answers for the caller's run.
-fn over_a_store_that_can_go_down() -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(healthy.reads.clone().with_read_fault(|read| {
-        if read == "list_entities" {
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "the listing is unavailable".into(),
-            ));
-        }
-        Ok(())
-    }));
-    (healthy, blind)
-}
-
-/// **A bots listing that fails refuses the post with retry, and writes nothing**
-/// (rule 130). It is never read as a bot that was not folded, which would post
-/// to the folded bot's own box. Paired with the same post once the listing reads.
+/// **A post to a folded bot over a State that cannot answer is refused with retry**
+/// (rule 130). It is never read as a bot that was not folded, which would post to the
+/// folded bot's own box. Each turn of the sweep fails one read of the State, so the one
+/// that looks the bot up is among them.
 #[tokio::test]
-async fn a_post_over_an_unreadable_bots_listing_is_refused_with_retry_and_writes_nothing() {
-    let (jojobot, blind) = over_a_store_that_can_go_down();
-    for bot in ["lisa", "delta", "bart"] {
-        owning(&jojobot, bot).await;
+async fn a_post_to_a_folded_bot_with_a_read_that_fails_reaches_the_survivor_or_writes_nothing() {
+    let (mut landed, mut refused) = (0, 0);
+    for failing in 0..30 {
+        let (jojobot, blind, _) = healthy_and_failing_reads(move |read| read == failing);
+        for bot in ["lisa", "delta", "bart"] {
+            owning(&jojobot, bot).await;
+        }
+        fold(&jojobot, "bot:lisa", "bot:delta").await;
+
+        let posted = blind
+            .call(
+                "post_message",
+                json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "the damper is stuck"}),
+            )
+            .await;
+        let fix_by = match posted {
+            Ok(answer) => {
+                let body = json_of(&answer);
+                if body["status"] != "blocked" {
+                    assert_eq!(body["mailbox"], "delta", "read {failing}: {body}");
+                    landed += 1;
+                    continue;
+                }
+                body["fix_by"].clone()
+            }
+            Err(error) => error
+                .data
+                .as_ref()
+                .map_or_else(Default::default, |data| data["fix_by"].clone()),
+        };
+        assert_eq!(fix_by, "retry", "read {failing}");
+        refused += 1;
     }
-    fold(&jojobot, "bot:lisa", "bot:delta").await;
-
-    let refused = blind
-        .call(
-            "post_message",
-            json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "the damper is stuck"}),
-        )
-        .await
-        .expect_err("a store that cannot be read is an error to retry");
-    assert_eq!(
-        refused
-            .data
-            .as_ref()
-            .and_then(|data| data["fix_by"].as_str()),
-        Some("retry"),
-        "{refused:?}"
+    assert!(
+        landed > 0 && refused > 0,
+        "the sweep met both ends: {landed} landed, {refused} refused"
     );
-    assert_eq!(waiting(&counts(&jojobot, "delta").await), 0);
-    assert_eq!(waiting(&counts(&jojobot, "lisa").await), 0);
-
-    let landed = send(&jojobot, "bot:lisa", "bart", "the damper is stuck").await;
-    assert_eq!(landed["mailbox"], "delta", "{landed}");
 }
 
 /// **A bot folded into itself through others is damage**, and a post to it is

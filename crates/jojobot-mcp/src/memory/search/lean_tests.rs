@@ -895,7 +895,7 @@ async fn a_claim_above_a_document_hit() -> (Jojobot, String) {
     // The claim says both asked words and the section one, so the claim ranks first.
     let jojobot = indexed(vec![fact("damper stays open", None)]).await;
     let mut section = fact("damper section", None);
-    section.subject = EntityId("document:alpha".into());
+    section.subject = EntityId("document:beta".into());
     section.fields.insert("order".into(), "V".into());
     section.fields.insert("level".into(), "2".into());
     section.fields.insert("edges".into(), ";;".into());
