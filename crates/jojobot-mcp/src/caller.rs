@@ -628,12 +628,10 @@ mod tests {
             "sid": sid, "request_id": "never-spent", "kind": "thing",
             "handle": "beta", "name": "beta", "source": "user-named"
         });
+        let refused = through_the_router(&blind, "add_entity", fresh).await;
         assert!(
-            through_the_router(&blind, "add_entity", fresh)
-                .await
-                .get("error")
-                .is_some(),
-            "a fresh call to a State that cannot answer is refused"
+            refused.to_string().contains("HandleDeclined"),
+            "a fresh call to a State that cannot answer is refused: {refused}"
         );
     }
 
@@ -1503,8 +1501,8 @@ mod begin_retry {
     /// **A call that already has its day never reads the instance's zone.** A
     /// date the caller named, or a day the run stated at the door, settles the
     /// day on its own, and the zone is only the frame for a day nobody gave.
-    /// The watching handler counts State reads, so the named and stated day
-    /// each have to be answered without one. The same counter must move when
+    /// The watching handler counts reads of the instance's record, so the named
+    /// and stated day each have to be answered without one. The same counter must move when
     /// no day was given and the instance's written zone decides the answer.
     #[tokio::test]
     async fn a_call_that_has_its_day_never_reads_the_instances_zone() {
@@ -1513,15 +1511,13 @@ mod begin_retry {
         let (healthy, watching) = healthy_and_down(Down::Nothing);
         let reads = std::sync::Arc::new(AtomicUsize::new(0));
         let counted = reads.clone();
-        let watching = watching.with_reads(jojobot_domain::log::claims::Reads::new(
-            healthy
-                .reads
-                .claims_lender()
-                .expect("the world lends its State"),
-            std::sync::Arc::new(move || {
-                counted.fetch_add(1, Ordering::SeqCst);
+        let watching = watching.with_reads(healthy.reads.clone().with_subject_fault(
+            move |read, subject| {
+                if read == "fields" && subject == "topic:instance" {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
                 Ok(())
-            }),
+            },
         ));
         make_bot(&healthy, "gamma").await;
         let plain = as_bot(&healthy, "gamma");
@@ -1534,7 +1530,7 @@ mod begin_retry {
         assert_eq!(
             reads.load(Ordering::SeqCst),
             0,
-            "the named day reads no State"
+            "the named day reads no instance record"
         );
 
         // A run that states its day at the door carries it on every call.

@@ -1035,7 +1035,10 @@ mod tests {
             let mood = fields_of(&healthy, "person:alpha").await["mood"].clone();
             // The read counter passed the failing index: the injected failure happened.
             let injected = reads.load(std::sync::atomic::Ordering::SeqCst) > failing;
-            if answered.is_ok() {
+            let answered = answered
+                .ok()
+                .is_some_and(|answer| json_of(&answer)["status"] != "blocked");
+            if answered {
                 landed_through_a_failure += usize::from(injected);
                 assert_eq!(
                     mood, "restless",

@@ -25,6 +25,8 @@ fn append_refusing(world: Served) -> Jojobot {
 async fn a_thread_with_a_claim(world: &Served) -> String {
     let writer = healthy(world.clone());
     make_bot(&writer, "defrag").await;
+    // Its run is noted while the store takes writes, for the connections that refuse them.
+    as_bot(&writer, "defrag");
     ensure(&writer, "thread:alpha").await;
     let landed = capture_ok(
         &writer,

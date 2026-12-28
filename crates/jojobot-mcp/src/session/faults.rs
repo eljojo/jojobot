@@ -190,6 +190,11 @@ impl FamilyLender for SessionFaults {
         }
         self.inner.lend(read)
     }
+
+    /// A call that passed its entry check reads what the State holds, faults or none.
+    fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.inner.lend_now(read)
+    }
 }
 
 #[async_trait::async_trait]

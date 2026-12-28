@@ -244,21 +244,18 @@ async fn mail_to_a_bot_folded_twice_reaches_the_last_survivor() {
     assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
 }
 
-/// Paired handlers over a store, the second reading through a handle whose State
-/// cannot answer (its rail is uncertain and unfilled).
+/// Paired handlers over a store, the second reading through a handle whose listing of
+/// entities fails. The State answers for the caller's run.
 fn over_a_store_that_can_go_down() -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
+    let blind = blind.with_reads(healthy.reads.clone().with_read_fault(|read| {
+        if read == "list_entities" {
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "the listing is unavailable".into(),
+            ));
+        }
+        Ok(())
+    }));
     (healthy, blind)
 }
 
