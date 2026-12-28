@@ -1,17 +1,10 @@
-//! "The write said it stopped halfway. Should I send it again?"
+//! "The write was refused. Should I send it again?"
 //!
-//! **A write that stopped after its first part is told what to do from WHY the
-//! next part stopped.** A store that was down is `retry`, and the same call under
-//! the same `request_id` finishes it (see `request_ids_in_parts`). A store that
-//! answered and refused is `change`: sending the call again meets the same
-//! refusal, so the answer names the refusal and the call is not told to loop.
-//! Each case here is the refusal half of one case there, with the part the same
-//! and the first part standing. A restore and a rename with its reason are the
-//! exceptions: each is one act, so a refusal of its commit leaves no first part
-//! standing, and the entity stays as it was.
-//!
-//! A document put is one atomic group. A refusal of its commit is still change,
-//! but the page stays empty on every attempt.
+//! **A write whose save failed is told what to do from WHY it failed.** A store that was down is
+//! `retry`, and the same call under the same `request_id` writes it (see `a_call_is_one_save`). A
+//! store that answered and refused is `change`: sending the call again meets the same refusal, so
+//! the answer names the refusal and the call is not told to loop. Every verb saves once, so a
+//! refused save leaves no part of the write.
 
 use serde_json::json;
 
@@ -19,7 +12,7 @@ use super::dsl::{Answer, Story};
 
 const RULE: &str = "the rule says no";
 
-/// **A refused part is `change` and says why, on the first send and on the
+/// **A refused save is `change` and says why, on the first send and on the
 /// resend under the same id.** The resend is refused the same way, so the advice
 /// never promised a different outcome.
 fn change_naming_the_rule(sent: &Answer) {
@@ -30,6 +23,25 @@ fn change_naming_the_rule(sent: &Answer) {
         "a refusal is not told that a resend finishes the step: {}",
         sent.raw()
     );
+}
+
+#[tokio::test]
+async fn a_charter_whose_save_a_rule_refuses_is_told_to_change_and_writes_nothing() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    let args = json!({
+        "bot": "bot:gamma", "prose": "Holds the plan and does not implement.",
+        "request_id": "charter-9",
+    });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&delta.refused("set_charter", args.clone()).await);
+    gamma
+        .call("recall", json!({ "subject": "bot:gamma", "prose": true }))
+        .await
+        .never_says("Holds the plan");
+    change_naming_the_rule(&delta.refused("set_charter", args).await);
 }
 
 #[tokio::test]
@@ -87,6 +99,32 @@ async fn a_rename_of_a_bot_that_a_rule_refuses_is_told_to_change() {
     change_naming_the_rule(&gamma.refused("rename_entity", args).await);
 }
 
+#[tokio::test]
+async fn a_rename_whose_reason_was_refused_is_told_to_change() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("org:moes-tavern", "Moes Tavern").await;
+    s.add("place:moes", "Moe's").await;
+    s.add("place:gorge-spot", "The back room").await;
+    let call = json!({"handle": "place:gorge-spot", "to": "place:moes-tavern"});
+    let token = s
+        .refused("rename_entity", call.clone())
+        .await
+        .advised("override_token");
+    let args = json!({
+        "handle": "place:gorge-spot", "to": "place:moes-tavern",
+        "override_token": token,
+        "override_reason": "the back room became its own premises",
+        "request_id": "rename-8",
+    });
+
+    story.refuses_whole_commits(RULE);
+    change_naming_the_rule(&s.refused("rename_entity", args.clone()).await);
+    // The positive the negative rests on: the thing is there, under the handle it had.
+    s.recall("place:gorge-spot").await.says("back room");
+    s.list("place").await.never_says("moes-tavern");
+    change_naming_the_rule(&s.refused("rename_entity", args).await);
+}
+
 /// **The claim itself is refused, not the request ledger's commit.** The rename is
 /// written before the claim is, so only a store that takes it back leaves the thing
 /// at its old handle. The reason is the handle of nothing, which a field cannot hold.
@@ -109,6 +147,50 @@ async fn a_rename_whose_reason_claim_was_refused_leaves_the_thing_at_its_old_han
     s.refused("rename_entity", args).await;
     s.recall("place:gorge-spot").await.says("back room");
     s.list("place").await.never_says("moes-tavern");
+}
+
+#[tokio::test]
+async fn a_post_whose_save_a_rule_refuses_is_told_to_change_and_delivers_nothing() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    delta
+        .post("gamma", "a note for gamma", "mail that waits for gamma")
+        .await;
+    let args = json!({
+        "to": "delta", "subject": "an answer", "body": "gamma answers delta",
+        "request_id": "post-9",
+    });
+
+    story.refuses_whole_commits(RULE);
+    for _ in 0..2 {
+        change_naming_the_rule(&gamma.refused("post_message", args.clone()).await);
+        let sent = gamma
+            .call("list_sent", json!({"include_bodies": true}))
+            .await
+            .json();
+        assert!(
+            sent["messages"]
+                .as_array()
+                .expect("sent messages")
+                .is_empty(),
+            "{sent}"
+        );
+        let counts = delta
+            .call("read_mailbox", json!({"counts_only": true}))
+            .await
+            .json();
+        assert_eq!(counts["counts"]["new"], 0, "{counts}");
+        assert_eq!(counts["counts"]["read"], 0, "{counts}");
+        assert_eq!(counts["counts"]["processed"], 0, "{counts}");
+        let retained = gamma
+            .call("read_mailbox", json!({"counts_only": true}))
+            .await
+            .json();
+        assert_eq!(retained["counts"]["new"], 1, "{retained}");
+        assert_eq!(retained["counts"]["read"], 0, "{retained}");
+        assert_eq!(retained["counts"]["processed"], 0, "{retained}");
+    }
 }
 
 #[tokio::test]
@@ -136,7 +218,7 @@ async fn a_capture_whose_commit_a_rule_refuses_is_told_to_change_and_writes_noth
     change_naming_the_rule(&s.refused("capture", args).await);
 }
 
-/// The manual `request_ids_in_parts` puts: a heading and two sections.
+/// A manual of a heading and two sections.
 const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## Opening\n\nSwitch the fryer on at six.\n\n## Closing\n\nDrain the oil and wipe the lid.\n";
 
 /// A rule refusing a document group says change on every attempt and writes no section.
