@@ -127,7 +127,7 @@ pub(crate) async fn stand_up_bot(jojobot: &Jojobot, bot: &str) {
     let handle = EntityId(bot.to_string());
     let name = handle.slug().to_string();
     let new = jojobot_domain::memory::NewEntity::new(handle.clone(), &name, "the fixture roster");
-    let _ = made_by_its_handle(&handle, jojobot.writes.add_entity(new)).await;
+    let _ = made_by_its_handle(&jojobot.counting, &handle, jojobot.writes.add_entity(new)).await;
 }
 
 pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {

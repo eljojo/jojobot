@@ -35,20 +35,29 @@ pub(crate) fn seeded_registry() -> Arc<sid::SessionRegistry> {
     Arc::default()
 }
 
-thread_local! {
-    /// The id the next thing made on this thread is given.
-    static NEXT_ID: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+/// The id the next thing made in a world is given, by the world. **Held for the process and not
+/// for a thread**: the writer draws ids on its own task, which is not the thread of the case.
+static NEXT_IDS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What tells one world from another: the lane its handlers count on.
+fn world_of<C: ?Sized>(counting: &Arc<C>) -> usize {
+    Arc::as_ptr(counting) as *const u8 as usize
 }
 
-/// **Make `bot` under its handle as its id.** The run of [`TEST_SID`] is noted before its bot is
-/// made, so the note names a bot nothing has made by the handle it will wear.
-pub(crate) async fn made_by_its_handle<T>(
+/// **Make `bot` under its handle as its id**, in the world that counts on `counting`. The run of
+/// [`TEST_SID`] is noted before its bot is made, so the note names a bot nothing has made by the
+/// handle it will wear.
+pub(crate) async fn made_by_its_handle<C: ?Sized, T>(
+    counting: &Arc<C>,
     bot: &EntityId,
     making: impl std::future::Future<Output = T>,
 ) -> T {
-    NEXT_ID.set(Some(bot.0.clone()));
+    let world = world_of(counting);
+    let slot = || NEXT_IDS.lock().expect("the slots are whole");
+    slot().insert(world, bot.0.clone());
     let made = making.await;
-    NEXT_ID.set(None);
+    slot().remove(&world);
     made
 }
 
@@ -281,9 +290,12 @@ impl Served {
     }
 
     fn noting_no_run(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
-        let drawn = || {
-            NEXT_ID
-                .take()
+        let world = world_of(&harness.counting);
+        let drawn = move || {
+            NEXT_IDS
+                .lock()
+                .expect("the slots are whole")
+                .remove(&world)
                 .unwrap_or_else(|| jojobot_domain::handle::draw(16))
         };
         Served {
@@ -1156,7 +1168,7 @@ impl Jojobot {
                 let bot = EntityId::new(EntityKind::BOT, handle.trim_start_matches("bot:"));
                 let made = self.served(verb, arguments);
                 match ran_before_it_was_made(self, &bot) {
-                    true => made_by_its_handle(&bot, made).await,
+                    true => made_by_its_handle(&self.counting, &bot, made).await,
                     false => made.await,
                 }
             }
@@ -1435,7 +1447,7 @@ pub(crate) async fn make_bot(jojobot: &Jojobot, slug: &str) {
 pub(crate) async fn seed_bot_in(served: &Served, slug: &str) {
     let bot = EntityId::new(EntityKind::BOT, slug);
     let new = jojobot_domain::memory::NewEntity::new(bot.clone(), slug, "test-fixture");
-    made_by_its_handle(&bot, served.writes.add_entity(new))
+    made_by_its_handle(&served.counting, &bot, served.writes.add_entity(new))
         .await
         .expect("add_entity ok")
         .written()

@@ -388,7 +388,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
     for (handle, name) in [("bot:otto", "Otto"), ("bot:milhouse", "Milhouse")] {
         let bot = EntityId(handle.into());
         let made = NewEntity::new(bot.clone(), name, "the fixture roster");
-        let _ = made_by_its_handle(&bot, memory.writes.add_entity(made)).await;
+        let _ = made_by_its_handle(&memory.counting, &bot, memory.writes.add_entity(made)).await;
     }
     let own = seeded_journal_entry(&jojobot, &sid, "otto's own beat").await["session"]
         .as_str()
