@@ -204,66 +204,10 @@ impl Jojobot {
             Ok(None) => {}
             Err(_) => return unreadable(),
         }
-<<<<<<< aaac18b7bf
         // Only a compaction report keeps its answer at the boot door: a start's answer holds a
         // session key, and nothing stores that.
         if verb == "start_here" && arguments.get("compacted") != Some(&Value::Bool(true)) {
             return Begun::Absent;
-||||||| edb7deb7bf
-        // **A write that commits in parts may have written some of them under
-        // this id.** The call that finishes it must be the call that began it: a
-        // different verb or different arguments would finish a plan it does not
-        // hold, so it is refused and the parts that stand are named.
-        let written = match ledger.parts(&caller.bot, &id).await {
-            Ok(written) => written,
-            Err(_) => return unreadable(),
-        };
-        if let Some(first) = written.first()
-            && (first.verb != verb || first.digest != digest)
-        {
-            return Begun::Refused(handle_declined(
-                verb,
-                format!(
-                    "This request_id began a {} that wrote {} and did not finish, and this call \
-                     is not the same call, so nothing was written. Send the first call again \
-                     unchanged to finish it, or send this one under a new request_id.",
-                    first.verb,
-                    crate::answer::counted(written.len(), "part", "parts"),
-                ),
-            ));
-        }
-        if !written.is_empty() && !finishes_parts(verb, &written) {
-            return Begun::Refused(unfinished_by_former_writer(verb));
-        }
-=======
-        // **A write that commits in parts may have written some of them under
-        // this id.** The call that finishes it must be the call that began it: a
-        // different verb or different arguments would finish a plan it does not
-        // hold, so it is refused and the parts that stand are named.
-        let written = match ledger.parts(&caller.bot, &id).await {
-            Ok(written) => written,
-            Err(_) => return unreadable(),
-        };
-        // Asked first: parts nothing can finish are not finished by the first call either.
-        if let Some(first) = written.first()
-            && !finishes_parts(&first.verb, &written)
-        {
-            return Begun::Refused(unfinished_by_former_writer(verb));
-        }
-        if let Some(first) = written.first()
-            && (first.verb != verb || first.digest != digest)
-        {
-            return Begun::Refused(handle_declined(
-                verb,
-                format!(
-                    "This request_id began a {} that wrote {} and did not finish, and this call \
-                     is not the same call, so nothing was written. Send the first call again \
-                     unchanged to finish it, or send this one under a new request_id.",
-                    first.verb,
-                    crate::answer::counted(written.len(), "part", "parts"),
-                ),
-            ));
->>>>>>> 7fc296b069
         }
         let request = Request {
             bot: caller.bot,
@@ -344,123 +288,6 @@ fn drop_key(body: &mut Value) -> bool {
         .is_some()
 }
 
-<<<<<<< aaac18b7bf
-||||||| edb7deb7bf
-/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
-/// claims is one of them by the name of its part.
-const IN_PARTS: [&str; 4] = [
-    "archive_entity",
-    "post_message",
-    "put_document",
-    "set_charter",
-];
-
-fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
-    IN_PARTS.contains(&verb) || written.iter().all(|row| row.part.starts_with("chunk-"))
-}
-
-/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
-/// one save now, so no later call finishes them.
-fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
-    handle_declined(
-        verb,
-        WayForward::person(
-            "This request_id holds a write the former writer began in parts and did not finish. \
-             Read the thing back to see which parts landed, then send only what is missing under \
-             a new request_id.",
-        ),
-    )
-}
-
-/// **The marks of an answer built by a call that skipped parts an earlier call
-/// wrote.** The answer is marked as a repeat and names the parts that were
-/// already written, so a caller reads that this call finished the write rather
-/// than made it. No layer when no part was skipped.
-pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    let skipped = jojobot_domain::request::skipped();
-    if skipped.is_empty() {
-        return Vec::new();
-    }
-    vec![
-        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
-        Layer::new(
-            "parts_already_written",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            skipped.into(),
-        ),
-        Layer::new(
-            "repeat_note",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            "This request id began a write that commits in parts and did not \
-        finish. The parts named in `parts_already_written` were written by an earlier call and \
-        were not written again; this call wrote the rest."
-                .into(),
-        ),
-    ]
-}
-
-=======
-/// The verbs that still write in parts, which the same call sent again finishes. A capture of many
-/// claims is one of them by the name of its part. A put names its parts the same way and is one
-/// save, so its parts are never finished.
-const IN_PARTS: [&str; 2] = ["post_message", "set_charter"];
-
-fn finishes_parts(verb: &str, written: &[jojobot_domain::request::PartRow]) -> bool {
-    let chunks = written.iter().all(|row| row.part.starts_with("chunk-"));
-    IN_PARTS.contains(&verb) || (verb != "put_document" && chunks)
-}
-
-/// **The answer to a call whose id holds parts a former build left.** What was written in parts is
-/// one save now, so no later call finishes them.
-fn unfinished_by_former_writer(verb: &str) -> crate::Answer {
-    handle_declined(
-        verb,
-        WayForward::person(
-            "This request_id holds a write the former writer began in parts and did not finish. \
-             Read the thing back to see which parts landed, then send only what is missing under \
-             a new request_id.",
-        ),
-    )
-}
-
-/// **The marks of an answer built by a call that skipped parts an earlier call
-/// wrote.** The answer is marked as a repeat and names the parts that were
-/// already written, so a caller reads that this call finished the write rather
-/// than made it. No layer when no part was skipped.
-pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    let skipped = jojobot_domain::request::skipped();
-    if skipped.is_empty() {
-        return Vec::new();
-    }
-    vec![
-        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
-        Layer::new(
-            "parts_already_written",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            skipped.into(),
-        ),
-        Layer::new(
-            "repeat_note",
-            Kind::Core,
-            Tier::High,
-            "recall",
-            "This request id began a write that commits in parts and did not \
-        finish. The parts named in `parts_already_written` were written by an earlier call and \
-        were not written again; this call wrote the rest."
-                .into(),
-        ),
-    ]
-}
-
->>>>>>> 7fc296b069
 /// **The arguments of a call as one text, the same for the same arguments**: keys
 /// in order at every depth, and without `sid` and `request_id`, which differ
 /// between two sends of one call.
@@ -976,7 +803,7 @@ mod production_wait_tests {
 }
 
 #[cfg(test)]
-mod old_build_tests {
+pub(crate) mod old_build_tests {
     use super::*;
     use crate::harness::{Served, TEST_SID, json_of};
     use crate::session::testing::connection;
@@ -1015,7 +842,7 @@ mod old_build_tests {
         assert!(matches!(appended, Append::Committed(_)), "{appended:?}");
     }
 
-    async fn booted_over(log: &InMemoryLog) -> LogHarness {
+    pub(crate) async fn booted_over(log: &InMemoryLog) -> LogHarness {
         let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
             .into_iter()
             .chain(crate::seed::shipped_types())
@@ -1033,9 +860,15 @@ mod old_build_tests {
     }
 
     /// **A log the build before this one wrote**: a bot with one claim, and the events of a
-    /// write that build saved in parts under the id `alpha`. `answer` is the kept answer of the
-    /// event that closed the write; with none, the log has no such event.
-    async fn old_log(answer: Option<&Value>) -> InMemoryLog {
+    /// write that build saved in parts under the id `alpha`. The write was a call of `verb` with
+    /// `sent`, and `part` is the part it stored. `answer` is the kept answer of the event that
+    /// closed the write; with none, the log has no such event.
+    pub(crate) async fn old_log(
+        verb: &str,
+        part: &str,
+        sent: &Value,
+        answer: Option<&Value>,
+    ) -> InMemoryLog {
         let log = InMemoryLog::default();
         let first = booted_over(&log).await;
         let otto = EntityId("bot:otto".into());
@@ -1085,15 +918,17 @@ mod old_build_tests {
             .expect("the seed spent its id");
         let mut request = seed.request.clone();
         request.key.id = RequestId::parse("alpha").expect("an id");
+        request.verb = verb.to_string();
+        request.digest = digest_of(&canonical_arguments(sent.as_object().expect("an object")));
 
         append_stored(
             &log,
             "old:part",
             stored_by_the_old_build(
                 "LedgerRequestPartCommitted",
-                Some("entity"),
+                Some(part),
                 serde_json::json!({
-                    "request": request, "name": "entity", "landed": "entity", "note": "",
+                    "request": request, "name": part, "landed": part, "note": "",
                     "written_at": seed.written_at, "expires_at": seed.expires_at,
                 }),
             ),
@@ -1151,7 +986,8 @@ mod old_build_tests {
     /// With it, the kept answer comes back as a repeat.
     #[tokio::test]
     async fn a_request_the_old_build_left_in_parts_is_answered_and_not_made_again() {
-        let (half, claims) = sent_again(&old_log(None).await).await;
+        let sent = capture_arguments();
+        let (half, claims) = sent_again(&old_log("capture", "entity", &sent, None).await).await;
         assert_eq!(half["repeat"], true, "{half}");
         assert_eq!(half["landed"]["part"], "entity", "{half}");
         let told = half["landed"]["unfinished"]
@@ -1162,7 +998,8 @@ mod old_build_tests {
         assert_eq!(claims, 1, "only the claim the log held");
 
         let kept = serde_json::json!({"address": "bot:otto#f1", "wrote": true});
-        let (whole, claims) = sent_again(&old_log(Some(&kept)).await).await;
+        let log = old_log("capture", "entity", &sent, Some(&kept)).await;
+        let (whole, claims) = sent_again(&log).await;
         assert_eq!(whole["repeat"], true, "{whole}");
         assert_eq!(whole["address"], kept["address"], "{whole}");
         assert!(whole.get("landed").is_none(), "{whole}");
