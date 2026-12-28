@@ -282,11 +282,12 @@ async fn a_report_held_by_an_archived_bot_still_makes_its_manager_the_head() {
             }),
         )
         .await;
-    s.call(
-        "archive_entity",
-        json!({"handle": "bot:bart", "reason": "retired"}),
-    )
-    .await;
+    assistant
+        .call(
+            "archive_entity",
+            json!({"handle": "bot:bart", "reason": "retired"}),
+        )
+        .await;
 
     // The bot without a report is refused, and the one whose only report is
     // archived changes the operator.

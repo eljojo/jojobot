@@ -228,14 +228,13 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
 
 #[tokio::test]
 async fn a_bot_holds_messages_from_the_system_listing_what_shipped_and_who_to_ask() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let story = Story::begin("bot:otto").await;
     an_old_bot(&story, "moe", "Moe").await;
     an_old_bot(&story, "marge", "Marge").await;
     an_old_bot(&story, "bart", "Bart").await;
     story.as_bot("bot:marge").await;
-    story
-        .as_bot("bot:assistant")
-        .await
+    let assistant = story.as_bot("bot:assistant").await;
+    assistant
         .call(
             "capture",
             json!({
@@ -244,11 +243,12 @@ async fn a_bot_holds_messages_from_the_system_listing_what_shipped_and_who_to_as
             }),
         )
         .await;
-    s.call(
-        "archive_entity",
-        json!({"handle": "bot:bart", "reason": "retired"}),
-    )
-    .await;
+    assistant
+        .call(
+            "archive_entity",
+            json!({"handle": "bot:bart", "reason": "retired"}),
+        )
+        .await;
 
     // ── the server starts: the passes run over the board ────────────────────
     let later = story.restarted().await;

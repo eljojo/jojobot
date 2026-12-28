@@ -131,13 +131,13 @@ fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), MemoryErr
     }
 }
 
-/// A role object is put away and brought back by its owner or a head of the chart.
-fn a_strangers_role(state: &State, found: &Found<'_>, by: &Actor) -> Result<(), MemoryError> {
+/// Put away or bring back an object only with its chart licence.
+fn licensed_to_archive(state: &State, found: &Found<'_>, by: &Actor) -> Result<(), MemoryError> {
     let (declared, runs) = (state.declared_types(), Default::default());
     let chart = super::prepare::chart::Chart::new(state, &declared, &runs);
-    let refused = by.bot().and_then(|caller| {
-        chart.refuses_role_change(&found.handle, caller, "archive or restore it", true)
-    });
+    let refused = by
+        .bot()
+        .and_then(|caller| chart.refuses_archive_or_restore(&found.handle, caller));
     refused.map_or(Ok(()), Err)
 }
 
@@ -152,7 +152,7 @@ pub fn prepare_archive(
     memory::validate_field("reason", &request.reason)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
-    a_strangers_role(state, &found, &request.actor)?;
+    licensed_to_archive(state, &found, &request.actor)?;
     if found.body.archived {
         let say = format!(
             "'{}' is already archived, as you asked for, and there was nothing left to write. \
@@ -183,7 +183,7 @@ pub fn prepare_restore(
     unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
-    a_strangers_role(state, &found, actor)?;
+    licensed_to_archive(state, &found, actor)?;
     if !found.body.archived {
         let say = format!(
             "'{}' is not archived: it is already in every default read, and there was nothing to \

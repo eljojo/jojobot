@@ -116,6 +116,35 @@ impl<'a> Chart<'a> {
             .collect()
     }
 
+    /// **Who archives or restores.** A bot: itself, a bot above it or a head of
+    /// the chart, and the assistant where nobody is above it. Anything else
+    /// answers to the role rule.
+    pub(in crate::log::claims) fn refuses_archive_or_restore(
+        &self,
+        handle: &EntityId,
+        caller: &EntityId,
+    ) -> Option<memory::MemoryError> {
+        let act = "archive or restore it";
+        if handle.kind() != Some(memory::EntityKind::BOT) {
+            return self.refuses_role_change(handle, caller, act, true);
+        }
+        let bot = self.canonical(handle);
+        let above = self.chain_above(&bot);
+        let mut allowed = vec![bot.clone()];
+        if above.is_empty() {
+            allowed.push(EntityId(memory::ASSISTANT.to_string()));
+        }
+        allowed.extend(above);
+        allowed.extend(self.heads(true));
+        allowed.sort();
+        allowed.dedup();
+        (!allowed.contains(&self.canonical(caller))).then(|| {
+            let names: Vec<_> = allowed.iter().map(EntityId::as_str).collect();
+            let say = format!("only these bots may {act}: {}", names.join(", "));
+            memory::decline("HandleDeclined", &bot, say).into()
+        })
+    }
+
     /// **A role object is changed only by its owner or a head of the chart.**
     pub(in crate::log::claims) fn refuses_role_change(
         &self,

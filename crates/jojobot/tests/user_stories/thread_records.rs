@@ -529,11 +529,13 @@ async fn the_thought_of_an_archived_bot_does_not_hold_the_number_of_a_thread() {
         .await
         .says("record_capacity");
 
-    s.call(
-        "archive_entity",
-        json!({"handle": "bot:homer", "reason": "the bot is retired"}),
-    )
-    .await;
+    let assistant = story.as_bot("bot:assistant").await;
+    assistant
+        .call(
+            "archive_entity",
+            json!({"handle": "bot:homer", "reason": "the bot is retired"}),
+        )
+        .await;
 
     marge.call("capture", number).await;
     s.call("recall", json!({"subject": THREAD}))

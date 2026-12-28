@@ -306,7 +306,8 @@ async fn a_bot_cannot_rename_merge_or_archive_a_voucher_nor_rename_into_one() {
             json!({"handle": "bot:nelson", "to": "bot:moe"}),
         )
         .await;
-    marge
+    let assistant = story.as_bot("bot:assistant").await;
+    assistant
         .call(
             "archive_entity",
             json!({"handle": "bot:patty", "reason": "tidying"}),
