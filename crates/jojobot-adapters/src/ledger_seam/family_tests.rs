@@ -954,3 +954,28 @@ async fn a_post_to_a_person_queues_a_push_only_with_a_configured_notifier() {
         assert_eq!(queued, pushing);
     }
 }
+
+/// **A post is answered while a read of the State is still running**, such as a search of the
+/// mail. A read works on its own copy of the State, so no write waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_post_is_answered_while_a_read_of_the_state_is_still_running() {
+    let world = mail_world().await;
+    let reads = world.mail.reads.clone();
+    let (reading, is_reading) = std::sync::mpsc::channel();
+    let (answered, is_answered) = std::sync::mpsc::channel::<()>();
+    let reader = std::thread::spawn(move || {
+        reads.over(|_| {
+            reading.send(()).unwrap();
+            is_answered.recv_timeout(std::time::Duration::from_secs(10))
+        })
+    });
+    is_reading.recv().unwrap();
+
+    post_as_a_run(&world.mail, message("bot:beta", "bot:alpha"))
+        .await
+        .unwrap();
+    // The reader has given up by now if the post had to wait for it.
+    let _ = answered.send(());
+    let still_reading = reader.join().unwrap().expect("the State answers");
+    assert_eq!(still_reading, Ok(()), "the post waited for the read");
+}
