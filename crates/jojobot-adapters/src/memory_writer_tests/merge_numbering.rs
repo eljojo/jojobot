@@ -128,7 +128,7 @@ impl jojobot_domain::log::projection::FamilyPort for PausedMerge {
 async fn a_request_and_two_notes_that_each_change_its_spec(
     store: &Writes,
 ) -> (EntityId, EntityId, EntityId, EntityId) {
-    use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+    use jojobot_domain::memory::bot_request::{DESIRED, MODEL, TARGET_BOT};
     let request = EntityId("bot-request:contract-race-ask".into());
     let one = EntityId("topic:contract-race-one".into());
     let two = EntityId("topic:contract-race-two".into());
