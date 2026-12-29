@@ -5,8 +5,8 @@
 use std::ops::Deref;
 
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::Moment;
 use jojobot_domain::log::sessions::Run;
+use jojobot_domain::log::{ObjectId, claims::Moment};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::{SessionState, mention};
 
@@ -33,19 +33,42 @@ pub fn runs_of<'a>(now: &'a Moment, asker: &Actor, bot: &EntityId) -> Option<Vec
         Actor::Bot(own) if own == bot => {}
         _ => return None,
     }
+    Some(read_runs(now, Some(bot), |_| {}))
+}
+
+/// The asking bot's runs and the owner of each withheld run. Without a bot, all runs
+/// are withheld. Both parts resolve ownership through merges.
+pub fn runs_and_withheld<'a>(
+    now: &'a Moment,
+    asker: Option<&EntityId>,
+) -> (Vec<Listed<'a>>, Vec<EntityId>) {
+    let claims = now.view().claims;
+    let mut others = Vec::new();
+    let own = read_runs(now, asker, |owner| others.push(claims.called(owner)));
+    (own, others)
+}
+
+fn read_runs<'a>(
+    now: &'a Moment,
+    bot: Option<&EntityId>,
+    mut withhold: impl FnMut(&ObjectId),
+) -> Vec<Listed<'a>> {
     let view = now.view();
-    let Some(owner) = view.claims.resolve(bot.as_str()) else {
-        return Some(Vec::new());
-    };
-    let runs = view
-        .sessions
+    let owner = bot.and_then(|bot| view.claims.resolve(bot.as_str()));
+    view.sessions
         .all()
         .into_iter()
-        .filter(|run| view.claims.survivor(&run.bot) == owner);
-    let listed = |run: &'a Run| Listed {
-        focus: mention::rendered_in(view.claims, &run.focus),
-        state: now.state_of(run),
-        run,
-    };
-    Some(runs.map(listed).collect())
+        .filter_map(|run| {
+            let current = view.claims.survivor(&run.bot);
+            if Some(current) != owner {
+                withhold(current);
+                return None;
+            }
+            Some(Listed {
+                focus: mention::rendered_in(view.claims, &run.focus),
+                state: now.state_of(run),
+                run,
+            })
+        })
+        .collect()
 }

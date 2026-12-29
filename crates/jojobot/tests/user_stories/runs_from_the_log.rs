@@ -365,11 +365,11 @@ fn names(listed: &Value) -> Vec<&str> {
 }
 
 /// **A folded bot's runs are the survivor's from the merge.** The survivor's
-/// list and board leave them out and its weeks count them, with the calls of a
+/// list includes them and its weeks count them, with the calls of a
 /// run that is still going. The number of runs another bot is shown is the sum
 /// of both.
 #[tokio::test]
-async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
+async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_list() {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
     let s = story.session().await;
     s.add("bot:lisa", "Lisa").await;
@@ -399,10 +399,7 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_not_in_its_list() {
         marge.iter().all(|run| held.contains(&run.run())),
         "{listed}"
     );
-    assert!(
-        lisa.iter().all(|run| !held.contains(&run.run())),
-        "{listed}"
-    );
+    assert!(lisa.iter().all(|run| held.contains(&run.run())), "{listed}");
     let (offer, _) = story
         .call("start_here", json!({"bot": "marge", "brief": true}))
         .await;
@@ -644,9 +641,9 @@ async fn a_displaced_run_still_names_its_successor_after_a_restart() {
 }
 
 /// **A fold stays scoped to the folded bot's own runs across a restart.** The
-/// survivor's list leaves them out and its weeks count them.
+/// survivor's list includes them and its weeks count them.
 #[tokio::test]
-async fn a_folded_bots_runs_stay_out_of_the_survivors_list_after_a_restart() {
+async fn a_folded_bots_runs_stay_in_the_survivors_list_after_a_restart() {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-10-07").await;
     let s = story.session().await;
     s.add("bot:lisa", "Lisa").await;
@@ -664,7 +661,7 @@ async fn a_folded_bots_runs_stay_out_of_the_survivors_list_after_a_restart() {
     let listed = marge.call("list_runs", json!({})).await.json();
     let held = names(&listed);
     assert!(held.contains(&marge.run()), "{listed}");
-    assert!(!held.contains(&lisa.run()), "{listed}");
+    assert!(held.contains(&lisa.run()), "{listed}");
     let weeks = marge
         .call(
             "recall",

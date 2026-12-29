@@ -19,7 +19,7 @@ pub use mail::{MailPage, OperatorIs, Refused, operator_of};
 pub mod left_out;
 pub mod words;
 pub use recalled::RecalledView;
-pub use runs::{Listed, runs_of};
+pub use runs::{Listed, runs_and_withheld, runs_of};
 pub use view::{Board, ViewAnswer, ViewOutcome, run_view};
 pub use words::parse_date;
 pub use working_on::{Declaration, declarations};

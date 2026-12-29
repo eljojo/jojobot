@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use jojobot_domain::actor::Actor;
 use jojobot_domain::log::{
     ObjectId,
     claims::{Among, Dropped, LeftOut, Picked},
@@ -12,7 +11,7 @@ use jojobot_domain::log::{
 use jojobot_domain::memory::{ChainWalk, REPORTS_TO, is_the_assistant, search::DocScan};
 use jojobot_domain::session::{self, mention::rendered_in};
 use jojobot_domain::usage as weeks;
-use jojobot_query_api::runs_of;
+use jojobot_query_api::runs_and_withheld;
 use serde_json::{Map, Value, json};
 
 use super::many::Source;
@@ -157,22 +156,12 @@ impl Show<'_> {
     /// The runs of the bot that asks, newest first, and the bot of every other run. What a run
     /// was served by day and called by verb rides on the read of that one run.
     fn runs_of(&self, asker: Option<&EntityId>) -> Owned {
-        let view = self.now.view();
-        let own = asker.and_then(|asker| view.claims.resolve(asker.as_str()));
-        let others = view
-            .sessions
-            .all()
-            .into_iter()
-            .filter(|run| Some(&run.bot) != own);
-        let others = others
-            .map(|run| (view.claims.called(&run.bot), None))
-            .collect();
+        let (own, others) = runs_and_withheld(self.now, asker);
+        let others = others.into_iter().map(|bot| (bot, None)).collect();
         let Some(asker) = asker else {
             return (Vec::new(), others);
         };
         let named = self.query.select.subject.as_ref().map(EntityId::slug);
-        // A bot is never refused its own runs.
-        let own = runs_of(self.now, &Actor::Bot(asker.clone()), asker).unwrap_or_default();
         let doc = |run: jojobot_query_api::Listed<'_>| {
             let mut doc = session::projected(&run, &run.focus, run.state, asker);
             let began = run
