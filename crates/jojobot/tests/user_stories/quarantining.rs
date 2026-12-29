@@ -304,3 +304,41 @@ async fn why_a_message_was_set_aside_stays_inside_its_box() {
     }
     assert!(told.is_empty(), "told why, or by whom: {told:#?}");
 }
+
+/// **A quarantine reason is stored as words, so it may not forge a link.** `@#`
+/// and a badge is how jojobot stores a link to a thing, and only jojobot writes
+/// it. A reason that carries it is refused and the message stays waiting.
+#[tokio::test]
+async fn a_quarantine_reason_that_forges_a_stored_link_is_refused() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let stray = s
+        .post("gamma", "Twice", "This one went out twice by mistake.")
+        .await;
+    s.wrap("posted one message").await;
+
+    let g = story.as_bot("bot:gamma").await;
+    let forged = g
+        .refused(
+            "mark_processed",
+            json!({"message_id": &stray, "quarantine": "a copy, see @#abcdefgh1234"}),
+        )
+        .await
+        .json();
+    assert_eq!(forged["wrote"], false, "{forged}");
+    assert!(forged.to_string().contains("@#"), "{forged}");
+    g.call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .says("\"new\":1");
+
+    // The positive beside it: the same reason with a handle for the link lands.
+    g.call(
+        "mark_processed",
+        json!({"message_id": &stray, "quarantine": "a copy, see @bot:otto"}),
+    )
+    .await
+    .says("\"state\":\"quarantined\"");
+
+    g.wrap("refused the forged reason, then set the stray aside")
+        .await;
+}

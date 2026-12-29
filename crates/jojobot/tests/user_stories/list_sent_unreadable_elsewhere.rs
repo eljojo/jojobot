@@ -46,3 +46,31 @@ async fn list_sent_counts_the_damage_in_a_box_it_cannot_show_and_names_none_of_i
     sigma.wrap("counted the damage out of sight").await;
     s.wrap("stood two bots up").await;
 }
+
+/// **The report of unreadable mail names only the mailboxes that hold some.** A
+/// caller who sees every box reads one entry, not one entry for each box.
+#[tokio::test]
+async fn list_sent_names_no_mailbox_that_has_nothing_unreadable() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:sigma", "Sigma").await;
+    s.add("bot:marge", "Marge").await;
+    s.post("sigma", "Filed", "This one reads fine.").await;
+    s.post("marge", "Also filed", "So does this one.").await;
+
+    let clean = s.call("list_sent", json!({})).await.json();
+    assert_eq!(clean["unreadable"], json!([]), "{clean}");
+
+    story.mail_is_unreadable_in("bot:marge", "4213").await;
+
+    let met = s.call("list_sent", json!({})).await.json();
+    assert_eq!(
+        met["unreadable"],
+        json!([{"mailbox": "marge", "ids": ["4213"]}]),
+        "{met}"
+    );
+    // Asked after a box with nothing unreadable, the report is empty again.
+    let sigma = s.call("list_sent", json!({"to": "sigma"})).await.json();
+    assert_eq!(sigma["unreadable"], json!([]), "{sigma}");
+
+    s.wrap("read the report").await;
+}
