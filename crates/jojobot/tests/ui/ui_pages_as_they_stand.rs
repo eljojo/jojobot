@@ -220,10 +220,9 @@ async fn a_numbered_address_and_an_encoded_colon_are_not_found_without_a_session
     ct.cancel();
 }
 
-/// A child of an archived parent stands on its kind page, and in neither table of
-/// the front page.
+/// A live child of an archived parent stands on its kind page and among the roots.
 #[tokio::test]
-async fn a_child_of_an_archived_parent_stands_only_on_its_kind_page() {
+async fn a_child_of_an_archived_parent_stands_on_its_kind_page_and_among_the_roots() {
     let board = seeded_log_board().await;
     archive(&board, "person:alpha").await;
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
@@ -232,10 +231,11 @@ async fn a_child_of_an_archived_parent_stands_only_on_its_kind_page() {
     assert!(kind.contains(&format!("href=\"{WIDGETS}\"")), "{kind}");
     let front = read_text(&client, addr, "/", &cookie).await;
     assert!(
-        !element(&front, "roots", "table").contains("topic:widgets"),
+        element(&front, "roots", "table").contains(&format!("href=\"{WIDGETS}\"")),
         "{front}"
     );
     assert!(!front.contains("id=\"unreachable\""), "{front}");
+    assert!(!front.contains("id=\"unreadable-roots\""), "{front}");
     ct.cancel();
 }
 

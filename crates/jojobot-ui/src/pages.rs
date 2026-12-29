@@ -44,9 +44,9 @@ pub(crate) async fn index(
             .iter()
             .map(|object| now.one_of(object).map(|thing| thing.row))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((now.listed(None), roots, now))
+        Ok((now.listed(None), roots, picked.unreadable, now))
     });
-    let (entities, roots, now) = match read {
+    let (entities, roots, unreadable_roots, now) = match read {
         Ok(read) => read,
         Err(err) => return unreadable(err),
     };
@@ -79,6 +79,24 @@ pub(crate) async fn index(
         home::body(&state, &now, &entities, roots, &sort)
     );
     body.push_str(&damaged(&unreachable, &by_id));
+    if !unreadable_roots.is_empty() {
+        let rows: Vec<_> = unreadable_roots
+            .iter()
+            .map(|(handle, why)| {
+                vec![
+                    ("p", escape(handle.as_str())),
+                    ("", escape(&why.to_string())),
+                ]
+            })
+            .collect();
+        body.push_str("<h2>Roots that could not be read</h2>\n");
+        body.push_str(&shell::row_table(
+            "unreadable-roots",
+            "fs",
+            &["root", "reason"],
+            &rows,
+        ));
+    }
 
     html(&shell::page("Index of /", "/", &body))
 }
