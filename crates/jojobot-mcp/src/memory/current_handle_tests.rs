@@ -126,17 +126,6 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
         assert_eq!(kind, resolved.kind(), "{sent}");
     }
     assert_eq!(
-        handler
-            .placing_key(&EntityId("thing:alpha".into()))
-            .await
-            .expect("a key"),
-        handler
-            .placing_key(&EntityId("thing:beta".into()))
-            .await
-            .expect("a key"),
-        "both names of one thing take one lock"
-    );
-    assert_eq!(
         State::listings_examined(),
         0,
         "a name is answered from the State's addresses, with no listing"

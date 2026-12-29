@@ -1422,37 +1422,41 @@ async fn placed(world: &crate::harness::Served, document: &str) -> Vec<(String, 
 }
 
 /// **Two puts after the same section, at the same moment, mint different keys.**
-/// Each reads the neighbours, mints between them and writes; with nothing
-/// between the read and the write, both read the same neighbours and mint the
-/// same key, and the order they land in is the record ids' and neither call's.
-#[tokio::test]
+/// The two run on real threads, many times over. The writer makes each key in
+/// the turn that saves it, so no caller takes a lock of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_puts_after_the_same_section_mint_different_keys() {
-    let (a, b, memory) = two_connections();
-    let document = "document:homer";
-    put_ok(&a, document, "# Anchor\n\nanchor\n").await;
-    let anchor = address_of(&a, document, "# Anchor").await;
+    for round in 0..50 {
+        let (a, b, memory) = two_connections();
+        let document = "document:homer";
+        put_ok(&a, document, "# Anchor\n\nanchor\n").await;
+        let anchor = address_of(&a, document, "# Anchor").await;
 
-    let after_anchor = |markdown: &'static str| {
-        let anchor = anchor.clone();
-        async move { with_args(put_args(document, markdown).await, json!({"after": anchor})) }
-    };
-    let left_args = after_anchor("# Left\n\nleft\n").await;
-    let right_args = after_anchor("# Right\n\nright\n").await;
-    let (left, right) = tokio::join!(put(&a, left_args), put(&b, right_args));
-    let (left, right) = (json_of(&left), json_of(&right));
-    assert_ne!(left["status"], "blocked", "{left}");
-    assert_ne!(right["status"], "blocked", "{right}");
+        let after_anchor = |markdown: &'static str| {
+            let anchor = anchor.clone();
+            async move { with_args(put_args(document, markdown).await, json!({"after": anchor})) }
+        };
+        let left_args = after_anchor("# Left\n\nleft\n").await;
+        let right_args = after_anchor("# Right\n\nright\n").await;
+        let (first, second) = (a.clone(), b.clone());
+        let left = tokio::spawn(async move { json_of(&put(&first, left_args).await) });
+        let right = tokio::spawn(async move { json_of(&put(&second, right_args).await) });
+        let left = left.await.expect("the put ran");
+        let right = right.await.expect("the put ran");
+        assert_ne!(left["status"], "blocked", "round {round}: {left}");
+        assert_ne!(right["status"], "blocked", "round {round}: {right}");
 
-    let held = placed(&memory, document).await;
-    let lines: Vec<&str> = held.iter().map(|(_, line)| line.as_str()).collect();
-    assert_eq!(lines.len(), 3, "the anchor and both sections: {held:?}");
-    assert_eq!(lines[0], "# Anchor", "{held:?}");
-    assert!(
-        lines.contains(&"# Left") && lines.contains(&"# Right"),
-        "both sections exist: {held:?}"
-    );
-    let keys: std::collections::BTreeSet<&str> = held.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys.len(), 3, "every section has its own key: {held:?}");
+        let held = placed(&memory, document).await;
+        let lines: Vec<&str> = held.iter().map(|(_, line)| line.as_str()).collect();
+        assert_eq!(lines.len(), 3, "round {round}: {held:?}");
+        assert_eq!(lines[0], "# Anchor", "round {round}: {held:?}");
+        assert!(
+            lines.contains(&"# Left") && lines.contains(&"# Right"),
+            "round {round}: both sections exist: {held:?}"
+        );
+        let keys: std::collections::BTreeSet<&str> = held.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys.len(), 3, "round {round}: a key twice: {held:?}");
+    }
 }
 
 /// **Two moves behind the same section, at the same moment, mint different
@@ -1485,22 +1489,9 @@ async fn two_moves_behind_the_same_section_mint_different_keys() {
     assert_eq!(held[0].1, "# One", "{held:?}");
 }
 
-/// Rename a document through the verb a caller uses.
-async fn rename_document(jojobot: &Jojobot, from: &str, to: &str) {
-    jojobot
-        .call(
-            "rename_entity",
-            json!({"handle": from,"to": to,"sid": TEST_SID}),
-        )
-        .await
-        .expect("rename_entity answers");
-}
-
 /// **Two puts after the same section, one under the document's current handle and
-/// one under a handle it used to wear, mint different keys.** The placing lock
-/// belongs to the thing, so every name it has answered to shares it. Keyed on the
-/// handle as sent, the two puts hold different locks, read the same neighbours and
-/// mint the same key.
+/// one under a handle it used to wear, mint different keys.** Both names
+/// answer to one thing, so both puts read one set of neighbours.
 #[tokio::test]
 async fn two_puts_under_two_names_of_one_document_mint_different_keys() {
     let (a, b, memory) = two_connections();
@@ -1831,41 +1822,6 @@ async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_
         read["addresses"].as_array().map(Vec::len),
         "every section rests on a write with no moment: {read}"
     );
-}
-
-#[tokio::test]
-async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
-    let pause = Arc::new(ListingPause::default());
-    let (a, b, _memory) = two_connections();
-    a.registry.pausing_placement(pause.clone());
-    let (former, current) = ("document:homer", "document:krusty");
-    put_ok(&a, former, "# One\n\n1\n").await;
-    pause.arm();
-
-    let old_name = EntityId::person(former);
-    let new_name = EntityId::person(current);
-    let taking = a.hold_placing(&old_name);
-    let renaming = async {
-        tokio::time::timeout(std::time::Duration::from_secs(5), pause.reached())
-            .await
-            .expect("the first caller never resolved its name before taking its lock");
-        rename_document(&b, former, current).await;
-        pause.release();
-    };
-    let (held, ()) = tokio::join!(taking, renaming);
-    let held = held.expect("the lock is taken");
-
-    let mut second = std::pin::pin!(b.hold_placing(&new_name));
-    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut second).await;
-    assert!(
-        early.is_err(),
-        "a second caller took a lock of its own after the rename"
-    );
-    drop(held);
-    tokio::time::timeout(std::time::Duration::from_secs(5), second)
-        .await
-        .expect("the second caller goes on once the first lets go")
-        .expect("the lock is taken");
 }
 
 #[tokio::test]

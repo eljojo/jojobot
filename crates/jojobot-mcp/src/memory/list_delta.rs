@@ -5,9 +5,8 @@
 //! `update_fact` take `sets_add` and `sets_remove` beside `sets`; this is the one
 //! function that turns them into the whole value `sets` would have carried.
 //!
-//! **Resolved at the verb, under the thing's own lock.** The caller holds
-//! [`Jojobot::hold_placing`] on the thing from before this reads its fold to the
-//! write that stores the answer, so two callers changing the same list read one
+//! **Resolved inside the writer's turn.** The caller reads the thing's fold in
+//! the turn that saves the answer, so two callers changing the same list read one
 //! after the other and neither loses the other's item. What is stored is an
 //! ordinary whole value: the reference checks, readiness, history and a retry by
 //! request id see nothing different.

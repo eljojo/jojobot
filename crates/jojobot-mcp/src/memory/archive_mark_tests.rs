@@ -444,10 +444,9 @@ async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
 }
 
 /// **The same archive that also changes a list by item finishes and marks the
-/// request.** An edit that changes a list holds the thing's placement lock from
-/// the read of the list to the write. The review mark that follows edits the
-/// request again, so any lock kept past the store edit makes the mark wait for the edit
-/// that is waiting for it. The list item is added, the answer comes inside the
+/// request.** The review mark that follows edits the request again, so anything
+/// of the request that the first edit kept past the store edit would make the
+/// mark wait for the edit that is waiting for it. The list item is added, the answer comes inside the
 /// bound, and the request leaves the queue.
 #[tokio::test]
 async fn an_archive_by_defrag_that_adds_a_list_item_to_a_request_finishes_and_marks_it() {

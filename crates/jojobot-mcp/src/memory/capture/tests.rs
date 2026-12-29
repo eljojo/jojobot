@@ -3442,10 +3442,9 @@ async fn adding_to_depends_on(who: &Jojobot, item: &str) -> serde_json::Value {
     .await
 }
 
-/// **Two items added to one list at the same moment both stay.** Each call reads
-/// the thing's fold, adds its item and stores the whole value; with nothing
-/// holding the thing between the read and the write, both read the same two
-/// items and the second write drops the first one's addition.
+/// **Two items added to one list at the same moment both stay.** Each call adds
+/// its item to the thing's fold and stores the whole value. A call that read the
+/// fold before the other one saved would drop the other one's addition.
 #[tokio::test]
 async fn two_items_added_to_a_list_at_the_same_moment_both_survive() {
     let (a, b, memory) = two_connections();
@@ -3491,9 +3490,7 @@ async fn two_items_added_to_a_list_at_the_same_moment_both_survive() {
 }
 
 /// **Two items added through `update_fact` at the same moment both stay**, for the
-/// reason the same case holds for `capture`: the verb reads the thing's fold and
-/// writes the whole value, and only the lock on the thing between the two keeps
-/// the second from writing over the first.
+/// reason the same case holds for `capture`.
 #[tokio::test]
 async fn two_items_added_through_update_fact_at_the_same_moment_both_survive() {
     let (a, b, memory) = two_connections();
@@ -3564,7 +3561,7 @@ async fn order_keys_of(memory: &crate::harness::Served, list: &str) -> Vec<Strin
 /// moment, leave every entry with a key of its own.** The capture reads the
 /// neighbours and mints a key after the last. The case holds it there, before it
 /// writes, and lets the merge run: the merge mints its keys after the same last,
-/// so with nothing holding the survivor both mint one key.
+/// so a key minted from a read taken before the capture saved repeats it.
 #[tokio::test]
 async fn a_capture_and_a_merge_into_one_list_at_the_same_moment_give_every_entry_its_own_key() {
     let pause = Arc::new(ListingPause::default());
@@ -3593,8 +3590,7 @@ async fn a_capture_and_a_merge_into_one_list_at_the_same_moment_give_every_entry
         )
         .await
     });
-    // The merge either lands now, or waits for the list's lock until the capture
-    // is let go.
+    // The merge either lands now, or waits behind the capture until it is let go.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     pause.release();
     capturing.await.expect("the capture ran");
@@ -3626,72 +3622,61 @@ async fn merging(who: &Jojobot, duplicate: &str, survivor: &str) -> serde_json::
     json_of(&result)
 }
 
-/// **Two callers that name the same two lists the other way round take the
-/// locks in one order.** The case holds the lock that sorts first. Both callers
-/// then wait for it, and neither has taken the other lock: a caller that took the
-/// second lock first would hold it while it waited, and the caller that took the
-/// first would then wait for it, which is a wait with no end.
+/// **A list merged into itself is refused.** Both names answer to one thing.
 #[tokio::test]
-async fn callers_naming_two_lists_the_other_way_round_take_their_locks_in_one_order() {
-    let (a, _b, _memory) = two_connections();
-    a_list(&a, "packing").await;
-    a_list(&a, "errands").await;
-    let alpha = EntityId::person("list:packing");
-    let beta = EntityId::person("list:errands");
-    let mut keys = [
-        a.placing_key(&alpha).await.expect("a key"),
-        a.placing_key(&beta).await.expect("a key"),
-    ];
-    keys.sort();
-    let first = a.registry.hold_placing(&keys[0]).await;
-
-    let waiting = |one: &EntityId, other: &EntityId| {
-        let (who, one, other) = (a.clone(), one.clone(), other.clone());
-        tokio::spawn(async move {
-            who.hold_placing_both(&one, &other)
-                .await
-                .map(|held| held.len())
-        })
-    };
-    let (forward, backward) = (waiting(&alpha, &beta), waiting(&beta, &alpha));
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-    let second = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        a.registry.hold_placing(&keys[1]),
-    )
-    .await;
-    assert!(
-        second.is_ok(),
-        "a caller waiting for the first lock must not hold the second"
-    );
-    drop(second);
-    drop(first);
-    for waiter in [forward, backward] {
-        let held = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
-            .await
-            .expect("the caller gets both locks once the first is let go")
-            .expect("the caller ran")
-            .expect("the locks are taken");
-        assert_eq!(held, 2);
-    }
-}
-
-/// **A list merged into itself is refused, not left waiting on its own lock.**
-/// Both names answer to one thing, so the lock is taken once.
-#[tokio::test]
-async fn a_list_merged_into_itself_is_refused_and_does_not_wait_on_its_own_lock() {
+async fn a_list_merged_into_itself_is_refused() {
     let (a, _b, _memory) = two_connections();
     a_list(&a, "packing").await;
 
-    let answer = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        merging(&a, "list:packing", "list:packing"),
-    )
-    .await
-    .expect("the refusal comes back");
+    let answer = merging(&a, "list:packing", "list:packing").await;
 
     assert_eq!(answer["status"], "blocked", "{answer}");
+}
+
+/// **Writes at one spot of one list, at the same moment, never make one order
+/// key twice.** Two merges into the list and two captures behind its first entry
+/// run on real threads, many times over. The writer makes each key in the turn
+/// that saves it, so no caller takes a lock of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writes_at_one_spot_of_a_list_at_the_same_moment_never_make_one_key_twice() {
+    for round in 0..50 {
+        let (a, b, memory) = two_connections();
+        for list in ["packing", "errands", "sigma"] {
+            a_list(&a, list).await;
+        }
+        let anchor = capture_ok(&a, capture_args("list:packing", "tent")).await;
+        capture_ok(&a, capture_args("list:errands", "letter")).await;
+        capture_ok(&a, capture_args("list:sigma", "bread")).await;
+        let behind_anchor = |content: &str| {
+            with_args(
+                capture_args("list:packing", content),
+                json!({"after": anchor["address"]}),
+            )
+        };
+        let (stove, rope) = (behind_anchor("stove"), behind_anchor("rope"));
+
+        let merges = [(a.clone(), "list:errands"), (b.clone(), "list:sigma")].map(|(who, from)| {
+            tokio::spawn(async move { merging(&who, from, "list:packing").await })
+        });
+        let captures = [(a.clone(), stove), (b.clone(), rope)]
+            .map(|(who, args)| tokio::spawn(async move { capture_ok(&who, args).await }));
+        for merge in merges {
+            let answer = merge.await.expect("the merge ran");
+            assert_ne!(answer["status"], "blocked", "round {round}: {answer}");
+        }
+        for capture in captures {
+            capture.await.expect("the capture ran");
+        }
+
+        let keys = order_keys_of(&memory, "list:packing").await;
+        let distinct: std::collections::BTreeSet<&String> = keys.iter().collect();
+        assert_eq!(
+            keys.len(),
+            5,
+            "round {round}: every entry is there: {keys:?}"
+        );
+        assert_eq!(distinct.len(), 5, "round {round}: a key twice: {keys:?}");
+    }
 }
 
 /// A known stored link pasted into words follows the same target as its handle.

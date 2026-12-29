@@ -42,17 +42,6 @@ pub struct SessionRegistry {
     /// gone when the process is. Nothing in it is stored. See
     /// [`SessionRegistry::note_unstar`].
     unstars: std::sync::Mutex<HashMap<(String, String), usize>>,
-    /// **One mutex per thing whose sections' order keys are being minted**, keyed
-    /// by the thing's handle. A key is minted from a read of the neighbours and
-    /// written after it, so two callers placing sections at one spot mint the
-    /// same key unless one waits for the other. Held here because the transport
-    /// builds a handler per connection and this is what the process shares.
-    /// Nothing in it is stored. See [`SessionRegistry::hold_placing`].
-    placing: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// **A stop a case puts in front of the first caller to take a placement lock**, after it
-    /// has resolved the key and before it waits for the lock.
-    #[cfg(test)]
-    placing_pause: std::sync::Mutex<Option<Arc<crate::memory::testing::ListingPause>>>,
     /// **The key a challenge's code is hashed with**, drawn when this registry is
     /// made and never stored, so a restart voids every outstanding challenge.
     /// Here because the server builds a handler per connection and this is the
@@ -173,46 +162,6 @@ impl SessionRegistry {
             .get(&(name.to_string(), bot.to_string()))
             .copied()
             .unwrap_or(0)
-    }
-
-    /// **Wait for the right to place sections under `key`**, and hold it until the
-    /// guard drops: from the read of the neighbours, through the mint, to the
-    /// last write built on it. Different keys never wait on each other.
-    ///
-    /// **Not called with a name.** What the key is — the thing's permanent id —
-    /// is decided by `Jojobot::hold_placing`, which resolves the name a caller
-    /// has; this only holds what it is given.
-    ///
-    /// An entry nobody holds or waits on is dropped on the next call, so a key
-    /// that names nothing leaves no slot behind once its caller is gone.
-    pub(crate) async fn hold_placing(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        #[cfg(test)]
-        {
-            let pause = self
-                .placing_pause
-                .lock()
-                .expect("the placing pause is poisoned")
-                .clone();
-            if let Some(pause) = pause {
-                pause.hold().await;
-            }
-        }
-        let gate = {
-            let mut held = self.placing.lock().expect("the placing map is poisoned");
-            held.retain(|_, gate| Arc::strong_count(gate) > 1);
-            held.entry(key.to_string()).or_default().clone()
-        };
-        gate.lock_owned().await
-    }
-
-    /// **Stop the next caller to take a placement lock on `pause`**, once armed, after it has
-    /// resolved its key and before it takes the lock.
-    #[cfg(test)]
-    pub(crate) fn pausing_placement(&self, pause: Arc<crate::memory::testing::ListingPause>) {
-        *self
-            .placing_pause
-            .lock()
-            .expect("the placing pause is poisoned") = Some(pause);
     }
 
     /// **A bot was renamed**: an offer made to it is still its own.

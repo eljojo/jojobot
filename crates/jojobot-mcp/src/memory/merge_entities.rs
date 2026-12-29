@@ -72,20 +72,6 @@ impl Jojobot {
         }
         let date = call.day(args.recorded_at.as_deref()).await?;
 
-        // **A merge of lists or documents holds both placement locks**, in one
-        // order, so only another merge of either waits for it. No put, move or
-        // capture takes them: the writer mints every key in the turn that saves
-        // the write, the keys of this merge too.
-        let _placing = if jojobot_domain::memory::entries::places_its_records(duplicate.kind())
-            || jojobot_domain::memory::entries::places_its_records(survivor.kind())
-        {
-            self.hold_placing_both(&duplicate, &survivor)
-                .await
-                .map_err(|e| call.declined(e))?
-        } else {
-            Vec::new()
-        };
-
         // **A survivor whose records cannot be read refuses the merge** (rule 130): nothing says
         // the account it writes can be read beside them.
         if let Err(unread) = self.reads.recall(&survivor)
@@ -858,36 +844,6 @@ mod tests {
         }
     }
 
-    /// **A request whose spec bot:otto may write**: lisa is the target, and she
-    /// reports to otto. The request holds a first spec, so it has a generation.
-    async fn a_request_otto_manages(jojobot: &Jojobot) {
-        use crate::memory::testing::{capture_args, capture_ok, ensure};
-        for handle in ["bot:otto", "bot:lisa", "bot-request:theta"] {
-            ensure(jojobot, handle).await;
-        }
-        jojobot
-            .writes
-            .capture(
-                build_new_fact(
-                    EntityId::person("bot:lisa"),
-                    "reports to otto",
-                    jiff::civil::date(2026, 10, 1),
-                )
-                .with_fields([("reports_to".to_string(), "bot:otto".to_string())].into())
-                .with_sets(["reports_to".to_string()].into()),
-            )
-            .await
-            .expect("the chart is placed");
-        capture_ok(
-            jojobot,
-            with_args(
-                capture_args("bot-request:theta", "the first spec"),
-                json!({"sets": {"target_bot": "bot:lisa", "desired": "running"}}),
-            ),
-        )
-        .await;
-    }
-
     /// An ordinary note that holds a `model`, so merging it into the request
     /// changes the request's folded spec.
     async fn a_note_with_a_model(jojobot: &Jojobot) {
@@ -905,33 +861,6 @@ mod tests {
 
     fn merging(sid: &str, duplicate: &str, survivor: &str) -> serde_json::Value {
         json!({"duplicate": duplicate,"survivor": survivor,"sid": sid})
-    }
-
-    /// **A list merged into a bot request takes each placement lock once.** The
-    /// merge of a list takes the placement locks of both sides, which are not
-    /// re-entrant: a merge that took one a second time waited on itself forever.
-    #[tokio::test]
-    async fn merging_a_list_into_a_request_answers_and_does_not_wait_on_its_own_lock() {
-        let jojobot = handler();
-        let sid = writing_as(&jojobot);
-        a_request_otto_manages(&jojobot).await;
-        jojobot
-            .call("add_entity", add_args("list", "list:errands", "Errands"))
-            .await
-            .expect("add ok");
-
-        let answered = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            jojobot.call(
-                "merge_entities",
-                merging(&sid, "list:errands", "bot-request:theta"),
-            ),
-        )
-        .await;
-        assert!(
-            answered.is_ok(),
-            "the merge waits on a lock it already holds"
-        );
     }
 
     /// **A survivor the store does not know is the merge's own refusal**, not a

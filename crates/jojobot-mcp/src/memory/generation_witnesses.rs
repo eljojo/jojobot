@@ -1,8 +1,7 @@
 //! **The generation of a bot request is numbered by the one writer**, inside its
-//! queue, so no route needs a lock of its own to write a request's spec. A case
-//! queues a spec write ahead of the route's work and holds the request's
-//! placement lock from outside: the route lands without waiting, and its number
-//! is one past the number the queued write took.
+//! queue, so a route that writes a request's spec sends no number. A case that
+//! queues a spec write ahead of the route's work requires the route's number to
+//! be one past the number the queued write took.
 
 use super::*;
 use crate::harness::with_args;
@@ -10,7 +9,6 @@ use crate::harness::*;
 use crate::memory::testing::{capture_args, capture_ok, ensure};
 use jojobot_domain::testing::*;
 use serde_json::json;
-use std::time::Duration;
 
 const REQUEST: &str = "bot-request:theta";
 
@@ -78,21 +76,6 @@ async fn a_request_with_a_spec_queued_ahead() -> Jojobot {
     raced
 }
 
-/// **Run a route while the request's placement lock is held from outside** and
-/// require it to land: the number is the writer's, so the route takes no lock.
-async fn lands_while_the_lock_is_held<F>(jojobot: &Jojobot, request: &str, route: F)
-where
-    F: std::future::Future,
-{
-    let _held = jojobot
-        .hold_placing(&EntityId::person(request))
-        .await
-        .expect("the lock is free");
-    tokio::time::timeout(Duration::from_secs(5), route)
-        .await
-        .expect("the route lands without the request's lock");
-}
-
 fn args<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> T {
     serde_json::from_value(body).expect("the arguments of the route")
 }
@@ -100,18 +83,16 @@ fn args<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> T {
 #[tokio::test]
 async fn a_capture_of_a_spec_is_numbered_after_a_write_queued_ahead() {
     let jojobot = a_request_with_a_spec_queued_ahead().await;
-    lands_while_the_lock_is_held(
-        &jojobot,
-        REQUEST,
-        jojobot.call(
+    jojobot
+        .call(
             "capture",
             with_args(
                 capture_args(REQUEST, "stop it"),
                 json!({"sets": {"desired": "stopped"}}),
             ),
-        ),
-    )
-    .await;
+        )
+        .await
+        .expect("the route lands");
     assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
 }
 
@@ -162,37 +143,33 @@ async fn the_creation_of_a_request_is_numbered_by_the_writer() {
     let jojobot = handler();
     writing_as(&jojobot);
     a_request_otto_manages(&jojobot).await;
-    lands_while_the_lock_is_held(
-        &jojobot,
-        "bot-request:alpha",
-        jojobot.call(
+    jojobot
+        .call(
             "add_entity",
             args(serde_json::json!({
                 "kind": "bot-request", "handle": "alpha", "name": "Alpha asks",
                 "source": "user-named", "sid": TEST_SID,
                 "sets": {"target_bot": "bot:lisa", "desired": "running"},
             })),
-        ),
-    )
-    .await;
+        )
+        .await
+        .expect("the route lands");
     assert_eq!(history_of(&jojobot, "bot-request:alpha").await, ["1"]);
 }
 
 #[tokio::test]
 async fn an_update_of_a_requests_spec_is_numbered_after_a_write_queued_ahead() {
     let jojobot = a_request_with_a_spec_queued_ahead().await;
-    lands_while_the_lock_is_held(
-        &jojobot,
-        REQUEST,
-        jojobot.call(
+    jojobot
+        .call(
             "update_entity",
             args(serde_json::json!({
                 "handle": REQUEST, "sid": TEST_SID,
                 "sets": {"desired": "stopped"},
             })),
-        ),
-    )
-    .await;
+        )
+        .await
+        .expect("the route lands");
     assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
 }
 
