@@ -107,13 +107,9 @@ pub fn json_text(text: &str) -> String {
     out
 }
 
-/// The receipt of a write that landed a claim: its address and, when the write
-/// names one, the handle of its thing.
-pub fn claim_landed(address: &str, handle: Option<&str>) -> String {
-    let handle = handle
-        .map(|h| format!("\"handle\":{},", json_text(h)))
-        .unwrap_or_default();
-    format!("{{{handle}\"address\":{}}}", json_text(address))
+/// The receipt of a write that landed a claim: its address.
+pub fn claim_landed(address: &str) -> String {
+    format!("{{\"address\":{}}}", json_text(address))
 }
 
 /// The first line of `landed` for a write that is held in parts. No save returns it.

@@ -530,9 +530,9 @@ fn the_four_write_classes_are_stored_as_legacy_own_sets_and_stays() {
     assert!(!crate::memory::reaches_the_thing(WriteClass::Stays));
 }
 
-/// **The class a key is written under, case by case.** A new own field is `own`
-/// before the switch and `stays` after; a setting is `sets`; a computed key is
-/// `sets`, except where the record already holds it as a key that reaches.
+/// **The class a key is written under, case by case.** A new own field `stays`; a
+/// setting is `sets`; a computed key is `sets`, except where the record already
+/// holds it as a key that reaches.
 #[test]
 fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
     use crate::memory::{WriteClass, classes_for_write};
@@ -547,55 +547,44 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
                     written: &[&str],
                     sets: &[&str],
                     derived: &[&str],
-                    stay: bool,
                     key: &str|
      -> Result<WriteClass, ()> {
         let held: BTreeMap<String, WriteClass> =
             held.iter().map(|(k, c)| (k.to_string(), *c)).collect();
-        classes_for_write(
-            &held,
-            &value(written),
-            &set(sets),
-            &set(derived),
-            &[],
-            &[],
-            stay,
-        )
-        .map(|classes| classes[key])
-        .map_err(|_| ())
+        classes_for_write(&held, &value(written), &set(sets), &set(derived), &[], &[])
+            .map(|classes| classes[key])
+            .map_err(|_| ())
     };
     use WriteClass::{Legacy, Own, Sets, Stays};
-    for (held, setting, computed, stay, expected) in [
-        // A new own field: before the switch and after.
-        (None, false, false, false, Ok(Own)),
-        (None, false, false, true, Ok(Stays)),
-        // A setting is `sets` either way; a computed key is `sets` either way.
-        (None, true, false, true, Ok(Sets)),
-        (None, false, true, true, Ok(Sets)),
-        (None, false, true, false, Ok(Sets)),
+    for (held, setting, computed, expected) in [
+        // A new own field.
+        (None, false, false, Ok(Stays)),
+        // A setting is `sets`, and so is a computed key.
+        (None, true, false, Ok(Sets)),
+        (None, false, true, Ok(Sets)),
         // A key keeps the class it is held under when it is written as a field.
-        (Some(Legacy), false, false, true, Ok(Legacy)),
-        (Some(Own), false, false, true, Ok(Own)),
-        (Some(Stays), false, false, true, Ok(Stays)),
+        (Some(Legacy), false, false, Ok(Legacy)),
+        (Some(Own), false, false, Ok(Own)),
+        (Some(Stays), false, false, Ok(Stays)),
         // A computed key over a key that reaches keeps that class; over one that stays
         // it becomes `sets`, because jojobot's own arithmetic reaches.
-        (Some(Legacy), false, true, true, Ok(Legacy)),
-        (Some(Own), false, true, true, Ok(Own)),
-        (Some(Stays), false, true, true, Ok(Sets)),
+        (Some(Legacy), false, true, Ok(Legacy)),
+        (Some(Own), false, true, Ok(Own)),
+        (Some(Stays), false, true, Ok(Sets)),
         // An own field named as a setting MOVES to the setting bag, whichever class it
         // is held under; a setting named as an own field is refused.
-        (Some(Legacy), true, false, true, Ok(Sets)),
-        (Some(Own), true, false, true, Ok(Sets)),
-        (Some(Stays), true, false, true, Ok(Sets)),
-        (Some(Sets), false, false, true, Err(())),
+        (Some(Legacy), true, false, Ok(Sets)),
+        (Some(Own), true, false, Ok(Sets)),
+        (Some(Stays), true, false, Ok(Sets)),
+        (Some(Sets), false, false, Err(())),
     ] {
         let held: Vec<_> = held.map(|class| ("a", class)).into_iter().collect();
         let sets: &[&str] = if setting { &["a"] } else { &[] };
         let derived: &[&str] = if computed { &["a"] } else { &[] };
         assert_eq!(
-            class_of(&held, &["a"], sets, derived, stay, "a"),
+            class_of(&held, &["a"], sets, derived, "a"),
             expected,
-            "{held:?}, setting={setting}, computed={computed}, stay={stay}"
+            "{held:?}, setting={setting}, computed={computed}"
         );
     }
     // Except a key jojobot computes: a caller's edit of it goes on reaching.
@@ -606,7 +595,6 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
                 &[computed],
                 &[],
                 &[],
-                true,
                 computed
             ),
             Ok(WriteClass::Sets),

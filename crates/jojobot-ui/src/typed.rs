@@ -362,7 +362,7 @@ fn contents(children: &[&Entity], by_id: &HashMap<&EntityId, &Entity>) -> String
         false,
         "contents",
         &children.len().to_string(),
-        &shell::row_table("contents-list", "fs", &["path", "kind"], &rows),
+        &shell::row_table("contents-list", &["path", "kind"], &rows),
     )
 }
 

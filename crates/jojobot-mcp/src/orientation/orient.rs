@@ -425,7 +425,7 @@ fn entity_summary(bot: Option<&EntityId>, entities: &[Entity]) -> serde_json::Va
     // is choosing an identity, and names up to the cap.
     let (listed, left_out) = match bot {
         Some(booted) => super::identity::roster_of_one(bots, booted.as_str()),
-        None => super::identity::capped_roster(bots, None),
+        None => super::identity::capped_roster(bots),
     };
     let listed: Vec<serde_json::Value> = listed
         .into_iter()

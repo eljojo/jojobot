@@ -1,7 +1,7 @@
-//! **A thing's document, put into the shape a reader is served**: the entity, the claims on it, what
-//! it holds and the claims a merge left unmapped. Pure: the State is all it reads. The entity and
-//! each claim come from the State's one projection of each ([`State::row_worn_by`],
-//! [`State::fact`]). The owner is none.
+//! **A thing's document, put into the shape a reader is served**: the entity, the claims on it and
+//! what it holds; and beside it the claims a merge left unmapped. Pure: the State is all it reads.
+//! The entity and each claim come from the State's one projection of each
+//! ([`State::row_worn_by`], [`State::fact`]). The owner is none.
 
 use super::super::{ClaimBody, State};
 use crate::log::ObjectId;

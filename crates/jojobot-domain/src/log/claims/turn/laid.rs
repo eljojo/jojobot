@@ -120,7 +120,6 @@ impl Laid {
             &patch.derived,
             &patch.clear_fields,
             declared,
-            true,
         );
         let classes = classes.unwrap_or_else(|other_bag| {
             refused.get_or_insert(other_bag);

@@ -262,7 +262,7 @@ impl Jojobot {
             }
         }
         // The record's own address, which is not the one sent after a rename or a merge.
-        let landed = jojobot_domain::request::claim_landed(&done.fact.address().to_string(), None);
+        let landed = jojobot_domain::request::claim_landed(&done.fact.address().to_string());
         Ok(((done, changed), landed))
     }
 }

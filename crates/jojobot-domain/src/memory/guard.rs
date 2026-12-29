@@ -14,7 +14,7 @@
 //! live on every write path and cannot be skipped.
 
 mod existence;
-pub use existence::{decide_named, decide_parent};
+pub use existence::decide_parent;
 
 use super::words::Rarity;
 use super::{Entity, EntityId, EntityKind, likeness};

@@ -335,7 +335,7 @@ impl Jojobot {
             .map(|one| one.fact.address().to_string())
             .collect();
         let landed = match form {
-            None => jojobot_domain::request::claim_landed(&addresses[0], None),
+            None => jojobot_domain::request::claim_landed(&addresses[0]),
             Some(_) => json!({ "addresses": addresses }).to_string(),
         };
         Ok((

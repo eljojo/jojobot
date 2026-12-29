@@ -159,7 +159,7 @@ fn listing(dir: &Directory<'_>, id: &str, lines: &[&Line<'_>]) -> String {
             ]
         })
         .collect();
-    shell::row_table(id, "fs", &["path", "kind", "inside", "last write"], &rows)
+    shell::row_table(id, &["path", "kind", "inside", "last write"], &rows)
 }
 
 /// The sort links for a listing's heading.

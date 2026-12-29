@@ -62,9 +62,7 @@ pub fn reaches_the_thing(class: WriteClass) -> bool {
 /// `held` is the class of each key the record holds NOW: a key whose newest write
 /// took it off is not held. A key named under `fields` keeps the class it is held
 /// under (a legacy key stays legacy, so correcting an old claim still corrects the
-/// thing) and is a new own field when new: [`WriteClass::Stays`] once own fields
-/// have stopped reaching their thing (`own_fields_stay`), [`WriteClass::Own`]
-/// before. A key named in `sets` is `Sets` when new, when already `Sets`, and when
+/// thing) and is a new own field when new, which is [`WriteClass::Stays`]. A key named in `sets` is `Sets` when new, when already `Sets`, and when
 /// it was an own field: that one MOVES to the setting bag in the same write.
 /// A setting named as an own field is [`MemoryError::KeyInOtherBag`], which names
 /// the route. A clear keeps
@@ -86,7 +84,6 @@ pub fn classes_for_write(
     derived: &std::collections::BTreeSet<String>,
     cleared: &[String],
     declared: &[types::DeclaredType],
-    own_fields_stay: bool,
 ) -> Result<BTreeMap<String, WriteClass>, MemoryError> {
     let mut classes = BTreeMap::new();
     for key in sets {
@@ -104,11 +101,6 @@ pub fn classes_for_write(
             )));
         }
     }
-    let new_own_field = if own_fields_stay {
-        WriteClass::Stays
-    } else {
-        WriteClass::Own
-    };
     for key in written.keys() {
         let key = key.trim();
         let names_as_setting = sets.iter().any(|s| s.trim() == key);
@@ -119,7 +111,7 @@ pub fn classes_for_write(
                 _ => WriteClass::Sets,
             },
             (None, true) | (Some(WriteClass::Sets), true) => WriteClass::Sets,
-            (None, false) => new_own_field,
+            (None, false) => WriteClass::Stays,
             (Some(WriteClass::Legacy), false) => WriteClass::Legacy,
             (Some(WriteClass::Own), false) => WriteClass::Own,
             (Some(WriteClass::Stays), false) => WriteClass::Stays,

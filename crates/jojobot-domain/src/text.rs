@@ -8,11 +8,11 @@
 //! narrow: a card's title, a session's focus line, the outcome record on a
 //! retired message. They all need the same mechanics — flatten to one line, cut
 //! on a word boundary, say that you cut — and they had all grown their own
-//! copy, which is how three call sites came to disagree about something as
-//! small as whether the ellipsis counts against the budget without anybody
+//! copy, which is how three call sites came to disagree without anybody
 //! deciding that they should.
 //!
-//! The copies are gone; **the disagreements are not**, because they are real.
+//! The copies are gone; **the differences are not**, because they are real: how
+//! long, what is removed before the cut, and what an empty field says instead.
 //! Each call site declares a [`Fitted`] naming exactly what its field can
 //! carry, and the differences between them are now written down in one place
 //! where they can be compared, rather than inferred by diffing three functions.
@@ -24,25 +24,14 @@
 //! [`BODY_DIGEST`] is the exception: it is computed per response and stored
 //! nowhere, so its golden sits here beside it rather than at a call site.
 
-/// Whether the ellipsis a cut adds is counted against the budget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ellipsis {
-    /// The budget is the field's capacity: text is cut to `budget - 1` so the
-    /// ellipsis fits inside it.
-    WithinBudget,
-}
-
 /// One field's rules for taking prose and making it fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fitted {
     /// What this strategy is for. Carried so a failure names the call site
     /// rather than a line number in here.
     pub(crate) name: &'static str,
-    /// How many characters the field holds — see [`Ellipsis`] for whether that
-    /// includes the one a cut adds.
+    /// How many characters the field holds, the ellipsis a cut adds among them.
     pub budget: usize,
-    /// Where the ellipsis is counted from.
-    pub(crate) ellipsis: Ellipsis,
     /// Whether runs of whitespace collapse to one line first.
     ///
     /// Off for a field whose input is **already** one line and whose internal
@@ -87,12 +76,10 @@ impl Fitted {
             return flat.to_string();
         }
 
-        let room = match self.ellipsis {
-            // Saturating because `Fitted` is public with public fields: a
-            // budget of zero is no strategy anyone here declares, and it must
-            // still not be an arithmetic panic in a library type.
-            Ellipsis::WithinBudget => self.budget.saturating_sub(1),
-        };
+        // Saturating because `Fitted` is public with public fields: a
+        // budget of zero is no strategy anyone here declares, and it must
+        // still not be an arithmetic panic in a library type.
+        let room = self.budget.saturating_sub(1);
         let mut kept = String::new();
         for word in flat.split(' ') {
             if kept.chars().count() + word.chars().count() + 1 > room {
@@ -123,7 +110,6 @@ pub const FRESH_FOCUS: &str = "working";
 pub const FOCUS_LINE: Fitted = Fitted {
     name: "focus-line",
     budget: 200,
-    ellipsis: Ellipsis::WithinBudget,
     flatten: true,
     strip_unprintable: true,
     when_empty: Some(FRESH_FOCUS),
@@ -145,7 +131,6 @@ pub const FOCUS_LINE: Fitted = Fitted {
 pub const BODY_DIGEST: Fitted = Fitted {
     name: "body-digest",
     budget: 120,
-    ellipsis: Ellipsis::WithinBudget,
     flatten: true,
     strip_unprintable: false,
     when_empty: None,
@@ -160,7 +145,6 @@ pub const BODY_DIGEST: Fitted = Fitted {
 pub const OUTCOME_NOTES: Fitted = Fitted {
     name: "outcome-notes",
     budget: 2000,
-    ellipsis: Ellipsis::WithinBudget,
     flatten: false,
     strip_unprintable: false,
     when_empty: None,
@@ -441,11 +425,11 @@ pub const CARRIED_RULES: usize = 5;
 /// this many lines, never sixty lines.
 pub const UNSEATED_LISTED: usize = 20;
 
-/// **How many bots a boot names, one handle each** — a hard cap in things, the
-/// same kind as [`UNSEATED_LISTED`] (rule 306). The roster is the one part of a
-/// named boot's floor that grows with the number of bots, so it is bounded by a
-/// count and not by a ranking: past it the rest are counted and the calls that
-/// list them all are named. The caller's own bot always has a place in it.
+/// **How many bots a roster names, one handle each**, for a caller that is
+/// choosing an identity: a hard cap in things, the same kind as
+/// [`UNSEATED_LISTED`] (rule 306). A roster grows with the number of bots, so it
+/// is bounded by a count and not by a ranking: past it the rest are counted and
+/// the calls that list them all are named.
 pub const BOTS_LISTED: usize = 20;
 
 /// **How many purpose groups a boot counts the left-out rules under** — a hard
@@ -462,7 +446,6 @@ pub const UNSEATED_GROUPS: usize = 10;
 pub const UNSEATED_LINE: Fitted = Fitted {
     name: "unseated-line",
     budget: 80,
-    ellipsis: Ellipsis::WithinBudget,
     flatten: true,
     strip_unprintable: false,
     when_empty: None,

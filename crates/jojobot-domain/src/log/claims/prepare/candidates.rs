@@ -12,7 +12,7 @@ use crate::memory::guard::{self, Decision, EntityMatch};
 pub(in crate::log::claims) fn of(state: &State, name: &str) -> Vec<EntityMatch> {
     let mut standing = state.listing(None);
     standing.retain(|row| row.merged_into.is_none());
-    match guard::decide_named(&EntityId(name.to_string()), None, &standing) {
+    match guard::decide_existing(&EntityId(name.to_string()), &standing) {
         Decision::Block(matches) => matches,
         Decision::Proceed => Vec::new(),
     }

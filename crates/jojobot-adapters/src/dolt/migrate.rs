@@ -202,17 +202,6 @@ const BASELINE: baseline::Baseline = baseline::Baseline {
     run_first: "9.3.6",
 };
 
-/// **The two ways a start can be interrupted inside one migration.**
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Interruption {
-    /// The marker was committed and the process died before the statement went
-    /// out. The change is not in the schema.
-    BeforeTheChange,
-    /// The marker was committed and the statement landed, and the process died
-    /// before the ledger row was written.
-    AfterTheChange,
-}
-
 /// Apply the baseline, then the migrations after it.
 async fn apply_with(
     pool: &MySqlPool,

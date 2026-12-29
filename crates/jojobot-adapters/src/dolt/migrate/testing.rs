@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// **The two ways a start can be interrupted inside one migration.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruption {
+    /// The marker was committed and the process died before the statement went
+    /// out. The change is not in the schema.
+    BeforeTheChange,
+    /// The marker was committed and the statement landed, and the process died
+    /// before the ledger row was written.
+    AfterTheChange,
+}
+
 /// **Leave `version` interrupted, the way the runner leaves it.** Every earlier
 /// migration is applied and recorded by the runner itself, then the runner's own
 /// two steps are taken for `version` and the third is not: the marker is

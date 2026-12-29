@@ -42,9 +42,8 @@ pub(crate) fn booting_unknown(
         .map(|e| e.id.as_str())
         .collect();
     // **The same cap the boot's snapshot applies**, so the roster has one shape
-    // wherever it appears. The caller named no bot that exists, so no handle is
-    // kept for it.
-    let (roster, left_out) = capped_roster(all, None);
+    // wherever it appears.
+    let (roster, left_out) = capped_roster(all);
     // **A process that lost the set of kinds reads no bot at all**, because the State
     // files things by kind: saying the server has none would be false, so it says why.
     let how_to_proceed: WayForward = if let Err(why) = kinds.standing(EntityKind::BOT.as_token()) {
@@ -92,31 +91,12 @@ pub(crate) fn booting_unknown(
 }
 
 /// **The bots a roster names, and how many it leaves out.** At most
-/// [`text::BOTS_LISTED`], in handle order. When `own` is a bot on the roster it
-/// always has a place, even where its handle sorts past the cap: the rest then
-/// give up their last place for it. A roster at or under the cap comes back
-/// whole.
-pub(crate) fn capped_roster<'a>(
-    mut handles: Vec<&'a str>,
-    own: Option<&str>,
-) -> (Vec<&'a str>, usize) {
+/// [`text::BOTS_LISTED`], in handle order.
+pub(crate) fn capped_roster(mut handles: Vec<&str>) -> (Vec<&str>, usize) {
     handles.sort_unstable();
-    let total = handles.len();
-    if total <= text::BOTS_LISTED {
-        return (handles, 0);
-    }
-    let kept_own = own.and_then(|own| handles.iter().position(|h| *h == own));
-    let listed: Vec<&str> = match kept_own {
-        Some(at) if at >= text::BOTS_LISTED => {
-            let own = handles[at];
-            let mut first: Vec<&str> = handles[..text::BOTS_LISTED - 1].to_vec();
-            first.push(own);
-            first
-        }
-        _ => handles[..text::BOTS_LISTED].to_vec(),
-    };
-    let left_out = total - listed.len();
-    (listed, left_out)
+    let left_out = handles.len().saturating_sub(text::BOTS_LISTED);
+    handles.truncate(text::BOTS_LISTED);
+    (handles, left_out)
 }
 
 /// **The bots a NAMED boot lists: the one that booted**, with its mail, and the
@@ -1095,7 +1075,7 @@ mod tests {
             "bot:gamma",
         ];
         assert!(handles.len() < text::BOTS_LISTED);
-        let (listed, left_out) = capped_roster(handles.clone(), None);
+        let (listed, left_out) = capped_roster(handles.clone());
         assert_eq!(
             listed,
             [
@@ -1117,9 +1097,9 @@ mod tests {
             .split_whitespace()
             .collect();
         assert_eq!(many.len(), 21);
-        let (listed, left_out) = capped_roster(many[..20].to_vec(), None);
+        let (listed, left_out) = capped_roster(many[..20].to_vec());
         assert_eq!((listed.len(), left_out), (20, 0));
-        let (listed, left_out) = capped_roster(many, None);
+        let (listed, left_out) = capped_roster(many);
         assert_eq!((listed.len(), left_out), (20, 1));
     }
 

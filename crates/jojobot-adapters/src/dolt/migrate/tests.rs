@@ -1,6 +1,6 @@
 //! The runner over a migration of these cases' own, and the store template boundary.
 
-use super::testing::leave_interrupted_in;
+use super::testing::{Interruption, leave_interrupted_in};
 use super::*;
 use crate::dolt::tests::free_port;
 use crate::testing::Scratch;

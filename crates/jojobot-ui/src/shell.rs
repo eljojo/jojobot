@@ -120,10 +120,9 @@ pub fn grid(boxes: &[String]) -> String {
 }
 
 /// **The row table**: a header of labels and one row per `rows` entry, a cell to
-/// each label. `id` names the table for a page that links to it, and `class` is
-/// the stylesheet's (`fs` is the directory listing). A cell is its class, which
+/// each label. `id` names the table for a page that links to it. A cell is its class, which
 /// may be empty, and its HTML.
-pub fn row_table(id: &str, class: &str, labels: &[&str], rows: &[Vec<(&str, String)>]) -> String {
+pub fn row_table(id: &str, labels: &[&str], rows: &[Vec<(&str, String)>]) -> String {
     let head: String = labels.iter().map(|l| format!("<th>{l}</th>")).collect();
     let body: String = rows
         .iter()
@@ -141,7 +140,7 @@ pub fn row_table(id: &str, class: &str, labels: &[&str], rows: &[Vec<(&str, Stri
             format!("<tr>{cells}</tr>\n")
         })
         .collect();
-    format!("<table id=\"{id}\" class=\"{class}\">\n<tr>{head}</tr>\n{body}</table>\n")
+    format!("<table id=\"{id}\" class=\"fs\">\n<tr>{head}</tr>\n{body}</table>\n")
 }
 
 #[cfg(test)]
@@ -184,7 +183,6 @@ mod tests {
         assert_eq!(
             row_table(
                 "paths",
-                "fs",
                 &["path", "kind"],
                 &[vec![("p", "a".into()), ("", "b".into())]]
             ),

@@ -725,7 +725,8 @@ fn an_indented_line_is_not_code() {
 fn a_handle_inside_a_fence_the_content_opened_needs_no_loaded_kinds() {
     let known: &[Entity] = &[];
     let (content, details) = ("```text", "@person:milhouse\n```");
-    let bound = super::bind_words(&kinds::KindSet::default(), content, Some(details), known)
+    let kinds = kinds::KindSet::default();
+    let bound = super::bind_words_beside(&kinds, content, Some(details), &[], known)
         .expect("code holds no handle to judge");
     assert_eq!(
         bound,

@@ -72,7 +72,7 @@ impl Writes {
         let edited = self.run(Rail::Memory, Operation::Write, async move {
             me.decided(by, patch.session.clone(), |turn| {
                 let record = turn.edit(&address, patch)?;
-                let landed = crate::request::claim_landed(&address.to_string(), None);
+                let landed = crate::request::claim_landed(&address.to_string());
                 Ok::<_, MemoryError>((turn.fact(&record)?, landed))
             })
             .await
@@ -99,7 +99,7 @@ impl Writes {
             };
             Ok((
                 retraction,
-                crate::request::claim_landed(&address.to_string(), None),
+                crate::request::claim_landed(&address.to_string()),
             ))
         })
         .await
@@ -262,7 +262,7 @@ impl Writes {
                 retracted: turn.fact(&retracted)?,
                 record: turn.fact(&record)?,
             };
-            let landed = crate::request::claim_landed(&address.to_string(), None);
+            let landed = crate::request::claim_landed(&address.to_string());
             Ok(((retraction, turn.fact(&claimed)?), landed))
         });
         answered(Box::pin(both).await)

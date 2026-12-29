@@ -2,7 +2,7 @@
 //! pairs restore the last deployed store, so a release that holds a pair's migration
 //! takes the pair out.
 use super::*;
-use jojobot_adapters::dolt::migrate::Interruption;
+use jojobot_adapters::dolt::migrate::testing::Interruption;
 
 macro_rules! deaths_beyond_the_last_release {
     ($($case:ident => $version:literal),* $(,)?) => {

@@ -2842,16 +2842,10 @@ fn a_walks_filter_is_asked_of_the_thing_or_of_one_record() {
 fn decisions_read_by_number_when_the_container_numbers_them_and_by_handle_otherwise() {
     let held = |number: &str| BTreeMap::from([("number".to_string(), number.to_string())]);
     let mut numbered = [
+        (decision_order(Some("number"), &held("10")), "cabinets-oak"),
+        (decision_order(Some("number"), &held("2")), "floor-tile"),
         (
-            decision_order(Some("number"), &held("10"), "decision:cabinets-oak"),
-            "cabinets-oak",
-        ),
-        (
-            decision_order(Some("number"), &held("2"), "decision:floor-tile"),
-            "floor-tile",
-        ),
-        (
-            decision_order(Some("number"), &BTreeMap::new(), "decision:paint-cream"),
+            decision_order(Some("number"), &BTreeMap::new()),
             "paint-cream",
         ),
     ];
@@ -2863,22 +2857,11 @@ fn decisions_read_by_number_when_the_container_numbers_them_and_by_handle_otherw
         "the unnumbered one leads, then 2 before 10"
     );
 
-    let mut plain = [
-        (
-            decision_order(None, &held("2"), "decision:floor-tile"),
-            "floor-tile",
-        ),
-        (
-            decision_order(None, &held("10"), "decision:cabinets-oak"),
-            "cabinets-oak",
-        ),
-    ];
-    plain.sort();
-    let order: Vec<&str> = plain.iter().map(|(_, name)| *name).collect();
     assert_eq!(
-        order,
-        ["cabinets-oak", "floor-tile"],
-        "a container that numbers nothing reads by handle"
+        decision_order(None, &held("2")),
+        decision_order(None, &held("10")),
+        "a container that numbers nothing gives every decision one place, so the order \
+         they come in, by handle, stands"
     );
 }
 

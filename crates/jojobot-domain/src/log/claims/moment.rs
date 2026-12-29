@@ -387,9 +387,8 @@ impl<'m> Thing<'m> {
         }
         let number = self.now.numbers_by(&self.object);
         let mut decisions = self.children(EntityKind::DECISION);
-        decisions.sort_by_cached_key(|decision| {
-            decision_order(number.as_deref(), &decision.fields(), "").0
-        });
+        decisions
+            .sort_by_cached_key(|decision| decision_order(number.as_deref(), &decision.fields()));
         decisions
     }
 

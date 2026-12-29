@@ -804,19 +804,11 @@ pub struct Via {
 }
 
 /// **Where a container's decision sits in the order its members are read**: by
-/// the number it holds under the key the container numbers by, then by handle.
-/// A container that numbers nothing, or a decision with no number, reads in
-/// handle order. The one owner of this order (rule 598): the verb's walk and the
-/// web page both sort with it.
-pub fn decision_order<'a>(
-    numbered_by: Option<&str>,
-    held: &BTreeMap<String, String>,
-    handle: &'a str,
-) -> (Option<u64>, &'a str) {
-    let number = numbered_by
-        .and_then(|key| held.get(key))
-        .and_then(|value| value.trim().parse().ok());
-    (number, handle)
+/// the number it holds under the key the container numbers by. Decisions of one
+/// place stay in handle order: those of a container that numbers nothing, and
+/// those with no number (rule 598).
+pub fn decision_order(numbered_by: Option<&str>, held: &BTreeMap<String, String>) -> Option<u64> {
+    held.get(numbered_by?)?.trim().parse().ok()
 }
 
 /// **How many replacements a read follows** to the decision that stands. A chain

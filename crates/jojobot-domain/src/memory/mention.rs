@@ -286,17 +286,7 @@ fn as_words(
 }
 
 /// [`bind`] for a claim's words: what to store of each, and the first handle in
-/// them that names nothing.
-fn bind_words<N: Binds + ?Sized>(
-    kinds: &kinds::KindSet,
-    content: &str,
-    details: Option<&str>,
-    known: &N,
-) -> Result<(String, Option<String>, Option<EntityId>), KindsUnloaded> {
-    bind_words_beside(kinds, content, details, &[], known)
-}
-
-/// [`bind_words`] for a claim that is one of several texts of a write.
+/// them that names nothing. `beside` is the other texts of the same write.
 fn bind_words_beside<N: Binds + ?Sized>(
     kinds: &kinds::KindSet,
     content: &str,
@@ -1160,7 +1150,8 @@ pub fn prepared_reason(
         return Ok(None);
     };
     refuse_forged(&[reason], &known)?;
-    let (stored, _, missed) = bind_words(&kinds, reason, None, &known).map_err(unloaded)?;
+    let (stored, _, missed) =
+        bind_words_beside(&kinds, reason, None, &[], &known).map_err(unloaded)?;
     match missed {
         Some(handle) if screened => Err(unknown(handle, &known)),
         _ => Ok(Some(stored)),
