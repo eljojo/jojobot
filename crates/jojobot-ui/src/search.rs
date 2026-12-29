@@ -41,9 +41,9 @@ pub(crate) async fn results(
     }
     let query = SearchQuery::text(asked);
     let now = queries.moment();
-    let hits = now
+    let (hits, total) = now
         .search(&query)
-        .map_or_else(|_| Vec::new(), |found| found.hits);
+        .map_or_else(|_| (Vec::new(), 0), |found| (found.hits, found.total));
     let mut rows = String::new();
     let mut not_listed = 0usize;
     for hit in &hits {
@@ -66,9 +66,11 @@ pub(crate) async fn results(
             _ => not_listed += 1,
         }
     }
+    // The answer holds the first hits and `total` counts every one.
+    let past_the_answer = total.saturating_sub(hits.len());
     if rows.is_empty() {
         // Hits counted below are something found: only a search that counted none says so.
-        if not_listed == 0 {
+        if total == 0 {
             body.push_str("<p id=\"nothing-found\">Nothing found.</p>\n");
         }
     } else {
@@ -76,10 +78,15 @@ pub(crate) async fn results(
             "<table id=\"found\">\n<tr><th>Where</th><th>What</th><th>Address</th></tr>\n{rows}</table>\n"
         ));
     }
-    if not_listed > 0 {
+    let held_back = if past_the_answer > 0 {
+        Some(words::more_found_note(not_listed + past_the_answer))
+    } else {
+        (not_listed > 0).then(|| words::not_listed_note(not_listed))
+    };
+    if let Some(note) = held_back {
         body.push_str(&format!(
             "<p id=\"not-listed\">{}</p>\n",
-            pages::escape(&words::not_listed_note(not_listed))
+            pages::escape(&note)
         ));
     }
     let matching = words::matching_note(query.names_a_handle());

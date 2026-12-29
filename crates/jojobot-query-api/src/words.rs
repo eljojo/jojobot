@@ -121,6 +121,15 @@ pub fn not_listed_note(count: usize) -> String {
     )
 }
 
+/// **What that reader says when more was found than the answer it holds**: how many hits it
+/// does not list, of every kind, so no source is named.
+pub fn more_found_note(count: usize) -> String {
+    format!(
+        "{count} more found, which this page does not list. The search verb reads on past its \
+         first hits."
+    )
+}
+
 /// A day as a caller writes it. A blank is no day, and one that is no day is refused.
 pub fn parse_date(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, String> {
     let Some(named) = raw.map(str::trim).filter(|day| !day.is_empty()) else {

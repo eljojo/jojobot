@@ -1,6 +1,7 @@
 use crate::served_tools;
 use crate::support::ui_board::*;
 use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::testing::build_new_fact;
 use std::net::SocketAddr;
 
 /// **A search from the box lists what the search finds, and only that.** The
@@ -186,6 +187,54 @@ async fn hits_the_page_does_not_list_are_counted_with_the_way_to_read_them() {
     assert!(
         listed.contains("href=\"/thing:") && !listed.contains("not-listed"),
         "a thing found and nothing held back says nothing about unlisted hits: {listed}"
+    );
+    ct.cancel();
+}
+
+/// **Hits past the page's size are counted too.** The page asks for no size, so the
+/// answer holds the first few of everything found. Seven claims say one word. The
+/// expected count is the verb's own total less the rows on the page.
+#[tokio::test]
+async fn hits_past_the_size_of_the_page_are_counted() {
+    let board = seeded_log_board().await;
+    let writes = &board.stack.harness.writes;
+    for day in 1..=7 {
+        writes
+            .capture(build_new_fact(
+                EntityId("person:alpha".into()),
+                format!("saw the ocelot on day {day}"),
+                jiff::civil::date(2026, 9, day),
+            ))
+            .await
+            .expect("the claim is written")
+            .written()
+            .expect("nothing collides with it");
+    }
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+
+    let page = read_text(&client, addr, "/ui/search?q=ocelot", &cookie).await;
+    let listed = page.matches("saw the ocelot").count();
+    let line = page
+        .split_once("id=\"not-listed\">")
+        .unwrap_or_else(|| panic!("the hits past the page's size are not counted: {page}"))
+        .1
+        .split_once("</p>")
+        .expect("the line closes")
+        .0;
+    let counted: usize = line
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("the line leads with how many: {line}"));
+    let verb = search_verb_answer(addr, "ocelot").await;
+    let total = verb["total"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("the verb says how many there are: {verb}"));
+    assert_eq!(total, 7, "the word finds the seven claims: {verb}");
+    assert_eq!(
+        counted,
+        total as usize - listed,
+        "every hit is on the page or counted: {line}"
     );
     ct.cancel();
 }
