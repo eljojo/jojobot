@@ -111,28 +111,21 @@ impl Jojobot {
     }
 }
 
-/// **Where a run's zone came from**, as the boot says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ZoneFrom {
-    /// The session sent it on this call.
-    Session,
-    /// The session sent none, and the instance's record holds one.
-    Instance,
-    /// A resumed run keeps the zone it already had.
-    Run,
-    /// Neither the session nor the instance named one: UTC.
-    Default,
-}
-
-impl ZoneFrom {
-    fn token(self) -> &'static str {
-        match self {
-            ZoneFrom::Session => "session",
-            ZoneFrom::Instance => "instance",
-            ZoneFrom::Run => "run",
-            ZoneFrom::Default => "default",
-        }
+jojobot_domain::closed_set! {
+    /// **Where a run's zone came from**, as the boot says it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum ZoneFrom {
+        /// The session sent it on this call.
+        Session => "session",
+        /// The session sent none, and the instance's record holds one.
+        Instance => "instance",
+        /// A resumed run keeps the zone it already had.
+        Run => "run",
+        /// Neither the session nor the instance named one: UTC.
+        Default => "default",
     }
+
+    fn token;
 }
 
 /// **The zone a boot used and where it came from**, for the boot's answer. It
@@ -559,5 +552,23 @@ mod tests {
         assert!(!operator.contains(['\n', '\r']));
         assert!(!operator.contains("  "));
         assert!(body.get("over_budget").is_some(), "{body}");
+    }
+}
+
+#[cfg(test)]
+mod closed_set_words {
+    #[test]
+    fn closed_set_words_zone_from() {
+        use super::ZoneFrom;
+
+        let cases = [
+            (ZoneFrom::Session, "session"),
+            (ZoneFrom::Instance, "instance"),
+            (ZoneFrom::Run, "run"),
+            (ZoneFrom::Default, "default"),
+        ];
+        for (variant, word) in cases {
+            assert_eq!(variant.token(), word);
+        }
     }
 }

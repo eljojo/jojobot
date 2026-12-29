@@ -16,31 +16,27 @@
 
 use super::{FactAddress, MemoryError};
 
-/// Which text of a claim an edit changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextField {
-    /// The claim's words.
-    Content,
-    /// What the claim says underneath.
-    Details,
+crate::closed_set! {
+    /// Which text of a claim an edit changes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TextField {
+        /// The claim's words.
+        Content => "content",
+        /// What the claim says underneath.
+        Details => "details",
+    }
+
+    /// The argument spelling, which is also the key a receipt names it by.
+    pub fn as_str;
+    const ALL;
 }
 
 impl TextField {
-    /// The argument spelling, which is also the key a receipt names it by.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TextField::Content => "content",
-            TextField::Details => "details",
-        }
-    }
-
     /// Read the argument spelling; anything else is not a field of a claim.
     pub fn parse(word: &str) -> Option<Self> {
-        match word {
-            "content" => Some(TextField::Content),
-            "details" => Some(TextField::Details),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_str() == word)
     }
 }
 

@@ -5,46 +5,32 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// The family an operation served.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rail {
-    Memory,
-    Mailboxes,
-    Requests,
-    /// What jojobot keeps of a call that nobody asked it to write: its counts, the lessons it told
-    /// and the moment a charter was read.
-    Bookkeeping,
-}
-
-impl Rail {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Rail::Memory => "memory",
-            Rail::Mailboxes => "mailboxes",
-            Rail::Requests => "requests",
-            Rail::Bookkeeping => "bookkeeping",
-        }
+crate::closed_set! {
+    /// The family an operation served.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Rail {
+        Memory => "memory",
+        Mailboxes => "mailboxes",
+        Requests => "requests",
+        /// What jojobot keeps of a call that nobody asked it to write: its counts, the lessons it told
+        /// and the moment a charter was read.
+        Bookkeeping => "bookkeeping",
     }
+
+    pub fn as_str;
 }
 
-/// What was asked: a write of the memory or of mail; an id looked up and its answer filled in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Write,
-    Lookup,
-    Fill,
-}
-
-impl Operation {
-    pub const ALL: [Operation; 3] = [Operation::Write, Operation::Lookup, Operation::Fill];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Operation::Write => "write",
-            Operation::Lookup => "lookup",
-            Operation::Fill => "fill",
-        }
+crate::closed_set! {
+    /// What was asked: a write of the memory or of mail; an id looked up and its answer filled in.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Operation {
+        Write => "write",
+        Lookup => "lookup",
+        Fill => "fill",
     }
+
+    pub fn as_str;
+    pub const ALL;
 }
 
 /// How an operation ended. A write is `Refused` when it answers an error; a guard's answer that names what stopped the call is an answer, so it is `Ok`. A

@@ -51,51 +51,46 @@ impl std::fmt::Display for MessageId {
     }
 }
 
-/// Where a message sits in its box. **The column is the state** — there is no
-/// separate status field to disagree with it, exactly as a fact's home doc, not
-/// a subject cell, decides whose page it is on.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum MessageState {
-    /// Left, never delivered.
-    New,
-    /// Delivered to a consumer, not yet acted on.
-    Read,
-    /// Acted on. Terminal — archive, never deletion.
-    Processed,
-    /// **Replaced by a later message from the same sender before anybody took
-    /// it** (rule 763). Final, like [`MessageState::Processed`]: it is never
-    /// delivered, never counted as waiting and never listed with the mail that
-    /// is. **It is read off the replacement, not stored**: a message is
-    /// superseded exactly while a replacement that has not been set aside names
-    /// it and it is still `new`, so setting the replacement aside gives the
-    /// original back, and no stored row has to move at an upgrade.
-    Superseded,
+crate::closed_set! {
+    /// Where a message sits in its box. **The column is the state** — there is no
+    /// separate status field to disagree with it, exactly as a fact's home doc, not
+    /// a subject cell, decides whose page it is on.
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        Serialize,
+        Deserialize,
+        schemars::JsonSchema,
+    )]
+    #[serde(rename_all = "lowercase")]
+    pub enum MessageState {
+        /// Left, never delivered.
+        New => "new",
+        /// Delivered to a consumer, not yet acted on.
+        Read => "read",
+        /// Acted on. Terminal — archive, never deletion.
+        Processed => "processed",
+        /// **Replaced by a later message from the same sender before anybody took
+        /// it** (rule 763). Final, like [`MessageState::Processed`]: it is never
+        /// delivered, never counted as waiting and never listed with the mail that
+        /// is. **It is read off the replacement, not stored**: a message is
+        /// superseded exactly while a replacement that has not been set aside names
+        /// it and it is still `new`, so setting the replacement aside gives the
+        /// original back, and no stored row has to move at an upgrade.
+        Superseded => "superseded",
+    }
+
+    /// The wire token — and the column's title on the board.
+    pub fn as_token;
 }
 
 impl MessageState {
-    /// The wire token — and the column's title on the board.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            MessageState::New => "new",
-            MessageState::Read => "read",
-            MessageState::Processed => "processed",
-            MessageState::Superseded => "superseded",
-        }
-    }
-
     /// Whether this state means "still owed work" — the set `read_mailbox`
     /// delivers. `processed` and `superseded` are final, so they are the states
     /// that aren't.
@@ -450,38 +445,33 @@ pub struct Message {
     pub posted_by_session: Option<String>,
 }
 
-/// **How a message left `new`.**
-///
-/// A message moves out of `new` when somebody takes delivery, and there are now
-/// two ways that happens: somebody went to their box, or somebody posted and
-/// their waiting mail came with the answer. Both are real deliveries and both
-/// are owed work.
-///
-/// **It exists because `new` is the only pickup signal a sender has.** Without
-/// this, a sender reading `list_sent` sees `read` and concludes somebody looked
-/// — when what actually happened is that the recipient posted something
-/// unrelated and the mail rode along. Nothing is lost either way, because a
-/// message nobody acted on comes back as a leftover; what would be lost is the
-/// sender's ability to tell "they have seen this" from "it reached them".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum TakenBy {
-    /// Somebody opened their box, or took this one message by id. They were
-    /// looking.
-    Reading,
-    /// The owner posted a message and this came back with the answer. It
-    /// reached them; nobody went looking for it.
-    Posting,
-}
-
-impl TakenBy {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            TakenBy::Reading => "reading",
-            TakenBy::Posting => "posting",
-        }
+crate::closed_set! {
+    /// **How a message left `new`.**
+    ///
+    /// A message moves out of `new` when somebody takes delivery, and there are now
+    /// two ways that happens: somebody went to their box, or somebody posted and
+    /// their waiting mail came with the answer. Both are real deliveries and both
+    /// are owed work.
+    ///
+    /// **It exists because `new` is the only pickup signal a sender has.** Without
+    /// this, a sender reading `list_sent` sees `read` and concludes somebody looked
+    /// — when what actually happened is that the recipient posted something
+    /// unrelated and the mail rode along. Nothing is lost either way, because a
+    /// message nobody acted on comes back as a leftover; what would be lost is the
+    /// sender's ability to tell "they have seen this" from "it reached them".
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    pub enum TakenBy {
+        /// Somebody opened their box, or took this one message by id. They were
+        /// looking.
+        Reading => "reading",
+        /// The owner posted a message and this came back with the answer. It
+        /// reached them; nobody went looking for it.
+        Posting => "posting",
     }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
 }
 
 /// One message as `read_mailbox` delivers it.
@@ -543,26 +533,20 @@ pub fn private_mail(id: &MessageId) -> MemoryError {
     decline("PrivateBox", id, say).into()
 }
 
-/// **What kind of change a message event records.**
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageEventKind {
-    /// A message went from `new` to `read`.
-    Read,
-    /// A message was marked `processed`, again or for the first time.
-    Processed,
-    /// A message was set aside on purpose.
-    Quarantined,
-}
-
-impl MessageEventKind {
-    /// The token the store keeps.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            MessageEventKind::Read => "read",
-            MessageEventKind::Processed => "processed",
-            MessageEventKind::Quarantined => "quarantined",
-        }
+crate::closed_set! {
+    /// **What kind of change a message event records.**
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MessageEventKind {
+        /// A message went from `new` to `read`.
+        Read => "read",
+        /// A message was marked `processed`, again or for the first time.
+        Processed => "processed",
+        /// A message was set aside on purpose.
+        Quarantined => "quarantined",
     }
+
+    /// The token the store keeps.
+    pub fn as_token;
 }
 
 /// **One change of state, as it happened.**

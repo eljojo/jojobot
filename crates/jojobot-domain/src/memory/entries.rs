@@ -345,15 +345,20 @@ pub const DONE: &str = "done";
 /// The state of an entry that no longer applies. It is never `done`.
 pub const DROPPED: &str = "dropped";
 
-/// **What a tick does on this list**: the list's `tick` setting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setting {
-    /// A done entry stays in view at the bottom, in the order things were done.
-    Sink,
-    /// A done entry leaves the open view and stays in the history.
-    Leave,
-    /// A tick records the turn and the entry goes to the end, still open.
-    Back,
+crate::closed_set! {
+    /// **What a tick does on this list**: the list's `tick` setting.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Setting {
+        /// A done entry stays in view at the bottom, in the order things were done.
+        Sink => "sink",
+        /// A done entry leaves the open view and stays in the history.
+        Leave => "leave",
+        /// A tick records the turn and the entry goes to the end, still open.
+        Back => "back",
+    }
+
+    /// The word the setting is spelled with.
+    pub fn as_token;
 }
 
 impl Setting {
@@ -366,49 +371,34 @@ impl Setting {
             _ => Setting::Sink,
         }
     }
-
-    /// The word the setting is spelled with.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Setting::Sink => "sink",
-            Setting::Leave => "leave",
-            Setting::Back => "back",
-        }
-    }
 }
 
-/// **What a tick records.**
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Act {
-    /// The entry is done; on a `back` list the entry takes its turn.
-    Done,
-    /// A done or dropped entry is open again.
-    Undone,
-    /// The entry takes its turn and goes to the end. Only a `back` list.
-    Rotated,
-    /// The entry no longer applies.
-    Dropped,
+crate::closed_set! {
+    /// **What a tick records.**
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Act {
+        /// The entry is done; on a `back` list the entry takes its turn.
+        Done => "done",
+        /// A done or dropped entry is open again.
+        Undone => "undone",
+        /// The entry takes its turn and goes to the end. Only a `back` list.
+        Rotated => "rotated",
+        /// The entry no longer applies.
+        Dropped => "dropped",
+    }
+
+    /// The word the act is spelled with.
+    pub fn as_token;
+    /// Every act, in the order they are named to a caller.
+    pub const ALL;
 }
 
 impl Act {
-    /// Every act, in the order they are named to a caller.
-    pub const ALL: [Act; 4] = [Act::Done, Act::Undone, Act::Rotated, Act::Dropped];
-
     /// The act a word names.
     pub fn of(word: &str) -> Option<Act> {
         Act::ALL
             .into_iter()
             .find(|act| act.as_token() == word.trim())
-    }
-
-    /// The word the act is spelled with.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Act::Done => "done",
-            Act::Undone => "undone",
-            Act::Rotated => "rotated",
-            Act::Dropped => "dropped",
-        }
     }
 }
 

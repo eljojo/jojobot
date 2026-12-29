@@ -2,49 +2,43 @@
 
 use super::*;
 
-/// **Which bag a write of a key was made under**, stored with the write.
-///
-/// A record carries two bags: its own fields, and what it sets on its thing. The
-/// class is the fact that lasts about a write, and whether the write reaches the
-/// thing is a reading of it ([`reaches_the_thing`]). `Legacy` is every write made
-/// before the class was kept: it was an own field, and it reached.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-pub enum WriteClass {
-    /// Written before the class was kept.
-    Legacy,
-    /// Written as one of the record's own fields.
-    Own,
-    /// Written as a setting on the record's thing.
-    Sets,
-    /// **Written as one of the record's own fields after own fields stopped
-    /// reaching their thing.** `Own` is the same key written while they still
-    /// did, and keeps reaching: a thing holds what it held before the change.
-    Stays,
-}
+crate::closed_set! {
+    /// **Which bag a write of a key was made under**, stored with the write.
+    ///
+    /// A record carries two bags: its own fields, and what it sets on its thing. The
+    /// class is the fact that lasts about a write, and whether the write reaches the
+    /// thing is a reading of it ([`reaches_the_thing`]). `Legacy` is every write made
+    /// before the class was kept: it was an own field, and it reached.
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        PartialOrd,
+        Ord,
+        serde::Serialize,
+        serde::Deserialize,
+        schemars::JsonSchema,
+    )]
+    pub enum WriteClass {
+        /// Written before the class was kept.
+        Legacy => "legacy",
+        /// Written as one of the record's own fields.
+        Own => "own",
+        /// Written as a setting on the record's thing.
+        Sets => "sets",
+        /// **Written as one of the record's own fields after own fields stopped
+        /// reaching their thing.** `Own` is the same key written while they still
+        /// did, and keeps reaching: a thing holds what it held before the change.
+        Stays => "stays",
+    }
 
-impl WriteClass {
     /// **The spelling the store keeps.** Nothing outside this process declares
     /// it, so one test pins the three tokens by literal.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            WriteClass::Legacy => "legacy",
-            WriteClass::Own => "own",
-            WriteClass::Sets => "sets",
-            WriteClass::Stays => "stays",
-        }
-    }
+    pub fn as_token;
 }
+
 /// **Whether a write of this class reaches its thing.** The one reading the fold,
 /// the history of a key and the backing of a value all go through. A key written as an own field after own fields stopped
 /// reaching ([`WriteClass::Stays`]) stays on its record; every other class

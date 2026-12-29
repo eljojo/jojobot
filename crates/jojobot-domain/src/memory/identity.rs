@@ -395,40 +395,37 @@ impl std::fmt::Display for FactId {
     }
 }
 
-/// Whether an entity's doc is read on every boot or fetched when the
-/// conversation reaches for it. Tolerant on read — an unknown value means
-/// on-demand, which is the cheap, safe side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Boot {
-    /// Read every boot.
-    Always,
-    /// Fetched when something reaches for it.
-    #[default]
-    OnDemand,
+crate::closed_set! {
+    /// Whether an entity's doc is read on every boot or fetched when the
+    /// conversation reaches for it. Tolerant on read — an unknown value means
+    /// on-demand, which is the cheap, safe side.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    pub enum Boot {
+        /// Read every boot.
+        Always => "always",
+        /// Fetched when something reaches for it.
+        #[default]
+        OnDemand => "on-demand",
+    }
+
+    /// The wire token written to the frontmatter's `boot` field.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Boot {
     /// Parse a caller's token without the stored-value fallback.
     pub fn parse_input(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "always" => Ok(Self::Always),
-            "on-demand" => Ok(Self::OnDemand),
-            other => Err(format!(
+        let other = raw.trim();
+        Self::ALL.into_iter().find(|variant| variant.as_token() == other).ok_or_else(|| {
+            format!(
                 "boot must be `always` or `on-demand`, got '{other}'. `always` marks this entity \
                      as part of the core an assistant loads every session; `on-demand` is the \
                      default. It does not name a mailbox — a bot's box is opened with the bot and is \
                      named for it."
-            )),
-        }
-    }
-
-    /// The wire token written to the frontmatter's `boot` field.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Boot::Always => "always",
-            Boot::OnDemand => "on-demand",
-        }
+            )
+        })
     }
 
     /// Parse a `boot` field; anything but the exact `always` token is on-demand.

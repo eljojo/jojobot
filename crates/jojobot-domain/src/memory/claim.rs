@@ -412,94 +412,88 @@ pub fn check_promotion(
     Ok(())
 }
 
-/// Where a claim came from. The default is [`Provenance::Inference`]: anything
-/// not tied to the user's own words is a hypothesis until confirmed. Stored in
-/// its **own** table column — never folded into the content — so a claim that
-/// happens to end in a marker glyph can't be misread as inference.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Provenance {
-    /// The user said or confirmed it.
-    Testimony,
-    /// **An agent read it out of a system of record**, confidently, and says
-    /// which system and what it read.
-    ///
-    /// Neither of the other two: filing a bank's own statement as a derivation
-    /// makes a system of record read as a guess, and filing it as testimony
-    /// puts words in the user's mouth. **What makes it usable later is the
-    /// attribution** — a claim carrying this must name where it was read
-    /// ([`READ_FROM`]), because *who confirmed it and on what* is the whole
-    /// question a later reader asks.
-    Observation,
-    /// jojobot (or Claude) derived it. Carries no more authority than a guess.
-    #[default]
-    Inference,
+crate::closed_set! {
+    /// Where a claim came from. The default is [`Provenance::Inference`]: anything
+    /// not tied to the user's own words is a hypothesis until confirmed. Stored in
+    /// its **own** table column — never folded into the content — so a claim that
+    /// happens to end in a marker glyph can't be misread as inference.
+    #[derive(
+        Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+    )]
+    #[serde(rename_all = "lowercase")]
+    pub enum Provenance {
+        /// The user said or confirmed it.
+        Testimony => "testimony",
+        /// **An agent read it out of a system of record**, confidently, and says
+        /// which system and what it read.
+        ///
+        /// Neither of the other two: filing a bank's own statement as a derivation
+        /// makes a system of record read as a guess, and filing it as testimony
+        /// puts words in the user's mouth. **What makes it usable later is the
+        /// attribution** — a claim carrying this must name where it was read
+        /// ([`READ_FROM`]), because *who confirmed it and on what* is the whole
+        /// question a later reader asks.
+        Observation => "observation",
+        /// jojobot (or Claude) derived it. Carries no more authority than a guess.
+        #[default]
+        Inference => "inference",
+    }
+
+    /// The wire token this provenance is written and read back as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Provenance {
     /// Parse a caller's token without the stored-value fallback.
     pub fn parse_input(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "testimony" => Ok(Self::Testimony),
-            "observation" => Ok(Self::Observation),
-            "inference" => Ok(Self::Inference),
-            other => Err(format!(
-                "provenance must be 'testimony', 'observation' or 'inference', got '{other}'"
-            )),
-        }
-    }
-
-    /// The wire token this provenance is written and read back as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Provenance::Testimony => "testimony",
-            Provenance::Observation => "observation",
-            Provenance::Inference => "inference",
-        }
+        let other = raw.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == other)
+            .ok_or_else(|| {
+                format!(
+                    "provenance must be 'testimony', 'observation' or 'inference', got '{other}'"
+                )
+            })
     }
 }
 
-/// **How sure anyone is of a claim.** [`Provenance`] answers who backs it;
-/// this answers how sure they are. The two are independent, which is why they
-/// are two fields: the operator stating something first-hand and hedging it has
-/// no honest single-field answer.
-///
-/// **Two values, and it stays two.** Open or settled — not a confidence level,
-/// a score, or a degree. Whether a claim is still open to being wrong is a fact
-/// about it rather than a measurement of it.
-///
-/// All four pairings are legal. Settling is gated on a receipt
-/// ([`check_standing`]) and nothing else, so a derived claim somebody has since
-/// checked or confirmed says exactly that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Standing {
-    /// Nobody is treating this as open to question.
-    Settled,
-    /// Still open to being wrong — a hedge, or an inference nobody confirmed.
-    Open,
+crate::closed_set! {
+    /// **How sure anyone is of a claim.** [`Provenance`] answers who backs it;
+    /// this answers how sure they are. The two are independent, which is why they
+    /// are two fields: the operator stating something first-hand and hedging it has
+    /// no honest single-field answer.
+    ///
+    /// **Two values, and it stays two.** Open or settled — not a confidence level,
+    /// a score, or a degree. Whether a claim is still open to being wrong is a fact
+    /// about it rather than a measurement of it.
+    ///
+    /// All four pairings are legal. Settling is gated on a receipt
+    /// ([`check_standing`]) and nothing else, so a derived claim somebody has since
+    /// checked or confirmed says exactly that.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Standing {
+        /// Nobody is treating this as open to question.
+        Settled => "settled",
+        /// Still open to being wrong — a hedge, or an inference nobody confirmed.
+        Open => "open",
+    }
+
+    /// The wire token this standing is written and read back as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Standing {
     /// Parse a caller's token without the stored-value fallback.
     pub fn parse_input(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "settled" => Ok(Self::Settled),
-            "open" => Ok(Self::Open),
-            other => Err(format!(
-                "standing must be 'settled' or 'open', got '{other}'"
-            )),
-        }
-    }
-
-    /// The wire token this standing is written and read back as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Standing::Settled => "settled",
-            Standing::Open => "open",
-        }
+        let other = raw.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == other)
+            .ok_or_else(|| format!("standing must be 'settled' or 'open', got '{other}'"))
     }
 
     /// What a claim's standing is when nobody said. Derived from provenance
@@ -552,80 +546,58 @@ pub fn check_standing(
     Ok(())
 }
 
-/// The shape of a fact's structured edge — a **closed** set of five, and the
-/// only shapes this milestone writes. The general edges vocabulary
-/// (`receiptOf`, `supersedes`, `derivedFrom`, …) still arrives with the graph
-/// milestone: [`EdgeShape::Connection`] is not that vocabulary arriving early,
-/// because it names no relation at all. It is the shape for a link whose
-/// nature was never recorded.
-///
-/// These exist because ask-across — "which friends are in Shelbyville?", "what's
-/// connected to Duff Fest?" — must never rest on an AI scanning prose. A fact that
-/// puts an entity somewhere, in something, at something, or about something
-/// produces a typed edge **at capture**, so a cross-entity question is an edge
-/// walk instead of fifty sequential reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EdgeShape {
-    /// The subject is somewhere. Object is a [`EntityKind::PLACE`].
-    Location,
-    /// The subject belongs to something. Object is an [`EntityKind::ORG`].
-    Membership,
-    /// The subject was at something. Object is an [`EntityKind::EVENT`].
-    Attendance,
-    /// The subject is about something — the open shape: any kind of object.
-    About,
-    /// **The subject is connected to something, and nobody recorded how.**
+crate::closed_set! {
+    /// The shape of a fact's structured edge — a **closed** set of five, and the
+    /// only shapes this milestone writes. The general edges vocabulary
+    /// (`receiptOf`, `supersedes`, `derivedFrom`, …) still arrives with the graph
+    /// milestone: [`EdgeShape::Connection`] is not that vocabulary arriving early,
+    /// because it names no relation at all. It is the shape for a link whose
+    /// nature was never recorded.
     ///
-    /// Not a weaker `about`, and the distinction is the reason it exists.
-    /// `about` asserts that the record is ABOUT that entity — a claim somebody
-    /// made, and one a reader is entitled to act on. This one admits only that
-    /// a link is there; its nature is deferred, not implied. Filing an unknown
-    /// link as `about` would launder it into an assertion nobody made, and
-    /// everything downstream would read it as one.
-    ///
-    /// Deferred is not absent: the pointer is real and walks like any other
-    /// edge, because an edge that cannot be followed is not an edge.
-    Connection,
-}
-
-impl EdgeShape {
-    /// Every shape, in declaration order.
-    pub const ALL: [EdgeShape; 5] = [
-        EdgeShape::Location,
-        EdgeShape::Membership,
-        EdgeShape::Attendance,
-        EdgeShape::About,
-        EdgeShape::Connection,
-    ];
+    /// These exist because ask-across — "which friends are in Shelbyville?", "what's
+    /// connected to Duff Fest?" — must never rest on an AI scanning prose. A fact that
+    /// puts an entity somewhere, in something, at something, or about something
+    /// produces a typed edge **at capture**, so a cross-entity question is an edge
+    /// walk instead of fifty sequential reads.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum EdgeShape {
+        /// The subject is somewhere. Object is a [`EntityKind::PLACE`].
+        Location => "location" => "location",
+        /// The subject belongs to something. Object is an [`EntityKind::ORG`].
+        Membership => "membership" => "memberOf",
+        /// The subject was at something. Object is an [`EntityKind::EVENT`].
+        Attendance => "attendance" => "attendee",
+        /// The subject is about something — the open shape: any kind of object.
+        About => "about" => "about",
+        /// **The subject is connected to something, and nobody recorded how.**
+        ///
+        /// Not a weaker `about`, and the distinction is the reason it exists.
+        /// `about` asserts that the record is ABOUT that entity — a claim somebody
+        /// made, and one a reader is entitled to act on. This one admits only that
+        /// a link is there; its nature is deferred, not implied. Filing an unknown
+        /// link as `about` would launder it into an assertion nobody made, and
+        /// everything downstream would read it as one.
+        ///
+        /// Deferred is not absent: the pointer is real and walks like any other
+        /// edge, because an edge that cannot be followed is not an edge.
+        // **Not `about`, and not a synonym for it.** schema.org's own word
+        // for a link whose nature is unstated: it relates these two and
+        // says nothing more, which is exactly the claim being made.
+        Connection => "connection" => "relatedTo",
+    }
 
     /// The **input and storage** token — what a caller passes and what the
     /// table's `edges` cell holds.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            EdgeShape::Location => "location",
-            EdgeShape::Membership => "membership",
-            EdgeShape::Attendance => "attendance",
-            EdgeShape::About => "about",
-            EdgeShape::Connection => "connection",
-        }
-    }
-
+    pub fn as_token;
+    /// Every shape, in declaration order.
+    pub const ALL;
     /// A legacy schema.org alias accepted by shape filters. Answers use
     /// [`Self::as_token`] so their shape can be copied into writes.
-    pub fn as_name(self) -> &'static str {
-        match self {
-            EdgeShape::Location => "location",
-            EdgeShape::Membership => "memberOf",
-            EdgeShape::Attendance => "attendee",
-            EdgeShape::About => "about",
-            // **Not `about`, and not a synonym for it.** schema.org's own word
-            // for a link whose nature is unstated: it relates these two and
-            // says nothing more, which is exactly the claim being made.
-            EdgeShape::Connection => "relatedTo",
-        }
-    }
+    also pub fn as_name;
+}
 
+impl EdgeShape {
     /// Parse a shape token. Strict, like [`EntityKind::from_token`]: an unknown
     /// shape has no safe fallback — guessing one would file an edge the user
     /// never drew.
@@ -691,58 +663,69 @@ impl Edge {
     }
 }
 
-/// A fact's lifecycle state. Lifecycle is a **status flip**, never a deletion:
-/// an id is never destroyed while anything might reference or re-derive it.
-///
-/// **There is no `negated`.** A refutation is an ordinary
-/// [`update_fact`](Memory::update_fact) that rewrites the content to state the
-/// negative truth — "does NOT play the theremin" is a fact like any other, and
-/// it reads back as the current truth rather than as a flag beside a claim the
-/// reader then has to adjudicate. That is fix-the-source; a card is what is so
-/// today, and the journal keeps the history.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum FactStatus {
-    /// The current truth.
-    #[default]
-    Active,
-    /// **Out of the default read, reachable by pointer — one switch for
-    /// every reason a claim stops being current.**
+crate::closed_set! {
+    /// A fact's lifecycle state. Lifecycle is a **status flip**, never a deletion:
+    /// an id is never destroyed while anything might reference or re-derive it.
     ///
-    /// One value where there used to be two: a claim a later one replaced,
-    /// and a claim taken back because it should never have stood. Both are
-    /// the same shape from a reader's side — a row kept so references
-    /// survive, marked so a default search does not surface it — and
-    /// nothing downstream needed to tell them apart. The one place that
-    /// tried, [`graph::walk`](crate::memory::graph::walk)'s taken-back flag,
-    /// got it wrong for exactly one of the two, silently: a link from a
-    /// replaced claim came back unflagged. That asymmetry was the defect;
-    /// one switch removes it rather than fixing it in one more place.
-    ///
-    /// **Why it stopped being current is a note, in words.** [`Fact::details`]
-    /// carries it, exactly as it carries any other nuance, and never as a
-    /// negative rewrite of the claim itself — a negative is sayable as an
-    /// ordinary fact about the world, never as the shape a correction takes.
-    /// A replacement, when there is one, is an ordinary new record whose
-    /// [`Fact::derived_from`] names this one: no new pointer, the one this
-    /// store already walks both ways.
-    ///
-    /// **Arrives two ways.** An ordinary [`update_fact`](Memory::update_fact)
-    /// sets it when a claim changed or was never true and something says so
-    /// now; [`Memory::retract`] sets it one-way, through its own dedicated
-    /// account (see [`check_retractable`]), for a claim with no replacement.
-    /// Either way, nothing takes a row back out of it.
-    Archived,
+    /// **There is no `negated`.** A refutation is an ordinary
+    /// [`update_fact`](Memory::update_fact) that rewrites the content to state the
+    /// negative truth — "does NOT play the theremin" is a fact like any other, and
+    /// it reads back as the current truth rather than as a flag beside a claim the
+    /// reader then has to adjudicate. That is fix-the-source; a card is what is so
+    /// today, and the journal keeps the history.
+    #[derive(
+        Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+    )]
+    #[serde(rename_all = "lowercase")]
+    pub enum FactStatus {
+        /// The current truth.
+        #[default]
+        Active => "active",
+        /// **Out of the default read, reachable by pointer — one switch for
+        /// every reason a claim stops being current.**
+        ///
+        /// One value where there used to be two: a claim a later one replaced,
+        /// and a claim taken back because it should never have stood. Both are
+        /// the same shape from a reader's side — a row kept so references
+        /// survive, marked so a default search does not surface it — and
+        /// nothing downstream needed to tell them apart. The one place that
+        /// tried, [`graph::walk`](crate::memory::graph::walk)'s taken-back flag,
+        /// got it wrong for exactly one of the two, silently: a link from a
+        /// replaced claim came back unflagged. That asymmetry was the defect;
+        /// one switch removes it rather than fixing it in one more place.
+        ///
+        /// **Why it stopped being current is a note, in words.** [`Fact::details`]
+        /// carries it, exactly as it carries any other nuance, and never as a
+        /// negative rewrite of the claim itself — a negative is sayable as an
+        /// ordinary fact about the world, never as the shape a correction takes.
+        /// A replacement, when there is one, is an ordinary new record whose
+        /// [`Fact::derived_from`] names this one: no new pointer, the one this
+        /// store already walks both ways.
+        ///
+        /// **Arrives two ways.** An ordinary [`update_fact`](Memory::update_fact)
+        /// sets it when a claim changed or was never true and something says so
+        /// now; [`Memory::retract`] sets it one-way, through its own dedicated
+        /// account (see [`check_retractable`]), for a claim with no replacement.
+        /// Either way, nothing takes a row back out of it.
+        Archived => "archived",
+    }
+
+    /// The wire token this status is written and read back as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl FactStatus {
     /// Parse a caller's token without the stored-value fallback.
     pub fn parse_input(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "active" => Ok(Self::Active),
-            "archived" => Ok(Self::Archived),
+        let word = raw.trim();
+        if let Some(status) = Self::ALL
+            .into_iter()
+            .find(|status| status.as_token() == word)
+        {
+            return Ok(status);
+        }
+        match word {
             "negated" => Err(
                 "there is no 'negated' status: to record that something is NOT so, archive the \
                  claim (status: 'archived', with a note saying why) and capture the replacement. \
@@ -752,22 +735,13 @@ impl FactStatus {
                     .to_string(),
             ),
             "superseded" | "retracted" => Err(format!(
-                "there is no '{}' status: it is 'archived' now, whether the claim changed or \
+                "there is no '{word}' status: it is 'archived' now, whether the claim changed or \
                      was never true. A note on the record says which, and a replacement, if there \
                      is one, is an ordinary new fact naming this one as derived_from.",
-                raw.trim(),
             )),
             other => Err(format!(
                 "status must be 'active' or 'archived', got '{other}'"
             )),
-        }
-    }
-
-    /// The wire token this status is written and read back as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            FactStatus::Active => "active",
-            FactStatus::Archived => "archived",
         }
     }
 }

@@ -5,33 +5,20 @@ use crate::attention::{Due, Owes, Unreadable, owes_as, unreadable_because};
 use crate::memory::readiness::{Ask, Blocker, Subject, Why, Work};
 use crate::memory::review;
 
-/// Why a thing owes nothing on the day asked about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum LeftOut {
-    NotDueYet,
-    NotYetOpened,
-    /// Done, or ended by the word its keys take.
-    Finished,
-    /// It holds none of the keys a day is worked out from.
-    NoSchedule,
-}
-
-impl LeftOut {
-    pub const ALL: [LeftOut; 4] = [
-        LeftOut::NotDueYet,
-        LeftOut::NotYetOpened,
-        LeftOut::Finished,
-        LeftOut::NoSchedule,
-    ];
-
-    pub fn token(self) -> &'static str {
-        match self {
-            LeftOut::NotDueYet => "not_due_yet",
-            LeftOut::NotYetOpened => "not_yet_opened",
-            LeftOut::Finished => "finished",
-            LeftOut::NoSchedule => "no_schedule",
-        }
+crate::closed_set! {
+    /// Why a thing owes nothing on the day asked about.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum LeftOut {
+        NotDueYet => "not_due_yet",
+        NotYetOpened => "not_yet_opened",
+        /// Done, or ended by the word its keys take.
+        Finished => "finished",
+        /// It holds none of the keys a day is worked out from.
+        NoSchedule => "no_schedule",
     }
+
+    pub fn token;
+    pub const ALL;
 }
 
 /// **The questions that need more of a thing than its values**, asked of the things a

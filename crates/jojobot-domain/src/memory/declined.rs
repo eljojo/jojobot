@@ -90,31 +90,27 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("WeekOfUsageWritten", Change),
 ];
 
-/// **Who fixes a refusal.** Without it a caller retries for ever what will never change, or gives
-/// up on what would have passed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FixBy {
-    /// The same call may succeed.
-    Retry,
-    /// The call has to change, and the refusal says how.
-    Change,
-    /// Stored damage, or a decision only a person can make.
-    Person,
+crate::closed_set! {
+    /// **Who fixes a refusal.** Without it a caller retries for ever what will never change, or gives
+    /// up on what would have passed.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FixBy {
+        /// The same call may succeed.
+        Retry => "retry",
+        /// The call has to change, and the refusal says how.
+        Change => "change",
+        /// Stored damage, or a decision only a person can make.
+        Person => "person",
+    }
+
+    /// The word on the wire.
+    pub fn as_token;
 }
 
 impl FixBy {
     /// The key the word is served under. It sorts ahead of `how_to_proceed`, so the word is read
     /// before the prose.
     pub const KEY: &'static str = "fix_by";
-
-    /// The word on the wire.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            FixBy::Retry => "retry",
-            FixBy::Change => "change",
-            FixBy::Person => "person",
-        }
-    }
 }
 
 /// What a refusal hands the caller, so that acting on it costs no second read.

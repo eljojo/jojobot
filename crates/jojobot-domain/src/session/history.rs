@@ -6,99 +6,56 @@ use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// **Which change a record is of.** The token is what the store keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum ChangeKind {
-    /// The run began. Its value is the focus it began with.
-    Begin,
-    /// An entry was appended. Its value is the entry's id.
-    Entry,
-    /// The newest entry was rewritten. Its value is the entry's id.
-    AmendLast,
-    /// An automatic beat was rewritten. Its value is the entry's id.
-    AmendBeat,
-    /// The focus was set. Its value is the new focus.
-    Focus,
-    /// The zone was set or cleared. A cleared zone has no value.
-    Timezone,
-    /// The runtime agent hosting the run was recorded.
-    Agent,
-    /// The day the run states was set or cleared. A cleared day has no value.
-    StatedDay,
-    /// The wrap window was opened, offered or cleared. Its value is `offered` or
-    /// `open`, never the code.
-    WrapWindow,
-    /// The run was closed or walked back. Its value is the state it moved to.
-    State,
-    /// What the run has been served was set back to nothing. Its value is the
-    /// total it held at the reset. An answer served adds to the total and is
-    /// not a change of its own.
-    ServedReset,
-    /// The key the run works through changed. It never has a value.
-    Key,
-    /// The charter was told. Its value is the moment.
-    CharterTold,
-}
-
-impl ChangeKind {
-    /// Every kind, in the order the run can first meet them.
-    pub const ALL: [ChangeKind; 13] = [
-        ChangeKind::Begin,
-        ChangeKind::Entry,
-        ChangeKind::AmendLast,
-        ChangeKind::AmendBeat,
-        ChangeKind::Focus,
-        ChangeKind::Timezone,
-        ChangeKind::Agent,
-        ChangeKind::StatedDay,
-        ChangeKind::WrapWindow,
-        ChangeKind::State,
-        ChangeKind::ServedReset,
-        ChangeKind::Key,
-        ChangeKind::CharterTold,
-    ];
+crate::closed_set! {
+    /// **Which change a record is of.** The token is what the store keeps.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+    pub enum ChangeKind {
+        /// The run began. Its value is the focus it began with.
+        Begin => "begin" => "focus",
+        /// An entry was appended. Its value is the entry's id.
+        Entry => "entry" => JOURNAL,
+        /// The newest entry was rewritten. Its value is the entry's id.
+        AmendLast => "amend_last" => JOURNAL,
+        /// An automatic beat was rewritten. Its value is the entry's id.
+        AmendBeat => "amend_beat" => JOURNAL,
+        /// The focus was set. Its value is the new focus.
+        Focus => "focus" => "focus",
+        /// The zone was set or cleared. A cleared zone has no value.
+        Timezone => "timezone" => "timezone",
+        /// The runtime agent hosting the run was recorded.
+        Agent => "agent" => "agent",
+        /// The day the run states was set or cleared. A cleared day has no value.
+        StatedDay => "stated_day" => "stated_day",
+        /// The wrap window was opened, offered or cleared. Its value is `offered` or
+        /// `open`, never the code.
+        WrapWindow => "wrap_window" => "wrap_window",
+        /// The run was closed or walked back. Its value is the state it moved to.
+        State => "state" => "state",
+        /// What the run has been served was set back to nothing. Its value is the
+        /// total it held at the reset. An answer served adds to the total and is
+        /// not a change of its own.
+        ServedReset => "served_reset" => "served_chars",
+        /// The key the run works through changed. It never has a value.
+        Key => "key" => "key",
+        /// The charter was told. Its value is the moment.
+        CharterTold => "charter_told" => "charter_told",
+    }
 
     /// The token the store keeps.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            ChangeKind::Begin => "begin",
-            ChangeKind::Entry => "entry",
-            ChangeKind::AmendLast => "amend_last",
-            ChangeKind::AmendBeat => "amend_beat",
-            ChangeKind::Focus => "focus",
-            ChangeKind::Timezone => "timezone",
-            ChangeKind::Agent => "agent",
-            ChangeKind::StatedDay => "stated_day",
-            ChangeKind::WrapWindow => "wrap_window",
-            ChangeKind::State => "state",
-            ChangeKind::ServedReset => "served_reset",
-            ChangeKind::Key => "key",
-            ChangeKind::CharterTold => "charter_told",
-        }
-    }
-
-    /// Parse a stored token; `None` for one this build does not know.
-    pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_token() == token)
-    }
-
+    pub fn as_token;
+    /// Every kind, in the order the run can first meet them.
+    pub const ALL;
     /// **The field of the run this change is a change of**, which is the name
     /// `history` takes on a session. A run's starting focus is a change of its
     /// focus, and the three that write a journal entry are changes of the
     /// journal.
-    pub fn field(self) -> &'static str {
-        match self {
-            ChangeKind::Begin | ChangeKind::Focus => "focus",
-            ChangeKind::Entry | ChangeKind::AmendLast | ChangeKind::AmendBeat => JOURNAL,
-            ChangeKind::Timezone => "timezone",
-            ChangeKind::Agent => "agent",
-            ChangeKind::StatedDay => "stated_day",
-            ChangeKind::WrapWindow => "wrap_window",
-            ChangeKind::State => "state",
-            ChangeKind::ServedReset => "served_chars",
-            ChangeKind::Key => "key",
-            ChangeKind::CharterTold => "charter_told",
-        }
+    also pub fn field;
+}
+
+impl ChangeKind {
+    /// Parse a stored token; `None` for one this build does not know.
+    pub fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_token() == token)
     }
 }
 

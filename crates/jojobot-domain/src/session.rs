@@ -197,43 +197,39 @@ impl std::fmt::Display for EntryId {
     }
 }
 
-/// Where a session sits. **The column is the state**, exactly as it is for a
-/// message — no second field to disagree with it.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum SessionState {
-    /// Running, or at least never closed.
-    Active,
-    /// Closed by the bot itself, story told. Terminal.
-    Wrapped,
-    /// Closed by the sweep: it stopped without telling its story. Terminal, and
-    /// deliberately not the same word as `wrapped` — the difference between them
-    /// is the whole point of having two.
-    Abandoned,
+crate::closed_set! {
+    /// Where a session sits. **The column is the state**, exactly as it is for a
+    /// message — no second field to disagree with it.
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        Serialize,
+        Deserialize,
+        schemars::JsonSchema,
+    )]
+    #[serde(rename_all = "lowercase")]
+    pub enum SessionState {
+        /// Running, or at least never closed.
+        Active => "active",
+        /// Closed by the bot itself, story told. Terminal.
+        Wrapped => "wrapped",
+        /// Closed by the sweep: it stopped without telling its story. Terminal, and
+        /// deliberately not the same word as `wrapped` — the difference between them
+        /// is the whole point of having two.
+        Abandoned => "abandoned",
+    }
+
+    /// The wire token — and the column's title on the board.
+    pub fn as_token;
 }
 
 impl SessionState {
-    /// The wire token — and the column's title on the board.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            SessionState::Active => "active",
-            SessionState::Wrapped => "wrapped",
-            SessionState::Abandoned => "abandoned",
-        }
-    }
-
     /// Whether this state is an end. **A closed session takes no more entries**,
     /// whichever end it reached — no append, no amend, no focus change, no
     /// second close.

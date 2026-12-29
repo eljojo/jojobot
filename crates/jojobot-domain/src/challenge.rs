@@ -46,40 +46,29 @@ pub const MAX_WRONG: u32 = 3;
 /// How many characters a code has, drawn from the handle alphabet.
 pub const CODE_LEN: usize = 8;
 
-/// **Where a challenge stands.** A challenge past [`WINDOW`] is expired by the
-/// clock and stays `issued` in the store: nothing writes at the moment a window
-/// ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChallengeState {
-    /// Waiting for its code.
-    Issued,
-    /// Its code was presented and a voucher was given. It never grants again.
-    Redeemed,
-    /// A newer request for the same bot took its place.
-    Replaced,
-    /// Too many wrong codes were presented.
-    Void,
+crate::closed_set! {
+    /// **Where a challenge stands.** A challenge past [`WINDOW`] is expired by the
+    /// clock and stays `issued` in the store: nothing writes at the moment a window
+    /// ends.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ChallengeState {
+        /// Waiting for its code.
+        Issued => "issued",
+        /// Its code was presented and a voucher was given. It never grants again.
+        Redeemed => "redeemed",
+        /// A newer request for the same bot took its place.
+        Replaced => "replaced",
+        /// Too many wrong codes were presented.
+        Void => "void",
+    }
+
+    /// The word the state is stored and read back as.
+    pub fn as_token;
+    /// Every state.
+    pub const ALL;
 }
 
 impl ChallengeState {
-    /// Every state.
-    pub const ALL: [ChallengeState; 4] = [
-        ChallengeState::Issued,
-        ChallengeState::Redeemed,
-        ChallengeState::Replaced,
-        ChallengeState::Void,
-    ];
-
-    /// The word the state is stored and read back as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            ChallengeState::Issued => "issued",
-            ChallengeState::Redeemed => "redeemed",
-            ChallengeState::Replaced => "replaced",
-            ChallengeState::Void => "void",
-        }
-    }
-
     /// The state a stored word names, exactly.
     pub fn from_token(token: &str) -> Option<Self> {
         Self::ALL

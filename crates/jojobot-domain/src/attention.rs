@@ -125,42 +125,38 @@ pub const DUE_ON: &str = "due_on";
 /// ([`crate::memory::classes_for_write`]).
 pub const COMPUTED_KEYS: [&str; 4] = [OUTCOME, LAST_CHECK_IN, COUNTS_FROM, DUE_ON];
 
-/// **What a check-in found, and whether the cycle is consumed.**
-///
-/// Three rather than two, because *it happened* and *it did not happen and the
-/// cycle moves on anyway* are different facts about the same schedule, and the
-/// difference is only readable later if it was recorded at the time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    /// It happened. The cycle advances.
-    Ran,
-    /// It did not happen, and the cycle advances as if it had. The record says
-    /// plainly that it did not, which is what makes a skipped cycle
-    /// distinguishable from a completed one in the history.
-    Skipped,
-    /// **The cycle is not consumed.** The rhythm comes back at its own date and
-    /// is acted on again, so nothing about the schedule moves.
-    Snoozed,
+crate::closed_set! {
+    /// **What a check-in found, and whether the cycle is consumed.**
+    ///
+    /// Three rather than two, because *it happened* and *it did not happen and the
+    /// cycle moves on anyway* are different facts about the same schedule, and the
+    /// difference is only readable later if it was recorded at the time.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Outcome {
+        /// It happened. The cycle advances.
+        Ran => "ran",
+        /// It did not happen, and the cycle advances as if it had. The record says
+        /// plainly that it did not, which is what makes a skipped cycle
+        /// distinguishable from a completed one in the history.
+        Skipped => "skipped",
+        /// **The cycle is not consumed.** The rhythm comes back at its own date and
+        /// is acted on again, so nothing about the schedule moves.
+        Snoozed => "snoozed",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    /// Every outcome there is, for a refusal that has to offer them.
+    pub const ALL;
 }
 
 impl Outcome {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Outcome::Ran => "ran",
-            Outcome::Skipped => "skipped",
-            Outcome::Snoozed => "snoozed",
-        }
-    }
-
     /// The outcome a token names, or nothing when it names none.
     pub fn of_token(token: &str) -> Option<Outcome> {
-        match token.trim() {
-            "ran" => Some(Outcome::Ran),
-            "skipped" => Some(Outcome::Skipped),
-            "snoozed" => Some(Outcome::Snoozed),
-            _ => None,
-        }
+        let token = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == token)
     }
 
     /// **Does this outcome consume the cycle** — the one property that
@@ -171,54 +167,46 @@ impl Outcome {
             Outcome::Snoozed => false,
         }
     }
-
-    /// Every outcome there is, for a refusal that has to offer them.
-    pub const ALL: [Outcome; 3] = [Outcome::Ran, Outcome::Skipped, Outcome::Snoozed];
 }
 
-/// **Which date the next cycle counts from**, when a check-in lands after the
-/// day it was due.
-///
-/// A rhythm that names none takes the default for its cadence
-/// ([`Cadence::default_advances_from`]), as this module's header describes.
-/// The two answers diverge whenever the check-in is not on the due day: a late
-/// check-in puts the next due day later under `CheckInDate` than under
-/// `DueDate`, and an early one puts it earlier, with no clamp on either. For a
-/// calendar rule a late check-in diverges only when at least one whole
-/// occurrence of the rule falls between the due day and the check-in day. A
-/// caller who needs the other answer may name one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdvancesFrom {
-    /// From the date it fell due. A check-in a week late still puts the next
-    /// one a cadence after the ORIGINAL date — which keeps a weekly loop on
-    /// its day of the week, and which can leave the next one already in the
-    /// past.
-    DueDate,
-    /// From the date the check-in happened. The schedule drifts with the
-    /// doing, and the next one is always a whole cadence away.
-    CheckInDate,
+crate::closed_set! {
+    /// **Which date the next cycle counts from**, when a check-in lands after the
+    /// day it was due.
+    ///
+    /// A rhythm that names none takes the default for its cadence
+    /// ([`Cadence::default_advances_from`]), as this module's header describes.
+    /// The two answers diverge whenever the check-in is not on the due day: a late
+    /// check-in puts the next due day later under `CheckInDate` than under
+    /// `DueDate`, and an early one puts it earlier, with no clamp on either. For a
+    /// calendar rule a late check-in diverges only when at least one whole
+    /// occurrence of the rule falls between the due day and the check-in day. A
+    /// caller who needs the other answer may name one.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum AdvancesFrom {
+        /// From the date it fell due. A check-in a week late still puts the next
+        /// one a cadence after the ORIGINAL date — which keeps a weekly loop on
+        /// its day of the week, and which can leave the next one already in the
+        /// past.
+        DueDate => "due_date",
+        /// From the date the check-in happened. The schedule drifts with the
+        /// doing, and the next one is always a whole cadence away.
+        CheckInDate => "check_in_date",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    /// Both choices, for a refusal that has to offer them.
+    pub const ALL;
 }
 
 impl AdvancesFrom {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            AdvancesFrom::DueDate => "due_date",
-            AdvancesFrom::CheckInDate => "check_in_date",
-        }
-    }
-
     /// The choice a token names, or nothing when it names none.
     pub fn of_token(token: &str) -> Option<AdvancesFrom> {
-        match token.trim() {
-            "due_date" => Some(AdvancesFrom::DueDate),
-            "check_in_date" => Some(AdvancesFrom::CheckInDate),
-            _ => None,
-        }
+        let token = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == token)
     }
-
-    /// Both choices, for a refusal that has to offer them.
-    pub const ALL: [AdvancesFrom; 2] = [AdvancesFrom::DueDate, AdvancesFrom::CheckInDate];
 
     /// **The one place the default is written**: a calendar rule counts from the
     /// day it fell due, which keeps "the 1st of every month" on the 1st, and a

@@ -41,49 +41,50 @@ mod testing;
 /// for a subgraph nobody can read.
 pub const MAX_DEPTH: usize = 5;
 
-/// **What a key filter is asked OF**, which is two different questions under
-/// one shape.
-///
-/// *Which friends have eaten three or more donuts* is about what each friend
-/// HOLDS — the newest write of the key, or the total when the key is a counter.
-/// *Which visits cost more than fifty* is about occurrences, and no folding
-/// answers it: it wants the individual record.
-///
-/// **They were one question once and the answer was the record's**, which made
-/// the first question quietly unanswerable: it returned the friends holding a
-/// single record saying three and left out the friend with three records of
-/// one. It returned rows and read like an answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Scope {
-    /// **What the thing holds**, over its writes folded together — the same map
-    /// the type question is asked of. The default, because it is the question a
-    /// caller asking about a THING is asking.
-    #[default]
-    Thing,
-    /// **What one record says.** An object is selected when a single record of
-    /// its answers every filter of this scope, and it arrives carrying the
-    /// records that answered.
-    Record,
+crate::closed_set! {
+    /// **What a key filter is asked OF**, which is two different questions under
+    /// one shape.
+    ///
+    /// *Which friends have eaten three or more donuts* is about what each friend
+    /// HOLDS — the newest write of the key, or the total when the key is a counter.
+    /// *Which visits cost more than fifty* is about occurrences, and no folding
+    /// answers it: it wants the individual record.
+    ///
+    /// **They were one question once and the answer was the record's**, which made
+    /// the first question quietly unanswerable: it returned the friends holding a
+    /// single record saying three and left out the friend with three records of
+    /// one. It returned rows and read like an answer.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum Scope {
+        /// **What the thing holds**, over its writes folded together — the same map
+        /// the type question is asked of. The default, because it is the question a
+        /// caller asking about a THING is asking.
+        #[default]
+        Thing => "thing",
+        /// **What one record says.** An object is selected when a single record of
+        /// its answers every filter of this scope, and it arrives carrying the
+        /// records that answered.
+        Record => "record",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Scope {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Scope::Thing => "thing",
-            Scope::Record => "record",
-        }
-    }
-
     /// The scope a word names. A word left out is the thing.
     pub fn asked(word: Option<&str>) -> Result<Scope, MemoryError> {
-        match word.map_or("", str::trim) {
-            "" | "thing" => Ok(Scope::Thing),
-            "record" => Ok(Scope::Record),
-            other => Err(MemoryError::InvalidQuery(format!(
-                "scope must be thing or record, got '{other}'"
-            ))),
+        let word = word.map_or("", str::trim);
+        if word.is_empty() {
+            return Ok(Self::default());
         }
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == word)
+            .ok_or_else(|| {
+                MemoryError::InvalidQuery(format!("scope must be thing or record, got '{word}'"))
+            })
     }
 }
 
@@ -437,40 +438,41 @@ impl Default for Include {
     }
 }
 
-/// **Which end of an edge a walk leaves by.**
-///
-/// An edge is written on the record that draws it, so the two directions are
-/// two different questions. From a person, `Out` reaches the party they are
-/// attending. From the party, `In` reaches its guests. A walk that could only
-/// go one way would answer half the questions and give no sign of the half it
-/// dropped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Direction {
-    /// The edges this object's own records draw.
-    #[default]
-    Out,
-    /// The edges other objects' records draw AT this one.
-    In,
+crate::closed_set! {
+    /// **Which end of an edge a walk leaves by.**
+    ///
+    /// An edge is written on the record that draws it, so the two directions are
+    /// two different questions. From a person, `Out` reaches the party they are
+    /// attending. From the party, `In` reaches its guests. A walk that could only
+    /// go one way would answer half the questions and give no sign of the half it
+    /// dropped.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum Direction {
+        /// The edges this object's own records draw.
+        #[default]
+        Out => "out",
+        /// The edges other objects' records draw AT this one.
+        In => "in",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Direction {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Direction::Out => "out",
-            Direction::In => "in",
-        }
-    }
-
     /// The direction a token names, or nothing when it names none.
     pub fn asked(word: Option<&str>) -> Result<Direction, MemoryError> {
-        match word.map_or("", str::trim) {
-            "" | "out" => Ok(Direction::Out),
-            "in" => Ok(Direction::In),
-            other => Err(MemoryError::InvalidQuery(format!(
-                "direction must be out or in, got '{other}'"
-            ))),
+        let word = word.map_or("", str::trim);
+        if word.is_empty() {
+            return Ok(Self::default());
         }
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == word)
+            .ok_or_else(|| {
+                MemoryError::InvalidQuery(format!("direction must be out or in, got '{word}'"))
+            })
     }
 }
 

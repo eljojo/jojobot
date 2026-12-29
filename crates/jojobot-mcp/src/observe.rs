@@ -23,43 +23,30 @@ pub const VERSION: &str = crate::SERVER_VERSION;
 /// from the next, as `ping` serves it.
 pub const BUILD: &str = env!("JOJOBOT_BUILD");
 
-/// **How a call ended**, in the words a scraper's label holds: answered, or
-/// refused with the word that says who fixes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CallEnd {
-    /// The verb answered.
-    Answered,
-    /// Refused, and the same call may succeed.
-    Retry,
-    /// Refused, and the call itself must change.
-    Change,
-    /// Refused, and only a person can fix it.
-    Person,
-    /// Refused with no word, or with a word that is none of the three.
-    Refused,
+jojobot_domain::closed_set! {
+    /// **How a call ended**, in the words a scraper's label holds: answered, or
+    /// refused with the word that says who fixes it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum CallEnd {
+        /// The verb answered.
+        Answered => "answered",
+        /// Refused, and the same call may succeed.
+        Retry => FixBy::Retry.as_token(),
+        /// Refused, and the call itself must change.
+        Change => FixBy::Change.as_token(),
+        /// Refused, and only a person can fix it.
+        Person => FixBy::Person.as_token(),
+        /// Refused with no word, or with a word that is none of the three.
+        Refused => "refused",
+    }
+
+    /// The word on the label.
+    pub fn as_str;
+    /// Every word a call can end with, so a reader can hold a label to the set.
+    pub const ALL;
 }
 
 impl CallEnd {
-    /// Every word a call can end with, so a reader can hold a label to the set.
-    pub const ALL: [CallEnd; 5] = [
-        CallEnd::Answered,
-        CallEnd::Retry,
-        CallEnd::Change,
-        CallEnd::Person,
-        CallEnd::Refused,
-    ];
-
-    /// The word on the label.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CallEnd::Answered => "answered",
-            CallEnd::Retry => FixBy::Retry.as_token(),
-            CallEnd::Change => FixBy::Change.as_token(),
-            CallEnd::Person => FixBy::Person.as_token(),
-            CallEnd::Refused => "refused",
-        }
-    }
-
     /// **The end of a call as the store counts it.** The word a refusal carries
     /// is text in an answer, so it is matched against the three the build
     /// writes, and anything else is a plain refusal.
@@ -76,16 +63,20 @@ impl CallEnd {
     }
 }
 
-/// The requested shape of recall. Argument values never become labels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecallShape {
-    Subject,
-    SubjectFacts,
-    Kind,
-    View,
-    Follow,
-    Records,
-    Selection,
+jojobot_domain::closed_set! {
+    /// The requested shape of recall. Argument values never become labels.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum RecallShape {
+        Subject => "subject",
+        SubjectFacts => "subject_facts",
+        Kind => "kind",
+        View => "view",
+        Follow => "follow",
+        Records => "records",
+        Selection => "selection",
+    }
+
+    pub fn as_str;
 }
 
 impl RecallShape {
@@ -114,18 +105,6 @@ impl RecallShape {
             Self::Kind
         } else {
             Self::Selection
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Subject => "subject",
-            Self::SubjectFacts => "subject_facts",
-            Self::Kind => "kind",
-            Self::View => "view",
-            Self::Follow => "follow",
-            Self::Records => "records",
-            Self::Selection => "selection",
         }
     }
 }
@@ -177,5 +156,43 @@ mod tests {
     fn the_words_on_the_label_are_pinned() {
         let words: Vec<&str> = CallEnd::ALL.iter().map(|end| end.as_str()).collect();
         assert_eq!(words, ["answered", "retry", "change", "person", "refused"]);
+    }
+}
+
+#[cfg(test)]
+mod closed_set_words {
+    #[test]
+    fn closed_set_words_call_end() {
+        use super::CallEnd;
+
+        let cases = [
+            (CallEnd::Answered, "answered"),
+            (CallEnd::Retry, "retry"),
+            (CallEnd::Change, "change"),
+            (CallEnd::Person, "person"),
+            (CallEnd::Refused, "refused"),
+        ];
+        assert_eq!(CallEnd::ALL, cases.map(|(variant, _)| variant));
+        for (variant, word) in cases {
+            assert_eq!(variant.as_str(), word);
+        }
+    }
+
+    #[test]
+    fn closed_set_words_recall_shape() {
+        use super::RecallShape;
+
+        let cases = [
+            (RecallShape::Subject, "subject"),
+            (RecallShape::SubjectFacts, "subject_facts"),
+            (RecallShape::Kind, "kind"),
+            (RecallShape::View, "view"),
+            (RecallShape::Follow, "follow"),
+            (RecallShape::Records, "records"),
+            (RecallShape::Selection, "selection"),
+        ];
+        for (variant, word) in cases {
+            assert_eq!(variant.as_str(), word);
+        }
     }
 }

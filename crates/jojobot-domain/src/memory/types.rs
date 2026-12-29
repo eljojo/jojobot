@@ -54,128 +54,129 @@ mod field_checks;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 
-/// **What a key is declared to hold.**
-///
-/// The smallest set that makes filtering, sorting and joining real. A list is
-/// deliberately not here: it is a shape, not a value, and nothing needs one yet.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-pub enum ValueType {
-    /// Anything at all. The default, and the honest answer for prose.
-    Text,
-    /// A number to sort or compare by.
-    Number,
-    /// A civil date, in the one spelling this project uses everywhere else.
-    Date,
-    /// **A span, as ONE value**: two civil dates with a slash between them,
-    /// `2026-04-18/2026-04-25`.
+crate::closed_set! {
+    /// **What a key is declared to hold.**
     ///
-    /// One key rather than two, because two keys cannot say they belong
-    /// together — a thing carrying a start and no end reads as a thing with a
-    /// key missing rather than as a span nobody finished, and every question
-    /// about the span has to know both key names. A date carries no slash, so
-    /// the spelling cannot be read two ways.
-    DateRange,
-    /// **One calendar day or one ISO week**: `2026-10-19` or `2026-W43`. The
-    /// period a plan covers, in one value because a plan covers one of the two
-    /// and never a span. The week is the ISO one: it starts on a Monday, and
-    /// week 53 exists only in a year that has it.
-    Period,
-    /// Yes or no.
-    Boolean,
-    /// **Another entity, of a named kind.** The declaration makes the key
-    /// walkable by its own name and checks the kind on the write; the value is
-    /// a link whether or not the key was declared. This is what makes a
-    /// cross-entity question answerable from a type's own fields.
-    Reference,
-    /// **A line saying which things are wanted**, in the expression a recall's
-    /// `where` takes. It must parse, so a view holding one is never saved
-    /// unreadable, and a handle written in it is stored as the permanent id the
-    /// thing wears (see [`super::mention::bound_expression`]).
-    Expression,
+    /// The smallest set that makes filtering, sorting and joining real. A list is
+    /// deliberately not here: it is a shape, not a value, and nothing needs one yet.
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        PartialOrd,
+        Ord,
+        serde::Serialize,
+        serde::Deserialize,
+        schemars::JsonSchema,
+    )]
+    pub enum ValueType {
+        /// Anything at all. The default, and the honest answer for prose.
+        Text => "text",
+        /// A number to sort or compare by.
+        Number => "number",
+        /// A civil date, in the one spelling this project uses everywhere else.
+        Date => "date",
+        /// **A span, as ONE value**: two civil dates with a slash between them,
+        /// `2026-04-18/2026-04-25`.
+        ///
+        /// One key rather than two, because two keys cannot say they belong
+        /// together — a thing carrying a start and no end reads as a thing with a
+        /// key missing rather than as a span nobody finished, and every question
+        /// about the span has to know both key names. A date carries no slash, so
+        /// the spelling cannot be read two ways.
+        DateRange => "date_range",
+        /// **One calendar day or one ISO week**: `2026-10-19` or `2026-W43`. The
+        /// period a plan covers, in one value because a plan covers one of the two
+        /// and never a span. The week is the ISO one: it starts on a Monday, and
+        /// week 53 exists only in a year that has it.
+        Period => "period",
+        /// Yes or no.
+        Boolean => "boolean",
+        /// **Another entity, of a named kind.** The declaration makes the key
+        /// walkable by its own name and checks the kind on the write; the value is
+        /// a link whether or not the key was declared. This is what makes a
+        /// cross-entity question answerable from a type's own fields.
+        Reference => "reference",
+        /// **A line saying which things are wanted**, in the expression a recall's
+        /// `where` takes. It must parse, so a view holding one is never saved
+        /// unreadable, and a handle written in it is stored as the permanent id the
+        /// thing wears (see [`super::mention::bound_expression`]).
+        Expression => "expression",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    const ALL;
 }
 
-/// **How a key's writes come down to the one value the key holds.**
-///
-/// A thing's fields are its writes folded together, and until now every key
-/// folded the one way: the newest write wins. That leaves a running total to
-/// the agent, which has to read the history, add it up and write the answer
-/// back — so the arithmetic lives in whichever session last touched the key
-/// rather than in the software, and two sessions can disagree about it.
-///
-/// **It is a property of the KEY, declared once, and never of a write.** On the
-/// write, two callers can disagree about the same key — one adding, one
-/// replacing — and the value quietly means two things with nothing to say which.
-/// A key IS a counter or it is not.
-///
-/// **This is not an aggregation language and must not become one.** There is
-/// one aggregating fold beyond the default because there is one case for one,
-/// and the next belongs here when a second real case arrives (rule 106).
-/// [`Fold::Describes`] is not an aggregation: it is the absence of one.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-pub enum Fold {
-    /// The newest write wins. **The default, and it needs no declaration**
-    /// (rule 9): a key nobody has declared folds this way, which is how every
-    /// key folded before there was a choice.
-    #[default]
-    Newest,
-    /// **A counter: the writes add up.** Three writes of one read back as
-    /// three, and how many times the key was written is still the log's
-    /// own answer — the projection changes, what is stored does not.
-    Sum,
-    /// **A label on one record, which never folds onto the thing.** The key
-    /// says something about the claim that carries it — where it was read, what
-    /// it is for, whether it is marked to ride a boot — and wearing it on the
-    /// thing the claim is about reads as the thing's own property. The claim
-    /// keeps the key and a read of the record still sees it; only the thing's
-    /// folded fields lose it.
+crate::closed_set! {
+    /// **How a key's writes come down to the one value the key holds.**
     ///
-    /// **Declared by the build, never by a caller** (rule 360): a bot that
-    /// could declare it could stop any key folding for everybody. See
-    /// [`validate_type`].
-    Describes,
+    /// A thing's fields are its writes folded together, and until now every key
+    /// folded the one way: the newest write wins. That leaves a running total to
+    /// the agent, which has to read the history, add it up and write the answer
+    /// back — so the arithmetic lives in whichever session last touched the key
+    /// rather than in the software, and two sessions can disagree about it.
+    ///
+    /// **It is a property of the KEY, declared once, and never of a write.** On the
+    /// write, two callers can disagree about the same key — one adding, one
+    /// replacing — and the value quietly means two things with nothing to say which.
+    /// A key IS a counter or it is not.
+    ///
+    /// **This is not an aggregation language and must not become one.** There is
+    /// one aggregating fold beyond the default because there is one case for one,
+    /// and the next belongs here when a second real case arrives (rule 106).
+    /// [`Fold::Describes`] is not an aggregation: it is the absence of one.
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        PartialOrd,
+        Ord,
+        Default,
+        serde::Serialize,
+        serde::Deserialize,
+        schemars::JsonSchema,
+    )]
+    pub enum Fold {
+        /// The newest write wins. **The default, and it needs no declaration**
+        /// (rule 9): a key nobody has declared folds this way, which is how every
+        /// key folded before there was a choice.
+        #[default]
+        Newest => "newest",
+        /// **A counter: the writes add up.** Three writes of one read back as
+        /// three, and how many times the key was written is still the log's
+        /// own answer — the projection changes, what is stored does not.
+        Sum => "sum",
+        /// **A label on one record, which never folds onto the thing.** The key
+        /// says something about the claim that carries it — where it was read, what
+        /// it is for, whether it is marked to ride a boot — and wearing it on the
+        /// thing the claim is about reads as the thing's own property. The claim
+        /// keeps the key and a read of the record still sees it; only the thing's
+        /// folded fields lose it.
+        ///
+        /// **Declared by the build, never by a caller** (rule 360): a bot that
+        /// could declare it could stop any key folding for everybody. See
+        /// [`validate_type`].
+        Describes => "describes",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Fold {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Fold::Newest => "newest",
-            Fold::Sum => "sum",
-            Fold::Describes => "describes",
-        }
-    }
-
     /// The fold a token names, or nothing when it names none.
     pub fn of_token(token: &str) -> Option<Fold> {
-        match token.trim() {
-            "newest" => Some(Fold::Newest),
-            "sum" => Some(Fold::Sum),
-            "describes" => Some(Fold::Describes),
-            _ => None,
-        }
+        let token = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == token)
     }
 }
 
@@ -349,33 +350,12 @@ pub fn list_holds(value: &str, item: &str) -> bool {
 }
 
 impl ValueType {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            ValueType::Text => "text",
-            ValueType::Number => "number",
-            ValueType::Date => "date",
-            ValueType::DateRange => "date_range",
-            ValueType::Period => "period",
-            ValueType::Boolean => "boolean",
-            ValueType::Reference => "reference",
-            ValueType::Expression => "expression",
-        }
-    }
-
     /// The type a token names, or nothing when it names none.
     pub fn of_token(token: &str) -> Option<ValueType> {
-        match token.trim() {
-            "text" => Some(ValueType::Text),
-            "number" => Some(ValueType::Number),
-            "date" => Some(ValueType::Date),
-            "date_range" => Some(ValueType::DateRange),
-            "period" => Some(ValueType::Period),
-            "boolean" => Some(ValueType::Boolean),
-            "reference" => Some(ValueType::Reference),
-            "expression" => Some(ValueType::Expression),
-            _ => None,
-        }
+        let token = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == token)
     }
 
     /// **Whether a value holds what this key was declared to hold.**
@@ -417,53 +397,50 @@ impl ValueType {
     }
 }
 
-/// **Where a type came from.**
-///
-/// Two values, because there are two writers: the software ships a type, or a
-/// caller declares one. It is a property of the type and never something a
-/// caller states — it is read off how the declaration arrived (rule 9).
-///
-/// It is what the protection reads. A list of protected names would be an
-/// enumeration somebody has to maintain, and it would go stale on the day a
-/// type is added to it (rule 106).
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-pub enum Origin {
-    /// The software declared it. **Closed**: a caller cannot replace it, and
-    /// changing it is a code change.
-    Shipped,
-    /// A caller declared it. Theirs to redeclare, replace and reshape.
-    #[default]
-    Declared,
+crate::closed_set! {
+    /// **Where a type came from.**
+    ///
+    /// Two values, because there are two writers: the software ships a type, or a
+    /// caller declares one. It is a property of the type and never something a
+    /// caller states — it is read off how the declaration arrived (rule 9).
+    ///
+    /// It is what the protection reads. A list of protected names would be an
+    /// enumeration somebody has to maintain, and it would go stale on the day a
+    /// type is added to it (rule 106).
+    #[derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        PartialOrd,
+        Ord,
+        Default,
+        serde::Serialize,
+        serde::Deserialize,
+        schemars::JsonSchema,
+    )]
+    pub enum Origin {
+        /// The software declared it. **Closed**: a caller cannot replace it, and
+        /// changing it is a code change.
+        Shipped => "shipped",
+        /// A caller declared it. Theirs to redeclare, replace and reshape.
+        #[default]
+        Declared => "declared",
+    }
+
+    /// The token this reads and writes as.
+    pub fn as_token;
+    const ALL;
 }
 
 impl Origin {
-    /// The token this reads and writes as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            Origin::Shipped => "shipped",
-            Origin::Declared => "declared",
-        }
-    }
-
     /// The origin a token names, or nothing when it names none.
     pub fn of_token(token: &str) -> Option<Origin> {
-        match token.trim() {
-            "shipped" => Some(Origin::Shipped),
-            "declared" => Some(Origin::Declared),
-            _ => None,
-        }
+        let token = token.trim();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.as_token() == token)
     }
 }
 

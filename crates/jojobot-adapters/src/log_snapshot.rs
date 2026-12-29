@@ -40,62 +40,39 @@ fn unreadable(error: impl std::fmt::Display) -> LogError {
     LogError::Store(error.to_string())
 }
 
-/// **Why a boot did not use the snapshot the log holds.** A skip is never silent:
-/// each one is counted, logged with its name, and the boot replays from zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Skip {
-    /// The log holds no snapshot.
-    NoneHeld,
-    /// The snapshot's format is not the one this build reads.
-    Format,
-    /// The shape of the State changed: the build reads a different projection.
-    Fingerprint,
-    /// The snapshot is of another log.
-    Identity,
-    /// The log's representation epoch moved on.
-    Epoch,
-    /// An erasure reaches the snapshot's covered positions.
-    Erasure,
-    /// The stored length is not the blob's length.
-    Length,
-    /// The blob does not match its checksum.
-    Checksum,
-    /// The snapshot is not tied to a completed batch of the log.
-    Boundary,
-    /// The blob does not read as this build's State.
-    Unreadable,
+jojobot_domain::closed_set! {
+    /// **Why a boot did not use the snapshot the log holds.** A skip is never silent:
+    /// each one is counted, logged with its name, and the boot replays from zero.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Skip {
+        /// The log holds no snapshot.
+        NoneHeld => "none_held",
+        /// The snapshot's format is not the one this build reads.
+        Format => "format",
+        /// The shape of the State changed: the build reads a different projection.
+        Fingerprint => "fingerprint",
+        /// The snapshot is of another log.
+        Identity => "identity",
+        /// The log's representation epoch moved on.
+        Epoch => "epoch",
+        /// An erasure reaches the snapshot's covered positions.
+        Erasure => "erasure",
+        /// The stored length is not the blob's length.
+        Length => "length",
+        /// The blob does not match its checksum.
+        Checksum => "checksum",
+        /// The snapshot is not tied to a completed batch of the log.
+        Boundary => "boundary",
+        /// The blob does not read as this build's State.
+        Unreadable => "unreadable",
+    }
+
+    /// The name the boot line and the metric carry.
+    pub const fn name;
+    pub const ALL;
 }
 
 impl Skip {
-    pub const ALL: [Skip; 10] = [
-        Skip::NoneHeld,
-        Skip::Format,
-        Skip::Fingerprint,
-        Skip::Identity,
-        Skip::Epoch,
-        Skip::Erasure,
-        Skip::Length,
-        Skip::Checksum,
-        Skip::Boundary,
-        Skip::Unreadable,
-    ];
-
-    /// The name the boot line and the metric carry.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Skip::NoneHeld => "none_held",
-            Skip::Format => "format",
-            Skip::Fingerprint => "fingerprint",
-            Skip::Identity => "identity",
-            Skip::Epoch => "epoch",
-            Skip::Erasure => "erasure",
-            Skip::Length => "length",
-            Skip::Checksum => "checksum",
-            Skip::Boundary => "boundary",
-            Skip::Unreadable => "unreadable",
-        }
-    }
-
     /// **Where this reason sits in [`Skip::ALL`] and in the counters.** An
     /// exhaustive match, so a variant added to the enum has to be placed here
     /// before the crate builds, and a place past the end of `ALL` fails the count
@@ -346,3 +323,28 @@ async fn publish(
 mod shape;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod closed_set_words {
+    #[test]
+    fn closed_set_words_skip() {
+        use super::Skip;
+
+        let cases = [
+            (Skip::NoneHeld, "none_held"),
+            (Skip::Format, "format"),
+            (Skip::Fingerprint, "fingerprint"),
+            (Skip::Identity, "identity"),
+            (Skip::Epoch, "epoch"),
+            (Skip::Erasure, "erasure"),
+            (Skip::Length, "length"),
+            (Skip::Checksum, "checksum"),
+            (Skip::Boundary, "boundary"),
+            (Skip::Unreadable, "unreadable"),
+        ];
+        assert_eq!(Skip::ALL, cases.map(|(variant, _)| variant));
+        for (variant, word) in cases {
+            assert_eq!(variant.name(), word);
+        }
+    }
+}

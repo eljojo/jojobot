@@ -38,42 +38,27 @@ pub const PARENT: &str = "parent";
 /// The key a voucher holds its state under.
 pub const STATE: &str = "state";
 
-/// **Where a voucher stands.** A held voucher has no expiry: it ends by being
-/// spent, voided or left in escrow past the pickup window, never by a clock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoucherState {
-    /// Written by the engine and not yet taken up by its holder.
-    Issued,
-    /// Taken up: its holder may present it.
-    Held,
-    /// Surrendered to jojobot by a graceful wrap, waiting for a successor.
-    Escrow,
-    /// Presented for its act. It never grants again.
-    Spent,
-    /// Taken back, or replaced. It never grants again.
-    Void,
-}
-
-impl VoucherState {
-    /// Every state, in the order a voucher moves through them.
-    pub const ALL: [VoucherState; 5] = [
-        VoucherState::Issued,
-        VoucherState::Held,
-        VoucherState::Escrow,
-        VoucherState::Spent,
-        VoucherState::Void,
-    ];
+crate::closed_set! {
+    /// **Where a voucher stands.** A held voucher has no expiry: it ends by being
+    /// spent, voided or left in escrow past the pickup window, never by a clock.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum VoucherState {
+        /// Written by the engine and not yet taken up by its holder.
+        Issued => "issued",
+        /// Taken up: its holder may present it.
+        Held => "held",
+        /// Surrendered to jojobot by a graceful wrap, waiting for a successor.
+        Escrow => "escrow",
+        /// Presented for its act. It never grants again.
+        Spent => "spent",
+        /// Taken back, or replaced. It never grants again.
+        Void => "void",
+    }
 
     /// The word the state is stored and read back as.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            VoucherState::Issued => "issued",
-            VoucherState::Held => "held",
-            VoucherState::Escrow => "escrow",
-            VoucherState::Spent => "spent",
-            VoucherState::Void => "void",
-        }
-    }
+    pub fn as_token;
+    /// Every state, in the order a voucher moves through them.
+    pub const ALL;
 }
 
 /// The right of the root voucher: the one the operator's code grants to a
