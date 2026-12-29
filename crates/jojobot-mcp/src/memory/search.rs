@@ -367,7 +367,7 @@ mod tests {
         let ask = |include_mail: bool| {
             with_args(
                 search_args(),
-                json!({"query": "kiln","include_mail": include_mail}),
+                json!({"query": "kiln","include_mail": include_mail,"sid": TEST_SID}),
             )
         };
         let with_mail = json_of(
@@ -791,7 +791,7 @@ mod tests {
                     "search",
                     with_args(
                         search_args(),
-                        json!({"query": "damper","provenance": "testimony","include_mail": true}),
+                        json!({"query": "damper","provenance": "testimony","include_mail": true,"sid": TEST_SID}),
                     ),
                 )
                 .await
@@ -822,7 +822,7 @@ mod tests {
                     "search",
                     with_args(
                         search_args(),
-                        json!({"query": "damper","kind": "person","include_mail": true}),
+                        json!({"query": "damper","kind": "person","include_mail": true,"sid": TEST_SID}),
                     ),
                 )
                 .await

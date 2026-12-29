@@ -974,3 +974,22 @@ async fn a_typed_search_that_leaves_mail_out_names_the_argument_it_was_sent() {
         assert!(!mail.contains(other), "{answer}");
     }
 }
+
+/// **A search with no sid can reach no mail and no run, and says so.** Both answers name the
+/// call that gives a sid. The same search with a sid searches both.
+#[tokio::test]
+async fn a_search_with_no_sid_says_it_searched_no_mail_and_no_run() {
+    let jojobot = handler_shipped();
+    let asked = json!({"query": "damper", "include_mail": true});
+    let without = answer_args(&jojobot, with_args(search_args(), asked.clone())).await;
+    let mut signed = asked;
+    signed["sid"] = json!(writing_as(&jojobot));
+    let with = answer_args(&jojobot, with_args(search_args(), signed)).await;
+    for part in ["mail", "sessions"] {
+        assert_eq!(without[part]["searched"], false, "{without}");
+        let said = without[part].to_string();
+        assert!(said.contains("start_here"), "{without}");
+        assert_eq!(with[part]["searched"], true, "{with}");
+        assert!(with[part]["note"].is_null(), "{with}");
+    }
+}

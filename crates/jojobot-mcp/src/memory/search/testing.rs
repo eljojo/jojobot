@@ -3,7 +3,9 @@
 use super::*;
 use crate::harness::{handler, json_of};
 
-pub(crate) async fn search_body(handler: &Jojobot, args: Value) -> Value {
+/// A search as a booted session makes it: a call with no sid searches no mail.
+pub(crate) async fn search_body(handler: &Jojobot, mut args: Value) -> Value {
+    args["sid"] = json!(crate::harness::writing_as(handler));
     json_of(&handler.call("search", args).await.expect("search answers"))
 }
 

@@ -1,6 +1,7 @@
 //! **What a search says beside its hits**: what it looked through and what it left out, and what
 //! a reader of them should know. Each note is told once a run in the same words.
 
+use jojobot_domain::mailbox::visibility::MailReader;
 use jojobot_domain::memory::words::sharing_a_word;
 use jojobot_query_api::words;
 
@@ -51,7 +52,7 @@ impl Shown<'_> {
                 "searched": no_mail.is_none(),
                 "not_searched": no_mail.is_none().then_some(MAIL_NEVER_SEARCHED),
             },
-            "sessions": { "searched": true },
+            "sessions": { "searched": query.asked_by.is_some() },
         });
         let recovery = recovery(saving);
         let corpus = if query.include_history {
@@ -59,7 +60,12 @@ impl Shown<'_> {
         } else {
             CURRENT_WORDINGS
         };
-        let looked_at = [("mail", no_mail), ("corpus", Some(corpus))];
+        let no_runs = query.asked_by.is_none().then_some(NO_SID_NO_RUNS);
+        let looked_at = [
+            ("mail", no_mail),
+            ("sessions", no_runs),
+            ("corpus", Some(corpus)),
+        ];
         let looked_at = looked_at.into_iter();
         let mut layers: Vec<_> = looked_at
             .filter_map(|(key, text)| Some(note_in(key, Weight::Always, text?, recovery)))
@@ -198,6 +204,10 @@ impl Shown<'_> {
         let query = self.query;
         let reasons = [
             (query.mail.is_none(), MAIL_NOT_ASKED),
+            (
+                matches!(query.mail, Some(MailReader::Nobody)),
+                NO_SID_NO_MAIL,
+            ),
             (query.is_fact_scoped(), MAIL_IS_NO_CLAIM),
             (matches!(query.typed, Some((_, true))), MAIL_FITS_NO_TYPE),
             (query.typed.is_some(), MAIL_HAS_NO_KEYS),
@@ -213,6 +223,10 @@ impl Shown<'_> {
 const MAIL_NOT_ASKED: &str = "mail was not searched, because this call did not ask for it — that \
     is the default. Pass include_mail: true to search messages too, which is how you find your \
     own outbox or a report in your own box or below you on the reports_to chain.";
+const NO_SID_NO_MAIL: &str = "mail was not searched, because this call sent no sid, so no bot \
+    is asking and there is no mail it may see. Send the sid that start_here returns.";
+const NO_SID_NO_RUNS: &str = "past runs were not searched, because this call sent no sid, and a \
+    search reads only the runs of the bot that asks. Send the sid that start_here returns.";
 const MAIL_IS_NO_CLAIM: &str = "this query filters on a property only a fact has (status, \
     provenance, standing, subject or edge), so it is a question about facts — messages, entities \
     and prose are all out of it.";
