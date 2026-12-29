@@ -7,6 +7,7 @@
 
 use serde_json::json;
 
+use super::chart::reporting_to;
 use super::dsl::Story;
 
 #[tokio::test]
@@ -48,12 +49,18 @@ async fn list_sent_counts_the_damage_in_a_box_it_cannot_show_and_names_none_of_i
 }
 
 /// **The report of unreadable mail names only the mailboxes that hold some.** A
-/// caller who sees every box reads one entry, not one entry for each box.
+/// caller who sees two boxes and has damage in one reads one entry.
 #[tokio::test]
 async fn list_sent_names_no_mailbox_that_has_nothing_unreadable() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:sigma", "Sigma").await;
     s.add("bot:marge", "Marge").await;
+    let chief = story.as_bot("bot:assistant").await;
+    for report in ["bot:sigma", "bot:marge"] {
+        chief
+            .call("capture", reporting_to(report, "bot:otto"))
+            .await;
+    }
     s.post("sigma", "Filed", "This one reads fine.").await;
     s.post("marge", "Also filed", "So does this one.").await;
 

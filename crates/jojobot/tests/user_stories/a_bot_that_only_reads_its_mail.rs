@@ -27,6 +27,7 @@ async fn reading_one_message_of_its_own_box_renews_the_role_the_run_holds() {
     let story = Story::begin_on_the_real_lease("bot:otto").await;
     let s = story.session().await;
     s.add("bot:gamma", "Gamma").await;
+    s.add("bot:delta", "Delta").await;
     let message = s.post("gamma", "The route", "Take the long way.").await;
 
     let (booted, holder) = story
@@ -50,7 +51,7 @@ async fn reading_one_message_of_its_own_box_renews_the_role_the_run_holds() {
         .restarted_on_a_lease_of_a_clock_ahead_by(minutes(45), minutes(10))
         .await;
     let holder = later.session_carried_from(&holder).await;
-    let watcher = later.session().await;
+    let watcher = later.as_bot("bot:delta").await;
     let before = claimed_at(&watcher).await;
 
     holder
