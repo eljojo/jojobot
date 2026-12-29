@@ -35,7 +35,8 @@ fn linked(handle: &str, by_id: &HashMap<&EntityId, &Entity>) -> String {
 pub(crate) fn board(dir: &Directory<'_>, project: &Entity) -> String {
     let (now, by_id) = (dir.now, &dir.by_id);
     let inputs = BTreeMap::from([("project".to_string(), project.id.to_string())]);
-    let answer = match pages::answer_named_view(dir, BOARD_VIEW, &inputs) {
+    let answer = match pages::answer_named_view(dir.state, now, Some(dir.rows), BOARD_VIEW, &inputs)
+    {
         Ok(answer) => answer,
         Err(page) => return page,
     };

@@ -287,7 +287,7 @@ pub(crate) async fn node(
     // **Who works on a piece of work, and who has**, rolled up from everything
     // under it. Only work and projects carry it.
     if matches!(entity.kind, EntityKind::WORK | EntityKind::PROJECT) {
-        generic.push_str(&working_on_section(&state, &thing, by_id));
+        generic.push_str(&working_on_section(&dir, &thing));
     }
     // **A bot's place in the org chart**: the chain it reports through and the
     // bots that report to it, read from the colleagues view.
@@ -309,7 +309,13 @@ pub(crate) async fn node(
     // definition rather than over it: a reader has to see which question they
     // asked before they read what it came back with.
     if entity.kind == EntityKind::VIEW {
-        let answer = answer_named_view(&dir, entity.id.as_str(), &asked.inputs);
+        let answer = answer_named_view(
+            &state,
+            &now,
+            Some(&entities),
+            entity.id.as_str(),
+            &asked.inputs,
+        );
         generic.push_str(&answer.map_or_else(|page| page, |answer| answer_table(&answer, by_id)));
     }
     generic.push_str(&history_section(&thing, asked.history.as_deref()));
@@ -383,13 +389,9 @@ pub(crate) async fn node(
 /// below, dated, each linking to its row on the bot's page. Whether a
 /// declaration is live is the moment's own answer; a bot that
 /// only wrote to the work is not here, because only a declaration counts.
-fn working_on_section(
-    state: &PageState,
-    thing: &Thing<'_>,
-    by_id: &HashMap<&EntityId, &Entity>,
-) -> String {
+fn working_on_section(dir: &Directory<'_>, thing: &Thing<'_>) -> String {
+    let by_id = &dir.by_id;
     let declarations = declarations(thing.now, &thing.and_all_below());
-    let day_of = home::day_of_in_the_instance_zone(state, thing.now);
     let link = |id: &EntityId| match by_id.get(id) {
         Some(found) => tree::anchor(found, by_id, &format!("{}/", id.as_str())),
         None => escape(id.as_str()),
@@ -430,7 +432,7 @@ fn working_on_section(
              <tr><th>Day</th><th>Bot</th><th>On</th><th>Session</th></tr>\n",
         );
         for d in past {
-            let day = d.at.map_or(String::new(), &day_of);
+            let day = d.at.map_or(String::new(), |at| dir.day(at));
             out.push_str(&format!(
                 "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
                 escape(&day),
@@ -917,7 +919,9 @@ fn how_known(facts: &[Fact], backing: &BTreeMap<String, FieldBacking>, key: &str
 /// ⛔️ **It writes nothing and takes no delivery.** Looking at a view cannot move a message, mark
 /// anything read, or open a session. It reaches everything unowned and nothing owned.
 pub(crate) fn answer_named_view<'m>(
-    dir: &Directory<'m>,
+    state: &PageState,
+    now: &'m Moment,
+    rows: Option<&[Entity]>,
     handle: &str,
     sent: &BTreeMap<String, String>,
 ) -> Result<Answered<'m>, String> {
@@ -926,10 +930,23 @@ pub(crate) fn answer_named_view<'m>(
         let why = escape(why);
         format!("<h2>{HEADING}</h2>\n{form}<p>This view cannot be run: {why}</p>\n")
     };
-    let now = dir.now;
-    let answer = run_view(now, &EntityId(handle.into()), sent, &dir.state.clock)
+    let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock)
         .map_err(|error| cannot("", &error.to_string()))?;
-    let form = inputs_form(&answer.inputs, sent, dir.rows);
+    // Only an input that names a kind offers things, so a caller with no rows reads them here.
+    let listed;
+    let known = match rows {
+        Some(rows) => rows,
+        None if answer
+            .inputs
+            .iter()
+            .any(|input| matches!(input.ty, view_inputs::InputType::Kind(_))) =>
+        {
+            listed = now.listed(None);
+            &listed
+        }
+        None => &[],
+    };
+    let form = inputs_form(&answer.inputs, sent, known);
     let (query, picked, dropped) = match answer.outcome {
         ViewOutcome::NeedsInputs => {
             return Err(format!(

@@ -10,6 +10,7 @@
 //! it. It is read for every thing in one pass of the store's scan, so a page of
 //! many things costs one read and not one for each.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
@@ -51,8 +52,8 @@ pub(crate) struct Directory<'m> {
     pub(crate) now: &'m Moment,
     pub(crate) rows: &'m [Entity],
     pub(crate) by_id: HashMap<&'m EntityId, &'m Entity>,
-    /// A moment as the day it fell on in the instance's zone, read once for a page.
-    day: Box<dyn Fn(Timestamp) -> String>,
+    /// Made by [`Self::day`], at most once for a page.
+    day: OnceCell<Box<dyn Fn(Timestamp) -> String>>,
 }
 
 /// A thing that stands, as a listing shows it.
@@ -70,8 +71,14 @@ impl<'m> Directory<'m> {
             now,
             rows,
             by_id,
-            day: Box::new(day_of_in_the_instance_zone(state, now)),
+            day: OnceCell::new(),
         }
+    }
+
+    /// [`day_of_in_the_instance_zone`], made at the first day the page shows.
+    pub(crate) fn day(&self, at: Timestamp) -> String {
+        let made = || Box::new(day_of_in_the_instance_zone(self.state, self.now)) as Box<_>;
+        self.day.get_or_init(made)(at)
     }
 
     pub(crate) fn anchor(&self, row: &Entity, label: &str) -> String {
@@ -148,7 +155,7 @@ fn listing(dir: &Directory<'_>, id: &str, lines: &[&Line<'_>]) -> String {
                 ("p", dir.anchor(line.row, &path)),
                 ("k", pages::escape(line.row.kind.as_token())),
                 ("n", inside.unwrap_or_else(|| "—".to_string())),
-                ("d", line.newest.map_or("—".to_string(), &dir.day)),
+                ("d", line.newest.map_or("—".to_string(), |at| dir.day(at))),
             ]
         })
         .collect();
@@ -171,7 +178,7 @@ fn kind_box(dir: &Directory<'_>, kind: &str, members: &[&Line<'_>]) -> String {
         list.push_str(&format!(
             "<li><span class=\"t\">{}</span><span class=\"m\">{}</span></li>\n",
             dir.anchor(line.row, &line.row.name),
-            line.newest.map_or(String::new(), &dir.day),
+            line.newest.map_or(String::new(), |at| dir.day(at)),
         ));
     }
     list.push_str("</ul>\n");
@@ -196,7 +203,13 @@ fn kind_box(dir: &Directory<'_>, kind: &str, members: &[&Line<'_>]) -> String {
 /// **The box of what is due**, from the due view run as its page runs it. A view
 /// that cannot be run puts its words in the box instead.
 fn due_box(dir: &Directory<'_>) -> String {
-    match pages::answer_named_view(dir, "view:due", &BTreeMap::new()) {
+    match pages::answer_named_view(
+        dir.state,
+        dir.now,
+        Some(dir.rows),
+        "view:due",
+        &BTreeMap::new(),
+    ) {
         Err(why) => shell::boxed_as("due", true, "due", "", &why),
         Ok(answer) => {
             let mut list = String::from("<ul>\n");
