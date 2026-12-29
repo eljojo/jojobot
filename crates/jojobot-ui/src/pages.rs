@@ -34,8 +34,19 @@ pub(crate) async fn index(
     State(state): State<PageState>,
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
-    let read = state.queries.moment().map(|now| (now.listed(None), now));
-    let (entities, now) = match read {
+    let read = state.queries.moment().and_then(|now| {
+        let picked = now.pick(&graph::Selection {
+            roots: true,
+            ..Default::default()
+        })?;
+        let roots = picked
+            .things
+            .iter()
+            .map(|object| now.one_of(object).map(|thing| thing.row))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((now.listed(None), roots, now))
+    });
+    let (entities, roots, now) = match read {
         Ok(read) => read,
         Err(err) => return unreadable(err),
     };
@@ -55,9 +66,17 @@ pub(crate) async fn index(
     }
     unreachable.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let roots = roots
+        .iter()
+        .filter(|root| {
+            unreachable
+                .binary_search_by(|entity| entity.id.cmp(&root.id))
+                .is_err()
+        })
+        .collect();
     let mut body = format!(
         "<h1>Index of /</h1>\n{}",
-        home::body(&state, &now, &entities, &sort)
+        home::body(&state, &now, &entities, roots, &sort)
     );
     body.push_str(&damaged(&unreachable, &by_id));
 

@@ -261,7 +261,13 @@ fn due_box(state: &PageState, now: &Moment, by_id: &HashMap<&EntityId, &Entity>)
 
 /// **Everything the homepage lists**: the roots, the kind boxes and the due box,
 /// or the page that says the store could not be read.
-pub fn body(state: &PageState, now: &Moment, entities: &[Entity], sort: &Sort) -> String {
+pub fn body(
+    state: &PageState,
+    now: &Moment,
+    entities: &[Entity],
+    roots: Vec<&Entity>,
+    sort: &Sort,
+) -> String {
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let standing = standing(entities);
 
@@ -280,11 +286,6 @@ pub fn body(state: &PageState, now: &Moment, entities: &[Entity], sort: &Sort) -
         .collect();
     boxes.push(due_box(state, now, &by_id));
 
-    let roots: Vec<&Entity> = standing
-        .iter()
-        .copied()
-        .filter(|e| e.parent.is_none())
-        .collect();
     let roots = ordered(roots, &written, sort.by_write());
     let note = format!("top level · {} things · {}", roots.len(), sort_links("/"));
     let table = listing("roots", &roots, &inside, &written, &by_id, &day_of);
