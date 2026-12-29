@@ -5,7 +5,10 @@ use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::memory_with_views;
 use jiff::civil::Date;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
+use jojobot_domain::log::claims::import::EntityRow;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_domain::testing::*;
 
@@ -538,4 +541,79 @@ async fn the_home_table_sorts_by_write_inside_the_top_box() {
         place(top, &format!("href=\"/{OLD}/\"")) < place(top, &format!("href=\"/{NEW}/\"")),
         "by handle the roots table lists {OLD} first: {top}"
     );
+}
+
+/// Stand `handle` up as written at exactly `at`. No verb takes a moment, so it is
+/// staged as the events a creation records.
+async fn created_at(board: &LogBoard, handle: &str, at: &str) {
+    let key = ObjectId(format!("key-{}", handle.replace(':', "-")));
+    let row = EntityRow {
+        key: key.clone(),
+        handle: handle.into(),
+        kind: "thing".into(),
+        name: handle.into(),
+        source: "the fixture roster".into(),
+        boot: None,
+        parent: None,
+        aliases: Vec::new(),
+        crm: None,
+        prose: String::new(),
+        badge: Some(key.0),
+        archived: None,
+        merged_into: None,
+        taken_in: None,
+    };
+    let at = at.parse().expect("a moment");
+    let events = entity_change_events(&row, EntityChange::Created, at, None);
+    board.stack.harness.submit_events(events).await;
+}
+
+/// **Equal write times either side of midnight in the instance's zone.** The later
+/// pair stands first, each pair in handle order, and each shows its own day there.
+/// All four moments fall on one day in UTC.
+#[tokio::test]
+async fn equal_write_times_either_side_of_the_instances_midnight_keep_day_and_handle_order() {
+    let board = seeded_log_board().await;
+    let writes = &board.stack.harness.writes;
+    let record = EntityId("topic:instance".into());
+    let _ = writes
+        .add_entity(NewEntity::new(
+            record.clone(),
+            "Our instance",
+            "the operator",
+        ))
+        .await;
+    let mut zone = build_new_fact(record, "the zone", Date::constant(2026, 3, 1));
+    zone.fields = [("timezone".to_string(), "America/New_York".to_string())].into();
+    zone.sets = ["timezone".to_string()].into();
+    writes.capture(zone).await.expect("the zone is written");
+    // Staged against handle order, so arrival order cannot pass for it.
+    for handle in ["thing:kappa", "thing:epsilon"] {
+        created_at(&board, handle, "2026-03-05T04:59:00Z").await;
+    }
+    for handle in ["thing:tau", "thing:omega"] {
+        created_at(&board, handle, "2026-03-05T05:01:00Z").await;
+    }
+
+    for path in ["/?sort=written", "/ui/kind/thing/?sort=written"] {
+        let page = page_over_the_log(&board, path).await;
+        let table = if path.starts_with("/ui") {
+            &page[..]
+        } else {
+            top_box(&page)
+        };
+        let found = [
+            ("thing:omega", "2026-03-05"),
+            ("thing:tau", "2026-03-05"),
+            ("thing:epsilon", "2026-03-04"),
+            ("thing:kappa", "2026-03-04"),
+        ]
+        .map(|(handle, day)| {
+            let at = place(table, &format!("href=\"/{handle}/\""));
+            let row = table[at..].split("</tr>").next().unwrap_or_default();
+            assert!(row.contains(day), "{path}: {handle} is dated {day}: {row}");
+            at
+        });
+        assert!(found.is_sorted(), "{path}: {found:?}: {table}");
+    }
 }
