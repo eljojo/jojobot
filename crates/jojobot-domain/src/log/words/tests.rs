@@ -9,6 +9,7 @@ use crate::log::projection::Memory;
 use crate::log::sessions::{SessionEvent, Started};
 use crate::log::{ObjectId, RecordId, RunId, SessionCardId};
 use crate::mailbox::MessageId;
+use crate::memory::EntityKind;
 use crate::memory::search::{Found, Hit, SearchQuery};
 use crate::session::EntryId;
 
@@ -186,4 +187,25 @@ fn of_hits_that_rank_alike_the_first_addresses_are_kept() {
     let (words, _) = index.at(&held);
     let first = ["work:alpha#f1", "work:beta#f1"].map(String::from);
     assert_eq!(found(&words, &held, 2), (first.to_vec(), 4));
+}
+
+#[test]
+fn a_text_that_was_written_again_is_one_hit_of_a_search_that_has_no_word() {
+    let mut held = holding(&["work:alpha"]);
+    let index = Index::default();
+    drop(index.at(&held));
+    let record = RecordId("work:alpha#f1".into());
+    let mut claim = held.claims.record(&record).expect("held").claim.clone();
+    claim.content = "what it carries".into();
+    apply(
+        &mut held.claims,
+        &ClaimEvent::RecordRevised { record, claim },
+    );
+    let (words, _) = index.at(&held);
+    let query = SearchQuery {
+        kind: Some(EntityKind::WORK),
+        ..SearchQuery::default()
+    };
+    let page = words.page(&held, &query).expect("the search answers");
+    assert_eq!(page.total, 2, "the thing and its one claim");
 }
