@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use jojobot_domain::memory::{Entity, EntityId};
 use jojobot_query_api::Moment;
 
+use crate::pages::escape;
+
 /// The handles a URL path names, root first, or `None` when a segment is not a
 /// handle at all.
 ///
@@ -84,6 +86,12 @@ pub fn canonical_path(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>) -> S
     }
     chain.reverse();
     format!("/{}/", chain.join("/"))
+}
+
+/// A link to where a thing lives, saying `label`.
+pub fn anchor(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>, label: &str) -> String {
+    let path = escape(&canonical_path(entity, by_id));
+    format!("<a href=\"{path}\">{}</a>", escape(label))
 }
 
 #[cfg(test)]

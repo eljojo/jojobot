@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{extract::State, response::Response};
 use jojobot_domain::memory::{Entity, EntityId};
-use jojobot_query_api::Moment;
 
 use crate::PageState;
+use crate::home::Directory;
 use crate::{pages, shell};
 
 /// The address of the org chart. It is no entity's path, so the gate knows it
@@ -29,8 +29,8 @@ pub struct Colleague {
 
 /// **Every bot the colleagues view lists**, or the page text saying why it could
 /// not be run.
-fn colleagues(state: &PageState, now: &Moment) -> Result<Vec<Colleague>, String> {
-    let answered = pages::answer_named_view(state, now, VIEW, &BTreeMap::new())?;
+fn colleagues(dir: &Directory<'_>) -> Result<Vec<Colleague>, String> {
+    let answered = pages::answer_named_view(dir, VIEW, &BTreeMap::new())?;
     Ok(answered
         .found
         .into_iter()
@@ -124,8 +124,9 @@ fn forest(all: &[Colleague]) -> Vec<(usize, &Colleague)> {
 /// **The org chart section of a bot's page**: the chain it reports through, a
 /// link to the whole chart, and the bots that report to it. A bot that reports
 /// to nobody is a chain of one, which is a root and not an error.
-pub fn bot_section(state: &PageState, now: &Moment, bot: &EntityId) -> String {
-    let all = match colleagues(state, now) {
+pub(crate) fn bot_section(dir: &Directory<'_>, bot: &EntityId) -> String {
+    let now = dir.now;
+    let all = match colleagues(dir) {
         Ok(all) => all,
         Err(page) => return page,
     };
@@ -167,7 +168,8 @@ pub fn bot_section(state: &PageState, now: &Moment, bot: &EntityId) -> String {
 /// `/ui/org/` — every bot, each under the bot it reports to.
 pub(crate) async fn chart(State(state): State<PageState>) -> Response {
     let now = state.queries.moment();
-    let content = match colleagues(&state, &now) {
+    let rows = now.listed(None);
+    let content = match colleagues(&Directory::new(&state, &now, &rows)) {
         Err(page) => page,
         Ok(all) => {
             let mut lines = String::from("<ul class=\"org\" style=\"list-style:none\">\n");

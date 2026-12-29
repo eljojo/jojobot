@@ -11,9 +11,10 @@ use std::collections::{BTreeMap, HashMap};
 use jojobot_domain::attention;
 use jojobot_domain::memory::{Entity, EntityId, Fact, FactStatus, FieldBacking, kinds};
 
-use jojobot_query_api::{Board, Moment, Thing};
+use jojobot_query_api::{Board, Thing};
 
 use crate::PageState;
+use crate::home::Directory;
 use crate::{pages, shell, tree};
 
 /// The view a project's board is read from.
@@ -22,11 +23,7 @@ const BOARD_VIEW: &str = "view:board";
 /// A handle as a link to its page, or as text when nothing by that handle stands.
 fn linked(handle: &str, by_id: &HashMap<&EntityId, &Entity>) -> String {
     match by_id.get(&EntityId(handle.to_string())) {
-        Some(entity) => format!(
-            "<a href=\"{}\">{}</a>",
-            pages::escape(&tree::canonical_path(entity, by_id)),
-            pages::escape(&entity.name)
-        ),
+        Some(entity) => tree::anchor(entity, by_id, &entity.name),
         None => pages::escape(handle),
     }
 }
@@ -35,14 +32,10 @@ fn linked(handle: &str, by_id: &HashMap<&EntityId, &Entity>) -> String {
 /// the build ships, then the words the instance and the project list), and after
 /// them a column for each word its work holds that nobody listed, so no piece of
 /// work is dropped. A card names the work and says what it needs and who owns it.
-pub fn board(
-    state: &PageState,
-    now: &Moment,
-    project: &Entity,
-    by_id: &HashMap<&EntityId, &Entity>,
-) -> String {
+pub(crate) fn board(dir: &Directory<'_>, project: &Entity) -> String {
+    let (now, by_id) = (dir.now, &dir.by_id);
     let inputs = BTreeMap::from([("project".to_string(), project.id.to_string())]);
-    let answer = match pages::answer_named_view(state, now, BOARD_VIEW, &inputs) {
+    let answer = match pages::answer_named_view(dir, BOARD_VIEW, &inputs) {
         Ok(answer) => answer,
         Err(page) => return page,
     };
@@ -231,9 +224,8 @@ pub fn decisions(decisions: &[Thing<'_>], by_id: &HashMap<&EntityId, &Entity>) -
         let said = latest_claim(&thing.claims()).unwrap_or_default();
         let decision = &thing.row;
         list.push_str(&format!(
-            "<li><span class=\"t\"><a href=\"{}\">{}</a> {}</span></li>",
-            pages::escape(&tree::canonical_path(decision, by_id)),
-            pages::escape(&decision.name),
+            "<li><span class=\"t\">{} {}</span></li>",
+            tree::anchor(decision, by_id, &decision.name),
             pages::escape(&said)
         ));
     }
@@ -359,14 +351,7 @@ fn contents(children: &[&Entity], by_id: &HashMap<&EntityId, &Entity>) -> String
         .iter()
         .map(|child| {
             vec![
-                (
-                    "p",
-                    format!(
-                        "<a href=\"{}\">{}</a>",
-                        pages::escape(&tree::canonical_path(child, by_id)),
-                        pages::escape(child.id.as_str())
-                    ),
-                ),
+                ("p", tree::anchor(child, by_id, child.id.as_str())),
                 ("k", pages::escape(child.kind.as_token())),
             ]
         })

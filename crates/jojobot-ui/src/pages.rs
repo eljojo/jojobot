@@ -22,6 +22,7 @@ use jojobot_query_api::{
     OperatorIs, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
 };
 
+use crate::home::Directory;
 use crate::{PageState, encode_component, home, org, shell, tree, typed};
 
 /// `/` — the index of the roots: every entity that sits under nothing.
@@ -35,21 +36,19 @@ pub(crate) async fn index(
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
     let now = state.queries.moment();
-    let entities = now.listed(None);
-    let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
+    let rows = now.listed(None);
+    let dir = Directory::new(&state, &now, &rows);
 
-    let mut unreachable: Vec<&Entity> = Vec::new();
-    for entity in entities.iter().filter(|e| e.browsable()) {
-        // It is filed under a handle no entity has, so it is nobody's child and
-        // no descent from a root arrives at it. Listed here or listed nowhere.
-        if entity
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !by_id.contains_key(parent))
-        {
-            unreachable.push(entity);
-        }
-    }
+    // It is filed under a handle no entity has, so it is nobody's child and
+    // no descent from a root arrives at it. Listed here or listed nowhere.
+    let mut unreachable: Vec<&Entity> = rows
+        .iter()
+        .filter(|entity| entity.browsable())
+        .filter(|entity| {
+            let parent = entity.parent.as_ref();
+            parent.is_some_and(|parent| !dir.by_id.contains_key(parent))
+        })
+        .collect();
     unreachable.sort_by(|a, b| a.id.cmp(&b.id));
 
     let asked = graph::Selection {
@@ -60,18 +59,15 @@ pub(crate) async fn index(
     let roots = now.things(picked.things);
     let roots = roots
         .iter()
-        .map(|root| &root.row)
-        .filter(|root| {
+        .map(|root| &root.row.id)
+        .filter(|id| {
             unreachable
-                .binary_search_by(|entity| entity.id.cmp(&root.id))
+                .binary_search_by(|entity| entity.id.cmp(id))
                 .is_err()
         })
         .collect();
-    let mut body = format!(
-        "<h1>Index of /</h1>\n{}",
-        home::body(&state, &now, &entities, roots, &sort)
-    );
-    body.push_str(&damaged(&unreachable, &by_id));
+    let mut body = format!("<h1>Index of /</h1>\n{}", home::body(&dir, &roots, &sort));
+    body.push_str(&damaged(&unreachable, &dir.by_id));
 
     html(&shell::page("Index of /", "/", &body))
 }
@@ -95,27 +91,16 @@ fn damaged(unreachable: &[&Entity], by_id: &HashMap<&EntityId, &Entity>) -> Stri
          <tr><th>Name</th><th>Called</th><th>Filed under</th></tr>\n",
     );
     for entity in unreachable {
-        let handle = escape(entity.id.as_str());
+        let path = format!("{}/", entity.id.as_str());
         out.push_str(&format!(
-            "<tr><td><a href=\"{}\">{handle}/</a></td><td>{}</td><td>{} (not found)</td></tr>\n",
-            escape(&tree::canonical_path(entity, by_id)),
+            "<tr><td>{}</td><td>{}</td><td>{} (not found)</td></tr>\n",
+            tree::anchor(entity, by_id, &path),
             escape(&entity.name),
             escape(entity.parent.as_ref().map_or("", EntityId::as_str)),
         ));
     }
     out.push_str("</table>\n");
     out
-}
-
-/// One entity as a row: its handle, linking to where it lives, and the name it
-/// goes by.
-///
-/// **The link is the ancestry walk, the same one the node page redirects to.**
-/// A row that built the path from where it happened to be listed would be a
-/// second answer to where a thing lives, and the two would disagree the first
-/// time a record was damaged.
-fn row(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>) -> String {
-    row_with(entity, by_id, &[])
 }
 
 /// A link to the page of a thing, labelled with its handle. A thing nothing answers to has no
@@ -128,17 +113,22 @@ pub(crate) fn link_to(now: &Moment, id: &EntityId) -> String {
     }
 }
 
-/// A row with a cell after the two every listing carries for each of `cells`,
-/// already escaped. A view's `shows_keys` are those cells.
+/// One entity as a row: its handle, linking to where it lives, the name it goes by, and a
+/// cell for each of `cells`, already escaped. A view's `shows_keys` are those cells.
+///
+/// **The link is the ancestry walk, the same one the node page redirects to.**
+/// A row that built the path from where it happened to be listed would be a
+/// second answer to where a thing lives, and the two would disagree the first
+/// time a record was damaged.
 fn row_with(entity: &Entity, by_id: &HashMap<&EntityId, &Entity>, cells: &[String]) -> String {
-    let handle = escape(entity.id.as_str());
+    let path = format!("{}/", entity.id.as_str());
     let extra: String = cells
         .iter()
         .map(|cell| format!("<td>{cell}</td>"))
         .collect();
     format!(
-        "<tr><td><a href=\"{}\">{handle}/</a></td><td>{}</td>{extra}</tr>\n",
-        escape(&tree::canonical_path(entity, by_id)),
+        "<tr><td>{}</td><td>{}</td>{extra}</tr>\n",
+        tree::anchor(entity, by_id, &path),
         escape(&entity.name)
     )
 }
@@ -202,7 +192,8 @@ pub(crate) async fn node(
     };
     let now = state.queries.moment();
     let entities = now.listed(None);
-    let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
+    let dir = Directory::new(&state, &now, &entities);
+    let by_id = &dir.by_id;
 
     let wanted = handles
         .last()
@@ -211,7 +202,7 @@ pub(crate) async fn node(
         return not_found();
     };
 
-    let canonical = tree::canonical_path(entity, &by_id);
+    let canonical = tree::canonical_path(entity, by_id);
     if canonical.trim_matches('/') != path.trim_matches('/') {
         // **The question goes with the browser**: a history key or a view's
         // inputs would otherwise be dropped by the redirect.
@@ -249,9 +240,9 @@ pub(crate) async fn node(
     generic.push_str(&about(entity));
     // **A project is a board**, its work in the project's own status columns.
     if entity.kind == EntityKind::PROJECT {
-        typed_page.push_str(&typed::board(&state, &now, entity, &by_id));
+        typed_page.push_str(&typed::board(&dir, entity));
         typed_page.push_str(&typed::project_rest(
-            &held, &backing, &facts, &children, &by_id,
+            &held, &backing, &facts, &children, by_id,
         ));
     }
     // **A piece of work is a task, a rhythm is a loop, a thread leads with what
@@ -259,16 +250,16 @@ pub(crate) async fn node(
     match entity.kind {
         EntityKind::WORK => {
             let writes = thing.key_writes(kinds::STATUS);
-            typed_page.push_str(&typed::work(entity, &held, &by_id, &writes));
+            typed_page.push_str(&typed::work(entity, &held, by_id, &writes));
         }
         EntityKind::RHYTHM => typed_page.push_str(&typed::rhythm(&state, &thing, &held)),
         // **A thread or a topic leads with the decisions that stand**, as the verb puts them first.
         EntityKind::THREAD | EntityKind::TOPIC => {
             let mut decisions = thing.decisions();
             decisions.retain(|decision| decision.row.archived.is_none());
-            typed_page.push_str(&typed::decisions(&decisions, &by_id));
+            typed_page.push_str(&typed::decisions(&decisions, by_id));
             if entity.kind == EntityKind::THREAD {
-                typed_page.push_str(&typed::claims(&facts, &by_id));
+                typed_page.push_str(&typed::claims(&facts, by_id));
             }
         }
         _ => {}
@@ -280,13 +271,13 @@ pub(crate) async fn node(
             &entity.name,
             held.get("one_liner").map(String::as_str),
             &jojobot_query_api::words::live_text(&facts),
-            &by_id,
+            by_id,
         ));
     }
     generic.push_str(&fields_section(
         &held, &ages, &backing, &facts, &entity.id, &canonical,
     ));
-    generic.push_str(&around_section(&thing, &facts, &by_id));
+    generic.push_str(&around_section(&thing, &facts, by_id));
     if working_on_unknown {
         generic.push_str(
             "<p id=\"working-on-unknown\">What this bot is working on is unknown: the \
@@ -296,12 +287,12 @@ pub(crate) async fn node(
     // **Who works on a piece of work, and who has**, rolled up from everything
     // under it. Only work and projects carry it.
     if matches!(entity.kind, EntityKind::WORK | EntityKind::PROJECT) {
-        generic.push_str(&working_on_section(&state, &thing, &by_id));
+        generic.push_str(&working_on_section(&state, &thing, by_id));
     }
     // **A bot's place in the org chart**: the chain it reports through and the
     // bots that report to it, read from the colleagues view.
     if entity.kind == EntityKind::BOT {
-        generic.push_str(&org::bot_section(&state, &now, &entity.id));
+        generic.push_str(&org::bot_section(&dir, &entity.id));
     }
     // **A project's ready work is one link away**, the ready view with the
     // project as its input.
@@ -318,8 +309,8 @@ pub(crate) async fn node(
     // definition rather than over it: a reader has to see which question they
     // asked before they read what it came back with.
     if entity.kind == EntityKind::VIEW {
-        let answer = answer_named_view(&state, &now, entity.id.as_str(), &asked.inputs);
-        generic.push_str(&answer.map_or_else(|page| page, |answer| answer_table(&answer, &by_id)));
+        let answer = answer_named_view(&dir, entity.id.as_str(), &asked.inputs);
+        generic.push_str(&answer.map_or_else(|page| page, |answer| answer_table(&answer, by_id)));
     }
     generic.push_str(&history_section(&thing, asked.history.as_deref()));
 
@@ -329,18 +320,18 @@ pub(crate) async fn node(
     } else {
         generic.push_str("<table id=\"children\">\n<tr><th>Name</th><th>Called</th></tr>\n");
         for child in children {
-            generic.push_str(&row(child, &by_id));
+            generic.push_str(&row_with(child, by_id, &[]));
         }
         generic.push_str("</table>\n");
     }
 
-    generic.push_str(&facts_table(&facts, &by_id, working_on_unknown));
+    generic.push_str(&facts_table(&facts, by_id, working_on_unknown));
 
     let prose = thing.prose();
     if !prose.trim().is_empty() {
         generic.push_str(&format!(
             "<h2>Prose</h2>\n<pre>{}</pre>\n",
-            linkify(&prose, &by_id)
+            linkify(&prose, by_id)
         ));
     }
 
@@ -400,11 +391,7 @@ fn working_on_section(
     let declarations = declarations(thing.now, &thing.and_all_below());
     let day_of = home::day_of_in_the_instance_zone(state, thing.now);
     let link = |id: &EntityId| match by_id.get(id) {
-        Some(found) => format!(
-            "<a href=\"{}\">{}/</a>",
-            escape(&tree::canonical_path(found, by_id)),
-            escape(id.as_str())
-        ),
+        Some(found) => tree::anchor(found, by_id, &format!("{}/", id.as_str())),
         None => escape(id.as_str()),
     };
     let session = |bot: &EntityId, run: &Option<String>| match (by_id.get(bot), run) {
@@ -839,13 +826,7 @@ fn around_section(
     facts: &[Fact],
     by_id: &HashMap<&EntityId, &Entity>,
 ) -> String {
-    let link = |other: &Entity| {
-        format!(
-            "<a href=\"{}\">{}</a>",
-            escape(&tree::canonical_path(other, by_id)),
-            escape(other.id.as_str())
-        )
-    };
+    let link = |other: &Entity| tree::anchor(other, by_id, other.id.as_str());
     let parent = thing
         .row
         .parent
@@ -936,8 +917,7 @@ fn how_known(facts: &[Fact], backing: &BTreeMap<String, FieldBacking>, key: &str
 /// ⛔️ **It writes nothing and takes no delivery.** Looking at a view cannot move a message, mark
 /// anything read, or open a session. It reaches everything unowned and nothing owned.
 pub(crate) fn answer_named_view<'m>(
-    state: &PageState,
-    now: &'m Moment,
+    dir: &Directory<'m>,
     handle: &str,
     sent: &BTreeMap<String, String>,
 ) -> Result<Answered<'m>, String> {
@@ -946,9 +926,10 @@ pub(crate) fn answer_named_view<'m>(
         let why = escape(why);
         format!("<h2>{HEADING}</h2>\n{form}<p>This view cannot be run: {why}</p>\n")
     };
-    let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock)
+    let now = dir.now;
+    let answer = run_view(now, &EntityId(handle.into()), sent, &dir.state.clock)
         .map_err(|error| cannot("", &error.to_string()))?;
-    let form = inputs_form(&answer.inputs, sent, &now.listed(None));
+    let form = inputs_form(&answer.inputs, sent, dir.rows);
     let (query, picked, dropped) = match answer.outcome {
         ViewOutcome::NeedsInputs => {
             return Err(format!(
@@ -1372,10 +1353,7 @@ fn linkify_spans(
         out.push_str(&escape(&text[cut..span.start]));
         let written = escape(&text[span.clone()]);
         match tree::followed(&handle, by_id) {
-            Some(entity) => out.push_str(&format!(
-                "<a href=\"{}\">{written}</a>",
-                escape(&tree::canonical_path(entity, by_id)),
-            )),
+            Some(entity) => out.push_str(&tree::anchor(entity, by_id, &text[span.clone()])),
             // **Followable and not on this page's listing.** `by_id` is every
             // entity `list_entities` returned, so this is a read that raced a
             // deletion rather than a scope this page never carries — rare
@@ -1401,9 +1379,8 @@ fn relation(fact: &Fact, by_id: &HashMap<&EntityId, &Entity>) -> String {
     let shape = escape(edge.shape.as_token());
     match by_id.get(&edge.object).copied() {
         Some(object) => format!(
-            "{shape} → <a href=\"{}\">{}</a>",
-            escape(&tree::canonical_path(object, by_id)),
-            escape(edge.object.as_str())
+            "{shape} → {}",
+            tree::anchor(object, by_id, edge.object.as_str())
         ),
         // The object of an edge must exist to be written, so a miss here is a
         // record edited outside jojobot. Naming it beats a dead link.
