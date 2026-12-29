@@ -91,13 +91,17 @@ async fn a_replacement_that_cannot_stand_is_refused_and_writes_nothing() {
     )
     .await
     .says("abcdefgh23456789");
-    // A message set aside says who set it aside and why.
-    otto.refused(
-        "post_message",
-        json!({"to": "gamma", "body": "Once only.", "supersedes": &aside}),
-    )
-    .await
-    .says("posted twice");
+    // A message set aside says so to its author, and keeps who did it and why in its box.
+    let told = otto
+        .refused(
+            "post_message",
+            json!({"to": "gamma", "body": "Once only.", "supersedes": &aside}),
+        )
+        .await
+        .json();
+    assert_eq!(told["refusal_code"], "QuarantinedOnPurpose", "{told}");
+    assert!(!told.to_string().contains("posted twice"), "{told}");
+    assert!(told["quarantined_by"].is_null(), "{told}");
 
     assert_eq!(
         (counts(&gamma).await, sent(&otto).await, sent(&marge).await),
