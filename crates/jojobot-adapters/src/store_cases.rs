@@ -2,7 +2,11 @@
 //! case for each promise, on an in-memory log.
 
 mod declare_type_tests;
+mod declared_read_tests;
 mod entity_receipt_tests;
+mod graph_walk_tests;
+mod kind_set_tests;
+mod kind_set_verbs_tests;
 mod mention_contract_tests;
 mod mention_step_tests;
 mod refused_composite_tests;
