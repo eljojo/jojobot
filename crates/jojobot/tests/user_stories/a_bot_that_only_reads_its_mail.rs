@@ -12,7 +12,7 @@ use super::dsl::{Session, Story};
 
 async fn claimed_at(who: &Session) -> jiff::Timestamp {
     let role = who
-        .call("recall", json!({"subject": "role:carpool"}))
+        .call("recall", json!({"subject": "role:carpool", "reship": true}))
         .await
         .json();
     role["objects"][0]["fields"]["claimed_at"]
