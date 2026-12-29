@@ -7,6 +7,7 @@ use super::*;
 use crate::app::{AppId, AppStamp};
 use crate::log::claims::tests::{body, claim, key, object};
 use crate::log::claims::{ClaimBody, FieldValue, MovedRecord, ObjectSnapshot, Revision, State};
+use crate::memory::merge;
 use crate::memory::types::DeclaredType;
 use crate::memory::write_origin;
 use crate::memory::{EntityId, WriteClass};
@@ -1352,24 +1353,33 @@ fn drawn(dice: &mut Dice) -> Rows {
     rows
 }
 
+/// The oracle places each write by itself. Placement taken from the importer would drop a write
+/// from both sides of the comparison when the importer lost it.
+impl merge::ServedWrite for KeyWrite {
+    fn at(&self) -> (&str, i64, Option<Timestamp>, &str) {
+        let fact = self.fact.as_str();
+        (&self.key, self.ordinal as i64, self.written_at, fact)
+    }
+    fn place(&mut self, ordinal: i64, fact: Option<&str>) {
+        self.ordinal = ordinal as u64;
+        if let Some(fact) = fact {
+            self.fact = FactId(fact.to_string());
+        }
+    }
+}
+
 /// The fold as the store reads it: the stored writes of a thing, joined to the
 /// head of their claim, handed to the one fold. It reads rows and never events.
 fn folded_over(rows: &Rows, thing: &str) -> BTreeMap<String, String> {
-    let placed = super::importer::placed_by_merges(rows);
-    let writes: Vec<KeyWrite> = rows
+    let mut held: std::collections::HashMap<String, Vec<KeyWrite>> = rows
         .entities
         .iter()
-        .flat_map(|entity| stored_writes(rows, &entity.key.0))
-        .filter_map(|(row, mut write)| {
-            let (owner, ordinal, fact) = placed.get(&row)?;
-            (*owner == object(thing)).then(|| {
-                write.ordinal = *ordinal;
-                write.fact = FactId(fact.clone());
-                write
-            })
-        })
+        .map(|e| (e.key.0.clone(), stored_writes(rows, &e.key.0)))
         .collect();
-    crate::memory::folded_fields(&writes, &[])
+    let mut steps: Vec<&MergeRow> = rows.merges.iter().collect();
+    steps.sort_by_key(|step| step.no);
+    merge::testing::apply_merges(&mut held, &steps);
+    crate::memory::folded_fields(&held.remove(thing).unwrap_or_default(), &[])
 }
 
 /// The claim a stored write names: where it is filed, or where the merge that
@@ -1394,13 +1404,12 @@ fn claim_of<'a>(rows: &'a Rows, write: &FieldWriteRow) -> Option<&'a FactRow> {
 }
 
 /// The writes stored on one thing, each joined to the head of its claim.
-fn stored_writes(rows: &Rows, thing: &str) -> Vec<(usize, KeyWrite)> {
+fn stored_writes(rows: &Rows, thing: &str) -> Vec<KeyWrite> {
     let mut writes = Vec::new();
-    for (row, write) in rows
+    for write in rows
         .field_writes
         .iter()
-        .enumerate()
-        .filter(|(_, w)| w.entity == object(thing))
+        .filter(|w| w.entity == object(thing))
     {
         let Some(fact) = claim_of(rows, write) else {
             continue;
@@ -1414,27 +1423,24 @@ fn stored_writes(rows: &Rows, thing: &str) -> Vec<(usize, KeyWrite)> {
             .find(|held| Some(held.ordinal) == write.fact_write_ordinal)
             .map(origin_of);
         let by = write_origin::written_by(origin, fact.head.app.as_ref());
-        writes.push((
-            row,
-            KeyWrite {
-                removed: false,
-                key: write.key.0.clone(),
-                ordinal: write.ordinal,
-                value: match &write.write {
-                    FieldValue::Set(v) => Some(v.clone()),
-                    FieldValue::Clear | FieldValue::Removed => None,
-                },
-                fact: FactId(write.fact_local.clone()),
-                status: fact.head.status,
-                provenance: fact.head.provenance,
-                standing: fact.head.standing,
-                note: fact.head.details.clone(),
-                recorded_by: by.recorded_by,
-                writer: by.writer,
-                run: by.run,
-                written_at: write.written_at,
+        writes.push(KeyWrite {
+            removed: false,
+            key: write.key.0.clone(),
+            ordinal: write.ordinal,
+            value: match &write.write {
+                FieldValue::Set(v) => Some(v.clone()),
+                FieldValue::Clear | FieldValue::Removed => None,
             },
-        ));
+            fact: FactId(write.fact_local.clone()),
+            status: fact.head.status,
+            provenance: fact.head.provenance,
+            standing: fact.head.standing,
+            note: fact.head.details.clone(),
+            recorded_by: by.recorded_by,
+            writer: by.writer,
+            run: by.run,
+            written_at: write.written_at,
+        });
     }
     writes
 }

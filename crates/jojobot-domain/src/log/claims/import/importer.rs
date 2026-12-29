@@ -258,7 +258,7 @@ impl ServedWrite for Placed {
 /// **Where each stored key write sits once every merge is applied**: the thing
 /// it belongs to now, its place in the key's order, and the local id of its
 /// claim under that thing. A write the merges left out has no entry.
-pub(super) fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
+fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
     let mut held: HashMap<String, Vec<Placed>> = HashMap::new();
     for (row, write) in rows.field_writes.iter().enumerate() {
         held.entry(write.entity.0.clone())
