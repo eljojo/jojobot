@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::log::claims::Thing;
+use jojobot_domain::log::sessions::Entry;
 use jojobot_domain::memory::{ClaimWrite, EntitySnapshot, EntityVersion, FieldWrite};
 use jojobot_domain::session::history::{ChangeKind, JOURNAL};
 use jojobot_domain::session::{mention, told_in_words};
@@ -123,7 +124,8 @@ impl Show<'_> {
     }
 
     /// The history the call asked of a run: the changes of one field, or the wordings of the
-    /// journal entries that were written more than once.
+    /// journal entries that were written more than once, or that hold a wording other than
+    /// their own text.
     pub(super) fn run_trail(&self, run: &EntityId) -> Option<Trail> {
         let Some(graph::Trace::Key(key)) = &self.query.history else {
             return None;
@@ -133,7 +135,8 @@ impl Show<'_> {
         let run = view.sessions.run(run.slug()).expect("the run was selected");
         if key == JOURNAL {
             let mut writes = Vec::new();
-            for entry in run.entries.iter().filter(|entry| !entry.before.is_empty()) {
+            let has_more = |entry: &&Entry| !entry.before.is_empty() || entry.worded.is_some();
+            for entry in run.entries.iter().filter(has_more) {
                 writes.extend(entry.wordings().map(|wording| {
                     let said = json!({
                         "entry": entry.id.as_str(),

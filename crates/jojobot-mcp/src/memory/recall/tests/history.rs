@@ -1134,6 +1134,80 @@ async fn an_imported_entrys_wordings_keep_their_stored_numbers_through_an_edit()
     assert_eq!(entry["count"], 3, "three wordings are held: {read}");
 }
 
+/// **An imported entry with one stored wording that differs from its text shows that wording**
+/// in the journal history, though the entry was never rewritten.
+#[tokio::test]
+async fn an_imported_entrys_one_differing_wording_is_read() {
+    use crate::session::testing::{as_run, connection_sharing};
+    use jojobot_domain::log::sessions::{
+        Imported, ImportedEntry, ImportedWording, SessionEvent, Started, Window,
+    };
+    use jojobot_domain::log::{RunId, SessionCardId};
+    use jojobot_domain::session::{EntryId, JournalEntry, SessionId, SessionState};
+
+    let memory = crate::harness::Served::before_the_sessions_import();
+    let jojobot = connection_sharing(memory.clone(), crate::harness::seeded_registry());
+    seed_bot_in(&memory, "gamma").await;
+    let at = jiff::Timestamp::now();
+    memory
+        .sessions
+        .put(move |_, claims| {
+            let bot = claims.resolve("bot:gamma").cloned().expect("the bot");
+            let wording = |ordinal, text: &str| ImportedWording {
+                ordinal,
+                text: text.into(),
+                touched: None,
+                at,
+            };
+            let image = Imported {
+                started: Started {
+                    run: RunId("kappa".into()),
+                    card: SessionCardId("kappa".into()),
+                    bot,
+                    focus: "alpha".into(),
+                    started_at: at,
+                    timezone: None,
+                    started_on: None,
+                },
+                stored_sid: None,
+                state: SessionState::Active,
+                agent: None,
+                stated_day: None,
+                window: Window::Closed,
+                charter_told: None,
+                displaced_by: None,
+                key: None,
+                entries: vec![ImportedEntry {
+                    ordinal: 1,
+                    entry: JournalEntry::new(EntryId("e1".into()), "beta", at, None),
+                    wordings: vec![wording(3, "alpha")],
+                }],
+                history: Vec::new(),
+                unreadable: Vec::new(),
+                served_total: 0,
+                served_days: Vec::new(),
+            };
+            vec![
+                SessionEvent::SessionImported(Box::new(image)),
+                SessionEvent::SessionsImportCompleted,
+            ]
+        })
+        .await;
+    let sid = as_run(&jojobot, "gamma", &SessionId("kappa".into()));
+    let read = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("session:kappa"),
+            json!({"sid": sid, "history": "journal"}),
+        ),
+    )
+    .await;
+    let entry = &read["objects"][0]["history"]["entries"][0];
+    assert_eq!(entry["wordings"][0]["text"], "alpha", "{read}");
+    assert_eq!(entry["wordings"][0]["revision"], 3, "{read}");
+    assert_eq!(entry["count"], 1, "one wording is held: {read}");
+}
+
 /// **A run that an older build stored under no name is listed by its own id.**
 #[tokio::test]
 async fn a_run_with_no_stored_name_is_listed_by_its_own_id() {
