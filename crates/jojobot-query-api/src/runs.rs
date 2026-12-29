@@ -26,7 +26,7 @@ impl Deref for Listed<'_> {
 
 /// **The runs of `bot`, newest first, or none for an asker that may not read them.** The operator
 /// reads every bot's and a bot its own. An app and the system read none: a run is a bot's own
-/// record.
+/// record. A survivor reads the runs of the bots that merged into it.
 pub fn runs_of<'a>(now: &'a Moment, asker: &Actor, bot: &EntityId) -> Option<Vec<Listed<'a>>> {
     match asker {
         Actor::Operator => {}
@@ -34,14 +34,18 @@ pub fn runs_of<'a>(now: &'a Moment, asker: &Actor, bot: &EntityId) -> Option<Vec
         _ => return None,
     }
     let view = now.view();
-    let owner = view.claims.resolve(bot.as_str());
-    let runs = owner
-        .map(|owner| view.sessions.of(owner))
-        .unwrap_or_default();
+    let Some(owner) = view.claims.resolve(bot.as_str()) else {
+        return Some(Vec::new());
+    };
+    let runs = view
+        .sessions
+        .all()
+        .into_iter()
+        .filter(|run| view.claims.survivor(&run.bot) == owner);
     let listed = |run: &'a Run| Listed {
         focus: mention::rendered_in(view.claims, &run.focus),
         state: now.state_of(run),
         run,
     };
-    Some(runs.into_iter().map(listed).collect())
+    Some(runs.map(listed).collect())
 }
