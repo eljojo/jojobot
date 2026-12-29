@@ -1024,3 +1024,27 @@ async fn a_page_that_is_never_read_ends_the_read_and_names_it() {
     assert_eq!(asked.load(Ordering::SeqCst), PAGE_TRIES);
     server.stop().await;
 }
+
+/// **A page that no connection is free to read ends the read and names the page.** The one
+/// connection of the pool is held, so the wait for it runs out.
+#[tokio::test]
+async fn a_page_with_no_connection_ends_the_read_and_names_it() {
+    let (_scratch, mut server, pool, _log) = fixture().await;
+    let narrow = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_millis(50))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let _held = narrow.acquire().await.unwrap();
+    let waiting = DoltLog {
+        pool: narrow.clone(),
+        appends: Mutex::new(None),
+    };
+    let read = waiting.read_from(Position(0), 10).await;
+    let Err(LogError::Store(why)) = read else {
+        panic!("the page was read: {read:?}");
+    };
+    assert!(why.contains("after position 0"), "{why}");
+    server.stop().await;
+}

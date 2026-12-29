@@ -231,9 +231,15 @@ impl DoltLog {
     /// whole log once, so one bad page must not end it. A refusal of the database is not asked
     /// again.
     async fn page(&self, from: Position, bound: usize) -> Result<Vec<PageRow>, LogError> {
+        let unread = |why: String| {
+            failed(format!(
+                "the page of the log after position {} was not read: {why}",
+                from.0
+            ))
+        };
         let mut tries = 1;
         loop {
-            let mut connection = self.reader().await?;
+            let mut connection = self.reader().await.map_err(|why| unread(why.to_string()))?;
             let read = sqlx::query_as(PAGE_READ)
                 .bind(from.0)
                 .bind(bound as u64)
@@ -242,16 +248,13 @@ impl DoltLog {
             let why = match answered {
                 Ok(Ok(rows)) => return Ok(rows),
                 Ok(Err(why @ sqlx::Error::Io(_))) => why.to_string(),
-                Ok(Err(why)) => return Err(failed(why)),
+                Ok(Err(why)) => return Err(unread(why.to_string())),
                 Err(_) => NO_ANSWER.into(),
             };
             // The answer of this statement may still come, so the connection is not used again.
             connection.close_on_drop();
             if tries == PAGE_TRIES {
-                return Err(failed(format!(
-                    "the page of the log after position {} was not read: {why}",
-                    from.0
-                )));
+                return Err(unread(why));
             }
             tracing::warn!(tries, after = from.0, "{why}; the page is read again");
             tokio::time::sleep(Duration::from_secs(tries.into())).await;
