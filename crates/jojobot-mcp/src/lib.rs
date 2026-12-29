@@ -110,6 +110,7 @@ use jojobot_domain::memory::{
     types::{DeclaredType, Displaced, Field, Fold, ValueType},
     validate_edge,
 };
+use jojobot_domain::request::in_time;
 use jojobot_domain::session::{BEAT_CLASSES, JournalEntry, SessionId, SessionState};
 use jojobot_domain::text::{self, FRESH_FOCUS, Kept};
 // **The args types keep their crate-root path.** They were `pub` here before
@@ -198,18 +199,6 @@ pub struct Jojobot {
 /// defines for a graceful close, keeps both from happening. Three minutes is
 /// well inside that cut.
 const LISTEN_BUDGET: std::time::Duration = std::time::Duration::from_secs(180);
-
-/// **How long a caller waits for its answer when the store says nothing.** The log refuses a write
-/// after five seconds of that, so a call that takes longer waits behind another write, or for one
-/// that was sent: its caller is told that nobody knows yet, and the same request id finds out.
-const ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
-
-/// **What `call` answers, or that its end is unknown** once its caller has waited long enough. The
-/// writer goes on with a write whose caller has gone.
-pub async fn in_time<T>(call: impl Future<Output = T>) -> Result<T, MemoryError> {
-    let answered = tokio::time::timeout(ANSWERED_WITHIN, call).await;
-    answered.map_err(|_| MemoryError::Indeterminate)
-}
 
 /// **How far the drawn budget may sit either side of [`LISTEN_BUDGET`]**, in
 /// percent. Clients that reconnect together after a restart would otherwise
@@ -579,13 +568,13 @@ impl ServerHandler for Jojobot {
         let setting = self.token_saving(call.caller());
         #[cfg(test)]
         let setting = setting.with_composition_counter(self.compositions);
-        let serving =
-            settings::CALL_BUDGET.scope(setting, self.serve_call(request, context, &call));
-        let (result, counted) = in_time(serving)
+        let caller = call.caller().cloned();
+        let handler = self.clone();
+        let serving = async move { handler.serve_call(request, context, &call).await };
+        let (result, counted) = in_time(settings::CALL_BUDGET.scope(setting, serving))
             .await
-            .unwrap_or_else(|unknown| (Err(answer::lane_error(unknown)), true));
+            .unwrap_or_else(|late| (Err(answer::lane_error(late)), true));
         if counted {
-            let caller = call.resolved.ok().flatten();
             self.count_call(verb.clone(), caller, named_bot, &result)
                 .await;
         }

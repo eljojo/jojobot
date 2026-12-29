@@ -204,14 +204,14 @@ async fn an_append_whose_answer_was_lost_answers_what_the_log_holds() {
     }
 }
 
-/// **A proxy that says nothing**: it takes every statement and passes none on while `quiet` is set,
-/// and never one that holds the word `hush`. Returns the port of the proxy.
-async fn quiet_proxy(upstream: u16, quiet: Arc<AtomicBool>) -> u16 {
+/// **A proxy that says nothing**: it takes every statement and passes none on that holds the words
+/// of `hushes`, while it has some. Returns the port of the proxy.
+async fn quiet_proxy(upstream: u16, hushes: Arc<std::sync::Mutex<Option<&'static str>>>) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
-            let quiet = quiet.clone();
+            let hushes = hushes.clone();
             tokio::spawn(async move {
                 let upstream = TcpStream::connect(("127.0.0.1", upstream)).await?;
                 let (mut from_client, mut to_client) = client.into_split();
@@ -219,8 +219,9 @@ async fn quiet_proxy(upstream: u16, quiet: Arc<AtomicBool>) -> u16 {
                 let requests = async {
                     loop {
                         let bytes = packet(&mut from_client).await?;
-                        let hushed = bytes.windows(4).any(|word| word == b"hush");
-                        if !hushed && !quiet.load(Ordering::SeqCst) {
+                        let words = *hushes.lock().unwrap();
+                        let text = String::from_utf8_lossy(&bytes);
+                        if !words.is_some_and(|words| text.contains(words)) {
                             to_server.write_all(&bytes).await?;
                         }
                     }
@@ -234,25 +235,28 @@ async fn quiet_proxy(upstream: u16, quiet: Arc<AtomicBool>) -> u16 {
 }
 
 /// **An append does not wait without end for a store that says nothing.** One that is quiet before
-/// the statement is sent took nothing, and the write is refused. One that is quiet after it is
-/// asked again on another connection, as when the answer was lost. The next append lands.
+/// the statement is sent, from the start or once it gave the lock, took nothing, and the write is
+/// refused. One that is quiet after it is asked again on another connection, as when the answer was
+/// lost. The next append lands.
 #[tokio::test]
 async fn an_append_to_a_store_that_says_nothing_ends() {
     let (_scratch, mut server, pool, log) = fixture().await;
     drop(log);
-    let (quiet, options) = (Arc::new(AtomicBool::new(false)), pool.connect_options());
-    let port = quiet_proxy(options.get_port(), quiet.clone()).await;
+    let (hushes, options) = (Arc::default(), pool.connect_options());
+    let port = quiet_proxy(options.get_port(), hushes.clone()).await;
     let quieted = MySqlPool::connect_lazy_with((*options).clone().port(port));
     let log = DoltLog::open(quieted).await.expect("the log opens");
     let (one, two) = (batch("one", 0, &[b"a"]), batch("two", 1, &[b"b"]));
     appended(&log, Position(0), &one).await;
 
     let ends = Duration::from_secs(20);
-    quiet.store(true, Ordering::SeqCst);
-    let refused = tokio::time::timeout(ends, log.append(Position(1), &two)).await;
-    assert_eq!(refused, Ok(Err(LogError::Store(NO_ANSWER.into()))));
-    quiet.store(false, Ordering::SeqCst);
+    for words in ["", "MAX(last_position)"] {
+        *hushes.lock().unwrap() = Some(words);
+        let refused = tokio::time::timeout(ends, log.append(Position(1), &two)).await;
+        assert_eq!(refused, Ok(Err(LogError::Store(NO_ANSWER.into()))));
+    }
 
+    *hushes.lock().unwrap() = Some("hush");
     let hushed = batch("hushed", 1, &[b"hush"]);
     let lost = tokio::time::timeout(ends, log.append(Position(1), &hushed)).await;
     assert_eq!(lost, Ok(Ok(Append::DefinitelyNotCommitted)));

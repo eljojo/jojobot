@@ -128,14 +128,16 @@ impl Writer {
     }
 
     /// Queue `work`, and close the queue behind it when it is the `last`. A caller that stops
-    /// waiting does not stop the work.
+    /// waiting does not stop the work, but a call that was given up before it began does not begin.
     fn queue(&self, work: Work, last: bool) -> Work {
         let (admitted, span) = (Instant::now(), tracing::Span::current());
         let (context, writer) = (Context::capture(), self.clone());
         let (done, waiting) = oneshot::channel();
         let job = async move {
             QUEUE_WAIT_SECONDS.observe(admitted.elapsed().as_secs_f64());
-            context.run(work).await;
+            if context.begins() {
+                context.run(work).await;
+            }
             let _ = done.send(());
             writer.save_lessons().await;
             writer.mark_sessions().await;

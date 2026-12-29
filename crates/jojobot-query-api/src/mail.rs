@@ -4,11 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use jiff::Timestamp;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::log::mail::Post;
+use jojobot_domain::log::command::Prepared;
+use jojobot_domain::log::mail::{MailEvent, Post};
 use jojobot_domain::mailbox::{Mailbox, Message, MessageId, no_reader};
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError, OPERATOR};
+use jojobot_domain::request::in_time;
 
 /// What the instance's record makes of its operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +83,7 @@ impl MailPage {
     /// Take delivery of one message of the operator's.
     pub async fn open(&self, id: &MessageId) -> Result<EntityId, Refused> {
         let (operator, id) = (self.theirs(id)?, id.clone());
-        let opened = self.writes.mail(Actor::Operator, None, move |post, at| {
-            post.read_one(&id, at)
-        });
-        opened.await.map_err(|e| Refused::Failed(e.to_string()))?;
+        self.save(move |post, at| post.read_one(&id, at)).await?;
         Ok(operator)
     }
 
@@ -91,11 +91,25 @@ impl MailPage {
     pub async fn finish(&self, id: &MessageId, note: Option<&str>) -> Result<EntityId, Refused> {
         let operator = self.theirs(id)?;
         let (owner, id, note) = (operator.clone(), id.clone(), note.map(str::to_string));
-        let finished = self.writes.mail(Actor::Operator, None, move |post, at| {
+        let finish = move |post: Post<'_>, at| {
             post.finish(std::slice::from_ref(&id), &owner, note.as_deref(), at)
-        });
-        finished.await.map_err(|e| Refused::Failed(e.to_string()))?;
+        };
+        self.save(finish).await?;
         Ok(operator)
+    }
+
+    /// Save an act of the operator, whose page waits no longer than any other caller.
+    async fn save<T: Send + 'static>(
+        &self,
+        act: impl Fn(Post<'_>, Timestamp) -> Result<Prepared<MailEvent, T>, MemoryError>
+        + Send
+        + 'static,
+    ) -> Result<T, Refused> {
+        let writes = self.writes.clone();
+        let saved = in_time(async move { writes.mail(Actor::Operator, None, act).await }).await;
+        saved
+            .and_then(|saved| saved)
+            .map_err(|e| Refused::Failed(e.to_string()))
     }
 
     /// The operator, once the message is theirs.

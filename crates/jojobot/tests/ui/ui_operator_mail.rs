@@ -279,6 +279,46 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
     ct.cancel();
 }
 
+/// **A page waits for no store that says nothing.** Behind a write that does not end, each button is
+/// answered that its act failed, and the act does not happen once the store speaks.
+#[tokio::test]
+async fn a_button_behind_a_write_that_does_not_end_is_answered_and_moves_nothing() {
+    use jojobot_domain::log::projection::Keeper;
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let board = seeded_log_board().await;
+    let mail = with_an_operators_mail_over_the_log(&board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
+    let cookie = log_in(&browser(), addr, "/").await;
+    let origin = format!("http://{addr}");
+    let writer = board.stack.harness.writer();
+    let (release, waits) = tokio::sync::oneshot::channel::<()>();
+    let stuck = writer.queued(Box::pin(async move {
+        let _ = waits.await;
+    }));
+
+    let id = mail.to_the_operator.as_str();
+    let clicks = async {
+        tokio::join!(
+            open_in_the_ui(addr, &cookie, id, Some(&origin)),
+            mark_processed_in_the_ui(addr, &cookie, id, "", Some(&origin)),
+        )
+    };
+    let answered = tokio::time::timeout(std::time::Duration::from_secs(20), clicks).await;
+    let (opened, processed) = answered.expect("each button is answered");
+    assert_eq!(opened.status(), reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(processed.status(), reqwest::StatusCode::BAD_GATEWAY);
+
+    release.send(()).expect("the write waits");
+    stuck.await;
+    writer.drain().await;
+    assert_eq!(
+        state_in_the_store(&board.mailboxes, &mail.to_the_operator).await,
+        "new"
+    );
+    ct.cancel();
+}
+
 /// **The Open action checks where it came from and whose box the message is
 /// in**, exactly as the mark-processed action does. Another origin, no origin,
 /// no session and a bot's message each move nothing; the same POST from this

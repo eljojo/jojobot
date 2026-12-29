@@ -25,8 +25,9 @@ const ASKS: usize = 6;
 /// How long one wait for the store lasts: for a connection, and for what an append asks and sends.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// What a wait that ran out says.
-const NO_ANSWER: &str = "the store did not answer within 5 seconds";
-/// How many waits a read takes. A start reads many pages, and one slow answer must not end it.
+const NO_ANSWER: &str = "the store did not answer in time";
+/// How many waits a read takes, and a start until it knows where the log ends. A start reads many
+/// pages, and one slow answer must not end it.
 const READ_TRIES: u32 = 12;
 
 /// One page of the log, oldest first.
@@ -57,7 +58,15 @@ fn failed(error: impl std::fmt::Display) -> LogError {
 async fn within<T>(
     work: impl std::future::Future<Output = Result<T, sqlx::Error>>,
 ) -> Result<T, LogError> {
-    let answered = tokio::time::timeout(ANSWERS_WITHIN, work).await;
+    within_waits(1, work).await
+}
+
+/// [`within`] so many times as long.
+async fn within_waits<T>(
+    waits: u32,
+    work: impl std::future::Future<Output = Result<T, sqlx::Error>>,
+) -> Result<T, LogError> {
+    let answered = tokio::time::timeout(ANSWERS_WITHIN * waits, work).await;
     match answered {
         Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => Err(failed(NO_ANSWER)),
         Ok(answer) => answer.map_err(failed),
@@ -157,7 +166,7 @@ fn checksum_of_text(text: &str) -> Result<[u8; 32], LogError> {
 impl DoltLog {
     /// **Open the log and take its lock**, before anything of it is read.
     pub async fn open(pool: MySqlPool) -> Result<Self, LogError> {
-        let connection = Self::locked(&pool).await?;
+        let connection = Self::locked(&pool, READ_TRIES).await?;
         let log = Self {
             pool,
             appends: Mutex::new(Some(connection)),
@@ -211,8 +220,9 @@ impl DoltLog {
         within(self.pool.acquire()).await
     }
 
-    /// A new connection that holds the lock of the log, and where the log ends.
-    async fn locked(pool: &MySqlPool) -> Result<(MySqlConnection, Position), LogError> {
+    /// A new connection that holds the lock of the log, and where the log ends, which it waits
+    /// `waits` times as long for.
+    async fn locked(pool: &MySqlPool, waits: u32) -> Result<(MySqlConnection, Position), LogError> {
         let options = pool.connect_options();
         let mut connection = within(MySqlConnection::connect_with(&options)).await?;
         let lock = sqlx::query_scalar("SELECT GET_LOCK(?, ?)")
@@ -224,12 +234,10 @@ impl DoltLog {
             Some(_) => return Err(failed(LOCK_HELD)),
             None => return Err(failed("the store could not give the lock of the log")),
         }
-        let end: Option<u64> = sqlx::query_scalar(
+        let end = sqlx::query_scalar(
             "SELECT MAX(last_position) FROM event_log WHERE first_position IS NOT NULL",
-        )
-        .fetch_one(&mut connection)
-        .await
-        .map_err(failed)?;
+        );
+        let end: Option<u64> = within_waits(waits, end.fetch_one(&mut connection)).await?;
         Ok((connection, Position(end.unwrap_or(0))))
     }
 
@@ -338,7 +346,7 @@ impl LogStore for DoltLog {
         }
         let (mut connection, end) = match open {
             Some(open) => open,
-            None => Self::locked(&self.pool).await?,
+            None => Self::locked(&self.pool, 1).await?,
         };
         if head != end {
             let held = Self::holds(&mut connection, batch).await;
@@ -362,7 +370,7 @@ impl LogStore for DoltLog {
         drop(connection);
         for _ in 0..ASKS {
             let answered = async {
-                let (mut connection, end) = Self::locked(&self.pool).await?;
+                let (mut connection, end) = Self::locked(&self.pool, 1).await?;
                 let landed = Self::holds(&mut connection, batch).await?;
                 Ok((connection, end, landed))
             };

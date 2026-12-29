@@ -25,16 +25,22 @@
 
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
 use crate::log::claims::job::{self, CaptureJob};
-use crate::memory::EntityId;
+use crate::memory::{EntityId, MemoryError};
 
 pub mod events;
 pub use crate::log::RequestId;
 
 pub(crate) const INDETERMINATE_WRITE: &str = "the write outcome is indeterminate; if this call used a request_id, retry with that same id; otherwise read before writing again";
+
+/// **How long a caller waits for its answer when the store says nothing.** The log refuses a write
+/// after five seconds of that, so a call that takes longer waits behind another write, or for one
+/// that was sent.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(6);
 
 /// The longest id a caller may send, in bytes.
 pub const MAX_ID_BYTES: usize = 128;
@@ -180,6 +186,27 @@ impl Scope {
 
 tokio::task_local! {
     static CURRENT: Arc<Scope>;
+    /// Whether a write of the call has begun, or false once none of them ever will.
+    static BEGUN: Arc<OnceLock<bool>>;
+}
+
+/// **What `call` answers, once its caller has waited no longer than it may.** A call that waits
+/// behind other writes ends there: nothing of it is written, then or later. One whose write has
+/// begun goes on without its caller, who is told that nobody knows yet how it ends.
+pub async fn in_time<T: Send + 'static>(
+    call: impl Future<Output = T> + Send + 'static,
+) -> Result<T, MemoryError> {
+    let begun = Arc::new(OnceLock::new());
+    let mut call = Box::pin(BEGUN.scope(begun.clone(), call));
+    if let Ok(answer) = tokio::time::timeout(ANSWERED_WITHIN, &mut call).await {
+        return Ok(answer);
+    }
+    if !begun.get_or_init(|| false) {
+        let why = "the writes before this call did not end in time, so it did not begin";
+        return Err(MemoryError::Store(why.into()));
+    }
+    tokio::spawn(call);
+    Err(MemoryError::Indeterminate)
 }
 
 /// Run `work` with `scope` visible to every save it makes.
@@ -196,9 +223,10 @@ pub(crate) fn unspent() -> Option<Arc<Scope>> {
 }
 
 /// **What travels with a write onto the writer's own task**: the call's id, so an accepted write
-/// keeps it after its caller is gone, and the job of a capture.
+/// keeps it after its caller is gone, whether its call still stands, and the job of a capture.
 pub struct Context {
     current: Option<Arc<Scope>>,
+    begun: Option<Arc<OnceLock<bool>>>,
     capture: Option<CaptureJob>,
 }
 
@@ -206,8 +234,15 @@ impl Context {
     pub fn capture() -> Self {
         Self {
             current: CURRENT.try_with(Arc::clone).ok(),
+            begun: BEGUN.try_with(Arc::clone).ok(),
             capture: job::current(),
         }
+    }
+
+    /// Whether the write runs: not when [`in_time`] gave up its call before it began.
+    pub fn begins(&self) -> bool {
+        let begun = self.begun.as_ref();
+        begun.is_none_or(|begun| *begun.get_or_init(|| true))
     }
 
     pub async fn run<F: Future>(self, work: F) -> F::Output {

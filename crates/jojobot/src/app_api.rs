@@ -31,6 +31,7 @@ use jojobot_domain::app::{
     hash_token, is_token,
 };
 use jojobot_domain::memory::{Entity, Fact, Guarded, MemoryError};
+use jojobot_domain::request::in_time;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -202,7 +203,8 @@ pub async fn deploy_event(
     let frame = jojobot_mcp::orientation::instance_zone::unzoned_frame(&state.reads).await;
     let today = state.clock.today_in(&frame);
     let event = write.into_event(RECORD_DEPLOY_EVENT, received_at, today);
-    let done = jojobot_mcp::in_time(state.writes.record_app_event(event)).await;
+    let writes = state.writes.clone();
+    let done = in_time(async move { writes.record_app_event(event).await }).await;
     match done.and_then(|done| done) {
         Ok(AppOutcome::Landed(landed)) => match *landed {
             Guarded::Written((entity, fact)) => {
@@ -306,8 +308,8 @@ pub async fn unstable_operation(
         stamp,
         body,
     });
-    let answered = jojobot_mcp::in_time(run).await;
-    let answered = answered.unwrap_or_else(|unknown| Answer::Unavailable(unknown.to_string()));
+    let answered = in_time(run).await;
+    let answered = answered.unwrap_or_else(|late| Answer::Unavailable(late.to_string()));
     if let Some(metrics) = &state.metrics {
         use jojobot_mcp::observe::{CallEnd, CallObserver};
         metrics.call_answered(

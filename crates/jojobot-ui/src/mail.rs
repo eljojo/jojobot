@@ -88,7 +88,7 @@ fn answer(refused: Refused, failed: &str) -> Response {
             tracing::warn!(error = %err, action = failed, "an operator mail action failed");
             refuse(
                 StatusCode::BAD_GATEWAY,
-                &format!("jojobot could not {failed}. Nothing was changed. Try again."),
+                &format!("jojobot could not {failed}. Look at the page, and try again."),
             )
         }
     }

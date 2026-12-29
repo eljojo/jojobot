@@ -79,14 +79,11 @@ async fn replied(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value
     serde_json::to_value(reply).expect("a JSON response")
 }
 
-/// A write under the id `alpha`, on a store that does not answer: the caller is told that nobody
-/// knows whether it landed.
-async fn an_unknown_end(handler: &crate::Jojobot) {
+/// A write under the id `alpha`, on a store that does not answer: the caller is told so, in the
+/// words of `code`.
+async fn ends_as(handler: &crate::Jojobot, code: &str) {
     let reply = replied(handler, "capture", under_alpha()).await;
-    assert_eq!(
-        reply["error"]["data"]["refusal_code"], "Indeterminate",
-        "{reply}"
-    );
+    assert_eq!(reply["error"]["data"]["refusal_code"], code, "{reply}");
 }
 
 fn under_alpha() -> Value {
@@ -100,8 +97,8 @@ fn written_once(read: &Value) {
 }
 
 /// **A store that says nothing holds up no answer.** A read is answered from the memory, with its
-/// lesson. A write is answered that its end is unknown, and once the store speaks the same request
-/// id leaves it written once. What the read told is noted by then, and is not told again.
+/// lesson. A write that waits behind another is refused, and is not written once the store speaks:
+/// its caller sends it again. What the read told is noted by then, and is not told again.
 #[tokio::test]
 async fn a_store_that_says_nothing_holds_up_no_answer() {
     use jojobot_domain::log::projection::Keeper;
@@ -129,10 +126,12 @@ async fn a_store_that_says_nothing_holds_up_no_answer() {
     );
     assert_eq!(read["objects"][0]["id"], "person:alpha", "{read}");
     assert!(read["teaching"].is_array(), "{read}");
-    an_unknown_end(&handler).await;
+    ends_as(&handler, "Store").await;
 
     release.send(()).expect("the write waits");
     stuck.await;
+    let still = served(&handler, "recall", recall.clone()).await;
+    assert!(!still.to_string().contains("plays chess"), "{still}");
     served(&handler, "capture", under_alpha()).await;
     let next = served(&handler, "recall", recall).await;
     assert!(next.get("teaching").is_none(), "{next}");
@@ -151,12 +150,33 @@ async fn a_store_that_dies_with_a_write_holds_up_no_answer() {
     ensure(&handler, "person:alpha").await;
     let log = world.beneath().log();
     log.inject(Fault::CancelledAcknowledgement).await;
-    an_unknown_end(&handler).await;
+    ends_as(&handler, "Indeterminate").await;
 
     let started = crate::request::old_build_tests::booted_over(log).await;
     let handler = crate::harness::handler_on(&crate::harness::Served::of(started));
     let landed = served(&handler, "capture", under_alpha()).await;
     assert_eq!(landed["repeat"], true, "{landed}");
+    let recall = json!({"handle":"person:alpha", "facts":true});
+    written_once(&served(&handler, "recall", recall).await);
+}
+
+/// **A write that lands after its caller was answered ends as any other.** Its call goes on, so the
+/// same request id gives back the receipt of the first try.
+#[tokio::test]
+async fn a_write_that_lands_late_keeps_its_receipt() {
+    let gate = Arc::new(crate::memory::testing::ListingPause::default());
+    let world = crate::harness::Served::plain()
+        .over(crate::harness::HoldsTheNextCommit::wrapping(gate.clone()));
+    let handler = crate::harness::handler_on(&world);
+    crate::harness::make_bot(&handler, "otto").await;
+    ensure(&handler, "person:alpha").await;
+    gate.arm();
+    ends_as(&handler, "Indeterminate").await;
+    gate.release();
+
+    let landed = served(&handler, "capture", under_alpha()).await;
+    assert_eq!(landed["repeat"], true, "{landed}");
+    assert!(landed.get("receipt_kept").is_none(), "{landed}");
     let recall = json!({"handle":"person:alpha", "facts":true});
     written_once(&served(&handler, "recall", recall).await);
 }
