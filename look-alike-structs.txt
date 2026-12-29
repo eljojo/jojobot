@@ -1,11 +1,12 @@
 # The pairs of look-alike structs that may stand, one pair to a line.
 # `bar look-alikes` is red on a pair that has no line here, and on a line whose
 # pair is gone.
-# `held` marks a pair that stood when the check began. A new line names the
-# reason for a second type: `switches` (the switches of a call), `answer` (an
-# answer that means something else), `saved` (an old saved form) or `replaced`
-# (the new type takes the place of the old one, and the line goes with the old
-# type).
+# `held` marks a pair that stood when the check began, and no new line uses it.
+# A new line names the reason for a second type: `switches` (the switches of a
+# call), `answer` (an answer that means something else), `saved` (an old saved
+# form), `replaced` (the new type takes the place of the old one, and the line
+# goes with the old type) or `unrelated` (the two share field names by
+# coincidence).
 
 held: AddEntityArgs + DeclareTypeArgs
 held: AddEntityArgs + Entity
@@ -32,6 +33,7 @@ held: Call + UsageKey
 held: Caller + Run
 held: CaptureArgs + ClaimBody
 held: CaptureArgs + DeclareTypeArgs
+held: CaptureArgs + EntryItem::Full
 held: CaptureArgs + Fact
 held: CaptureArgs + NewFact
 held: CaptureArgs + RenameEntityArgs
@@ -41,6 +43,10 @@ held: ClaimBody + Fact
 held: ClaimBody + FactPatch
 held: ClaimBody + NewFact
 held: ClaimBody + UpdateFactArgs
+held: ClaimEvent::FieldRemoved + ClaimEvent::FieldWritten
+held: ClaimEvent::FieldRemoved + Write
+held: ClaimEvent::FieldWritten + Write
+held: ClaimEvent::ObjectsMerged + MergePlan
 held: ClaimWrite + Fact
 held: ClaimWrite + FactPatch
 held: ClaimWrite + NewFact
@@ -63,6 +69,7 @@ held: EntityPatch + UpdateEntityArgs
 held: EntitySnapshot + NewEntity
 held: EntitySnapshot + ObjectBody
 held: EntitySnapshot + ObjectSnapshot
+held: EntryItem::Full + UpdateFactArgs
 held: Fact + FactPatch
 held: Fact + NewFact
 held: Fact + UpdateFactArgs
@@ -84,6 +91,7 @@ held: GraphQuery + RecallArgs
 held: Imported + Run
 held: ImportedRunUsage + UsageKey
 held: Include + RecallArgs
+held: JournalEntry + SessionEvent::JournalEntryWritten
 held: ListEntitiesArgs + RecallArgs
 held: ListEntitiesArgs + SearchArgs
 held: MergeArgs + RetractArgs
@@ -115,4 +123,5 @@ held: RenameEntityArgs + UpdateFactArgs
 held: RetractArgs + UpdateFactArgs
 held: Run + Started
 held: SearchArgs + SearchQuery
+held: SessionEvent::JournalEntryRevised + SessionEvent::JournalEntryWritten
 held: Step + Transition

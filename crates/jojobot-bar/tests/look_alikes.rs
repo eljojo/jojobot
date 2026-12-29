@@ -227,3 +227,86 @@ fn look_alike_is_a_phase_of_check_and_report() {
         );
     }
 }
+
+#[test]
+fn look_alike_enum_variant_is_read_as_a_struct() {
+    let variant = "pub enum Event { Made { a: u8, b: u8, c: u8, d: u8 }, Gone }\n";
+    let dir = repo("variant", &[(ONE, ALPHA), (TWO, variant)]);
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("Alpha + Event::Made"), "{said}");
+
+    fs::write(dir.join(LIST), "answer: Alpha + Event::Made\n").unwrap();
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn look_alike_unrelated_is_a_reason() {
+    let list = "unrelated: Alpha + Beta\n";
+    let dir = repo("unrelated", &[(ONE, ALPHA), (TWO, BETA), (LIST, list)]);
+    let (code, said) = run(&dir);
+    assert_eq!(code, Some(0), "{said}");
+}
+
+/// `held` is for the pairs of the first list. A line that the base list does not
+/// hold names one of the other reasons.
+#[test]
+fn look_alike_new_line_cannot_be_held() {
+    let dir = repo(
+        "held",
+        &[
+            (ONE, ALPHA),
+            (TWO, BETA),
+            (LIST, "# empty\n"),
+            ("size-ratchet.toml", "cap = 5000\n"),
+        ],
+    );
+    let git = |args: &[&str]| {
+        let out = support::output_fenced(Command::new("git").args(args).current_dir(&dir))
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?} failed in {dir:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&[
+        "-c",
+        "user.email=scratch@example.com",
+        "-c",
+        "user.name=scratch",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+    ]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let bar = |list: &str| {
+        fs::write(dir.join(LIST), list).unwrap();
+        let out = support::output_fenced(
+            Command::new(env!("CARGO_BIN_EXE_jojobot-bar"))
+                .arg("look-alikes")
+                .current_dir(&dir)
+                .env("SIZE_BASE", &base)
+                .env_remove("GITHUB_ACTIONS")
+                .env_remove("GITHUB_BASE_REF"),
+        )
+        .expect("run bar");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        (out.status.code(), text)
+    };
+
+    let (code, said) = bar("held: Alpha + Beta\n");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("held: Alpha + Beta"), "{said}");
+
+    let (code, said) = bar("answer: Alpha + Beta\n");
+    assert_eq!(code, Some(0), "{said}");
+}
+
+/// Below the root the list of files is empty, and nothing is not a pass.
+#[test]
+fn look_alike_run_below_the_root_is_red() {
+    let dir = repo("below", &[(ONE, ALPHA), (TWO, BETA)]);
+    let (code, said) = run(&dir.join("crates"));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("root"), "{said}");
+}

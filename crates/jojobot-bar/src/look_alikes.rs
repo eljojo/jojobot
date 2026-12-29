@@ -2,7 +2,8 @@
 //! look alike when they share at least four field names, and at least half the
 //! fields of the smaller one. `look-alike-structs.txt` names the pairs that may
 //! stand, one pair to a line, and a line whose pair is gone is refused too. The
-//! check reads product source alone: no test code and no tool crate. It is a
+//! check reads product source alone: no test code and no tool crate. A variant
+//! of an enum with named fields is read as a struct, `Enum::Variant`. It is a
 //! phase of `bar check` and `bar report`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,9 +17,17 @@ use crate::{Summary, size};
 pub const LIST_FILE: &str = "look-alike-structs.txt";
 
 /// Why a pair may stand: it stood when the check began, or it is one of the
-/// four reasons for a second type: the switches of a call, an answer that means
-/// something else, an old saved form, a planned replacement of the first type.
-const REASONS: [&str; 5] = ["held", "switches", "answer", "saved", "replaced"];
+/// five reasons for a second type: the switches of a call, an answer that means
+/// something else, an old saved form, a planned replacement of the first type,
+/// two things that share field names and nothing else.
+const REASONS: [&str; 6] = [
+    "held",
+    "switches",
+    "answer",
+    "saved",
+    "replaced",
+    "unrelated",
+];
 
 /// Crates that are no part of the product.
 const TOOL_CRATES: [&str; 3] = ["jojobot-bar", "jojobot-exercise", "jojobot-roster"];
@@ -98,19 +107,39 @@ impl<'ast> Visit<'ast> for Reader<'_> {
         if for_tests(&item.attrs) {
             return;
         }
-        if let syn::Fields::Named(named) = &item.fields {
-            let fields = named
-                .named
-                .iter()
-                .filter_map(|field| field.ident.as_ref())
-                .map(|name| name.to_string().trim_start_matches("r#").to_string())
-                .collect();
-            self.structs.push(Struct {
-                path: self.path.to_string(),
-                name: item.ident.to_string(),
-                fields,
-            });
+        self.hold(item.ident.to_string(), &item.fields);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if for_tests(&item.attrs) {
+            return;
         }
+        for variant in &item.variants {
+            if !for_tests(&variant.attrs) {
+                let name = format!("{}::{}", item.ident, variant.ident);
+                self.hold(name, &variant.fields);
+            }
+        }
+    }
+}
+
+impl Reader<'_> {
+    /// Keep a struct or a variant that names its fields.
+    fn hold(&mut self, name: String, fields: &syn::Fields) {
+        let syn::Fields::Named(named) = fields else {
+            return;
+        };
+        let fields = named
+            .named
+            .iter()
+            .filter_map(|field| field.ident.as_ref())
+            .map(|field| field.to_string().trim_start_matches("r#").to_string())
+            .collect();
+        self.structs.push(Struct {
+            path: self.path.to_string(),
+            name,
+            fields,
+        });
     }
 }
 
@@ -208,8 +237,43 @@ fn listed(text: &str) -> Result<BTreeMap<String, usize>, String> {
     Ok(held)
 }
 
+/// What a git command prints, or `None` when it fails.
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The `held` lines of the list that the list at the base commit does not hold.
+/// A base with no list is the start of the check, and refuses none.
+fn held_anew(text: &str) -> Vec<String> {
+    let size::Base::Known { rev, .. } = size::read_base() else {
+        return Vec::new();
+    };
+    let Some(before) = git(&["show", &format!("{rev}:{LIST_FILE}")]) else {
+        return Vec::new();
+    };
+    let held = |line: &&str| line.starts_with("held: ");
+    let mut before: Vec<&str> = before.lines().map(str::trim).filter(held).collect();
+    let mut anew = Vec::new();
+    for line in text.lines().map(str::trim).filter(held) {
+        match before.iter().position(|old| *old == line) {
+            Some(at) => {
+                before.swap_remove(at);
+            }
+            None => anew.push(line.to_string()),
+        }
+    }
+    anew
+}
+
 /// What the check found: what to print, and whether it passes.
 fn check() -> Result<(Vec<String>, bool), String> {
+    // Below the root git lists nothing under `crates`, which would pass.
+    if git(&["rev-parse", "--show-prefix"]).is_some_and(|prefix| !prefix.trim().is_empty()) {
+        return Err("run it at the root of the repository".to_string());
+    }
     let text = match std::fs::read_to_string(LIST_FILE) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -258,14 +322,20 @@ fn check() -> Result<(Vec<String>, bool), String> {
             "gone: {pair}: {LIST_FILE} holds {lines} and none stands: remove the line"
         ));
     }
-    if added {
+    let anew = held_anew(&text);
+    for line in &anew {
         said.push(format!(
-            "Use the type that is there. A second type needs one of four reasons: add the \
-             line `switches: One + Other`, `answer: One + Other`, `saved: One + Other` or \
-             `replaced: One + Other` to {LIST_FILE}."
+            "new: {line}: `held` marks a pair of the first list alone: name the reason"
         ));
     }
-    let green = !added && !gone;
+    if added || !anew.is_empty() {
+        said.push(format!(
+            "Use the type that is there. A second type needs one of five reasons: add the \
+             line `switches: One + Other`, `answer: One + Other`, `saved: One + Other`, \
+             `replaced: One + Other` or `unrelated: One + Other` to {LIST_FILE}."
+        ));
+    }
+    let green = !added && !gone && anew.is_empty();
     let total: usize = found.values().map(Vec::len).sum();
     said.push(format!(
         "look-alikes: {} — {} structs, {total} pairs",
