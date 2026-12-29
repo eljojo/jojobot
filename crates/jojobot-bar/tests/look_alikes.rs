@@ -166,3 +166,64 @@ fn look_alike_file_that_does_not_parse_is_red() {
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains(ONE), "{said}");
 }
+
+/// Run `bar <verb>` over a `cargo` that passes every phase, so the exit code is
+/// the look-alike phase's.
+fn run_bar(dir: &Path, verb: &str) -> (Option<i32>, String) {
+    let cargo = dir.join("cargo");
+    let script = r#"#!/bin/sh
+case " $* " in
+  *" --list "*)
+    case " $* " in
+      *" --ignored "*) ;;
+      *) echo 'some::test::name: test' ;;
+    esac
+    exit 0 ;;
+esac
+case "$1" in
+  test) echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'; exit 0 ;;
+  *) exit 0 ;;
+esac
+"#;
+    support::write_loop_cargo(&cargo, script);
+    let out = support::output_fenced(
+        Command::new(env!("CARGO_BIN_EXE_jojobot-bar"))
+            .arg(verb)
+            .current_dir(dir)
+            .env("TMPDIR", dir)
+            .env("CARGO", &cargo)
+            .env("BAR_HISTORY_DIR", dir.join("history"))
+            .env_remove("SIZE_BASE")
+            .env_remove("BAR_RELEASE")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_BASE_REF"),
+    )
+    .expect("run bar");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.code(), text)
+}
+
+#[test]
+fn look_alike_is_a_phase_of_check_and_report() {
+    for verb in ["check", "report"] {
+        let dir = repo(
+            &format!("phase-{verb}"),
+            &[
+                (ONE, ALPHA),
+                (TWO, BETA),
+                ("size-ratchet.toml", "cap = 5000\n"),
+            ],
+        );
+        let (code, said) = run_bar(&dir, verb);
+        assert_eq!(code, Some(1), "{verb}: {said}");
+        assert!(said.contains("Alpha + Beta"), "{verb}: {said}");
+
+        fs::write(dir.join(LIST), "held: Alpha + Beta\n").unwrap();
+        let (code, said) = run_bar(&dir, verb);
+        assert_eq!(code, Some(0), "{verb}: {said}");
+        assert!(
+            said.lines().any(|line| line.starts_with("look-alikes:")),
+            "{verb}: {said}"
+        );
+    }
+}

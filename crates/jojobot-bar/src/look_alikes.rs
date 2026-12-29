@@ -2,14 +2,15 @@
 //! look alike when they share at least four field names, and at least half the
 //! fields of the smaller one. `look-alike-structs.txt` names the pairs that may
 //! stand, one pair to a line, and a line whose pair is gone is refused too. The
-//! check reads product source alone: no test code and no tool crate.
+//! check reads product source alone: no test code and no tool crate. It is a
+//! phase of `bar check` and `bar report`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, ExitCode};
 
 use syn::visit::{self, Visit};
 
-use crate::size;
+use crate::{Summary, size};
 
 /// The pairs that may stand. Each line is `reason: One + Other`.
 pub const LIST_FILE: &str = "look-alike-structs.txt";
@@ -272,6 +273,29 @@ fn check() -> Result<(Vec<String>, bool), String> {
         structs.len()
     ));
     Ok((said, green))
+}
+
+/// The phase of `bar check` and `bar report`. It fails the verdict and skips
+/// none of the phases after it.
+pub fn phase(summary: &mut Summary) {
+    let (mut said, green) = match check() {
+        Ok(found) => found,
+        Err(why) => {
+            summary.phase_failed("look-alikes", &why);
+            return;
+        }
+    };
+    // The last line is the verdict with its counts; the summary names the phase.
+    let counts = said.pop().unwrap_or_default();
+    let counts = counts.split_once(" — ").map_or("", |(_, counts)| counts);
+    if green {
+        summary.phase_ok("look-alikes", counts);
+    } else {
+        summary.phase_failed("look-alikes", counts);
+        for line in said {
+            summary.note(&format!("  {line}"));
+        }
+    }
 }
 
 pub fn run(args: &[String]) -> std::io::Result<ExitCode> {

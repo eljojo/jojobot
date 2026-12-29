@@ -137,7 +137,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Some("static") => jojobot_bar::static_checks::run(&args[1..]),
-        // A step of its own: no other target runs it.
+        // The step alone; `check` and `report` run it as a phase.
         Some("look-alikes") => jojobot_bar::look_alikes::run(&args[1..]),
         Some("bundle") => run_bundle(&args[1..]),
         Some("call") => run_call(&args[1..]),
@@ -1740,6 +1740,7 @@ fn run_check_phases(known: &KnownReds, level: Level) -> std::io::Result<ExitCode
         Summary::new()
     };
     jojobot_bar::size::phase(&mut summary);
+    jojobot_bar::look_alikes::phase(&mut summary);
 
     let started = std::time::Instant::now();
     let format = jojobot_bar::static_checks::format_check_args(Path::new("."))?;

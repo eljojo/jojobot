@@ -104,8 +104,8 @@ size: ## The size ratchet: no new file over the cap; growth of a red file is nam
 static: ## Build-free checks: format, size, roster, commit messages, metrics allowlist
 	CARGO=$(CARGO) SIZE_BASE=$(or $(SIZE_BASE),$(BASE),main) $(BAR) static
 
-# **The look-alike structs**, against `look-alike-structs.txt`. No other target
-# runs it yet.
+# **The look-alike structs**, against `look-alike-structs.txt`. `check` and
+# `report` run it as a phase.
 look-alikes: ## Refuse a new struct that looks like one already there
 	CARGO=$(CARGO) $(CARGO) run -q --locked -p jojobot-bar -- look-alikes
 
