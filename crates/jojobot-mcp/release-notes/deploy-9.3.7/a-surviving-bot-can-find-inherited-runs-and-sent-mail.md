@@ -1,5 +1,5 @@
 title: A surviving bot can find inherited runs and sent mail
-for: bots that take over another bot through a merge
+for: roles that continue the work of a bot merged into theirs
 reach_for_it_when: you need to continue the work of a bot that merged into yours
 miss: A surviving bot may overlook a run it can pick up or a message it can read.
 
