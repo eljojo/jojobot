@@ -1,6 +1,8 @@
 //! The data a write carries and the claims it makes: new entities and facts, their patches, and the two interpreters that apply a patch.
 
 use super::*;
+use crate::log::claims::ClaimBody;
+use crate::log::{ObjectId, RecordId};
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -117,8 +119,9 @@ impl EntityPatch {
     }
 }
 
-/// An in-place edit to one addressed fact. A `None` field is left alone; this is
-/// fix-the-source, so the row is rewritten rather than appended beside.
+/// **What a write says of one claim**: an in-place edit of a claim that stands, or a
+/// new claim, which is an edit of one that says nothing yet. A `None` field is left
+/// alone; this is fix-the-source, so the row is rewritten rather than appended beside.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactPatch {
     /// New crisp claim.
@@ -176,7 +179,14 @@ pub struct FactPatch {
     pub receipt: Option<Receipt>,
     /// A typed edge to attach. `None` leaves any existing edge alone; this
     /// milestone writes one edge per fact, so setting it replaces. To take one
-    /// off, see [`FactPatch::clear_edge`].
+    /// off, see [`FactPatch::clear_edge`]. Written atomically with
+    /// the fact: an edge is never a second, separately-failing write.
+    ///
+    /// There is deliberately **no `override_token` beside it.** Every
+    /// entity a write names — its subject, its edge's object, a record's refs
+    /// — must already exist (see [`guard::decide_existing`]), so there is no
+    /// suspicion for a caller to wave away and no refusal that mints a token: a
+    /// new entity is `add_entity` and then this, two steps.
     pub edge: Option<Edge>,
     /// **Take the edge off**, leaving a claim that points at nothing.
     ///
@@ -279,9 +289,57 @@ pub struct FactPatch {
     /// difference is [`MemoryError::StaleRevision`] with nothing written.
     /// `None` is the edit as it always was.
     pub expected_revision: Option<usize>,
-    /// **The token and written reason of a caller who insists on an edit that
-    /// finishes a thing while a need is unmet**, as [`NewFact::needs_override`].
+    /// **The token and written reason of a caller who insists on a claim that
+    /// finishes a thing while a need is unmet** (see [`done_gate`]). The store
+    /// matches the token against the refusal it would mint, and the claim lands. A
+    /// verb sets it only from the two arguments the caller sent and a reason that
+    /// counts.
     pub needs_override: Option<done_gate::Override>,
+    /// The entities this record points at — see [`Fact::refs`].
+    pub refs: Vec<EntityId>,
+    /// **The mark of the app writing this claim**, when an app is. See
+    /// [`Fact::app_stamp`].
+    pub app_stamp: Option<crate::app::AppStamp>,
+    /// **The thought to drop, when this write is what fills the last free
+    /// slot in a full room.** Named and archived in the same act as this
+    /// fact is written — never as a separate call, because a drop with
+    /// nothing yet to show for it is a state the room must never be able to
+    /// reach. Ignored when the room the write would join is not full: a
+    /// drop is only ever spent, never merely offered.
+    pub drop: Option<FactAddress>,
+    /// **The one-line reason the dropped thought no longer earns its slot**
+    /// — the bot's own testimony, at the moment of the act. Required
+    /// whenever `drop` is; archived onto the dropped claim as its own
+    /// `details`, the same field an ordinary archive already carries one in.
+    pub drop_because: Option<String>,
+    /// **The emergency reserve — usable once, and only once, until a drop
+    /// brings the room back at or under capacity.** When this write would be
+    /// the one that takes a full room over its ceiling and names no drop,
+    /// `true` lets it land anyway, over capacity, rather than refusing it.
+    /// **Never honoured twice in a row**: a room already over its capacity
+    /// (a borrow already outstanding) refuses this write exactly as it
+    /// would with `borrow` unset — the ceiling's own answer to "what next"
+    /// is steering back to a clean state, not borrowing again. Ignored
+    /// wherever `drop` already lands the write, or the room is not at
+    /// capacity to begin with: a borrow is only ever spent, never merely
+    /// offered.
+    pub borrow: bool,
+    /// **The keys of [`FactPatch::fields`] that are labels a verb put on a record it
+    /// generated itself** (a settings record, a review mark). They stay on the
+    /// claim and never reach the thing, as `derived` keys do, and a decision on
+    /// the verb route does not take them for keys a caller sent.
+    pub verb_labels: std::collections::BTreeSet<String>,
+}
+
+impl FactPatch {
+    /// **Something new, said on `day`**: `words`, and what the caller adds to them.
+    pub fn about(words: impl Into<String>, day: Date) -> Self {
+        FactPatch {
+            content: Some(words.into()),
+            recorded_at: Some(day),
+            ..Default::default()
+        }
+    }
 }
 
 /// **The role an entity IS, when it is a role object**: the slug of its handle.
@@ -518,15 +576,6 @@ pub fn check_standing(
         return Err(decline("UnreceiptedSettling", "", say).into());
     }
     Ok(())
-}
-
-/// **The standing a fresh capture lands on**: what a silent `standing` means.
-///
-/// A capture declares its standing on honour, exactly as it declares its
-/// provenance on honour: the gate is on promotion, never on assertion.
-pub fn standing_of(new: &NewFact) -> Standing {
-    new.standing
-        .unwrap_or(Standing::default_for(new.provenance))
 }
 
 /// The shape of a fact's structured edge — a **closed** set of five, and the
@@ -953,13 +1002,35 @@ pub fn settled_rewrite(
     (patch, None)
 }
 
-/// Apply an in-place edit to a fact — **the** definition of what an update
-/// means. Enforces the promotion gate
-/// before touching anything, so a rejected promotion leaves the fact untouched.
+/// **What a write names, as the State files it**: the resolved forms of the members
+/// of a [`FactPatch`] that point at something.
+#[derive(Default)]
+pub struct Named {
+    pub edge: Option<(String, ObjectId)>,
+    pub refs: Vec<ObjectId>,
+    pub derived_from: Option<RecordId>,
+    pub stands_for: Option<Vec<RecordId>>,
+}
+
+/// Lay a write over a claim — **the** definition of what a write means, for a new
+/// claim and an edit alike. `held` is the keys the claim carries, and none is a new
+/// claim, laid over an empty one. Enforces the promotion gate
+/// before touching anything, so a rejected promotion leaves the claim untouched.
 /// Passing `details: Some("")` clears the details; omitting it leaves them.
-pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), MemoryError> {
-    if let Some(requested) = patch.provenance {
-        check_promotion(fact.provenance, requested, patch.confirmed_by_user)?;
+pub fn apply_fact_patch(
+    claim: &mut ClaimBody,
+    held: Option<&BTreeMap<String, String>>,
+    patch: &FactPatch,
+    named: Named,
+) -> Result<(), MemoryError> {
+    // **A new claim declares its provenance and its standing on honour**: the gates
+    // are on promotion, never on assertion.
+    let stands = held.is_some();
+    if !stands {
+        claim.standing = Standing::default_for(patch.provenance.unwrap_or_default());
+    }
+    if let Some(requested) = patch.provenance.filter(|_| stands) {
+        check_promotion(claim.provenance, requested, patch.confirmed_by_user)?;
     }
     // **A receipt is trimmed and held to having something in it before the
     // gate reads it**, so a blank one cannot settle a claim.
@@ -968,25 +1039,23 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     // that will stand settled: a move to settled, or a claim that is settled
     // already, where it replaces the receipt. Asked of the standing the claim
     // will have, beside the settle gate it belongs to.
-    receipt::rides_only_settled(receipt.as_ref(), patch.standing.unwrap_or(fact.standing))?;
-    if let Some(requested) = patch.standing {
-        check_standing(fact.standing, requested, receipt.as_ref())?;
+    receipt::rides_only_settled(receipt.as_ref(), patch.standing.unwrap_or(claim.standing))?;
+    if let Some(requested) = patch.standing.filter(|_| stands) {
+        check_standing(claim.standing, requested, receipt.as_ref())?;
     }
     // **A replaced claim restates how it is known, every time.** Checked
     // before the content itself: a patch that fails both this and shape
     // validation is told about the missing provenance, the one thing no
     // amount of editing the words can fix.
-    if patch.content.is_some() && patch.provenance.is_none() {
+    if stands && patch.content.is_some() && patch.provenance.is_none() {
         let say = "another session cannot replace a claim's words without saying how they are known: \
                    give 'provenance' — testimony, observation or inference — even to say it is known \
                    as before. Only an inference you rewrite keeps its provenance when you send none";
         return Err(decline("UnstatedProvenance", "", say).into());
     }
-    if let Some(content) = &patch.content {
-        validate_content(content)?;
-    }
-    if let Some(edge) = &patch.edge {
-        validate_edge(edge)?;
+    let content = patch.content.as_deref().map(normalize_content);
+    if !stands || content.is_some() {
+        validate_content(patch.content.as_deref().unwrap_or_default())?;
     }
     // **Asked of the state this write would RESULT in**, not of the patch's
     // own arguments — a patch naming only the end is valid when a start
@@ -995,12 +1064,12 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     let resulting_happened_at = if patch.clear_happened_at {
         None
     } else {
-        patch.happened_at.or(fact.attributes.happened_at)
+        patch.happened_at.or(claim.attributes.happened_at)
     };
     let resulting_happened_through = if patch.clear_happened_through {
         None
     } else {
-        patch.happened_through.or(fact.attributes.happened_through)
+        patch.happened_through.or(claim.attributes.happened_through)
     };
     validate_happened_span(resulting_happened_at, resulting_happened_through)?;
     // The same gate the write path has, on the other verb that can reach a
@@ -1012,35 +1081,32 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
         validate_stands_for(stands_for)?;
     }
 
-    let reworded =
-        (patch.content.as_deref().map(normalize_content)).is_some_and(|c| c != fact.content);
-    if let Some(content) = &patch.content {
-        fact.content = normalize_content(content);
-    }
+    let reworded = content.as_ref().is_some_and(|c| *c != claim.content);
+    claim.content = content.unwrap_or(std::mem::take(&mut claim.content));
     if patch.details.is_some() {
-        fact.details = normalize_details(patch.details.as_deref());
+        claim.details = normalize_details(patch.details.as_deref());
     }
     if let Some(status) = patch.status {
-        fact.status = status;
+        claim.status = status;
     }
     if let Some(day) = patch.recorded_at {
-        fact.recorded_at = day;
+        claim.recorded_at = day;
     }
     // **Set, cleared, or left alone** — three states, because a patch that does
     // not mention the day must not take it off, and a day somebody guessed has
     // to be removable without inventing a replacement.
     if patch.clear_happened_at {
-        fact.attributes.happened_at = None;
+        claim.attributes.happened_at = None;
     } else if let Some(day) = patch.happened_at {
-        fact.attributes.happened_at = Some(day);
+        claim.attributes.happened_at = Some(day);
     }
     if patch.clear_happened_through {
-        fact.attributes.happened_through = None;
+        claim.attributes.happened_through = None;
     } else if let Some(day) = patch.happened_through {
-        fact.attributes.happened_through = Some(day);
+        claim.attributes.happened_through = Some(day);
     }
     if let Some(provenance) = patch.provenance {
-        fact.provenance = provenance;
+        claim.provenance = provenance;
     }
     // **A patch moves the axis it names and no other.** The two fields answer
     // different questions, so a promotion carrying a standing with it would be
@@ -1051,49 +1117,48 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
         // receipt; the writes keep the one that settled it. Cleared before
         // set, so a patch naming both meant the receipt it named.
         if standing == Standing::Open {
-            fact.receipt = None;
+            claim.receipt = None;
         }
-        fact.standing = standing;
+        claim.standing = standing;
     }
-    receipt::carry(fact, reworded, receipt);
+    receipt::carry(claim, reworded, receipt);
     // **Cleared before set**, the order every pair here uses: a caller naming
     // both meant the edge it named.
     if patch.clear_edge {
-        fact.edge = None;
+        claim.edge = None;
     }
-    if let Some(edge) = &patch.edge {
-        fact.edge = Some(edge.clone());
-    }
+    claim.edge = named.edge.or(claim.edge.take());
     // **Cleared first, then set**, so a patch naming one key in both lists
     // leaves the value it asked for rather than depending on which list the
     // reader walked first.
+    let mut fields = held.cloned().unwrap_or_default();
     for key in &patch.clear_fields {
-        fact.fields.remove(key.trim());
+        fields.remove(key.trim());
     }
     for (key, value) in &patch.fields {
-        fact.fields.insert(key.trim().to_string(), value.clone());
+        fields.insert(key.trim().to_string(), value.clone());
     }
     // **Cleared before set, for the reason the keys are.** A caller that names
     // both meant the day it named.
     if patch.clear_stale_after {
-        fact.attributes.stale_after = None;
+        claim.attributes.stale_after = None;
     }
     // **Cleared before set**, the same order every other pair here uses.
     if patch.clear_derived_from {
-        fact.derived_from = None;
+        claim.derived_from = None;
     }
-    if let Some(source) = &patch.derived_from {
-        fact.derived_from = Some(source.clone());
-    }
+    claim.derived_from = named.derived_from.or(claim.derived_from.take());
     // **Cleared before set**, the same order every other pair here uses.
     if patch.clear_stands_for {
-        fact.stands_for = Vec::new();
+        claim.stands_for = Vec::new();
     }
-    if let Some(stands_for) = &patch.stands_for {
-        fact.stands_for = stands_for.clone();
+    if let Some(stands_for) = named.stands_for {
+        claim.stands_for = stands_for;
     }
+    claim.refs.extend(named.refs);
+    claim.app = patch.app_stamp.clone().or(claim.app.take());
     if let Some(day) = patch.stale_after {
-        fact.attributes.stale_after = Some(day);
+        claim.attributes.stale_after = Some(day);
     }
     // **Asked of the claim as it will STAND, and last, so every way in is
     // covered by one question.** A machine read names the system it was read
@@ -1111,8 +1176,7 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     // again.** What the rule protects is an attribution on the record, and
     // asking the after-state is what makes that fall out rather than being a
     // second case somebody has to remember.
-    validate_provenance_source(fact.provenance, &fact.fields)?;
-    Ok(())
+    validate_provenance_source(claim.provenance, &fields)
 }
 
 /// The write guard's verdict on a metadata edit: the gate that is run before
@@ -1193,138 +1257,6 @@ pub fn normalize_content(content: &str) -> String {
     content.trim().to_string()
 }
 
-/// A fact about to be captured — everything but the id, which the store mints.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewFact {
-    /// The entity this fact is about.
-    pub subject: EntityId,
-    /// The crisp claim — what surfaces, like a card title.
-    pub content: String,
-    /// Nuance / why / merge notes — the description under the title.
-    pub details: Option<String>,
-    /// Who backs it; defaults to inference.
-    pub provenance: Provenance,
-    /// How sure anyone is. A caller that says nothing gets
-    /// [`Standing::default_for`] its provenance, which is what every claim
-    /// written before this field meant — so only a hedge has to be asked for.
-    pub standing: Option<Standing>,
-    /// Lifecycle state; a fresh capture is [`FactStatus::Active`].
-    pub status: FactStatus,
-    /// **The day the claim was made** — see [`Fact::recorded_at`].
-    pub recorded_at: Date,
-    /// **The optional values the caller gave the claim** — see [`ClaimAttributes`].
-    pub attributes: ClaimAttributes,
-    /// The typed edge this fact draws, if it draws one. Written atomically with
-    /// the fact: an edge is never a second, separately-failing write.
-    ///
-    /// There is deliberately **no `override_token` on this record.** Every
-    /// entity a capture names — its subject, its edge's object, a record's refs
-    /// — must already exist (see [`guard::decide_existing`]), so there is no
-    /// suspicion for a caller to wave away and no refusal that mints a token: a
-    /// new entity is `add_entity` and then this, two steps.
-    pub edge: Option<Edge>,
-    /// The flat bag of fields this record carries. **Empty is the ordinary
-    /// case, not a special one** — see [`Fact::fields`].
-    pub fields: BTreeMap<String, String>,
-    /// The entities this record points at — see [`Fact::refs`].
-    pub refs: Vec<EntityId>,
-    /// The claim this one was derived from, if any — see [`Fact::derived_from`].
-    /// Written atomically with the fact, exactly as an edge is.
-    pub derived_from: Option<FactAddress>,
-    /// **The receipt this claim carries**, when it was written with one — see
-    /// [`Receipt`]. A capture is never refused for lacking one: the gate is on
-    /// promotion, never on declaring a standing.
-    pub receipt: Option<Receipt>,
-    /// **The mark of the app writing this claim**, when an app is. See
-    /// [`Fact::app_stamp`].
-    pub app_stamp: Option<crate::app::AppStamp>,
-    /// **The thought to drop, when this write is what fills the last free
-    /// slot in a full room.** Named and archived in the same act as this
-    /// fact is written — never as a separate call, because a drop with
-    /// nothing yet to show for it is a state the room must never be able to
-    /// reach. Ignored when the room the write would join is not full: a
-    /// drop is only ever spent, never merely offered.
-    pub drop: Option<FactAddress>,
-    /// **The one-line reason the dropped thought no longer earns its slot**
-    /// — the bot's own testimony, at the moment of the act. Required
-    /// whenever `drop` is; archived onto the dropped claim as its own
-    /// `details`, the same field an ordinary archive already carries one in.
-    pub drop_because: Option<String>,
-    /// **The emergency reserve — usable once, and only once, until a drop
-    /// brings the room back at or under capacity.** When this write would be
-    /// the one that takes a full room over its ceiling and names no drop,
-    /// `true` lets it land anyway, over capacity, rather than refusing it.
-    /// **Never honoured twice in a row**: a room already over its capacity
-    /// (a borrow already outstanding) refuses this write exactly as it
-    /// would with `borrow` unset — the ceiling's own answer to "what next"
-    /// is steering back to a clean state, not borrowing again. Ignored
-    /// wherever `drop` already lands the write, or the room is not at
-    /// capacity to begin with: a borrow is only ever spent, never merely
-    /// offered.
-    pub borrow: bool,
-    /// **The bot whose run is writing this claim**, when the caller knows it. A
-    /// run's session record begins with its first write, so a store cannot always
-    /// read the writer of the claim it is admitting from its own session table;
-    /// the caller names the bot, and the store asks it before the table. It decides
-    /// whether the claim is a thought at all ([`Fact::written_by_another`]) and is
-    /// kept on the write (`fact_write.bot`) as the id the bot is filed under.
-    pub written_by_bot: Option<EntityId>,
-    /// **The session writing this claim** — see [`FactPatch::session`]. A store
-    /// records it beside the claim's first write, and that is the session
-    /// `settle_rewrite` later asks about. A claim written before the column
-    /// existed has none.
-    pub session: Option<String>,
-    /// **The keys of [`NewFact::fields`] that are this record's SETTING bag** —
-    /// see [`FactPatch::sets`].
-    pub sets: std::collections::BTreeSet<String>,
-    /// **The keys of [`NewFact::fields`] that jojobot computed** — see
-    /// [`FactPatch::derived`].
-    pub derived: std::collections::BTreeSet<String>,
-    /// **The keys of [`NewFact::fields`] that are labels a verb put on a record it
-    /// generated itself** (a settings record, a review mark). They stay on the
-    /// claim and never reach the thing, as `derived` keys do, and a decision on
-    /// the verb route does not take them for keys a caller sent.
-    pub verb_labels: std::collections::BTreeSet<String>,
-    /// **The token and written reason of a caller who insists on a claim that
-    /// finishes a thing while a need is unmet** (see [`done_gate`]). The store
-    /// matches the token against the refusal it would mint, and the claim lands. A
-    /// verb sets it only from the two arguments the caller sent and a reason that
-    /// counts.
-    pub needs_override: Option<done_gate::Override>,
-}
-
-impl NewFact {
-    /// A fact about `subject` with default provenance (inference) and active
-    /// status — the common shape a capture takes.
-    pub fn about(subject: EntityId, content: impl Into<String>, recorded_at: Date) -> Self {
-        NewFact {
-            subject,
-            content: content.into(),
-            details: None,
-            provenance: Provenance::default(),
-            standing: None,
-            status: FactStatus::default(),
-            recorded_at,
-            attributes: ClaimAttributes::default(),
-            edge: None,
-            fields: BTreeMap::new(),
-            refs: Vec::new(),
-            derived_from: None,
-            receipt: None,
-            app_stamp: None,
-            drop: None,
-            drop_because: None,
-            borrow: false,
-            written_by_bot: None,
-            session: None,
-            sets: std::collections::BTreeSet::new(),
-            derived: std::collections::BTreeSet::new(),
-            verb_labels: std::collections::BTreeSet::new(),
-            needs_override: None,
-        }
-    }
-}
-
 /// **The optional values a caller gives a claim and every layer carries as they
 /// are.** The log, the State, a claim's history and the reads each hold this one
 /// group, so a value added here reaches all of them and no projection names it.
@@ -1374,7 +1306,7 @@ pub struct ClaimAttributes {
     pub stale_after: Option<Date>,
 }
 
-/// A captured fact — a [`NewFact`] with the id its home assigned and its content
+/// A captured fact — a new claim with the id its home assigned and its content
 /// normalized to storage form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {

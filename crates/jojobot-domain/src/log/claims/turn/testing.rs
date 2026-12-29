@@ -10,7 +10,10 @@ use super::*;
 use crate::app::AppStamp;
 use crate::memory::guard::EntityMatch;
 use crate::memory::receipt::Receipt;
-use crate::memory::{ClaimAttributes, Edge, EdgeShape, FactId, Provenance, Standing, done_gate};
+use crate::memory::types::DeclaredType;
+use crate::memory::{
+    ClaimAttributes, Edge, EdgeShape, FactId, NewFact, Provenance, Standing, done_gate,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -225,8 +228,15 @@ pub fn prepare(
     fact.drop_because = drop_because;
     fact.needs_override = sent.needs_override;
     let by_caller = sent.route == Route::Verb;
-    memory::validate_new_fact_in(&state.kind_set(), &fact)?;
-    let mut laid = Laid::new(state, declared, sent.record, fact, by_caller)?;
+    let (thing, said) = fact.split();
+    let mut laid = Laid::over(
+        state,
+        declared,
+        (&thing, None),
+        sent.record,
+        said,
+        by_caller,
+    )?;
     if let Some(ClaimEvent::RecordCreated { claim, .. }) = laid.events.first_mut() {
         claim.inserted_at = draft.moment;
     }
@@ -254,7 +264,9 @@ pub fn prepare_patch_sized(
     let by_caller = !matches!(door.actor, Actor::System(_));
     let (home, label) = request.address.rsplit_once('#').expect("an address");
     let address = FactAddress::new(EntityId(home.into()), FactId(label.into()));
-    let laid = Laid::over(state, declared, &address, patch, by_caller)?;
+    let at = (&address.home, Some(&address));
+    let fresh = job::fresh_record();
+    let laid = Laid::over(state, declared, at, fresh, patch, by_caller)?;
     decided(state, declared, laid, door, size, request.retraction)
 }
 

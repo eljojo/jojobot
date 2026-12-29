@@ -24,7 +24,7 @@ use jojobot_domain::log::mail::{Post, Sender};
 use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
 use jojobot_domain::memory::{
-    EntityId, EntityKind, MemoryError, NewFact, RELEASE_NOTES_TOLD, REPORTS_TO,
+    EntityId, EntityKind, FactPatch, MemoryError, RELEASE_NOTES_TOLD, REPORTS_TO,
 };
 
 /// **The sender of a message jojobot itself leaves.** Reserved by being no
@@ -273,20 +273,15 @@ pub(crate) fn ledger_text(told: &BTreeSet<String>) -> String {
 /// **The record that carries a bot's ledger**, labelled as jojobot's own so it is
 /// no rule of the bot. A bot is made with it as its first claim when the call
 /// sets nothing (see `add_entity`).
-pub(crate) fn ledger_record(
-    bot: &EntityId,
-    told: &BTreeSet<String>,
-    day: jiff::civil::Date,
-) -> NewFact {
-    NewFact {
+pub(crate) fn ledger_record(told: &BTreeSet<String>, day: jiff::civil::Date) -> FactPatch {
+    FactPatch {
         fields: [
             (ENGINE_RECORD.to_string(), RELEASE_NOTES_RECORD.to_string()),
             (RELEASE_NOTES_TOLD.to_string(), ledger_text(told)),
         ]
         .into(),
         sets: [RELEASE_NOTES_TOLD.to_string()].into(),
-        ..NewFact::about(
-            bot.clone(),
+        ..FactPatch::about(
             "jojobot keeps here the release notes this bot has been told.".to_string(),
             day,
         )
@@ -403,7 +398,7 @@ async fn tell(
                 RELEASE_NOTES_TOLD,
                 [(RELEASE_NOTES_TOLD, ledger_text(&told))],
             )?,
-            false => drop(turn.capture(ledger_record(&bot, &told, day))?),
+            false => drop(turn.capture(&bot, ledger_record(&told, day))?),
         }
         Ok::<_, MemoryError>(((), String::new()))
     });
@@ -441,12 +436,15 @@ mod tests {
     async fn record_told(memory: &Served, bot: &EntityId, told: &BTreeSet<String>) {
         let day = jiff::civil::date(2026, 10, 1);
         let job = crate::memory::capture_job::engine_capture_job(&Clock::default());
-        let writing = memory.writes.capture(ledger_record(bot, told, day));
+        let (bot, said) = (bot.clone(), ledger_record(told, day));
+        let system = Actor::System(SYSTEM_SENDER.into());
+        let writing = memory.writes.decide(system, None, move |turn| {
+            turn.capture(&bot, said)?;
+            Ok::<_, MemoryError>(((), String::new()))
+        });
         jojobot_domain::log::claims::job::within(job, writing)
             .await
-            .expect("the ledger is written")
-            .written()
-            .expect("the ledger is admitted");
+            .expect("the ledger is written");
     }
 
     const ONE: &str = "title: Homer's list can be ticked\nfor: roles whose steps live in prose\nreach_for_it_when: you keep ordered steps as prose\nmiss: Ticks stay unmarked.\n\n## What you can now do\n\nTick an entry.\n\n## Example\n\nHomer ticks the tent.\n\n## What to do\n\nUpdate your process.";

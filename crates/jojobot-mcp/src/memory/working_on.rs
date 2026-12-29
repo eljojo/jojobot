@@ -13,8 +13,8 @@
 use super::*;
 
 use jojobot_domain::log::claims::turn::Turn;
+use jojobot_domain::memory::FactPatch;
 use jojobot_domain::memory::kinds::WORKING_ON;
-use jojobot_domain::memory::{FactPatch, NewFact};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The words of the bot's one working-on record. The link is in its fields, so
@@ -33,27 +33,22 @@ pub(crate) fn point(
         .map(|thing| (key.clone(), thing.to_string()))
         .into_iter()
         .collect();
-    let sets = fields.keys().cloned().collect();
+    let mut said = FactPatch {
+        sets: fields.keys().cloned().collect(),
+        fields,
+        ..Default::default()
+    };
     let held = turn.now.claims_of(bot).unwrap_or_default();
     let mut held = held
         .into_iter()
         .filter(|fact| fact.content == RECORD && fact.status == FactStatus::Active);
     if let Some(record) = held.next() {
         let clear_fields = Vec::from_iter(what.is_none().then_some(key));
-        let patch = FactPatch {
-            fields,
-            sets,
-            clear_fields,
-            ..Default::default()
-        };
-        turn.edit(&record.address(), patch)?;
+        said.clear_fields = clear_fields;
+        turn.edit(&record.address(), said)?;
     } else if what.is_some() {
-        let fact = NewFact::about(bot.clone(), RECORD, today);
-        turn.capture(NewFact {
-            fields,
-            sets,
-            ..fact
-        })?;
+        (said.content, said.recorded_at) = (Some(RECORD.into()), Some(today));
+        turn.capture(bot, said)?;
     }
     Ok(())
 }

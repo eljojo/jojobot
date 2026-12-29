@@ -60,7 +60,7 @@ enum Step {
     /// no un-archive.
     Recreate {
         old: FactAddress,
-        new: Box<NewFact>,
+        new: Box<FactPatch>,
         /// `None` for a section's heading. For a chunk that carries it on: the
         /// heading's record when that stands, or `Some(None)` for the heading
         /// this restore has just written.
@@ -86,7 +86,7 @@ struct RestorePlan {
 
 /// Whether a record about to be written is a section's heading and not a chunk
 /// that carries one on.
-fn continues_none(new: &NewFact) -> bool {
+fn continues_none(new: &FactPatch) -> bool {
     !new.fields.contains_key(document::CONTINUES)
 }
 
@@ -135,10 +135,10 @@ fn patch_back(then: &Fact, now: &Fact) -> FactPatch {
 
 /// The new record a section comes back as: the words, provenance and keys it had,
 /// and the address of the record it restores.
-fn restored_record(subject: &EntityId, then: &Fact, session: &str, day: Date) -> NewFact {
-    let mut new = NewFact::about(subject.clone(), then.content.clone(), day);
+fn restored_record(then: &Fact, day: Date) -> FactPatch {
+    let mut new = FactPatch::about(then.content.clone(), day);
     new.details = then.details.clone().filter(|details| !details.is_empty());
-    new.provenance = then.provenance;
+    new.provenance = Some(then.provenance);
     new.standing = Some(then.standing);
     new.fields = then.fields.clone();
     new.fields.remove(document::CONTINUES);
@@ -150,7 +150,6 @@ fn restored_record(subject: &EntityId, then: &Fact, session: &str, day: Date) ->
         then.address().to_string(),
     );
     new.derived_from = Some(then.address());
-    new.session = Some(session.to_string());
     new
 }
 
@@ -158,11 +157,9 @@ fn restored_record(subject: &EntityId, then: &Fact, session: &str, day: Date) ->
 /// live sections of that day and of today, in reading order. A section's run (the
 /// heading and the chunks that carry it on) is restored whole or not at all.
 fn plan_restore(
-    subject: &EntityId,
     then: &[Held<'_>],
     now: &[Held<'_>],
     marks: &std::collections::HashMap<String, String>,
-    session: &str,
     day: Date,
 ) -> RestorePlan {
     let now_by_id: std::collections::HashMap<&str, usize> = now
@@ -236,7 +233,7 @@ fn plan_restore(
                 let was = &then[*n];
                 plan.steps.push(Step::Recreate {
                     old: was.fact.address(),
-                    new: Box::new(restored_record(subject, was.fact, session, day)),
+                    new: Box::new(restored_record(was.fact, day)),
                     continues: (place > 0).then_some(None),
                 });
                 plan.touched.push(was.fact.id.clone());
@@ -265,7 +262,7 @@ fn plan_restore(
                     let heading = head_now.map_or(head_id, |at| now[at].fact.id.0.as_str());
                     plan.steps.push(Step::Recreate {
                         old: was.fact.address(),
-                        new: Box::new(restored_record(subject, was.fact, session, day)),
+                        new: Box::new(restored_record(was.fact, day)),
                         continues: Some(Some(heading.to_string())),
                     });
                     plan.touched.push(was.fact.id.clone());
@@ -317,7 +314,6 @@ struct Restore {
     moment: jiff::Timestamp,
     confirmed: bool,
     day: Date,
-    session: String,
 }
 
 /// What a restore wrote.
@@ -337,7 +333,6 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         moment,
         confirmed,
         day,
-        session,
     } = restore;
     let subject = document_named(&turn.now, &document)?;
     let then = facts_as_of(&turn.now, &subject, moment)?;
@@ -366,7 +361,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         let served = turn.now.address_now(&address);
         marks.insert(mark.clone(), served.to_string());
     }
-    let plan = plan_restore(&subject, &then_live, &now_live, &marks, &session, day);
+    let plan = plan_restore(&then_live, &now_live, &marks, day);
 
     let unplaced: Vec<String> = plan
         .touched
@@ -436,7 +431,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
                     new.fields.insert(document::CONTINUES.to_string(), heading);
                 }
                 let is_heading = continues_none(&new);
-                let record = turn.capture(*new)?;
+                let record = turn.capture(&subject, *new)?;
                 let fact = turn.fact(&record)?;
                 if is_heading {
                     heading_record = Some(fact.id.0.clone());
@@ -603,10 +598,9 @@ impl Jojobot {
             moment,
             confirmed,
             day,
-            session: call.caller.sid.as_str().to_string(),
         };
         let by = Actor::Bot(call.caller.bot.clone());
-        let run = Some(restore.session.clone());
+        let run = Some(call.caller.sid.as_str().to_string());
         let job = self.capture_job(&by);
         // **Not armed**, so a restore takes no request id: sent twice it writes
         // nothing the second time.

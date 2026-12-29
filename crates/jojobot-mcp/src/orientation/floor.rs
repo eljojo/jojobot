@@ -16,7 +16,7 @@ use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
 use crate::orientation::orient::{InstanceLines, elided_rules, floor_len};
 use jojobot_domain::log::claims::Moment;
 pub(crate) use jojobot_domain::log::claims::{PURPOSE_FILING_MAX, widest_stamp};
-use jojobot_domain::memory::FactStatus;
+use jojobot_domain::memory::{ClaimAttributes, FactStatus, Standing};
 
 pub(crate) struct BootMeasure<'a> {
     pub(crate) view: &'a jojobot_domain::log::projection::Memory,
@@ -31,10 +31,12 @@ pub(crate) use jojobot_domain::log::claims::BootSize as Floor;
 /// it beside the claim, so a claim measured without it is measured short by the
 /// width of a timestamp.
 pub(crate) fn prospective_fact(
-    new: &NewFact,
+    thing: &EntityId,
+    new: &FactPatch,
     ordinal: usize,
     inserted_at: Option<jiff::Timestamp>,
 ) -> Fact {
+    let provenance = new.provenance.unwrap_or_default();
     Fact {
         app_stamp: None,
         written_by_another: false,
@@ -42,19 +44,19 @@ pub(crate) fn prospective_fact(
         reaching: Default::default(),
         field_links: Default::default(),
         id: jojobot_domain::memory::FactId(format!("f{ordinal}")),
-        home: new.subject.clone(),
-        subject: new.subject.clone(),
-        content: new.content.clone(),
+        home: thing.clone(),
+        subject: thing.clone(),
+        content: new.content.clone().unwrap_or_default(),
         details: new.details.clone(),
-        provenance: new.provenance,
-        standing: new
-            .standing
-            .unwrap_or(jojobot_domain::memory::Standing::default_for(
-                new.provenance,
-            )),
+        provenance,
+        standing: new.standing.unwrap_or(Standing::default_for(provenance)),
         status: FactStatus::Active,
-        recorded_at: new.recorded_at,
-        attributes: new.attributes.clone(),
+        recorded_at: new.recorded_at.unwrap_or_default(),
+        attributes: ClaimAttributes {
+            happened_at: new.happened_at,
+            happened_through: new.happened_through,
+            stale_after: new.stale_after,
+        },
         edge: new.edge.clone(),
         fields: new.fields.clone(),
         refs: new.refs.clone(),
@@ -200,7 +202,7 @@ pub(super) mod tests {
 
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::{self, BootFloor, ClaimEvent, State, job};
-    use jojobot_domain::memory::rules_in_force;
+    use jojobot_domain::memory::{NewFact, rules_in_force};
 
     fn capture_plan(
         state: &State,
@@ -212,7 +214,7 @@ pub(super) mod tests {
             Actor::Bot(caller.clone()),
             at.unwrap_or(jiff::Timestamp::UNIX_EPOCH),
         );
-        let mut events = claims::tried(state, by, now, |turn| turn.capture(new.clone()))?;
+        let mut events = claims::tried(state, by, now, |turn| new.clone().captured(turn))?;
         for event in &mut events {
             if let ClaimEvent::RecordCreated { claim, .. } = event {
                 claim.inserted_at = at;
@@ -460,7 +462,8 @@ pub(super) mod tests {
             .expect("the boot before the capture");
         let mut after_claims = current.clone();
         after_claims.push(prospective_fact(
-            &new,
+            &new.subject,
+            &new.clone().said(),
             current.len() + 1,
             Some(widest_stamp(now)),
         ));
@@ -905,7 +908,7 @@ pub(super) mod tests {
         );
         let floor_of = |content: usize, stamp: jiff::Timestamp| {
             let new = starred("x".repeat(content));
-            let fact = prospective_fact(&new, 1, Some(stamp));
+            let fact = prospective_fact(&new.subject, &new.clone().said(), 1, Some(stamp));
             let jojobot = &jojobot;
             let bot = &bot;
             async move {
@@ -1054,7 +1057,12 @@ pub(super) mod tests {
         let stamp = widest_stamp(jojobot.clock().now());
         let floor_of = |content: usize, stamped: bool| {
             let new = starred("x".repeat(content));
-            let fact = prospective_fact(&new, 1, stamped.then_some(stamp));
+            let fact = prospective_fact(
+                &new.subject,
+                &new.clone().said(),
+                1,
+                stamped.then_some(stamp),
+            );
             let jojobot = &jojobot;
             let bot = &bot;
             async move {
@@ -1143,7 +1151,12 @@ pub(super) mod tests {
                 .trim_start_matches('f')
                 .parse()
                 .expect("f<number>");
-            let measured = prospective_fact(&new, ordinal, stored.inserted_at);
+            let measured = prospective_fact(
+                &new.subject,
+                &new.clone().said(),
+                ordinal,
+                stored.inserted_at,
+            );
             assert_eq!(
                 measured.standing, stored.standing,
                 "the floor measures a {provenance:?} claim with the wrong standing"

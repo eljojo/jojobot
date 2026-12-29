@@ -61,7 +61,7 @@ impl State {
                     _ => return None,
                 };
                 let named = self.marked_values(key).filter(|(stored, _)| {
-                    let served = self.serve_handles(stored);
+                    let served = self.serve_handles(key, stored);
                     test.passes(served.as_deref().unwrap_or(stored))
                 });
                 Some(
@@ -125,9 +125,9 @@ impl State {
         }
         let Some(held) = held else {
             let value = supplied?;
-            return Some(Cow::Owned(self.serve_handles(&value).unwrap_or(value)));
+            return Some(Cow::Owned(self.serve_handles(key, &value).unwrap_or(value)));
         };
-        Some(match self.serve_handles(&held.value) {
+        Some(match self.serve_handles(key, &held.value) {
             Some(served) => Cow::Owned(served),
             None => Cow::Borrowed(held.value.as_str()),
         })

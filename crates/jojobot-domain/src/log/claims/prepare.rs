@@ -6,17 +6,21 @@
 //! **The order of refusal is part of the rule.** A request with two faults is
 //! told the first, so a caller that fixes it meets the second. The order is:
 //!
-//! 1. the guards only the verb applies: a role's lease field, then a key
+//! 1. the thing, or the claim an edit names;
+//! 2. the guards only the verb applies: a role's lease field, then a key
 //!    jojobot writes itself (the stored due moment, the review stamp);
-//! 2. the write alone: a setting with no value, a describing key set on a thing;
-//! 3. the subject, then who may write the keys it holds (an app's owned keys,
-//!    then a bot's guarded keys), then the edge's object, then the refs, then the objects a
-//!    reference field names, then the claim the write is derived from;
-//! 4. the number a container's member asks for, when another member holds it.
+//! 3. whether a held claim takes an edit: archived, then the revision it was read at;
+//! 4. the edge's object, then the refs, then the claims the write stands for or
+//!    is derived from;
+//! 5. who may write the keys it holds;
+//! 6. the write alone: another run's testimony, a setting with no value, the claim's own
+//!    words and span,
+//!    then the objects a reference field names;
+//! 7. what the thing may hold, such as the number a container's member asks for,
+//!    when another member holds it.
 //!
-//! The write is judged first because it needs no object: it is a fault of the
-//! request, and a store that named a missing subject first would leave the
-//! caller to find it after.
+//! The thing comes first because a new claim and an edit are one act over a claim, and
+//! there is no claim before there is a thing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +35,7 @@ mod rename;
 
 use super::{ClaimEvent, ObjectId, State};
 use crate::attention;
-use crate::memory::{self, Edge, EntityId, MemoryError, NewFact, types::DeclaredType};
+use crate::memory::{self, Edge, EntityId, FactPatch, MemoryError, types::DeclaredType};
 pub use limits::{BootFloor, BootSize, ClaimSize, PURPOSE_FILING_MAX, refuses_boot, widest_stamp};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
 pub use rename::{RenameRequest, prepare_rename};
@@ -174,16 +178,16 @@ pub(super) fn edge_named(state: &State, edge: &Edge) -> Result<(String, ObjectId
 
 /// **A key jojobot writes itself is not a caller's to send**, and neither is the end of a need
 /// that a read works out from the other end.
-pub(super) fn refuses_a_key_of_ours(fact: &NewFact) -> Option<MemoryError> {
-    let sent = fact
+pub(super) fn refuses_a_key_of_ours(said: &FactPatch) -> Option<MemoryError> {
+    let sent = said
         .fields
         .keys()
-        .filter(|key| !fact.verb_labels.contains(*key));
-    if let Some(key) = server_written_key(sent, &fact.derived) {
+        .filter(|key| !said.verb_labels.contains(*key));
+    if let Some(key) = server_written_key(sent, &said.derived) {
         return Some(server_written_error(&key));
     }
     let (needed_by, depends_on) = (memory::readiness::NEEDED_BY, memory::readiness::DEPENDS_ON);
-    fact.fields
+    said.fields
         .keys()
         .any(|key| key.trim() == needed_by)
         .then(|| {

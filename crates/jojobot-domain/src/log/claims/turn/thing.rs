@@ -57,11 +57,12 @@ impl Turn<'_> {
             Some(edit) => {
                 let day = self.at.to_zoned(jiff::tz::TimeZone::UTC).date();
                 let words = format!("Set the {} of this record.", edit.what);
-                self.supply(NewFact {
+                let said = FactPatch {
                     sets: edit.fields.keys().cloned().collect(),
                     fields: edit.fields,
-                    ..NewFact::about(handle.clone(), words, day)
-                })?;
+                    ..FactPatch::about(words, day)
+                };
+                self.new_claim(Voice::Supply, handle, said)?;
                 edit.after
             }
             None => {
@@ -107,9 +108,9 @@ impl Turn<'_> {
         let (events, was) = prepare_restore(&self.now, id.as_str(), &self.by)?;
         let handle = handle_of_revision(&self.now, &events)?;
         self.admit(events);
-        let run = self.run.as_ref().map(|run| run.0.clone());
-        let claim = history.map(|history| history.claim(&handle, &was, run.as_deref()));
-        let record = claim.map(|claim| self.note_as_said(claim)).transpose()?;
+        let claim = history.map(|history| history.claim(&was));
+        let record = claim.map(|claim| self.new_claim(Voice::AsSaid, &handle, claim));
+        let record = record.transpose()?;
         let fact = record.map(|record| self.fact(&record)).transpose()?;
         Ok((entity_named(&self.now, handle.as_str())?, was, fact))
     }
@@ -120,15 +121,23 @@ impl Turn<'_> {
     }
 
     /// The first claim of a thing this change made.
-    pub fn first_of_the_made(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        self.made_here(&fact.subject)?;
-        self.first(fact)
+    pub fn first_of_the_made(
+        &mut self,
+        thing: &EntityId,
+        said: FactPatch,
+    ) -> Result<RecordId, MemoryError> {
+        self.made_here(thing)?;
+        self.new_claim(Voice::First, thing, said)
     }
 
     /// The engine's own record on a thing this change made.
-    pub fn note_on_the_made(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        self.made_here(&fact.subject)?;
-        self.note(fact)
+    pub fn note_on_the_made(
+        &mut self,
+        thing: &EntityId,
+        said: FactPatch,
+    ) -> Result<RecordId, MemoryError> {
+        self.made_here(thing)?;
+        self.new_claim(Voice::Engine, thing, said)
     }
 
     /// The writes above judge less than a capture does, so they reach only a thing that was not
@@ -161,15 +170,15 @@ impl Turn<'_> {
             let held = self.now.fields_of(to)?;
             let held = held.get(guard::TOLD_APART_BY).map(String::as_str);
             let name = entity_named(&self.now, to.as_str())?.name;
-            let run = self.run.as_ref().map(|run| run.0.as_str());
-            let kept = memory::rename_reason::claim(to, &name, held, reason, request.day, run);
+            let kept = memory::rename_reason::claim(&name, held, reason, request.day);
             // A name in the reason is no name of the rename's own.
-            self.note(kept).map_err(|refused| match refused {
-                MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
-                    "the reason names '{attempted}', and nothing is known by that name"
-                )),
-                refused => refused,
-            })?;
+            self.new_claim(Voice::Engine, to, kept)
+                .map_err(|refused| match refused {
+                    MemoryError::Blocked { attempted, .. } => MemoryError::InvalidFact(format!(
+                        "the reason names '{attempted}', and nothing is known by that name"
+                    )),
+                    refused => refused,
+                })?;
         }
         entity_named(&self.now, to.as_str())
     }

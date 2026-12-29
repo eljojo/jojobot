@@ -24,9 +24,7 @@ use crate::log::RecordId;
 use crate::log::claims::who::{self, Asked, Barred};
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
-use crate::memory::{
-    self, ClaimAttributes, EntityId, FactId, MemoryError, Shown, WriteClass, capacity,
-};
+use crate::memory::{self, EntityId, FactId, MemoryError, Shown, WriteClass, capacity};
 
 #[cfg(test)]
 mod tests;
@@ -286,7 +284,7 @@ pub fn prepare_merge(
     {
         return Err(refused);
     }
-    memory::merge_account(folded, survivor, request.reason.as_deref(), request.day)?;
+    memory::merge_account(folded, request.reason.as_deref(), request.day)?;
     refuses_what_the_duplicate_brings(state, &chart, request, &folded_object, &survivor_object)?;
     // **The place of the folded records is decided before the writes are placed**, and
     // refused only after the merge has been judged: a merge that breaks a rule is
@@ -324,37 +322,20 @@ pub fn merge_staged_events(
     request: &MergeRequest,
     moment: jiff::Timestamp,
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
-    let account = memory::merge_account(
-        &request.folded,
-        &request.survivor,
-        request.reason.as_deref(),
-        request.day,
-    )?;
+    let account = memory::merge_account(&request.folded, request.reason.as_deref(), request.day)?;
     // The account carries no edge and no pointer to another claim or thing: it is
     // written by the engine and says what the engine did.
     let record = record_id(&plan.survivor, &plan.account.0);
     let mut events = vec![ClaimEvent::RecordCreated {
         record: record.clone(),
         claim: ClaimBody {
-            label: plan.account.0.clone(),
-            home: plan.survivor.clone(),
-            standing: memory::standing_of(&account),
-            content: account.content.clone(),
-            details: account.details.clone(),
-            provenance: account.provenance,
-            status: account.status,
-            recorded_at: account.recorded_at,
-            attributes: ClaimAttributes {
-                stale_after: None,
-                ..account.attributes.clone()
-            },
-            edge: None,
-            derived_from: None,
-            refs: Vec::new(),
-            stands_for: Vec::new(),
-            receipt: None,
-            app: None,
             inserted_at: Some(moment),
+            ..ClaimBody::about(
+                plan.account.0.clone(),
+                plan.survivor.clone(),
+                account.content.unwrap_or_default(),
+                request.day,
+            )
         },
     }];
     let record_of: std::collections::HashMap<&str, &RecordId> = plan

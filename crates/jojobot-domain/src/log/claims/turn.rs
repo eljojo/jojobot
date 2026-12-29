@@ -22,10 +22,7 @@ use crate::log::projection::{Member, Memory};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
 use crate::memory::bot_request::{self, GENERATION};
-use crate::memory::{
-    self, EntityId, FactAddress, FactPatch, FactStatus, Guarded, MemoryError, NewFact, mention,
-    types::DeclaredType,
-};
+use crate::memory::{self, EntityId, FactAddress, FactPatch, FactStatus, MemoryError, mention};
 
 mod code;
 mod engine;
@@ -88,21 +85,24 @@ pub struct Turn<'a> {
     pub(super) change: Change,
 }
 
+/// **In whose voice a claim is written**, which says what is asked of it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Voice {
+    Caller,
+    /// The first claim of a thing this change makes, judged as part of making it. Its writer is
+    /// told by its run alone, so a thing jojobot makes for a bot is not that bot's for good.
+    First,
+    /// The settings of a record the build supplies, which a caller cannot write itself.
+    Supply,
+    /// The engine's own record of an act.
+    Engine,
+    /// The claim that records a restore. Its reason is stored as the caller sent it, so no name
+    /// in the words is bound.
+    AsSaid,
+}
+
 /// Where the key of a new thing comes from.
 pub(super) type Draw = Arc<dyn Fn() -> String + Send + Sync>;
-
-fn unblocked<T>(guarded: Guarded<T>) -> Result<T, MemoryError> {
-    match guarded {
-        Guarded::Written(written) => Ok(written),
-        Guarded::Blocked {
-            attempted,
-            candidates,
-        } => Err(MemoryError::Blocked {
-            attempted,
-            candidates,
-        }),
-    }
-}
 
 /// **The account a retraction of the claim at `address` writes**, or the refusal of a claim that
 /// cannot be taken back.
@@ -111,7 +111,7 @@ pub(super) fn retraction_account(
     address: &str,
     reason: Option<&str>,
     day: Date,
-) -> Result<NewFact, MemoryError> {
+) -> Result<FactPatch, MemoryError> {
     let target = state.fact(&prepare::patch::located(state, address)?);
     let gone = || prepare::patch::unknown_claim(state, address);
     memory::retraction_of(&target.ok_or_else(gone)?, reason, day)
@@ -222,14 +222,34 @@ impl<'a> Turn<'a> {
         job::run_bots(self.before, runs)
     }
 
-    /// **Edit one claim**: what was sent, bound to the things it names and laid over the claim as
-    /// it stands. Answers where the claim is.
+    /// **Edit one claim.** Answers where the claim is.
     pub fn edit(
         &mut self,
         address: &FactAddress,
         patch: FactPatch,
     ) -> Result<RecordId, MemoryError> {
-        self.numbered(|turn| turn.lay(address, patch, false))
+        self.numbered(|turn| turn.lay(Voice::Caller, &address.home, Some(address), patch))
+    }
+
+    /// **Say something new about a thing.**
+    pub fn capture(&mut self, thing: &EntityId, said: FactPatch) -> Result<RecordId, MemoryError> {
+        self.new_claim(Voice::Caller, thing, said)
+    }
+
+    /// Something new about a thing, said in `voice`.
+    pub(super) fn new_claim(
+        &mut self,
+        voice: Voice,
+        thing: &EntityId,
+        said: FactPatch,
+    ) -> Result<RecordId, MemoryError> {
+        let filed = self.filed.clone();
+        if voice == Voice::First && self.run.is_some() {
+            self.filed = Actor::System(BOTLESS_ACTOR.into());
+        }
+        let record = self.numbered(|turn| turn.lay(voice, thing, None, said));
+        self.filed = filed;
+        record
     }
 
     /// **One act, and the number of each request it changes.** The app of a request acts on a new
@@ -284,13 +304,13 @@ impl<'a> Turn<'a> {
             }
             let own = std::collections::BTreeSet::from([GENERATION.to_string()]);
             let words = format!("Set generation on @{handle}.");
-            let account = NewFact {
+            let account = FactPatch {
                 fields: BTreeMap::from([(GENERATION.to_string(), next)]),
                 sets: own.clone(),
                 derived: own,
-                ..NewFact::about(handle, words, day)
+                ..FactPatch::about(words, day)
             };
-            self.write(account, true, false)?;
+            self.lay(Voice::Engine, &handle, None, account)?;
         }
         Ok(done)
     }
@@ -313,8 +333,9 @@ impl<'a> Turn<'a> {
                 status,
                 ..Default::default()
             };
-            let retracted = turn.lay(address, archive, true)?;
-            let record = turn.write(account, true, false)?;
+            let retracted = turn.lay(Voice::Engine, &address.home, Some(address), archive)?;
+            let thing = turn.fact(&retracted)?.home;
+            let record = turn.lay(Voice::Engine, &thing, None, account)?;
             // The account is jojobot's, and the reason in it is as long as the caller made it.
             let size = turn.job.size.clone();
             fits_an_answer(size.as_ref(), &turn.now, &turn.fact(&record)?, None)?;
@@ -358,88 +379,50 @@ impl<'a> Turn<'a> {
         .map(|_| ())
     }
 
+    /// **One write of a claim**: what is said, bound to the things it names, laid over the claim
+    /// at `held` or over a new one of `thing`, and every rule asked of the result. Answers where
+    /// the claim is.
     fn lay(
         &mut self,
-        address: &FactAddress,
-        patch: FactPatch,
-        engine: bool,
+        voice: Voice,
+        thing: &EntityId,
+        held: Option<&FactAddress>,
+        mut patch: FactPatch,
     ) -> Result<RecordId, MemoryError> {
-        memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        let mut patch = unblocked(mention::prepare_edit(&self.now, address, patch)?)?;
+        if voice != Voice::Supply {
+            memory::owned::refuse_overlay_keys(&patch)?;
+        }
+        memory::refuses_a_sent_mark(&patch.fields)?;
+        let worn = self.now.canonical_handle(thing.as_str());
+        let thing = &worn.filter(|_| held.is_none()).unwrap_or(thing.clone());
+        if voice != Voice::AsSaid {
+            let beside: Vec<&str> = self.beside.iter().map(String::as_str).collect();
+            patch = mention::prepare_said(&self.now, thing, held, patch, &beside)?;
+        }
         patch.session = self.run.as_ref().map(|run| run.0.clone());
-        let declared = self.now.declared_types();
-        let laid = Laid::over(&self.now, &declared, address, patch, self.by_caller())?;
-        self.put(laid, &declared, engine, false)
-    }
-
-    fn by_caller(&self) -> bool {
-        !matches!(self.by, Actor::System(_))
-    }
-
-    /// Put a claim's write on the State and ask every rule of the result.
-    fn put(
-        &mut self,
-        laid: Laid,
-        declared: &[DeclaredType],
-        engine: bool,
-        creating: bool,
-    ) -> Result<RecordId, MemoryError> {
-        let was = self.now.clone();
+        let engine = matches!(voice, Voice::Engine | Voice::AsSaid);
+        // The engine archives a claim only as its caller may; what it says itself is its own.
+        let by_caller = !matches!(self.by, Actor::System(_)) && (held.is_some() || !engine);
+        let (was, declared) = (self.now.clone(), self.now.declared_types());
+        let (at, fresh) = ((thing, held), job::fresh_record());
+        let laid = Laid::over(&was, &declared, at, fresh, patch, by_caller)?;
         let quiet_before = was.quiet_before(&laid.home, &self.before.sessions);
         self.admit(laid.events.clone());
         let given_up = Rules {
             was: &was,
             now: &self.now,
-            declared,
+            declared: &declared,
             runs: &self.runs(&laid.handle),
             quiet_before,
             by: &self.by,
             laid: &laid,
             size: self.job.size.as_ref(),
             engine,
-            creating,
+            creating: voice == Voice::First,
         }
         .hold()?;
         self.admit(given_up.into_iter().collect());
         Ok(laid.record)
-    }
-
-    /// **Say something new about a thing.**
-    pub fn capture(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        self.numbered(|turn| turn.write(fact, false, false))
-    }
-
-    /// The first claim of a thing this change makes, judged as part of making it. Its writer is
-    /// told by its run alone, so a thing jojobot makes for a bot is not that bot's for good.
-    pub(super) fn first(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        let filed = self.filed.clone();
-        if self.run.is_some() {
-            self.filed = Actor::System(BOTLESS_ACTOR.into());
-        }
-        let first = self.numbered(|turn| turn.write(fact, false, true));
-        self.filed = filed;
-        first
-    }
-
-    /// The engine's own record of an act.
-    pub(super) fn note(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        self.numbered(|turn| turn.write(fact, true, false))
-    }
-
-    /// The claim that records a restore. Its reason is stored as the caller sent it, so no name
-    /// in the words is bound.
-    pub(super) fn note_as_said(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        self.numbered(|turn| {
-            let fact = turn.admitted(fact)?;
-            turn.lay_new(fact, true, false)
-        })
-    }
-
-    /// The settings of a record the build supplies, which a caller cannot write itself.
-    fn supply(&mut self, fact: NewFact) -> Result<RecordId, MemoryError> {
-        self.numbered(|turn| turn.write(fact, false, false))
     }
 
     /// **What this turn writes was stored before**, so no write of it is measured. A copy names
@@ -458,39 +441,6 @@ impl<'a> Turn<'a> {
         self.beside = words;
     }
 
-    fn write(
-        &mut self,
-        fact: NewFact,
-        engine: bool,
-        creating: bool,
-    ) -> Result<RecordId, MemoryError> {
-        let fact = self.admitted(fact)?;
-        let beside: Vec<&str> = self.beside.iter().map(String::as_str).collect();
-        let fact = unblocked(mention::prepare_fact_beside(&self.now, fact, &beside)?)?;
-        self.lay_new(fact, engine, creating)
-    }
-
-    /// A claim under the handle its subject wears, judged as sent.
-    fn admitted(&self, mut fact: NewFact) -> Result<NewFact, MemoryError> {
-        if let Some(subject) = self.now.canonical_handle(fact.subject.as_str()) {
-            fact.subject = subject;
-        }
-        memory::validate_new_fact_in(&self.now.kind_set(), &fact)?;
-        Ok(fact)
-    }
-
-    fn lay_new(
-        &mut self,
-        fact: NewFact,
-        engine: bool,
-        creating: bool,
-    ) -> Result<RecordId, MemoryError> {
-        let declared = self.now.declared_types();
-        let by_caller = !engine && self.by_caller();
-        let laid = Laid::new(&self.now, &declared, job::fresh_record(), fact, by_caller)?;
-        self.put(laid, &declared, engine, creating)
-    }
-
     /// **No bot grows past what a start can carry**, asked once of the whole change.
     pub(super) fn starts_still_fit(&self) -> Result<(), MemoryError> {
         let measure: Option<&BootMeasure> = self.job.boot.as_deref();
@@ -504,3 +454,5 @@ impl<'a> Turn<'a> {
 
 #[cfg(test)]
 mod numbered_tests;
+#[cfg(test)]
+mod voice_tests;

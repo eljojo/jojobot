@@ -270,8 +270,10 @@ impl State {
         declared: &[DeclaredType],
     ) -> BTreeMap<String, String> {
         let mut fields = self.fields(subject, declared);
-        for value in fields.values_mut() {
-            *value = self.serve_handles(value).unwrap_or(std::mem::take(value));
+        for (key, value) in &mut fields {
+            *value = self
+                .serve_handles(key, value)
+                .unwrap_or(std::mem::take(value));
         }
         fields
     }
@@ -279,9 +281,13 @@ impl State {
     /// **A value with the marks of stored handles composed to the handles**, or
     /// `None` when it wears none. The one composition a thing's fields and a
     /// record's own fields are served through.
-    pub(in crate::log::claims) fn serve_handles(&self, value: &str) -> Option<String> {
+    pub(in crate::log::claims) fn serve_handles(&self, key: &str, value: &str) -> Option<String> {
         if !value.contains(memory::mention::MARK) {
             return None;
+        }
+        // A comma in an expression ends no item: it may stand in a list of owners or in quotes.
+        if memory::mention::holds_an_expression(key, &self.declared_snapshot) {
+            return Some(memory::mention::unbound_expression(value, self));
         }
         let items = value.split(',').map(str::trim).map(|item| {
             // A mark naming a thing with no handle is served as the id it names, mark off.
@@ -341,7 +347,9 @@ impl State {
             if write.class == WriteClass::Sets {
                 sets.insert(key.0.clone());
             }
-            let served = self.serve_handles(value).unwrap_or_else(|| value.clone());
+            let served = self
+                .serve_handles(&key.0, value)
+                .unwrap_or_else(|| value.clone());
             fields.insert(key.0, served);
         }
         let edge = self.edge_of(claim);

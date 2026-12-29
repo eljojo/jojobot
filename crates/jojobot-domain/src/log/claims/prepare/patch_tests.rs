@@ -184,12 +184,20 @@ fn an_edit_with_two_faults_is_told_the_first_in_the_order() {
     //   (name, request, the refusal that must come back)
     let rows: Vec<Row> = vec![
         (
-            "an edge to nothing, on an address that names nothing: the edge",
+            "an edge to nothing, on an address that names nothing: the address",
             request(
                 "thing:omega#f1",
                 reworded("x").with_edge(Some(edge_to_nowhere.clone())),
             ),
-            |refusal| matches!(refusal, MemoryError::Blocked { .. }),
+            |refusal| matches!(refusal, MemoryError::UnknownEntity { .. }),
+        ),
+        (
+            "an edge to nothing, on an archived claim: the archive",
+            request(
+                "thing:alpha#f2",
+                reworded("x").with_edge(Some(edge_to_nowhere.clone())),
+            ),
+            |refusal| refusal.says_no("NotRetractable", &[]),
         ),
         (
             "an archived claim, on a stale revision: the archive",
@@ -692,8 +700,7 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
     let day = jiff::civil::date(2026, 11, 18);
     let account = super::retraction_account(&state, "thing:alpha#f1", Some("written wrong"), day)
         .expect("a live claim can be taken back");
-    assert_eq!(account.subject, EntityId("thing:alpha".to_string()));
-    assert_eq!(account.content, "written wrong");
+    assert_eq!(account.content.as_deref(), Some("written wrong"));
     assert_eq!(
         account
             .fields
@@ -702,7 +709,8 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
         Some("thing:alpha#f1")
     );
     let unsaid = super::retraction_account(&state, "thing:alpha#f1", None, day).unwrap();
-    assert_eq!(unsaid.content, "retracted; no reason was given");
+    let unsaid = unsaid.content.expect("words");
+    assert_eq!(unsaid, "retracted; no reason was given");
     assert!(
         (super::retraction_account(&state, "thing:alpha#f2", None, day))
             .says_no("AlreadyRetracted", &[])

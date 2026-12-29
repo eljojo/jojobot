@@ -122,11 +122,10 @@ async fn a_scan_serves_a_saved_expression_with_the_handles_it_names() {
         .expect("a line that names a thing that exists is stored")
         .written()
         .expect("nothing blocks it");
-    let stored = inner.stored_scan(&holder);
+    let stored = inner.stored_fields(&holder);
     assert_ne!(
-        stored.fields["line"], "owner = thing:gamma",
-        "the store holds the binding, or this proves nothing: {:?}",
-        stored.fields
+        stored["line"], "owner = thing:gamma",
+        "the store holds the binding, or this proves nothing: {stored:?}"
     );
     let served = reads.scan_entity(&holder).expect("the holder has a scan");
     assert_eq!(served.fields["line"], "owner = thing:gamma");

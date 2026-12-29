@@ -37,7 +37,7 @@ use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::guard;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
-    EntityId, EntityKind, Guarded, INSTANCE_RECORD, MemoryError, NewEntity, NewFact,
+    EntityId, EntityKind, FactPatch, Guarded, INSTANCE_RECORD, MemoryError, NewEntity,
 };
 
 /// The identity every instance has, **named by its handle**.
@@ -297,11 +297,12 @@ async fn ensure_identity(
             Err(MemoryError::Blocked { .. }) => {
                 turn.insist(&new, SHIPPED_REASON)?;
                 let told = guard::TOLD_APART_BY.to_string();
-                turn.first_of_the_made(NewFact {
+                let said = FactPatch {
                     sets: [told.clone()].into(),
                     fields: [(told, SHIPPED_REASON.to_string())].into(),
-                    ..NewFact::about(new.id.clone(), new.name.clone(), day)
-                })?;
+                    ..FactPatch::about(new.name.clone(), day)
+                };
+                turn.first_of_the_made(&new.id, said)?;
             }
             Err(refused) => return Err(refused),
         }
@@ -652,13 +653,13 @@ mod tests {
             .expect("an empty store blocks nothing");
         let day = Clock::default().today_in(&jiff::tz::TimeZone::UTC);
         for note in [false, true] {
-            let claim = build_new_fact(EntityId("bot:gamma".into()), "Gamma", day);
+            let (bot, claim) = build_new_fact(EntityId("bot:gamma".into()), "Gamma", day).split();
             let written = writes_for(&memory)
                 .decide(Actor::System("jojobot".into()), None, move |turn| {
                     if note {
-                        turn.note_on_the_made(claim)?;
+                        turn.note_on_the_made(&bot, claim)?;
                     } else {
-                        turn.first_of_the_made(claim)?;
+                        turn.first_of_the_made(&bot, claim)?;
                     }
                     Ok::<_, MemoryError>(((), String::new()))
                 })

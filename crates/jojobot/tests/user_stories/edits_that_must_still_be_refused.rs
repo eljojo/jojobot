@@ -229,6 +229,50 @@ async fn testimony_on_a_moved_schedule_lands_as_an_inference() {
     assert_eq!(edited["success"], true, "{edited}");
 }
 
+/// Something new said as testimony that moves a schedule lands as an inference too, and the answer
+/// says why.
+#[tokio::test]
+async fn a_testimony_that_moves_a_schedule_as_it_is_said_lands_as_an_inference() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.call(
+        "add_entity",
+        json!({"kind": "rhythm", "handle": "alpha", "name": "Alpha", "source": "user-named",
+               "parent": "bot:otto"}),
+    )
+    .await;
+    let said = s
+        .call(
+            "capture",
+            json!({"subject": "rhythm:alpha", "content": "runs weekly", "provenance": "testimony",
+                   "sets": {"cadence_days": "7", "counts_from": "2027-01-04"}}),
+        )
+        .await
+        .json();
+    let read = s
+        .call("recall", json!({"records": [said["address"]]}))
+        .await
+        .json();
+    assert_eq!(read["records"][0]["provenance"], "inference", "{read}");
+    assert!(said["warnings"][0].is_string(), "{said}");
+}
+
+/// **An observation that names no source is told so**, whatever else would refuse it as the
+/// inference it could have been.
+#[tokio::test]
+async fn an_unsourced_observation_with_a_receipt_is_told_of_its_source() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("project:alpha", "Alpha").await;
+    let refused = s
+        .refused(
+            "capture",
+            json!({"subject": "project:alpha", "content": "the rack is full",
+                   "provenance": "observation", "receipt": {"check": "looked"}}),
+        )
+        .await
+        .json();
+    assert_eq!(refused["refusal_code"], "UnsourcedObservation", "{refused}");
+}
+
 /// Half an edge beside ticks is refused, and the entry stays open.
 #[tokio::test]
 async fn half_an_edge_beside_ticks_is_refused() {

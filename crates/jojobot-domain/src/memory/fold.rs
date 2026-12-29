@@ -225,7 +225,7 @@ pub fn retraction_of(
     target: &Fact,
     reason: Option<&str>,
     date: Date,
-) -> Result<NewFact, MemoryError> {
+) -> Result<FactPatch, MemoryError> {
     check_retractable(target)?;
     let reason = reason.map(str::trim).filter(|r| !r.is_empty());
     if let Some(reason) = reason {
@@ -235,7 +235,7 @@ pub fn retraction_of(
         Some(reason) => normalize_content(reason),
         None => "retracted; no reason was given".to_string(),
     };
-    Ok(NewFact {
+    Ok(FactPatch {
         // **The link is written here, by jojobot, and never by a caller** — a
         // retraction that pointed wherever its author said would be a way to
         // mark somebody else's record taken back. That is why the key is
@@ -251,7 +251,7 @@ pub fn retraction_of(
         fields: [(RETRACTS.to_string(), target.address().to_string())]
             .into_iter()
             .collect(),
-        ..NewFact::about(target.subject.clone(), content, date)
+        ..FactPatch::about(content, date)
     })
 }
 
@@ -262,10 +262,9 @@ pub fn retraction_of(
 /// like.
 pub fn merge_account(
     folded: &EntityId,
-    survivor: &EntityId,
     reason: Option<&str>,
     date: Date,
-) -> Result<NewFact, MemoryError> {
+) -> Result<FactPatch, MemoryError> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty());
     if let Some(reason) = reason {
         validate_content(reason)?;
@@ -274,7 +273,7 @@ pub fn merge_account(
         Some(reason) => normalize_content(reason),
         None => format!("folded {folded} into this thing; no reason was given"),
     };
-    Ok(NewFact {
+    Ok(FactPatch {
         // Written by jojobot and never by a caller — see [`reserved_key`].
         //
         // **No separate existence screen runs on this value, and none is
@@ -293,6 +292,6 @@ pub fn merge_account(
         ]
         .into_iter()
         .collect(),
-        ..NewFact::about(survivor.clone(), content, date)
+        ..FactPatch::about(content, date)
     })
 }

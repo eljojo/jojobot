@@ -50,6 +50,18 @@ pub(super) fn thing(id: &str) -> Vec<ClaimEvent> {
     ]
 }
 
+/// A thing of `kind` stands in the state at `handle`.
+fn stands(state: &mut State, kind: &str, handle: &str) {
+    let object = object(handle);
+    let made = ClaimEvent::ObjectCreated {
+        object: object.clone(),
+        body: body(kind, "Alpha"),
+    };
+    let address = handle.to_string();
+    apply(state, &made);
+    apply(state, &ClaimEvent::AddressBound { object, address });
+}
+
 /// Supply identities use the same address binding as stored identities. The
 /// importer owns their encoding; this opaque key must stay distinct from the handle.
 #[test]
@@ -249,16 +261,12 @@ fn two_faults_are_told_in_the_order() {
     let (state, declared) = world();
     let rows = vec![
         Row {
-            name: "a malformed write before a missing subject",
+            name: "a missing subject before a malformed write",
             request: CaptureRequest {
                 sets: BTreeSet::from(["absent".to_string()]),
                 ..request("no-such-bike")
             },
-            refused: MemoryError::InvalidFact(
-                "'absent' is named as a setting but carries no value: a setting is a key with a \
-                 value, and a key is taken off with clear_fields"
-                    .to_string(),
-            ),
+            refused: unknown("no-such-bike".into(), Vec::new()),
         },
         Row {
             name: "a missing subject before a missing edge object",
@@ -329,7 +337,7 @@ fn two_faults_are_told_in_the_order() {
 }
 
 /// **The claim's own inputs are told in the order the store reads them**: the
-/// words, the edge's spelling, the span, the fields, and the source an observation
+/// edge's kind, the words, the span, the fields, and the source an observation
 /// names. Each adjacent pair is one request with both faults, told as the earlier
 /// fault alone is told; the two faults alone are told differently, or the pair
 /// would prove nothing. The engine's route carries them, as it skips the verb's own
@@ -339,10 +347,10 @@ fn the_claims_own_inputs_are_told_in_the_order_the_store_reads_them() {
     let (state, declared) = world();
     type Fault = fn(&mut CaptureRequest);
     let faults: [(&str, Fault); 5] = [
-        ("content", |request| request.draft.content = "   ".into()),
         ("edge", |request| {
-            request.edge = Some((EdgeShape::Location, "thing:omega".into()))
+            request.edge = Some((EdgeShape::Location, "beta".into()))
         }),
+        ("content", |request| request.draft.content = "   ".into()),
         ("span", |request| {
             request.draft.attributes.happened_through = Some(day(5))
         }),
@@ -385,7 +393,8 @@ fn the_claims_own_inputs_are_told_in_the_order_the_store_reads_them() {
 /// for the lease key.
 #[test]
 fn a_role_lease_field_is_told_before_a_key_jojobot_writes_itself() {
-    let (state, declared) = world();
+    let (mut state, declared) = world();
+    stands(&mut state, "role", "role:alpha");
     let both = CaptureRequest {
         fields: BTreeMap::from([("holder".into(), "x".into()), ("due_on".into(), "v".into())]),
         ..request("role:alpha")
@@ -1009,10 +1018,11 @@ fn a_type_named_after_a_kind_does_not_gate_that_kinds_writes() {
 }
 
 /// **A role's lease fields belong to the boot door.** The verb is refused them
-/// before any object is looked up; the engine's own routes write them.
+/// before the claim itself is judged; the engine's own routes write them.
 #[test]
 fn a_role_lease_field_is_refused_on_the_verb_and_not_on_the_engine() {
-    let (state, declared) = world();
+    let (mut state, declared) = world();
+    stands(&mut state, "role", "role:alpha");
     let leased = |route, subject: &str, extra: Option<&str>| CaptureRequest {
         route,
         fields: BTreeMap::from([("holder".into(), "x".into())]),
@@ -1020,7 +1030,7 @@ fn a_role_lease_field_is_refused_on_the_verb_and_not_on_the_engine() {
         ..request(subject)
     };
     for (extra, which) in [
-        (None, "on a role that nobody has made"),
+        (None, "on a role"),
         (Some("absent"), "before a malformed write"),
     ] {
         let refused = prepare(&state, &declared, &leased(Route::Verb, "role:alpha", extra));
@@ -1035,7 +1045,7 @@ fn a_role_lease_field_is_refused_on_the_verb_and_not_on_the_engine() {
         &leased(Route::Engine, "role:alpha", None),
     );
     assert!(
-        matches!(&engine, Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "role:alpha"),
+        engine.is_ok(),
         "the engine's route skips the guard: {engine:?}"
     );
     assert!(
@@ -1746,13 +1756,13 @@ fn padded_capture_key_keeps_its_targets_and_setting_class() {
     );
 }
 
-/// **The claim's own inputs are judged as the store judges them**, before the
-/// write is read for its classes and before any object is looked up.
+/// **The claim's own inputs are judged as the store judges them**, and a kind that takes no
+/// claims is told before the thing is looked up.
 #[test]
-fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
+fn the_claims_own_inputs_are_judged_as_the_store_judges_them() {
     let (state, declared) = world();
     let draft = |change: &dyn Fn(&mut Draft)| {
-        let mut base = request("no-such-bike");
+        let mut base = request("alpha");
         change(&mut base.draft);
         base
     };
@@ -1789,8 +1799,8 @@ fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
     );
     assert!(matches!(
         invalid(CaptureRequest {
-            fields: BTreeMap::from([("k".into(), "@#x".into())]),
-            ..request("no-such-bike")
+            fields: BTreeMap::from([(crate::memory::RETRACTS.into(), "f1".into())]),
+            ..request("alpha")
         }),
         MemoryError::InvalidFact(_)
     ));
@@ -3309,13 +3319,16 @@ fn a_source_names_the_survivors_claim_when_an_unlisted_claim_shares_its_label() 
 }
 
 fn bookkeeping_capture_guard(subject: &str, code: &str) {
-    let (state, declared) = world();
+    let (mut state, declared) = world();
+    stands(&mut state, subject.split(':').next().unwrap(), subject);
     let mut sent = request(subject);
     sent.fields.insert("due_on".into(), "forged".into());
     assert!(prepare(&state, &declared, &sent).says_no(code, &[subject]));
     sent.route = Route::Engine;
+    let engine = prepare(&state, &declared, &sent);
     assert!(
-        matches!(prepare(&state, &declared, &sent), Err(MemoryError::Blocked { attempted: home, .. }) if home.as_str() == subject)
+        engine.is_ok(),
+        "the engine's route skips the guard: {engine:?}"
     );
 }
 

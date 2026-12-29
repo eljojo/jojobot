@@ -1677,11 +1677,9 @@ async fn an_unmarked_record_derived_from_a_version_is_never_taken_for_its_restor
             .collect();
         let now = live_sections(&others);
         plan_restore(
-            &EntityId("document:homer".into()),
             &then,
             &now,
             &std::collections::HashMap::new(),
-            "s",
             jiff::civil::date(2026, 10, 8),
         )
     };
@@ -1823,6 +1821,7 @@ async fn a_section_resting_on_an_unstamped_write_is_named_as_one_the_read_could_
 #[tokio::test]
 async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
     let jojobot = handler();
+    ensure(&jojobot, "person:alpha").await;
     ensure(&jojobot, "document:homer").await;
     for source in [None, Some("the planning wiki")] {
         let mut args = serde_json::json!({"document": "document:homer", "markdown": "# Plan\n\nthe plan\n", "provenance": "observation", "sid": TEST_SID});

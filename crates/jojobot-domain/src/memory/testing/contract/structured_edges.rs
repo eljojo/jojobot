@@ -272,10 +272,12 @@ pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds(store: &LogMemor
     );
 }
 
-/// **A capture with two faults is told the same fault by every store.** The
-/// fields are judged before the receipt: a reserved key beside a receipt that
-/// names nothing is refused for the key.
-pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(store: &LogMemory) {
+/// **A capture with two faults is told the same fault as an edit.** The receipt is
+/// judged before the fields: a receipt that names nothing beside a reserved key is
+/// refused for the receipt.
+pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_receipt(
+    store: &LogMemory,
+) {
     let subject = EntityId("thing:contract-two-faults".into());
     ensure(store, &subject).await;
     let refused = store
@@ -292,11 +294,11 @@ pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(
                 ),
         )
         .await
-        .expect_err("a reserved key is refused");
+        .expect_err("an empty receipt is refused");
     match refused {
         MemoryError::InvalidFact(why) => assert!(
-            why.contains(RETRACTS),
-            "the fields are judged first, so the key is named: {why}"
+            why.contains("receipt") && !why.contains(RETRACTS),
+            "the receipt is judged first, so the key is not named: {why}"
         ),
         other => panic!("expected InvalidFact, got {other:?}"),
     }

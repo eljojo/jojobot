@@ -331,14 +331,14 @@ fn bind_words_beside<N: Binds + ?Sized>(
 
 /// **A write may not name something that is not there.** The same rule an edge's
 /// object faces: the handle comes back with what the guard found nearby.
-fn blocked<T, N: Binds + ?Sized>(handle: EntityId, known: &N) -> super::Guarded<T> {
-    super::Guarded::Blocked {
+fn blocked<N: Binds + ?Sized>(handle: EntityId, known: &N) -> super::MemoryError {
+    super::MemoryError::Blocked {
         candidates: known.near(&handle),
         attempted: handle,
     }
 }
 
-/// [`blocked`] as an error, for a verb whose answer has no blocked shape.
+/// [`blocked`] for a verb whose answer has no blocked shape.
 fn unknown<N: Binds + ?Sized>(handle: EntityId, known: &N) -> super::MemoryError {
     super::MemoryError::UnknownEntity {
         nearest: known.near(&handle),
@@ -1147,67 +1147,6 @@ pub mod testing {
 
 // --- the steps a write takes over the names a State holds ------------------
 
-/// **A claim's words resolved for writing, once, over the claims State.** Every
-/// handle an author wrote becomes the badge its row wears; a stored mark that names
-/// nothing is refused; a mention that names nothing blocks the write. `beside` holds
-/// the other texts of the same write, such as the sections of a document put whole.
-pub fn prepare_fact_beside(
-    state: &crate::log::claims::State,
-    fact: super::NewFact,
-    beside: &[&str],
-) -> Result<super::Guarded<super::NewFact>, super::MemoryError> {
-    let (kinds, known) = (state.kind_set(), Written(state));
-    let said = [
-        fact.content.as_str(),
-        fact.details.as_deref().unwrap_or(""),
-        fact.drop_because.as_deref().unwrap_or(""),
-    ];
-    refuse_forged(&said, &known)?;
-    let (content, details, missed) = bind_words_beside(
-        &kinds,
-        &fact.content,
-        fact.details.as_deref(),
-        beside,
-        &known,
-    )
-    .map_err(unloaded)?;
-    if let Some(handle) = missed {
-        return Ok(blocked(handle, &known));
-    }
-    let mut fields = fact.fields.clone();
-    bind_expression_fields(
-        &mut fields,
-        &state.declared_types_shared(),
-        &known,
-        &fact.subject,
-    )?;
-    // **A new list entry that names one thing is about it**: the edge is drawn
-    // from the words the author wrote, and an object the caller sent wins.
-    let edge = match (&fact.edge, super::entries::is_new_entry(&fact)) {
-        (None, true) => match super::entries::named_in(&kinds, &fact.content, &fact.subject) {
-            super::entries::Named::One(object) => {
-                Some(super::Edge::new(super::EdgeShape::Connection, object))
-            }
-            _ => None,
-        },
-        _ => fact.edge.clone(),
-    };
-    let drop_because = fact
-        .drop_because
-        .as_deref()
-        .map(|reason| resolved(&kinds, reason, &known))
-        .transpose()
-        .map_err(unloaded)?;
-    Ok(super::Guarded::Written(super::NewFact {
-        fields,
-        content,
-        details,
-        edge,
-        drop_because,
-        ..fact
-    }))
-}
-
 /// **A reason resolved for writing, once, over the claims State**: the text to store.
 /// A stored mark that names nothing is refused. With `screened`, a handle that names
 /// nothing is refused too, as an unknown thing with the candidates the guard found.
@@ -1244,150 +1183,110 @@ pub fn rendered_fact_after(state: &crate::log::claims::State, fact: &mut super::
     serve(state, &Written(state), [fact]);
 }
 
-/// **An edit of a claim's words prepared for writing, once, over the claims State.**
-/// The words that replace a find, and the words sent whole, resolve as a capture's do; a
+/// **What a write says of a claim resolved for writing, once, over the claims State.**
+/// Every handle an author wrote becomes the badge its row wears; a stored mark that names
+/// nothing is refused; a mention that names nothing blocks the write. A
 /// find and replace is made over the words a reader is served and written back with the
-/// marks the claim holds. A mention that names nothing blocks the edit. The patch comes
-/// back with its text decided.
-pub fn prepare_edit(
+/// marks the claim holds. `held` is the claim an edit changes, on `thing`, and none is a new
+/// one; `beside` holds the other texts of the same write, such as the sections of a document
+/// put whole. The patch comes back with its text decided.
+pub fn prepare_said(
     state: &crate::log::claims::State,
-    address: &super::FactAddress,
-    patch: super::FactPatch,
-) -> Result<super::Guarded<super::FactPatch>, super::MemoryError> {
+    thing: &EntityId,
+    held: Option<&super::FactAddress>,
+    mut patch: super::FactPatch,
+    beside: &[&str],
+) -> Result<super::FactPatch, super::MemoryError> {
     use super::text_edit::TextField;
     let (kinds, known) = (state.kind_set(), Written(state));
     // **A find and replace names the text it changes, so that text is not
     // also sent.** The two together would say the same place twice.
-    let editing = patch.text_edit.as_ref().map(|edit| edit.field);
-    let sent = |field: TextField| match field {
+    let edit = patch.text_edit.take();
+    let sent = |field| match field {
         TextField::Content => patch.content.is_some(),
         TextField::Details => patch.details.is_some(),
     };
-    if let Some(field) = editing.filter(|field| sent(*field)) {
+    if let Some(edit) = edit.as_ref().filter(|edit| sent(edit.field)) {
         return Err(super::MemoryError::InvalidFact(format!(
             "`find` edits part of the {0}, and a whole `{0}` replaces all of it: send one of the \
              two. The other text may be sent in the same call",
-            field.as_str()
+            edit.field.as_str()
         )));
+    }
+    // **A new list entry that names one thing is about it**: the edge is drawn
+    // from the words the author wrote, and an object the caller sent wins.
+    if held.is_none() && patch.edge.is_none() && super::entries::is_new_entry(thing, &patch) {
+        let words = patch.content.as_deref().unwrap_or_default();
+        if let super::entries::Named::One(object) = super::entries::named_in(&kinds, words, thing) {
+            patch.edge = Some(super::Edge::new(super::EdgeShape::Connection, object));
+        }
     }
     // **The text under an edit is never screened or resolved as a whole**:
     // only the words that replace the find are, in `edited_stored`.
-    let screened = [
-        patch
-            .content
-            .as_deref()
-            .filter(|_| editing != Some(TextField::Content))
-            .unwrap_or(""),
-        patch
-            .details
-            .as_deref()
-            .filter(|_| editing != Some(TextField::Details))
-            .unwrap_or(""),
-    ];
-    // **What is code is decided over the claim's content and details as one
-    // text**, so an edit to one of them is read beside the other as stored:
-    // a details written under a content line that opens a fence is code.
-    // The other one is only read, never rewritten here.
-    let sent_content = patch
-        .content
-        .as_deref()
-        .filter(|_| editing != Some(TextField::Content));
-    let sent_details = patch
-        .details
-        .as_deref()
-        .filter(|_| editing != Some(TextField::Details));
-    let stored_beside = if editing.is_none() && sent_content.is_some() != sent_details.is_some() {
-        state.stored_wordings_at(address)?.pop()
-    } else {
-        None
-    };
-    let words: Option<(String, Option<String>)> = match (sent_content, sent_details) {
-        (Some(c), Some(d)) => Some((c.to_string(), Some(d.to_string()))),
-        (Some(c), None) => Some((
-            c.to_string(),
-            stored_beside.as_ref().and_then(|w| w.details.clone()),
-        )),
-        (None, Some(d)) => Some((
-            stored_beside
-                .as_ref()
-                .map(|w| w.content.clone())
-                .unwrap_or_default(),
-            Some(d.to_string()),
-        )),
-        (None, None) => None,
-    };
-    refuse_forged(&screened, &known)?;
-    // Every text this edit sends, the replacement included.
-    let replacement = patch.text_edit.as_ref().map(|edit| edit.replace.as_str());
-    let sent_words: Vec<&str> = screened.into_iter().chain(replacement).collect();
-    let bound = match &words {
-        Some((c, d)) => Some(
-            bind_words_beside(&kinds, c, d.as_deref(), &sent_words, &known).map_err(unloaded)?,
-        ),
-        None => None,
-    };
-    if let Some(handle) = bound.as_ref().and_then(|(_, _, missed)| missed.clone()) {
-        return Ok(blocked(handle, &known));
+    let said = [&patch.content, &patch.details, &patch.drop_because];
+    let said = said.map(|text| text.clone().unwrap_or_default());
+    refuse_forged(&said.each_ref().map(String::as_str), &known)?;
+    // Every text this write sends, the replacement included.
+    let replacement = edit.as_ref().map(|edit| edit.replace.as_str());
+    let words = said[..2].iter().map(String::as_str).chain(replacement);
+    let words: Vec<&str> = words.chain(beside.iter().copied()).collect();
+    if patch.content.is_some() || patch.details.is_some() {
+        // **What is code is decided over the claim's content and details as one
+        // text**, so an edit to one of them is read beside the other as stored:
+        // a details written under a content line that opens a fence is code.
+        // The other one is only read, never rewritten here.
+        let one = edit.is_none() && patch.content.is_some() != patch.details.is_some();
+        let stored = match held.filter(|_| one) {
+            Some(address) => state.stored_wordings_at(address)?.pop(),
+            None => None,
+        };
+        let (content, details) = stored.map_or_else(Default::default, |w| (w.content, w.details));
+        let content = patch.content.clone().unwrap_or(content);
+        let details = patch.details.clone().or(details);
+        let (content, details, missed) =
+            bind_words_beside(&kinds, &content, details.as_deref(), &words, &known)
+                .map_err(unloaded)?;
+        if let Some(handle) = missed {
+            return Err(blocked(handle, &known));
+        }
+        patch.content = patch.content.and(Some(content));
+        patch.details = patch.details.and(details);
     }
-    let mut fields = patch.fields.clone();
-    bind_expression_fields(
-        &mut fields,
-        &state.declared_types_shared(),
-        &known,
-        &address.home,
-    )?;
-    let mut content = sent_content.and(bound.as_ref()).map(|(c, ..)| c.clone());
-    let mut details = sent_details
-        .and(bound.as_ref())
-        .and_then(|(_, d, _)| d.clone());
-    let mut expected_revision = patch.expected_revision;
-    if let Some(edit) = &patch.text_edit {
+    let declared = state.declared_types_shared();
+    bind_expression_fields(&mut patch.fields, &declared, &known, thing)?;
+    if let Some(why) = &mut patch.drop_because {
+        *why = resolved(&kinds, why, &known).map_err(unloaded)?;
+    }
+    if let Some((address, edit)) = held.zip(edit.as_ref()) {
         // **Read as stored**, so the match is made over what the reader is
         // served and the splice lands in what is kept. The write carries the
         // revision of this read, so the store refuses it if the claim has
         // moved since.
         let chain = state.stored_wordings_at(address)?;
-        if let Some(refused) =
-            super::refuses_a_stale_revision(address, expected_revision, chain.len())
-        {
+        let read = patch.expected_revision.replace(chain.len());
+        if let Some(refused) = super::refuses_a_stale_revision(address, read, chain.len()) {
             return Err(refused);
         }
         let newest = chain
             .last()
             .ok_or_else(|| super::no_such_claim(address, Vec::new()))?;
-        let (current, beside) = match edit.field {
+        let details = newest.details.as_deref();
+        let (text, current, beside) = match edit.field {
             TextField::Content => (
+                &mut patch.content,
                 newest.content.as_str(),
-                newest
-                    .details
-                    .as_deref()
-                    .map_or(Beside::Nothing, Beside::After),
+                details.map_or(Beside::Nothing, Beside::After),
             ),
             TextField::Details => (
-                newest.details.as_deref().unwrap_or(""),
+                &mut patch.details,
+                details.unwrap_or(""),
                 Beside::Before(newest.content.as_str()),
             ),
         };
-        let text = match edited_stored(&kinds, address, current, beside, edit, &sent_words, &known)?
-        {
-            Ok(text) => text,
-            Err(handle) => return Ok(blocked(handle, &known)),
-        };
-        match edit.field {
-            TextField::Content => content = Some(text),
-            TextField::Details => details = Some(text),
-        }
-        expected_revision = Some(chain.len());
+        let edited = edited_stored(&kinds, address, current, beside, edit, &words, &known)?;
+        *text = Some(edited.map_err(|handle| blocked(handle, &known))?);
     }
-    let patch = super::FactPatch {
-        fields,
-        content,
-        details,
-        text_edit: None,
-        expected_revision,
-        ..patch
-    };
-    Ok(super::Guarded::Written(patch))
+    Ok(patch)
 }
 
 /// **A page resolved for writing, once, over the claims State**: the text to store.

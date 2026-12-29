@@ -4,6 +4,7 @@
 //! takes and the clause that fires, never the refusal's prose.
 
 use super::*;
+use crate::memory::claim::testing::patch_fact;
 use crate::memory::testing::settle_rewrite;
 use crate::testing::*;
 use jiff::civil::date;
@@ -118,7 +119,7 @@ fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched()
     ] {
         let mut fact = spanning(held_start, held_end);
         let before = fact.clone();
-        let answer = apply_fact_patch(&mut fact, &patch);
+        let answer = patch_fact(&mut fact, &patch);
         match expected {
             Some((start, end)) => {
                 assert_eq!(answer, Ok(()), "{patch:?}");
@@ -156,7 +157,7 @@ fn a_patch_moves_to_testimony_only_with_the_users_confirmation() {
                 let patch = build_fact_patch()
                     .with_provenance(Some(requested))
                     .with_confirmed_by_user(confirmed_by_user);
-                let answer = apply_fact_patch(&mut fact, &patch);
+                let answer = patch_fact(&mut fact, &patch);
                 let refused = held != Provenance::Testimony
                     && requested == Provenance::Testimony
                     && !confirmed_by_user;
@@ -196,7 +197,7 @@ fn a_patch_settles_an_open_claim_only_with_a_receipt() {
                             on: day(1),
                             at: "message m4k9xz".into(),
                         }));
-                    let answer = apply_fact_patch(&mut fact, &patch);
+                    let answer = patch_fact(&mut fact, &patch);
                     let case = format!("{backed:?} {held:?} to {requested:?}, {receipted}");
                     if held == Standing::Open && requested == Standing::Settled && !receipted {
                         assert!(answer.says_no("UnreceiptedSettling", &[]), "{case}");
@@ -509,7 +510,7 @@ fn only_the_writing_session_rewrites_what_testimony_says() {
     let own = settle_rewrite(&said.address(), &said, own, Some("a"), &declared)
         .expect("the writing session rewrites its details");
     let mut rewritten = said.clone();
-    apply_fact_patch(&mut rewritten, &own).expect("the rewrite applies");
+    patch_fact(&mut rewritten, &own).expect("the rewrite applies");
     assert_eq!(rewritten.provenance, Provenance::Testimony);
     assert_eq!(
         rewritten.details.as_deref(),
@@ -616,9 +617,9 @@ fn a_row_can_be_retracted_once_and_a_retraction_never() {
 fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence() {
     let target = stored("f1", FactStatus::Active, &[]);
     let with_reason = retraction_of(&target, Some("  it was a mistake  "), day(1)).expect("builds");
-    assert_eq!(with_reason.subject, target.subject);
-    assert_eq!(with_reason.content, normalize_content("it was a mistake"));
-    assert_eq!(with_reason.recorded_at, day(1));
+    let words = with_reason.content.expect("words");
+    assert_eq!(words, normalize_content("it was a mistake"));
+    assert_eq!(with_reason.recorded_at, Some(day(1)));
     assert_eq!(
         with_reason.fields,
         BTreeMap::from([(RETRACTS.to_string(), target.address().to_string())]),
@@ -631,13 +632,14 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
             retraction_of(&target, reason, day(1))
                 .expect("builds")
                 .content
+                .expect("words")
         })
         .collect();
     assert!(
         absent.iter().all(|content| content == &absent[0]),
         "no reason, a blank reason and a space are the same account: {absent:?}"
     );
-    assert_ne!(absent[0], with_reason.content);
+    assert_ne!(absent[0], words);
     // **Every account has content**: a row needs a sentence even when nobody said
     // why, so the account of an absent reason is one the content rule accepts.
     // Equal to each other and different from the reasoned one is satisfied by an
@@ -661,7 +663,7 @@ fn a_retraction_account_names_its_target_and_carries_the_reason_or_its_absence()
 
 /// **The checks a new claim faces, in the order they are made.** One fault at
 /// a time names its own variant; two faults name the earlier. The subject
-/// is first, then the content, the edge, the span, the fields, and last the source an
+/// is first, then the edge, the content, the span, the fields, and last the source an
 /// observation owes.
 #[test]
 fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
@@ -685,8 +687,8 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     // Two faults of different variants: the earlier clause names the refusal.
     let mut subject_then_content = build_new_fact(who("session:alpha"), "   ", day(0));
     subject_then_content.provenance = Provenance::Observation;
-    let mut content_then_edge = claim("   ");
-    content_then_edge.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
+    let mut edge_then_content = claim("   ");
+    edge_then_content.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     let mut edge_then_source = claim("keeps the ledger");
     edge_then_source.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     edge_then_source.provenance = Provenance::Observation;
@@ -696,8 +698,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
         .fields
         .insert(RETRACTS.into(), "person:milhouse#f1".into());
     // The adjacent pair the table lacked: a bad edge before an orphan span end. They
-    // refuse as different variants, so the table tells them apart. Content before
-    // the span follows from content before the edge and the edge before the span.
+    // refuse as different variants, so the table tells them apart.
     let mut edge_then_span = claim("keeps the ledger");
     edge_then_span.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     edge_then_span.attributes.happened_through = Some(day(2));
@@ -733,7 +734,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
         (unsourced, Refused::Unsourced),
         (blank_source, Refused::Unsourced),
         (subject_then_content, Refused::Subject),
-        (content_then_edge, Refused::Fact),
+        (edge_then_content, Refused::Edge),
         (edge_then_source, Refused::Edge),
         (span_then_fields, Refused::Fact),
         (fields_then_source, Refused::Fact),
@@ -881,9 +882,15 @@ fn a_query_judges_a_handle_by_form_and_a_write_by_the_kinds_of_its_store() {
     assert!(validate_edge_in(&declared, &edge).is_ok());
 }
 
-/// A claim judged against a store that declares the shipped kinds.
+/// A claim captured in a store that declares the shipped kinds and holds the thing it is about.
 fn validate_new_fact(fact: &NewFact) -> Result<(), MemoryError> {
-    super::validate_new_fact_in(&kinds::KindSet::shipped(), fact)
+    let state = crate::log::claims::tests::state_of(&[crate::log::claims::tests::Thing {
+        handle: "person:milhouse",
+        ..Default::default()
+    }]);
+    let (by, at) = (crate::actor::Actor::Operator, jiff::Timestamp::UNIX_EPOCH);
+    let capture = |turn: &mut crate::log::claims::turn::Turn<'_>| fact.clone().captured(turn);
+    crate::log::claims::tried(&state, by, at, capture).map(drop)
 }
 
 /// An entity judged against a store that declares the shipped kinds.
@@ -1191,7 +1198,7 @@ fn a_patch_moves_only_what_it_names() {
     ];
     for (name, before, patch, after) in table {
         let mut fact = before.clone();
-        assert_eq!(apply_fact_patch(&mut fact, &patch), Ok(()), "{name}");
+        assert_eq!(patch_fact(&mut fact, &patch), Ok(()), "{name}");
         assert_eq!(fact, after, "{name}");
     }
 }

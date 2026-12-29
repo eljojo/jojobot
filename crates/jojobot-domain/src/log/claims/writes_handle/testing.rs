@@ -1,17 +1,58 @@
 //! Two acts in one save, as the cases that hold a rule across both ask for them.
 
+use super::super::capture_write::BOTLESS_ACTOR;
+use super::super::turn::Voice;
 use super::*;
-use crate::memory::EntityPatch;
+use crate::memory::{EntityPatch, NewFact};
+
+/// Who a claim of a case is written by: the job's actor, else the app that stamped it, else the
+/// bot the claim names as its writer, else the engine.
+fn by(claim: &NewFact) -> Actor {
+    let app = (claim.app_stamp.as_ref())
+        .and_then(|stamp| crate::app::AppId::parse(&stamp.app).ok())
+        .map(Actor::App);
+    let bot = || claim.written_by_bot.clone().map(Actor::Bot);
+    job::current()
+        .map(|job| job.actor)
+        .or(app)
+        .or_else(bot)
+        .unwrap_or_else(|| Actor::System(BOTLESS_ACTOR.into()))
+}
 
 impl Writes {
+    /// **A claim captured.**
+    pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
+        let (by, (thing, said)) = (by(&fact), fact.split());
+        let captured = self.decide(by, said.session.clone(), move |turn| {
+            let record = turn.capture(&thing, said)?;
+            let fact = turn.fact(&record)?;
+            let landed = landed(None, Some(&fact));
+            Ok((fact, landed))
+        });
+        answered(Box::pin(captured).await)
+    }
+
     /// **A thing made with its first claim**, and what is written with it, in one append.
     pub async fn add_entity_with_first_claim(
         &self,
         new: NewEntity,
         first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        let made = self.made(new, Some(first)).await;
-        answered(made.map(|(entity, fact)| (entity, fact.expect("a claim was sent"))))
+        let by = by(&first);
+        let made = self.decide(by, new.session.clone(), move |turn| {
+            if first.subject != new.id {
+                return Err(MemoryError::InvalidFact(format!(
+                    "a claim written with a new thing is about {}, and the thing being made is {}",
+                    first.subject, new.id
+                )));
+            }
+            let entity = turn.make(&new)?;
+            let record = turn.new_claim(Voice::First, &entity.id, first.said())?;
+            let fact = turn.fact(&record)?;
+            let landed = landed(Some(&entity.id), Some(&fact));
+            Ok(((entity, fact), landed))
+        });
+        answered(Box::pin(made).await)
     }
 
     /// A thing put away.
@@ -22,11 +63,15 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Entity, MemoryError> {
         let (id, reason) = (id.clone(), reason.to_string());
-        self.decide(by(None), session.map(str::to_string), move |turn| {
-            let archived = turn.archive(&id, &reason)?;
-            let landed = landed(Some(&archived.id), None);
-            Ok((archived, landed))
-        })
+        self.decide(
+            job::current_actor(),
+            session.map(str::to_string),
+            move |turn| {
+                let archived = turn.archive(&id, &reason)?;
+                let landed = landed(Some(&archived.id), None);
+                Ok((archived, landed))
+            },
+        )
         .await
     }
 
@@ -38,12 +83,16 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<(Entity, crate::memory::Archived, Option<Fact>), MemoryError> {
         let (id, history) = (id.clone(), history.cloned());
-        self.decide(by(None), session.map(str::to_string), move |turn| {
-            let mut restored = turn.restore(&id, history.as_ref())?;
-            restored.1.reason = mention::rendered_reason_in(&turn.now, &restored.1.reason);
-            let landed = landed(Some(&restored.0.id), restored.2.as_ref());
-            Ok((restored, landed))
-        })
+        self.decide(
+            job::current_actor(),
+            session.map(str::to_string),
+            move |turn| {
+                let mut restored = turn.restore(&id, history.as_ref())?;
+                restored.1.reason = mention::rendered_reason_in(&turn.now, &restored.1.reason);
+                let landed = landed(Some(&restored.0.id), restored.2.as_ref());
+                Ok((restored, landed))
+            },
+        )
         .await
     }
 
@@ -54,12 +103,12 @@ impl Writes {
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let (handle, run) = (handle.clone(), patch.session.clone());
-        let edited = self.decide(by(None), run, move |turn| {
+        let edited = self.decide(job::current_actor(), run, move |turn| {
             let entity = turn.relabel(&handle, &patch)?;
             let landed = landed(Some(&entity.id), None);
             Ok((entity, landed))
         });
-        answered(edited.await)
+        answered(Box::pin(edited).await)
     }
 
     /// A thing's metadata edited and a claim about it, as one append.
@@ -71,7 +120,7 @@ impl Writes {
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let handle = handle.clone();
         let run = patch.session.clone().or_else(|| claim.session.clone());
-        let edited = self.decide(by(Some(&claim)), run, move |turn| {
+        let edited = self.decide(by(&claim), run, move |turn| {
             if claim.subject != handle {
                 let why = format!("the claim is about {}, not {handle}", claim.subject);
                 return Err(MemoryError::InvalidFact(why));
@@ -80,12 +129,12 @@ impl Writes {
                 true => turn.relabel(&handle, &patch)?,
                 false => turn.thing(&handle)?,
             };
-            let record = turn.capture(claim)?;
+            let record = turn.capture(&handle, claim.said())?;
             let fact = turn.fact(&record)?;
             let landed = landed(Some(&entity.id), Some(&fact));
             Ok(((entity, fact), landed))
         });
-        answered(edited.await)
+        answered(Box::pin(edited).await)
     }
 
     /// A claim taken back and another written, as one append.
@@ -102,7 +151,8 @@ impl Writes {
         let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
         let both = self.decide(by, session.map(str::to_string), move |turn| {
             let (retracted, record) = turn.retract(&address, reason.as_deref(), date)?;
-            let claimed = turn.capture(claim)?;
+            let (thing, said) = claim.split();
+            let claimed = turn.capture(&thing, said)?;
             let retraction = Retraction {
                 retracted: turn.fact(&retracted)?,
                 record: turn.fact(&record)?,
@@ -110,14 +160,15 @@ impl Writes {
             let landed = crate::request::claim_landed(&address.to_string(), None);
             Ok(((retraction, turn.fact(&claimed)?), landed))
         });
-        answered(both.await)
+        answered(Box::pin(both).await)
     }
 
     /// Whether `new` would be taken, with nothing saved.
     pub async fn check_capture(&self, new: NewFact) -> Result<(), MemoryError> {
         const CHECKED: &str = "checked";
-        let checked = self.decide(by(Some(&new)), new.session.clone(), move |turn| {
-            turn.capture(new)?;
+        let checked = self.decide(by(&new), new.session.clone(), move |turn| {
+            let (thing, said) = new.split();
+            turn.capture(&thing, said)?;
             turn.starts_still_fit()?;
             Err::<((), String), _>(MemoryError::Store(CHECKED.into()))
         });

@@ -254,12 +254,13 @@ pub fn overlay_fields(name: Option<&str>, aliases: Option<&[String]>) -> BTreeMa
 }
 
 /// **The refusal of an overlay key sent as an ordinary field.** The keys are
-/// written by the edit that sets a name or aliases, which screens them; a capture
-/// that set them would skip the screen.
-pub fn refuse_overlay_keys<'a>(
-    keys: impl IntoIterator<Item = &'a String>,
-) -> Result<(), MemoryError> {
-    match keys.into_iter().find(|key| is_overlay_key(key)) {
+/// written by the edit that sets a name or aliases, which screens them; a claim
+/// that set them would skip the screen. A key a write sets and a key it clears
+/// alike, because clearing the overlay's key restores the shipped name without the
+/// screen an edit of the name faces.
+pub fn refuse_overlay_keys(patch: &crate::memory::FactPatch) -> Result<(), MemoryError> {
+    let mut keys = patch.fields.keys().chain(&patch.clear_fields);
+    match keys.find(|key| is_overlay_key(key)) {
         Some(key) => Err(MemoryError::InvalidFact(format!(
             "'{key}' is a key jojobot keeps a supplied record's name and aliases under, and a \
              write cannot set it: edit the name or the aliases with update_entity, which \
@@ -267,13 +268,6 @@ pub fn refuse_overlay_keys<'a>(
         ))),
         None => Ok(()),
     }
-}
-
-/// **The same refusal for an edit of a claim**: a key it sets and a key it clears
-/// alike, because clearing the overlay's key restores the shipped name without the
-/// screen an edit of the name faces.
-pub fn refuse_overlay_keys_in_patch(patch: &crate::memory::FactPatch) -> Result<(), MemoryError> {
-    refuse_overlay_keys(patch.fields.keys().chain(&patch.clear_fields))
 }
 
 /// **A bag of fields without the overlay's keys.** The overlay is shown through

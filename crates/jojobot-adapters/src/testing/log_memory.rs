@@ -298,7 +298,7 @@ mod tests {
         let store = LogMemory::of(&world);
         contract::a_missing_subject_is_refused_before_a_missing_edge_object(&store).await;
         contract::a_missing_edge_object_is_refused_before_a_missing_ref(&store).await;
-        contract::a_setting_with_no_value_is_refused_before_a_missing_subject(&store).await;
+        contract::a_missing_subject_is_refused_before_a_setting_with_no_value(&store).await;
         contract::a_thought_over_its_cap_is_refused_before_a_full_room(&store).await;
         contract::a_full_room_is_refused_before_a_full_thread(&store).await;
         contract::a_missing_source_is_refused_before_a_held_role(&store).await;

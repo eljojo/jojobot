@@ -2225,8 +2225,10 @@ async fn malformed_date_is_a_client_error() {
 /// answer with a way forward rather than as a protocol error (rule 68).
 #[tokio::test]
 async fn empty_content_is_a_blocked_answer() {
+    let jojobot = handler();
+    ensure(&jojobot, "person:alpha").await;
     let body = blocked(
-        &handler()
+        &jojobot
             .call("capture", capture_args("alpha", "   "))
             .await
             .expect("a caller mistake is an answer, not a protocol failure"),
@@ -2248,8 +2250,10 @@ async fn empty_content_is_a_blocked_answer() {
 /// breaks; the claim stays one line.
 #[tokio::test]
 async fn a_multi_line_claim_is_told_where_the_rest_goes() {
+    let jojobot = handler();
+    ensure(&jojobot, "person:alpha").await;
     let body = blocked(
-        &handler()
+        &jojobot
             .call("capture", capture_args("alpha", "the claim\nand the rest"))
             .await
             .expect("a caller mistake is an answer, not a protocol failure"),

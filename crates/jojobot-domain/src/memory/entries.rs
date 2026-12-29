@@ -164,8 +164,8 @@ pub fn is_entry(fact: &Fact) -> bool {
 
 /// **Whether a claim about to be written is a new entry of a list**: it sits on a
 /// list and carries the order key the server mints.
-pub fn is_new_entry(fact: &super::NewFact) -> bool {
-    fact.subject.kind() == Some(EntityKind::LIST) && fact.fields.contains_key(document::ORDER)
+pub fn is_new_entry(thing: &EntityId, said: &super::FactPatch) -> bool {
+    thing.kind() == Some(EntityKind::LIST) && said.fields.contains_key(document::ORDER)
 }
 
 /// **What the words of a new list entry name.** Distinct things, in the order they

@@ -202,13 +202,18 @@ impl Rules<'_> {
         let Some(room) = room.and_then(|room| room.full_for(&stood, &laid.record)) else {
             return Ok(None);
         };
-        match &laid.give_up {
+        match laid
+            .patch
+            .drop
+            .as_ref()
+            .zip(laid.patch.drop_because.as_ref())
+        {
             Some((address, why)) => {
                 if let Some(archive) = self.given_up(&address.to_string(), why, &room.live) {
                     return Ok(Some(archive));
                 }
             }
-            None if laid.borrow && room.live.len() == room.limit => return Ok(None),
+            None if laid.patch.borrow && room.live.len() == room.limit => return Ok(None),
             None => {}
         }
         let (held, quiet) = (was.all_shown(&room.live), room.quiet.len());
@@ -248,7 +253,7 @@ impl Rules<'_> {
             room.live.retain(|held| held != record);
         }
         let room = room.full_for(&stood, &laid.record)?;
-        let spends = laid.borrow && room.live.len() == room.limit;
+        let spends = laid.patch.borrow && room.live.len() == room.limit;
         let held = || was.all_shown(&room.live);
         (!spends).then(|| capacity::past_its_ceiling(&laid.handle, &room, held(), 1, false).into())
     }

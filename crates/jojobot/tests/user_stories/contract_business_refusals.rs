@@ -36,7 +36,7 @@ async fn a_call_with_two_faults_is_answered_for_the_one_that_comes_first() {
             "an observation with no source, on a subject nothing wears",
             "capture",
             json!({"subject": "thing:gamma", "content": "one", "provenance": "observation"}),
-            "UnsourcedObservation",
+            "UnknownEntity",
         ),
     ] {
         let answer = one.attempt(tool, args).await;

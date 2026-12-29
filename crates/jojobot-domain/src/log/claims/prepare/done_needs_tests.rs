@@ -180,7 +180,7 @@ fn finishing_work_names_the_survivor_once_for_two_marks() {
             .collect::<Vec<_>>(),
         ["work:tau", "work:sigma"]
     );
-    let served = state.serve_handles(needs).unwrap();
+    let served = state.serve_handles("depends_on", needs).unwrap();
     let legacy = world(&[("work:phi", &served)], &[("work:sigma", "now")]);
     assert_eq!(refusal, refused_needs(prepare(&legacy, &[], &finish)));
 }

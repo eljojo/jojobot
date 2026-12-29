@@ -8,10 +8,10 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database, shared_database};
 use jojobot_domain::memory::testing::contract;
 
-/// **The real store refuses a setting with no value before it names a missing
-/// subject**, the decided order the claims State holds.
+/// **The real store names a missing subject before it refuses a setting with no
+/// value**, the decided order the claims State holds.
 #[tokio::test]
-async fn dolt_judges_a_malformed_write_before_it_names_a_missing_subject() {
+async fn dolt_names_a_missing_subject_before_it_judges_a_malformed_write() {
     let scratch = Scratch::new("refusal-order-malformed");
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
@@ -23,17 +23,8 @@ async fn dolt_judges_a_malformed_write_before_it_names_a_missing_subject() {
     let memory = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .port();
-    let answer = contract::a_setting_with_no_value_on_a_missing_subject(&memory).await;
+    contract::a_missing_subject_is_refused_before_a_setting_with_no_value(&memory).await;
     store.stop().await;
-    match answer {
-        Err(jojobot_domain::memory::MemoryError::InvalidFact(said)) => {
-            assert!(
-                said.contains("setting"),
-                "the refusal names the fault: {said}"
-            );
-        }
-        other => panic!("the real store refuses the malformed write first, got {other:?}"),
-    }
 }
 
 #[tokio::test]

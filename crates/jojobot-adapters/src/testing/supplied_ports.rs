@@ -1719,7 +1719,10 @@ async fn every_claim_write_screens_overlay_keys() {
         let (subject, content) = if route == "add_entity_with_first_claim" {
             (&event.entity.id, "beside")
         } else if route == "record_app_event" {
-            (&event.entity.id, event.first.content.as_str())
+            (
+                &event.entity.id,
+                event.first.content.as_deref().expect("words"),
+            )
         } else {
             (&kept, "beside")
         };

@@ -4,7 +4,7 @@
 //! leaves, and all of them are one save, so a batch is the single call done more than once.
 
 use jojobot_domain::memory::entries::{self, PlaceError, Setting};
-use jojobot_domain::memory::{Edge, capacity::ENGINE_RECORD, document::ORDER, kinds};
+use jojobot_domain::memory::{Edge, document::ORDER, kinds};
 use serde_json::{Map, Value, json};
 
 use super::capture::{BATCH_CAP, CaptureArgs, EntryItem, TickArg};
@@ -16,13 +16,13 @@ use crate::answer::compose::Layer;
 use crate::teaching::*;
 use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::attention;
-use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{State, turn::Turn};
 
 /// What a call says, in the types the rules read.
 struct Asked {
+    subject: EntityId,
     /// What every item of the call shares.
-    new: NewFact,
+    new: FactPatch,
     items: Vec<Item>,
     /// The argument the items came in, when it was not the single form.
     form: Option<&'static str>,
@@ -155,14 +155,12 @@ impl Asked {
         if let Some(why) = super::capture::sent_padded_twice(bags) {
             return Err(Halt::declined("capture", why));
         }
-        let new = NewFact {
-            provenance: parse_provenance(args.provenance.as_deref())?,
+        let new = FactPatch {
+            provenance: Some(parse_provenance(args.provenance.as_deref())?),
             standing: args.standing.as_deref().map(parse_standing).transpose()?,
-            attributes: ClaimAttributes {
-                happened_at: parse_date(args.happened_at.as_deref())?,
-                happened_through: parse_date(args.happened_through.as_deref())?,
-                stale_after: parse_date(args.stale_after.as_deref())?,
-            },
+            happened_at: parse_date(args.happened_at.as_deref())?,
+            happened_through: parse_date(args.happened_through.as_deref())?,
+            stale_after: parse_date(args.stale_after.as_deref())?,
             fields: trimmed_keys(args.fields.take().unwrap_or_default()),
             refs: (args.refs.iter().flatten())
                 .map(|r| EntityId::person(r.trim()))
@@ -174,13 +172,11 @@ impl Asked {
             drop: args.drop.as_ref().map(address).transpose()?,
             drop_because: args.drop_because.take(),
             borrow: args.borrow == Some(true),
-            ..NewFact::about(
-                EntityId::person(&args.subject),
-                "",
-                parse_date(args.recorded_at.as_deref())?.unwrap_or(today),
-            )
+            recorded_at: Some(parse_date(args.recorded_at.as_deref())?.unwrap_or(today)),
+            ..Default::default()
         };
         Ok(Asked {
+            subject: EntityId::person(&args.subject),
             new,
             items,
             form,
@@ -242,18 +238,18 @@ impl Jojobot {
     fn said(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Said, String), Refused> {
         let was = turn.now.clone();
         let Asked {
+            mut subject,
             mut new,
             items,
             form,
-            mut sets,
+            sets,
             lifts,
             today,
             ..
         } = asked;
-        if let Some(held) = was.resolved_entity(&new.subject) {
-            new.subject = held.id;
+        if let Some(held) = was.resolved_entity(&subject) {
+            subject = held.id;
         }
-        let subject = new.subject.clone();
         if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&subject) {
             return Err(refused.into());
         }
@@ -267,25 +263,24 @@ impl Jojobot {
         if let Some(why) = off_a_list(&subject, form, ticking, asked.after.as_deref()) {
             return Err(bad(why));
         }
-        super::list_delta::resolve_list_deltas(&was, &subject, asked.add, asked.remove, &mut sets)?;
-        let bags = [&mut new.fields, &mut sets];
-        let dropped = Self::drop_read_keys(&was, &subject, None, bags, &mut Vec::new())?;
-        if let Some(refused) = super::capture::named_in_both(&sets, &new.fields) {
-            return Err(refused.into());
-        }
-        let mut keys = SentKeys {
-            dropped,
-            own: new.fields.keys().cloned().collect(),
-            sets: sets.keys().cloned().collect(),
-            echoed: Vec::new(),
-        };
-        new.sets = sets.keys().cloned().collect();
-        new.fields.extend(sets);
-        self.refuses_a_key_of_ours(&subject, &was, &new.fields, &[])?;
-        keys.echoed = was.echoed_defaults(subject.as_str(), &new.fields);
+        let keys = self.sends(
+            &was,
+            (&subject, None),
+            &mut new,
+            sets,
+            [asked.add, asked.remove],
+        )?;
         let mut turned = asked
             .check_in
-            .map(|outcome| turned(&was, &new, &outcome))
+            .map(|outcome| {
+                turned(
+                    &was,
+                    &subject,
+                    &new.fields,
+                    new.recorded_at.unwrap_or(today),
+                    &outcome,
+                )
+            })
             .transpose()?;
         // The stamp is worked out, so in a check-in it is on the claim that holds the schedule.
         if let Some((key, moment)) = turn.bot().and_then(|bot| self.review_stamp(bot)) {
@@ -306,8 +301,8 @@ impl Jojobot {
         for (at, item) in items.into_iter().enumerate() {
             let label = item.label();
             let blank = !places.is_empty() && item.content.trim().is_empty();
-            let mut fact = NewFact {
-                content: item.content,
+            let mut fact = FactPatch {
+                content: Some(item.content),
                 details: item.details,
                 edge: item.edge,
                 ..new.clone()
@@ -317,7 +312,14 @@ impl Jojobot {
             }
             let one = match blank {
                 true => Err(bad(A_BLANK_ENTRY)),
-                false => self.one_said(turn, fact, item.tick, turned.clone(), &lifts, today),
+                false => self.one_said(
+                    turn,
+                    (&subject, fact),
+                    item.tick,
+                    turned.clone(),
+                    &lifts,
+                    today,
+                ),
             };
             let one = one.map_err(|refused| match form {
                 None => refused,
@@ -356,23 +358,19 @@ impl Jojobot {
     fn one_said(
         &self,
         turn: &mut Turn<'_>,
-        mut fact: NewFact,
+        (subject, mut fact): (&EntityId, FactPatch),
         tick: Option<TickArg>,
         mut turned: Option<Fields>,
         lifts: &Lifts,
         today: jiff::civil::Date,
     ) -> Result<Written, Refused> {
-        let subject = fact.subject.clone();
-        let held = |turn: &Turn<'_>| turn.now.fields_of(&subject).unwrap_or_default();
-        let (before, mut derives) = (held(turn), false);
         let (mut body, mut links) = (Map::new(), None);
         if let Some(tick) = tick {
-            let (entry, act) = ticked(&turn.now, &subject, &tick)?;
+            let (entry, act) = ticked(&turn.now, subject, &tick)?;
             body.insert("ticked".into(), json!({"entry": tick.entry, "act": act}));
             links = entry.edge.as_ref().map(|edge| edge.object.clone());
-            if fact.content.trim().is_empty() {
-                fact.content = tick.act;
-            }
+            let words = fact.content.take().filter(|words| !words.trim().is_empty());
+            fact.content = words.or(Some(tick.act));
             let run = turn
                 .run
                 .as_ref()
@@ -385,63 +383,9 @@ impl Jojobot {
             fact.fields
                 .extend(tick.map(|(key, value)| (key.to_string(), value)));
         }
-        let start = turn.mark();
-        let say = |turn: &mut Turn<'_>, fact: &mut NewFact| {
-            lifts.over(turn, &start, |turn, lifted| {
-                if let Some((insisting, label)) = lifted {
-                    fact.needs_override = Some(insisting);
-                    let key = super::needs_override::NEEDS_OVERRIDDEN;
-                    fact.fields.insert(key.to_string(), label);
-                }
-                turn.capture(fact.clone())
-            })
-        };
-        // **An observation that names no source stands only when the day this write moves is
-        // worked out**, which makes it an inference. Which it is shows after the write.
-        let mut unsourced = None;
-        let mut record = match say(turn, &mut fact) {
-            Err(refused) if refused.is("UnsourcedObservation") => {
-                turn.back_to(&start);
-                fact.provenance = Provenance::Inference;
-                let Ok(said) = say(turn, &mut fact) else {
-                    return Err(refused.into());
-                };
-                unsourced = Some(refused);
-                said
-            }
-            said => said?,
-        };
-        let said = turn.mark();
-        let mut named: Vec<String> = fact.sets.iter().cloned().collect();
-        if let Some(turned) = &turned {
-            turn.capture(schedule(&turn.now, &fact, &record, turned))?;
-            named.extend(turned.keys().cloned());
-        }
-        match self.due_moved(turn, &subject, &named, &before, &held(turn), today) {
-            attention::DueMove::Unchanged => {}
-            attention::DueMove::Set(day) => {
-                let due = (attention::DUE_ON.to_string(), day.to_string());
-                if let Some(turned) = &mut turned {
-                    turned.extend([due]);
-                    turn.back_to(&said);
-                    turn.capture(schedule(&turn.now, &fact, &record, turned))?;
-                } else {
-                    if attention::due_is_derived(&self.carriers(), &held(turn)) {
-                        derives =
-                            unsourced.take().is_some() || fact.provenance != Provenance::Inference;
-                        fact.provenance = Provenance::Inference;
-                    }
-                    fact.derived.insert(due.0.clone());
-                    fact.fields.extend([due]);
-                    turn.back_to(&start);
-                    record = say(turn, &mut fact)?;
-                }
-            }
-            attention::DueMove::Cleared => turn.clear_due(&subject)?,
-        }
-        if let Some(refused) = unsourced {
-            return Err(refused.into());
-        }
+        let sent = fact.provenance;
+        let at = (subject, None);
+        let (record, worked_out) = self.laid(turn, at, &mut fact, &mut turned, lifts, today)?;
         let mut done = Written {
             body,
             links,
@@ -449,10 +393,11 @@ impl Jojobot {
             checked_in: turned.is_some(),
             ..Written::of(turn.fact(&record)?)
         };
-        done.warnings
-            .extend(derives.then(|| Value::from(A_MOVED_DAY_DERIVES)));
+        done.warnings.extend(
+            (worked_out && sent != Some(Provenance::Inference)).then(|| A_MOVED_DAY_DERIVES.into()),
+        );
         done.warnings.extend(archived_source(&turn.now, &done.fact));
-        let now = held(turn);
+        let now = turn.now.fields_of(subject)?;
         let paces = [attention::CADENCE_DAYS, attention::RRULE];
         if subject.kind() == Some(EntityKind::RHYTHM)
             && paces.iter().any(|key| done.fact.fields.contains_key(*key))
@@ -614,8 +559,13 @@ fn off_a_list(
 }
 
 /// **What a check-in writes on its rhythm**, worked out from the thing with this call on it.
-fn turned(state: &State, new: &NewFact, outcome: &str) -> Result<Fields, Refused> {
-    let subject = &new.subject;
+fn turned(
+    state: &State,
+    subject: &EntityId,
+    sent: &Fields,
+    day: jiff::civil::Date,
+    outcome: &str,
+) -> Result<Fields, Refused> {
     let refuse = |why: String| {
         let why = format!("Nothing was written{why}");
         Refused::Said(blocked_body("CheckIn", subject, &[], why))
@@ -638,18 +588,17 @@ fn turned(state: &State, new: &NewFact, outcome: &str) -> Result<Fields, Refused
         attention::LAST_CHECK_IN,
         attention::COUNTS_FROM,
     ];
-    if let Some(key) = computed.iter().find(|key| new.fields.contains_key(**key)) {
+    if let Some(key) = computed.iter().find(|key| sent.contains_key(**key)) {
         return Err(refuse(format!(
             ". This call sends '{key}' in fields AND asks for a check-in, and a check-in computes \
              '{key}' itself. Check in without that key, and jojobot works it out."
         )));
     }
-    let snooze = new.fields.get(attention::SNOOZED_UNTIL).map(String::as_str);
-    attention::snooze_day_of(outcome, snooze, new.recorded_at)
-        .map_err(|why| refuse(format!(": {why}.")))?;
+    let snooze = sent.get(attention::SNOOZED_UNTIL).map(String::as_str);
+    attention::snooze_day_of(outcome, snooze, day).map_err(|why| refuse(format!(": {why}.")))?;
     let mut held = state.fields_of(subject)?;
-    held.extend(new.fields.clone());
-    attention::check_in(&held, outcome, new.recorded_at).map_err(|why| {
+    held.extend(sent.clone());
+    attention::check_in(&held, outcome, day).map_err(|why| {
         refuse(match why.names_its_own_way_through() {
             true => format!(": {why}."),
             false => format!(
@@ -657,20 +606,6 @@ fn turned(state: &State, new: &NewFact, outcome: &str) -> Result<Fields, Refused
             ),
         })
     })
-}
-
-/// **The schedule of a check-in is its own claim**, worked out from the one that said the turn
-/// ran, so the caller's words stay theirs.
-fn schedule(state: &State, said: &NewFact, record: &RecordId, turned: &Fields) -> NewFact {
-    let mut fields = turned.clone();
-    fields.insert(ENGINE_RECORD.to_string(), "check_in_schedule".to_string());
-    let words = "The schedule computed from this check-in.";
-    NewFact {
-        derived: fields.keys().cloned().collect(),
-        fields,
-        derived_from: state.fact(record).map(|fact| fact.address()),
-        ..NewFact::about(said.subject.clone(), words, said.recorded_at)
-    }
 }
 
 /// The list as it stands: its claims, and how it is ticked.

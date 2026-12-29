@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, civil::Date};
 
-use super::capture_write::{jobless_actor, jobless_job};
+use super::capture_write::jobless_job;
 use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, storage_key_in};
@@ -27,7 +27,7 @@ use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
     self as memory, Entity, EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, Merge,
-    NewEntity, NewFact, Retraction, mention, types,
+    NewEntity, Retraction, mention, types,
 };
 use crate::request::events::{AppAttempt, AppKey, Commit, LedgerEvent, RequestKey};
 use crate::request::{Request, RequestId, json_text};
@@ -392,16 +392,6 @@ impl Writes {
     }
 }
 
-/// Who a write is made by: the job's actor, or the one its claim names.
-fn by(claim: Option<&NewFact>) -> Actor {
-    job::current()
-        .map(|job| job.actor)
-        .unwrap_or_else(|| match claim {
-            Some(claim) => jobless_actor(claim),
-            None => job::current_actor(),
-        })
-}
-
 /// What a repeat of a call that wrote a thing, a claim or both is answered.
 fn landed(handle: Option<&EntityId>, fact: Option<&Fact>) -> String {
     let handle = handle.map(|handle| ("handle", handle.to_string()));
@@ -415,28 +405,12 @@ fn landed(handle: Option<&EntityId>, fact: Option<&Fact>) -> String {
 impl Writes {
     /// **A thing made.**
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        answered(self.made(new, None).await.map(|(entity, _)| entity))
-    }
-
-    async fn made(
-        &self,
-        new: NewEntity,
-        first: Option<NewFact>,
-    ) -> Result<(Entity, Option<Fact>), MemoryError> {
-        self.decide(by(first.as_ref()), new.session.clone(), move |turn| {
-            if let Some(first) = first.as_ref().filter(|first| first.subject != new.id) {
-                return Err(MemoryError::InvalidFact(format!(
-                    "a claim written with a new thing is about {}, and the thing being made is {}",
-                    first.subject, new.id
-                )));
-            }
+        let made = self.decide(job::current_actor(), new.session.clone(), move |turn| {
             let entity = turn.make(&new)?;
-            let record = first.map(|first| turn.first(first)).transpose()?;
-            let fact = record.map(|record| turn.fact(&record)).transpose()?;
-            let landed = landed(Some(&entity.id), fact.as_ref());
-            Ok(((entity, fact), landed))
-        })
-        .await
+            let landed = landed(Some(&entity.id), None);
+            Ok((entity, landed))
+        });
+        answered(made.await)
     }
 
     /// **A handle renamed**, in one append with the claim that keeps the reason for a name that
@@ -460,7 +434,7 @@ impl Writes {
             reason: resemblance.reason.map(str::to_string),
         };
         let run = session.map(str::to_string);
-        let renamed = self.decide(by(None), run, move |turn| {
+        let renamed = self.decide(job::current_actor(), run, move |turn| {
             let request = RenameRequest {
                 caller: turn.bot().cloned(),
                 ..request
@@ -555,40 +529,33 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<String, MemoryError> {
         let (entity, prose) = (entity.clone(), prose.to_string());
-        self.decide(by(None), session.map(str::to_string), move |turn| {
-            memory::validate_write_subject_in(&turn.now.kind_set(), &entity)?;
-            let prose = mention::resolved_page(&turn.now, &prose)?;
-            let (handle, actor) = (entity.to_string(), turn.by.clone());
-            let request = ProseRequest {
-                handle,
-                prose,
-                actor,
-            };
-            let (events, stored) = prepare_set_prose(&turn.now, &request)?;
-            let handle = handle_of_revision(&turn.now, &events)?;
-            turn.admit(events);
-            let stored =
-                mention::rendered(&turn.now.kind_set(), &stored, &super::Written(&turn.now));
-            turn.tell_of_a_charter(&handle)?;
-            Ok((stored, landed(Some(&handle), None)))
-        })
+        self.decide(
+            job::current_actor(),
+            session.map(str::to_string),
+            move |turn| {
+                memory::validate_write_subject_in(&turn.now.kind_set(), &entity)?;
+                let prose = mention::resolved_page(&turn.now, &prose)?;
+                let (handle, actor) = (entity.to_string(), turn.by.clone());
+                let request = ProseRequest {
+                    handle,
+                    prose,
+                    actor,
+                };
+                let (events, stored) = prepare_set_prose(&turn.now, &request)?;
+                let handle = handle_of_revision(&turn.now, &events)?;
+                turn.admit(events);
+                let stored =
+                    mention::rendered(&turn.now.kind_set(), &stored, &super::Written(&turn.now));
+                turn.tell_of_a_charter(&handle)?;
+                Ok((stored, landed(Some(&handle), None)))
+            },
+        )
         .await
     }
 }
 
 /// The verbs on claims.
 impl Writes {
-    /// **A claim captured.**
-    pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        let captured = self.decide(by(Some(&fact)), fact.session.clone(), move |turn| {
-            let record = turn.capture(fact)?;
-            let fact = turn.fact(&record)?;
-            let landed = landed(None, Some(&fact));
-            Ok((fact, landed))
-        });
-        answered(captured.await)
-    }
-
     /// **A claim edited.**
     pub async fn update_fact(
         &self,
@@ -714,7 +681,7 @@ impl Writes {
         override_words: Option<FoldOverride>,
     ) -> Result<TypeDeclaration, MemoryError> {
         let run = by_session.map(str::to_string);
-        self.decide(by(None), run.clone(), move |turn| {
+        self.decide(job::current_actor(), run.clone(), move |turn| {
             turn.change.spends_unchanged = true;
             let kinds = turn.now.kind_set();
             let (mut declared, mut moved) = (declared, Vec::new());
@@ -751,12 +718,6 @@ impl Writes {
 /// The attempt's row decides before anything is written, and is written in the batch of the
 /// event it records.
 fn app_event(turn: &mut Turn<'_>, event: &AppEvent) -> Result<(AppOutcome, String), MemoryError> {
-    if event.first.subject != event.entity.id {
-        return Err(MemoryError::InvalidFact(format!(
-            "the first claim is about {}, and the thing being made is {}",
-            event.first.subject, event.entity.id
-        )));
-    }
     let key = AppKey {
         app_id: event.app.clone(),
         event_key: event.attempt.clone(),
@@ -769,7 +730,7 @@ fn app_event(turn: &mut Turn<'_>, event: &AppEvent) -> Result<(AppOutcome, Strin
         return Ok((outcome, String::new()));
     }
     let entity = turn.make(&event.entity)?;
-    let record = turn.capture(event.first.clone())?;
+    let record = turn.capture(&entity.id, event.first.clone())?;
     let fact = turn.fact(&record)?;
     let landed = landed(Some(&entity.id), Some(&fact));
     turn.change

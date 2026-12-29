@@ -1263,8 +1263,8 @@ fn a_caller_cannot_write_the_stored_mark_into_a_field_value() {
             .collect()
     };
     for bad in ["@#k7h2mn", "  @#k7h2mn", "work:sigma, @#k7h2mn"] {
-        let refused =
-            validate_fields(&one(bad)).expect_err("a value carrying the stored mark is refused");
+        let refused = refuses_a_sent_mark(&one(bad))
+            .expect_err("a value carrying the stored mark is refused");
         assert!(
             matches!(refused, MemoryError::InvalidFact(_)),
             "{bad:?} is refused as an invalid fact: {refused:?}"
@@ -1277,7 +1277,7 @@ fn a_caller_cannot_write_the_stored_mark_into_a_field_value() {
         "email a@#b.example",
     ] {
         assert!(
-            validate_fields(&one(fine)).is_ok(),
+            refuses_a_sent_mark(&one(fine)).is_ok(),
             "{fine:?} does not start an item with the stored mark"
         );
     }

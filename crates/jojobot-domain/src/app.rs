@@ -375,7 +375,7 @@ pub struct AppEvent {
     /// The event to create, under the grant's thread.
     pub entity: crate::memory::NewEntity,
     /// Its first claim, carrying the app's mark.
-    pub first: crate::memory::NewFact,
+    pub first: crate::memory::FactPatch,
     /// The app's name.
     pub app: String,
     /// The attempt id the app sent.
@@ -504,8 +504,8 @@ impl AuthorizedWrite {
         let mut entity =
             crate::memory::NewEntity::new(id.clone(), &slug, format!("app {}", self.app));
         entity.parent = Some(self.thread.clone());
-        let mut first = crate::memory::NewFact::about(id, content, today);
-        first.provenance = crate::memory::Provenance::Observation;
+        let mut first = crate::memory::FactPatch::about(content, today);
+        first.provenance = Some(crate::memory::Provenance::Observation);
         first.fields = fields;
         first.sets = sets;
         first.app_stamp = Some(AppStamp {

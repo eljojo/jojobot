@@ -10,6 +10,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::{Fact, FactPatch, MemoryError, Provenance, Standing};
+use crate::log::claims::ClaimBody;
 
 /// **A receipt rides only a claim that will stand settled** (rule 498). It
 /// records why a claim is settled, so it goes with a move to settled, a claim
@@ -55,11 +56,11 @@ pub fn keep_on_rewrite(fact: &Fact, patch: &mut FactPatch, own: bool) {
 /// own session rewrote them: its standing stays what it was, because an
 /// observation reads as a finding without a check. Sending the words back
 /// unchanged changes nothing.
-pub fn carry(fact: &mut Fact, reworded: bool, brought: Option<Receipt>) {
+pub fn carry(claim: &mut ClaimBody, reworded: bool, brought: Option<Receipt>) {
     if brought.is_some() {
-        fact.receipt = brought;
-    } else if reworded && fact.provenance == Provenance::Observation {
-        fact.receipt = None;
+        claim.receipt = brought;
+    } else if reworded && claim.provenance == Provenance::Observation {
+        claim.receipt = None;
     }
 }
 

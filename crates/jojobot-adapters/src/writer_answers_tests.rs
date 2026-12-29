@@ -96,7 +96,7 @@ fn an_event(slug: &str, name: &str) -> AppEvent {
     let day = jiff::civil::date(2026, 11, 25);
     AppEvent {
         entity,
-        first: build_new_fact(handle, "Deploy event: commit abc1234", day),
+        first: build_new_fact(handle, "Deploy event: commit abc1234", day).said(),
         app: "springfield-ci".into(),
         attempt: "one".into(),
         digest: "the-same-body".into(),

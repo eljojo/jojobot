@@ -98,11 +98,12 @@ impl Turn<'_> {
                 made => made?,
             };
             let sets = fields.keys().cloned().collect();
-            self.first(NewFact {
+            let said = FactPatch {
                 sets,
                 fields,
-                ..NewFact::about(id.clone(), words, today)
-            })?;
+                ..FactPatch::about(words, today)
+            };
+            self.new_claim(Voice::First, &id, said)?;
             return Ok(id);
         }
         Err(MemoryError::InvalidFact(format!(
@@ -174,14 +175,13 @@ impl Turn<'_> {
             }
             kept => kept?,
         };
-        let patch = write.patch();
+        let mut patch = write.patch();
         match kept.get(ROLE_CLAIMED_AT).or(kept.get(ROLE_HOLDER)) {
             Some(held) => self.edit(&FactAddress::new(object.clone(), held.fact.clone()), patch),
-            None => self.capture(NewFact {
-                derived: patch.derived,
-                fields: patch.fields,
-                ..NewFact::about(object.clone(), words, today)
-            }),
+            None => {
+                (patch.content, patch.recorded_at) = (Some(words), Some(today));
+                self.capture(object, patch)
+            }
         }
         .map(drop)
     }

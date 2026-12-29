@@ -4,6 +4,7 @@
 use super::*;
 use crate::log::claims::tests::{Thing, body, object, state_of};
 use crate::log::claims::{MovedRecord, MovedWrite, tried};
+use crate::memory::NewFact;
 use crate::memory::bot_request::{DESIRED, MODEL};
 use crate::testing::*;
 
@@ -62,7 +63,7 @@ fn one(thing: &str, number: &str) -> Vec<(String, String)> {
 fn a_changed_spec_takes_the_next_number_and_nothing_else_does() {
     over_the_requests(|turn| {
         let mut say =
-            |thing, key, value| numbers(turn, |turn| turn.capture(says(thing, key, value)));
+            |thing, key, value| numbers(turn, |turn| says(thing, key, value).captured(turn));
         assert_eq!(say(ALPHA, DESIRED, "running").1, one(ALPHA, "1"));
         assert_eq!(say(ALPHA, DESIRED, "running").1, [], "the spec sent again");
         assert_eq!(say(ALPHA, "remark", "hello").1, [], "no key of the spec");
@@ -80,7 +81,7 @@ fn a_changed_spec_takes_the_next_number_and_nothing_else_does() {
         assert_eq!(held.get(DESIRED).map(String::as_str), Some("running"));
 
         // The number that went with the claim is not given again.
-        let (_, made) = numbers(turn, |turn| turn.capture(says(ALPHA, DESIRED, "stopped")));
+        let (_, made) = numbers(turn, |turn| says(ALPHA, DESIRED, "stopped").captured(turn));
         assert_eq!(made, one(ALPHA, "4"));
     });
 }
@@ -92,9 +93,24 @@ fn an_act_numbers_every_request_it_changes_once() {
     over_the_requests(|turn| {
         let (_, made) = numbers(turn, |turn| {
             turn.numbered(|turn| {
-                turn.write(says(ALPHA, DESIRED, "running"), false, false)?;
-                turn.write(says(BETA, DESIRED, "running"), false, false)?;
-                turn.write(says(ALPHA, MODEL, "model-a"), false, false)
+                turn.lay(
+                    Voice::Caller,
+                    &EntityId(ALPHA.into()),
+                    None,
+                    says(ALPHA, DESIRED, "running").said(),
+                )?;
+                turn.lay(
+                    Voice::Caller,
+                    &EntityId(BETA.into()),
+                    None,
+                    says(BETA, DESIRED, "running").said(),
+                )?;
+                turn.lay(
+                    Voice::Caller,
+                    &EntityId(ALPHA.into()),
+                    None,
+                    says(ALPHA, MODEL, "model-a").said(),
+                )
             })
         });
         assert_eq!(made, [one(ALPHA, "1"), one(BETA, "1")].concat());
@@ -109,7 +125,7 @@ fn an_act_numbers_every_request_it_changes_once() {
                     address: "bot-request:gamma".into(),
                 },
             ]);
-            turn.capture(says("bot-request:gamma", DESIRED, "running"))
+            says("bot-request:gamma", DESIRED, "running").captured(turn)
         });
         assert_eq!(made, one("k5", "1"));
     });
@@ -126,8 +142,8 @@ fn a_merge_numbers_a_request_only_when_its_spec_changed() {
     ] {
         over_the_requests(|turn| {
             let say = |thing, value| says(thing, DESIRED, value);
-            turn.capture(say(ALPHA, stays)).expect("it lands");
-            let moved = turn.capture(say(BETA, goes)).expect("it lands");
+            say(ALPHA, stays).captured(turn).expect("it lands");
+            let moved = say(BETA, goes).captured(turn).expect("it lands");
             let mut account = turn
                 .now
                 .record(&moved)

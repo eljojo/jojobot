@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use super::candidates;
-use crate::log::claims::{ClaimBody, FieldValue, ObjectId, RecordId, State};
-use crate::memory::{self, Fact, FactAddress, FactStatus, MemoryError, WriteClass};
+use crate::log::claims::{FieldValue, RecordId, State};
+use crate::memory::{self, FactAddress, FactStatus, MemoryError, WriteClass};
 
 /// The claim an address names, or the refusal of an address that names none. One that a merge left
 /// where it was, and listed nowhere, is nobody's to edit.
@@ -105,41 +105,4 @@ pub(in crate::log::claims) fn marked(
         Ok(id)
     };
     named.iter().map(source).collect()
-}
-
-/// **The claim as the edit leaves it**, over the claim the state holds: the
-/// fields the patch changes, and the pointers it names, resolved.
-pub(in crate::log::claims) fn revised(
-    before: &ClaimBody,
-    after: &Fact,
-    edge: Option<(String, ObjectId)>,
-    derived_from: Option<RecordId>,
-    stands_for: Option<Vec<RecordId>>,
-) -> ClaimBody {
-    ClaimBody {
-        content: after.content.clone(),
-        details: after.details.clone(),
-        provenance: after.provenance,
-        standing: after.standing,
-        status: after.status,
-        recorded_at: after.recorded_at,
-        attributes: after.attributes.clone(),
-        receipt: after.receipt.clone(),
-        edge: match (&after.edge, edge) {
-            (None, _) => None,
-            (Some(_), Some(named)) => Some(named),
-            (Some(_), None) => before.edge.clone(),
-        },
-        derived_from: match (&after.derived_from, derived_from) {
-            (None, _) => None,
-            (Some(_), Some(named)) => Some(named),
-            (Some(_), None) => before.derived_from.clone(),
-        },
-        stands_for: match (after.stands_for.is_empty(), stands_for) {
-            (true, _) => Vec::new(),
-            (false, Some(named)) => named,
-            (false, None) => before.stands_for.clone(),
-        },
-        ..before.clone()
-    }
 }

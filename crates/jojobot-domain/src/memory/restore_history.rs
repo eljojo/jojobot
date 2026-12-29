@@ -6,7 +6,7 @@
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
-use super::{Archived, EntityId, NewFact, Provenance, capacity};
+use super::{Archived, FactPatch, Provenance, capacity};
 use crate::clock::Clock;
 
 /// **What a restore says about itself.** `day` and `zone` are the caller's frame:
@@ -29,7 +29,7 @@ impl RestoreHistory {
     /// worked out by the restorer rather than said by the operator, that names both
     /// acts. It takes no slot: the record of an act jojobot did is an engine
     /// record, so a thread that holds its number is restored and the record lands.
-    pub fn claim(&self, entity: &EntityId, was: &Archived, session: Option<&str>) -> NewFact {
+    pub fn claim(&self, was: &Archived) -> FactPatch {
         let archived_on = self.clock.day_of(was.at, &self.zone);
         let content = format!(
             "Restored from the archive on {}, because: {}. It was archived on {archived_on}, \
@@ -38,11 +38,10 @@ impl RestoreHistory {
             self.reason.trim(),
             was.reason,
         );
-        NewFact {
-            provenance: Provenance::Inference,
-            session: session.map(str::to_string),
+        FactPatch {
+            provenance: Some(Provenance::Inference),
             fields: [(capacity::ENGINE_RECORD.to_string(), "restore".to_string())].into(),
-            ..NewFact::about(entity.clone(), content, self.day)
+            ..FactPatch::about(content, self.day)
         }
     }
 }
@@ -68,14 +67,12 @@ mod tests {
             reason: "listed twice".into(),
             at: "2026-03-01T23:30:00Z".parse().expect("a moment"),
         };
-        let claim = history().claim(&EntityId("person:milhouse".into()), &was, Some("run-a"));
+        let claim = history().claim(&was);
         assert_eq!(
-            claim.content,
+            claim.content.unwrap(),
             "Restored from the archive on 2026-03-09, because: it was real. It was archived on \
              2026-03-01, because: listed twice."
         );
-        assert_eq!(claim.subject, EntityId("person:milhouse".into()));
-        assert_eq!(claim.session.as_deref(), Some("run-a"));
         assert_eq!(
             claim
                 .fields
@@ -96,21 +93,13 @@ mod tests {
             zone: TimeZone::get("America/Toronto").expect("a zone"),
             ..history()
         };
-        let claim = toronto.claim(&EntityId("person:milhouse".into()), &was, None);
-        assert!(
-            claim.content.contains("archived on 2026-03-01"),
-            "{}",
-            claim.content
-        );
+        let content = toronto.claim(&was).content.expect("words");
+        assert!(content.contains("archived on 2026-03-01"), "{content}");
         let tokyo = RestoreHistory {
             zone: TimeZone::get("Asia/Tokyo").expect("a zone"),
             ..history()
         };
-        let claim = tokyo.claim(&EntityId("person:milhouse".into()), &was, None);
-        assert!(
-            claim.content.contains("archived on 2026-03-02"),
-            "{}",
-            claim.content
-        );
+        let content = tokyo.claim(&was).content.expect("words");
+        assert!(content.contains("archived on 2026-03-02"), "{content}");
     }
 }

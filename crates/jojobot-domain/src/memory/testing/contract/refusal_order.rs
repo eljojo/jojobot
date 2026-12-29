@@ -43,15 +43,13 @@ pub async fn a_setting_with_no_value_on_a_missing_subject(
     store.capture(fact).await
 }
 
-/// **A malformed write is refused before a missing subject is named.** A setting
-/// that has no value is a fault of the write alone, and it is judged first, so the
-/// answer is the refusal of the write and not a request to create the subject.
-/// **The real store judges the subject first and answers `Blocked`**, so this case
-/// reddens against it until the admission moves, and only the fake runs it.
-pub async fn a_setting_with_no_value_is_refused_before_a_missing_subject(store: &LogMemory) {
+/// **A missing subject is named before a malformed write is refused.** A new claim is laid over
+/// its thing, so the thing is looked up first: the answer asks for the subject, and the fault of
+/// the write is told when the subject is there.
+pub async fn a_missing_subject_is_refused_before_a_setting_with_no_value(store: &LogMemory) {
     match a_setting_with_no_value_on_a_missing_subject(store).await {
-        Err(MemoryError::InvalidFact(_)) => {}
-        other => panic!("a malformed write is refused before the subject is judged, got {other:?}"),
+        Ok(Guarded::Blocked { attempted, .. }) => assert_eq!(attempted.0, MALFORMED_SUBJECT),
+        other => panic!("the subject is judged before the write, got {other:?}"),
     }
 }
 

@@ -12,18 +12,117 @@ use jiff::{Timestamp, civil::Date};
 
 use crate::app::AppStamp;
 use crate::log::claims::ClaimBody;
+use crate::log::claims::turn::Turn;
 use crate::log::{ObjectId, RecordId};
 use crate::mailbox::{Message, MessageId, MessageState, NewMessage, TakenBy};
 use crate::memory::done_gate::Override;
 use crate::memory::text_edit::TextEdit;
 use crate::memory::{
     ClaimAttributes, Edge, EntityId, EntityPatch, Fact, FactAddress, FactId, FactPatch, FactStatus,
-    NewFact, Provenance, Receipt, Standing,
+    MemoryError, Provenance, Receipt, Standing,
 };
+
+/// **A new claim as a case sends it**: the thing it is about, and what is said of it. The doors a
+/// case writes through split it into the two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFact {
+    pub subject: EntityId,
+    pub content: String,
+    pub details: Option<String>,
+    pub provenance: Provenance,
+    pub standing: Option<Standing>,
+    pub status: FactStatus,
+    pub recorded_at: Date,
+    pub attributes: ClaimAttributes,
+    pub edge: Option<Edge>,
+    pub fields: BTreeMap<String, String>,
+    pub refs: Vec<EntityId>,
+    pub derived_from: Option<FactAddress>,
+    pub receipt: Option<Receipt>,
+    pub app_stamp: Option<AppStamp>,
+    pub drop: Option<FactAddress>,
+    pub drop_because: Option<String>,
+    pub borrow: bool,
+    /// The bot whose run writes the claim, for a call that has no job to say it.
+    pub written_by_bot: Option<EntityId>,
+    /// The run the claim is written in.
+    pub session: Option<String>,
+    pub sets: BTreeSet<String>,
+    pub derived: BTreeSet<String>,
+    pub verb_labels: BTreeSet<String>,
+    pub needs_override: Option<Override>,
+}
+
+impl NewFact {
+    /// What is said, without the thing it is said of.
+    pub fn said(self) -> FactPatch {
+        FactPatch {
+            content: Some(self.content),
+            details: self.details,
+            provenance: Some(self.provenance),
+            standing: self.standing,
+            status: Some(self.status),
+            recorded_at: Some(self.recorded_at),
+            happened_at: self.attributes.happened_at,
+            happened_through: self.attributes.happened_through,
+            stale_after: self.attributes.stale_after,
+            edge: self.edge,
+            fields: self.fields,
+            refs: self.refs,
+            derived_from: self.derived_from,
+            receipt: self.receipt,
+            app_stamp: self.app_stamp,
+            drop: self.drop,
+            drop_because: self.drop_because,
+            borrow: self.borrow,
+            session: self.session,
+            sets: self.sets,
+            derived: self.derived,
+            verb_labels: self.verb_labels,
+            needs_override: self.needs_override,
+            ..Default::default()
+        }
+    }
+
+    /// This claim captured in `turn`.
+    pub fn captured(self, turn: &mut Turn<'_>) -> Result<RecordId, MemoryError> {
+        let (thing, said) = self.split();
+        turn.capture(&thing, said)
+    }
+
+    /// The thing and what is said of it.
+    pub fn split(self) -> (EntityId, FactPatch) {
+        (self.subject.clone(), self.said())
+    }
+}
 
 /// A claim about `subject` as a capture takes it.
 pub fn build_new_fact(subject: EntityId, content: impl Into<String>, recorded_at: Date) -> NewFact {
-    NewFact::about(subject, content, recorded_at)
+    NewFact {
+        subject,
+        content: content.into(),
+        details: None,
+        provenance: Provenance::default(),
+        standing: None,
+        status: FactStatus::default(),
+        recorded_at,
+        attributes: ClaimAttributes::default(),
+        edge: None,
+        fields: BTreeMap::new(),
+        refs: Vec::new(),
+        derived_from: None,
+        receipt: None,
+        app_stamp: None,
+        drop: None,
+        drop_because: None,
+        borrow: false,
+        written_by_bot: None,
+        session: None,
+        sets: Default::default(),
+        derived: Default::default(),
+        verb_labels: Default::default(),
+        needs_override: None,
+    }
 }
 
 /// A stored claim about `home`.

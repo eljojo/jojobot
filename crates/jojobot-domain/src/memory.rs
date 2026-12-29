@@ -78,6 +78,8 @@ pub use prose_rules::{RESERVED_PROSE_LINES, normalize_prose, validate_prose};
 mod identity;
 pub use identity::*;
 mod claim;
+#[cfg(any(test, feature = "testing"))]
+pub use crate::testing::NewFact;
 pub use claim::*;
 mod licensing;
 pub use licensing::*;

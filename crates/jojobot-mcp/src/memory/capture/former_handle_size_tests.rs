@@ -1,6 +1,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_domain::memory::NewFact;
 use jojobot_domain::testing::*;
 use serde_json::json;
 

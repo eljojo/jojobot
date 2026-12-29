@@ -370,19 +370,13 @@ pub fn validate_provenance_source(
     Err(decline("UnsourcedObservation", "", say).into())
 }
 
-/// **A record's fields may not use the key jojobot writes itself, and a key
-/// has a length.**
-pub fn validate_fields(fields: &BTreeMap<String, String>) -> Result<(), MemoryError> {
-    if let Some(key) = fields.keys().find(|k| reserved_key(k)) {
-        return Err(MemoryError::InvalidFact(format!(
-            "a record's fields cannot use '{key}' as a key: jojobot writes that key itself, on \
-             the record it writes when something is taken back, and it names the record that was \
-             taken back. Rename the key — anything else is yours to choose."
-        )));
-    }
-    // **The mark is jojobot's.** An item that starts with it reads back as the id
-    // of whatever wears that badge, so a caller's value that did would draw a link
-    // the existence guard never asked about.
+/// **The mark is jojobot's.** An item that starts with it reads back as the id
+/// of whatever wears that badge, so a caller's value that did would draw a link
+/// the existence guard never asked about.
+///
+/// Asked of the values as they were sent: jojobot writes the mark itself into a
+/// value that names things, such as what a view asks for.
+pub fn refuses_a_sent_mark(fields: &BTreeMap<String, String>) -> Result<(), MemoryError> {
     if let Some((key, _)) = fields.iter().find(|(_, value)| {
         value
             .split(',')
@@ -394,6 +388,19 @@ pub fn validate_fields(fields: &BTreeMap<String, String>) -> Result<(), MemoryEr
              or leave the '{}' off.",
             mention::MARK,
             mention::MARK,
+        )));
+    }
+    Ok(())
+}
+
+/// **A record's fields may not use the key jojobot writes itself, and a key
+/// has a length.**
+pub fn validate_fields(fields: &BTreeMap<String, String>) -> Result<(), MemoryError> {
+    if let Some(key) = fields.keys().find(|k| reserved_key(k)) {
+        return Err(MemoryError::InvalidFact(format!(
+            "a record's fields cannot use '{key}' as a key: jojobot writes that key itself, on \
+             the record it writes when something is taken back, and it names the record that was \
+             taken back. Rename the key — anything else is yours to choose."
         )));
     }
     // **A ceiling is a whole number, or it is not written.** A value a ceiling
@@ -503,36 +510,6 @@ pub fn validate_cleared_fields(cleared: &[String]) -> Result<(), MemoryError> {
              what is so now as a new record — every other key on it is yours to clear."
         )));
     }
-    Ok(())
-}
-
-/// **The checks a new claim faces before any store is asked.** Shared by the
-/// store's capture, by the creation that writes its own first claim, and by the
-/// check of a batch's items, so an item is refused for the same reasons a single
-/// claim is.
-///
-/// The kinds of the claim's subject and of its edge's object are asked of one
-/// store's own set.
-pub fn validate_new_fact_in(kinds: &kinds::KindSet, fact: &NewFact) -> Result<(), MemoryError> {
-    validate_new_fact_with(fact, kinds)
-}
-
-pub(super) fn validate_new_fact_with(
-    fact: &NewFact,
-    kinds: &kinds::KindSet,
-) -> Result<(), MemoryError> {
-    let subject_check = |subject: &EntityId| validate_write_subject_in(kinds, subject);
-    subject_check(&fact.subject)?;
-    validate_content(&fact.content)?;
-    if let Some(edge) = &fact.edge {
-        validate_edge_in(kinds, edge)?;
-    }
-    validate_happened_span(
-        fact.attributes.happened_at,
-        fact.attributes.happened_through,
-    )?;
-    validate_fields(&fact.fields)?;
-    validate_provenance_source(fact.provenance, &fact.fields)?;
     Ok(())
 }
 

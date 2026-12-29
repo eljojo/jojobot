@@ -115,7 +115,7 @@ impl Jojobot {
         let was = turn.now.clone();
         let Asked {
             mut patch,
-            mut sets,
+            sets,
             lifts,
             today,
             ..
@@ -148,28 +148,9 @@ impl Jojobot {
                 rest = plan.rest;
             }
         }
-        super::list_delta::resolve_list_deltas(&was, home, asked.add, asked.remove, &mut sets)?;
-        let dropped = Self::drop_read_keys(
-            &was,
-            home,
-            Some(&address.local),
-            [&mut patch.fields, &mut sets],
-            &mut patch.clear_fields,
-        )?;
-        if let Some(refused) = super::capture::named_in_both(&sets, &patch.fields) {
-            return Err(refused.into());
-        }
-        let mut keys = SentKeys {
-            dropped,
-            own: patch.fields.keys().cloned().collect(),
-            sets: sets.keys().cloned().collect(),
-            echoed: Vec::new(),
-        };
-        patch.sets = sets.keys().cloned().collect();
-        patch.fields.extend(sets);
-        keys.echoed = was.echoed_defaults(home.as_str(), &patch.fields);
+        let at = (home, Some(&address.local));
+        let keys = self.sends(&was, at, &mut patch, sets, [asked.add, asked.remove])?;
         patch.fields.extend(place);
-        self.refuses_a_key_of_ours(home, &was, &patch.fields, &patch.clear_fields)?;
         let stamp = turn.bot().and_then(|bot| self.review_stamp(bot));
         if let Some((key, moment)) = stamp.clone() {
             patch.derived.insert(key.clone());
@@ -204,54 +185,9 @@ impl Jojobot {
             .filter(|key| kept.contains(*key))
             .cloned()
             .collect();
-        let (before, start) = (was.page_of(home, true), turn.mark());
-        let had = was.fields_of(home)?;
-        let named: Vec<String> = patch
-            .sets
-            .iter()
-            .chain(&patch.clear_fields)
-            .cloned()
-            .collect();
-        let lay = |turn: &mut Turn<'_>, patch: &mut FactPatch| {
-            lifts.over(turn, &start, |turn, lifted| {
-                if let Some((insisting, label)) = lifted {
-                    patch.needs_override = Some(insisting);
-                    let key = super::needs_override::NEEDS_OVERRIDDEN;
-                    patch.fields.insert(key.to_string(), label);
-                }
-                turn.edit(&address, patch.clone())
-            })
-        };
-        // **A provenance the write rule refuses stands only when the day this edit moves is
-        // worked out**, which makes it an inference. Which it is shows after the write.
-        let (mut held_back, mut derives) = (None, false);
-        let record = self.with_its_day(turn, home, &named, &had, today, |turn, moved| {
-            if let Some((day, worked_out)) = moved {
-                derives = worked_out;
-                patch.derived.insert(attention::DUE_ON.to_string());
-                patch
-                    .fields
-                    .insert(attention::DUE_ON.to_string(), day.to_string());
-                patch.provenance = worked_out
-                    .then_some(Provenance::Inference)
-                    .or(patch.provenance.take());
-            }
-            match lay(turn, &mut patch) {
-                Err(refused)
-                    if refused.is("UnsourcedObservation") || refused.is("UnconfirmedPromotion") =>
-                {
-                    turn.back_to(&start);
-                    patch.provenance = Some(Provenance::Inference);
-                    let laid = lay(turn, &mut patch);
-                    held_back = Some(refused);
-                    laid
-                }
-                laid => laid,
-            }
-        })?;
-        if let Some(refused) = held_back.filter(|_| !derives) {
-            return Err(refused.into());
-        }
+        let before = was.page_of(home, true);
+        let at = (home, Some(&address));
+        let (record, _) = self.laid(turn, at, &mut patch, &mut None, &lifts, today)?;
         for (chunk, key, value) in rest {
             let fields = [(key.to_string(), value)].into();
             turn.edit(

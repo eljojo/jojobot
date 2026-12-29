@@ -1,6 +1,8 @@
 //! What only the cases call.
 
 use super::*;
+#[cfg(test)]
+use crate::testing::{ClaimBodySetters, build_claim_body};
 
 /// **What a rewrite of a claim is allowed to be, decided before the patch
 /// applies.**
@@ -46,4 +48,57 @@ pub fn settle_rewrite(
         (patch, None) => Ok(patch),
         (_, Some(refused)) => Err(refused),
     }
+}
+
+/// `patch` laid over a claim that stands, as a case holds it: what it names is what it says.
+#[cfg(test)]
+pub fn patch_fact(fact: &mut Fact, patch: &FactPatch) -> Result<(), MemoryError> {
+    let object = |edge: &Edge| (edge.shape.to_string(), ObjectId(edge.object.0.clone()));
+    let record = |address: &FactAddress| RecordId(address.to_string());
+    let mut claim = build_claim_body(
+        fact.id.0.clone(),
+        ObjectId(fact.home.0.clone()),
+        fact.content.clone(),
+        fact.recorded_at,
+    )
+    .with_details(fact.details.clone())
+    .with_provenance(fact.provenance)
+    .with_standing(fact.standing)
+    .with_status(fact.status)
+    .with_attributes(fact.attributes.clone())
+    .with_edge(fact.edge.as_ref().map(object))
+    .with_derived_from(fact.derived_from.as_ref().map(record))
+    .with_stands_for(fact.stands_for.iter().map(record).collect())
+    .with_receipt(fact.receipt.clone())
+    .with_app(fact.app_stamp.clone())
+    .with_inserted_at(fact.inserted_at);
+    let named = Named {
+        edge: patch.edge.as_ref().map(object),
+        refs: Vec::new(),
+        derived_from: patch.derived_from.as_ref().map(record),
+        stands_for: (patch.stands_for.as_ref()).map(|named| named.iter().map(record).collect()),
+    };
+    apply_fact_patch(&mut claim, Some(&fact.fields), patch, named)?;
+    let address = |record: RecordId| FactAddress::parse(&record.0).expect("an address");
+    fact.content = claim.content;
+    fact.details = claim.details;
+    fact.provenance = claim.provenance;
+    fact.standing = claim.standing;
+    fact.status = claim.status;
+    fact.recorded_at = claim.recorded_at;
+    fact.attributes = claim.attributes;
+    fact.receipt = claim.receipt;
+    fact.edge = claim.edge.map(|(shape, object)| Edge {
+        shape: EdgeShape::from_token(&shape).expect("a shape"),
+        object: EntityId(object.0),
+    });
+    fact.derived_from = claim.derived_from.map(address);
+    fact.stands_for = claim.stands_for.into_iter().map(address).collect();
+    patch.clear_fields.iter().for_each(|key| {
+        fact.fields.remove(key.trim());
+    });
+    let set = patch.fields.iter();
+    fact.fields
+        .extend(set.map(|(key, value)| (key.trim().to_string(), value.clone())));
+    Ok(())
 }

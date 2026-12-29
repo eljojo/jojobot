@@ -24,7 +24,7 @@ use jojobot_domain::log::claims::{self, Moment, Room, State, turn::Mark, turn::T
 use jojobot_domain::log::watch::End;
 use jojobot_domain::memory::done_gate::Override;
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{self, FactId, kinds, review};
+use jojobot_domain::memory::{self, FactId, capacity::ENGINE_RECORD, kinds, review};
 
 pub(super) type Fields = BTreeMap<String, String>;
 
@@ -190,27 +190,24 @@ pub(super) fn mark_reviewed(
             && fact.status == FactStatus::Active
             && review::is_review_mark(&fact.fields)
     };
-    let derived = [stamp.0.clone()].into();
-    let stamp: Fields = [stamp].into();
+    let mut said = FactPatch {
+        derived: [stamp.0.clone()].into(),
+        fields: [stamp].into(),
+        ..Default::default()
+    };
     let facts = turn.now.claims_of(thing)?;
     if let Some(mark) = facts.into_iter().find(marks) {
-        let patch = FactPatch {
-            fields: stamp,
-            derived,
-            ..Default::default()
-        };
-        return turn.edit(&mark.address(), patch);
+        return turn.edit(&mark.address(), said);
     }
-    let words = format!("Reviewed @{}.", thing.as_str());
-    let labels = [review::SETTINGS_RECORD, review::REVIEW_MARK].map(str::to_string);
-    let mut fields = review::settings_fields(stamp);
-    fields.insert(review::REVIEW_MARK.to_string(), "true".to_string());
-    turn.capture(NewFact {
-        fields,
-        derived,
-        verb_labels: labels.into(),
-        ..NewFact::about(thing.clone(), words, day)
-    })
+    said.content = Some(format!("Reviewed @{}.", thing.as_str()));
+    said.recorded_at = Some(day);
+    said.verb_labels = [review::SETTINGS_RECORD, review::REVIEW_MARK]
+        .map(str::to_string)
+        .into();
+    said.fields = review::settings_fields(said.fields);
+    said.fields
+        .insert(review::REVIEW_MARK.to_string(), "true".to_string());
+    turn.capture(thing, said)
 }
 
 /// A claim worked out from an archived one says so.
@@ -364,6 +361,109 @@ impl Jojobot {
         Ok(record)
     }
 
+    /// **What a call says of a claim, on `thing` or over the claim at `held`**: laid with the words
+    /// that lift what refuses it, with the check-in it turned, and with the day it makes the thing
+    /// fall due. Answers the claim, and whether the day in it is worked out.
+    ///
+    /// **A provenance the write rule refuses stands only when the day this write moves is worked
+    /// out**, which makes it an inference. Which it is shows after the write.
+    pub(super) fn laid(
+        &self,
+        turn: &mut Turn<'_>,
+        (thing, held): (&EntityId, Option<&FactAddress>),
+        patch: &mut FactPatch,
+        turned: &mut Option<Fields>,
+        lifts: &Lifts,
+        today: jiff::civil::Date,
+    ) -> Result<(RecordId, bool), Refused> {
+        let before = turn.now.fields_of(thing).unwrap_or_default();
+        let named = patch.sets.iter().chain(&patch.clear_fields);
+        let named = named.chain(turned.iter().flat_map(Fields::keys));
+        let named: Vec<String> = named.cloned().collect();
+        let start = turn.mark();
+        let (mut held_back, mut derives) = (None, false);
+        let record = self.with_its_day(turn, thing, &named, &before, today, |turn, moved| {
+            if let Some((day, worked_out)) = moved {
+                let due = (attention::DUE_ON.to_string(), day.to_string());
+                if let Some(turned) = &mut *turned {
+                    turned.extend([due]);
+                } else {
+                    derives = worked_out;
+                    patch.derived.insert(due.0.clone());
+                    patch.fields.extend([due]);
+                    let worked_out = worked_out.then_some(Provenance::Inference);
+                    patch.provenance = worked_out.or(patch.provenance);
+                }
+            }
+            let lay = |turn: &mut Turn<'_>, patch: &mut FactPatch| {
+                lifts.over(turn, &start, |turn, lifted| {
+                    if let Some((insisting, label)) = lifted {
+                        patch.needs_override = Some(insisting);
+                        let key = super::needs_override::NEEDS_OVERRIDDEN;
+                        patch.fields.insert(key.to_string(), label);
+                    }
+                    match held {
+                        Some(address) => turn.edit(address, patch.clone()),
+                        None => turn.capture(thing, patch.clone()),
+                    }
+                })
+            };
+            let record = match lay(turn, patch) {
+                Err(refused)
+                    if refused.is("UnsourcedObservation") || refused.is("UnconfirmedPromotion") =>
+                {
+                    turn.back_to(&start);
+                    patch.provenance = Some(Provenance::Inference);
+                    let again = lay(turn, patch);
+                    // What refuses a new claim is the source it did not name.
+                    if again.is_err() && held.is_none() {
+                        return Err(refused);
+                    }
+                    held_back = Some(refused);
+                    again
+                }
+                laid => laid,
+            }?;
+            if let Some(turned) = &*turned {
+                let source = turn.now.fact(&record).map(|fact| fact.address());
+                turn.capture(thing, schedule(source, patch.recorded_at, turned))?;
+            }
+            Ok(record)
+        })?;
+        match held_back.filter(|_| !derives) {
+            Some(refused) => Err(refused.into()),
+            None => Ok((record, derives)),
+        }
+    }
+
+    /// **The keys a call sends, put in the patch**: its own fields, the settings, and what an item
+    /// of a list makes of the whole list. Answers what became of each.
+    pub(super) fn sends(
+        &self,
+        was: &State,
+        (thing, held): (&EntityId, Option<&FactId>),
+        patch: &mut FactPatch,
+        mut sets: Fields,
+        [add, remove]: [Option<Fields>; 2],
+    ) -> Result<SentKeys, Refused> {
+        super::list_delta::resolve_list_deltas(was, thing, add, remove, &mut sets)?;
+        let bags = [&mut patch.fields, &mut sets];
+        let dropped = Self::drop_read_keys(was, thing, held, bags, &mut patch.clear_fields)?;
+        if let Some(refused) = super::capture::named_in_both(&sets, &patch.fields) {
+            return Err(refused.into());
+        }
+        let own = patch.fields.keys().cloned().collect();
+        patch.sets = sets.keys().cloned().collect();
+        patch.fields.extend(sets);
+        self.refuses_a_key_of_ours(thing, was, &patch.fields, &patch.clear_fields)?;
+        Ok(SentKeys {
+            dropped,
+            own,
+            sets: patch.sets.iter().cloned().collect(),
+            echoed: was.echoed_defaults(thing.as_str(), &patch.fields),
+        })
+    }
+
     /// **Work its owner moves to `now` is what the owner is working on.** The bot says so on its
     /// own record; a rule that refuses it leaves the write as it is.
     pub(super) fn points_the_bot(
@@ -388,6 +488,25 @@ impl Jojobot {
             tracing::warn!(%error, %work, "the bot's working_on was not filled");
             turn.back_to(&start);
         }
+    }
+}
+
+/// **The schedule of a check-in is its own claim**, worked out from the one that said the turn
+/// ran, so the caller's words stay theirs.
+fn schedule(
+    source: Option<FactAddress>,
+    day: Option<jiff::civil::Date>,
+    turned: &Fields,
+) -> FactPatch {
+    let mut fields = turned.clone();
+    fields.insert(ENGINE_RECORD.to_string(), "check_in_schedule".to_string());
+    FactPatch {
+        content: Some("The schedule computed from this check-in.".into()),
+        recorded_at: day,
+        derived: fields.keys().cloned().collect(),
+        fields,
+        derived_from: source,
+        ..Default::default()
     }
 }
 

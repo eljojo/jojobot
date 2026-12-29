@@ -14,7 +14,7 @@
 use super::*;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{Fact, FactStatus, NewFact, Provenance, Standing};
+use jojobot_domain::memory::{Fact, FactPatch, FactStatus, Provenance, Standing};
 
 /// The room a record has in one answer beside the rest of it and the pointer to what is left.
 fn record_room(rest: usize, skeleton: usize, widest_pointer: usize) -> usize {
@@ -101,7 +101,7 @@ impl Jojobot {
     /// the thing in `room`, given that the thing holds `held` records once the
     /// whole write has landed. The arithmetic is the guard's own, not a copy:
     /// a record that passes here is a record the guard lets in.
-    pub(crate) fn record_passes(&self, room: &RecordRoom, new: &NewFact, held: usize) -> bool {
+    pub(crate) fn record_passes(&self, room: &RecordRoom, new: &FactPatch, held: usize) -> bool {
         let (size, room) = self.record_size_and_room(room, new, held);
         size <= room
     }
@@ -112,10 +112,15 @@ impl Jojobot {
     pub(crate) fn record_size_and_room(
         &self,
         room: &RecordRoom,
-        new: &NewFact,
+        new: &FactPatch,
         held: usize,
     ) -> (usize, usize) {
-        let fact = prospective_fact(new, held, Some(widest_stamp(self.clock().now())));
+        let fact = prospective_fact(
+            &room.entity.id,
+            new,
+            held,
+            Some(widest_stamp(self.clock().now())),
+        );
         let measured = self.measured_beside(&fact, &room.entity, room.folded.clone());
         (measured.size, measured.room)
     }

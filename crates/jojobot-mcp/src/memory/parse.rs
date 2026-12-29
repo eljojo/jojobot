@@ -186,7 +186,7 @@ pub(crate) fn parse_provenance(raw: Option<&str>) -> Result<Provenance, McpError
 
 /// Parse the standing argument. **`None` is not a default here**: it means the
 /// caller said nothing, and what a silence means depends on the claim's
-/// provenance — the domain resolves it ([`standing_of`]), so this hands the
+/// provenance — the domain resolves it ([`Standing::default_for`]), so this hands the
 /// silence through rather than deciding it. An unknown value is a client error,
 /// because a caller who wrote `maybe` meant something and guessing which of two
 /// values they meant is how a hedge becomes a settled fact.

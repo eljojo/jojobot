@@ -180,7 +180,6 @@ impl Jojobot {
             provenance,
             read_fields,
             recorded_at: call.day(args.recorded_at.as_deref()).await?,
-            session: call.caller.sid.as_str().to_string(),
         };
         let me = self.clone();
         let put = self
@@ -275,13 +274,9 @@ impl Jojobot {
         let ordinal = held.len() + asked.markdown.len().min(99_999);
         let widest = "z".repeat(WIDEST_ORDER_KEY);
         let record_of = |section: &Section, order: &str| {
-            let mut new = NewFact::about(
-                subject.clone(),
-                section.first_line.clone(),
-                asked.recorded_at,
-            );
+            let mut new = FactPatch::about(section.first_line.clone(), asked.recorded_at);
             new.details = (!section.body.is_empty()).then(|| section.body.clone());
-            new.provenance = asked.provenance;
+            new.provenance = Some(asked.provenance);
             new.fields = document::record_fields(section, order);
             if section.continues {
                 // The longest id a heading's own record could wear.
@@ -289,7 +284,6 @@ impl Jojobot {
                     .insert(document::CONTINUES.to_string(), "f99999".to_string());
             }
             new.fields.extend(asked.read_fields.clone());
-            new.session = Some(asked.session.clone());
             new
         };
         let mut chunks: Vec<Section> = Vec::new();
@@ -324,7 +318,7 @@ impl Jojobot {
                     "no room is left to place the new sections there: {e}"
                 ))
             })?;
-        let mut facts: Vec<NewFact> = chunks
+        let mut facts: Vec<FactPatch> = chunks
             .iter()
             .zip(&orders)
             .map(|(chunk, order)| record_of(chunk, order))
@@ -332,7 +326,7 @@ impl Jojobot {
         // Every mention in the whole file is checked before a word is written.
         let words: Vec<&str> = facts
             .iter()
-            .flat_map(|new| std::iter::once(&new.content).chain(new.details.as_ref()))
+            .flat_map(|new| new.content.iter().chain(&new.details))
             .map(String::as_str)
             .collect();
         words_resolve(&turn.now, &facts, &words)?;
@@ -342,7 +336,7 @@ impl Jojobot {
         // The new sections meet the ones already there at both ends, and the existing bytes
         // are never touched.
         if let Some((old, next_lead)) = behind {
-            let edges_of = |new: &NewFact| {
+            let edges_of = |new: &FactPatch| {
                 new.fields
                     .get(document::EDGES)
                     .and_then(|encoded| document::Edges::decode(encoded))
@@ -373,7 +367,7 @@ impl Jojobot {
                 let heading = turn.fact(heading)?.id.0;
                 new.fields.insert(document::CONTINUES.to_string(), heading);
             }
-            let record = turn.capture(new)?;
+            let record = turn.capture(&subject, new)?;
             addresses.push(turn.fact(&record)?.address().to_string());
             if !chunk.continues {
                 heading = Some(record);
@@ -403,7 +397,6 @@ struct Asked {
     provenance: Provenance,
     read_fields: std::collections::BTreeMap<String, String>,
     recorded_at: jiff::civil::Date,
-    session: String,
 }
 
 /// What a put wrote.
@@ -437,7 +430,7 @@ pub(super) fn document_named(state: &State, named: &str) -> Result<EntityId, Mem
 /// of all of them before the first is written.
 pub(super) fn words_resolve<'a>(
     state: &State,
-    facts: impl IntoIterator<Item = &'a NewFact>,
+    facts: impl IntoIterator<Item = &'a FactPatch>,
     beside: &[&str],
 ) -> Result<(), MemoryError> {
     facts
@@ -445,7 +438,7 @@ pub(super) fn words_resolve<'a>(
         .find_map(|new| {
             mention::refusal_for_words(
                 &state.kind_set(),
-                &new.content,
+                new.content.as_deref().unwrap_or_default(),
                 new.details.as_deref(),
                 beside,
                 &jojobot_domain::log::claims::Written(state),

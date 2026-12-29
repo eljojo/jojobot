@@ -358,7 +358,7 @@ macro_rules! all_cases {
         $m!(a_refused_capture_does_not_drop_the_thought_it_named($store));
         $m!(a_full_rooms_refusal_serves_each_thought_whole($store));
         $m!(a_claim_made_after_a_merge_gets_an_id_nobody_holds($store));
-        $m!(a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key($store));
+        $m!(a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_receipt($store));
         $m!(an_aged_thought_frees_the_room($store));
         $m!(a_dropped_thoughts_edge_survives_the_pointers_own_rename($store));
         $m!(every_edge_shape_reads_back($store));

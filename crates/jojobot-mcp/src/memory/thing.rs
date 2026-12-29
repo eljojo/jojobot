@@ -288,6 +288,7 @@ impl Jojobot {
         // Judged before the name screen: a claim that can never land is refused,
         // not answered with look-alike names.
         if matches!(act, Act::Make { .. }) {
+            jojobot_domain::memory::refuses_a_sent_mark(&sets)?;
             jojobot_domain::memory::validate_fields(&sets)?;
         }
         let before = was.page_of(&thing, true);
@@ -372,7 +373,7 @@ impl Jojobot {
             None if sets.is_empty() => None,
             stamp => {
                 let claim = self.settings(&entity, &sets, stamp, app, making, today);
-                let set = self.set(turn, claim, sets, making, today);
+                let set = self.set(turn, &entity.id, claim, sets, making, today);
                 Some(set.map_err(|refused| match refused {
                     MemoryError::Blocked {
                         attempted,
@@ -384,8 +385,8 @@ impl Jojobot {
         };
         if making && thing.kind() == Some(EntityKind::BOT) {
             let told = crate::release_notes::shipped_ids();
-            let ledger = crate::release_notes::ledger_record(&thing, &told, today);
-            turn.note_on_the_made(ledger)?;
+            let ledger = crate::release_notes::ledger_record(&told, today);
+            turn.note_on_the_made(&thing, ledger)?;
             body.insert(
                 "mailbox".into(),
                 jojobot_domain::mailbox::box_name(&thing).into(),
@@ -424,7 +425,7 @@ impl Jojobot {
         app: Option<jojobot_domain::app::AppStamp>,
         making: bool,
         today: jiff::civil::Date,
-    ) -> NewFact {
+    ) -> FactPatch {
         let keys: Vec<&str> = sets.keys().map(String::as_str).collect();
         let words = match making {
             true => entity.name.trim().to_string(),
@@ -434,13 +435,13 @@ impl Jojobot {
         let mut fields = review::settings_fields(sets.clone());
         let derived = stamp.iter().map(|(key, _)| key.clone()).collect();
         fields.extend(stamp);
-        NewFact {
+        FactPatch {
             fields,
             derived,
             sets: sets.keys().cloned().collect(),
             verb_labels: [review::SETTINGS_RECORD.to_string()].into(),
             app_stamp: app,
-            ..NewFact::about(entity.id.clone(), words, today)
+            ..FactPatch::about(words, today)
         }
     }
 
@@ -448,43 +449,39 @@ impl Jojobot {
     fn set(
         &self,
         turn: &mut Turn<'_>,
-        claim: NewFact,
+        thing: &EntityId,
+        mut claim: FactPatch,
         sets: Fields,
         making: bool,
         today: jiff::civil::Date,
     ) -> Result<RecordId, MemoryError> {
-        let thing = claim.subject.clone();
         let own = match making || !claim.derived.is_empty() {
             true => None,
-            false => own_settings(turn, &claim, &sets)?,
+            false => own_settings(turn, thing, &claim, &sets)?,
         };
+        if own.is_some() {
+            claim = FactPatch {
+                sets: claim.sets,
+                fields: sets.clone(),
+                ..Default::default()
+            };
+        }
         let named: Vec<String> = sets.keys().cloned().collect();
-        let before = turn.now.fields_of(&thing)?;
-        let record = self.with_its_day(turn, &thing, &named, &before, today, |turn, moved| {
+        let before = turn.now.fields_of(thing)?;
+        let record = self.with_its_day(turn, thing, &named, &before, today, |turn, moved| {
             let due = moved.map(|(day, _)| (attention::DUE_ON.to_string(), day.to_string()));
             let derived = due.iter().map(|(key, _)| key.clone());
-            if let Some(own) = &own {
-                return turn.edit(
-                    own,
-                    FactPatch {
-                        sets: sets.keys().cloned().collect(),
-                        derived: derived.collect(),
-                        fields: sets.clone().into_iter().chain(due).collect(),
-                        ..Default::default()
-                    },
-                );
-            }
             let mut claim = claim.clone();
             claim.derived.extend(derived);
             claim.fields.extend(due);
-            if making {
-                turn.first_of_the_made(claim)
-            } else {
-                turn.capture(claim)
+            match &own {
+                Some(own) => turn.edit(own, claim),
+                None if making => turn.first_of_the_made(thing, claim),
+                None => turn.capture(thing, claim),
             }
         })?;
         let status = sets.get(kinds::STATUS);
-        self.points_the_bot(turn, &thing, status, today);
+        self.points_the_bot(turn, thing, status, today);
         Ok(record)
     }
 
@@ -750,10 +747,10 @@ fn names_nothing(
 /// key's newest write, and no write of it by another. A key that sums is written anew each time.
 fn own_settings(
     turn: &Turn<'_>,
-    claim: &NewFact,
+    thing: &EntityId,
+    claim: &FactPatch,
     sets: &Fields,
 ) -> Result<Option<FactAddress>, MemoryError> {
-    let thing = &claim.subject;
     let backing = turn.now.backing_of(thing)?;
     let mut holders = sets
         .keys()
@@ -769,7 +766,7 @@ fn own_settings(
         .find(|fact| fact.id == *newest && fact.status == FactStatus::Active);
     let same = held.is_some_and(|held| {
         held.provenance == Provenance::Inference
-            && held.content == claim.content
+            && Some(&held.content) == claim.content.as_ref()
             && held.sets == claim.sets
             && held
                 .fields

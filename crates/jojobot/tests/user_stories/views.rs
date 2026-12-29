@@ -500,3 +500,71 @@ async fn a_views_page_answers_what_recall_answers_and_refuses_what_recall_refuse
         )
         .never_says("work:sigma");
 }
+
+/// **A view may ask for more than one thing by name**, as it is made, in a later claim and after
+/// an edit. It finds what each of them owns, also after one of them got another handle. The names
+/// are kept as links, and a link that the caller wrote itself is refused.
+#[tokio::test]
+async fn a_view_that_names_several_owners_finds_the_work_of_each() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    let owners = ["milhouse", "ralph", "nelson"];
+    for (slug, owner) in ["alpha", "sigma", "phi"].into_iter().zip(owners) {
+        s.add(&format!("person:{owner}"), owner).await;
+        s.call(
+            "add_entity",
+            json!({"kind": "work", "handle": slug, "name": slug, "parent": "bot:gamma",
+                   "source": "user-named", "sets": {"owner": format!("person:{owner}")}}),
+        )
+        .await;
+    }
+    s.call(
+        "add_entity",
+        json!({"kind": "work", "handle": "omega", "name": "omega", "parent": "bot:gamma",
+               "source": "user-named", "sets": {"stage": "red,  blue"}}),
+    )
+    .await;
+    let asks = |owners: &str| json!({"selects": "work", "where": format!("owner in ({owners})")});
+    let view = |sets| {
+        json!({"kind": "view", "handle": "my-friends", "name": "My friends",
+               "source": "user-named", "sets": sets})
+    };
+    let forged = asks("person:ralph, @#k7h2mn");
+    s.refused("add_entity", view(forged.clone())).await;
+    s.call("add_entity", view(asks("person:milhouse, person:ralph")))
+        .await;
+    let found = async |here: &[&str]| {
+        let answer = s.call("recall", json!({"view": "my-friends"})).await;
+        for work in ["work:alpha", "work:sigma", "work:phi", "work:omega"] {
+            match here.contains(&work) {
+                true => drop(answer.says(work)),
+                false => drop(answer.never_says(work)),
+            }
+        }
+    };
+    found(&["work:alpha", "work:sigma"]).await;
+    let claim =
+        |sets| json!({"subject": "view:my-friends", "content": "asks for more", "sets": sets});
+    s.refused("capture", claim(forged.clone())).await;
+    let three = asks("person:milhouse, person:ralph, person:nelson");
+    let said = s.call("capture", claim(three)).await.field("address");
+    found(&["work:alpha", "work:sigma", "work:phi"]).await;
+
+    s.refused("update_fact", json!({"address": said, "sets": forged}))
+        .await;
+    let edit = json!({"address": said, "sets": asks("person:nelson, person:ralph")});
+    s.call("update_fact", edit).await;
+    found(&["work:sigma", "work:phi"]).await;
+    s.call(
+        "rename_entity",
+        json!({"handle": "person:nelson", "to": "person:nelson-2"}),
+    )
+    .await;
+    found(&["work:sigma", "work:phi"]).await;
+
+    // A comma inside quotes is part of the value, whatever stands beside it.
+    let quoted = json!({"selects": "work",
+                        "where": "stage = \"red,  blue\" || owner in (person:nelson-2, person:ralph)"});
+    s.call("update_fact", json!({"address": said, "sets": quoted}))
+        .await;
+    found(&["work:omega", "work:sigma", "work:phi"]).await;
+}

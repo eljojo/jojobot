@@ -316,7 +316,6 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-role-renew-whole",
     "bot:contract-lease-holder",
     "bot:contract-thought-aging",
-    "bot:contract-thought-capacity",
     "bot:contract-thought-rename",
     "bot:contract-thought-touch",
     "bot:contract-ceiling-writer",

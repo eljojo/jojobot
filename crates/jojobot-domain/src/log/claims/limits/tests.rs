@@ -10,9 +10,7 @@ use super::super::tests::{
 use super::super::{ClaimEvent, ObjectBody, tried};
 use crate::actor::Actor;
 use crate::log::RecordId;
-use crate::memory::{
-    Edge, EdgeShape, EntityId, FactAddress, FactId, FactPatch, Provenance, capacity, review,
-};
+use crate::memory::{Edge, EdgeShape, EntityId, FactAddress, FactId, Provenance, capacity, review};
 
 fn bot() -> Vec<ClaimEvent> {
     vec![
@@ -475,11 +473,8 @@ fn a_thought_is_held_to_the_number_its_own_write_leaves() {
             continue;
         }
         // A thought that stood keeps its place under a number its own edit sets.
-        let patch = FactPatch {
-            fields: fact.fields.clone(),
-            sets: fact.sets.clone(),
-            ..Default::default()
-        };
+        let patch =
+            (build_fact_patch().with_fields(fact.fields.clone())).with_sets(fact.sets.clone());
         let address = FactAddress::new(home, FactId("f2".into()));
         let at = moment("2026-04-19T00:00:00Z");
         let edited = tried(&state, Actor::Operator, at, |turn| {
