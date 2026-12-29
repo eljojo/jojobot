@@ -24,6 +24,19 @@
 
 **"Current" is not one rule, so the fold is not one map.** The newest write wins for an ordinary field. A counter's value is the sum of its writes. A mark that hides a record changes what counts at all, and what a search should surface is a different answer from what a field read returns, over the same rows. **Each rule is named for what it folds, so a new one joins the set instead of rewriting it.**
 
+## Every read answers
+
+**A read of the memory cannot fail.** The memory is there for as long as the server runs, so a read returns its answer and never an error. **Damage in the log is reported, never a failed read.** A row nobody can read says that a person must repair it. A merge that leads back to where it began leaves each thing of the loop standing for itself: it reads, says so, and takes no write.
+
+## A store that says nothing
+
+**A store that stops answering must not hold a session.** A call waits six seconds at most, and what it is told depends on how far it got:
+
+* **Its write had not begun**, because writes before it were still waiting. It is refused and writes nothing, then or later, so sending it again writes once.
+* **Its write had begun.** It is told that nobody knows yet how it ends. The writer goes on, and the same request id says later what became of it.
+
+**The log gets five seconds to answer.** A store that is quiet before it took the write took nothing, so the write is refused and can be sent again. A store that goes quiet after it is asked again on another connection. **A write whose end nobody can learn ends the server**, and the next start reads what the log holds. Until then reads answer from the memory, so no session reads a write that may not be there.
+
 ## Versioning, and the bound on it
 
 **jojobot uses the store's own history at a session's two boundaries.** It marks one when a session opens and one when it closes, so a sitting can be diffed and an operator can roll one back by hand in an emergency. **A boundary with nothing to mark leaves no mark** — a run that only read has nothing to roll back, and marking it anyway would fill the history with sittings that changed nothing.

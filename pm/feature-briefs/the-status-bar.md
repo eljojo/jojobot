@@ -28,7 +28,7 @@
 
 **Never how jojobot established anything.** A caller learns what is true for it — that mail is waiting, that a write landed. The checks the server ran on itself are not a caller's business, and an agent told about a guard starts reasoning about the guard instead of the answer.
 
-⚠️ **So a box jojobot cannot read produces NO block, rather than a block describing the trouble — and silence here is therefore never a claim that the box is empty.** Nothing is the only honest thing an unsolicited block can say about a question nobody asked. **The verbs that answer FOR mail report an unreadable box, because there a caller did ask.**
+⚠️ **A message nobody can read is not counted as waiting, and no block describes the trouble — so silence here is never a claim that the box is empty.** Nothing is the only honest thing an unsolicited block can say about a question nobody asked. **The verbs that answer FOR mail report an unreadable message, because there a caller did ask.**
 
 **Never a word that means two things.** "Verified" carries only that bytes persisted, and it reads as though a claim were true — one word doing duty for two checks, in a system whose named failure is fabrication.
 

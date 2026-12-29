@@ -22,11 +22,14 @@ event log. A boot restores the State from the newest snapshot of that log and
 replays the events after it. A write changes a copy of the State, the log takes
 the write, and then reads are answered from that copy. A write that the log
 refused changes nothing. When nobody knows whether the log took a write, the
-server ends and the next start reads the log. **No read falls back to the
-store**: until the server has ended, a read is answered from the State as it was
-before that write. No read of a thing is refused for damage in the log: a thing
-whose merges lead back to where they began reads as itself, says so, and takes
-no write. ⚠️ A second writer of any kind —
+server ends and the next start reads the log. **A call waits six seconds at
+most**: one whose write has not begun writes nothing, and one whose write has
+begun is told that nobody knows yet how it ends, while the write goes on.
+**A read of the State cannot fail, and none falls back to the store**: until
+the server has ended, a read is answered from the State as it was before a
+write that has not landed. No read of a thing is refused for damage in the
+log: a thing whose merges lead back to where they began reads as itself, says
+so, and takes no write. ⚠️ A second writer of any kind —
 another worker, a restore, a migration tool, a person running SQL — makes the
 memory copy silently wrong. (Decision log 292.)
 

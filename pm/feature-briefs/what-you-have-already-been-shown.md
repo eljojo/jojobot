@@ -8,7 +8,7 @@
 
 **"Did my write land as I intended?"** is answered by a **receipt of the difference**: what changed as a result of this call. The server holds both sides at the moment of the write, so nothing has to be remembered to produce it. This is the small half and it is the one that removes blindness.
 
-**"Am I working from stale context?"** is answered by a **ledger of what this session has seen**: it last saw one version, the record has moved on, here is the gap. The ledger is held in the process, and the gap is read from the stores' histories; it is the larger half.
+**"Am I working from stale context?"** is answered by a **ledger of what this session has seen**: it last saw one version, the record has moved on, here is the gap. The ledger is held in the process, and the gap is read from the histories the memory holds; it is the larger half.
 
 **Keeping them apart is the point.** They look like one feature in a sentence and they are different sizes, and a design that treats them as one ships the expensive half to solve the cheap problem.
 
