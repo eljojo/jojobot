@@ -227,6 +227,39 @@ async fn an_old_working_on_without_a_run_takes_the_run_of_its_claim() {
     assert_eq!(working_on(&reader, "bot:otto").await, None);
 }
 
+/// **The date in an old claim of the operator is moved only by the session that wrote the claim.** The
+/// date reaches the thing, so the day it falls due follows. Another session is refused, and moves
+/// nothing.
+#[tokio::test]
+async fn another_session_does_not_move_the_date_in_an_old_claim_of_the_operator() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("thing:gamma", "Gamma").await;
+    // A journal entry, so the run the old claim names is one jojobot keeps.
+    otto.call("journal", json!({"entry": "on gamma"})).await;
+    let old = [("runs_out", "2027-03-01")];
+    let claim = story
+        .old_claim_of_run(otto.run(), "thing:gamma", "the permit ends", &old)
+        .await;
+    let said = json!({"address": claim, "provenance": "testimony", "confirmed_by_user": true});
+    otto.call("update_fact", said).await;
+    let other = story.as_bot("bot:assistant").await;
+    let held = async || {
+        let read = json!({"subject": "thing:gamma", "facts": true, "reship": true});
+        other.call("recall", read).await.json()["objects"][0].clone()
+    };
+
+    let before = held().await;
+    assert_eq!(before["facts"][0]["provenance"], "testimony", "{before}");
+    let edit = json!({"address": claim, "fields": {"runs_out": "2027-04-01"}});
+    let refused = other.refused("update_fact", edit.clone()).await;
+    refused.says("TestimonyRewritten");
+    assert_eq!(held().await, before);
+
+    otto.call("update_fact", edit).await;
+    let after = held().await;
+    assert_eq!(after["fields"]["due_on"], "2027-04-01", "{after}");
+}
+
 /// **A damaged thing that a claim names is told of in the receipt as any other**: it
 /// received none of the claim's keys.
 #[tokio::test]
