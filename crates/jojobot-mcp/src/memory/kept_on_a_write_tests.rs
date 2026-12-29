@@ -174,16 +174,17 @@ fn with_no_room_for(layers: Vec<crate::answer::compose::Layer>) -> serde_json::V
     .served
 }
 
-/// **What waits for a review rides the boot of the bot that reviews**, whatever the budget.
+/// **What waits for a review is counted in the block the boot puts under the identity of the bot
+/// that reviews**, which no budget cuts.
 #[tokio::test]
-async fn what_waits_for_a_review_rides_whatever_the_budget() {
+async fn what_waits_for_a_review_is_counted_in_its_block() {
     let jojobot = handler();
     ensure(&jojobot, "thread:alpha").await;
     let now = jojobot.reads.moment(jojobot.clock().now(), None);
     let thread = now.thing(&jojobot_domain::memory::EntityId("thread:alpha".into()));
     let waiting = (thread.expect("it is there").row, Default::default());
-    let body = with_no_room_for(crate::Jojobot::review_queue_from(vec![waiting]));
-    assert_eq!(body["review_queue"]["count"], 1, "{body}");
+    let block = crate::Jojobot::review_queue_from(vec![waiting]);
+    assert_eq!(block["count"], 1, "{block}");
 }
 
 /// **How much delivered mail is still owed rides every boot**, whatever the budget, and an empty

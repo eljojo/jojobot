@@ -70,10 +70,9 @@ impl Jojobot {
         ))
     }
 
-    pub(crate) fn review_queue_from(things: Vec<AgedThing>) -> Vec<crate::answer::compose::Layer> {
+    pub(crate) fn review_queue_from(things: Vec<AgedThing>) -> serde_json::Value {
         /// How many of the queue the boot names.
         const PAGE: usize = 10;
-        let layers = |body| vec![crate::answer::compose::Layer::core("review_queue", body)];
         let mut waiting = Vec::new();
         for (thing, ages) in &things {
             if review::is_unreviewed(ages) {
@@ -103,6 +102,6 @@ impl Jojobot {
             block["more"] =
                 "recall with unreviewed: true reads the rest, oldest change first".into();
         }
-        layers(block)
+        block
     }
 }

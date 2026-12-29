@@ -120,14 +120,14 @@ impl BootView<'_> {
         entity: &Entity,
         charter_elided: bool,
         as_of: jiff::civil::Date,
-    ) -> Vec<Layer> {
+    ) -> serde_json::Value {
         let bot = &entity.id;
         let state = &self.view.claims;
         let page = (!charter_elided).then(|| state.page_of(bot, false));
         let charter = page.flatten().map(|page| page.prose);
         // A bot folded into another keeps its charter and works by the rules of its survivor.
         let Ok(claims) = state.claims_of(bot) else {
-            return Vec::new();
+            return serde_json::json!({});
         };
         let in_force = jojobot_domain::memory::rules_in_force(&claims);
         let stars = state
@@ -141,7 +141,7 @@ impl BootView<'_> {
         let post = Post::from(self.view);
         let owned_mailbox =
             Jojobot::owned_mailbox(entity, post.owner(bot).map(|owner| post.count(owner)));
-        let review = if jojobot_domain::memory::review::is_defrag(bot) {
+        let review_queue = jojobot_domain::memory::review::is_defrag(bot).then(|| {
             let declared = state.declared_types();
             let things = self.index().into_iter().filter(Entity::browsable);
             let aged = things.filter_map(|thing| {
@@ -150,23 +150,19 @@ impl BootView<'_> {
                 Some((thing, ages))
             });
             Jojobot::review_queue_from(aged.collect())
-        } else {
-            Vec::new()
-        };
-        Jojobot::identity_layers(
-            super::identity::IdentityParts {
-                entity,
-                charter: charter.filter(|p| !p.trim().is_empty()),
-                charter_elided,
-                in_force: &in_force,
-                seats,
-                starred: starred.len(),
-                seated: seated.collect(),
-                as_of,
-                owned_mailbox,
-            },
-            review,
-        )
+        });
+        Jojobot::identity_of(super::identity::IdentityParts {
+            entity,
+            charter: charter.filter(|p| !p.trim().is_empty()),
+            charter_elided,
+            in_force: &in_force,
+            seats,
+            starred: starred.len(),
+            seated: seated.collect(),
+            as_of,
+            owned_mailbox,
+            review_queue,
+        })
     }
 
     pub fn assemble(
@@ -187,11 +183,7 @@ impl BootView<'_> {
             .unwrap_or(jiff::tz::TimeZone::UTC);
         let as_of = as_of.unwrap_or_else(|| self.clock.today_in(&frame));
         let entity = bot.and_then(|bot| index.iter().find(|entity| entity.id == *bot));
-        let identity = entity.map(|entity| {
-            let layers = self.identity(entity, charter_elided, as_of);
-            let named = layers.into_iter().map(|l| (l.name.into(), l.body));
-            serde_json::Value::Object(named.collect())
-        });
+        let identity = entity.map(|entity| self.identity(entity, charter_elided, as_of));
         let snapshot = Jojobot::snapshot_from(
             bot,
             entity_summary(index),

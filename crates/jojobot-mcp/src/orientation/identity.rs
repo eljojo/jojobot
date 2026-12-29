@@ -313,13 +313,8 @@ impl Answering {
     }
 }
 
-/// A mandatory identity field, measured under its served key.
-fn identity_layer(name: &'static str, body: serde_json::Value) -> crate::answer::compose::Layer {
-    crate::answer::compose::Layer::core(name, body)
-}
-
 /// **What the identity a boot carries is built from.** See
-/// [`Jojobot::identity_layers`].
+/// [`Jojobot::identity_of`].
 pub(crate) struct IdentityParts<'a> {
     pub(crate) entity: &'a Entity,
     pub(crate) charter: Option<String>,
@@ -332,7 +327,9 @@ pub(crate) struct IdentityParts<'a> {
     /// along, and do not reorder the ones that do.
     pub(crate) seated: BTreeSet<FactAddress>,
     pub(crate) as_of: jiff::civil::Date,
-    pub(crate) owned_mailbox: crate::answer::compose::Layer,
+    pub(crate) owned_mailbox: serde_json::Value,
+    /// Defrag's queue, and no other bot's.
+    pub(crate) review_queue: Option<serde_json::Value>,
 }
 
 /// Said beside the rules an answer to the offer carries.
@@ -399,11 +396,7 @@ impl Jojobot {
     /// the box block, what the rules left at home and, for defrag, its queue.
     /// The boot hands in the box block it may repair; a write hands in the same
     /// block read without repairing it.
-    /// One core layer for each key the identity carries.
-    pub(crate) fn identity_layers(
-        parts: IdentityParts<'_>,
-        review_queue: Vec<crate::answer::compose::Layer>,
-    ) -> Vec<crate::answer::compose::Layer> {
+    pub(crate) fn identity_of(parts: IdentityParts<'_>) -> serde_json::Value {
         let IdentityParts {
             entity,
             charter,
@@ -414,6 +407,7 @@ impl Jojobot {
             seated,
             as_of,
             owned_mailbox,
+            review_queue,
         } = parts;
         let bot = &entity.id;
         let total_in_force = in_force.len();
@@ -425,23 +419,20 @@ impl Jojobot {
         // `orient()` — the one place that assembles the whole boot answer.
         // See `orient::rank_boot_prose`, which cuts `charter` and each
         // rule's `details` in place on the body this call returns.
-        let mut layers = vec![
-            identity_layer("bot", entity_json(entity)),
-            identity_layer("charter", serde_json::json!(charter)),
+        let rules: Vec<_> = carried
+            .iter()
+            .map(|rule| fact_json(rule, as_of, None))
+            .collect();
+        let mut identity = serde_json::json!({
+            "bot": entity_json(entity),
+            "charter": charter,
             // **Marked, because `null` here already means something else**: a
             // bot nobody has written a charter for. A reader left to tell
             // withheld from absent would report the absence.
-            identity_layer("charter_elided", charter_elided.into()),
-            identity_layer(
-                "rules",
-                carried
-                    .iter()
-                    .map(|rule| fact_json(rule, as_of, None))
-                    .collect::<Vec<_>>()
-                    .into(),
-            ),
-        ];
-        layers.push(owned_mailbox);
+            "charter_elided": charter_elided,
+            "rules": rules,
+            "owned_mailbox": owned_mailbox,
+        });
         // **Not truncate-then-hunt.** A retired rule (filtered above) is not
         // withheld information a session might want, and gets no marker —
         // that discipline is unchanged. A rule IN FORCE but left at home is
@@ -454,7 +445,7 @@ impl Jojobot {
         // its condition. The count is the one a write that stars a rule asks.
         let taken = jojobot_domain::memory::seats::seats_are_taken(starred, seats);
         if carried_count < total_in_force {
-            layers.push(identity_layer("rules_elided", true.into()));
+            identity["rules_elided"] = true.into();
             let mut note = format!(
                 "{carried_count} of {total_in_force} rules in force are carried here — the \
                      ones marked to carry. The rest are at home, not lost, and some of them may \
@@ -471,40 +462,37 @@ impl Jojobot {
                 note.push(' ');
                 note.push_str(taken);
             }
-            layers.push(identity_layer("rules_note", note.into()));
+            identity["rules_note"] = note.into();
         } else if let Some(taken) = taken {
-            layers.push(identity_layer("rules_note", taken.into()));
+            identity["rules_note"] = taken.into();
         }
 
         // **A bot over its seats, as a store written before rule 591 holds,
         // says how many to unstar**: no new star lands until it fits again.
         let unstar = starred.saturating_sub(seats);
         if unstar > 0 {
-            layers.push(identity_layer("unstar_to_fit", unstar.into()));
+            identity["unstar_to_fit"] = unstar.into();
         }
         if let Some(map) = unseated_rules(bot, in_force, &seated) {
-            layers.push(identity_layer("unseated_rules", map));
+            identity["unseated_rules"] = map;
         }
         // **The key name puts the warning first.** The answer serves its keys in
         // alphabetical order, and a charter can be long, so a name that sorts
         // before `bot` is the only way the warning is read ahead of it.
         if let Some(warning) = off_the_tree(in_force) {
-            layers.push(identity_layer("attention_rules_off_the_tree", warning));
+            identity["attention_rules_off_the_tree"] = warning;
         }
         // **Defrag's boot fronts its queue**: how many things wait for it and the
         // first of them, so its session starts on what changed since it last looked.
-        if jojobot_domain::memory::review::is_defrag(bot) {
-            layers.extend(review_queue);
+        if let Some(queue) = review_queue {
+            identity["review_queue"] = queue;
         }
-        layers
+        identity
     }
 
     /// A booting bot's own mail, as its boot shows it. One folded into another is no identity
     /// (rule 466), and its mail is read by that one.
-    pub(crate) fn owned_mailbox(
-        entity: &Entity,
-        mail: Option<Mailbox>,
-    ) -> crate::answer::compose::Layer {
+    pub(crate) fn owned_mailbox(entity: &Entity, mail: Option<Mailbox>) -> serde_json::Value {
         let mut body = match mail.filter(|_| entity.merged_into.is_none()) {
             Some(mail) => mailbox_json(&mail),
             None => serde_json::json!({
@@ -518,7 +506,7 @@ impl Jojobot {
             body[layer.name] = layer.body;
         }
         body["available"] = true.into();
-        identity_layer("owned_mailbox", body)
+        body
     }
 }
 
@@ -1130,18 +1118,17 @@ mod tests {
         assert_eq!((listed.len(), left_out), (20, 1));
     }
 
-    /// **The identity carries one mandatory core layer for each field**, even
-    /// when its fields exceed the answer ceiling.
+    /// **The identity carries its parts under their served keys**, and a name that
+    /// is no bot has none.
     #[tokio::test]
-    async fn the_identity_has_core_layers_under_its_served_keys() {
-        use crate::answer::compose::{self, Answer, Budget, Weight};
+    async fn the_identity_has_its_served_keys() {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         let bot = EntityId("bot:gamma".into());
         let index = jojobot.reads.list_entities(None);
         let day = jiff::civil::date(2026, 6, 1);
         let entity = index.iter().find(|e| e.id == bot).unwrap();
-        let layers = jojobot.seen(|view| {
+        let served = jojobot.seen(|view| {
             let clock = *jojobot.clock();
             super::super::orient::BootView {
                 view,
@@ -1150,30 +1137,10 @@ mod tests {
             }
             .identity(entity, false, day)
         });
-        let names: Vec<_> = layers.iter().map(|l| l.name).collect();
-        assert!(
-            layers.iter().all(|l| l.weight == Weight::Always),
-            "{names:?}"
-        );
-        assert!(
-            names.contains(&"bot") && names.contains(&"owned_mailbox"),
-            "{names:?}"
-        );
-        let served = compose::compose(
-            &Answer::new(serde_json::json!({}), layers),
-            Budget {
-                layers: 1,
-                ceiling: 1,
-            },
-            &std::collections::BTreeSet::new(),
-            None,
-        )
-        .served;
         assert_eq!(served["bot"]["id"], "bot:gamma", "{served}");
         assert_eq!(served["owned_mailbox"]["available"], true, "{served}");
         assert_eq!(served["owned_mailbox"]["name"], "gamma", "{served}");
         assert!(served["rules"].is_array(), "{served}");
-        assert!(served.get("over_budget").is_some(), "{served}");
         let unknown = jojobot
             .boot_parts(
                 Some(&EntityId("bot:nobody".into())),
