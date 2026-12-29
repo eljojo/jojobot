@@ -219,36 +219,37 @@ impl Jojobot {
                     .to_string(),
             ));
         }
-        // **The fetch is answered before the boot**, and it does not touch a
-        // session: reading a procedure is a read, and it must not sweep, start
-        // or resume anything.
-        if let Some(wanted) = args
-            .skill
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            // **Two asks, refused rather than half-served** — unless the call
-            // carries the key of a live run of that bot, which is already
-            // booted. See [`Jojobot::skill_beside_bot_refusal`].
-            //
-            // `resume` is not tested here and does not need to be: a `resume`
-            // with no bot is refused above as a malformed call, so any
-            // `resume` reaching this line has a bot beside it.
-            if let Some(bot) = &bot
-                && let Some(refused) =
-                    self.skill_beside_bot_refusal(bot, args.sid.as_deref(), &carried)
-            {
+        // **A fetch is answered before the boot, and it does not touch a
+        // session**: reading a procedure or one unit of the essay is a read, and
+        // it must not sweep, start or resume anything.
+        let sent = |arg: &Option<String>| {
+            arg.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let (skill, section) = (sent(&args.skill), sent(&args.section));
+        if skill.is_some() || section.is_some() {
+            // **A skill may stand beside a live run's own `bot` and `sid`**,
+            // which is already booted. A section never stands beside a bot.
+            let bot_dropped = match &bot {
+                Some(bot) if skill.is_some() => {
+                    match self.skill_beside_bot(bot, args.sid.as_deref(), &carried) {
+                        Ok(goes) => !goes,
+                        Err(refused) => return Ok(refused),
+                    }
+                }
+                bot => bot.is_some(),
+            };
+            let what = match skill {
+                Some(_) => "a skill",
+                None => "a section",
+            };
+            if let Some(refused) = skill_beside_bot::fetch_refusal(&args, what, bot_dropped) {
                 return Ok(refused);
             }
-            if let Some(refused) = skill_beside_bot::dropped_by_a_fetch_refusal(&args, "a skill") {
-                return Ok(refused);
-            }
-            if args.compacted == Some(true) {
-                return Ok(misused(skill_beside_bot::compaction_beside_a_fetch(
-                    "a skill",
-                )));
-            }
+        }
+        if let Some(wanted) = skill.as_deref() {
             return match skills::named(self.skills, wanted) {
                 Some(skill) => {
                     // **Reading is recorded against the session that sent its
@@ -288,27 +289,7 @@ impl Jojobot {
                 )),
             };
         }
-        // **The fetch is answered before the boot, exactly as `skill`'s
-        // is.** Reading one unit of the essay's remainder is a read; it
-        // must not sweep, start or resume anything.
-        if let Some(wanted) = args
-            .section
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if bot.is_some() {
-                return Ok(skill_beside_bot::section_beside_bot_refusal());
-            }
-            if let Some(refused) = skill_beside_bot::dropped_by_a_fetch_refusal(&args, "a section")
-            {
-                return Ok(refused);
-            }
-            if args.compacted == Some(true) {
-                return Ok(misused(skill_beside_bot::compaction_beside_a_fetch(
-                    "a section",
-                )));
-            }
+        if let Some(wanted) = section.as_deref() {
             let (preamble, sections) = essay::remainder();
             let body = if wanted == "opening" {
                 Some(preamble)
@@ -960,8 +941,8 @@ mod tests {
             assert_eq!(roster, ["bot:delta", "bot:gamma"], "who exists: {body}");
             let how = body["how_to_proceed"].as_str().expect("advice");
             assert!(
-                how.contains("bot:gamma"),
-                "the roster is in the words too: {how}"
+                !how.contains("bot:gamma") && how.contains("`bots`"),
+                "the roster is listed once, and the words point at it: {how}"
             );
             assert!(
                 how.contains("Boot as one of these") && how.contains("from inside that session"),

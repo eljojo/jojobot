@@ -41,11 +41,18 @@ pub(crate) fn dropped_by_a_fetch(args: &OrientArgs, what: &str) -> Vec<&'static 
     .collect()
 }
 
-/// **The refusal for a fetch that carries boot arguments**, naming each one.
-/// The whole call is refused, because serving the body would leave the caller
-/// believing the rest had happened.
-pub(crate) fn dropped_by_a_fetch_refusal(args: &OrientArgs, what: &str) -> Option<Answer> {
-    let dropped = dropped_by_a_fetch(args, what);
+/// **The one refusal for a fetch that carries more than itself**, naming each argument. The
+/// whole call is refused, because serving the body would leave the caller believing the rest had
+/// happened. A report that the context was compacted is one of them: a fetch starts nothing, so
+/// the run would go on believing the server had forgotten what it was taught and shown.
+pub(crate) fn fetch_refusal(args: &OrientArgs, what: &str, bot_dropped: bool) -> Option<Answer> {
+    let mut dropped = dropped_by_a_fetch(args, what);
+    if bot_dropped {
+        dropped.push("bot");
+    }
+    if args.compacted == Some(true) {
+        dropped.push("compacted");
+    }
     if dropped.is_empty() {
         return None;
     }
@@ -55,74 +62,40 @@ pub(crate) fn dropped_by_a_fetch_refusal(args: &OrientArgs, what: &str) -> Optio
         .collect::<Vec<_>>()
         .join(", ");
     Some(misused(format!(
-        "reading {what} touches no run, so honouring {named} here would drop it in silence. \
-         Nothing was read and nothing was done. Call start_here with {named} and no fetch to \
-         boot, or drop {named} to read."
+        "reading {what} and acting on {named} are two calls: a fetch touches no run, so \
+         honouring {named} here would drop it in silence. Nothing was read and nothing was done. \
+         Call start_here with the fetch alone to read, and again without it for the rest: a boot \
+         takes `bot`, and a compaction report takes `compacted` and your `sid`. A booted session \
+         can send `skill`, `bot` and its own `sid` together; `section` takes neither."
     )))
 }
 
-/// **Why a fetch and a compaction report are two calls.** A fetch answers before
-/// the boot and starts nothing, so a report sent beside it would be dropped
-/// without a word, and the run would go on believing the server had forgotten
-/// what it was taught and shown.
-pub(crate) fn compaction_beside_a_fetch(what: &str) -> String {
-    format!(
-        "reporting a compaction and reading {what} are two calls: a fetch touches no run, so \
-         honouring `compacted` here would drop it and forget nothing. Call start_here with \
-         `compacted` and your `sid` to report the compaction, then again with the fetch alone — \
-         or drop `compacted` to read now."
-    )
-}
-
-/// **The refusal for a section asked for beside a bot**, live run or not.
-pub(crate) fn section_beside_bot_refusal() -> Answer {
-    misused(
-        "reading a section and booting an identity are two calls: a fetch starts no \
-                     session, so honouring `bot` here would hand you a body and no handle. \
-                     Unlike `skill`, `section` is not served beside a live run's `bot` and \
-                     `sid`. Call start_here with `section` alone to read it, then again with \
-                     `bot` to boot — or drop `section` to boot now."
-            .to_string(),
-    )
-}
-
 impl Jojobot {
-    /// **The refusal for a skill asked for beside a bot, or `None` when the
-    /// fetch may go on.** It goes on only when `sid` opens a live run of `bot`.
-    /// The run is resolved by [`Jojobot::caller`], the one place a key becomes a
-    /// run (rule 498). A key that stopped opening its run gets that key's own
-    /// refusal, a run that stopped without wrapping is named, and the rest
-    /// (no key, another bot's run) get the two-calls refusal. `carried` is
+    /// **Whether `bot` may stand beside a skill**: it may when `sid` opens a live run of that
+    /// bot. The run is resolved by [`Jojobot::caller`], the one place a key becomes a run (rule
+    /// 498). A key that stopped opening its run gets that key's own refusal, and a run that
+    /// stopped without wrapping is named. No key and another bot's run are `false`. `carried` is
     /// [`Jojobot::standing`] of the same key.
-    pub(crate) fn skill_beside_bot_refusal(
+    pub(crate) fn skill_beside_bot(
         &self,
         bot: &EntityId,
         sid: Option<&str>,
         carried: &serde_json::Value,
-    ) -> Option<Answer> {
-        match self.caller(sid) {
-            Err(refusal) => return Some(refusal),
-            Ok(Some(caller)) if caller.bot == *bot => {
+    ) -> Result<bool, Answer> {
+        match self.caller(sid)? {
+            Some(caller) if caller.bot == *bot => {
                 if carried == "held" {
-                    return None;
+                    return Ok(true);
                 }
-                return Some(misused(format!(
+                Err(misused(format!(
                     "that run is {}, not live, so a skill is not served beside it. Resume it \
                      with start_here, `bot` and `resume` set to {}, then fetch.",
                     carried.as_str().unwrap_or("not live"),
                     caller.sid.as_str(),
-                )));
+                )))
             }
-            Ok(_) => {}
+            _ => Ok(false),
         }
-        Some(misused(
-            "reading a skill and booting an identity are two calls: a fetch starts no \
-             session, so honouring `bot` here would hand you a body and no handle. Call \
-             start_here with `skill` alone to read the procedure, then again with `bot` \
-             to boot — or drop `skill` to boot now. A booted session can send `skill`, \
-             `bot` and its own `sid` together."
-                .to_string(),
-        ))
     }
 }
 

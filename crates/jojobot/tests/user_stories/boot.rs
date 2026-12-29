@@ -394,16 +394,9 @@ async fn the_refusal_for_an_unknown_bot_lists_twenty_bots_and_counts_the_rest() 
     let how = left_out["how_to_list"].as_str().unwrap_or_default();
     assert!(how.contains("list_entities"), "{left_out}");
     assert!(how.contains("colleagues"), "{left_out}");
-    // The prose names the same twenty and no more: a handle past the cap is in
-    // neither list.
-    let past_the_cap = &roster[BOTS_LISTED];
-    assert!(
-        !refusal["how_to_proceed"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(past_the_cap.as_str()),
-        "{refusal}"
-    );
+    // The roster is listed once: the prose names no handle from it.
+    let how = refusal["how_to_proceed"].as_str().unwrap_or_default();
+    assert!(!how.contains(roster[0].as_str()), "{refusal}");
 }
 
 /// **A compaction report beside a skill is refused**, as `bot` beside `skill`
