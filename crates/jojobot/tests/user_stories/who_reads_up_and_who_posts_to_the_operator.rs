@@ -40,7 +40,7 @@ async fn may_not_page(bot: &Session, operator: &str) {
 
 #[tokio::test]
 async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     s.add("bot:sigma", "Sigma").await;
     let head = story.as_bot("bot:assistant").await;
@@ -70,7 +70,7 @@ async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
 
 #[tokio::test]
 async fn the_operators_record_says_who_may_post_to_the_operator() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     let head = story.as_bot("bot:assistant").await;
     reports_to(&head, "bot:otto", "bot:assistant").await;
@@ -106,7 +106,7 @@ async fn the_operators_record_says_who_may_post_to_the_operator() {
 
 #[tokio::test]
 async fn a_new_operator_gets_the_new_mail_and_the_old_one_keeps_theirs() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.names_lisa_the_operator().await;
     story.permit_operator_posts("bot:otto").await;

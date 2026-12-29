@@ -941,6 +941,14 @@ impl Story {
     /// **Stand the story's own bot up**, once, by the identity every jojobot
     /// arrives holding.
     async fn stand_up_the_bot(&self) {
+        self.stand_up(true).await;
+    }
+
+    /// Stand the story's bot up. With `may_post`, the head of the chart also
+    /// writes that this bot can post to the operator, with the call a real
+    /// instance makes. The list names the head too: a list that is present is
+    /// the whole permission.
+    async fn stand_up(&self, may_post: bool) {
         let story = self;
         let bot = self.bot.as_str();
         // The bot exists before anything boots as it; its box opens with it.
@@ -970,6 +978,26 @@ impl Story {
         )
         .await;
         assert_ne!(made["status"], "blocked", "the story's bot: {made}");
+        if may_post {
+            let head = jojobot_mcp::seed::DEFAULT_BOT;
+            let mut posters = head.to_string();
+            if head.strip_prefix("bot:") != Some(bot) {
+                posters = format!("{posters},bot:{bot}");
+            }
+            let allowed = call(
+                &client,
+                "capture",
+                json!({
+                    "subject": "topic:instance", "content": "who may post to the operator",
+                    "sets": {"operator_posters": posters}, "sid": sid,
+                }),
+            )
+            .await;
+            assert_ne!(
+                allowed["status"], "blocked",
+                "the story's bot may post: {allowed}"
+            );
+        }
         client.cancel().await.unwrap();
     }
 
@@ -1208,6 +1236,24 @@ impl Story {
     /// stories begin with: [`begin`](Story::begin), then [`session`](Story::session).
     pub async fn begin_with_session(bot: &str) -> (Self, Session) {
         let story = Self::begin(bot).await;
+        let session = story.session().await;
+        (story, session)
+    }
+
+    /// [`begin_with_session`](Story::begin_with_session) with no posting
+    /// permission written, for a story about who may post to the operator.
+    pub async fn begin_without_posting_permission(bot: &str) -> (Self, Session) {
+        let bot = bot
+            .strip_prefix("bot:")
+            .expect("a bot handle carries its kind prefix");
+        let story = Self::spawn(
+            bot,
+            World::fresh(),
+            jojobot_domain::clock::Clock::default(),
+            None,
+        )
+        .await;
+        story.stand_up(false).await;
         let session = story.session().await;
         (story, session)
     }

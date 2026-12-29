@@ -35,7 +35,7 @@ const NOT_YOURS: &str = "NotYourMessage";
 
 #[tokio::test]
 async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_listed_bot_pages() {
-    let (story, manager) = Story::begin_with_session("bot:em").await;
+    let (story, manager) = Story::begin_without_posting_permission("bot:em").await;
     let head = story.as_bot("bot:assistant").await;
     head.add("bot:gamma", "Gamma").await;
     head.add("person:milhouse", "Milhouse").await;
@@ -259,7 +259,7 @@ async fn tries_every_way_to_read_it(
 
 #[tokio::test]
 async fn a_bot_leaves_the_operator_a_message_and_no_bot_can_read_it_back() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
     story.permit_operator_posts("bot:otto").await;
     s.add("person:lisa", "Lisa").await;
     s.add("bot:sigma", "Sigma").await;
