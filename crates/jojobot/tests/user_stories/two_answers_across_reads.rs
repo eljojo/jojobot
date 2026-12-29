@@ -40,6 +40,29 @@ async fn two_answers_view_filter_receipt_agrees_with_recall() {
 }
 
 #[tokio::test]
+async fn two_answers_capture_on_a_broad_view_names_the_refusal() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("view:omega", "Omega").await;
+    let receipt = s
+        .call(
+            "capture",
+            json!({
+                "subject": "view:omega", "content": "show the claims",
+                "sets": {"shows": "facts"}
+            }),
+        )
+        .await
+        .json();
+    let read = s.refused("recall", json!({"view": "omega"})).await.json();
+    assert_eq!(read["refusal_code"], "ViewNarrowsNothing", "{read}");
+    let note = receipt["narrows_nothing_note"].as_str().unwrap_or_default();
+    assert!(
+        !note.trim().is_empty() && !note.contains(['\n', '\r']) && !note.contains("  "),
+        "{receipt}"
+    );
+}
+
+#[tokio::test]
 async fn two_answers_homepage_names_the_unreadable_root() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("project:alpha", "Alpha").await;
@@ -61,7 +84,9 @@ async fn two_answers_homepage_names_the_unreadable_root() {
     let unreadable = home.section("unreadable-roots");
     unreadable.says("project:alpha");
     unreadable.says(&jojobot_ui::pages::escape(
-        damage["unreadable"].as_str().expect("recall names the reason"),
+        damage["unreadable"]
+            .as_str()
+            .expect("recall names the reason"),
     ));
 }
 
