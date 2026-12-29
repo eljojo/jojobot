@@ -242,7 +242,8 @@ async fn quiet_proxy(upstream: u16, hushes: Arc<std::sync::Mutex<Option<&'static
 async fn an_append_to_a_store_that_says_nothing_ends() {
     let (_scratch, mut server, pool, log) = fixture().await;
     drop(log);
-    let (hushes, options) = (Arc::default(), pool.connect_options());
+    let hushes = Arc::new(std::sync::Mutex::new(None));
+    let options = pool.connect_options();
     let port = quiet_proxy(options.get_port(), hushes.clone()).await;
     let quieted = MySqlPool::connect_lazy_with((*options).clone().port(port));
     let log = DoltLog::open(quieted).await.expect("the log opens");
