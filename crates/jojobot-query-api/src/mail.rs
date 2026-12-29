@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use jojobot_domain::actor::Actor;
-use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::log::claims::{Moment, Reads, Writes};
 use jojobot_domain::log::command::Prepared;
 use jojobot_domain::log::mail::{MailEvent, Post};
 use jojobot_domain::mailbox::{Mailbox, Message, MessageId, no_reader};
@@ -68,16 +68,16 @@ impl MailPage {
         operator_of(&self.reads)
     }
 
-    /// The mail of one bot or person, oldest first, and how much there is in each state.
-    pub fn of(&self, owner: &EntityId) -> Result<(Mailbox, Vec<Message>), MemoryError> {
-        self.reads.mail(|post| {
-            let owner = post.owner(owner).ok_or_else(|| no_reader(owner))?;
-            let mail = post
-                .mail_of(owner)
-                .into_iter()
-                .filter_map(|letter| post.message(letter));
-            Ok((post.count(owner), mail.collect()))
-        })
+    /// The mail of one bot or person, oldest first, and how much there is in each state, as
+    /// the page's moment holds it.
+    pub fn of(now: &Moment, owner: &EntityId) -> Result<(Mailbox, Vec<Message>), MemoryError> {
+        let post = Post::from(now.view());
+        let owner = post.owner(owner).ok_or_else(|| no_reader(owner))?;
+        let mail = post
+            .mail_of(owner)
+            .into_iter()
+            .filter_map(|letter| post.message(letter));
+        Ok((post.count(owner), mail.collect()))
     }
 
     /// Take delivery of one message of the operator's.

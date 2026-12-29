@@ -19,7 +19,7 @@ use jojobot_domain::memory::{
 };
 use jojobot_domain::text;
 use jojobot_query_api::{
-    OperatorIs, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
+    MailPage, OperatorIs, TickRead, ViewOutcome, declarations, left_out, run_view, runs_of,
 };
 
 use crate::home::Directory;
@@ -186,7 +186,6 @@ pub(crate) async fn node(
     axum::extract::Query(asked): axum::extract::Query<NodeQuery>,
     axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
 ) -> Response {
-    let mail = state.mail.clone();
     let Some(handles) = tree::segments(&path) else {
         return not_found();
     };
@@ -346,18 +345,19 @@ pub(crate) async fn node(
     if entity.kind == EntityKind::BOT {
         // A bot folded into another left its mail to that one.
         if entity.merged_into.is_none() {
-            generic.push_str(&mailbox_section(&mail, &entity.id));
+            generic.push_str(&mailbox_section(&now, &entity.id));
         }
         generic.push_str(&sessions_section(&now, &entity.id));
     } // **The operator's own box is on the operator's own page and nowhere else.**
     // Opening the page moves no mail: the listing is a GET, and a prefetch of it
     // must not mark anything seen.
-    if mail.operator() == OperatorIs::Person(entity.id.clone()) {
-        generic.push_str(&operators_mailbox_section(&state, &mail, &entity.id));
+    let operator = OperatorIs::of(now.instance());
+    if operator == OperatorIs::Person(entity.id.clone()) {
+        generic.push_str(&operators_mailbox_section(&state, &now, &entity.id));
     }
     // **The handle the record names as operator, when it is not a person**, says so
     // on its own page in the MCP side's words: no mail is finished from here.
-    if let OperatorIs::NotAPerson(held) = mail.operator()
+    if let OperatorIs::NotAPerson(held) = operator
         && held == entity.id
     {
         generic.push_str(&format!(
@@ -463,8 +463,8 @@ fn mail_counted(held: &Mailbox) -> String {
 
 /// The mail of this bot, the newest first. **This read takes no delivery**: a window watches mail
 /// without changing it.
-fn mailbox_section(mail: &jojobot_query_api::MailPage, bot: &EntityId) -> String {
-    let Ok((held, mut mail)) = mail.of(bot) else {
+fn mailbox_section(now: &Moment, bot: &EntityId) -> String {
+    let Ok((held, mut mail)) = MailPage::of(now, bot) else {
         return String::new();
     };
     let mut out = mail_counted(&held);
@@ -516,18 +516,14 @@ fn mailbox_section(mail: &jojobot_query_api::MailPage, bot: &EntityId) -> String
 /// **Only while the allowlist admits exactly one person.** A session carries no
 /// subject, so with any other number of people admitted, anyone who logs in
 /// would read the operator's mail; the section says so instead.
-fn operators_mailbox_section(
-    state: &PageState,
-    mail: &jojobot_query_api::MailPage,
-    operator: &EntityId,
-) -> String {
+fn operators_mailbox_section(state: &PageState, now: &Moment, operator: &EntityId) -> String {
     if !state.admits_exactly_one_person {
         return format!(
             "<h2>Mailbox</h2>\n<p id=\"mailbox-withheld\">{}</p>\n",
             escape(crate::mail::WITHHELD)
         );
     }
-    let Ok((held, mail)) = mail.of(operator) else {
+    let Ok((held, mail)) = MailPage::of(now, operator) else {
         return String::new();
     };
     let mut out = mail_counted(&held);
