@@ -339,3 +339,39 @@ async fn a_bot_whose_handle_spells_the_operators_box_name_reads_none_of_it() {
         }
     }
 }
+
+/// **A post whose addressee stops being a bot while it is on its way finds no
+/// reader.** The addressee is read before the write, and the write asks again.
+/// Only a change between the two gets `NoReader`: before the write, a name with
+/// no mail is `NoSuchAddressee`.
+#[tokio::test]
+async fn a_post_to_a_bot_that_is_renamed_to_a_thing_under_it_finds_no_reader() {
+    let (story, sender) = Story::begin_with_session("bot:otto").await;
+    sender.add("bot:marge", "Marge").await;
+    let other = story.as_bot("bot:otto").await;
+
+    let held = story.holds_the_next_write();
+    let (refused, ()) = tokio::join!(
+        sender.refused(
+            "post_message",
+            json!({"to": "marge", "body": "the kiln is cold"})
+        ),
+        async {
+            held.reached().await;
+            let renamed = other
+                .call(
+                    "rename_entity",
+                    json!({"handle": "bot:marge", "to": "thing:kettle"}),
+                )
+                .await
+                .json();
+            assert_ne!(renamed["status"], "blocked", "{renamed}");
+            held.release();
+        }
+    );
+    let refused = refused.json();
+    assert_eq!(refused["refusal_code"], "NoReader", "{refused}");
+    assert_eq!(refused["fix_by"], "change", "{refused}");
+    assert_eq!(refused["attempted"], "bot:marge", "{refused}");
+    assert_eq!(refused["wrote"], false, "{refused}");
+}
