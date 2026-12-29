@@ -61,8 +61,13 @@ pub(crate) fn booting_unknown(
     } else {
         format!(
             "Nothing was written and no session was started. '{attempted}' is not a bot jojobot \
-             knows. `bots` names the identities that exist. Boot as one of these and create \
-             '{attempted}' from inside that session — this door mints nothing."
+             knows. The identities that exist are: {}{}. Boot as one of these and create \
+             '{attempted}' from inside that session — this door mints nothing.",
+            roster.join(", "),
+            match left_out {
+                0 => String::new(),
+                more => format!(" — and {more} more, which bots_left_out says how to list"),
+            },
         )
     }
     .into();

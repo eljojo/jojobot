@@ -41,87 +41,88 @@ pub(crate) fn dropped_by_a_fetch(args: &OrientArgs, what: &str) -> Vec<&'static 
     .collect()
 }
 
-/// **The one refusal for a fetch that carries more than itself**, naming each argument. The
-/// whole call is refused, because serving the body would leave the caller believing the rest had
-/// happened. A report that the context was compacted is one of them: a fetch starts nothing, so
-/// the run would go on believing the server had forgotten what it was taught and shown.
-pub(crate) fn fetch_refusal(args: &OrientArgs, what: &str, bot_dropped: bool) -> Option<Answer> {
-    let mut dropped = dropped_by_a_fetch(args, what);
-    if bot_dropped {
-        dropped.push("bot");
-    }
-    if args.compacted == Some(true) {
-        dropped.push("compacted");
-    }
+/// **The refusal for a fetch that carries boot arguments**, naming each one.
+/// The whole call is refused, because serving the body would leave the caller
+/// believing the rest had happened.
+pub(crate) fn dropped_by_a_fetch_refusal(args: &OrientArgs, what: &str) -> Option<Answer> {
+    let dropped = dropped_by_a_fetch(args, what);
     if dropped.is_empty() {
         return None;
     }
-    let ticked = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let named = ticked(&dropped);
-    let mut how = format!(
-        "reading {what} and acting on {named} are two calls: a fetch touches no run, so \
-         honouring {named} here would drop it in silence. Nothing was read and nothing was done. \
-         Call start_here again without {named} to read."
-    );
-    // The way back for what was left out, and for nothing the call did not send.
-    if dropped.contains(&"section") {
-        how.push_str(" `section` is a second fetch: ask for it in a call of its own.");
-    }
-    let booting: Vec<&str> = dropped
+    let named = dropped
         .iter()
-        .copied()
-        .filter(|name| !["section", "compacted"].contains(name))
-        .collect();
-    if !booting.is_empty() {
-        how.push_str(&format!(
-            " A boot takes {} in a call with no fetch.",
-            ticked(&booting)
-        ));
-    }
-    if dropped.contains(&"compacted") {
-        how.push_str(" A compaction report takes `compacted` and your `sid`, with no fetch.");
-    }
-    if bot_dropped {
-        how.push_str(match what {
-            "a skill" => " A booted session can send `skill`, `bot` and its own `sid` together.",
-            _ => " A section takes your `sid` beside it, and no `bot`.",
-        });
-    }
-    Some(misused(how))
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(misused(format!(
+        "reading {what} touches no run, so honouring {named} here would drop it in silence. \
+         Nothing was read and nothing was done. Call start_here with {named} and no fetch to \
+         boot, or drop {named} to read."
+    )))
+}
+
+/// **Why a fetch and a compaction report are two calls.** A fetch answers before
+/// the boot and starts nothing, so a report sent beside it would be dropped
+/// without a word, and the run would go on believing the server had forgotten
+/// what it was taught and shown.
+pub(crate) fn compaction_beside_a_fetch(what: &str) -> String {
+    format!(
+        "reporting a compaction and reading {what} are two calls: a fetch touches no run, so \
+         honouring `compacted` here would drop it and forget nothing. Call start_here with \
+         `compacted` and your `sid` to report the compaction, then again with the fetch alone — \
+         or drop `compacted` to read now."
+    )
+}
+
+/// **The refusal for a section asked for beside a bot**, live run or not.
+pub(crate) fn section_beside_bot_refusal() -> Answer {
+    misused(
+        "reading a section and booting an identity are two calls: a fetch starts no \
+                     session, so honouring `bot` here would hand you a body and no handle. \
+                     Unlike `skill`, `section` is not served beside a live run's `bot` and \
+                     `sid`. Call start_here with `section` alone to read it, then again with \
+                     `bot` to boot — or drop `section` to boot now."
+            .to_string(),
+    )
 }
 
 impl Jojobot {
-    /// **Whether `bot` may stand beside a skill**: it may when `sid` opens a live run of that
-    /// bot. The run is resolved by [`Jojobot::caller`], the one place a key becomes a run (rule
-    /// 498). A key that stopped opening its run gets that key's own refusal, and a run that
-    /// stopped without wrapping is named. No key and another bot's run are `false`. `carried` is
+    /// **The refusal for a skill asked for beside a bot, or `None` when the
+    /// fetch may go on.** It goes on only when `sid` opens a live run of `bot`.
+    /// The run is resolved by [`Jojobot::caller`], the one place a key becomes a
+    /// run (rule 498). A key that stopped opening its run gets that key's own
+    /// refusal, a run that stopped without wrapping is named, and the rest
+    /// (no key, another bot's run) get the two-calls refusal. `carried` is
     /// [`Jojobot::standing`] of the same key.
-    pub(crate) fn skill_beside_bot(
+    pub(crate) fn skill_beside_bot_refusal(
         &self,
         bot: &EntityId,
         sid: Option<&str>,
         carried: &serde_json::Value,
-    ) -> Result<bool, Answer> {
-        match self.caller(sid)? {
-            Some(caller) if caller.bot == *bot => {
+    ) -> Option<Answer> {
+        match self.caller(sid) {
+            Err(refusal) => return Some(refusal),
+            Ok(Some(caller)) if caller.bot == *bot => {
                 if carried == "held" {
-                    return Ok(true);
+                    return None;
                 }
-                Err(misused(format!(
+                return Some(misused(format!(
                     "that run is {}, not live, so a skill is not served beside it. Resume it \
                      with start_here, `bot` and `resume` set to {}, then fetch.",
                     carried.as_str().unwrap_or("not live"),
                     caller.sid.as_str(),
-                )))
+                )));
             }
-            _ => Ok(false),
+            Ok(_) => {}
         }
+        Some(misused(
+            "reading a skill and booting an identity are two calls: a fetch starts no \
+             session, so honouring `bot` here would hand you a body and no handle. Call \
+             start_here with `skill` alone to read the procedure, then again with `bot` \
+             to boot — or drop `skill` to boot now. A booted session can send `skill`, \
+             `bot` and its own `sid` together."
+                .to_string(),
+        ))
     }
 }
 
@@ -402,37 +403,5 @@ mod tests {
         )
         .await;
         assert_refused(&fetch(&jojobot, "gamma", Some(live)).await);
-    }
-
-    /// **A refusal names only what the call sent and the way back for it.** Two
-    /// fetches in one call are told nothing about a boot.
-    #[tokio::test]
-    async fn a_section_beside_a_skill_is_not_told_how_to_boot() {
-        let (jojobot, _, _) = two_bots().await;
-        let refused = fetch_with(&jojobot, None, None, |a| a["section"] = "opening".into()).await;
-        assert_refused(&refused);
-        let how = refused["how_to_proceed"].as_str().expect("how");
-        assert!(how.contains("`section`"), "{how}");
-        assert!(!how.contains("`bot`"), "{how}");
-        assert!(!how.contains("`compacted`"), "{how}");
-    }
-
-    /// **A section takes a live session's `sid` and no `bot`**, so the refusal of
-    /// a bot beside it offers the `sid`, and that call is served.
-    #[tokio::test]
-    async fn a_bot_beside_a_section_is_told_the_sid_may_stay() {
-        let (jojobot, gamma, _) = two_bots().await;
-        let section = |a: &mut serde_json::Value| {
-            a["skill"] = serde_json::Value::Null;
-            a["section"] = "opening".into();
-        };
-        let refused = fetch_with(&jojobot, Some("gamma"), Some(gamma.clone()), section).await;
-        assert_refused(&refused);
-        let how = refused["how_to_proceed"].as_str().expect("how");
-        assert!(how.contains("`sid`"), "{how}");
-        assert!(!how.contains("`skill`"), "{how}");
-
-        let retried = fetch_with(&jojobot, None, Some(gamma), section).await;
-        assert!(retried["section"]["body"].is_string(), "{retried}");
     }
 }
