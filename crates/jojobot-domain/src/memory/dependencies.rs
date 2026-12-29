@@ -15,7 +15,7 @@ pub struct Node {
     pub handle: String,
     /// Whether the work can be started now (the readiness tree holds).
     pub ready: bool,
-    /// Everything that stops it, as [`super::readiness::blocked_by`] answers.
+    /// Everything that stops it, as [`Work::blockers`] answers.
     pub blockers: Vec<Blocker>,
     /// The status the work holds, as recorded.
     pub status: Option<String>,
@@ -95,7 +95,7 @@ pub fn picture(root: &str, read: &mut Read<'_>, bound: usize) -> Option<Picture>
 
 /// **How many nodes would be ready if `handle` were finished now**: those that need it and are
 /// stopped by nothing else. One predicate with readiness: the node's own blockers, as
-/// [`super::readiness::blocked_by`] answers them, are exactly that dependency and no other.
+/// [`Work::blockers`] answers them, are exactly that dependency and no other.
 fn frees(nodes: &[Node], handle: &str) -> usize {
     nodes
         .iter()
@@ -206,7 +206,7 @@ pub struct Unblocks {
 
 /// **Walk up from `root` over the things that need it**, entering at most `bound` of them.
 /// `needed_by` answers who depends on a handle. A dependant is `freed` when it is one step from
-/// the root and the root is the only thing holding it: its blockers, as [`super::readiness::blocked_by`] answers
+/// the root and the root is the only thing holding it: its blockers, as [`Work::blockers`] answers
 /// them, are exactly that dependency.
 pub fn unblocks(
     root: &str,

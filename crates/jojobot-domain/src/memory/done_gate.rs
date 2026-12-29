@@ -41,109 +41,22 @@ pub fn unmet_needs_token(subject: &str, needs: &[String]) -> String {
     )
 }
 
-/// **Whether this override lifts the refusal of these unmet needs**: it carries the
-/// token that refusal mints and a reason that is not blank.
-pub fn lifts_unmet_needs(subject: &str, needs: &[String], overriding: Option<&Override>) -> bool {
-    overriding.is_some_and(|insisting| {
-        !insisting.reason.trim().is_empty() && insisting.token == unmet_needs_token(subject, needs)
-    })
-}
-
-/// **Whether a write finishes the thing**, by the predicate the rest of the system reads
-/// ([`super::completion`]): a work item or project whose status means done after the
-/// write and did not before, a word the instance maps to done included, or a promise that
-/// holds an ending after it and held none before. `instance` reads the instance's own
-/// fields, and is asked only when the status changed.
-pub fn finishes(
-    kind: &str,
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-    instance: &dyn Fn() -> BTreeMap<String, String>,
-) -> bool {
-    if kinds::holds_columns(kind) {
-        if after.get(kinds::STATUS) == before.get(kinds::STATUS) {
-            return false;
-        }
-        let instance = instance();
-        return super::completion::status_met(kind, after, &instance)
-            && !super::completion::status_met(kind, before, &instance);
-    }
-    let instance = BTreeMap::new();
-    kind == "promise"
-        && super::completion::is_met(kind, after, &instance)
-        && !super::completion::is_met(kind, before, &instance)
-}
-
-/// **What the needs of a thing read through**: each handle's kind, fields and whether it
-/// is archived, and the instance's status words. A store gathers them for the handles a
-/// write names and hands them here.
-#[derive(Default)]
-pub struct NeedsRead {
-    /// Each handle named, with its kind token, folded fields and archived flag.
-    pub named: BTreeMap<String, (String, BTreeMap<String, String>, bool)>,
-    /// The instance's own fields: what its status words mean.
-    pub instance: BTreeMap<String, String>,
-}
-
-impl super::readiness::Lookup for NeedsRead {
-    fn thing(&self, handle: &str) -> Option<super::readiness::Subject<'_>> {
-        self.named
-            .get(handle)
-            .map(|(kind, fields, archived)| super::readiness::Subject {
-                kind,
-                fields,
-                archived: *archived,
-            })
-    }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
-    }
-}
-
-/// **The needs that are not met**, each as `handle (why)`, read off the `depends_on`
-/// value a write leaves. A need that nothing can ever finish does not count: waiting on a
-/// person is `waiting_on`.
-pub fn unmet_needs(held: &str, read: &NeedsRead) -> Vec<String> {
-    use super::readiness::{Blocker, DEPENDS_ON, Why};
-    let needs = BTreeMap::from([(DEPENDS_ON.to_string(), held.to_string())]);
-    let subject = super::readiness::Subject {
-        kind: "work",
-        fields: &needs,
-        archived: false,
-    };
-    super::readiness::blocked_by(&subject, read)
-        .into_iter()
-        .filter_map(|blocker| match blocker {
-            Blocker::Dependency { handle, why } => {
-                let words = match why {
-                    Why::Unfinished => "not finished",
-                    Why::Archived => "archived",
-                    Why::Dangling => "names nothing",
-                    Why::UnmappedStatus => "holds a status word that is not finished",
-                    Why::Never => return None,
-                };
-                Some(format!("{handle} ({words})"))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// **The refusal of a write that finishes a thing while a need is unmet**, or none: no
-/// need is unmet, or the override carries the token this refusal mints and a reason.
-pub fn refusal_of_unmet_needs(
-    subject: &str,
-    held: &str,
-    read: &NeedsRead,
+/// **The refusal of the unmet needs**, unless the override carries this token and a reason.
+pub(crate) fn refusal_of_unmet_needs(
+    subject: String,
+    unmet: Vec<String>,
     overriding: Option<&Override>,
 ) -> Option<MemoryError> {
-    let unmet = unmet_needs(held, read);
-    if unmet.is_empty() || lifts_unmet_needs(subject, &unmet, overriding) {
+    if unmet.is_empty()
+        || overriding.is_some_and(|insisting| {
+            !insisting.reason.trim().is_empty()
+                && insisting.token == unmet_needs_token(&subject, &unmet)
+        })
+    {
         return None;
     }
     Some(MemoryError::UnmetNeeds {
-        subject: subject.to_string(),
+        subject,
         needs: unmet.into(),
     })
 }

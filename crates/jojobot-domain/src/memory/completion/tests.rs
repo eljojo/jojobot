@@ -1,5 +1,8 @@
 use super::super::readiness;
 use super::*;
+use crate::log::claims::Moment;
+use crate::log::claims::tests::state_of;
+use readiness::tests::{blockers_of, holding};
 
 fn bag(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -44,55 +47,26 @@ fn unmapped_and_never_are_told_apart_from_open() {
     );
 }
 
-struct Held(BTreeMap<String, (&'static str, BTreeMap<String, String>)>);
-
-impl readiness::Lookup for Held {
-    fn thing(&self, handle: &str) -> Option<readiness::Subject<'_>> {
-        self.0.get(handle).map(|(kind, fields)| readiness::Subject {
-            kind,
-            fields,
-            archived: false,
-        })
-    }
-    fn instance(&self) -> &BTreeMap<String, String> {
-        static NONE: BTreeMap<String, String> = BTreeMap::new();
-        &NONE
-    }
-}
-
 /// **Readiness reads the one predicate**: work depending on a done project and
 /// an ended promise is ready; on an unmapped project it is blocked and says so;
 /// on a person it is blocked and says it can never finish.
 #[test]
 fn readiness_reads_the_same_predicate_on_any_kind() {
-    let world = Held(BTreeMap::from([
-        (
-            "project:atlas".into(),
-            ("project", bag(&[("status", "done")])),
+    let now = Moment::of_state(state_of(&[
+        holding("work:omega", &[]),
+        holding("project:atlas", &[("status", "done")]),
+        holding(
+            "promise:return-the-wrench",
+            &[("promised_by", "2026-12-01"), ("ended", "delivered")],
         ),
-        (
-            "promise:return-the-wrench".into(),
-            (
-                "promise",
-                bag(&[("promised_by", "2026-12-01"), ("ended", "delivered")]),
-            ),
-        ),
-        (
-            "project:atlas-two".into(),
-            ("project", bag(&[("status", "parked")])),
-        ),
-        ("person:homer".into(), ("person", bag(&[]))),
+        holding("project:atlas-two", &[("status", "parked")]),
+        holding("person:homer", &[]),
     ]));
     let ready = bag(&[("depends_on", "project:atlas, promise:return-the-wrench")]);
-    let subject = |fields| readiness::Subject {
-        kind: "work",
-        fields,
-        archived: false,
-    };
-    assert!(readiness::tests::is_ready(&subject(&ready), &world));
+    assert!(blockers_of(&now, "work:omega", &ready).is_empty());
     let odd = bag(&[("depends_on", "project:atlas-two")]);
     assert_eq!(
-        readiness::blocked_by(&subject(&odd), &world),
+        blockers_of(&now, "work:omega", &odd),
         vec![readiness::Blocker::Dependency {
             handle: "project:atlas-two".into(),
             why: readiness::Why::UnmappedStatus
@@ -100,7 +74,7 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
     );
     let person = bag(&[("depends_on", "person:homer")]);
     assert_eq!(
-        readiness::blocked_by(&subject(&person), &world),
+        blockers_of(&now, "work:omega", &person),
         vec![readiness::Blocker::Dependency {
             handle: "person:homer".into(),
             why: readiness::Why::Never
@@ -114,40 +88,39 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
 #[test]
 fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
     let none = bag(&[]);
-    let now = bag(&[
+    let now = [
         ("status", "now"),
         ("promised_by", "2026-12-01"),
         ("ended", "kept"),
-    ]);
-    let parked = bag(&[
+    ];
+    let parked = [
         ("status", "parked"),
         ("runs_out", "2026-12-01"),
         ("ended", "kept"),
-    ]);
+    ];
     let done = bag(&[("status", "done"), ("ended", "kept")]);
-    assert_eq!(completion("work", &now, &none), Completion::Open);
+    assert_eq!(completion("work", &bag(&now), &none), Completion::Open);
     assert_eq!(
-        completion("work", &parked, &none),
+        completion("work", &bag(&parked), &none),
         Completion::UnmappedStatus("parked".into())
     );
     assert_eq!(completion("work", &done, &none), Completion::Met);
-    let world = Held(BTreeMap::from([
-        ("work:phi".into(), ("work", now.clone())),
-        ("work:chi".into(), ("work", parked.clone())),
+    let moment = Moment::of_state(state_of(&[
+        holding("work:omega", &[]),
+        holding("work:phi", &now),
+        holding("work:chi", &parked),
     ]));
-    let waiting = [
-        bag(&[("depends_on", "work:phi")]),
-        bag(&[("depends_on", "work:chi")]),
-    ];
-    let subject = |fields| readiness::Subject {
-        kind: "work",
-        fields,
-        archived: false,
-    };
-    for needs in &waiting {
-        assert!(
-            !readiness::tests::is_ready(&subject(needs), &world),
-            "{needs:?}"
+    for (handle, why) in [
+        ("work:phi", readiness::Why::Unfinished),
+        ("work:chi", readiness::Why::UnmappedStatus),
+    ] {
+        let needs = bag(&[("depends_on", handle)]);
+        assert_eq!(
+            blockers_of(&moment, "work:omega", &needs),
+            [readiness::Blocker::Dependency {
+                handle: handle.into(),
+                why
+            }]
         );
     }
     let shipped = crate::attention::shipped();
@@ -159,7 +132,7 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
         &carriers,
         Some(day),
         &before,
-        &parked,
+        &bag(&parked),
         &none,
         "2026-11-21".parse().expect("a day"),
     );

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::tests::request;
 use super::{CaptureRequest, prepare};
-use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
+use crate::log::claims::tests::{apply, body, claim, created, day, key, object, record, replay};
 use crate::log::claims::{ClaimEvent, FieldValue, ObjectBody, State};
 use crate::memory::{MemoryError, Provenance, Standing, WriteClass, done_gate};
 
@@ -119,6 +119,70 @@ fn refused_needs(refused: Result<impl std::fmt::Debug, MemoryError>) -> (String,
         Err(MemoryError::UnmetNeeds { subject, needs }) => (subject, needs.into_vec()),
         other => panic!("expected the refusal of unmet needs, got {other:?}"),
     }
+}
+
+fn marked_needs(needs: &str) -> State {
+    let mut state = world(&[], &[("work:sigma", "now")]);
+    let request = CaptureRequest {
+        record: record("needs"),
+        ..setting("work:phi", "depends_on", needs)
+    };
+    for event in prepare(&state, &[], &request).unwrap() {
+        apply(&mut state, &event);
+    }
+    state
+}
+
+#[test]
+fn finishing_work_names_the_current_handle_of_a_renamed_need() {
+    let mut state = marked_needs("work:sigma");
+    apply(
+        &mut state,
+        &ClaimEvent::AddressRetired {
+            object: object("work:sigma"),
+            address: "work:sigma".into(),
+            day: day(2),
+        },
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::AddressBound {
+            object: object("work:sigma"),
+            address: "work:atlas-root".into(),
+        },
+    );
+    let (_, needs) = refused_needs(prepare(&state, &[], &setting("work:phi", "status", "done")));
+    assert_eq!(needs, ["work:atlas-root (not finished)"]);
+}
+
+#[test]
+fn finishing_work_names_the_survivor_once_for_two_marks() {
+    let mut state = marked_needs("work:tau, work:sigma");
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: object("work:tau"),
+            survivor: object("work:sigma"),
+            records: vec![],
+            writes: vec![],
+        },
+    );
+    let finish = setting("work:phi", "status", "done");
+    let refusal = refused_needs(prepare(&state, &[], &finish));
+    assert_eq!(refusal.1, ["work:sigma (not finished)"]);
+    let held = state.fields(&object("work:phi"), &[]);
+    let needs = &held["depends_on"];
+    let marks = crate::memory::types::list_items(needs);
+    assert_eq!(
+        marks
+            .into_iter()
+            .filter_map(crate::memory::stored_handle_id)
+            .collect::<Vec<_>>(),
+        ["work:tau", "work:sigma"]
+    );
+    let served = state.serve_handles(needs).unwrap();
+    let legacy = world(&[("work:phi", &served)], &[("work:sigma", "now")]);
+    assert_eq!(refusal, refused_needs(prepare(&legacy, &[], &finish)));
 }
 
 /// **The refusal names every unmet need, each by its handle**, and leaves out the

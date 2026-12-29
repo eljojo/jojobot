@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use super::{ObjectId, State};
 use crate::memory::{
     self, EntityId, MemoryError,
+    readiness::{DEPENDS_ON, Subject, Why, Work},
     types::{DeclaredType, Origin},
 };
 
@@ -122,52 +123,50 @@ pub(in crate::log::claims) fn refuses_a_kind_change(
     {
         return Some(refused);
     }
-    // A promise ends by the key it holds, whatever the write names.
-    if (status_reaches || !memory::kinds::holds_columns(&kind))
-        && memory::done_gate::finishes(&kind, before, after, &|| instance_of(state, declared))
-    {
-        return refuses_unmet_needs(state, declared, home, after, overriding);
+    let held = after.get(DEPENDS_ON)?;
+    // A promise ends by the key it holds, whatever the write names. Work ends by its status,
+    // so only a write that moves the status is asked.
+    let status = memory::kinds::STATUS;
+    let asked = match memory::kinds::holds_columns(&kind) {
+        true => status_reaches && before.get(status) != after.get(status),
+        false => kind == "promise",
+    };
+    if !asked {
+        return None;
     }
-    None
-}
-
-/// **The instance's own fields**: what its status words mean. Empty when the State holds
-/// no instance record.
-fn instance_of(state: &State, declared: &[DeclaredType]) -> BTreeMap<String, String> {
-    state
-        .resolve(memory::INSTANCE_RECORD)
-        .map(|object| state.fields_served(object, declared))
-        .unwrap_or_default()
-}
-
-/// **The refusal of a write that finishes a thing while a need it holds is not met**,
-/// naming each such need, read from the State. The write lands when the override carries
-/// the token this refusal mints and a reason.
-fn refuses_unmet_needs(
-    state: &State,
-    declared: &[DeclaredType],
-    home: &ObjectId,
-    after: &BTreeMap<String, String>,
-    overriding: Option<&memory::done_gate::Override>,
-) -> Option<MemoryError> {
-    let held = after.get(memory::readiness::DEPENDS_ON)?;
-    let held = state.serve_handles(held).unwrap_or_else(|| held.clone());
-    let mut read = memory::done_gate::NeedsRead::default();
-    for handle in memory::types::list_items(&held) {
-        if let Some(object) = state.resolve(handle)
-            && let Some(body) = state.object(object)
-        {
-            read.named.insert(
-                handle.to_string(),
-                (
-                    body.kind.0.clone(),
-                    state.fields_served(object, declared),
-                    body.archived,
-                ),
-            );
-        }
+    let fields_of = |object: &ObjectId| state.fields_served(object, declared);
+    let words = state.resolve(memory::INSTANCE_RECORD);
+    let words = words.map(fields_of).unwrap_or_default();
+    let met = |fields| memory::completion::is_met(&kind, fields, &words);
+    if !met(after) || met(before) {
+        return None;
     }
-    read.instance = instance_of(state, declared);
-    let subject = state.handle_of(home)?.to_string();
-    memory::done_gate::refusal_of_unmet_needs(&subject, &held, &read, overriding)
+    let why_unmet = |name: &str| {
+        let found = state.resolve(name);
+        let found = found.and_then(|object| Some((object, state.object(object)?)));
+        let Some((object, body)) = found else {
+            return Some(Why::Dangling);
+        };
+        let subject = Subject {
+            kind: &body.kind.0,
+            fields: &fields_of(object),
+            archived: body.archived,
+        };
+        Work::of(subject, &words).why
+    };
+    let unmet = memory::types::list_items(held)
+        .into_iter()
+        .filter_map(|name| {
+            let words = match why_unmet(name)? {
+                Why::Unfinished => "not finished",
+                Why::Archived => "archived",
+                Why::Dangling => "names nothing",
+                Why::UnmappedStatus => "holds a status word that is not finished",
+                // Waiting on a person is `waiting_on`.
+                Why::Never => return None,
+            };
+            Some(format!("{name} ({words})"))
+        })
+        .collect();
+    memory::done_gate::refusal_of_unmet_needs(state.handle_of(home)?.0, unmet, overriding)
 }

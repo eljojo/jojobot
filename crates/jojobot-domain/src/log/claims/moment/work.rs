@@ -2,10 +2,8 @@
 
 use super::*;
 use crate::attention::{Carrier, Due, Owes, Unreadable, owes_as, shipped, unreadable_because};
-use crate::memory::done_gate::NeedsRead;
-use crate::memory::readiness::{Ask, Blocker, DEPENDS_ON, Subject, blocked_by};
+use crate::memory::readiness::{Ask, Blocker, Subject, Why, Work};
 use crate::memory::review;
-use crate::memory::types::list_items;
 
 /// Why a thing owes nothing on the day asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,37 +69,30 @@ impl Thing<'_> {
 
     /// **What stops this piece of work from being started**, nothing when it can be.
     pub fn blockers(&self, holds: &BTreeMap<String, String>) -> Vec<Blocker> {
-        let mut named = BTreeMap::new();
-        for item in holds
-            .get(DEPENDS_ON)
-            .into_iter()
-            .flat_map(|held| list_items(held))
-        {
-            if let Some(needed) = self.now.found(&EntityId(item.to_string())) {
-                let (kind, archived) = (needed.row.kind.as_token(), needed.row.archived.is_some());
-                named.insert(
-                    item.to_string(),
-                    (kind.to_string(), needed.fields(), archived),
-                );
-            }
-        }
-        let archived = self.row.archived.is_some();
+        self.work(holds).blockers(|name| {
+            let needed = self.now.work_named(name);
+            needed.map_or(Some(Why::Dangling), |needed| needed.why)
+        })
+    }
+
+    /// Whether it is finished, and what follows from that.
+    fn work(&self, holds: &BTreeMap<String, String>) -> Work {
         let subject = Subject {
             kind: self.row.kind.as_token(),
             fields: holds,
-            archived,
+            archived: self.row.archived.is_some(),
         };
-        blocked_by(
-            &subject,
-            &NeedsRead {
-                named,
-                instance: self.now.instance().clone(),
-            },
-        )
+        Work::of(subject, self.now.instance())
     }
 }
 
 impl Moment {
+    /// The piece of work a name leads to, or `None` when it names nothing.
+    pub fn work_named(&self, name: &str) -> Option<Work> {
+        let thing = self.found(&EntityId(name.into()))?;
+        Some(thing.work(&thing.fields()))
+    }
+
     /// **Keeps the things these questions keep.** What waits for a review comes oldest change
     /// first, and what is owed oldest due first. The thing the call named stays, so a caller can
     /// read why it is not ready.

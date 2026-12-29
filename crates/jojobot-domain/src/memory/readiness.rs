@@ -1,10 +1,9 @@
 //! **Whether a piece of work can be started, and what stops it if it cannot.**
 //!
 //! Work is ready when it is not itself finished, every thing it `depends_on` is
-//! finished, and nothing is held under `waiting_on`. [`blocked_by`] answers the
+//! finished, and nothing is held under `waiting_on`. [`Work::blockers`] answers the
 //! question and says what stops the work: which dependency, or what it waits on.
-//! Work is ready exactly when nothing stops it. The cases check that answer
-//! against a second statement of the rule.
+//! Work is ready exactly when nothing stops it.
 //!
 //! **One hop.** A dependency is finished or it is not. What stops the
 //! dependency is its own record's business, so a cycle reads as blocked on both
@@ -25,14 +24,6 @@ pub struct Subject<'a> {
     pub fields: &'a BTreeMap<String, String>,
     /// Whether the thing is archived.
     pub archived: bool,
-}
-
-/// **The things a reference list can name, and the instance's own record.**
-pub trait Lookup {
-    /// The thing this handle names now, or `None` when it names nothing.
-    fn thing(&self, handle: &str) -> Option<Subject<'_>>;
-    /// The instance's own fields: what its status words mean.
-    fn instance(&self) -> &BTreeMap<String, String>;
 }
 
 /// The key a piece of work holds the things it needs finished first under.
@@ -128,21 +119,11 @@ pub enum Blocker {
     WaitingOn(String),
 }
 
-/// **Everything that stops this work, in the order the work names it**: that
-/// it is finished, then the dependencies, then what it waits on. Empty exactly
-/// when the work can be started.
-pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
-    let instance = lookup.instance();
-    Work::of(*subject, instance).blockers(|handle| {
-        let thing = lookup.thing(handle);
-        thing.map_or(Some(Why::Dangling), |s| Work::of(s, instance).why)
-    })
-}
-
 /// The answer at one end of an edge. An archived thing can have a finished
 /// status. It still blocks a dependant, but the walk stops there.
 pub struct Work {
-    pub(super) why: Option<Why>,
+    pub(crate) why: Option<Why>,
+    pub never_finishes: bool,
     pub(super) finished: bool,
     pub(super) status: Option<String>,
     pub(super) waiting: Option<String>,
@@ -162,6 +143,7 @@ impl Work {
         };
         Self {
             why,
+            never_finishes: result == Completion::Never,
             finished: result == Completion::Met,
             status: fields.get(super::kinds::STATUS).cloned(),
             waiting: fields.get(WAITING_ON).cloned(),
@@ -169,7 +151,7 @@ impl Work {
         }
     }
 
-    pub(super) fn blockers(&self, mut check: impl FnMut(&str) -> Option<Why>) -> Vec<Blocker> {
+    pub(crate) fn blockers(&self, mut check: impl FnMut(&str) -> Option<Why>) -> Vec<Blocker> {
         let mut blockers = Vec::new();
         if self.why == Some(Why::Archived) {
             blockers.push(Blocker::Archived);

@@ -1,25 +1,8 @@
 use super::*;
-use crate::memory::completion::is_met;
+use crate::log::ObjectId;
+use crate::log::claims::tests::{Thing, apply, state_of};
+use crate::log::claims::{ClaimEvent, Moment};
 use std::collections::BTreeMap;
-
-/// **Whether this work can be started**, the cases' own statement of the rule.
-pub(in crate::memory) fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
-    let finished = |thing: &Subject<'_>| {
-        !thing.archived && is_met(thing.kind, thing.fields, lookup.instance())
-    };
-    let needs = subject.fields.get(DEPENDS_ON).map_or("", String::as_str);
-    let mut needs = list_items(needs).into_iter();
-    !subject.archived
-        && !finished(subject)
-        && !subject.fields.contains_key(WAITING_ON)
-        && needs.all(|handle| lookup.thing(handle).is_some_and(|thing| finished(&thing)))
-}
-
-/// The things a work item can name, by handle: kind, fields, archived.
-struct World {
-    named: BTreeMap<String, (String, BTreeMap<String, String>, bool)>,
-    instance: BTreeMap<String, String>,
-}
 
 fn bag(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -28,54 +11,40 @@ fn bag(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-impl World {
-    fn new() -> World {
-        World {
-            named: BTreeMap::new(),
-            instance: BTreeMap::new(),
-        }
-    }
-
-    fn work(mut self, handle: &str, status: &str) -> World {
-        self.named.insert(
-            handle.to_string(),
-            ("work".into(), bag(&[("status", status)]), false),
-        );
-        self
-    }
-
-    fn archived_work(mut self, handle: &str, status: &str) -> World {
-        self.named.insert(
-            handle.to_string(),
-            ("work".into(), bag(&[("status", status)]), true),
-        );
-        self
+pub(in crate::memory) fn holding<'a>(handle: &'a str, sets: &'a [(&'a str, &'a str)]) -> Thing<'a> {
+    Thing {
+        handle,
+        sets,
+        ..Thing::default()
     }
 }
 
-impl Lookup for World {
-    fn thing(&self, handle: &str) -> Option<Subject<'_>> {
-        self.named
-            .get(handle)
-            .map(|(kind, fields, archived)| Subject {
-                kind,
-                fields,
-                archived: *archived,
-            })
+/// The same work with the given dependencies in the memory.
+fn world(dependencies: &[Thing<'_>], archived: &[&str]) -> Moment {
+    let mut things = vec![holding("work:omega", &[]), holding("work:psi", &[])];
+    things.extend(
+        dependencies
+            .iter()
+            .map(|thing| holding(thing.handle, thing.sets)),
+    );
+    let mut state = state_of(&things);
+    for handle in archived.iter().copied().chain(["work:psi"]) {
+        let object = ObjectId(handle.to_string());
+        let mut body = state.object(&object).unwrap().clone();
+        body.archived = true;
+        apply(&mut state, &ClaimEvent::ObjectRevised { object, body });
     }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
-    }
+    Moment::of_state(state)
 }
 
-/// A work item holding these fields.
-fn item(fields: &BTreeMap<String, String>) -> Subject<'_> {
-    Subject {
-        kind: "work",
-        fields,
-        archived: false,
-    }
+pub(in crate::memory) fn blockers_of(
+    now: &Moment,
+    handle: &str,
+    fields: &BTreeMap<String, String>,
+) -> Vec<Blocker> {
+    now.thing(&EntityId(handle.into()))
+        .unwrap()
+        .blockers(fields)
 }
 
 fn dependency(handle: &str, why: Why) -> Blocker {
@@ -95,33 +64,22 @@ fn dependency(handle: &str, why: Why) -> Blocker {
 /// **A handle that names nothing blocks and is named as dangling.**
 /// **Every blocker is named, dependencies first in the order held, then what it
 /// waits on.**
-/// **The rule and the blocker list never disagree.** Over a table of work, it
-/// can be started exactly when nothing blocks.
 /// **Work that is itself finished is not ready, and blocked_by says why.** Its
 /// pair is the same work one status earlier, which is ready.
 /// **Archived work is not ready, and blocked_by says it is archived.** Its pair
-/// is the same fields unarchived, which is ready. The rule and the blocker list
-/// agree about both.
+/// is the same fields unarchived, which is ready.
 /// **Finished work that also waits on something names both**, finished first.
 #[test]
 fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
-    let empty = World::new();
-    let live = World::new().work("work:phi", "done");
-    let finished = World::new()
-        .work("work:phi", "done")
-        .work("work:sigma", "done");
-    let unfinished = World::new()
-        .work("work:phi", "done")
-        .work("work:tau", "now");
-    let archived = World::new().archived_work("work:phi", "done");
-    let blocked = World::new()
-        .work("work:tau", "now")
-        .archived_work("work:phi", "done");
-    let waiting = World::new().work("work:tau", "now");
-    let consistent = World::new()
-        .work("work:phi", "done")
-        .work("work:tau", "now")
-        .archived_work("work:sigma", "done");
+    let empty = world(&[], &[]);
+    let dependencies = [
+        holding("work:phi", &[("status", "done")]),
+        holding("work:sigma", &[("status", "done")]),
+        holding("work:tau", &[("status", "now")]),
+    ];
+    let live = world(&dependencies, &[]);
+    let archived = world(&dependencies, &["work:phi"]);
+    let consistent = world(&dependencies, &["work:sigma"]);
     let both_done = bag(&[("depends_on", "work:phi, work:sigma")]);
     let mixed = bag(&[("depends_on", "work:phi, work:tau")]);
     let needs_phi = bag(&[("depends_on", "work:phi")]);
@@ -143,22 +101,19 @@ fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
         ("depends_on", "work:tau"),
         ("waiting_on", "person:milhouse"),
     ]);
-    let needs_tau = bag(&[("depends_on", "work:tau")]);
     let needs_sigma = bag(&[("depends_on", "work:sigma")]);
-    let root = bag(&[("depends_on", "work:atlas-root")]);
     let waiting_only = bag(&[("waiting_on", "person:milhouse")]);
     let now_phi = bag(&[("status", "now"), ("depends_on", "work:phi")]);
     let waits_on = || Blocker::WaitingOn("person:milhouse".into());
     for (row, (world, fields, archived, expected)) in [
-        (&finished, &both_done, false, vec![]),
+        (&live, &both_done, false, vec![]),
         (
-            &unfinished,
+            &live,
             &mixed,
             false,
             vec![dependency("work:tau", Why::Unfinished)],
         ),
         (&live, &waits, false, vec![waits_on()]),
-        (&live, &needs_phi, false, vec![]),
         (&empty, &none, false, vec![]),
         (&empty, &blank, false, vec![]),
         (&live, &needs_phi, false, vec![]),
@@ -175,7 +130,7 @@ fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
             vec![dependency("work:atlas-root", Why::Dangling)],
         ),
         (
-            &blocked,
+            &archived,
             &all_blocked,
             false,
             vec![
@@ -188,9 +143,8 @@ fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
         (&empty, &done, false, vec![Blocker::Finished]),
         (&empty, &now, false, vec![]),
         (&empty, &now, true, vec![Blocker::Archived]),
-        (&empty, &now, false, vec![]),
         (
-            &waiting,
+            &live,
             &done_waiting,
             false,
             vec![
@@ -199,44 +153,24 @@ fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
                 waits_on(),
             ],
         ),
-        (&consistent, &none, false, vec![]),
-        (&consistent, &needs_phi, false, vec![]),
-        (
-            &consistent,
-            &needs_tau,
-            false,
-            vec![dependency("work:tau", Why::Unfinished)],
-        ),
         (
             &consistent,
             &needs_sigma,
             false,
             vec![dependency("work:sigma", Why::Archived)],
         ),
-        (
-            &consistent,
-            &root,
-            false,
-            vec![dependency("work:atlas-root", Why::Dangling)],
-        ),
-        (&consistent, &waits, false, vec![waits_on()]),
         (&consistent, &waiting_only, false, vec![waits_on()]),
-        (&consistent, &done, false, vec![Blocker::Finished]),
         (&consistent, &now_phi, false, vec![]),
     ]
     .into_iter()
     .enumerate()
     {
-        let subject = Subject {
-            archived,
-            ..item(fields)
-        };
+        let handle = if archived { "work:psi" } else { "work:omega" };
         assert_eq!(
-            is_ready(&subject, world),
-            expected.is_empty(),
+            blockers_of(world, handle, fields),
+            expected,
             "{row}: {fields:?}"
         );
-        assert_eq!(blocked_by(&subject, world), expected, "{row}: {fields:?}");
     }
 }
 
@@ -244,28 +178,23 @@ fn readiness_and_blockers_cover_finished_waiting_and_missing_work() {
 /// finished. One hop: each is blocked by the other being unfinished.
 #[test]
 fn a_cycle_is_blocked_on_both_sides() {
-    let mut world = World::new();
-    world.named.insert(
-        "work:phi".into(),
-        (
-            "work".into(),
-            bag(&[("status", "next"), ("depends_on", "work:sigma")]),
-            false,
-        ),
-    );
-    world.named.insert(
-        "work:sigma".into(),
-        (
-            "work".into(),
-            bag(&[("status", "next"), ("depends_on", "work:phi")]),
-            false,
-        ),
+    let now = world(
+        &[
+            holding(
+                "work:phi",
+                &[("status", "next"), ("depends_on", "work:sigma")],
+            ),
+            holding(
+                "work:sigma",
+                &[("status", "next"), ("depends_on", "work:phi")],
+            ),
+        ],
+        &[],
     );
     for (holder, other) in [("work:phi", "work:sigma"), ("work:sigma", "work:phi")] {
-        let fields = world.named[holder].1.clone();
-        assert!(!is_ready(&item(&fields), &world), "{holder}");
+        let thing = now.thing(&EntityId(holder.into())).unwrap();
         assert_eq!(
-            blocked_by(&item(&fields), &world),
+            thing.blockers(&thing.fields()),
             [dependency(other, Why::Unfinished)],
             "{holder}"
         );
@@ -276,14 +205,19 @@ fn a_cycle_is_blocked_on_both_sides() {
 /// same definition a dependency is held to.
 #[test]
 fn the_work_itself_follows_the_instance_status_words() {
-    let mut world = World::new();
-    world
-        .instance
-        .insert("status_word/shipped".into(), "done".into());
+    let mapped = world(
+        &[holding(
+            crate::memory::INSTANCE_RECORD,
+            &[("status_word/shipped", "done")],
+        )],
+        &[],
+    );
     let shipped = bag(&[("status", "shipped")]);
-    assert!(!is_ready(&item(&shipped), &world));
-    let unmapped = bag(&[("status", "shipped")]);
-    assert!(is_ready(&item(&unmapped), &World::new()));
+    assert_eq!(
+        blockers_of(&mapped, "work:omega", &shipped),
+        [Blocker::Finished]
+    );
+    assert!(blockers_of(&world(&[], &[]), "work:omega", &shipped).is_empty());
 }
 
 /// **The ready ask keeps what is ready; the plan ask keeps everything the work

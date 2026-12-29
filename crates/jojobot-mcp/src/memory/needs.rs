@@ -9,9 +9,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use jojobot_domain::log::claims::Moment;
-use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
-use jojobot_domain::memory::readiness::{DEPENDS_ON, Subject, Work};
+use jojobot_domain::memory::readiness::{DEPENDS_ON, Work};
 use jojobot_domain::memory::{EntityId, EntityKind, Fact};
 
 use super::written::Landed;
@@ -23,25 +22,13 @@ use crate::teaching::*;
 pub const BOUND: usize = 40;
 
 /// Keep only the answers a join may need again. The document matters here.
-fn reader<'a>(
-    now: &'a Moment,
-    instance: &'a BTreeMap<String, String>,
-) -> impl FnMut(&str) -> Option<Rc<Work>> + 'a {
+fn reader(now: &Moment) -> impl FnMut(&str) -> Option<Rc<Work>> + '_ {
     let mut seen = BTreeMap::<String, Rc<Work>>::new();
     move |handle| {
         if let Some(known) = seen.get(handle) {
             return Some(known.clone());
         }
-        let thing = now.found(&EntityId(handle.to_string()))?;
-        let fields = thing.fields();
-        let work = Rc::new(Work::of(
-            Subject {
-                kind: thing.row.kind.as_token(),
-                fields: &fields,
-                archived: thing.row.archived.is_some(),
-            },
-            instance,
-        ));
+        let work = Rc::new(now.work_named(handle)?);
         seen.insert(handle.to_string(), work.clone());
         Some(work)
     }
@@ -49,7 +36,7 @@ fn reader<'a>(
 
 /// **The picture of one piece of work**, or `None` when the handle names nothing.
 pub fn picture_of(now: &Moment, root: &EntityId, bound: usize) -> Option<Picture> {
-    dependencies::picture(&root.0, &mut reader(now, now.instance()), bound)
+    dependencies::picture(&root.0, &mut reader(now), bound)
 }
 
 impl Landed<'_> {
@@ -82,13 +69,9 @@ impl Landed<'_> {
     /// **Name each dependency among `held` that can never finish.** The
     /// stored value is kept: the work lands and stays blocked.
     fn never_finishes(&self, held: &str) -> Option<Layer> {
-        let instance = self.now.instance();
         let never_of = |handle: &&str| {
-            let thing = self.now.found(&EntityId(handle.to_string()));
-            thing.is_some_and(|thing| {
-                let finishes = completion(thing.row.kind.as_token(), &thing.fields(), instance);
-                finishes == Completion::Never
-            })
+            let work = self.now.work_named(handle);
+            work.is_some_and(|work| work.never_finishes)
         };
         let mut never = jojobot_domain::memory::types::list_items(held);
         never.retain(never_of);
@@ -178,7 +161,7 @@ pub fn render(picture: &Picture) -> serde_json::Value {
 pub fn unblocks_of(now: &Moment, root: &EntityId, bound: usize) -> Option<Unblocks> {
     dependencies::unblocks(
         &root.0,
-        &mut reader(now, now.instance()),
+        &mut reader(now),
         &|handle| {
             now.needed_by(&EntityId(handle.into()))
                 .into_iter()

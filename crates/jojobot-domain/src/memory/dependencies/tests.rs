@@ -1,18 +1,18 @@
 use super::*;
-use crate::memory::readiness::{Lookup, Subject, Why};
+use crate::log::claims::Moment;
+use crate::log::claims::tests::state_of;
+use crate::memory::readiness::{Why, tests::holding};
 use std::collections::BTreeMap;
 
 /// A board of work items, by handle: status, what each depends on and what it waits on.
 struct Board {
     named: BTreeMap<String, BTreeMap<String, String>>,
-    instance: BTreeMap<String, String>,
 }
 
 impl Board {
     fn new() -> Board {
         Board {
             named: BTreeMap::new(),
-            instance: BTreeMap::new(),
         }
     }
 
@@ -34,33 +34,30 @@ impl Board {
             .insert("waiting_on".to_string(), on.to_string());
         self
     }
-}
 
-impl Lookup for Board {
-    fn thing(&self, handle: &str) -> Option<Subject<'_>> {
-        self.named.get(handle).map(|fields| Subject {
-            kind: "work",
-            fields,
-            archived: false,
-        })
-    }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
+    fn moment(&self) -> Moment {
+        let rows: Vec<_> = self
+            .named
+            .iter()
+            .map(|(handle, fields)| {
+                let sets: Vec<_> = fields
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
+                (handle, sets)
+            })
+            .collect();
+        let things: Vec<_> = rows
+            .iter()
+            .map(|(handle, sets)| holding(handle, sets))
+            .collect();
+        Moment::of_state(state_of(&things))
     }
 }
 
 fn picture(root: &str, board: &Board, bound: usize) -> Picture {
-    super::picture(
-        root,
-        &mut |key| {
-            board
-                .thing(key)
-                .map(|s| Rc::new(Work::of(s, board.instance())))
-        },
-        bound,
-    )
-    .unwrap()
+    let now = board.moment();
+    super::picture(root, &mut |key| now.work_named(key).map(Rc::new), bound).unwrap()
 }
 
 fn unblocks(
@@ -69,13 +66,10 @@ fn unblocks(
     reverse: &dyn Fn(&str) -> Vec<String>,
     bound: usize,
 ) -> Unblocks {
+    let now = board.moment();
     super::unblocks(
         root,
-        &mut |key| {
-            board
-                .thing(key)
-                .map(|s| Rc::new(Work::of(s, board.instance())))
-        },
+        &mut |key| now.work_named(key).map(Rc::new),
         reverse,
         bound,
     )
