@@ -12,7 +12,7 @@
 
 ## A thing appears here when it holds a due moment
 
-**A thing qualifies by the keys it holds, whatever its kind.** Nothing is declared on the thing, and no list of kind names sits inside the read: the read asks for the keys that make a thing fall due. A recurring loop, an undelivered promise and something with an expiry all arrive the same way — and so does a kind nobody has invented yet, the day a thing of it holds such a key. A kind that declares *falls due* as an interface is a later step (*Kinds — what a thing is, and the keys it carries*).
+**A thing qualifies by the keys it holds, whatever its kind.** Nothing is declared on the thing, and no list of kind names sits inside the read: the read asks for the keys that make a thing fall due. A recurring loop, an undelivered promise and something with an expiry all arrive the same way — and so does a kind nobody has invented yet, the day a thing of it holds such a key. The one exception is a finished `work` item or `project`: its `status` is `done`, so it owes nothing, and its dates stay on it. A kind that declares *falls due* as an interface is a later step (*Kinds — what a thing is, and the keys it carries*).
 
 **The read never holds the arithmetic**, and the carrier never holds code of its own either. What this question does is written once, here, for everything that qualifies.
 

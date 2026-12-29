@@ -92,7 +92,7 @@ Choosing among things asks which are *described like* a pet. Narrowing a walk as
 
 ## Interfaces — a behaviour a kind declares, and a later step
 
-**No kind declares an interface until this is built.** A behaviour follows the keys a thing holds: a date under a key that makes a thing fall due does so on any kind. What follows is the shape it is to take.
+**No kind declares an interface until this is built.** A behaviour follows the keys a thing holds: a date under a key that makes a thing fall due does so on any kind, and only a `work` item or `project` whose `status` is `done` owes nothing. What follows is the shape it is to take.
 
 **An interface is a behaviour jojobot ships: a name, the keys it needs, and what jojobot does with them, written once.** *Falls due* needs a due moment and brings the read for what is owed and late; *adds up* needs a key that sums and brings the question of a total. **The name is the feature**, the way a processor reports the instructions it supports: a release ships a set of names, and a changed meaning is a new name, never a version of an old one.
 
@@ -142,7 +142,7 @@ Choosing among things asks which are *described like* a pet. Narrowing a walk as
 
 **Not a second way to say what a thing IS.** An interface says what a kind's things can do, and a view says how to find a shape. Neither competes with the kind for identity.
 
-**Not a switch for behaviour.** A kind's name unlocks nothing. What a thing can do comes from the interfaces its kind declares, so a kind an instance declares behaves exactly like a shipped one.
+**Not a switch for behaviour.** A kind's name unlocks nothing. What a thing can do is to come from the interfaces its kind declares, so that a kind an instance declares behaves exactly like a shipped one.
 
 **Not behaviour a kind implements for itself.** What an interface does is written once, in jojobot. A kind that supplied its own code behind a shared name would make every new kind a change to the software.
 
