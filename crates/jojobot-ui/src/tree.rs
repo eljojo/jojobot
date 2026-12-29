@@ -54,9 +54,9 @@ pub fn path_of(now: &Moment, thing: &EntityId) -> Option<String> {
 /// Walked from the child upward, because the pointer lives on the child and
 /// that is the only place parentage is recorded.
 ///
-/// **Bounded rather than trusting.** A move can put a thing under one of its own
-/// children, and a page that hangs on that is worse than one that shows a short
-/// path.
+/// **Bounded rather than trusting.** A log can hold a thing that a move put under
+/// one of its own children before such a move was refused, and a page that hangs on
+/// that is worse than one that shows a short path.
 ///
 /// **The seen-handle check is the whole bound.** Every step appends a handle
 /// the chain does not already hold, so the walk stops after the entities the

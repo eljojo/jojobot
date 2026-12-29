@@ -267,7 +267,28 @@ fn screens(
             candidates,
         });
     }
-    Ok(())
+    match parent {
+        Some(parent) => not_below(state, &request.from, parent),
+        None => Ok(()),
+    }
+}
+
+/// **A thing is not moved under what sits under it.** The two would sit under each other and
+/// under nothing else, so no root and no tree would show them. The refusal names every thing
+/// on the way up from the parent, because one of those is the move to make first.
+fn not_below(state: &State, moved: &EntityId, parent: &EntityId) -> Result<(), MemoryError> {
+    let line = state.ancestry(parent).unwrap_or_default();
+    let Some(at) = line.iter().position(|above| above == moved) else {
+        return Ok(());
+    };
+    let way = line[at..].iter().rev().map(|it| format!("'{it}'"));
+    let say = format!(
+        "'{parent}' sits below '{moved}', and a thing is not moved under its own descendant. The \
+         way up is {}. First move '{parent}' out from under '{moved}' with rename_entity and a \
+         parent outside '{moved}', then send this call again",
+        way.collect::<Vec<_>>().join(", ")
+    );
+    Err(memory::decline("MoveUnderDescendant", moved, say).into())
 }
 
 /// **Not gone, it moved**: the caller's evidence is real and out of date (rules 261, 262).

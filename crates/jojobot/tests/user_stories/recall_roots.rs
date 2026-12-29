@@ -48,3 +48,33 @@ async fn the_roots_are_the_things_under_nothing_standing() {
     assert!(!after.contains(&BOARD.to_string()), "{after:?}");
     assert!(!after.contains(&CHILD_CARD.to_string()), "{after:?}");
 }
+
+/// "I put the board under its own card's card by mistake." **A thing is not moved
+/// under what sits under it**: the three would leave the tree together, under no root.
+/// The refusal names each thing on the way up and the call to make first. **Paired**:
+/// nothing moved, and with that call made the same move lands.
+#[tokio::test]
+async fn a_thing_moved_under_its_own_descendant_is_refused_and_keeps_its_root() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add(BOARD, "Atlas").await;
+    s.add(LOOSE_CARD, "Upsilon").await;
+    s.add_under(BOARD, CARD, "Sigma").await;
+    s.add_under(CARD, CHILD_CARD, "Tau").await;
+    let same =
+        |handle: &str, parent: &str| json!({"handle": handle, "to": handle, "parent": parent});
+
+    let refused = s.refused("rename_entity", same(BOARD, CHILD_CARD)).await;
+    for named in [CHILD_CARD, CARD, BOARD, "rename_entity"] {
+        refused.says(named);
+    }
+    let roots = s.call("recall", json!({"roots": true})).await.ids();
+    assert!(roots.contains(&BOARD.to_string()), "{roots:?}");
+
+    s.call("rename_entity", same(CHILD_CARD, LOOSE_CARD)).await;
+    s.call("rename_entity", same(BOARD, CHILD_CARD)).await;
+    let roots = s.call("recall", json!({"roots": true})).await.ids();
+    assert!(
+        roots.contains(&LOOSE_CARD.to_string()) && !roots.contains(&BOARD.to_string()),
+        "the board sits under the card that left it: {roots:?}"
+    );
+}

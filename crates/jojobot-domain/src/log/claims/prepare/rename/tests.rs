@@ -501,6 +501,114 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
     ));
 }
 
+/// `person:homer` holds `person:lisa`, who holds `person:bart`; `person:marge` stands apart.
+fn three_deep() -> State {
+    let mut state = world();
+    for (key, handle, name) in [
+        ("k-bart", "person:bart", "Bart"),
+        ("k-marge", "person:marge", "Marge"),
+    ] {
+        for event in thing(key, handle, name) {
+            apply(&mut state, &event);
+        }
+    }
+    for (child, parent) in [
+        ("person:lisa", "person:homer"),
+        ("person:bart", "person:lisa"),
+    ] {
+        carry_out(&mut state, &under(child, child, parent));
+    }
+    state
+}
+
+/// The move of `from` under `parent`, with the handle it takes.
+fn under(from: &str, to: &str, parent: &str) -> RenameRequest {
+    RenameRequest {
+        parent: Some(id(parent)),
+        ..rename(from, to)
+    }
+}
+
+fn carry_out(state: &mut State, request: &RenameRequest) {
+    for event in prepare_rename(state, &[], request).expect("the move is taken") {
+        apply(state, &event);
+    }
+}
+
+/// **A thing is not moved under what sits under it**, however deep, and whether or not
+/// the call also renames it: nothing standing would be above the two, so no list of
+/// roots and no tree would show them. The refusal names each thing on the way up.
+/// **Paired**: with the move that the refusal asks for made first, the same call lands.
+#[test]
+fn a_thing_is_not_moved_under_its_own_descendant() {
+    let mut state = three_deep();
+    for (request, way) in [
+        (
+            under("person:homer", "person:homer", "person:lisa"),
+            "'person:lisa', 'person:homer'",
+        ),
+        (
+            under("person:homer", "person:homer", "person:bart"),
+            "'person:bart', 'person:lisa', 'person:homer'",
+        ),
+        (
+            under("person:homer", "person:abe-simpson", "person:bart"),
+            "'person:bart', 'person:lisa', 'person:homer'",
+        ),
+    ] {
+        let refused = refused(&state, &request);
+        assert!(
+            refused.says_no("MoveUnderDescendant", &["person:homer", way]),
+            "{request:?}: {refused:?}"
+        );
+    }
+
+    carry_out(
+        &mut state,
+        &under("person:bart", "person:bart", "person:marge"),
+    );
+    carry_out(
+        &mut state,
+        &under("person:homer", "person:homer", "person:bart"),
+    );
+    assert_eq!(
+        state.ancestry(&id("person:lisa")),
+        Some(
+            ["person:marge", "person:bart", "person:homer", "person:lisa"]
+                .map(id)
+                .to_vec()
+        )
+    );
+}
+
+/// **A move takes a thing out of a circle that a log already holds.**
+#[test]
+fn a_move_out_of_a_circle_of_parents_lands() {
+    let mut state = three_deep();
+    let mut held = body("person", "Homer");
+    held.metadata.insert("badge".into(), "k-homer".into());
+    held.parent = Some(object("k-bart"));
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectRevised {
+            object: object("k-homer"),
+            body: held,
+        },
+    );
+    carry_out(
+        &mut state,
+        &under("person:homer", "person:homer", "person:marge"),
+    );
+    assert_eq!(
+        state.ancestry(&id("person:bart")),
+        Some(
+            ["person:marge", "person:homer", "person:lisa", "person:bart"]
+                .map(id)
+                .to_vec()
+        )
+    );
+}
+
 /// **A rename onto a name another kind wears needs its token and a reason**, and
 /// a move that keeps the handle is not screened for that resemblance.
 #[test]

@@ -36,9 +36,10 @@ pub fn decide_named(handle: &EntityId, resolved: Option<&EntityId>, index: &[Ent
 /// branches on the way past would be exactly the auto-provisioning that rule
 /// exists to forbid.
 ///
-/// **A deeper circle is not looked for here.** A new entity has no children yet, but a
-/// move can name a parent that sits under the thing itself, so every walk over parents
-/// stops at a thing it has met.
+/// **A deeper circle is not looked for here.** A new entity has no children yet, and a
+/// move under a thing's own descendant is refused where the rename is decided. A log can
+/// hold a circle made before that refusal, so every walk over parents stops at a thing it
+/// has met.
 ///
 /// Kinds are not consulted. The tree sorts by specificity, not taxonomy: a
 /// detail under a project is the whole point of it.

@@ -139,6 +139,22 @@ fn entity_rows() -> Vec<Row> {
             Some(json!("thing:gamma")),
         ),
         row(
+            "MoveUnderDescendant",
+            vec![
+                gamma(),
+                first(
+                    "add_entity",
+                    json!({"kind": "thing", "handle": "theta", "name": "Theta",
+                           "source": "user-named", "parent": "thing:gamma"}),
+                ),
+            ],
+            first(
+                "rename_entity",
+                json!({"handle": "thing:gamma", "to": "thing:gamma", "parent": "thing:theta"}),
+            ),
+            Some(json!("thing:gamma")),
+        ),
+        row(
             "DocumentMergedWithAThing",
             vec![
                 gamma(),
