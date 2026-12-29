@@ -996,3 +996,56 @@ async fn the_boundary_check_asks_for_a_checksum_and_reads_no_member() {
         Some(Skip::Boundary)
     );
 }
+
+/// A log that lost the batch starting at one position.
+struct Without(InMemoryLog, Position);
+
+#[async_trait::async_trait]
+impl LogStore for Without {
+    async fn validity(&self) -> Result<Validity, LogError> {
+        self.0.validity().await
+    }
+    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
+        self.0.append(head, batch).await
+    }
+    async fn read_from(
+        &self,
+        position: Position,
+        bound: usize,
+    ) -> Result<Vec<SealedBatch>, LogError> {
+        let mut batches = self.0.read_from(position, bound).await?;
+        batches.retain(|batch| batch.range().first != self.1);
+        Ok(batches)
+    }
+    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
+        self.0.load_snapshot().await
+    }
+    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
+        self.0.store_snapshot(snapshot).await
+    }
+}
+
+/// **A start that meets a missing batch stops, names the positions and writes no snapshot.** Each
+/// batch here applies by itself, so only its place in the log shows the loss.
+#[tokio::test]
+async fn a_missing_batch_stops_the_start_and_no_snapshot_is_written() {
+    let log = InMemoryLog::default();
+    for run in ["homer", "lisa", "marge"] {
+        let taught = Member::Teaching(TeachingEvent::Recorded {
+            run: RunId(run.into()),
+            domain: "claims".into(),
+            taught_at: jiff::Timestamp::UNIX_EPOCH,
+        });
+        append(&log, run, vec![crate::codec::encode(&taught)]).await;
+    }
+    let holed = Without(log, Position(2));
+
+    let refused = boot(&holed).await.err();
+
+    let refused = refused.expect("the start passed over a missing batch");
+    assert!(
+        matches!(&refused, LogError::Store(why) if why.contains("positions 2 to 2")),
+        "the refusal names what is missing: {refused:?}"
+    );
+    assert_eq!(holed.0.load_snapshot().await.unwrap(), None);
+}
