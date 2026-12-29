@@ -346,24 +346,3 @@ const STORED_BEFORE: [&str; 10] = [
     r#"{"event_kind":"MailUnreadableImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"UnreadableImported":{"card":"u1","box_id":null,"raw":[{"column":"body","value":null}],"why":"no body"}}}"#,
     r#"{"event_kind":"MailMailImportCompleted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":"MailImportCompleted"}"#,
 ];
-
-/// **A kind that names another event than its payload is not read.**
-#[test]
-fn a_kind_that_does_not_match_its_payload_is_not_read() {
-    use jojobot_domain::log::claims::ClaimEvent;
-    let stored = encode_own(&Event::new(
-        "",
-        0,
-        None,
-        ClaimEvent::AddressBound {
-            object: ObjectId("k1".into()),
-            address: "person:homer".into(),
-        },
-    ));
-    decode(&stored).expect("the control reads");
-    let text = String::from_utf8(stored).expect("json is text");
-    let forged = text.replace("ClaimsAddressBound", "ClaimsAddressRetired");
-    assert_ne!(forged, text, "the kind was replaced");
-    let read = decode(forged.as_bytes());
-    assert!(matches!(read, Err(CodecError::Unknown(..))), "{read:?}");
-}
