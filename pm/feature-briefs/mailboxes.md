@@ -58,9 +58,9 @@ It is aimed at two bots corresponding, each holding a reply it has not seen (*Th
 
 ⚠️ **A sender's view has to stay honest about this.** A message that left `new` because its recipient posted something unrelated is not a message somebody picked up, and the two are reported apart.
 
-## Mail wakes a managed bot
+## Mail wakes a managed bot — a later step
 
-**A post to a bot whose session is managed wakes it.** The hypervisor service sees the post on the mailbox's change feed and its plugin wakes the agent at its next idle moment (*Lines — a bot asked to run, and the software that keeps it running*). **The feed and the wake carry no body and close nothing**: the bot still reads its own box and decides what each message asks of it. A plain session is not woken, and a sender can see which kind its recipient runs, so it knows whether a nudge by hand is still owed.
+**A post wakes nobody until this is built**: a bot learns of its mail when it reads its box, posts, or meets the count on an answer. A post to a bot whose session is managed will then wake it. The hypervisor service will see the post on the mailbox's change feed and its plugin will wake the agent at its next idle moment (*Lines — a bot asked to run, and the software that keeps it running*). **The feed and the wake carry no body and close nothing**: the bot still reads its own box and decides what each message asks of it. A plain session is not woken, and a sender can see which kind its recipient runs, so it knows whether a nudge by hand is still owed.
 
 ## One reader per box
 

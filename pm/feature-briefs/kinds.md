@@ -12,6 +12,8 @@ A kind names the keys a thing holds. Each key says what it holds. Once a thing i
 
 Keys accumulate on things one at a time. The same keys keep appearing. A bike keeps showing a year, a brand, a colour and a model. That shape is the schema.
 
+**An instance that declares a kind of its own is a later step.** The kinds are the ones the software ships. What an instance declares is a type: a name for a set of keys and what each one holds, which any thing can answer.
+
 **Declaring it makes it real.** After that, a bike arrives with those keys. Nobody sets them up per bike.
 
 **A key means the same thing everywhere.** This is what makes a question about many things answerable.
@@ -88,7 +90,9 @@ Choosing among things asks which are *described like* a pet. Narrowing a walk as
 
 *(Two reference keys of one kind onto the same kind stay distinct. A trip names `departs_from` and `arrives_at`, both places, and `leaves_on` and `returns_on`, both dates. All four are required to fit and none to write, so a trip with its two places and no dates is accepted and answers the type, naming the two days it lacks.)*
 
-## Interfaces — a behaviour a kind declares
+## Interfaces — a behaviour a kind declares, and a later step
+
+**No kind declares an interface until this is built.** A behaviour follows the keys a thing holds: a date under a key that makes a thing fall due does so on any kind. What follows is the shape it is to take.
 
 **An interface is a behaviour jojobot ships: a name, the keys it needs, and what jojobot does with them, written once.** *Falls due* needs a due moment and brings the read for what is owed and late; *adds up* needs a key that sums and brings the question of a total. **The name is the feature**, the way a processor reports the instructions it supports: a release ships a set of names, and a changed meaning is a new name, never a version of an old one.
 
@@ -104,7 +108,7 @@ Choosing among things asks which are *described like* a pet. Narrowing a walk as
 
 ## Batteries, and then the operator's own
 
-**Kinds arrive in the software. An instance declares its own beside them.** A solid shipped set is the deliverable. A fresh instance that knows nothing is the blank store that batteries-included exists against.
+**Kinds arrive in the software. An instance is to declare its own beside them, which is a later step.** A solid shipped set is the deliverable. A fresh instance that knows nothing is the blank store that batteries-included exists against.
 
 **A shipped kind belongs to the software, and an instance EXTENDS it rather than editing it.** The software ships a base; what an instance adds sits in its own layer, and an upgrade replaces the shipped half underneath while leaving the instance's untouched. **So a customization survives every upgrade and nobody reconciles anything by hand.**
 

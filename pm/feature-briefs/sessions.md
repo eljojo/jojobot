@@ -35,7 +35,7 @@
 * **Its current focus is truth, not chronology.** What it is working on is revised freely as the work moves, and becomes an event only once something has happened.
 * **Its journal is the events on its bot, each tagged with the session that did it.** There is no second journal mechanism.
 * **What it has already been shown** rides with the session rather than the connection, so a resumed session inherits what its predecessor saw and is served the difference rather than the whole thing again.
-* **Whether it is plain or enhanced.** A session started through the jojobot stack is stamped enhanced when the runtime attests which agent it is and its chores are done by software (*Lines — a bot asked to run, and the software that keeps it running*). The stamp says which features are present, and when it drops to plain, why. A plain session can do everything except be woken.
+* **Whether it is plain or enhanced — a later step.** Every session is plain until it is built. A session started through the jojobot stack will be stamped enhanced when the runtime attests which agent it is and its chores are done by software (*Lines — a bot asked to run, and the software that keeps it running*). The stamp will say which features are present, and when it drops to plain, why. A plain session can do everything except be woken.
 
 ## One bot, one worker
 
