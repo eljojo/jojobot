@@ -18,12 +18,8 @@ use super::seats::ORGANIZING_POINTER;
 use super::{
     Declined, EntityId, Fact, MemoryError, Shown, THOUGHT_BODY_CAP, THOUGHT_CAPACITY, decline,
 };
+pub use super::{ENGINE_RECORD, RECORD_CAPACITY};
 use crate::log::claims::Room;
-
-/// **The key a thing's own record ceiling is read from.** An ordinary field,
-/// folded like any other. The spelling is stored in a fields bag and nothing
-/// outside this process declares it, so a case pins the literal.
-pub const RECORD_CAPACITY: &str = "record_capacity";
 
 /// **How many live records a thread holds when it carries no setting.**
 pub const THREAD_RECORDS: usize = 3;
@@ -53,15 +49,6 @@ pub fn ceiling_value_refusal(key: &str, value: &str) -> Option<MemoryError> {
          ceiling"
     )))
 }
-
-/// **The label on a record jojobot writes about an act of its own**, a field of
-/// that record and never of the thing: the history of a restore, the reason a
-/// rename was let through. The act asked for no record, so the record forces no
-/// decision about what to keep and takes no slot (see [`takes_no_slot`]). The
-/// value names the act. Written by jojobot, and never by a caller. The spelling
-/// is stored with the record and nothing outside this process declares it, so a
-/// case pins the literal.
-pub const ENGINE_RECORD: &str = "engine_record";
 
 /// **The act named on the one record that holds what release notes a bot was
 /// told**, as the value of [`ENGINE_RECORD`]. The record is rewritten in place by

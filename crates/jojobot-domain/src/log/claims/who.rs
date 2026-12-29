@@ -1,15 +1,13 @@
-//! **Who may write a key.** Each key jojobot guards is one arm of [`Asked::may`]: who may write it on
+//! **Who may write a key.** Each sort of writer is an arm of [`Asked::may`]: who may write its keys on
 //! this thing now, and the sentence a refusal says it in. A write, a merge and the words of a
 //! refusal ask the same arm, so no refusal names a way that another one shuts. Who may move a bot in
 //! the chart is the chart's own rule ([`memory::may_place`]).
 
 use super::ObjectId;
 use super::prepare::chart::Chart;
-use crate::memory::bot_request::{self, GENERATION, SPEC_KEYS, STATUS_KEYS, TARGET_BOT};
 use crate::memory::{
-    self, ASSISTANT, CEILINGS, EntityId, EntityKind, INSTANCE_RECORD, Lineage, MemoryError,
-    OF_THE_CHART, OPERATOR, OPERATOR_POSTERS, REPORTS_TO, THOUGHT_AGES_AFTER_RUNS,
-    THOUGHT_CAPACITY, Why, capacity::RECORD_CAPACITY,
+    self, ASSISTANT, EntityId, EntityKind, INSTANCE_RECORD, Lineage, MemoryError, Over, Row,
+    TARGET_BOT, Why, Writer, bot_request,
 };
 
 /// One write or merge, asked about the keys it moves on `thing`.
@@ -43,13 +41,6 @@ pub(super) enum Barred {
     },
 }
 
-/// The keys jojobot guards, in the order a refusal names them: of a request, the ones that no bot
-/// writes come first, because one of them bars whoever may write the rest.
-pub(super) fn guarded() -> impl Iterator<Item = &'static str> {
-    let of_a_request = STATUS_KEYS.into_iter().chain([GENERATION]).chain(SPEC_KEYS);
-    CEILINGS.into_iter().chain(OF_THE_CHART).chain(of_a_request)
-}
-
 impl Asked<'_> {
     fn lineage(&self) -> Lineage {
         Lineage {
@@ -68,7 +59,7 @@ impl Asked<'_> {
         self.thing.as_str() == INSTANCE_RECORD || self.chart.holds_the_settings(self.home)
     }
 
-    fn may(&self, key: &str) -> (Who, String) {
+    fn may(&self, &Row { key, writer, .. }: &Row) -> (Who, String) {
         let thing = self.thing;
         let anyone = || (Who::Anyone, String::new());
         let only = |bots: Vec<EntityId>, say: String, nobody: String| match bots.is_empty() {
@@ -78,26 +69,23 @@ impl Asked<'_> {
                 (Who::Only(bots), say)
             }
         };
-        match key {
-            REPORTS_TO => {
+        match writer {
+            Writer::Chart => {
                 let (bots, say) = memory::who_may_place(thing, &self.lineage());
                 (Who::Only(bots), say)
             }
-            OPERATOR | OPERATOR_POSTERS if !self.on_the_settings() => anyone(),
+            Writer::Operator | Writer::Head if !self.on_the_settings() => anyone(),
             // Any bot names the operator while nobody does.
-            OPERATOR if !self.holds(OPERATOR) => anyone(),
-            OPERATOR | OPERATOR_POSTERS => only(
+            Writer::Operator if !self.holds(key) => anyone(),
+            Writer::Operator | Writer::Head => only(
                 vec![self.chart.head()],
                 "only the bot that heads the chart may write it".to_string(),
                 String::new(),
             ),
-            _ if CEILINGS.contains(&key) => {
-                let (record, thread) = (
-                    key == RECORD_CAPACITY,
-                    thing.kind() == Some(EntityKind::THREAD),
-                );
-                let by_writers =
-                    record || thread && [THOUGHT_CAPACITY, THOUGHT_AGES_AFTER_RUNS].contains(&key);
+            Writer::Ceiling(over) => {
+                let record = over == Over::Claims;
+                let thread = thing.kind() == Some(EntityKind::THREAD);
+                let by_writers = record || thread && over == Over::Thoughts;
                 let writers = by_writers.then(|| self.chart.writers(thing, self.home));
                 // A ceiling nobody has written under yet is any other bot's to set.
                 let Some(writers) = writers.filter(|writers| !writers.is_empty()) else {
@@ -128,22 +116,26 @@ impl Asked<'_> {
                     ),
                 )
             }
-            _ if !bot_request::is_request(thing) => anyone(),
-            GENERATION => (
+            Writer::BoundApp | Writer::Generation | Writer::Spec
+                if !bot_request::is_request(thing) =>
+            {
+                anyone()
+            }
+            Writer::Generation => (
                 Who::NoBot,
                 format!(
                     "no one writes it: jojobot works it out from each write of the spec of '{thing}'"
                 ),
             ),
-            _ if STATUS_KEYS.contains(&key) => (
+            Writer::BoundApp => (
                 Who::NoBot,
                 format!(
                     "no bot writes it: only the app named in the bound_app of '{thing}' does, \
                      through its own grant"
                 ),
             ),
-            // The spec: a bot above the target, and the target never moves.
-            _ => {
+            // A bot above the target, and the target never moves.
+            Writer::Spec => {
                 let lineage = self.lineage();
                 let above = match self.holds(TARGET_BOT) {
                     true if key == TARGET_BOT => Vec::new(),
@@ -161,27 +153,35 @@ impl Asked<'_> {
                     ),
                 )
             }
+            // `copied_read_key` drops or `server_written_key` refuses what a caller sends of
+            // jojobot's own. The rest is whoever's the claim is.
+            Writer::Jojobot | Writer::CheckIn | Writer::Due | Writer::Label => anyone(),
         }
     }
 
-    /// **What stops the bot `caller` from writing `key`.**
-    pub fn bars(&self, key: &'static str, caller: &EntityId) -> Option<Barred> {
-        if key == REPORTS_TO {
+    /// **What stops the bot `caller` from writing the key of `row`.**
+    pub fn bars(&self, row: &Row, caller: &EntityId) -> Option<Barred> {
+        let chart = row.writer == Writer::Chart;
+        if chart {
             match memory::may_place(self.thing, caller, &self.lineage()) {
                 Ok(()) => return None,
                 Err(Why::Cycle(manager)) => return Some(Barred::Cycle(manager)),
                 Err(Why::NotLicensed) => {}
             }
         }
-        let (who, say) = self.may(key);
+        let (who, say) = self.may(row);
         let who = match who {
             Who::Anyone => return None,
             Who::AnyOther if caller != self.thing => return None,
-            Who::Only(bots) if key != REPORTS_TO && bots.contains(caller) => return None,
+            Who::Only(bots) if !chart && bots.contains(caller) => return None,
             Who::Only(bots) => bots,
             Who::AnyOther | Who::NoBot => Vec::new(),
         };
-        Some(Barred::NotYours { key, who, say })
+        Some(Barred::NotYours {
+            key: row.key,
+            who,
+            say,
+        })
     }
 
     /// The refusal of a write that is `barred`.
@@ -195,8 +195,8 @@ impl Asked<'_> {
     }
 
     /// The refusal of a key that no caller writes, or none but the app of the request.
-    pub fn not_yours(&self, key: &'static str) -> MemoryError {
-        memory::key_not_yours(self.thing, key, &[], &self.may(key).1)
+    pub fn not_yours(&self, row: &Row) -> MemoryError {
+        memory::key_not_yours(self.thing, row.key, &[], &self.may(row).1)
     }
 }
 

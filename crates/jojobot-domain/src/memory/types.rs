@@ -48,7 +48,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::{EntityId, EntityKind, MemoryError};
+use super::{EntityId, EntityKind, MemoryError, Writer, keys};
 mod field_checks;
 
 #[cfg(any(test, feature = "testing"))]
@@ -238,7 +238,7 @@ pub fn fold_of(key: &str, declared: &[DeclaredType]) -> Fold {
     // declaration of one wins over a counter a caller's type put on it, so a
     // rule's star stays on the rule. On any other key a counter wins over a
     // description, since a key somebody counts is not only a label.
-    let build_describes = DESCRIBING_KEYS.contains(&key)
+    let build_describes = keys::writer_of(key) == Some(Writer::Label)
         && declared.iter().any(|d| {
             d.origin == Origin::Shipped && d.field(key).is_some_and(|f| f.folds == Fold::Describes)
         });
@@ -724,6 +724,15 @@ impl Field {
         }
     }
 
+    /// A reference to the kind that the row of `key` names ([`keys`]).
+    pub fn naming(key: &str) -> Field {
+        let kind = keys::row(key).and_then(|row| row.names);
+        kind.map_or_else(
+            || Field::new(key, ValueType::Reference),
+            |kind| Field::pointing_at(key, kind),
+        )
+    }
+
     /// A reference narrowed to any of a set of kinds. An empty set narrows
     /// nothing.
     pub fn pointing_at_any(key: &str, kinds: &[EntityKind]) -> Field {
@@ -1170,19 +1179,6 @@ fn unsatisfiable(field: &Field) -> Option<String> {
     None
 }
 
-/// **The keys that describe a record**, in one place: the shipped type
-/// `record-labels` declares each as [`Fold::Describes`], and [`validate_type`]
-/// refuses a caller's declaration that names one with any other fold. They stay
-/// on their claim whatever a type says, so a rule's star stays on the rule.
-pub const DESCRIBING_KEYS: [&str; 6] = [
-    "read_from",
-    "read_ref",
-    "starred",
-    "subject",
-    "purpose",
-    "recorded_by",
-];
-
 /// **Is this declaration one a store can keep.**
 ///
 /// A name and its keys are short labels, so a malformed one is refused rather
@@ -1266,7 +1262,7 @@ fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
         // **A describing key keeps its fold** (rule 472): a declaration that names
         // one with any fold but describing would move the key onto the thing,
         // where a rule's star lands on its bot.
-        if DESCRIBING_KEYS.contains(&field.key.as_str()) && field.folds != Fold::Describes {
+        if keys::writer_of(&field.key) == Some(Writer::Label) && field.folds != Fold::Describes {
             return Err(MemoryError::InvalidType(format!(
                 "type '{}' declares '{}' with a fold of its own, and '{}' is one of the keys that \
                  describe a record: they are fixed and stay on their claim whatever a type says. \
@@ -1274,7 +1270,9 @@ fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
                 declared.name,
                 field.key,
                 field.key,
-                DESCRIBING_KEYS.join(", ")
+                keys::written_by(Writer::Label)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
         // **Only the build attaches this behaviour** (rule 360). A caller's type
@@ -2195,13 +2193,13 @@ mod tests {
     /// ordinary key under a counter.
     #[test]
     fn a_describing_key_keeps_its_fold_against_a_callers_declaration() {
-        for key in DESCRIBING_KEYS {
+        for key in keys::written_by(Writer::Label) {
             for field in [Field::summing(key), Field::new(key, ValueType::Text)] {
                 let refused = validate_type(&DeclaredType::new("pantry", vec![field]))
                     .expect_err("a caller's fold over a describing key is refused");
                 assert!(
                     matches!(&refused, MemoryError::InvalidType(said)
-                        if DESCRIBING_KEYS.iter().all(|named| said.contains(named))),
+                        if keys::written_by(Writer::Label).all(|named| said.contains(named))),
                     "{key}: the refusal is an invalid type that names all six keys: {refused}"
                 );
             }
@@ -2213,7 +2211,9 @@ mod tests {
         }
         let shipped = DeclaredType::shipped(
             "record-labels",
-            DESCRIBING_KEYS.into_iter().map(Field::describing).collect(),
+            keys::written_by(Writer::Label)
+                .map(Field::describing)
+                .collect(),
         );
         assert!(validate_type(&shipped).is_ok(), "the shipped shape stands");
         let ordinary = DeclaredType::new("pantry", vec![Field::summing("donuts")]);

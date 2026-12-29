@@ -111,7 +111,9 @@ pub fn classes_for_write(
             (Some(WriteClass::Stays), false) => WriteClass::Stays,
             // A key jojobot computes is the thing's own state, so a caller's edit of it
             // on the record that holds it goes on reaching the thing.
-            (Some(WriteClass::Sets), false) if crate::attention::COMPUTED_KEYS.contains(&key) => {
+            (Some(WriteClass::Sets), false)
+                if matches!(writer_of(key), Some(Writer::CheckIn | Writer::Due)) =>
+            {
                 WriteClass::Sets
             }
             (Some(WriteClass::Sets), false) => {

@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::memory::{EntityId, EntityKind};
+use crate::attention;
+use crate::memory::{self, EntityId, EntityKind};
 use crate::request::RequestId;
 
 pub mod operations;
@@ -215,36 +216,19 @@ fn key_shape_ok(key: &str) -> bool {
 ///
 /// An app writes a record's own fields, and a key that means something to
 /// jojobot must not be one an outside writer can set: a guarded key binds an
-/// identity, a reserved key is one jojobot writes itself, a label key says who
+/// identity, a reserved key and jojobot's own are never a caller's, a label key says who
 /// read what, and a key that makes a thing fall due would put the app's words
 /// into what the operator is owed.
 pub fn key_never_granted(key: &str) -> Option<&'static str> {
-    if crate::memory::binds(key) {
-        return Some("a guarded key");
+    let due = attention::due_keys().any(|due| due == key);
+    match memory::writer_of(key) {
+        Some(writer) => writer.never_granted(),
+        None if memory::reserved_key(key) => Some("a reserved key"),
+        None if due || [attention::ENDED, attention::REGARDING].contains(&key) => {
+            Some("a key that makes a thing fall due")
+        }
+        None => None,
     }
-    if crate::memory::reserved_key(key) {
-        return Some("a reserved key");
-    }
-    if [
-        crate::memory::READ_FROM,
-        crate::memory::READ_REF,
-        "starred",
-        "subject",
-        "purpose",
-        "recorded_by",
-    ]
-    .contains(&key)
-    {
-        return Some("a key that labels a record");
-    }
-    if crate::attention::due_keys().any(|due| due == key)
-        || crate::attention::COMPUTED_KEYS.contains(&key)
-        || key == crate::attention::ENDED
-        || key == crate::attention::REGARDING
-    {
-        return Some("a key that makes a thing fall due");
-    }
-    None
 }
 
 impl AppPrincipal {
@@ -688,6 +672,8 @@ mod tests {
             "retracts",
             "read_from",
             "recorded_by",
+            "settings_record",
+            "release_notes_told",
             "runs_out",
             "decide_by",
             "promised_by",

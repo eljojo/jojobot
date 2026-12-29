@@ -8,11 +8,7 @@
 
 use std::collections::BTreeMap;
 
-/// **The key a bot holds to say its role claims name a runtime agent.** The
-/// value `true` sets it. A different identity writes it, never the bot it
-/// binds, as for `claims_role`. The spelling is stored in a fields bag and
-/// nothing outside this process declares it, so a case pins the literal.
-pub const REQUIRES_AGENT: &str = "requires_agent";
+pub use crate::memory::REQUIRES_AGENT;
 
 /// **Whether a role claim is refused for want of an agent.**
 ///

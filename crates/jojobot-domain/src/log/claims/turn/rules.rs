@@ -5,15 +5,15 @@ use jiff::Timestamp;
 
 use super::super::job::SizeMeasure;
 use super::super::prepare::{self, chart::Chart, limits::ClaimSize};
-use super::super::who::{self, Asked};
+use super::super::who::Asked;
 use super::super::{ClaimBody, ClaimEvent, KeyId, RunBots, State};
 use super::Fields;
 use super::laid::{Laid, told};
 use crate::actor::Actor;
 use crate::log::RecordId;
 use crate::memory::{
-    self, EntityId, Fact, FactStatus, MemoryError, Shown, bot_request, capacity, readiness, seats,
-    types::DeclaredType,
+    self, EntityId, Fact, FactStatus, MemoryError, Over, Row, Shown, Writer, bot_request, capacity,
+    readiness, seats, types::DeclaredType,
 };
 
 /// One write, and what it is judged by.
@@ -105,14 +105,14 @@ impl Rules<'_> {
         });
         let bound = self.was.object(&laid.home)?.bound_to.clone();
         let theirs = bound.is_some_and(|app| *self.by != Actor::App(app));
-        let status = bot_request::STATUS_KEYS.into_iter();
-        let mut status = status.filter(|key| theirs && laid.names(key));
-        let key = withdrawn
-            .then_some(bot_request::GENERATION)
-            .or_else(|| status.next())?;
+        let ours = |row: &&Row| match withdrawn {
+            true => row.writer == Writer::Generation,
+            false => row.writer == Writer::BoundApp && theirs && laid.names(row.key),
+        };
+        let row = memory::KEYS.iter().find(ours)?;
         Some(
             self.asked(&self.chart(self.was), &Fields::new())
-                .not_yours(key),
+                .not_yours(row),
         )
     }
 
@@ -142,24 +142,20 @@ impl Rules<'_> {
         // key it sets is moved when the words differ, even if they name what is held. The record
         // number is judged by its name: a bot that writes into a thing does not name it.
         let new = laid.before.is_none();
-        let moved = |key: &&'static str| match *key {
-            key if *caller == laid.handle && memory::CEILINGS.contains(&key) && laid.names(key) => {
-                true
-            }
-            key if key == bot_request::GENERATION => {
-                laid.names(key) && !laid.patch.derived.contains(key)
-            }
-            key => {
+        let moved = |&&Row { key, writer, .. }: &&Row| match writer {
+            Writer::Ceiling(_) if *caller == laid.handle && laid.names(key) => true,
+            Writer::Generation => laid.names(key) && !laid.patch.derived.contains(key),
+            _ => {
                 let (held, named) = (before.get(key), sent.get(key));
                 let other = |value: &String| Some(value) != held;
                 let ends = laid.sets(key) && after.contains_key(key);
-                let by_name = new || ends || key == capacity::RECORD_CAPACITY;
+                let by_name = new || ends || writer == Writer::Ceiling(Over::Claims);
                 held != after.get(key) || by_name && named.is_some_and(other)
             }
         };
         let asked = self.asked(&chart, if new { &sent } else { after });
-        let mut moved = who::guarded().filter(moved);
-        let barred = moved.find_map(|key| asked.bars(key, caller))?;
+        let mut moved = memory::KEYS.iter().filter(moved);
+        let barred = moved.find_map(|row| asked.bars(row, caller))?;
         Some(asked.refuses(barred))
     }
 

@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 
 use crate::memory::completion::{self, Completion, completion};
+pub use crate::memory::{COUNTS_FROM, DUE_ON, LAST_CHECK_IN, OUTCOME};
 
 #[cfg(any(test, feature = "testing"))]
 mod testing;
@@ -62,20 +63,6 @@ pub const ANCHORED_ON: &str = "anchored_on";
 /// date that policy chose.
 pub const ADVANCES_FROM: &str = "advances_from";
 
-/// **The date this cycle counts from.** The rhythm is next due
-/// [`CADENCE_DAYS`] after it, which is the whole of the overdue arithmetic.
-///
-/// It is a STORED date rather than one recomputed on every read, because
-/// recomputing it means reading every check-in ever recorded and folding them
-/// in order — the scan the projection exists to replace. A consuming check-in
-/// moves it; a snooze leaves it exactly where it was, which is how a snoozed
-/// rhythm returns at its own date instead of at a later one.
-///
-/// **The check-in that opens a loop supplies it**, from that check-in's own
-/// date — see [`check_in`]. So no caller ever has to type it, which is what
-/// makes *do not send this key* a rule a caller can actually keep.
-pub const COUNTS_FROM: &str = "counts_from";
-
 /// **The day a snooze lasts until.** A snoozed loop is not owed again before
 /// this day, and on it the loop comes back and is acted on again. The loop
 /// falls due on the later of this day and its own due day, so a snooze never
@@ -89,41 +76,6 @@ pub const COUNTS_FROM: &str = "counts_from";
 /// clear it. It does not move [`COUNTS_FROM`]: the cycle is still not consumed,
 /// so a run after the snooze counts from where the loop was.
 pub const SNOOZED_UNTIL: &str = "snoozed_until";
-
-/// **The day of the last check-in** — what *when did I last do this* reads,
-/// and it is a different question from [`COUNTS_FROM`]. Every check-in writes
-/// it, a snooze included: a snooze is a check-in that recorded a decision, and
-/// a rhythm whose last contact was a snooze has not gone unattended.
-pub const LAST_CHECK_IN: &str = "last_check_in";
-
-/// **What the last check-in found** — one of [`Outcome`]'s three tokens. Its
-/// history is the record the operator asked for: a skipped cycle and a
-/// completed one advance the schedule identically, and this is what tells them
-/// apart afterwards.
-pub const OUTCOME: &str = "outcome";
-
-/// **The day a thing is next due, computed once and stored** —
-/// never read arithmetic-first. A read trusts this key exactly as it trusts
-/// any other; the arithmetic that keeps it current runs at write time, on
-/// whichever write touched one of the [`read_keys`].
-/// See [`day_held_after`].
-///
-/// **Holds a date while [`owed`] answers [`Due::On`], and the day of
-/// the write that left it unreadable while the answer is [`Due::Unreadable`].**
-/// A thing that is owed and cannot say when is late from the day it became so,
-/// and the owed read selects on this key alone, so a thing without it would never
-/// reach the part of the read that sorts the unreadable first. Becoming readable
-/// overwrites the day with the real one, and finishing the thing removes it.
-/// A thing whose answer is `Never` or `NotYetOpened` is not represented by a
-/// value here: the write that leaves it so removes the stale one.
-pub const DUE_ON: &str = "due_on";
-
-/// **The keys jojobot writes on a thing by its own arithmetic**: what a
-/// check-in records and the stored due moment. They are the thing's state, so a
-/// caller's later edit of one on the record that holds it goes on reaching the
-/// thing and is never refused as a key in the other bag
-/// ([`crate::memory::classes_for_write`]).
-pub const COMPUTED_KEYS: [&str; 4] = [OUTCOME, LAST_CHECK_IN, COUNTS_FROM, DUE_ON];
 
 crate::closed_set! {
     /// **What a check-in found, and whether the cycle is consumed.**

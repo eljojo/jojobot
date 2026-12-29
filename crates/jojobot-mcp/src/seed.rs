@@ -178,8 +178,7 @@ pub fn shipped_types() -> Vec<DeclaredType> {
         // stored projection never read them and has nothing to stop reading.
         DeclaredType::shipped(
             "record-labels",
-            jojobot_domain::memory::types::DESCRIBING_KEYS
-                .into_iter()
+            jojobot_domain::memory::written_by(jojobot_domain::memory::Writer::Label)
                 .map(Field::describing)
                 .collect(),
         ),

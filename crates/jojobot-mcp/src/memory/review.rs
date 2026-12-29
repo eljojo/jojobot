@@ -9,7 +9,7 @@
 //! refusal is the one a hand-written due moment gets.
 
 use super::*;
-use jojobot_domain::memory::review;
+use jojobot_domain::memory::{Writer, review, written_by};
 
 type AgedThing = (Entity, jojobot_domain::memory::FieldAges);
 
@@ -37,10 +37,9 @@ impl Jojobot {
         sent: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
     ) -> Option<Answer> {
-        let keys = review::SERVER_WRITTEN_KEYS;
-        let (key, writes) = keys.iter().find_map(|key| {
-            let writes = sent.keys().any(|sent| sent.trim() == *key);
-            (writes || cleared.iter().any(|sent| sent.trim() == *key)).then_some((*key, writes))
+        let (key, writes) = written_by(Writer::Jojobot).find_map(|key| {
+            let writes = sent.keys().any(|sent| sent.trim() == key);
+            (writes || cleared.iter().any(|sent| sent.trim() == key)).then_some((key, writes))
         })?;
         let how = if key == review::SETTINGS_RECORD {
             "jojobot labels the settings records it generates with add_entity or update_entity; a caller's own claim is written with capture."

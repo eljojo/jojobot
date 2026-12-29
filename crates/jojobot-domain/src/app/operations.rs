@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use super::{AppError, AppPrincipal, granted_keys, key_never_granted};
-use crate::memory::{EntityId, EntityKind};
+use crate::memory::{EntityId, EntityKind, Writer, bot_request::same_value, writer_of};
 
 /// **Every operation an app can call at the unstable route.** The list is closed:
 /// the server's start and the route both read it.
@@ -292,25 +292,21 @@ pub fn permit(app: &AppPrincipal, call: &Operation) -> Result<(), AppError> {
             // **A bot request's keys are judged by who the request binds.** The
             // status is the bound app's and the spec is a manager's, so no grant
             // widens either.
-            if on_a_request {
-                if crate::memory::bot_request::STATUS_KEYS.contains(&key.as_str()) {
-                    if !crate::memory::bot_request::same_value(
-                        call.bound_app.as_deref(),
-                        app.id.as_str(),
-                    ) {
-                        return outside(format!(
-                            "the key {key:?} is the status of a bot request, which only the app \
-                             named in its bound_app writes"
-                        ));
-                    }
-                } else if crate::memory::bot_request::SPEC_KEYS.contains(&key.as_str())
-                    || key == crate::memory::bot_request::GENERATION
-                {
+            let bound = || same_value(call.bound_app.as_deref(), app.id.as_str());
+            match writer_of(key) {
+                Some(Writer::BoundApp) if on_a_request && !bound() => {
                     return outside(format!(
-                        "the key {key:?} is the spec of a bot request, which only a manager \
-                         above its target writes"
+                        "the key {key:?} is the status of a bot request, which only the app named \
+                         in its bound_app writes"
                     ));
                 }
+                Some(Writer::Spec | Writer::Generation) if on_a_request => {
+                    return outside(format!(
+                        "the key {key:?} is the spec of a bot request, which only a manager above \
+                         its target writes"
+                    ));
+                }
+                _ => {}
             }
             if let Some(why) = key_never_granted(key) {
                 return outside(format!("the key {key:?} is {why} and no app may set it"));

@@ -314,7 +314,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         // nothing more here; the server writes it and shows it only while the
         // session that wrote it is live.
         "bot" => vec![
-            Field::pointing_at("reports_to", super::EntityKind::BOT),
+            Field::naming(super::REPORTS_TO),
             Field::new(WORKING_ON, ValueType::Reference),
         ],
         // **Who the operator is**, held on the instance's own `topic` record
@@ -331,7 +331,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         // built as a project's is. **The instance's list ADDS words and need not
         // repeat the shipped five**, which a project's list must hold.
         "topic" => vec![
-            Field::pointing_at("operator", super::EntityKind::PERSON),
+            Field::naming(super::OPERATOR),
             Field {
                 list: true,
                 ..Field::pointing_at(super::OPERATOR_POSTERS, super::EntityKind::BOT)

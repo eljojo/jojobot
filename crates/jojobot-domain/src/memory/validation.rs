@@ -319,28 +319,9 @@ pub fn reserved_key(key: &str) -> bool {
 /// Internal accounts still carry their reserved markers and bookkeeping keys.
 pub fn copied_read_key(kind: Option<EntityKind>, key: &str) -> bool {
     reserved_key(key)
-        || review::SERVER_WRITTEN_KEYS.contains(&key.trim())
+        || writer_of(key.trim()) == Some(Writer::Jojobot)
         || (entries::places_its_records(kind) && entries::is_minted_key(key))
 }
-
-/// **Where a machine-read claim was read**, and it is required on one.
-///
-/// The system that was read — an app, a service, a statement. It is a field on
-/// the claim rather than an edge because a claim carries ONE edge, and spending
-/// it here would forbid the claim from also saying where it happened or who it
-/// is about.
-pub const READ_FROM: &str = "read_from";
-
-/// **What was read there**, when the reader has a handle for it: a reference,
-/// an id, a line. Optional — the system is what a later reader needs to go
-/// back to, and refusing a claim for want of an identifier would push an agent
-/// to file it as a guess, which is the answer this provenance exists to stop.
-pub const READ_REF: &str = "read_ref";
-
-/// **Why a claim was archived**, when the archive said. It rides on the archived
-/// record's own fields and never reaches the thing, and it leaves the claim's
-/// details as they were.
-pub const ARCHIVE_REASON: &str = "archive_reason";
 
 /// **A claim read out of a system of record has to say which one.**
 ///

@@ -228,22 +228,18 @@ async fn a_merge_that_widens_a_ceiling_is_refused_to_a_filler_known_by_its_run()
 async fn an_app_creation_that_sets_only_copied_read_keys_makes_nothing() {
     const APP: &str = "springfield-maker";
     let grant: OperationSpec = serde_json::from_value(json!({
-        "operation": "add_entity", "kinds": ["role"],
-        "keys": ["watch_state", "settings_record"]
+        "operation": "add_entity", "kinds": ["list"],
+        "keys": ["watch_state", "order"]
     }))
     .expect("a grant the server can hold");
     let (story, token) = Story::begin_serving_an_app("bot:marge", APP, vec![grant]).await;
     let creation = |sets: Value| {
-        json!({"kind": "role", "handle": "delta", "name": "Delta",
+        json!({"kind": "list", "handle": "delta", "name": "Delta",
                "source": "the maker", "sets": sets})
     };
 
     let (status, refused) = story
-        .app_calls(
-            &token,
-            "add_entity",
-            creation(json!({"settings_record": "true"})),
-        )
+        .app_calls(&token, "add_entity", creation(json!({"order": "1"})))
         .await;
     assert_eq!(status, 409, "{refused}");
     assert_eq!(refused["refused"]["status"], "blocked", "{refused}");
@@ -252,7 +248,7 @@ async fn an_app_creation_that_sets_only_copied_read_keys_makes_nothing() {
         .app_calls(&token, "add_entity", creation(json!({"watch_state": "ok"})))
         .await;
     assert_eq!(status, 200, "{made}");
-    assert_eq!(made["handle"], "role:delta", "{made}");
+    assert_eq!(made["handle"], "list:delta", "{made}");
 }
 
 /// **A value equal to the build's default is no echo once the operator changed

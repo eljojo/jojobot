@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::actor::Actor;
-use crate::log::claims::State;
 use crate::log::claims::tests::{Thing, apply, body, claim, created, object, state_of, write};
-use crate::log::claims::{ClaimEvent, ObjectBody};
+use crate::log::claims::{ClaimEvent, ObjectBody, State, prepare};
 use crate::memory::{
-    CLAIMS_ROLE, MAX_CHAIN, RULE_SEATS, THOUGHT_BODY_CAP, marked_stored_handle, named_in,
+    CLAIMS_ROLE, GENERATION, KEYS, MAX_CHAIN, OPERATOR, OPERATOR_POSTERS, RECORD_CAPACITY,
+    REPORTS_TO, REQUIRES_AGENT, RULE_SEATS, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP,
+    THOUGHT_CAPACITY, marked_stored_handle, named_in,
 };
-use crate::session::role_agent::REQUIRES_AGENT;
 
 const ALPHA: &str = "bot:alpha";
 const BETA: &str = "bot:beta";
@@ -62,7 +62,7 @@ fn world() -> State {
 /// Who of everybody may write `key` on `thing`, when the write leaves `named` under it.
 fn takers(state: &State, thing: &str, key: &str, named: &str, creating: bool) -> Vec<&'static str> {
     let thing = EntityId(thing.into());
-    let key = guarded().find(|held| *held == key).expect("a guarded key");
+    let row = memory::row(key).expect("a key of the table");
     let runs = BTreeMap::new();
     let chart = Chart::new(state, &[], &runs);
     let asked = Asked {
@@ -72,7 +72,7 @@ fn takers(state: &State, thing: &str, key: &str, named: &str, creating: bool) ->
         named: named_in(&thing, &[(key.to_string(), named.to_string())].into()),
         creating,
     };
-    let bars = |bot: &str| asked.bars(key, &EntityId(bot.into()));
+    let bars = |bot: &str| asked.bars(row, &EntityId(bot.into()));
     let mut bots = EVERYBODY.to_vec();
     bots.retain(|bot| bars(bot).is_none());
     bots.sort();
@@ -216,6 +216,171 @@ fn the_head_is_the_top_of_the_assistants_chain() {
     assert_eq!(posters(&state), [ASSISTANT]);
 }
 
+/// **Every key of the table, and what everybody hears who writes it.** The words are the stored ones
+/// and stand here in the order of the rows, so a row that moves, or changes its word, its writer or
+/// what it names, is red here. `gamma` wrote into the thread and the place, and nobody is the
+/// operator yet.
+#[test]
+fn every_row_says_who_writes_its_key() {
+    let mut state = world();
+    apply(&mut state, &write("r-5", INSTANCE_RECORD, OPERATOR, 2, ""));
+    let (thread, place, kappa) = (
+        "thread:milhouse-moves",
+        "place:leftorium",
+        "bot-request:kappa",
+    );
+    for thing in [thread, place] {
+        let event = created(&format!("{thing}-f1"), claim("f1", thing, "a note", 1));
+        let by = Some(Actor::Bot(EntityId(GAMMA.into())));
+        let _ = state.apply(&crate::log::Event::new("", 0, by, event));
+    }
+    let mut all = EVERYBODY.to_vec();
+    all.sort();
+    let but_gamma: Vec<_> = (all.iter().copied()).filter(|bot| *bot != GAMMA).collect();
+    let (above, head) = (vec![ALPHA, BETA], vec![ASSISTANT]);
+    let claims = vec![ALPHA, ASSISTANT, BETA];
+    let (all, none) = (|| all.clone(), Vec::new);
+    let open = || [all(), all(), all(), all(), all()];
+    let request = |on: Vec<&'static str>| [all(), all(), all(), all(), on];
+    const GUARDED: Option<&str> = Some("a guarded key");
+    const DUE: Option<&str> = Some("a key that makes a thing fall due");
+    let (kept, dropped, refused) = ((false, false), (true, true), (false, true));
+    //   (the keys; who may write them on a bot, a thread, a place, the instance and a request;
+    //    whether a copy is dropped, and refused where it is not; why no app is granted them)
+    let itself = || [but_gamma.clone(), all(), all(), all(), all()];
+    let thoughts = || [but_gamma.clone(), above.clone(), all(), all(), all()];
+    type Told<'a> = (
+        &'a [&'a str],
+        [Vec<&'a str>; 5],
+        (bool, bool),
+        Option<&'a str>,
+    );
+    let table: Vec<Told> = vec![
+        (&["thought_capacity"], thoughts(), kept, GUARDED),
+        (
+            &["record_capacity"],
+            [but_gamma.clone(), claims.clone(), claims, all(), all()],
+            kept,
+            GUARDED,
+        ),
+        (&["thought_body_cap"], itself(), kept, GUARDED),
+        (&["thought_ages_after_runs"], thoughts(), kept, GUARDED),
+        (
+            &["rule_seats", "claims_role", "requires_agent"],
+            itself(),
+            kept,
+            GUARDED,
+        ),
+        (
+            &["reports_to"],
+            [above.clone(), none(), none(), none(), above.clone()],
+            kept,
+            GUARDED,
+        ),
+        (
+            &["operator_posters"],
+            [all(), all(), all(), head, all()],
+            kept,
+            GUARDED,
+        ),
+        (&["operator"], open(), kept, GUARDED),
+        (
+            &[
+                "observed_state",
+                "observed_generation",
+                "runtime_ref",
+                "last_result",
+            ],
+            request(none()),
+            kept,
+            None,
+        ),
+        (&["generation"], request(none()), kept, None),
+        (&["target_bot"], request(none()), kept, None),
+        (
+            &["desired", "machine", "model", "bound_app"],
+            request(above.clone()),
+            kept,
+            None,
+        ),
+        (
+            &[
+                "defragged_at",
+                "review_mark",
+                "settings_record",
+                "engine_record",
+                "release_notes_told",
+                "archive_reason",
+            ],
+            open(),
+            dropped,
+            Some("a key that only jojobot writes"),
+        ),
+        (
+            &["outcome", "last_check_in", "counts_from"],
+            open(),
+            kept,
+            DUE,
+        ),
+        (&["due_on"], open(), refused, DUE),
+        (
+            &[
+                "read_from",
+                "read_ref",
+                "starred",
+                "subject",
+                "purpose",
+                "recorded_by",
+            ],
+            open(),
+            kept,
+            Some("a key that labels a record"),
+        ),
+    ];
+    let told: Vec<&str> = table.iter().flat_map(|(keys, ..)| *keys).copied().collect();
+    let rows: Vec<&str> = KEYS.iter().map(|row| row.key).collect();
+    assert_eq!(rows, told);
+    let named = KEYS.iter().filter_map(|row| Some((row.key, row.names?)));
+    let kinds = [
+        ("reports_to", EntityKind::BOT),
+        ("operator", EntityKind::PERSON),
+        ("target_bot", EntityKind::BOT),
+    ];
+    assert_eq!(named.collect::<Vec<_>>(), kinds);
+    for (keys, who, copied, grant) in &table {
+        for key in *keys {
+            let on = |thing| takers(&state, thing, key, "", false);
+            let may = [GAMMA, thread, place, INSTANCE_RECORD, kappa].map(on);
+            assert_eq!(&may, who, "{key}");
+            let sent = [key.to_string()];
+            let refused = prepare::server_written_key(&sent, &BTreeSet::new()).is_some();
+            let dropped = memory::copied_read_key(None, key);
+            assert_eq!((dropped, refused), *copied, "{key}");
+            assert_eq!(crate::app::key_never_granted(key), *grant, "{key}");
+        }
+    }
+    // Two sorts that no bot writes on a request, and one that is fixed once set: each says whose.
+    let runs = BTreeMap::new();
+    let chart = Chart::new(&state, &[], &runs);
+    let asked = Asked {
+        chart: &chart,
+        home: &object(kappa),
+        thing: &EntityId(kappa.into()),
+        named: None,
+        creating: false,
+    };
+    for (keys, whose) in [
+        (table[8].0, "the bound_app of"),
+        (table[9].0, "jojobot works it out"),
+        (table[10].0, "fixed once set"),
+    ] {
+        for key in keys {
+            let said = asked.not_yours(memory::row(key).expect("a key of the table"));
+            assert!(said.to_string().contains(whose), "{key}: {said}");
+        }
+    }
+}
+
 /// **A ceiling binds the bots that write into the thing.** `gamma` wrote a claim of the thread, so
 /// the bots above it set its ceilings; the assistant sets the one on its claims whatever it wrote.
 /// The claim that set a ceiling makes no writer, and a thread nobody wrote into binds nobody.
@@ -322,7 +487,8 @@ fn a_refusal_of_a_place_in_the_chart_fits_the_act() {
             named: named_in(&thing, &[(key.to_string(), named.to_string())].into()),
             creating,
         };
-        let barred = asked.bars(key, &EntityId(DELTA.into()));
+        let row = memory::row(key).expect("a key of the table");
+        let barred = asked.bars(row, &EntityId(DELTA.into()));
         asked.refuses(barred.expect("delta may not")).to_string()
     };
     let bare = "make it without reports_to";

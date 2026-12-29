@@ -4,7 +4,8 @@
 
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::memory::types::{DESCRIBING_KEYS, DeclaredType, Field, Fold, ValueType};
+use jojobot_domain::memory::types::{DeclaredType, Field, Fold, ValueType};
+use jojobot_domain::memory::{Writer, written_by};
 use serde_json::json;
 
 /// A pantry as an older build kept it: the describing `key` with a fold of its
@@ -26,7 +27,7 @@ fn stored_pantry(key: &str) -> DeclaredType {
 /// same calls over a clean stored type fit the thing, and the view agrees.**
 #[tokio::test]
 async fn a_stored_type_with_a_describing_key_answers_recall_by_type() {
-    for key in DESCRIBING_KEYS {
+    for key in written_by(Writer::Label) {
         let (jojobot, world) = handler_staged();
         ensure(&jojobot, "thing:tau").await;
         jojobot

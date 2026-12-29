@@ -1,7 +1,7 @@
 //! **The text a caller reads names the keys that label a claim** (rule 466), so a
 //! declaration of one is not a surprise the refusal has to explain.
 
-use jojobot_domain::memory::types::DESCRIBING_KEYS;
+use jojobot_domain::memory::{Writer, written_by};
 
 /// **Every key the domain fixes is in the description of the argument that
 /// takes the keys**, so a seventh one added to the domain fails here until the
@@ -12,7 +12,7 @@ fn the_keys_argument_names_every_key_that_describes_a_record() {
     let said = schema["properties"]["fields"]["description"]
         .as_str()
         .expect("the keys argument has a description");
-    for key in DESCRIBING_KEYS {
+    for key in written_by(Writer::Label) {
         assert!(said.contains(key), "{key} is not named: {said}");
     }
 }

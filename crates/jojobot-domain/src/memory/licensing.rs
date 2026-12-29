@@ -2,64 +2,12 @@
 
 use super::*;
 
-/// **The key a bot's own capacity is read from** — an ordinary field, folded
-/// like any other. No bot carries one until somebody writes it, and a bot
-/// with none is uncapped: the same "nothing computes without the key" rule
-/// every other carrier in this store already follows.
-pub const THOUGHT_CAPACITY: &str = "thought_capacity";
-
-/// **The key a thought's own body cap is read from** — folded exactly like
-/// [`THOUGHT_CAPACITY`], on the container that holds the room rather than on
-/// the thought itself. A container that writes it is bound by it wherever
-/// it is set. A container that never wrote it is bound by
-/// [`DEFAULT_THOUGHT_BODY_CAP`] only if it carries a [`THOUGHT_CAPACITY`]:
-/// the default is part of what a capacity means, never a rule on a thing
-/// that has no room.
-pub const THOUGHT_BODY_CAP: &str = "thought_body_cap";
-
 /// **The cap a container's room enforces when it carries a
 /// [`THOUGHT_CAPACITY`] and has never written [`THOUGHT_BODY_CAP`] of its
 /// own.** The operator's choice, not a structural constant — a container may
 /// still widen or narrow it, subject to the same self-ceiling rule
 /// [`THOUGHT_CAPACITY`] carries.
 pub const DEFAULT_THOUGHT_BODY_CAP: usize = 200;
-
-/// **The key a bot's own boot seats are read from** — an ordinary field,
-/// folded like [`THOUGHT_CAPACITY`]. It is how many of the bot's marked rules
-/// one boot carries. A bot with none carries [`crate::text::CARRIED_RULES`].
-pub const RULE_SEATS: &str = "rule_seats";
-
-/// **The key naming the role a bot claims at every boot.** An ordinary field,
-/// folded like [`RULE_SEATS`]. A boot that names no `claim` claims this role
-/// as if it had; a bot with none boots as it always did. A bot cannot give
-/// itself a role, for the reason it cannot raise its own ceiling.
-pub const CLAIMS_ROLE: &str = "claims_role";
-
-/// **The key a bot's own ageing threshold is read from** — an ordinary field,
-/// folded like [`THOUGHT_CAPACITY`], on the thing that holds the room. It is
-/// how many runs a thought may go untouched before it ages out of the count.
-/// A bot with none ages on [`AGES_AFTER_RUNS`]. A bot cannot set its own, for
-/// the reason it cannot raise its own capacity: a ceiling that its holder can
-/// move is no ceiling.
-pub const THOUGHT_AGES_AFTER_RUNS: &str = "thought_ages_after_runs";
-
-/// **The key a bot's manager is written under.** The chart is a chain of these.
-pub const REPORTS_TO: &str = "reports_to";
-
-/// **The release notes a bot has been told**, by id, a comma list on the bot. Only
-/// jojobot writes it: the start pass after a note reaches the bot's box, and the
-/// creation of a bot, which is told every note its build ships (rule 493). It lives
-/// on the bot rather than in the box, so a quarantine or a box repair cannot undo
-/// it. The spelling is stored and nothing outside this process declares it.
-pub const RELEASE_NOTES_TOLD: &str = "release_notes_told";
-
-/// **The key that names the operator**, on the instance's own record. It decides
-/// whose box operator mail lands in. The spelling is stored in a fields bag and
-/// nothing outside this process declares it, so a case pins the literal.
-pub const OPERATOR: &str = "operator";
-
-/// The instance list of bots permitted to post to its operator.
-pub const OPERATOR_POSTERS: &str = "operator_posters";
 
 /// **The identity the build ships and every instance boots**, the operator's
 /// assistant. The handle is written whole because the bright-line gate reads
@@ -77,27 +25,6 @@ pub fn is_the_assistant(writer: &EntityId) -> bool {
 /// guarded on. The spelling is a handle a person typed once, and nothing outside
 /// this process declares it, so a case pins the literal.
 pub const INSTANCE_RECORD: &str = "topic:instance";
-
-/// **The keys that bind the bots they are read off**: a room, seats, a role. Who may write each is
-/// an arm of the one rule in `log/claims/who.rs`, and nothing a caller can reach (rule 360).
-pub const CEILINGS: [&str; 7] = [
-    THOUGHT_CAPACITY,
-    capacity::RECORD_CAPACITY,
-    THOUGHT_BODY_CAP,
-    THOUGHT_AGES_AFTER_RUNS,
-    RULE_SEATS,
-    CLAIMS_ROLE,
-    crate::session::role_agent::REQUIRES_AGENT,
-];
-
-/// The guarded keys of the chart, and of who the operator is.
-pub const OF_THE_CHART: [&str; 3] = [REPORTS_TO, OPERATOR_POSTERS, OPERATOR];
-
-/// **Whether a key binds a ceiling or the chart on every kind.** The keys of a bot request mean
-/// something on a request alone, so a record that sets one is no setting of a ceiling.
-pub fn binds(key: &str) -> bool {
-    CEILINGS.contains(&key) || OF_THE_CHART.contains(&key)
-}
 
 /// **Whether a fold, served as handles, names `subject` as its manager.** The
 /// one comparison every store's question "does anything report to this" makes,
@@ -190,13 +117,6 @@ pub fn named_in(subject: &EntityId, written: &BTreeMap<String, String>) -> Optio
     named.and_then(|value| manager_in(value))
 }
 
-/// **The keys a fold is served with the handle they name**: the manager a bot
-/// reports to, and who the operator is. Each holds the permanent id of an entity,
-/// and a licence is judged on handles, so two folds are only comparable once both
-/// are served. Without it a resend of the value a key holds reads as a change,
-/// because the stored fold names an id and the patch names the handle.
-pub const SERVED_KEYS: [&str; 3] = [REPORTS_TO, OPERATOR, bot_request::TARGET_BOT];
-
 /// **The id a stored field value names**, with the mention mark taken off. A
 /// store keeps the permanent id of the entity a field names, bare under a key
 /// declared a reference and behind [`mention::MARK`] under any other, and the
@@ -211,22 +131,21 @@ pub(super) fn stored_id(stored: &str) -> EntityId {
     )
 }
 
-/// **A fold served with its manager and its operator as the handles they answer
-/// to today.** A store keeps the permanent id of the entity a field names, and
+/// **A fold served with a handle under each key whose row names a kind**, the one the
+/// thing answers to today. A store keeps the permanent id of the entity a field names, and
 /// the chart is judged in handles, so every fold handed to a chart question passes
-/// through here first, in every store. The lookup is the store's own, since only
-/// it holds the table of ids; `handle_of` is asked once for each of
-/// [`SERVED_KEYS`] the fold holds. A fold that holds
-/// none comes back as it was. An id that nothing wears is the lookup's to keep as
-/// written.
+/// through here first. Without it a resend of the value a key holds reads as a
+/// change, because the stored fold names an id and the patch names the handle.
+/// An id that nothing wears is the lookup's to keep as written.
 pub fn with_manager_served(
     fold: &BTreeMap<String, String>,
     mut handle_of: impl FnMut(&EntityId) -> EntityId,
 ) -> BTreeMap<String, String> {
     let mut served = fold.clone();
-    for key in SERVED_KEYS {
-        if let Some(stored) = fold.get(key) {
-            served.insert(key.to_string(), handle_of(&stored_id(stored)).to_string());
+    for row in KEYS.iter().filter(|row| row.names.is_some()) {
+        if let Some(stored) = fold.get(row.key) {
+            let named = handle_of(&stored_id(stored));
+            served.insert(row.key.to_string(), named.to_string());
         }
     }
     served

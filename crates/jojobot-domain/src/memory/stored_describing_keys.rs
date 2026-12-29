@@ -31,8 +31,7 @@ fn stored_pantry(key: &str, fold: Fold) -> DeclaredType {
 fn record_labels() -> DeclaredType {
     DeclaredType::shipped(
         "record-labels",
-        types::DESCRIBING_KEYS
-            .into_iter()
+        super::written_by(super::Writer::Label)
             .map(Field::describing)
             .collect(),
     )
@@ -70,7 +69,7 @@ fn a_query_carrying_a_stored_type_with_a_describing_key_is_not_refused() {
     };
     let (a, b, c) = valid(&clean);
     assert!(a.is_ok() && b.is_ok() && c.is_ok(), "{a:?} {b:?} {c:?}");
-    for key in types::DESCRIBING_KEYS {
+    for key in super::written_by(super::Writer::Label) {
         for fold in [Fold::Newest, Fold::Sum] {
             let (a, b, c) = valid(&stored_pantry(key, fold));
             assert!(a.is_ok(), "search answers_type, {key} as {fold:?}: {a:?}");
@@ -83,7 +82,7 @@ fn a_query_carrying_a_stored_type_with_a_describing_key_is_not_refused() {
 /// **The fold is the key's own before any declaration is asked.**
 #[test]
 fn a_describing_key_folds_as_describing_over_any_stored_declaration() {
-    for key in types::DESCRIBING_KEYS {
+    for key in super::written_by(super::Writer::Label) {
         let stored = [record_labels(), stored_pantry(key, Fold::Sum)];
         assert_eq!(types::fold_of(key, &stored), Fold::Describes, "{key}");
     }

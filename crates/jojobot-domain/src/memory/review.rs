@@ -8,11 +8,8 @@
 //! it: the recall argument, the shipped view and the boot's front page all call
 //! this one function (rule 498).
 
+pub use super::keys::{DEFRAGGED_AT, REVIEW_MARK, SETTINGS_RECORD};
 use super::{EntityId, Fact, FactStatus, FieldAges, Provenance};
-
-/// A record generated to carry settings, never a caller's authored claim.
-/// Kept on the record alone, so the label never becomes one of the settings.
-pub const SETTINGS_RECORD: &str = "settings_record";
 
 /// Label a generated settings claim after the caller's keys have been screened.
 pub fn settings_fields(
@@ -60,29 +57,6 @@ fn plain_generated_shape(fact: &Fact) -> bool {
             fact.sets.contains(key) || key == DEFRAGGED_AT || key == crate::attention::DUE_ON
         })
 }
-
-/// **The key the stamp is stored under**, a moment on the thing. Computed by
-/// jojobot when defrag writes, and never written by a caller. The spelling is
-/// stored with every stamp and nothing outside this process declares it, so a
-/// case pins the literal.
-pub const DEFRAGGED_AT: &str = "defragged_at";
-
-/// **The label on the one record that marks a thing reviewed**, a field of that
-/// record and never of the thing. Written by jojobot when defrag marks a thing,
-/// and never by a caller. The spelling is stored with the record and nothing
-/// outside this process declares it, so a case pins the literal.
-pub const REVIEW_MARK: &str = "review_mark";
-
-/// Keys the server writes on accounts of its own acts. A public write drops
-/// copied values; the account writers still mint their own after that boundary.
-pub const SERVER_WRITTEN_KEYS: [&str; 6] = [
-    DEFRAGGED_AT,
-    REVIEW_MARK,
-    SETTINGS_RECORD,
-    super::capacity::ENGINE_RECORD,
-    super::RELEASE_NOTES_TOLD,
-    super::ARCHIVE_REASON,
-];
 
 /// **Whether a record is a thing's review mark**, by its fields. The mark holds
 /// no content a reader chose to keep, so it takes no slot under a record ceiling

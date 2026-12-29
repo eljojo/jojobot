@@ -5,44 +5,13 @@
 //! should run; its status says what runs. Who may write each is an arm of the one
 //! rule in `log/claims/who.rs`, never a route.
 
+use super::keys::RUNTIME_REF;
+pub use super::keys::{BOUND_APP, DESIRED, GENERATION, MACHINE, MODEL, OBSERVED_STATE, TARGET_BOT};
+
 /// **The kind of a request**, as it spells in a handle. A handle is stored and
 /// nothing outside this process declares the spelling, so a case pins the
 /// literal.
 pub const KIND: &str = "bot-request";
-
-/// The bot the request is for. Fixed once the request exists.
-pub const TARGET_BOT: &str = "target_bot";
-/// Whether the bot should run: `running` or `stopped`.
-pub const DESIRED: &str = "desired";
-/// The machine the bot should run on.
-pub const MACHINE: &str = "machine";
-/// The model the bot should run with.
-pub const MODEL: &str = "model";
-/// The name of the one app that reports on the request.
-pub const BOUND_APP: &str = "bound_app";
-/// **The generation of the spec**, worked out by jojobot and never sent. A write
-/// of any spec key raises it.
-pub const GENERATION: &str = "generation";
-
-/// What the bound app saw running.
-pub const OBSERVED_STATE: &str = "observed_state";
-/// The generation the bound app last acted on.
-pub const OBSERVED_GENERATION: &str = "observed_generation";
-/// The app's own reference to what it started.
-pub const RUNTIME_REF: &str = "runtime_ref";
-/// How the app's last attempt ended.
-pub const LAST_RESULT: &str = "last_result";
-
-/// The keys a manager above the target writes.
-pub const SPEC_KEYS: [&str; 5] = [TARGET_BOT, DESIRED, MACHINE, MODEL, BOUND_APP];
-
-/// The keys only the bound app writes.
-pub const STATUS_KEYS: [&str; 4] = [
-    OBSERVED_STATE,
-    OBSERVED_GENERATION,
-    RUNTIME_REF,
-    LAST_RESULT,
-];
 
 /// **Whether a subject is a bot request**, read off its handle. The handle is
 /// what the stores hand the check, and a case without the loaded kind set can
@@ -93,10 +62,9 @@ pub fn same_value(held: Option<&str>, written: &str) -> bool {
 pub fn spec_of(
     fold: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<String, String> {
-    SPEC_KEYS
-        .iter()
+    super::keys::written_by(super::Writer::Spec)
         .filter_map(|key| {
-            let value = fold.get(*key)?.trim();
+            let value = fold.get(key)?.trim();
             (!value.is_empty()).then(|| (key.to_string(), value.to_string()))
         })
         .collect()

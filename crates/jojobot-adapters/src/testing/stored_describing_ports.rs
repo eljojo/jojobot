@@ -1,8 +1,8 @@
 //! Historical declarations through the log, with current writes through Writes.
 use super::log_harness::LogHarness;
 use jiff::civil::date;
-use jojobot_domain::memory::types::{self, DeclaredType, Field, Fold, ValueType};
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::types::{DeclaredType, Field, Fold, ValueType};
+use jojobot_domain::memory::{EntityId, NewEntity, Writer, writer_of, written_by};
 use jojobot_domain::testing::*;
 
 /// Imported declarations bypass today's declaration guard, as an old store does.
@@ -38,10 +38,7 @@ fn stored_pantry(key: &str, fold: Fold) -> DeclaredType {
 fn record_labels() -> DeclaredType {
     DeclaredType::shipped(
         "record-labels",
-        types::DESCRIBING_KEYS
-            .into_iter()
-            .map(Field::describing)
-            .collect(),
+        written_by(Writer::Label).map(Field::describing).collect(),
     )
 }
 
@@ -64,7 +61,7 @@ async fn bake(memory: &LogHarness, handle: &str, said: &str, fields: &[(&str, &s
     fact.sets = fact
         .fields
         .keys()
-        .filter(|k| !types::DESCRIBING_KEYS.contains(&k.as_str()))
+        .filter(|k| writer_of(k) != Some(Writer::Label))
         .cloned()
         .collect();
     memory
@@ -82,7 +79,7 @@ async fn bake(memory: &LogHarness, handle: &str, said: &str, fields: &[(&str, &s
 /// Sabotage: let a stored counter declaration override the describing-key fold.
 #[tokio::test]
 async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
-    for key in types::DESCRIBING_KEYS {
+    for key in written_by(Writer::Label) {
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         stored_type(&memory, record_labels()).await;
         stored_type(&memory, stored_pantry(key, Fold::Sum)).await;
@@ -123,7 +120,7 @@ async fn a_stored_counter_on_a_describing_key_does_not_fold_onto_the_thing() {
 #[tokio::test]
 async fn declaring_a_describing_key_is_refused_and_a_stored_type_redeclared_without_it_lands() {
     let memory = LogHarness::boot(&Default::default(), &[]).await;
-    for key in types::DESCRIBING_KEYS {
+    for key in written_by(Writer::Label) {
         for fold in [Fold::Newest, Fold::Sum] {
             let refused = memory
                 .writes
@@ -132,7 +129,7 @@ async fn declaring_a_describing_key_is_refused_and_a_stored_type_redeclared_with
                 .expect_err("a describing key keeps its fold");
             let said = refused.to_string();
             assert!(
-                types::DESCRIBING_KEYS.iter().all(|k| said.contains(k)),
+                written_by(Writer::Label).all(|k| said.contains(k)),
                 "{key} as {fold:?} is refused without naming all six: {said}"
             );
         }

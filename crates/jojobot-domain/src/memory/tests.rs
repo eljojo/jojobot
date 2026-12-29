@@ -588,7 +588,7 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
         );
     }
     // Except a key jojobot computes: a caller's edit of it goes on reaching.
-    for computed in crate::attention::COMPUTED_KEYS {
+    for computed in written_by(Writer::CheckIn).chain(written_by(Writer::Due)) {
         assert_eq!(
             class_of(
                 &[(computed, WriteClass::Sets)],

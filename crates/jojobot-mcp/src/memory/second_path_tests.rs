@@ -200,14 +200,20 @@ async fn c1_a_list_that_names_a_folded_thing_is_refused() {
     assert_eq!(listed["status"], "blocked", "{listed}");
 }
 
-async fn an_apps_creation_with_only_a_label_is_refused(world: World) {
-    let spec = serde_json::from_value(json!({
-        "name": "alpha", "operations": [
-            {"operation": "add_entity", "kinds": ["thing"], "keys": ["settings_record"]}
-        ]
-    }))
-    .expect("a spec");
-    let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).expect("a grant");
+/// A key that only jojobot writes is refused when the grant is made. The order of a list is jojobot's
+/// too, and a copy of it is dropped when the app calls.
+async fn an_apps_creation_with_only_a_copied_key_is_refused(world: World) {
+    let grant = |kind: &str, key: &str| {
+        let spec = serde_json::from_value(json!({
+            "name": "alpha", "operations": [
+                {"operation": "add_entity", "kinds": [kind], "keys": [key]}
+            ]
+        }));
+        AppPrincipal::from_spec(&spec.expect("a spec"), &"a".repeat(64))
+    };
+    let refused = grant("thing", "settings_record").expect_err("jojobot's own key");
+    assert!(refused.to_string().contains("settings_record"), "{refused}");
+    let app = grant("list", "order").expect("a grant");
     let call = Call {
         handler: world.jojobot.clone(),
         app,
@@ -216,8 +222,8 @@ async fn an_apps_creation_with_only_a_label_is_refused(world: World) {
             grant: "add_entity".into(),
             received_at: "2026-09-01T00:00:00Z".into(),
         },
-        body: json!({"kind": "thing", "handle": "gamma", "name": "Gamma",
-            "source": "fixture", "sets": {"settings_record": "true"}}),
+        body: json!({"kind": "list", "handle": "gamma", "name": "Gamma",
+            "source": "fixture", "sets": {"order": "1"}}),
     };
     let answer = run(Op::AddEntity, call).await;
     assert!(
@@ -226,19 +232,19 @@ async fn an_apps_creation_with_only_a_label_is_refused(world: World) {
     );
     let made = world.jojobot.reads.list_entities(None);
     assert!(
-        !made.iter().any(|thing| thing.id.as_str() == "thing:gamma"),
+        !made.iter().any(|thing| thing.id.as_str() == "list:gamma"),
         "{answer:?}"
     );
 }
 
 #[tokio::test]
-async fn c2_an_apps_creation_with_only_a_label_is_refused() {
-    an_apps_creation_with_only_a_label_is_refused(in_memory()).await;
+async fn c2_an_apps_creation_with_only_a_copied_key_is_refused() {
+    an_apps_creation_with_only_a_copied_key_is_refused(in_memory()).await;
 }
 
 #[tokio::test]
-async fn c2_an_apps_creation_with_only_a_label_is_refused_over_the_real_store() {
-    an_apps_creation_with_only_a_label_is_refused(real_store("second-path-app").await).await;
+async fn c2_an_apps_creation_with_only_a_copied_key_is_refused_over_the_real_store() {
+    an_apps_creation_with_only_a_copied_key_is_refused(real_store("second-path-app").await).await;
 }
 
 #[tokio::test]

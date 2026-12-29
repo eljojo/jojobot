@@ -21,7 +21,7 @@ use super::super::{
 use super::candidates;
 use super::chart::Chart;
 use crate::log::RecordId;
-use crate::log::claims::who::{self, Asked, Barred};
+use crate::log::claims::who::{Asked, Barred};
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
 use crate::memory::{self, EntityId, FactId, MemoryError, Shown, WriteClass, capacity};
@@ -605,24 +605,24 @@ fn refuses_the_keys_it_brings(
         false => &onto,
     };
     let mut barred = Vec::new();
-    for key in who::guarded().filter(|key| judged.contains_key(*key)) {
-        match side(key).bars(key, caller) {
+    for row in (memory::KEYS.iter()).filter(|row| judged.contains_key(row.key)) {
+        match side(row.key).bars(row, caller) {
             // A merge that would invert the chart is the chart's own refusal.
             Some(Barred::Cycle(manager)) => {
                 return Some(memory::chart_cycle(survivor, &manager, true));
             }
-            Some(Barred::NotYours { key, who, say }) => barred.push((key, who, say)),
+            Some(Barred::NotYours { who, say, .. }) => barred.push((row, who, say)),
             None => {}
         }
     }
     let (first, allowed, who) = barred.first()?;
-    let keys: Vec<_> = barred.iter().map(|(key, ..)| *key).collect();
     // **The route of taking the keys off the duplicate is named only when it
     // opens**: the clear meets the same licence, asked of the duplicate.
-    let clear_opens = keys.iter().all(|key| from.bars(key, caller).is_none());
+    let clear_opens = (barred.iter()).all(|(row, ..)| from.bars(row, caller).is_none());
+    let keys: Vec<_> = barred.iter().map(|(row, ..)| row.key).collect();
     let keys = keys.join(", ");
     let ask = match allowed.is_empty() {
-        true if *first == memory::REPORTS_TO => ". Then merge again",
+        true if first.writer == memory::Writer::Chart => ". Then merge again",
         true => "",
         false => ". Ask one who may to make this merge",
     };
@@ -630,7 +630,7 @@ fn refuses_the_keys_it_brings(
         "'{folded}' carries {keys}, and merging it into '{survivor}' would write that there: \
          {who}{ask}"
     );
-    if side(first).thing == folded {
+    if side(first.key).thing == folded {
         say = format!(
             "'{folded}' is a bot request and carries {keys}, which no bot may move onto \
              '{survivor}': its target_bot is fixed, jojobot writes its generation and the bound app \

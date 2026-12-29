@@ -34,8 +34,7 @@ pub(super) mod patch;
 mod rename;
 
 use super::{ClaimEvent, ObjectId, State};
-use crate::attention;
-use crate::memory::{self, Edge, EntityId, FactPatch, MemoryError, types::DeclaredType};
+use crate::memory::{self, Edge, EntityId, FactPatch, MemoryError, Writer, types::DeclaredType};
 pub use limits::{BootFloor, BootSize, ClaimSize, PURPOSE_FILING_MAX, refuses_boot, widest_stamp};
 pub use merge::{
     MergePlan, MergeRequest, merge_staged_events, prepare_merge,
@@ -154,7 +153,8 @@ pub fn server_written_key<'a>(
         .into_iter()
         .map(|key| key.trim())
         .find(|key| {
-            (*key == attention::DUE_ON || memory::review::SERVER_WRITTEN_KEYS.contains(key))
+            let writer = memory::writer_of(key);
+            matches!(writer, Some(Writer::Due | Writer::Jojobot))
                 && !derived.iter().any(|computed| computed.trim() == *key)
         })
         .map(str::to_string)

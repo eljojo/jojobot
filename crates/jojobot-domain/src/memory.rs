@@ -80,6 +80,8 @@ mod claim;
 #[cfg(any(test, feature = "testing"))]
 pub use crate::testing::NewFact;
 pub use claim::*;
+pub mod keys;
+pub use keys::*;
 mod licensing;
 pub use licensing::*;
 mod room;
