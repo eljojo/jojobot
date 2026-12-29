@@ -1145,10 +1145,7 @@ impl Jojobot {
         };
         let mut request = CallToolRequestParams::new(verb.to_string()).with_arguments(map.clone());
         arguments::aliases::accept_names(&mut request);
-        if let Some(refused) = self
-            .unimplemented_arguments(&request)
-            .or_else(|| self.missing_arguments(&request))
-        {
+        if let Some(refused) = self.argument_refusal(&request) {
             panic!("{verb}: no caller can send this: {}", text_of(&refused));
         }
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());

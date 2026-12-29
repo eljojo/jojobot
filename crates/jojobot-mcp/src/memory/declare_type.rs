@@ -156,7 +156,7 @@ pub struct DeclareTypeArgs {
     pub(crate) fields: Vec<FieldArgs>,
     // **Not published, and never read** (rules 634 and 636): a type's rule is not
     // offered. A call that sends one is refused before the verb runs
-    // (`unimplemented_arguments`); the field stays so the test literals that spell
+    // (`argument_refusal`); the field stays so the test literals that spell
     // it keep compiling.
     #[allow(dead_code)]
     #[serde(default)]

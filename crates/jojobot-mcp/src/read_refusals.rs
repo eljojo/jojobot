@@ -112,7 +112,7 @@ async fn a_refusal_a_read_verb_earns_does_not_say_a_write_was_skipped() {
         "recall, an argument it does not implement",
         advice(
             &jojobot
-                .unimplemented_arguments(
+                .argument_refusal(
                     &rmcp::model::CallToolRequestParams::new("recall").with_arguments(
                         serde_json::json!({"subject": "person:milhouse", "flavour": "x"})
                             .as_object()

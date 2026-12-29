@@ -343,7 +343,7 @@ fn search_lean_setting_replaces_the_published_argument_and_refuses_it() {
     );
     let refused = json_of(
         &jojobot
-            .unimplemented_arguments(&request)
+            .argument_refusal(&request)
             .expect("the old argument is unknown"),
     );
     assert_eq!(refused["status"], "blocked");

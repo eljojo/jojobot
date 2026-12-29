@@ -55,31 +55,15 @@ fn definition<'a>(
     root.get("$defs")?.as_object()?.get(name)
 }
 
-/// **What one schema node publishes**, following the indirection a nested
-/// struct is emitted through.
-///
-/// schemars writes an optional struct field as `anyOf` of a `$ref` into
-/// `$defs` and a null branch, and a required one as the `$ref` alone. Both
-/// arrive here, and so does the plain inline object; each is the same question
-/// — which names does this level have — asked one hop further away.
-///
-/// `None` means this node describes no set of names: a string, a number, or a
-/// shape nothing here knows how to follow. The two are not distinguished on
-/// the call path, because a caller cannot act on the difference; they are
-/// distinguished by the coverage test, which is where an unfollowable shape
-/// has to go red.
-fn fields<'a>(
-    node: &'a serde_json::Value,
-    root: &'a serde_json::Map<String, serde_json::Value>,
-    depth: usize,
-) -> Option<&'a serde_json::Map<String, serde_json::Value>> {
-    shape(node, root, depth)?.get("properties")?.as_object()
+/// What a nested object publishes, also used by the coverage check to distinguish
+/// a scalar from a schema shape the walk cannot follow.
+#[cfg(test)]
+fn fields<'a>(node: &'a serde_json::Value, root: &'a Object, depth: usize) -> Option<&'a Object> {
+    published(shape(node, root, depth)?)
 }
 
-/// **The object schema a node describes**, the one that carries `properties`
-/// and, beside them, `required`. [`fields`] reads the first and the gate for a
-/// missing argument reads the second, by the same walk, so what a level
-/// publishes and what it requires cannot be read from two different nodes.
+/// Resolve an inline object, an optional object or a list element to the node
+/// that holds its properties and required names together.
 fn shape<'a>(
     node: &'a serde_json::Value,
     root: &'a serde_json::Map<String, serde_json::Value>,
@@ -111,16 +95,16 @@ fn shape<'a>(
         .find_map(|branch| shape(branch, root, depth + 1))
 }
 
-/// One place a call can name an argument: the call itself, or a sub-object
-/// inside it. Each is judged against the names its own schema publishes.
-struct Level {
-    /// The path a refusal names it by — empty at the top level, where the
-    /// verb's own name is what the caller sees.
+type Object = serde_json::Map<String, serde_json::Value>;
+
+/// An object with an argument fault. Paths identify nested objects and list
+/// elements. A level that needs no repair does not enter the answer.
+struct Level<'a> {
     path: String,
-    /// What this level publishes, in schema order.
-    takes: Vec<String>,
-    /// What the caller sent here that this level does not have.
-    unknown: Vec<String>,
+    takes: Option<&'a Object>,
+    requires: Vec<&'a str>,
+    unknown: Vec<&'a str>,
+    missing: Vec<&'a str>,
 }
 
 /// **The argument a verb takes where agents have been seen to send another
@@ -138,8 +122,8 @@ pub(crate) const MEANS: &[(&str, &str, &str)] = &[("recall", "subjects", "subjec
 fn meant_by(
     verb: &str,
     sent: &str,
-    takes: &[String],
-    arguments: &serde_json::Map<String, serde_json::Value>,
+    takes: Option<&Object>,
+    arguments: &Object,
 ) -> Option<&'static str> {
     MEANS
         .iter()
@@ -153,222 +137,118 @@ fn meant_by(
                     .is_some_and(serde_json::Value::is_string)
         })
         .map(|(_, _, meant)| *meant)
-        .filter(|meant| takes.iter().any(|t| t == meant))
+        .filter(|meant| takes.is_some_and(|names| names.contains_key(*meant)))
         .filter(|meant| !arguments.contains_key(*meant))
 }
 
-impl Level {
-    /// How a refusal names one of this level's arguments: bare at the top,
-    /// and qualified below it, because `weight` alone sends a caller looking
-    /// at the wrong level.
-    fn naming(&self, argument: &str) -> String {
-        if self.path.is_empty() {
-            argument.to_string()
-        } else {
-            format!("{}.{argument}", self.path)
-        }
+/// A flat path names the argument precisely, even inside a list of objects.
+fn qualified(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+impl Level<'_> {
+    fn names<'a>(&'a self, arguments: &'a [&str]) -> impl Iterator<Item = String> + 'a {
+        arguments.iter().map(|name| qualified(&self.path, name))
     }
 
-    /// What this level does take, said the way its own reader needs it.
     fn offering(&self) -> String {
-        match (self.path.as_str(), self.takes.is_empty()) {
-            ("", true) => "it takes no arguments at all".to_string(),
-            ("", false) => format!("it takes: {}", self.takes.join(", ")),
-            (path, true) => format!("{path} takes no arguments at all"),
-            (path, false) => format!("{path} takes: {}", self.takes.join(", ")),
+        let at = if self.path.is_empty() {
+            "it"
+        } else {
+            &self.path
+        };
+        let takes = self
+            .takes
+            .into_iter()
+            .flat_map(|names| names.keys().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !self.missing.is_empty() {
+            format!(
+                "{at} requires: {}, and takes: {takes}",
+                self.requires.join(", ")
+            )
+        } else if takes.is_empty() {
+            format!("{at} takes no arguments at all")
+        } else {
+            format!("{at} takes: {takes}")
         }
     }
 }
 
-/// Every level of the call that was handed a name it does not have, outermost
-/// first, each carrying what it does take. A level the caller got entirely
-/// right is left out.
-fn unimplemented(
-    sent: &serde_json::Map<String, serde_json::Value>,
-    here: &serde_json::Map<String, serde_json::Value>,
-    root: &serde_json::Map<String, serde_json::Value>,
+/// Compare sent names with the published shape, and required names with what
+/// was sent. Null counts as sent. Open maps and scalar values have no child
+/// schema to check. The current object precedes its children in the answer.
+fn inspect<'a>(
+    sent: &'a Object,
+    here: &'a Object,
+    root: &'a Object,
     path: &str,
-    found: &mut Vec<Level>,
+    faults: &mut Vec<Level<'a>>,
 ) {
-    let mut level = Level {
-        path: path.to_string(),
-        takes: here.keys().cloned().collect(),
-        unknown: Vec::new(),
-    };
-    let mut deeper = Vec::new();
-    for (name, value) in sent {
-        let Some(node) = here.get(name) else {
-            level.unknown.push(name.clone());
+    let takes = published(here);
+    let required = here
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str);
+    let missing: Vec<_> = required
+        .clone()
+        .filter(|key| !sent.contains_key(*key))
+        .collect();
+    let unknown: Vec<_> = sent
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !takes.is_some_and(|names| names.contains_key(*key)))
+        .collect();
+    if !missing.is_empty() || !unknown.is_empty() {
+        faults.push(Level {
+            path: path.to_string(),
+            takes,
+            requires: required.collect(),
+            unknown,
+            missing,
+        });
+    }
+    let Some(takes) = takes else { return };
+    for (key, value) in sent {
+        if !value.is_object() && !value.is_array() {
+            continue;
+        }
+        let Some(inner) = takes.get(key).and_then(|node| shape(node, root, 0)) else {
             continue;
         };
-        // A sub-object is judged only when the caller sent one and the schema
-        // describes one. Anything else is a value, and values are the
-        // deserializer's business.
-        let Some(names) = fields(node, root, 0) else {
-            continue;
-        };
-        let below = if path.is_empty() {
-            name.clone()
-        } else {
-            format!("{path}.{name}")
-        };
+        let below = qualified(path, key);
         match value {
-            serde_json::Value::Object(inner) => deeper.push((inner, names, below)),
-            // **A list element is a level too.** A caller names arguments
-            // inside one exactly as inside a sub-object, so it is judged
-            // against the same names — every element of a list shares one
-            // shape, which is why one set of names serves them all. The index
-            // rides the path, because a caller fixing a list of five needs to
-            // know which element to look at.
-            serde_json::Value::Array(items) => {
-                for (at, item) in items.iter().enumerate() {
-                    if let Some(inner) = item.as_object() {
-                        deeper.push((inner, names, format!("{below}[{at}]")));
+            serde_json::Value::Object(object) => inspect(object, inner, root, &below, faults),
+            serde_json::Value::Array(list) => {
+                for (index, value) in list.iter().enumerate() {
+                    if let Some(object) = value.as_object() {
+                        inspect(object, inner, root, &format!("{below}[{index}]"), faults);
                     }
                 }
             }
             _ => {}
         }
     }
-    // Outermost first: a caller reads the level they typed at before the one
-    // inside it.
-    if !level.unknown.is_empty() {
-        found.push(level);
-    }
-    for (inner, names, below) in deeper {
-        unimplemented(inner, names, root, &below, found);
-    }
-}
-
-/// One place a call left out an argument its schema requires.
-struct Gap {
-    /// The path a refusal names it by — empty at the top level.
-    path: String,
-    /// What this level requires, and what it takes at all, in schema order.
-    requires: Vec<String>,
-    takes: Vec<String>,
-    /// What the caller left out here.
-    missing: Vec<String>,
-}
-
-impl Gap {
-    fn naming(&self, argument: &str) -> String {
-        if self.path.is_empty() {
-            argument.to_string()
-        } else {
-            format!("{}.{argument}", self.path)
-        }
-    }
-
-    /// What this level requires and takes, said the way its own reader needs it.
-    fn offering(&self) -> String {
-        let at = if self.path.is_empty() {
-            "it".to_string()
-        } else {
-            self.path.clone()
-        };
-        format!(
-            "{at} requires: {}, and takes: {}",
-            self.requires.join(", "),
-            self.takes.join(", ")
-        )
-    }
-}
-
-/// Every level of the call that left out an argument its schema requires,
-/// outermost first. A level the caller got entirely right is left out.
-///
-/// **The same walk as [`unimplemented`], asked of `required` instead of
-/// `properties`**, so a sub-object or a list element is judged exactly where a
-/// name inside it would be.
-fn absent(
-    sent: &serde_json::Map<String, serde_json::Value>,
-    here: &serde_json::Map<String, serde_json::Value>,
-    root: &serde_json::Map<String, serde_json::Value>,
-    path: &str,
-    found: &mut Vec<Gap>,
-) {
-    let requires: Vec<String> = here
-        .get("required")
-        .and_then(|required| required.as_array())
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(|name| name.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let takes: Vec<String> = here
-        .get("properties")
-        .and_then(|properties| properties.as_object())
-        .map(|properties| properties.keys().cloned().collect())
-        .unwrap_or_default();
-    let missing: Vec<String> = requires
-        .iter()
-        .filter(|name| !sent.contains_key(name.as_str()))
-        .cloned()
-        .collect();
-    let mut deeper = Vec::new();
-    if let Some(properties) = here.get("properties").and_then(|p| p.as_object()) {
-        for (name, value) in sent {
-            let Some(node) = properties.get(name) else {
-                continue;
-            };
-            let Some(inner) = shape(node, root, 0) else {
-                continue;
-            };
-            let below = if path.is_empty() {
-                name.clone()
-            } else {
-                format!("{path}.{name}")
-            };
-            match value {
-                serde_json::Value::Object(object) => deeper.push((object, inner, below)),
-                serde_json::Value::Array(items) => {
-                    for (at, item) in items.iter().enumerate() {
-                        if let Some(object) = item.as_object() {
-                            deeper.push((object, inner, format!("{below}[{at}]")));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    if !missing.is_empty() {
-        found.push(Gap {
-            path: path.to_string(),
-            requires,
-            takes,
-            missing,
-        });
-    }
-    for (object, inner, below) in deeper {
-        absent(object, inner, root, &below, found);
-    }
 }
 
 impl Jojobot {
-    /// The refusal a call earns by naming an argument its verb does not
-    /// implement, or `None` when every argument is one the verb has.
-    ///
-    /// **Nothing has run when this answers.** It is checked before dispatch, so
-    /// a refused call has written nothing — which is the half that matters: a
-    /// refusal that still created the entity would have fixed the message and
-    /// kept the bug.
-    ///
-    /// A verb this server does not serve is not this check's business and
-    /// passes through to the router, which owns that answer.
-    pub(crate) fn unimplemented_arguments(
-        &self,
-        request: &CallToolRequestParams,
-    ) -> Option<Answer> {
-        let arguments = request.arguments.as_ref()?;
-        // **A type's rule is not offered in this release** (rules 634 and 636). The
-        // argument is no longer published, so the general refusal below would
-        // answer; this one says why, and names nothing else to try.
-        if request.name == "declare_type"
-            && arguments
+    /// The argument gate runs before dispatch. It names all faults in one
+    /// answer so a caller can repair the next call without reading the schema.
+    /// The router owns the answer for a verb it does not serve.
+    pub(crate) fn argument_refusal(&self, request: &CallToolRequestParams) -> Option<Answer> {
+        let empty = Object::new();
+        let sent = request.arguments.as_ref().unwrap_or(&empty);
+        let verb = request.name.as_ref();
+        // A type's rule is not offered in this release (rules 634 and 636).
+        if verb == "declare_type"
+            && sent
                 .get("must")
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|rule| !rule.trim().is_empty())
@@ -378,99 +258,61 @@ impl Jojobot {
                  call again will not change the answer."
             )));
         }
-        let tool = self.tool_router.get(&request.name)?;
+        let tool = self.tool_router.get(verb)?;
         let root = &tool.input_schema;
-        let empty = serde_json::Map::new();
-        let top = published(root).unwrap_or(&empty);
         let mut levels = Vec::new();
-        unimplemented(arguments, top, root, "", &mut levels);
+        inspect(sent, root, root, "", &mut levels);
         if levels.is_empty() {
             return None;
         }
-        // **Both halves, because a caller acts on both.** Which argument was
-        // not understood — by its path, so a name inside a sub-object does not
-        // send them looking at the wrong level — and what the level that met it
-        // does take, so the next call is one they can write without going back
-        // to the schema.
-        let named = levels
+
+        let unknown = levels
             .iter()
-            .flat_map(|level| level.unknown.iter().map(|name| level.naming(name)))
+            .flat_map(|level| level.names(&level.unknown))
             .collect::<Vec<_>>()
             .join(", ");
+        let missing = levels
+            .iter()
+            .flat_map(|level| level.names(&level.missing))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut faults = Vec::new();
+        let code = if unknown.is_empty() {
+            "InvalidArguments"
+        } else {
+            faults.push(format!("does not implement {unknown}"));
+            "UnknownArgument"
+        };
+        if !missing.is_empty() {
+            faults.push(format!("needs {missing}"));
+        }
+        let faults = faults.join(" and ");
         let takes = levels
             .iter()
             .map(Level::offering)
             .collect::<Vec<_>>()
             .join("; ");
-        // **The argument that means what was sent, when one is known.** Said
-        // beside the list of what the verb takes, so the caller does not have
-        // to choose among them.
+        // Suggest a replacement only at the root, where the verb and its
+        // published arguments establish what the caller could have meant.
         let means = levels
             .iter()
             .filter(|level| level.path.is_empty())
             .flat_map(|level| {
                 level.unknown.iter().filter_map(|name| {
-                    meant_by(&request.name, name, &level.takes, arguments)
-                        .map(|meant| format!("{} takes `{name}` as `{meant}`.", request.name))
+                    meant_by(verb, name, level.takes, sent)
+                        .map(|meant| format!(" {verb} takes `{name}` as `{meant}`."))
                 })
             })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let means = if means.is_empty() {
-            means
-        } else {
-            format!(" {means}")
-        };
+            .collect::<String>();
         Some(crate::answer::refuse(
-            "UnknownArgument",
+            code,
             format!(
-                "{NOTHING_RAN}. {} does not implement {named} — {takes}.{means} An argument this \
-             surface does not have is refused rather than dropped, because a call that quietly \
-             ignored it would report success for work it did not do. Send the call again without \
-             it, or use the argument above that means what you meant.",
-                request.name,
+                "{NOTHING_RAN}. {verb} {faults} — {takes}.{means} Send the call again with the \
+                 required arguments and remove or replace any argument the verb does not take."
             ),
             None,
             serde_json::json!({}),
         ))
-    }
-}
-
-impl Jojobot {
-    /// **The refusal a call earns by leaving out an argument its verb
-    /// requires**, or `None` when every required argument is there.
-    ///
-    /// Without this the parameter layer turns the call back with its own words,
-    /// which name the missing field and nothing else — no way forward, and a
-    /// session that read them gave up on the verb. This answers the way the
-    /// gate above does: blocked, nothing written, what is missing and what the
-    /// verb takes. It runs after that gate, so an argument the verb does not
-    /// have is named first.
-    pub(crate) fn missing_arguments(&self, request: &CallToolRequestParams) -> Option<Answer> {
-        let tool = self.tool_router.get(&request.name)?;
-        let root = &tool.input_schema;
-        let empty = serde_json::Map::new();
-        let sent = request.arguments.as_ref().unwrap_or(&empty);
-        let mut levels = Vec::new();
-        absent(sent, root, root, "", &mut levels);
-        if levels.is_empty() {
-            return None;
-        }
-        let named = levels
-            .iter()
-            .flat_map(|level| level.missing.iter().map(|name| level.naming(name)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let takes = levels
-            .iter()
-            .map(Gap::offering)
-            .collect::<Vec<_>>()
-            .join("; ");
-        Some(misused(format!(
-            "{NOTHING_RAN}. {} needs {named} — {takes}. A call without an argument the \
-             verb requires is refused rather than guessed at. Send the call again with it.",
-            request.name,
-        )))
     }
 }
 
@@ -524,7 +366,7 @@ mod tests {
             "source": "user-named", "details": "the one off the gravel bike", "sid": "any",
         });
         assert!(
-            advice(jojobot.unimplemented_arguments(&call("add_entity", whole))).contains("details"),
+            advice(jojobot.argument_refusal(&call("add_entity", whole))).contains("details"),
             "the refusal names the argument that was not understood"
         );
 
@@ -534,7 +376,7 @@ mod tests {
         });
         assert!(
             jojobot
-                .unimplemented_arguments(&call("add_entity", implemented))
+                .argument_refusal(&call("add_entity", implemented))
                 .is_none(),
             "a call naming only arguments the verb has passes straight through"
         );
@@ -549,17 +391,17 @@ mod tests {
     async fn a_name_the_table_knows_is_answered_with_the_argument_that_means_it() {
         let jojobot = handler();
         for (verb, sent, meant) in MEANS.iter().chain(aliases::NAMES) {
-            let said = advice(jojobot.unimplemented_arguments(&call(
-                verb,
-                serde_json::json!({ *sent: "x", "sid": "any" }),
-            )));
+            let said = advice(
+                jojobot
+                    .argument_refusal(&call(verb, serde_json::json!({ *sent: "x", "sid": "any" }))),
+            );
             assert!(
                 said.contains(&format!("`{sent}` as `{meant}`")),
                 "{verb} sent {sent}, and the refusal has to say it is {meant}: {said}"
             );
         }
         // No row: no clause. The clause is the only backticked text in the refusal.
-        let unknown = advice(jojobot.unimplemented_arguments(&call(
+        let unknown = advice(jojobot.argument_refusal(&call(
             "recall",
             serde_json::json!({ "zzz": "x", "sid": "any" }),
         )));
@@ -568,7 +410,7 @@ mod tests {
             "a guess would be a clause: {unknown}"
         );
         // The right argument is already there beside the wrong one.
-        let both = advice(jojobot.unimplemented_arguments(&call(
+        let both = advice(jojobot.argument_refusal(&call(
             "recall",
             serde_json::json!({ "subjects": "x", "subject": "thing:kettle", "sid": "any" }),
         )));
@@ -600,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_missing_a_required_argument_is_refused_by_name() {
         let jojobot = handler();
-        let said = advice(jojobot.missing_arguments(&call(
+        let said = advice(jojobot.argument_refusal(&call(
             "capture",
             serde_json::json!({
                 "content": "a note", "sid": "any",
@@ -613,7 +455,7 @@ mod tests {
         );
         assert!(
             jojobot
-                .missing_arguments(&call(
+                .argument_refusal(&call(
                     "capture",
                     serde_json::json!({"subject": "person:alpha", "content": "a note", "sid": "any"}),
                 ))
@@ -632,7 +474,7 @@ mod tests {
         let jojobot = handler();
         for tool in ["read_message", "capture"] {
             let said =
-                advice(jojobot.missing_arguments(&call(tool, serde_json::json!({"sid": "any"}))));
+                advice(jojobot.argument_refusal(&call(tool, serde_json::json!({"sid": "any"}))));
             assert!(
                 said.starts_with("Nothing ran"),
                 "{tool} opens with what did not happen to the call: {said}"
@@ -649,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn an_element_missing_a_required_argument_is_named_by_its_place_in_the_list() {
         let jojobot = handler();
-        let said = advice(jojobot.missing_arguments(&call(
+        let said = advice(jojobot.argument_refusal(&call(
             "declare_type",
             serde_json::json!({
                 "name": "service",
@@ -692,7 +534,7 @@ mod tests {
             })
         };
         assert!(
-            advice(jojobot.unimplemented_arguments(&call(
+            advice(jojobot.argument_refusal(&call(
                 "capture",
                 with("inserted_at", "2019-01-01T00:00:00Z")
             )))
@@ -701,7 +543,7 @@ mod tests {
         );
         assert!(
             jojobot
-                .unimplemented_arguments(&call("capture", with("recorded_at", "2022-03-01")))
+                .argument_refusal(&call("capture", with("recorded_at", "2022-03-01")))
                 .is_none(),
             "…and the clock the caller does own still takes a day long past"
         );
@@ -709,7 +551,7 @@ mod tests {
         // `date`, and a caller still sending that word must be told rather than
         // having the day dropped and the claim stamped with today.
         assert!(
-            advice(jojobot.unimplemented_arguments(&call("capture", with("date", "2022-03-01"))))
+            advice(jojobot.argument_refusal(&call("capture", with("date", "2022-03-01"))))
                 .contains("date"),
             "a caller sending the retired name has its day silently discarded"
         );
@@ -732,13 +574,13 @@ mod tests {
             })
         };
         assert!(
-            advice(jojobot.unimplemented_arguments(&call("capture", with("metadata"))))
+            advice(jojobot.argument_refusal(&call("capture", with("metadata"))))
                 .contains("metadata"),
             "the retired name is refused, and the refusal names it"
         );
         assert!(
             jojobot
-                .unimplemented_arguments(&call("capture", with("fields")))
+                .argument_refusal(&call("capture", with("fields")))
                 .is_none(),
             "…and the name that replaced it goes through"
         );
@@ -753,17 +595,14 @@ mod tests {
         };
         assert!(
             advice(
-                jojobot.unimplemented_arguments(&call(
-                    "update_fact",
-                    edit("metadata", "clear_metadata")
-                ))
+                jojobot.argument_refusal(&call("update_fact", edit("metadata", "clear_metadata")))
             )
             .contains("metadata"),
             "the retired names are refused on the edit too"
         );
         assert!(
             jojobot
-                .unimplemented_arguments(&call("update_fact", edit("fields", "clear_fields")))
+                .argument_refusal(&call("update_fact", edit("fields", "clear_fields")))
                 .is_none(),
             "…and their replacements go through"
         );
@@ -786,7 +625,7 @@ mod tests {
     #[tokio::test]
     async fn an_argument_a_sub_object_does_not_implement_is_refused_by_path() {
         let jojobot = handler();
-        let advice = advice(jojobot.unimplemented_arguments(&call(
+        let advice = advice(jojobot.argument_refusal(&call(
             "search",
             serde_json::json!({
                 "query": "the guild",
@@ -805,7 +644,7 @@ mod tests {
 
         assert!(
             jojobot
-                .unimplemented_arguments(&call(
+                .argument_refusal(&call(
                     "search",
                     serde_json::json!({
                         "query": "the guild",
@@ -823,7 +662,7 @@ mod tests {
     /// exactly as a sub-object is: a key inside one that the surface does not
     /// have was dropped by serde and the call answered `ok`.
     ///
-    /// This goes through `unimplemented_arguments` — the walk a call actually
+    /// This goes through `argument_refusal` — the walk a call actually
     /// takes — rather than through `fields`, the helper that reads the schema.
     /// The helper follows a list already; the walk is what did not, so a case
     /// that asked the helper would have been green against the defect.
@@ -834,7 +673,7 @@ mod tests {
     #[tokio::test]
     async fn an_argument_a_list_element_does_not_implement_is_refused_by_path() {
         let jojobot = handler();
-        let advice = advice(jojobot.unimplemented_arguments(&call(
+        let advice = advice(jojobot.argument_refusal(&call(
             "declare_type",
             serde_json::json!({
                 "name": "warranty",
@@ -856,7 +695,7 @@ mod tests {
 
         assert!(
             jojobot
-                .unimplemented_arguments(&call(
+                .argument_refusal(&call(
                     "declare_type",
                     serde_json::json!({
                         "name": "warranty",
@@ -875,7 +714,7 @@ mod tests {
     /// back to the schema to write the next call.
     #[tokio::test]
     async fn the_refusal_names_every_argument_it_did_not_understand() {
-        let advice = advice(handler().unimplemented_arguments(&call(
+        let advice = advice(handler().argument_refusal(&call(
             "capture",
             serde_json::json!({
                 "subject": "person:alpha", "content": "a claim",
@@ -902,12 +741,12 @@ mod tests {
         for door in ["start_here", "ping"] {
             assert!(
                 jojobot
-                    .unimplemented_arguments(&call(door, serde_json::json!({"sid": "any"})))
+                    .argument_refusal(&call(door, serde_json::json!({"sid": "any"})))
                     .is_none(),
                 "{door} turned back the handle every session is told to carry"
             );
             let advice = advice(
-                jojobot.unimplemented_arguments(&call(door, serde_json::json!({"session": "any"}))),
+                jojobot.argument_refusal(&call(door, serde_json::json!({"session": "any"}))),
             );
             assert!(
                 advice.contains("session") && advice.contains("sid"),
@@ -998,7 +837,7 @@ mod tests {
     async fn a_verb_that_does_not_exist_is_left_to_the_router() {
         assert!(
             handler()
-                .unimplemented_arguments(&call("teleport", serde_json::json!({"to": "anywhere"})))
+                .argument_refusal(&call("teleport", serde_json::json!({"to": "anywhere"})))
                 .is_none()
         );
     }

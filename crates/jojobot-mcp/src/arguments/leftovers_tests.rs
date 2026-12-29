@@ -13,7 +13,7 @@ async fn leftovers_subject_lists_are_not_taught_as_a_scalar_subject() {
             .with_arguments(json!({"subjects": subjects}).as_object().unwrap().clone());
         let body = json_of(
             &jojobot
-                .unimplemented_arguments(&call)
+                .argument_refusal(&call)
                 .expect("subjects is not taken"),
         );
         assert_eq!(body["status"], "blocked", "{body}");
@@ -29,7 +29,7 @@ async fn leftovers_subject_lists_are_not_taught_as_a_scalar_subject() {
             .unwrap()
             .clone(),
     );
-    let scalar = json_of(&jojobot.unimplemented_arguments(&scalar).unwrap());
+    let scalar = json_of(&jojobot.argument_refusal(&scalar).unwrap());
     assert!(
         scalar["how_to_proceed"]
             .as_str()
@@ -44,7 +44,7 @@ async fn leftovers_subject_lists_are_not_taught_as_a_scalar_subject() {
             .unwrap()
             .clone(),
     );
-    assert!(jojobot.unimplemented_arguments(&accepted).is_none());
+    assert!(jojobot.argument_refusal(&accepted).is_none());
 }
 
 /// **A call that sends an override argument to a verb that does not publish it
@@ -65,7 +65,7 @@ async fn leftovers_an_override_argument_is_refused_where_it_is_not_published() {
         for argument in ["override_token", "override_reason"] {
             let body = json_of(
                 &jojobot
-                    .unimplemented_arguments(&sent(verb, argument))
+                    .argument_refusal(&sent(verb, argument))
                     .unwrap_or_else(|| panic!("{verb} took {argument}")),
             );
             assert_eq!(body["refusal_code"], "UnknownArgument", "{verb}: {body}");
@@ -87,10 +87,11 @@ async fn leftovers_an_override_argument_is_refused_where_it_is_not_published() {
         "update_fact",
     ] {
         for argument in ["override_token", "override_reason"] {
+            let refusal = jojobot.argument_refusal(&sent(verb, argument));
             assert!(
-                jojobot
-                    .unimplemented_arguments(&sent(verb, argument))
-                    .is_none(),
+                refusal
+                    .as_ref()
+                    .is_none_or(|answer| { json_of(answer)["refusal_code"] == "InvalidArguments" }),
                 "{verb} publishes {argument}"
             );
         }

@@ -176,7 +176,7 @@ async fn the_advice_names_missing_arguments_in_schema_order_and_takes_sorted() {
     let unknown = s.attempt("post_message", json!({"zeta": 1})).await;
     let said = unknown["how_to_proceed"].as_str().unwrap_or_default();
     let takes: Vec<&str> = said
-        .split_once("it takes: ")
+        .split_once("takes: ")
         .and_then(|(_, rest)| rest.split_once('.'))
         .map(|(list, _)| list.split(", ").collect())
         .unwrap_or_default();
@@ -186,10 +186,10 @@ async fn the_advice_names_missing_arguments_in_schema_order_and_takes_sorted() {
     assert_eq!(takes, sorted, "{unknown}");
 }
 
-/// **An unknown name inside an object is named by its path, and it wins over a
-/// missing argument at the level above.**
+/// A refusal names unknown and missing arguments together. An unknown argument
+/// determines the refusal code even when another argument is missing.
 #[tokio::test]
-async fn an_unknown_name_inside_an_object_wins_over_a_missing_one_outside_it() {
+async fn a_refusal_names_unknown_and_missing_arguments_together() {
     let (_story, s) = two_topics().await;
     let mut failed = Vec::new();
     for (path, tool, args) in [
@@ -229,6 +229,27 @@ async fn an_unknown_name_inside_an_object_wins_over_a_missing_one_outside_it() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+
+    let mixed = s
+        .attempt(
+            "capture",
+            json!({"content": "x", "ticks": [
+                {"entry": "list:kappa#f1"},
+                {"entry": "list:kappa#f2", "act": "done", "zeta": 1}
+            ]}),
+        )
+        .await;
+    assert_eq!(mixed["refusal_code"], "UnknownArgument", "{mixed}");
+    let advice = mixed["how_to_proceed"].as_str().expect("refusal advice");
+    assert_eq!(mixed["wrote"], false, "{mixed}");
+    for name in ["subject", "ticks[0].act", "ticks[1].zeta"] {
+        assert!(advice.contains(name), "{advice}");
+    }
+
+    let nullable = s
+        .attempt("recall", json!({"subject": TOPIC, "follow": null}))
+        .await;
+    assert_eq!(nullable["objects"][0]["id"], TOPIC, "{nullable}");
 }
 
 /// **The same id with a list in another order, or with a null where the first

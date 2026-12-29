@@ -796,10 +796,7 @@ impl Jojobot {
             return (Ok(self.finish_answer(refused, call).await.into()), true);
         }
         let aliases = arguments::aliases::accept_names(&mut request);
-        if let Some(refused) = self
-            .unimplemented_arguments(&request)
-            .or_else(|| self.missing_arguments(&request))
-        {
+        if let Some(refused) = self.argument_refusal(&request) {
             return (Ok(self.finish_answer(refused, call).await.into()), true);
         }
         // **A call that carries a `request_id` is looked up before the verb runs**,
