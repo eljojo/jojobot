@@ -47,7 +47,10 @@ async fn a_missing_numbered_mention_offers_the_numbers_held() {
     let offered: std::collections::BTreeSet<_> = candidates
         .iter()
         .map(|candidate| {
-            assert_eq!(candidate.reason, guard::MatchReason::HeldNumber);
+            assert!(matches!(
+                candidate.reason,
+                guard::MatchReason::HeldNumber(_)
+            ));
             candidate.handle.clone()
         })
         .collect();
@@ -152,7 +155,7 @@ async fn a_missing_numbered_mention_in_a_collection_holding_no_number_is_screene
     assert!(
         candidates
             .iter()
-            .all(|candidate| candidate.reason != guard::MatchReason::HeldNumber),
+            .all(|candidate| !matches!(candidate.reason, guard::MatchReason::HeldNumber(_))),
         "no number is held, so none is offered: {candidates:?}"
     );
 }
@@ -210,7 +213,10 @@ async fn a_missing_numbered_mention_under_a_former_collection_handle_offers_the_
     let offered: std::collections::BTreeSet<_> = candidates
         .iter()
         .map(|candidate| {
-            assert_eq!(candidate.reason, guard::MatchReason::HeldNumber);
+            assert!(matches!(
+                candidate.reason,
+                guard::MatchReason::HeldNumber(_)
+            ));
             candidate.handle.clone()
         })
         .collect();
