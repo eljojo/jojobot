@@ -17,12 +17,14 @@ use super::job::{self, BootMeasure, CaptureJob};
 use super::prepare::{self, limits};
 use super::{ClaimEvent, FieldValue, KeyId, RunBots, State};
 use crate::actor::Actor;
-use crate::attention::DUE_ON;
+use crate::attention::{self, DUE_ON};
 use crate::log::projection::{Member, Memory};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
 use crate::memory::bot_request::{self, GENERATION};
-use crate::memory::{self, EntityId, FactAddress, FactPatch, FactStatus, MemoryError, mention};
+use crate::memory::{
+    self, EntityId, FactAddress, FactPatch, FactStatus, MemoryError, WriteClass, mention,
+};
 
 mod code;
 mod engine;
@@ -74,6 +76,10 @@ pub struct Turn<'a> {
     pub by: Actor,
     pub run: Option<RunId>,
     pub at: Timestamp,
+    /// The day it is where the change is made.
+    pub day: Date,
+    /// Whether the last act moved a day that jojobot works out.
+    worked_out: bool,
     /// The actor as the log files it: a bot by its permanent id.
     filed: Actor,
     pub(super) job: CaptureJob,
@@ -146,6 +152,8 @@ impl<'a> Turn<'a> {
             by,
             run,
             at,
+            day: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+            worked_out: false,
             filed,
             job,
             draw,
@@ -252,15 +260,142 @@ impl<'a> Turn<'a> {
         record
     }
 
-    /// **One act, and the number of each request it changes.** The app of a request acts on a new
-    /// number alone, so a spec that changed takes the next one, and so does a number that fell with
-    /// a claim taken back. It is one past the highest ever written, so no number names two specs.
+    /// **A turn of a loop**: what was said of it, and the schedule worked out from the claim that
+    /// says it. They are one act, so the day moves once, on the schedule, and what was said keeps
+    /// who backs it.
+    pub fn check_in(
+        &mut self,
+        thing: &EntityId,
+        said: FactPatch,
+        schedule: impl FnOnce(Option<FactAddress>) -> FactPatch,
+    ) -> Result<RecordId, MemoryError> {
+        let said = self.numbered(|turn| {
+            let said = turn.lay(Voice::Caller, thing, None, said)?;
+            let source = turn.now.fact(&said).map(|fact| fact.address());
+            turn.lay(Voice::Caller, thing, None, schedule(source))?;
+            Ok(said)
+        });
+        self.worked_out = false;
+        said
+    }
+
+    /// **A claim that moves a day jojobot works out is an inference**, and a provenance that the
+    /// write rule refuses stands only when the claim moves one. Which it is shows after the write,
+    /// so `write` is asked again, as an inference. Refused then too, or no day moved, it answers the
+    /// first refusal: what the caller sent. Answers the claim, and whether it moved one.
+    pub fn sourced(
+        &mut self,
+        mut write: impl FnMut(&mut Self, bool) -> Result<RecordId, MemoryError>,
+    ) -> Result<(RecordId, bool), MemoryError> {
+        let start = self.mark();
+        let refused = match write(self, false) {
+            Ok(record) if !self.worked_out => return Ok((record, false)),
+            Err(no) if !no.is("UnsourcedObservation") && !no.is("UnconfirmedPromotion") => {
+                return Err(no);
+            }
+            first => first.err(),
+        };
+        self.back_to(&start);
+        match (write(self, true), refused) {
+            (record, Some(refused)) if record.is_err() || !self.worked_out => Err(refused),
+            (record, _) => Ok((record?, true)),
+        }
+    }
+
+    /// **The day a thing falls due moves with the keys it is worked out from**: an act that writes
+    /// one of them since the event `from` leaves the day on the same claim, or takes off a day that
+    /// nothing sets any more.
+    fn falls_due(&mut self, was: &State, from: usize) -> Result<(), MemoryError> {
+        self.worked_out = false;
+        let carriers = attention::carriers();
+        let read = attention::read_keys(&carriers);
+        let finishes = |subject: &ObjectId, key: &str| {
+            key == memory::kinds::STATUS
+                && memory::kinds::holds_columns(self.now.called(subject).kind_token())
+        };
+        let mut wrote = self.change.events[from..].iter().rev();
+        let Some((record, home)) = wrote.find_map(|event| match &event.payload {
+            ClaimEvent::FieldWritten {
+                record,
+                subject,
+                key,
+                class,
+                ..
+            } => ((read.contains(&key.0) || finishes(subject, &key.0))
+                && memory::reaches_the_thing(*class))
+            .then(|| (record.clone(), subject.clone())),
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        let thing = self.now.called(&home);
+        let (before, after) = (was.fields_read(&home), self.now.fields_read(&home));
+        let words = self
+            .now
+            .fields_of(&EntityId(memory::INSTANCE_RECORD.into()));
+        let day = attention::day_held_after(
+            thing.kind_token(),
+            &carriers,
+            &before,
+            &after,
+            &words.unwrap_or_default(),
+            self.day,
+        );
+        match day {
+            day if day == attention::day_held(&before) => {}
+            Some(day) => {
+                self.worked_out = attention::due_is_derived(&carriers, &after);
+                let held = prepare::patch::held_classes(&self.now, &record).remove(DUE_ON);
+                let class = held.filter(|class| memory::reaches_the_thing(*class));
+                let class = class.unwrap_or(WriteClass::Sets);
+                self.write_key(record, home, DUE_ON, class, day.to_string());
+            }
+            None => {
+                if let Some(held) = self.now.backing_of(&thing)?.remove(DUE_ON) {
+                    let at = FactAddress::new(thing, held.fact);
+                    let clear = FactPatch {
+                        clear_fields: vec![DUE_ON.into()],
+                        ..Default::default()
+                    };
+                    self.lay(Voice::Caller, &at.home, Some(&at), clear)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A key that jojobot works out, on the claim `record`.
+    fn write_key(
+        &mut self,
+        record: RecordId,
+        subject: ObjectId,
+        key: &str,
+        class: WriteClass,
+        value: String,
+    ) {
+        let key = KeyId(key.into());
+        self.admit(vec![ClaimEvent::FieldWritten {
+            ordinal: self.now.next_ordinal(&subject, &key),
+            record,
+            subject,
+            key,
+            class,
+            write: FieldValue::Set(value),
+            targets: Vec::new(),
+        }]);
+    }
+
+    /// **One act, the day its thing falls due, and the number of each request it changes.** The app
+    /// of a request acts on a new number alone, so a spec that changed takes the next one, and so
+    /// does a number that fell with a claim taken back. It is one past the highest ever written, so
+    /// no number names two specs.
     pub(super) fn numbered<T>(
         &mut self,
         act: impl FnOnce(&mut Self) -> Result<T, MemoryError>,
     ) -> Result<T, MemoryError> {
         let (was, from) = (self.now.clone(), self.change.events.len());
         let done = act(self)?;
+        self.falls_due(&was, from)?;
         let touched = self.change.events[from..]
             .iter()
             .filter_map(|event| match &event.payload {
@@ -291,15 +426,7 @@ impl<'a> Turn<'a> {
             let next = (highest.unwrap_or(0) + 1).to_string();
             let live = |held: &super::Record| held.claim.status == FactStatus::Active;
             if self.now.record(&record).is_some_and(live) {
-                self.admit(vec![ClaimEvent::FieldWritten {
-                    record,
-                    ordinal: self.now.next_ordinal(&home, &key),
-                    subject: home,
-                    key,
-                    class: memory::WriteClass::Sets,
-                    write: FieldValue::Set(next),
-                    targets: Vec::new(),
-                }]);
+                self.write_key(record, home, GENERATION, WriteClass::Sets, next);
                 continue;
             }
             let own = std::collections::BTreeSet::from([GENERATION.to_string()]);
@@ -346,37 +473,10 @@ impl<'a> Turn<'a> {
                 .claim
                 .home
                 .clone();
-            let key = KeyId(memory::RETRACTS.to_string());
-            turn.admit(vec![ClaimEvent::FieldWritten {
-                record: record.clone(),
-                ordinal: turn.now.next_ordinal(&home, &key),
-                subject: home,
-                key,
-                class: memory::WriteClass::Own,
-                write: FieldValue::Set(taken_back),
-                targets: Vec::new(),
-            }]);
+            let (own, retracts) = (WriteClass::Own, memory::RETRACTS);
+            turn.write_key(record.clone(), home, retracts, own, taken_back);
             Ok((retracted, record))
         })
-    }
-
-    /// **The day a thing falls due is taken off the claim that holds it**, when nothing on the
-    /// thing sets one any more.
-    pub fn clear_due(&mut self, thing: &EntityId) -> Result<(), MemoryError> {
-        let backing = self.now.backing_of(thing)?;
-        let Some(held) = backing.get(DUE_ON) else {
-            return Ok(());
-        };
-        let carrier = FactAddress::new(thing.clone(), held.fact.clone());
-        let clear_fields = vec![DUE_ON.to_string()];
-        self.edit(
-            &carrier,
-            FactPatch {
-                clear_fields,
-                ..Default::default()
-            },
-        )
-        .map(|_| ())
     }
 
     /// **One write of a claim**: what is said, bound to the things it names, laid over the claim
@@ -452,6 +552,8 @@ impl<'a> Turn<'a> {
     }
 }
 
+#[cfg(test)]
+mod due_tests;
 #[cfg(test)]
 mod numbered_tests;
 #[cfg(test)]

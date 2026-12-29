@@ -125,16 +125,18 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
     }
     let shipped = crate::attention::shipped();
     let carriers: Vec<&dyn crate::attention::Carrier> = shipped.iter().map(AsRef::as_ref).collect();
-    let day: jiff::civil::Date = "2026-12-01".parse().expect("a day");
-    let before = bag(&[("status", "parked"), ("runs_out", "2026-12-01")]);
-    let moved = crate::attention::moved_due_moment_as(
+    let before = bag(&[
+        ("status", "parked"),
+        ("runs_out", "2026-12-01"),
+        ("due_on", "2026-12-01"),
+    ]);
+    let held = crate::attention::day_held_after(
         "work",
         &carriers,
-        Some(day),
         &before,
         &bag(&parked),
         &none,
         "2026-11-21".parse().expect("a day"),
     );
-    assert_eq!(moved, crate::attention::DueMove::Cleared);
+    assert_eq!(held, None);
 }

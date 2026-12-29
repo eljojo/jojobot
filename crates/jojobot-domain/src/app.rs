@@ -252,9 +252,9 @@ pub fn key_never_granted(key: &str) -> Option<&'static str> {
     {
         return Some("a key that labels a record");
     }
-    let carriers = crate::attention::shipped();
-    let refs: Vec<&dyn crate::attention::Carrier> = carriers.iter().map(|c| c.as_ref()).collect();
-    if crate::attention::due_keys(&refs).iter().any(|k| k == key)
+    if crate::attention::due_keys(&crate::attention::carriers())
+        .iter()
+        .any(|k| k == key)
         || crate::attention::COMPUTED_KEYS.contains(&key)
         || key == crate::attention::ENDED
         || key == crate::attention::REGARDING

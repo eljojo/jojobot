@@ -306,134 +306,39 @@ impl Jojobot {
             .map_or(Ok(()), |answer| Err(Refused::Said(answer)))
     }
 
-    /// **What the day a thing falls due becomes**, when the write names a key that sets it.
-    pub(super) fn due_moved(
-        &self,
-        turn: &Turn<'_>,
-        thing: &EntityId,
-        named: &[String],
-        before: &Fields,
-        after: &Fields,
-        today: jiff::civil::Date,
-    ) -> attention::DueMove {
-        let (carriers, kind) = (self.carriers(), thing.kind_token());
-        let mut read = attention::read_keys(&carriers);
-        read.extend(kinds::holds_columns(kind).then(|| kinds::STATUS.to_string()));
-        if !named.iter().any(|key| read.contains(key.trim())) {
-            return attention::DueMove::Unchanged;
-        }
-        let stands = before
-            .get(attention::DUE_ON)
-            .and_then(|day| day.trim().parse().ok());
-        let words = words_of(turn, thing, &[before, after]);
-        attention::moved_due_moment_as(kind, &carriers, stands, before, after, &words, today)
-    }
-
-    /// **A write, and the day it makes the thing fall due.** `write` is asked again from where it
-    /// began with the day beside what it writes, and whether the day is worked out rather than
-    /// sent; a write that ends what was owed takes the day off.
-    pub(super) fn with_its_day(
-        &self,
-        turn: &mut Turn<'_>,
-        thing: &EntityId,
-        named: &[String],
-        before: &Fields,
-        today: jiff::civil::Date,
-        mut write: impl FnMut(
-            &mut Turn<'_>,
-            Option<(jiff::civil::Date, bool)>,
-        ) -> Result<RecordId, MemoryError>,
-    ) -> Result<RecordId, MemoryError> {
-        let start = turn.mark();
-        let record = write(turn, None)?;
-        let has = turn.now.fields_of(thing)?;
-        match self.due_moved(turn, thing, named, before, &has, today) {
-            attention::DueMove::Unchanged => {}
-            attention::DueMove::Cleared => turn.clear_due(thing)?,
-            attention::DueMove::Set(day) => {
-                turn.back_to(&start);
-                return write(
-                    turn,
-                    Some((day, attention::due_is_derived(&self.carriers(), &has))),
-                );
-            }
-        }
-        Ok(record)
-    }
-
     /// **What a call says of a claim, on `thing` or over the claim at `held`**: laid with the words
-    /// that lift what refuses it, with the check-in it turned, and with the day it makes the thing
-    /// fall due. Answers the claim, and whether the day in it is worked out.
-    ///
-    /// **A provenance the write rule refuses stands only when the day this write moves is worked
-    /// out**, which makes it an inference. Which it is shows after the write.
+    /// that lift what refuses it and with the check-in it turned. Answers the claim, and whether it
+    /// moved a day that jojobot works out.
     pub(super) fn laid(
-        &self,
         turn: &mut Turn<'_>,
         (thing, held): (&EntityId, Option<&FactAddress>),
         patch: &mut FactPatch,
-        turned: &mut Option<Fields>,
+        turned: Option<&Fields>,
         lifts: &Lifts,
-        today: jiff::civil::Date,
     ) -> Result<(RecordId, bool), Refused> {
-        let before = turn.now.fields_of(thing).unwrap_or_default();
-        let named = patch.sets.iter().chain(&patch.clear_fields);
-        let named = named.chain(turned.iter().flat_map(Fields::keys));
-        let named: Vec<String> = named.cloned().collect();
         let start = turn.mark();
-        let (mut held_back, mut derives) = (None, false);
-        let record = self.with_its_day(turn, thing, &named, &before, today, |turn, moved| {
-            if let Some((day, worked_out)) = moved {
-                let due = (attention::DUE_ON.to_string(), day.to_string());
-                if let Some(turned) = &mut *turned {
-                    turned.extend([due]);
-                } else {
-                    derives = worked_out;
-                    patch.derived.insert(due.0.clone());
-                    patch.fields.extend([due]);
-                    let worked_out = worked_out.then_some(Provenance::Inference);
-                    patch.provenance = worked_out.or(patch.provenance);
-                }
+        let laid = turn.sourced(|turn, inferred| {
+            if inferred {
+                patch.provenance = Some(Provenance::Inference);
             }
-            let lay = |turn: &mut Turn<'_>, patch: &mut FactPatch| {
-                lifts.over(turn, &start, |turn, lifted| {
-                    if let Some((insisting, label)) = lifted {
-                        patch.needs_override = Some(insisting);
-                        let key = super::needs_override::NEEDS_OVERRIDDEN;
-                        patch.fields.insert(key.to_string(), label);
-                    }
-                    match held {
-                        Some(address) => turn.edit(address, patch.clone()),
-                        None => turn.capture(thing, patch.clone()),
-                    }
-                })
-            };
-            let record = match lay(turn, patch) {
-                Err(refused)
-                    if refused.is("UnsourcedObservation") || refused.is("UnconfirmedPromotion") =>
-                {
-                    turn.back_to(&start);
-                    patch.provenance = Some(Provenance::Inference);
-                    let again = lay(turn, patch);
-                    // What refuses a new claim is the source it did not name.
-                    if again.is_err() && held.is_none() {
-                        return Err(refused);
-                    }
-                    held_back = Some(refused);
-                    again
+            lifts.over(turn, &start, |turn, lifted| {
+                if let Some((insisting, label)) = lifted {
+                    patch.needs_override = Some(insisting);
+                    let key = super::needs_override::NEEDS_OVERRIDDEN;
+                    patch.fields.insert(key.to_string(), label);
                 }
-                laid => laid,
-            }?;
-            if let Some(turned) = &*turned {
-                let source = turn.now.fact(&record).map(|fact| fact.address());
-                turn.capture(thing, schedule(source, patch.recorded_at, turned))?;
-            }
-            Ok(record)
-        })?;
-        match held_back.filter(|_| !derives) {
-            Some(refused) => Err(refused.into()),
-            None => Ok((record, derives)),
-        }
+                let said = patch.clone();
+                match (held, turned) {
+                    (Some(address), _) => turn.edit(address, said),
+                    (None, None) => turn.capture(thing, said),
+                    (None, Some(turned)) => {
+                        let day = said.recorded_at;
+                        turn.check_in(thing, said, |source| schedule(source, day, turned))
+                    }
+                }
+            })
+        });
+        Ok(laid?)
     }
 
     /// **The keys a call sends, put in the patch**: its own fields, the settings, and what an item

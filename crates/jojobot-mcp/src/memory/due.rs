@@ -1,11 +1,4 @@
-//! **The stored due moment, kept current by any write that could move it.**
-//!
-//! `capture` and `update_fact` both call through here after assembling the
-//! fields they are about to write and before committing: if those fields (or
-//! a clear) touch a key any carrier's interface names, this reads the
-//! thing's current fields, projects what they will read once the write
-//! lands, and hands back what should happen to [`attention::DUE_ON`] — set
-//! to a new date, cleared, or left alone.
+//! **The words about the due moment**: which keys set it, and why no caller writes it.
 
 use super::written::{Landed, SentKeys};
 use super::*;
@@ -227,7 +220,7 @@ impl Jojobot {
     /// **The keys a thing of this subject's kind, or a carrier, reads off the
     /// thing**: the keys its kind declares, and the keys that make it fall due.
     fn keys_read_off_a_thing(&self, subject: &EntityId) -> std::collections::BTreeSet<String> {
-        let mut keys = attention::read_keys(&self.carriers());
+        let mut keys = attention::read_keys(&attention::carriers());
         let of_kind = subject.kind();
         let of_kind = of_kind.map(|kind| jojobot_domain::memory::kinds::keys_of(kind.as_token()));
         keys.extend(of_kind.into_iter().flatten().map(|field| field.key));
@@ -266,7 +259,7 @@ impl Jojobot {
         if !writes && !cleared.iter().any(|k| k.trim() == key) {
             return None;
         }
-        let carriers = self.carriers();
+        let carriers = attention::carriers();
         if !writes
             && !carriers
                 .iter()
@@ -426,12 +419,13 @@ mod tests {
             ),
         ] {
             let existing = Some(due.parse().unwrap());
+            let mut before = held.clone();
+            before.insert("due_on".into(), due.into());
             let moved = |incoming: &BTreeMap<String, String>, cleared: &[String]| {
-                attention::moved_due_moment_as(
+                attention::day_held_after(
                     "thing",
                     &carriers,
-                    existing,
-                    &held,
+                    &before,
                     &projected_due_fields(&held, incoming, cleared),
                     &BTreeMap::new(),
                     today,
@@ -442,7 +436,7 @@ mod tests {
                 ("clear_fields", BTreeMap::new(), vec![source.to_string()]),
             ] {
                 let actual = moved(&incoming, &cleared);
-                if actual != attention::DueMove::Cleared {
+                if actual.is_some() {
                     failures.push(format!("{source}/{route}: {actual:?}"));
                 }
             }
@@ -452,7 +446,7 @@ mod tests {
                 .collect();
             replaced.insert("decide_by".into(), "2026-10-01".into());
             let actual = moved(&replaced, &[]);
-            if actual != attention::DueMove::Set(replacement) {
+            if actual != Some(replacement) {
                 failures.push(format!("{source}/replacement: {actual:?}"));
             }
             let ending = if source == "counts_from" {
@@ -463,12 +457,12 @@ mod tests {
                 fields(&[("ended", "delivered")])
             };
             let actual = moved(&ending, &[]);
-            if actual != attention::DueMove::Cleared {
+            if actual.is_some() {
                 failures.push(format!("{source}/ended: {actual:?}"));
             }
             assert_eq!(
                 moved(&fields(&[("note", "unchanged")]), &[]),
-                attention::DueMove::Unchanged,
+                existing,
                 "an unrelated write keeps {source}"
             );
         }

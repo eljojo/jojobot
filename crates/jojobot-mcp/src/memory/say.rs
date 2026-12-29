@@ -236,6 +236,7 @@ impl Jojobot {
 
     /// **The whole decision**, over one State.
     fn said(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Said, String), Refused> {
+        turn.day = asked.today;
         let was = turn.now.clone();
         let Asked {
             mut subject,
@@ -312,14 +313,7 @@ impl Jojobot {
             }
             let one = match blank {
                 true => Err(bad(A_BLANK_ENTRY)),
-                false => self.one_said(
-                    turn,
-                    (&subject, fact),
-                    item.tick,
-                    turned.clone(),
-                    &lifts,
-                    today,
-                ),
+                false => self.one_said(turn, (&subject, fact), item.tick, turned.clone(), &lifts),
             };
             let one = one.map_err(|refused| match form {
                 None => refused,
@@ -360,9 +354,8 @@ impl Jojobot {
         turn: &mut Turn<'_>,
         (subject, mut fact): (&EntityId, FactPatch),
         tick: Option<TickArg>,
-        mut turned: Option<Fields>,
+        turned: Option<Fields>,
         lifts: &Lifts,
-        today: jiff::civil::Date,
     ) -> Result<Written, Refused> {
         let (mut body, mut links) = (Map::new(), None);
         if let Some(tick) = tick {
@@ -385,7 +378,7 @@ impl Jojobot {
         }
         let sent = fact.provenance;
         let at = (subject, None);
-        let (record, worked_out) = self.laid(turn, at, &mut fact, &mut turned, lifts, today)?;
+        let (record, worked_out) = Self::laid(turn, at, &mut fact, turned.as_ref(), lifts)?;
         let mut done = Written {
             body,
             links,

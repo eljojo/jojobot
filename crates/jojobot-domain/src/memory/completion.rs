@@ -7,7 +7,6 @@
 use super::kinds::{self, STATUS};
 use crate::attention::{self, Carrier};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Completion {
@@ -36,10 +35,7 @@ pub fn completion(
     fields: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
 ) -> Completion {
-    static SHIPPED: OnceLock<Vec<Box<dyn Carrier>>> = OnceLock::new();
-    let shipped = SHIPPED.get_or_init(attention::shipped);
-    let asked: Vec<&dyn Carrier> = shipped.iter().map(AsRef::as_ref).collect();
-    completion_with(kind, fields, instance, &asked)
+    completion_with(kind, fields, instance, &attention::carriers())
 }
 
 /// Over a caller's own carriers.

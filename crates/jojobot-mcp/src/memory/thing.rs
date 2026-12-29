@@ -5,7 +5,6 @@
 //! with its box and with the release notes it was told, in the same save.
 
 use jojobot_domain::actor::{Actor, Attribution};
-use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::claims::{State, turn::Turn};
 use jojobot_domain::memory::search::DocScan;
@@ -251,6 +250,7 @@ impl Jojobot {
 
     /// **The whole decision**, over one State.
     fn changed_thing(&self, turn: &mut Turn<'_>, asked: Asked) -> Result<(Left, String), Refused> {
+        turn.day = asked.today;
         let was = turn.now.clone();
         let Asked {
             act,
@@ -466,20 +466,11 @@ impl Jojobot {
                 ..Default::default()
             };
         }
-        let named: Vec<String> = sets.keys().cloned().collect();
-        let before = turn.now.fields_of(thing)?;
-        let record = self.with_its_day(turn, thing, &named, &before, today, |turn, moved| {
-            let due = moved.map(|(day, _)| (attention::DUE_ON.to_string(), day.to_string()));
-            let derived = due.iter().map(|(key, _)| key.clone());
-            let mut claim = claim.clone();
-            claim.derived.extend(derived);
-            claim.fields.extend(due);
-            match &own {
-                Some(own) => turn.edit(own, claim),
-                None if making => turn.first_of_the_made(thing, claim),
-                None => turn.capture(thing, claim),
-            }
-        })?;
+        let record = match &own {
+            Some(own) => turn.edit(own, claim),
+            None if making => turn.first_of_the_made(thing, claim),
+            None => turn.capture(thing, claim),
+        }?;
         let status = sets.get(kinds::STATUS);
         self.points_the_bot(turn, thing, status, today);
         Ok(record)

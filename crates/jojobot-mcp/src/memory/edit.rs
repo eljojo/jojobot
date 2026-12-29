@@ -112,6 +112,7 @@ impl Jojobot {
         turn: &mut Turn<'_>,
         asked: Asked,
     ) -> Result<((Written, crate::changed::Changed), String), Refused> {
+        turn.day = asked.today;
         let was = turn.now.clone();
         let Asked {
             mut patch,
@@ -187,7 +188,7 @@ impl Jojobot {
             .collect();
         let before = was.page_of(home, true);
         let at = (home, Some(&address));
-        let (record, _) = self.laid(turn, at, &mut patch, &mut None, &lifts, today)?;
+        let (record, _) = Self::laid(turn, at, &mut patch, None, &lifts)?;
         for (chunk, key, value) in rest {
             let fields = [(key.to_string(), value)].into();
             turn.edit(

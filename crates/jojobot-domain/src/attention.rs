@@ -33,6 +33,7 @@
 //! handed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use jiff::civil::Date;
 
@@ -107,7 +108,7 @@ pub const OUTCOME: &str = "outcome";
 /// never read arithmetic-first. A read trusts this key exactly as it trusts
 /// any other; the arithmetic that keeps it current runs at write time, on
 /// whichever write touched a key a carrier's [`Carrier::interface`] names.
-/// See [`moved_due_moment`].
+/// See [`day_held_after`].
 ///
 /// **Holds a date while the carrier's own answer is [`Due::On`], and the day of
 /// the write that left it unreadable while the answer is [`Due::Unreadable`].**
@@ -116,10 +117,7 @@ pub const OUTCOME: &str = "outcome";
 /// reach the part of the read that sorts the unreadable first. Becoming readable
 /// overwrites the day with the real one, and finishing the thing removes it.
 /// A thing whose answer is `Never` or `NotYetOpened` is not represented by a
-/// value here. [`moved_due_moment`] says so via [`DueMove::Cleared`] — a write
-/// that clears a key the schedule reads from acts on it and removes the stale
-/// value; a write that only adds or changes field values has nothing in its
-/// own shape to act on it with, since it has no way to take a key off a record.
+/// value here: the write that leaves it so removes the stale one.
 pub const DUE_ON: &str = "due_on";
 
 /// **The keys jojobot writes on a thing by its own arithmetic**: what a
@@ -1158,6 +1156,13 @@ pub fn read_keys(carriers: &[&dyn Carrier]) -> BTreeSet<String> {
     due_keys(carriers).into_iter().chain(beside).collect()
 }
 
+/// [`shipped`], as every question here takes them.
+pub fn carriers() -> Vec<&'static dyn Carrier> {
+    static SHIPPED: OnceLock<Vec<Box<dyn Carrier>>> = OnceLock::new();
+    let shipped = SHIPPED.get_or_init(shipped).iter();
+    shipped.map(AsRef::as_ref).collect()
+}
+
 /// The carriers this build ships.
 pub fn shipped() -> Vec<Box<dyn Carrier>> {
     vec![
@@ -1168,97 +1173,38 @@ pub fn shipped() -> Vec<Box<dyn Carrier>> {
     ]
 }
 
-/// **What a write does to [`DUE_ON`]: move it, remove it, or leave it.**
-///
-/// The mover used to answer with `Option<Date>` alone, which can only ever
-/// say "here is a new date" — there was no way to say "take the stale one
-/// off". A write that clears the schedule a due moment was computed from
-/// needs the third answer, or the old date survives, unread by the schedule
-/// that produced it and misleading to anything that trusts the stored field
-/// directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DueMove {
-    /// This write does not touch [`DUE_ON`].
-    Unchanged,
-    /// Store this as the new due moment.
-    Set(Date),
-    /// The carrier no longer has an answer of [`Due::On`] for this thing,
-    /// and a value is stored — take it off.
-    Cleared,
+/// The day a thing holds under [`DUE_ON`].
+pub fn day_held(fields: &BTreeMap<String, String>) -> Option<Date> {
+    fields.get(DUE_ON)?.trim().parse().ok()
 }
 
-/// **What [`DUE_ON`] should become, when a write could move it.**
+/// **The day a thing of this kind holds under [`DUE_ON`] once a write lands**, from its fields
+/// `before` the write and `after` it. A finished work item or project owes nothing, so it holds
+/// none, and the write that moves it out of `done` puts the day back.
 ///
-/// `projected` is the thing's fields as they will read once the write in
-/// progress lands — the caller's job, not this function's, since only the
-/// caller knows which keys a write adds and which it clears. `existing` is
-/// what [`DUE_ON`] already holds, read before the write, so this answers
-/// "did it MOVE" rather than "what is it now": a write that leaves the due
-/// moment exactly where it was has nothing to add to the record it is
-/// already part of.
-///
-/// **[`Due::On`] stores its own day, and [`Due::Unreadable`] stores `today`**, the
-/// day of the write that is making the thing late, so the owed read can find it:
-/// it selects on [`DUE_ON`], and a thing with no value there would never be
-/// asked whether it is overdue. `Never` and `NotYetOpened` have no date to give
-/// — [`DueMove::Cleared`] when [`DUE_ON`] holds a value from before,
-/// [`DueMove::Unchanged`] when it does not, so a write never merges a bogus
-/// date in and never leaves a stale one behind either.
-pub fn moved_due_moment(
-    carriers: &[&dyn Carrier],
-    existing: Option<Date>,
-    projected: &BTreeMap<String, String>,
-    today: Date,
-) -> DueMove {
-    match owed(carriers, projected) {
-        Due::On(day) if Some(day) != existing => DueMove::Set(day),
-        Due::On(_) => DueMove::Unchanged,
-        Due::Unreadable if Some(today) != existing => DueMove::Set(today),
-        Due::Unreadable => DueMove::Unchanged,
-        _ if existing.is_some() => DueMove::Cleared,
-        _ => DueMove::Unchanged,
-    }
-}
-
-/// **[`moved_due_moment`], for a thing of this kind.** A finished work item or
-/// project owes nothing, so its stored moment is taken off when it holds one
-/// and put back by the write that moves it out of `done`. A write that finishes
-/// nothing takes a stored moment off only when a carrier answered for the thing
-/// before the write (`held`).
-pub fn moved_due_moment_as(
+/// **A schedule that cannot be read holds the day of the write that left it so**, because the owed
+/// read selects on the stored day and would never ask a thing without one whether it is overdue.
+/// That day is stamped once: stamped again at a later write, the thing would lose the days it has
+/// been overdue. **A day that no carrier answered for stays**: it is a leftover of a write the old
+/// code allowed, nothing derived it, and a write that finishes nothing has no reason to erase it.
+pub fn day_held_after(
     kind: &str,
     carriers: &[&dyn Carrier],
-    existing: Option<Date>,
-    held: &BTreeMap<String, String>,
-    projected: &BTreeMap<String, String>,
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
     today: Date,
-) -> DueMove {
-    if completion::status_met(kind, projected, instance) {
-        return match existing {
-            Some(_) => DueMove::Cleared,
-            None => DueMove::Unchanged,
-        };
+) -> Option<Date> {
+    if completion::status_met(kind, after, instance) {
+        return None;
     }
-    match moved_due_moment(carriers, existing, projected, today) {
-        // **The day an unreadable schedule became so is stamped once.** A thing
-        // that was unreadable before this write and still is already holds that
-        // day, and restamping it with today would reset the days it has been
-        // overdue at every later write.
-        DueMove::Set(_)
-            if existing.is_some()
-                && matches!(owed(carriers, held), Due::Unreadable)
-                && matches!(owed(carriers, projected), Due::Unreadable) =>
-        {
-            DueMove::Unchanged
-        }
-        // **A stored moment is cleared here only when a carrier used to answer
-        // for it.** `held` is the thing as it stood before the write. With no
-        // carrier answering then, the date is a leftover of a write the old code
-        // allowed, nothing derived it, and a write that finishes nothing has no
-        // reason to erase it.
-        DueMove::Cleared if carrier_answering(carriers, held).is_none() => DueMove::Unchanged,
-        moved => moved,
+    let held = day_held(before);
+    match owed(carriers, after) {
+        Due::On(day) => Some(day),
+        Due::Unreadable => held
+            .filter(|_| matches!(owed(carriers, before), Due::Unreadable))
+            .or(Some(today)),
+        _ => held.filter(|_| carrier_answering(carriers, before).is_none()),
     }
 }
 
@@ -1659,6 +1605,12 @@ mod tests {
         }
     }
 
+    /// `fields` on a thing whose stored day is `day`.
+    fn holding(fields: &BTreeMap<String, String>, day: Option<Date>) -> BTreeMap<String, String> {
+        let day = day.map(|day| (DUE_ON.to_string(), day.to_string()));
+        fields.clone().into_iter().chain(day).collect()
+    }
+
     /// A rhythm that holds a whole schedule, as its fields fold to.
     fn weekly(counts_from: Date, advances_from: AdvancesFrom) -> BTreeMap<String, String> {
         [
@@ -1835,13 +1787,15 @@ mod tests {
         let before = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
         let projected = snoozed_until("2026-08-20");
         assert_eq!(
-            moved_due_moment(
+            day_held_after(
+                "rhythm",
                 &[&Rhythms],
-                Some(date(2026, 8, 8)),
+                &holding(&before, Some(date(2026, 8, 8))),
                 &projected,
+                &BTreeMap::new(),
                 date(2026, 9, 1)
             ),
-            DueMove::Set(date(2026, 8, 20)),
+            Some(date(2026, 8, 20)),
         );
         assert!(
             Rhythms
@@ -2277,40 +2231,37 @@ mod tests {
         );
 
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                Some(date(2026, 1, 1)),
-                &held("now"),
+                &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("done"),
                 &none,
                 date(2026, 9, 1),
             ),
-            DueMove::Cleared,
+            None,
         );
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                None,
-                &held("now"),
+                &holding(&held("now"), None),
                 &held("now"),
                 &none,
-                date(2026, 9, 1)
+                date(2026, 9, 1),
             ),
-            DueMove::Set(date(2026, 1, 1)),
+            Some(date(2026, 1, 1)),
         );
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "thing",
                 &asked,
-                Some(date(2026, 1, 1)),
-                &held("now"),
+                &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("done"),
                 &none,
                 date(2026, 9, 1),
             ),
-            DueMove::Unchanged,
+            Some(date(2026, 1, 1)),
         );
     }
 
@@ -2369,29 +2320,27 @@ mod tests {
         );
 
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                Some(date(2026, 1, 1)),
-                &held("now"),
+                &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("closed"),
                 &mapping,
                 date(2026, 9, 1),
             ),
-            DueMove::Cleared,
+            None,
             "the mover clears the moment of a work item moved into a word that means done",
         );
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                None,
-                &held("closed"),
+                &holding(&held("closed"), None),
                 &held("considering"),
                 &mapping,
                 date(2026, 9, 1),
             ),
-            DueMove::Set(date(2026, 1, 1)),
+            Some(date(2026, 1, 1)),
             "and puts it back when the work moves to a word that means something unfinished",
         );
     }
@@ -2415,42 +2364,42 @@ mod tests {
         let leftover = Some(date(2026, 6, 1));
 
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                leftover,
-                &fields(&[("status", "now")]),
+                &holding(&fields(&[("status", "now")]), leftover),
                 &fields(&[("status", "next")]),
                 &BTreeMap::new(),
                 date(2026, 9, 1),
             ),
-            DueMove::Unchanged,
+            leftover,
             "no carrier answered before or after, so the date was never jojobot's to clear",
         );
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                leftover,
-                &fields(&[("status", "now")]),
+                &holding(&fields(&[("status", "now")]), leftover),
                 &fields(&[("status", "done")]),
                 &BTreeMap::new(),
                 date(2026, 9, 1),
             ),
-            DueMove::Cleared,
+            None,
             "finishing clears it whether or not a carrier answered",
         );
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "work",
                 &asked,
-                leftover,
-                &fields(&[(DECIDE_BY, "2026-06-01"), ("status", "now")]),
+                &holding(
+                    &fields(&[(DECIDE_BY, "2026-06-01"), ("status", "now")]),
+                    leftover
+                ),
                 &fields(&[("status", "now")]),
                 &BTreeMap::new(),
                 date(2026, 9, 1),
             ),
-            DueMove::Cleared,
+            None,
             "a carrier answered before and no longer does, so the stored date is stale",
         );
     }
@@ -2521,13 +2470,20 @@ mod tests {
             .into_iter()
             .collect();
         let moved = |existing: Option<Date>, held: &BTreeMap<String, String>, today: Date| {
-            moved_due_moment_as("rhythm", &asked, existing, held, &half, &none, today)
+            day_held_after(
+                "rhythm",
+                &asked,
+                &holding(held, existing),
+                &half,
+                &none,
+                today,
+            )
         };
 
         // The write that leaves it unreadable stamps its day.
         assert_eq!(
             moved(None, &BTreeMap::new(), date(2026, 9, 1)),
-            DueMove::Set(date(2026, 9, 1)),
+            Some(date(2026, 9, 1)),
         );
         // A readable schedule's own date is replaced by that day too.
         assert_eq!(
@@ -2536,30 +2492,29 @@ mod tests {
                 &weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate),
                 date(2026, 9, 1),
             ),
-            DueMove::Set(date(2026, 9, 1)),
+            Some(date(2026, 9, 1)),
         );
         // One that was already unreadable and was never stamped gets its stamp.
         assert_eq!(
             moved(None, &half, date(2026, 9, 20)),
-            DueMove::Set(date(2026, 9, 20)),
+            Some(date(2026, 9, 20)),
         );
         // Becoming readable replaces the stamp with the real day.
         assert_eq!(
-            moved_due_moment_as(
+            day_held_after(
                 "rhythm",
                 &asked,
-                Some(date(2026, 9, 1)),
-                &half,
+                &holding(&half, Some(date(2026, 9, 1))),
                 &weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate),
                 &none,
                 date(2026, 9, 20),
             ),
-            DueMove::Set(date(2026, 8, 8)),
+            Some(date(2026, 8, 8)),
         );
         // A later write, on a later day, finds the stamp and leaves it.
         assert_eq!(
             moved(Some(date(2026, 9, 1)), &half, date(2026, 9, 20)),
-            DueMove::Unchanged,
+            Some(date(2026, 9, 1)),
         );
     }
 
@@ -2798,7 +2753,7 @@ mod tests {
     /// stored, move nothing — or every write would carry a due moment
     /// whether or not it had one to report. And a not-yet-opened loop
     /// (shipped two slices ago) is asked the same question and still answers
-    /// `Unchanged`, never a bogus date — the state this fix must not quietly
+    /// `None`, never a bogus date — the state this fix must not quietly
     /// paper over.
     #[test]
     fn a_cadence_changed_with_no_check_in_moves_the_stored_due_moment() {
@@ -2813,28 +2768,44 @@ mod tests {
         let mut changed_cadence = existing.clone();
         changed_cadence.insert(CADENCE_DAYS.to_string(), "14".to_string());
         assert_eq!(
-            moved_due_moment(
+            day_held_after(
+                "rhythm",
                 &[&Rhythms],
-                existing_due_on,
+                &holding(&existing, existing_due_on),
                 &changed_cadence,
+                &BTreeMap::new(),
                 date(2026, 9, 1)
             ),
-            DueMove::Set(date(2026, 8, 15)),
+            Some(date(2026, 8, 15)),
             "the cadence moved, so the due moment moves with it, with no check-in in sight",
         );
 
         // The paired negative: the same fields, unmoved, move nothing.
         assert_eq!(
-            moved_due_moment(&[&Rhythms], existing_due_on, &existing, date(2026, 9, 1)),
-            DueMove::Unchanged,
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &holding(&existing, existing_due_on),
+                &existing,
+                &BTreeMap::new(),
+                date(2026, 9, 1)
+            ),
+            existing_due_on,
             "unchanged fields carry no new due moment to store",
         );
 
         // The not-yet-opened state survives this: never a bogus date.
         let declared = unopened(AdvancesFrom::CheckInDate);
         assert_eq!(
-            moved_due_moment(&[&Rhythms], None, &declared, date(2026, 9, 1)),
-            DueMove::Unchanged,
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &declared,
+                &declared,
+                &BTreeMap::new(),
+                date(2026, 9, 1)
+            ),
+            None,
             "a declared, never-checked-in loop is not due, and this must not invent a date for it",
         );
     }
@@ -3100,13 +3071,15 @@ mod tests {
         let mut counts_from_cleared = existing.clone();
         counts_from_cleared.remove(COUNTS_FROM);
         assert_eq!(
-            moved_due_moment(
+            day_held_after(
+                "rhythm",
                 &[&Rhythms],
-                existing_due_on,
+                &holding(&existing, existing_due_on),
                 &counts_from_cleared,
+                &BTreeMap::new(),
                 date(2026, 9, 1)
             ),
-            DueMove::Cleared,
+            None,
             "the schedule can no longer say when it is due, and a value from before it changed \
              must not survive as if it still could",
         );
@@ -3114,8 +3087,15 @@ mod tests {
         // Paired negative: nothing was ever stored, so there is nothing to
         // take off.
         assert_eq!(
-            moved_due_moment(&[&Rhythms], None, &counts_from_cleared, date(2026, 9, 1)),
-            DueMove::Unchanged,
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &existing,
+                &counts_from_cleared,
+                &BTreeMap::new(),
+                date(2026, 9, 1)
+            ),
+            None,
             "clearing a due moment that was never there is not a move",
         );
     }
@@ -3131,32 +3111,60 @@ mod tests {
         let today = date(2026, 9, 1);
         let mut broken = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
         broken.insert(CADENCE_DAYS.to_string(), "often".to_string());
+        let readable = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
 
         assert_eq!(
-            moved_due_moment(&[&Rhythms], None, &broken, today),
-            DueMove::Set(today),
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &readable,
+                &broken,
+                &BTreeMap::new(),
+                today
+            ),
+            Some(today),
             "late from the day it became unreadable",
         );
         assert_eq!(
-            moved_due_moment(&[&Rhythms], Some(today), &broken, today),
-            DueMove::Unchanged,
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &holding(&broken, Some(today)),
+                &broken,
+                &BTreeMap::new(),
+                today
+            ),
+            Some(today),
             "stamped for this day already",
         );
         assert_eq!(
-            moved_due_moment(&[&Rhythms], Some(date(2026, 8, 8)), &broken, today),
-            DueMove::Set(today),
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &holding(&readable, Some(date(2026, 8, 8))),
+                &broken,
+                &BTreeMap::new(),
+                today
+            ),
+            Some(today),
             "the day from before the schedule broke is no longer true",
         );
         let none: BTreeMap<String, String> = BTreeMap::new();
         assert_eq!(
-            moved_due_moment(&[&Rhythms], None, &none, today),
-            DueMove::Unchanged,
+            day_held_after("rhythm", &[&Rhythms], &none, &none, &BTreeMap::new(), today),
+            None,
             "a thing with no schedule at all is not late",
         );
-        let readable = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
         assert_eq!(
-            moved_due_moment(&[&Rhythms], Some(today), &readable, today),
-            DueMove::Set(date(2026, 8, 8)),
+            day_held_after(
+                "rhythm",
+                &[&Rhythms],
+                &holding(&broken, Some(today)),
+                &readable,
+                &BTreeMap::new(),
+                today
+            ),
+            Some(date(2026, 8, 8)),
             "becoming readable overwrites the stamp with the real day",
         );
     }

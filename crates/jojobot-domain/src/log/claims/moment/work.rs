@@ -1,7 +1,7 @@
 //! **What has to be done**: what a thing owes on a day, and what stops a piece of work.
 
 use super::*;
-use crate::attention::{Carrier, Due, Owes, Unreadable, owes_as, shipped, unreadable_because};
+use crate::attention::{Due, Owes, Unreadable, carriers, owes_as, unreadable_because};
 use crate::memory::readiness::{Ask, Blocker, Subject, Why, Work};
 use crate::memory::review;
 
@@ -53,18 +53,14 @@ pub struct Dropped {
 impl Thing<'_> {
     /// What the thing owes, by the keys it holds and the operator's own words for done.
     pub fn owes(&self, holds: &BTreeMap<String, String>) -> Owes {
-        let carriers = shipped();
-        let carriers: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
         let kind = self.row.kind.as_token();
-        owes_as(kind, &carriers, holds, self.now.instance())
+        owes_as(kind, &carriers(), holds, self.now.instance())
     }
 
     /// Which keys of its schedule the thing lacks or holds unreadably, when it cannot say when
     /// it falls due.
     pub fn lacks(&self, holds: &BTreeMap<String, String>) -> Option<Unreadable> {
-        let carriers = shipped();
-        let carriers: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
-        unreadable_because(&carriers, holds)
+        unreadable_because(&carriers(), holds)
     }
 
     /// **What stops this piece of work from being started**, nothing when it can be.
