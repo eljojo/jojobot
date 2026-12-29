@@ -14,6 +14,7 @@
 //! Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
+use jojobot_domain::log::claims::supply::Build;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -298,6 +299,7 @@ pub async fn boot_store_observed(
     // when its guard decides whether a handle names anything, or a claim
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
+    let ships = what_ships(supplied.clone());
     let writer = jojobot_adapters::writer::Writer::default();
     // **The log of an empty store begins here**, before the ledgers open and before the
     // entity-creating startup passes: one batch with the supply identity of each supplied
@@ -309,7 +311,7 @@ pub async fn boot_store_observed(
         Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
             store.pool(),
-            &supplied,
+            &ships,
             clock.now(),
         )),
     )
@@ -404,12 +406,12 @@ pub async fn boot_store_observed(
             tracing::error!("{line}");
             anyhow::anyhow!("{line}")
         })?;
-    // **The kinds are declared in the log before any pass reads the State for them**: the
-    // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
-    // a log written before the State held kind objects holds none until this runs.
-    declare_the_kinds(&served, &clock).await?;
     tracing::info!("fold: the claims State answers every memory read");
-    open_provisioned(&served.reads(), supplied.clone())?;
+    open_provisioned(&served.reads(), supplied)?;
+    // **The log is compared with what the build ships before the seeds**: the
+    // permanent-id pass parses the mentions of old mail against the kinds the State holds,
+    // and the seeds make things of kinds it must declare.
+    write_what_ships(&served.writer(), &served.reads(), &ships, &clock).await?;
     let snapshots = ServingSnapshots::of(&served.writer()).context("the event log is not open")?;
     let snapshots = Arc::new(snapshots);
 
@@ -441,30 +443,13 @@ pub async fn boot_store_observed(
         run_startup_passes(&writes, &served.reads(), &clock),
     )
     .await;
-    // **A later boot binds the records a new build supplies**, after the startup
-    // seeds: the difference between the supply list and the log, in one batch, and
-    // nothing when the list is unchanged. A failure stops the boot, as the import's.
-    match timed(
-        "claims-reconcile",
-        Box::pin(reconcile_claims_supply(
-            &served.writer(),
-            &supplied,
-            &served.reads(),
-            &clock,
-        )),
-    )
-    .await
-    {
-        Ok(0) => tracing::info!("claims reconcile: the log holds the supply list"),
-        Ok(events) => tracing::info!(events, "bound the records this build newly supplies"),
-        Err(why) => {
-            let line = supply_reconcile_failure(&why);
-            tracing::error!("{line}");
-            anyhow::bail!("{line}");
-        }
+    // **A log this start began holds no bot when it is compared**, so the links of the
+    // bots the seeds made are written now.
+    if began_a_log {
+        write_what_ships(&served.writer(), &served.reads(), &ships, &clock).await?;
     }
 
-    // The words are read once the reconcile above has bound what this build supplies, so every
+    // The words are read once the comparison above has bound what this build supplies, so every
     // supplied record is among them.
     read_words(&served.reads()).await;
 
@@ -481,12 +466,12 @@ pub async fn boot_store_observed(
 }
 
 /// **The passes that run after the stores are wired and before anything
-/// serves**: the default identity, the instance record and the shipped types are seeded. The binary's boot and
+/// serves**: the default identity and the instance record are seeded. The binary's boot and
 /// the story harness both call this, so breaking a pass here reddens a story. A
 /// pass that cannot read its store logs what it cost and does not stop the boot.
 ///
-/// What stays out is what needs the real store: declaring the kinds in the log,
-/// which wants the pool.
+/// What stays out is what needs the real store: the comparison with what the build
+/// ships, which wants the pool.
 pub async fn run_startup_passes(
     writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
@@ -534,20 +519,6 @@ pub async fn run_startup_passes(
         ),
     }
 
-    // **The vocabulary the software ships, declared on every boot.** Written
-    // unconditionally: a shipped name is closed to callers, so the only
-    // declaration this replaces is a previous build's, and that is how a key
-    // this build added reaches an instance that is already running.
-    match seeds.types {
-        Ok(types) => tracing::info!(types, "declared the types this build ships"),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "SHIPPED TYPES NOT DECLARED — the store could not be reached at startup, so a caller \
-             asking for one of them is told the name is not declared. Nothing was written and \
-             nothing was lost; a restart once the store is reachable puts it right."
-        ),
-    }
-
     // **A rule a type holds is switched off in this release** (rules 634 and 636):
     // said once, so a store that holds some is not read as one that applies them.
     let held = jojobot_mcp::seed::types_holding_a_switched_off_rule(reads);
@@ -558,20 +529,6 @@ pub async fn run_startup_passes(
              write by it. Nothing was lost; the rules stay stored."
         );
     }
-}
-
-/// **The kinds are declared in the log once per boot, before any pass that reads them.** The
-/// passes create things over the State, and a thing is admitted against the kinds that State
-/// declares. Caller kinds must already be in the log before this release starts.
-async fn declare_the_kinds(served: &ServedState, clock: &Clock) -> anyhow::Result<()> {
-    jojobot_adapters::claims_import::declare_the_kinds_once(&served.writer(), clock.now())
-        .await
-        .map_err(|why| {
-            let line = format!("the kinds could not be declared at startup: {why}");
-            tracing::error!("{line}");
-            anyhow::anyhow!("{line}")
-        })?;
-    Ok(())
 }
 
 /// **The day a boot-time pass stamps**, read the way a run that states no zone is
@@ -616,50 +573,45 @@ fn claims_failure(pass: &str, why: &jojobot_adapters::claims_import::ClaimsImpor
     }
 }
 
-/// **The boot's reconcile of the supply list and the shipped declarations**, with
-/// the day the boot states: the instance's, the way every other boot pass stamps
-/// one. The build's list is an argument so a case can hand it a renamed record.
-pub async fn reconcile_claims_supply(
-    writer: &jojobot_adapters::writer::Writer,
-    supplied: &jojobot_domain::memory::owned::Provisions,
-    reads: &jojobot_domain::log::claims::Reads,
-    clock: &Clock,
-) -> Result<usize, jojobot_adapters::claims_import::ClaimsImportError> {
-    let appended = jojobot_adapters::claims_import::reconcile_supply_list_once(
-        writer,
+/// **Every record, kind and type this build ships.**
+pub fn what_ships(supplied: jojobot_domain::memory::owned::Provisions) -> Build {
+    let mut declarations = jojobot_domain::memory::kinds::shipped_declarations();
+    declarations.extend(jojobot_mcp::seed::shipped_types());
+    Build {
         supplied,
-        &shipped_declarations(),
-        &shipped_names(),
-        clock.now(),
-        the_day_of_this_boot(reads, clock).await,
-    )
-    .await?;
+        declarations,
+    }
+}
+
+/// **The comparison of the log with what the build ships**, on the instance's day,
+/// the way every other boot pass stamps one. A failure stops the boot.
+pub async fn write_what_ships(
+    writer: &jojobot_adapters::writer::Writer,
+    reads: &jojobot_domain::log::claims::Reads,
+    ships: &Build,
+    clock: &Clock,
+) -> anyhow::Result<()> {
+    let day = the_day_of_this_boot(reads, clock).await;
+    let compared = jojobot_adapters::claims_import::compare_once(writer, ships, clock.now(), day);
+    match timed("claims-reconcile", Box::pin(compared)).await {
+        Ok(0) => tracing::info!("claims reconcile: the log holds what the build ships"),
+        Ok(events) => tracing::info!(
+            events,
+            "wrote what this build ships and the log did not hold"
+        ),
+        Err(why) => {
+            let line = supply_reconcile_failure(&why);
+            tracing::error!("{line}");
+            anyhow::bail!("{line}");
+        }
+    }
     // **The kinds the process parses a handle against are the build's and the State's.**
     // The build's list names only the shipped kinds; a kind a caller declared is held by
     // the State restored from the snapshot and log tail. Without this a handle of such
     // a kind fails with "not declared" after boot.
     let held = reads.declared_kinds();
     jojobot_domain::memory::kinds::intern_declared(held.into_iter().map(|(token, _)| token));
-    Ok(appended)
-}
-
-/// **Every name this build ships**, kinds and types, kept apart from the list the
-/// reconcile compares so a shipped name left out of that comparison is never read
-/// as a name the build dropped.
-fn shipped_names() -> Vec<String> {
-    jojobot_domain::memory::kinds::shipped_declarations()
-        .into_iter()
-        .chain(jojobot_mcp::seed::shipped_types())
-        .map(|declaration| declaration.name)
-        .collect()
-}
-
-/// **Every kind and type this build ships**, as the claims reconcile compares them
-/// with the log: the kinds with the keys they carry, then the shipped types.
-fn shipped_declarations() -> Vec<jojobot_domain::memory::types::DeclaredType> {
-    let mut shipped = jojobot_domain::memory::kinds::shipped_declarations();
-    shipped.extend(jojobot_mcp::seed::shipped_types());
-    shipped
+    Ok(())
 }
 
 #[cfg(test)]
@@ -993,17 +945,17 @@ mod tests {
         begin_a_fresh_log(
             &Writer::default(),
             store.pool(),
-            &view("view:loops", None),
+            &Build::of(view("view:loops", None)),
             Clock::Real.now(),
         )
         .await
         .expect("the import runs");
         let writer = Writer::default();
         jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
-        reconcile_claims_supply(
+        write_what_ships(
             &writer,
-            &view("view:board", Some("view:loops")),
             &memory.reads,
+            &Build::of(view("view:board", Some("view:loops"))),
             &Clock::Real,
         )
         .await

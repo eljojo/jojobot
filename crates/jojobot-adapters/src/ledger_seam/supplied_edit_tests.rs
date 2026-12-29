@@ -4,10 +4,12 @@
 //! and nothing else could have written it.
 
 use jiff::civil::date;
-use jojobot_domain::log::claims::import::{SuppliedRow, live, reconcile_supply_list};
+use jojobot_domain::log::claims::import::live;
+use jojobot_domain::log::claims::supply::reconcile;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::{EntityId, Guarded};
+use jojobot_domain::memory::owned::{Provision, Provisions};
+use jojobot_domain::memory::{Entity, EntityId, EntityKind, Guarded};
 use jojobot_domain::testing::*;
 
 use super::Seam;
@@ -25,14 +27,24 @@ async fn with_a_supplied_record() -> (
     InMemoryLog,
 ) {
     let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
-    let row = SuppliedRow {
-        handle: "view:alpha".into(),
-        first_handle: "view:alpha".into(),
-        kind: "view".into(),
-        name: "Alpha".into(),
-        source: "shipped".into(),
-    };
-    let events = seam.read_claims(|state| reconcile_supply_list(state, &[row], date(2026, 4, 1)));
+    let supplied = Provisions::new(vec![Provision::record(
+        Entity {
+            id: alpha(),
+            kind: EntityKind::VIEW,
+            name: "Alpha".into(),
+            source: "shipped".into(),
+            aliases: vec![],
+            folded_names: vec![],
+            parent: None,
+            crm: None,
+            boot: Default::default(),
+            merged_into: None,
+            badge: None,
+            archived: None,
+        },
+        Default::default(),
+    )]);
+    let events = seam.read_claims(|state| reconcile(state, &supplied, date(2026, 4, 1)));
     seam.submit(
         vec![],
         events

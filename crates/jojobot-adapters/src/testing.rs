@@ -453,7 +453,7 @@ async fn begin_the_log(
     crate::claims_import::begin_a_fresh_log(
         &writer,
         pool,
-        supplied,
+        &what_a_case_ships(supplied),
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await
@@ -572,42 +572,39 @@ impl std::ops::Deref for TestStore {
     }
 }
 
+/// What a case's store is compared with: these records and each shipped kind that
+/// names keys. A kind that names no keys declares no type here, so a case can
+/// declare a type of that name.
+fn what_a_case_ships(
+    supplied: &jojobot_domain::memory::owned::Provisions,
+) -> jojobot_domain::log::claims::supply::Build {
+    let mut ships = jojobot_domain::log::claims::supply::Build::of(supplied.clone());
+    ships
+        .declarations
+        .retain(|declaration| !declaration.fields.is_empty());
+    ships
+}
+
 /// **What the boot does after the import**: the State holds the declarations of the
 /// kinds the build ships and the supply list the build holds.
 async fn settle_supply(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) -> usize {
-    // The boot then makes the State hold the declarations of the kinds it ships.
-    // The declarations come from the build's own list, as the boot's reconcile takes
-    // them: a kind that names no keys declares nothing but its object.
-    let all = jojobot_domain::memory::kinds::shipped_declarations();
-    let names: Vec<String> = all
-        .iter()
-        .map(|declaration| declaration.name.clone())
-        .collect();
-    let shipped: Vec<_> = all
-        .into_iter()
-        .filter(|declaration| !declaration.fields.is_empty())
-        .collect();
+    let ships = what_a_case_ships(supplied);
     let now = jiff::Timestamp::now();
-    // The seam is what the reconcile plans over and commits through.
+    // The seam is what the comparison plans over and commits through.
     let writer = crate::writer::Writer::default();
     open_seam(&writer, pool).await;
-    crate::claims_import::declare_the_kinds_once(&writer, now)
-        .await
-        .expect("the shipped kinds reach the State");
-    crate::claims_import::reconcile_supply_list_once(
+    crate::claims_import::compare_once(
         &writer,
-        supplied,
-        &shipped,
-        &names,
+        &ships,
         now,
         now.to_zoned(jiff::tz::TimeZone::UTC).date(),
     )
     .await
-    .expect("the shipped declarations reach the State");
-    shipped.len()
+    .expect("what the build ships reaches the State");
+    ships.declarations.len()
 }
 
 /// **The directory that holds this process's template, and no other

@@ -53,7 +53,7 @@ async fn stamp_of_a_beat_over(
         jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
             seeding.pool(),
-            &Default::default(),
+            &jojobot_domain::log::claims::supply::Build::of(Default::default()),
             Timestamp::UNIX_EPOCH,
         )
         .await
@@ -62,9 +62,6 @@ async fn stamp_of_a_beat_over(
             .open_ledgers(seeding.pool())
             .await
             .expect("the State replays");
-        jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
-            .await
-            .expect("the shipped kinds");
         // The mailbox owner predates the stated day; only the push uses wall time.
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
         let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
@@ -113,7 +110,7 @@ async fn stamp_of_a_beat_over(
         jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
             seeding.pool(),
-            &Default::default(),
+            &jojobot_domain::log::claims::supply::Build::of(Default::default()),
             Timestamp::UNIX_EPOCH,
         )
         .await
@@ -122,9 +119,6 @@ async fn stamp_of_a_beat_over(
             .open_ledgers(seeding.pool())
             .await
             .expect("the State replays");
-        jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
-            .await
-            .expect("the shipped kinds");
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
         jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())

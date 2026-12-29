@@ -1,15 +1,14 @@
 //! **The boot passes over the claims log.** It begins a log over an empty store,
-//! tells which imports a log has not finished, and
-//! reconciles the supply list, the shipped declarations and the kinds with the
-//! log at every start. Each runs as a job of the writer, so the log head is the
-//! one every family shares. A refusal appends nothing: a crash loop is the cost
+//! tells which imports a log has not finished, and writes where the log differs
+//! from what the build ships. Each runs as a job of the writer, so the log head is
+//! the one every family shares. A refusal appends nothing: a crash loop is the cost
 //! of silent damage in the log.
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::import::import_completed;
+use jojobot_domain::log::claims::supply::{Build, differences};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
 
 use crate::writer::{Writer, sql};
@@ -192,31 +191,28 @@ async fn stage_the_import(
     }
 }
 
-/// **Begin the log of an empty store**: one batch with the supply identity of each
-/// record the build supplies and the events that say the claims, mail and sessions
-/// are complete. Appends nothing to a store that is not empty. It reads no row.
+/// **Begin the log of an empty store**: one batch with what the build ships and
+/// the event that says the claims, mail and sessions are complete. Appends
+/// nothing to a store that is not empty. It reads no row.
 pub async fn begin_a_fresh_log(
     writer: &Writer,
     pool: &MySqlPool,
-    supplied: &Provisions,
+    ships: &Build,
     at: Timestamp,
 ) -> Result<Imported, ClaimsImportError> {
-    refuse_two_records_with_one_first_handle(supplied)?;
+    refuse_two_records_with_one_first_handle(&ships.supplied)?;
     let tables = pool.clone();
     let pool = sql::Pool::from(pool.clone());
     let owner = writer.clone();
-    let supplied = supplied.clone();
+    let ships = ships.clone();
     writer
         .run(async move {
             if !store_is_empty(&owner, &pool, &tables).await? {
                 return Ok(Imported::NotEmpty);
             }
             let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-            let mut events = jojobot_domain::log::claims::supplied::reconcile(
-                &jojobot_domain::log::claims::State::default(),
-                &supplied,
-                day,
-            );
+            let held = jojobot_domain::log::claims::State::default();
+            let mut events = differences(&held, &ships, at, day).events;
             let mapped = events.len();
             events.push(import_completed(mapped));
             stage_the_import(&owner, &pool, events, at).await?;
@@ -225,70 +221,30 @@ pub async fn begin_a_fresh_log(
         .await
 }
 
-/// **Reconcile the build's supply list with the log, every boot.** The import made
-/// the supply identity of every record the build supplied at its boot. A later
-/// build can supply more, and no import runs for it: this plans over the claims State
-/// the seam holds and appends in one batch only the records and declarations the log
-/// does not hold. A list the log already holds appends nothing, and no batch.
-///
-/// **The kinds are not declared here.** [`declare_the_kinds_once`] does that once per
-/// boot, before the startup passes, so the State this plans over already holds them.
-pub async fn reconcile_supply_list_once(
+/// **Write where the log differs from what the build ships**, in one batch, and
+/// nothing when it does not. `day` is the instance's.
+pub async fn compare_once(
     writer: &Writer,
-    supplied: &Provisions,
-    shipped: &[DeclaredType],
-    ships: &[String],
+    ships: &Build,
     at: Timestamp,
     day: jiff::civil::Date,
 ) -> Result<usize, ClaimsImportError> {
-    refuse_two_records_with_one_first_handle(supplied)?;
-    let (shipped, ships) = (shipped.to_vec(), ships.to_vec());
+    refuse_two_records_with_one_first_handle(&ships.supplied)?;
     let owner = writer.clone();
-    let supplied = supplied.clone();
+    let ships = ships.clone();
     writer
         .run(async move {
             append_over_the_seam(&owner, at, |state| {
-                // **One step**: the records the build supplies, and the types it ships.
-                let mut events =
-                    jojobot_domain::log::claims::supplied::reconcile(state, &supplied, day);
-                events.extend(
-                    jojobot_domain::log::claims::import::reconcile_shipped_declarations(
-                        state, &shipped, at,
-                    ),
-                );
-                let removed = jojobot_domain::log::claims::import::reconcile_removed_declarations(
-                    state, &ships,
-                );
+                let found = differences(state, &ships, at, day);
                 // Info, not warn: a kind an object wears stays declared on every boot, and
                 // the upgrade gate fails a boot on any warning.
-                for kind in &removed.held_back {
+                for kind in &found.held_back {
                     tracing::info!(
                         kind = %kind.0,
                         "the build no longer ships this kind and objects still wear it, so its declaration stays"
                     );
                 }
-                events.extend(removed.events);
-                events
-            })
-            .await
-        })
-        .await
-}
-
-/// Declare the shipped kinds over the kinds the log already holds.
-pub async fn declare_the_kinds_once(
-    writer: &Writer,
-    at: Timestamp,
-) -> Result<usize, ClaimsImportError> {
-    let owner = writer.clone();
-    writer
-        .run(async move {
-            append_over_the_seam(&owner, at, |state| {
-                jojobot_domain::log::claims::import::reconcile_kinds(
-                    state,
-                    &jojobot_domain::memory::kinds::SHIPPED,
-                    &[],
-                )
+                found.events
             })
             .await
         })
@@ -342,6 +298,7 @@ fn refuse_two_records_with_one_first_handle(
 mod tests {
     use super::*;
     use crate::ledger_log::LedgerError;
+    use jojobot_domain::memory::types::DeclaredType;
 
     #[tokio::test]
     async fn a_baseline_only_test_store_assembles_without_legacy_tables() {
@@ -391,25 +348,26 @@ mod tests {
         ))
         .await;
         let writer = world.writer();
+        let day = jiff::civil::date(1970, 1, 1);
+        // The harness holds no declaration of a kind, so the first comparison writes them.
+        compare_once(
+            &writer,
+            &Build::of(Provisions::default()),
+            Timestamp::UNIX_EPOCH,
+            day,
+        )
+        .await
+        .expect("the kinds are declared");
         let held = world.read_claims(|state| state.declared_kinds().len());
-        let shipped = [DeclaredType::new(
+        let mut ships = Build::of(Provisions::default());
+        ships.declarations.push(DeclaredType::new(
             "pledge",
             vec![jojobot_domain::memory::types::Field::new(
                 "witness",
                 jojobot_domain::memory::types::ValueType::Text,
             )],
-        )];
-        let supplied = Provisions::default();
-        let reconcile = || {
-            reconcile_supply_list_once(
-                &writer,
-                &supplied,
-                &shipped,
-                &[],
-                Timestamp::UNIX_EPOCH,
-                jiff::civil::date(1970, 1, 1),
-            )
-        };
+        ));
+        let reconcile = || compare_once(&writer, &ships, Timestamp::UNIX_EPOCH, day);
         let pledge = || {
             world.read_claims(|state| {
                 state

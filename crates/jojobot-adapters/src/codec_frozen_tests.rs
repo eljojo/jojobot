@@ -506,6 +506,7 @@ fn mail_parts() -> Vec<Member> {
             taken_by: None,
             notes: None,
             history: vec![Step {
+                ordinal: None,
                 from: None,
                 to: To::Read,
                 notes: Some("a note".into()),

@@ -1,15 +1,20 @@
-//! The build's supplied values, reconciled onto their existing supply identities.
+//! **What the build ships, compared with what the log holds, once at a start**
+//! ([`differences`]), and the reads of a default.
 
-use super::import::{self, plain as event};
+use super::import::{self, kind_identity, live, plain as event};
 use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectBody, State};
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::owned::Provisions;
-use crate::memory::{Standing, WriteClass};
-use jiff::civil::Date;
+use crate::memory::types::{DeclaredType, Origin};
+use crate::memory::{Entity, EntityId};
+use crate::memory::{Standing, WriteClass, kinds};
+use jiff::{Timestamp, civil::Date};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(any(test, feature = "testing"))]
-mod testing;
+pub(super) mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub use testing::reconcile;
 
 const SUPPLIED_BY: &str = "supplied_by";
 /// The handle the boot linked a thing to its supply identity at. A link holds only
@@ -43,96 +48,221 @@ pub(in crate::log) fn is_defaults(record: &RecordId) -> bool {
     record.0.starts_with(import::SUPPLY_PREFIX) && record.0.ends_with("/defaults")
 }
 
-/// Decide only the supplied values that differ from the log at this boot.
-pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<ClaimEvent>> {
-    let rows: Vec<_> = supplied
-        .records_with_first_handles()
-        .map(|(entity, first)| import::SuppliedRow {
-            handle: entity.id.to_string(),
-            first_handle: first.to_string(),
-            kind: entity.kind.as_token().to_string(),
-            name: entity.name.clone(),
-            source: entity.source.clone(),
-        })
-        .collect();
-    let mut events = import::reconcile_supply_list(state, &rows, day);
-    let mut held = state.clone();
-    for event in &events {
-        held.apply(event);
+/// **What this build ships.**
+#[derive(Debug, Clone, Default)]
+pub struct Build {
+    /// The records, pages and default keys.
+    pub supplied: Provisions,
+    /// Every kind with the keys it carries, then every type. A shipped name this
+    /// list does not hold is one the build dropped.
+    pub declarations: Vec<DeclaredType>,
+}
+
+impl Build {
+    /// These records with the kinds this build ships and no type.
+    pub fn of(supplied: Provisions) -> Self {
+        Build {
+            supplied,
+            declarations: kinds::shipped_declarations(),
+        }
     }
-    let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
-    let mut current: BTreeSet<ObjectId> = BTreeSet::new();
-    let links = decide_links(&held, supplied);
-    // The bodies the batch decides, each revised once after every decision is made.
-    let mut decided: BTreeMap<ObjectId, ObjectBody> = BTreeMap::new();
-    for address in addresses {
-        let first = supplied
-            .records_with_first_handles()
-            .find(|(entity, _)| entity.id == address)
-            .map_or(address.as_str(), |(_, first)| first);
-        let identity = import::supply_identity(first);
-        current.insert(identity.clone());
-        let target = held.resolve(address.as_str()).cloned();
-        let mut body = held
-            .object(&identity)
-            .cloned()
-            .unwrap_or_else(|| ObjectBody {
-                kind: super::KindId(
-                    address
-                        .as_str()
-                        .split_once(':')
-                        .map_or("", |(kind, _)| kind)
-                        .into(),
-                ),
-                parent: None,
-                name: address.to_string(),
-                source: "shipped".into(),
-                aliases: vec![],
-                boot: None,
-                metadata: BTreeMap::new(),
-                archived: false,
-                bound_to: None,
-            });
-        // A handle the build supplies again is the build's again. What the operator
-        // wrote while it was dropped is read before the build's text covers it, and
-        // is laid back as the overlay below.
-        let kept = body
-            .metadata
-            .remove(RETIRED)
-            .map(|_| (body.name.clone(), body.aliases.clone()));
-        if let Some((entity, _)) = supplied.record_for(&address) {
-            body.name = entity.name.clone();
-            body.source = entity.source.clone();
-            body.aliases = entity.aliases.clone();
-            body.boot = Some(entity.boot.as_token().into());
-            body.parent = entity
-                .parent
-                .as_ref()
-                .and_then(|id| held.resolve(id.as_str()).cloned());
+}
+
+/// **What a start has to write**, and what it leaves alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Differences {
+    pub events: Vec<Event<ClaimEvent>>,
+    /// The kinds the build no longer ships that an object still wears.
+    pub held_back: Vec<ObjectId>,
+}
+
+/// **The one comparison**: kinds, then handles, things and their defaults, then
+/// declarations. A log that holds what the build ships gets no event. `at` stamps
+/// the declarations and `day` is the day a handle or a default is written on.
+pub fn differences(held: &State, ships: &Build, at: Timestamp, day: Date) -> Differences {
+    let shipped = kinds::SHIPPED.iter().map(|token| (*token, Origin::Shipped));
+    let mut events = kind_events(held, &shipped.collect());
+    let with_kinds = crate::log::projection::stage_claims(held, events.iter().cloned());
+    events.extend(supplied_events(&with_kinds, &ships.supplied, day));
+    let held_back = declaration_events(&with_kinds, &ships.declarations, at, &mut events);
+    Differences { events, held_back }
+}
+
+/// **Each wanted kind holds a live object**, and a shipped kind that is not wanted
+/// has its object archived, never deleted, so what wears it stays readable
+/// (rule 508).
+fn kind_events(held: &State, wanted: &BTreeMap<&str, Origin>) -> Vec<Event<ClaimEvent>> {
+    let mut events = Vec::new();
+    for (token, origin) in wanted {
+        let object = kind_identity(token);
+        let body = import::kind_body(token, *origin, false);
+        match held.object(&object) {
+            None => events.push(event(ClaimEvent::ObjectCreated { object, body })),
+            Some(old) if old.archived => {
+                events.push(event(ClaimEvent::ObjectRevised { object, body }));
+            }
+            Some(_) => {}
         }
-        if held.object(&identity).is_none() {
-            set_link(&mut body.metadata, links.get(&identity));
-            events.push(event(ClaimEvent::ObjectCreated {
-                object: identity.clone(),
-                body,
+    }
+    for (token, body) in held.kind_objects() {
+        let origin = body.metadata.get(super::KIND_ORIGIN_KEY);
+        let shipped = origin.map(String::as_str) == Some(Origin::Shipped.as_token());
+        if shipped && !body.archived && !wanted.contains_key(token) {
+            events.push(event(ClaimEvent::ObjectRevised {
+                object: kind_identity(token),
+                body: import::kind_body(token, Origin::Shipped, true),
             }));
-        } else {
-            decided.insert(identity.clone(), body);
         }
-        let record = defaults_record(&identity);
-        let prose = supplied.prose_for(&address).unwrap_or_default();
-        let claim = held
-            .record(&record)
-            .map(|held| {
-                let mut claim = held.claim.clone();
-                claim.content = prose.into();
-                claim
-            })
-            .unwrap_or_else(|| ClaimBody {
-                standing: Standing::Settled,
-                ..ClaimBody::about(String::new(), identity.clone(), prose, day)
-            });
-        let template = claim.clone();
+    }
+    events
+}
+
+/// **Kinds and types as one list.** Each one the State does not hold as it is, is
+/// declared, stamped `at`, so a shipped declaration that lands on a caller's
+/// leaves the day it did so. A shipped one the list no longer names is withdrawn,
+/// unless an object wears the kind: then it stays and is returned, so no object
+/// is left with a kind nothing declares (rule 508). A caller's declaration is
+/// never the build's to take back.
+fn declaration_events(
+    held: &State,
+    declared: &[DeclaredType],
+    at: Timestamp,
+    events: &mut Vec<Event<ClaimEvent>>,
+) -> Vec<ObjectId> {
+    for declaration in declared {
+        let kind = ObjectId(declaration.name.clone());
+        if held.declared(&kind) != Some(declaration) {
+            let declaration = declaration.clone();
+            let payload = ClaimEvent::TypeDeclared { kind, declaration };
+            events.push(live(payload, at, None));
+        }
+    }
+    let mut held_back = Vec::new();
+    for kind in held.declared_names() {
+        let ours = held
+            .declared(kind)
+            .is_some_and(|declaration| declaration.origin == Origin::Shipped);
+        if !ours || declared.iter().any(|named| named.name == kind.0) {
+            continue;
+        }
+        if held.holds_object_of_kind(kind) {
+            held_back.push(kind.clone());
+        } else {
+            events.push(event(ClaimEvent::TypeWithdrawn { kind: kind.clone() }));
+        }
+    }
+    held_back
+}
+
+/// **One address the build supplies**, listed once for the walk.
+struct Supplied<'a> {
+    /// Named for the handle the record was first supplied under.
+    identity: ObjectId,
+    address: &'a EntityId,
+    /// The record and its default keys, where the build supplies one here.
+    record: Option<(&'a Entity, &'a BTreeMap<String, String>)>,
+}
+
+/// The records in the order the build lists them, then the other addresses.
+fn listed(supplied: &Provisions) -> Vec<Supplied<'_>> {
+    let records = supplied
+        .records_with_first_handles()
+        .zip(supplied.records())
+        .map(|((entity, first), record)| Supplied {
+            identity: import::supply_identity(first),
+            address: &entity.id,
+            record: Some(record),
+        });
+    let others: BTreeSet<_> = supplied
+        .addresses()
+        .filter(|address| supplied.record_for(address).is_none())
+        .collect();
+    records
+        .chain(others.into_iter().map(|address| Supplied {
+            identity: import::supply_identity(address.as_str()),
+            address,
+            record: None,
+        }))
+        .collect()
+}
+
+/// An object with a kind, a name and a source, and nothing else.
+pub(super) fn bare_body(kind: &str, name: &str, source: &str) -> ObjectBody {
+    ObjectBody {
+        kind: super::KindId(kind.into()),
+        parent: None,
+        name: name.into(),
+        source: source.into(),
+        aliases: Vec::new(),
+        boot: None,
+        metadata: BTreeMap::new(),
+        archived: false,
+        bound_to: None,
+    }
+}
+
+/// **The records the log lacks, and the handles that move.** A handle a stored row
+/// wears stays that row's (rule 508), so a new record there stays unbound. A
+/// renamed record keeps its identity and its old address is retired. **Every
+/// retirement is decided before any binding**: one build can move a record into
+/// the address another record leaves.
+fn moves(held: &State, list: &[Supplied<'_>], day: Date) -> Vec<Event<ClaimEvent>> {
+    let records = || {
+        list.iter()
+            .filter_map(|row| row.record.map(|(entity, _)| (row, entity)))
+    };
+    let mut events = Vec::new();
+    let mut retired = Vec::new();
+    for (row, entity) in records() {
+        if held.object(&row.identity).is_none() {
+            events.push(event(ClaimEvent::ObjectCreated {
+                object: row.identity.clone(),
+                body: bare_body(entity.kind.as_token(), &entity.name, &entity.source),
+            }));
+        }
+        for address in held.addresses_of(&row.identity) {
+            if address != row.address.as_str() {
+                retired.push((row.identity.clone(), address));
+            }
+        }
+    }
+    events.extend(retired.iter().map(|(object, address)| {
+        event(ClaimEvent::AddressRetired {
+            object: object.clone(),
+            address: address.clone(),
+            day,
+        })
+    }));
+    for (row, _) in records() {
+        let address = row.address.as_str();
+        let free = held.resolve(address).is_none_or(|holder| {
+            retired
+                .iter()
+                .any(|(object, left)| object == holder && left == address)
+        });
+        if free {
+            events.push(event(ClaimEvent::AddressBound {
+                object: row.identity.clone(),
+                address: address.into(),
+            }));
+        }
+    }
+    events
+}
+
+/// **The page and the default keys of one identity, where they differ from what is
+/// held.** `claim` is the defaults record as it must read, and `None` leaves a
+/// record that was never filed. `overlay` is written between the page and the keys.
+fn write_defaults(
+    held: &State,
+    identity: &ObjectId,
+    claim: Option<ClaimBody>,
+    overlay: Vec<Event<ClaimEvent>>,
+    mut keys: BTreeMap<String, String>,
+    events: &mut Vec<Event<ClaimEvent>>,
+) {
+    let record = defaults_record(identity);
+    if let Some(claim) = claim {
         match held.record(&record) {
             None => events.push(event(ClaimEvent::RecordCreated {
                 record: record.clone(),
@@ -144,40 +274,84 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
             })),
             _ => {}
         }
-        if let (Some((name, aliases)), Some((entity, _))) = (kept, supplied.record_for(&address)) {
-            events.extend(lay_back_overlay(
-                &held, &identity, template, entity, &name, &aliases,
-            ));
+    }
+    events.extend(overlay);
+    let old = held.defaults_fields(identity);
+    let names: BTreeSet<_> = old.keys().chain(keys.keys()).cloned().collect();
+    for name in names {
+        let value = keys.remove(&name);
+        if old.get(&name) == value.as_ref() {
+            continue;
         }
-        let mut fields = supplied.fields_for(&address);
-        if let Some((_, defaults)) = supplied.record_for(&address)
-            && target.as_ref() == Some(&identity)
-        {
-            let mut defaults = defaults.clone();
-            defaults.extend(fields);
-            fields = defaults;
-        } else if supplied.record_for(&address).is_some() {
-            fields.clear();
+        let key = KeyId(name);
+        events.push(event(ClaimEvent::FieldWritten {
+            record: record.clone(),
+            subject: identity.clone(),
+            ordinal: held.next_ordinal(identity, &key),
+            key,
+            class: WriteClass::Own,
+            write: value.map_or(FieldValue::Clear, FieldValue::Set),
+            targets: vec![],
+        }));
+    }
+}
+
+/// The part of [`differences`] that is about what the build supplies.
+fn supplied_events(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<ClaimEvent>> {
+    let list = listed(supplied);
+    let mut events = moves(state, &list, day);
+    let held = crate::log::projection::stage_claims(state, events.iter().cloned());
+    // Where two records name one address, the first listed supplies it.
+    let mut addresses: BTreeMap<&EntityId, &Supplied<'_>> = BTreeMap::new();
+    for row in &list {
+        addresses.entry(row.address).or_insert(row);
+    }
+    let links = decide_links(&held, &addresses);
+    let mut current: BTreeSet<ObjectId> = BTreeSet::new();
+    // The bodies the batch decides, each revised once after every decision is made.
+    let mut decided: BTreeMap<ObjectId, ObjectBody> = BTreeMap::new();
+    for (address, row) in addresses {
+        let identity = &row.identity;
+        current.insert(identity.clone());
+        let existing = held.object(identity);
+        let (mut body, kept) = supplied_body(&held, existing, row);
+        if existing.is_none() {
+            set_link(&mut body.metadata, links.get(identity));
+            events.push(event(ClaimEvent::ObjectCreated {
+                object: identity.clone(),
+                body,
+            }));
+        } else {
+            decided.insert(identity.clone(), body);
         }
-        let old = held.defaults_fields(&identity);
-        let keys: BTreeSet<_> = old.keys().chain(fields.keys()).cloned().collect();
-        for key in keys {
-            if old.get(&key) != fields.get(&key) {
-                let write = fields
-                    .get(&key)
-                    .map_or(FieldValue::Clear, |value| FieldValue::Set(value.clone()));
-                let key = KeyId(key);
-                events.push(event(ClaimEvent::FieldWritten {
-                    record: record.clone(),
-                    subject: identity.clone(),
-                    ordinal: held.next_ordinal(&identity, &key),
-                    key,
-                    class: WriteClass::Own,
-                    write,
-                    targets: vec![],
-                }));
+        let page = supplied.prose_for(address).unwrap_or_default();
+        let claim = match held.record(&defaults_record(identity)) {
+            Some(old) => ClaimBody {
+                content: page.into(),
+                ..old.claim.clone()
+            },
+            None => ClaimBody {
+                standing: Standing::Settled,
+                ..ClaimBody::about(String::new(), identity.clone(), page, day)
+            },
+        };
+        let overlay = match (kept, row.record) {
+            (Some((name, aliases)), Some((entity, _))) => {
+                lay_back_overlay(&held, identity, claim.clone(), entity, &name, &aliases)
+            }
+            _ => Vec::new(),
+        };
+        let mut keys = supplied.fields_for(address);
+        if let Some((_, defaults)) = row.record {
+            if held.resolve(address.as_str()) == Some(identity) {
+                let mut under = defaults.clone();
+                under.extend(keys);
+                keys = under;
+            } else {
+                keys.clear();
             }
         }
+        write_defaults(&held, identity, Some(claim), overlay, keys, &mut events);
     }
     events.extend(retire_what_the_build_dropped(
         &held,
@@ -187,6 +361,36 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
     ));
     events.extend(revise_the_bodies(&held, decided, &links));
     events
+}
+
+/// **What a supplied identity's body should be**: the build's own over what is held.
+/// A handle the build supplies again is the build's again, so what the operator
+/// wrote while it was dropped is returned too, to be laid back over the build's.
+fn supplied_body(
+    held: &State,
+    existing: Option<&ObjectBody>,
+    row: &Supplied<'_>,
+) -> (ObjectBody, Option<(String, Vec<String>)>) {
+    let mut body = existing.cloned().unwrap_or_else(|| {
+        let address = row.address.as_str();
+        let kind = address.split_once(':').map_or("", |(kind, _)| kind);
+        bare_body(kind, address, "shipped")
+    });
+    let kept = body
+        .metadata
+        .remove(RETIRED)
+        .map(|_| (body.name.clone(), body.aliases.clone()));
+    if let Some((entity, _)) = row.record {
+        body.name = entity.name.clone();
+        body.source = entity.source.clone();
+        body.aliases = entity.aliases.clone();
+        body.boot = Some(entity.boot.as_token().into());
+        body.parent = entity
+            .parent
+            .as_ref()
+            .and_then(|id| held.resolve(id.as_str()).cloned());
+    }
+    (body, kept)
 }
 
 /// **The link a thing holds to the supply identity that supplies it**, set or
@@ -210,26 +414,19 @@ fn set_link(metadata: &mut BTreeMap<String, String>, link: Option<&(ObjectId, St
 /// the identity that supplies the handle it wears, and to no other: a handle
 /// folded into it by a merge supplies it nothing. A thing no supplied handle names
 /// has no link, whatever it held before.
-fn decide_links(held: &State, supplied: &Provisions) -> BTreeMap<ObjectId, (ObjectId, String)> {
-    let addresses: BTreeSet<_> = supplied.addresses().cloned().collect();
-    let mut links: BTreeMap<ObjectId, (ObjectId, String)> = BTreeMap::new();
-    for address in addresses {
-        let first = supplied
-            .records_with_first_handles()
-            .find(|(entity, _)| entity.id == address)
-            .map_or(address.as_str(), |(_, first)| first);
-        let Some(target) = held.resolve(address.as_str()) else {
-            continue;
-        };
-        let wears = held.handle_of(target).is_some_and(|own| own == address);
-        if wears {
-            links.insert(
-                target.clone(),
-                (import::supply_identity(first), address.to_string()),
-            );
-        }
-    }
-    links
+fn decide_links(
+    held: &State,
+    addresses: &BTreeMap<&EntityId, &Supplied<'_>>,
+) -> BTreeMap<ObjectId, (ObjectId, String)> {
+    addresses
+        .iter()
+        .filter_map(|(address, row)| {
+            let target = held.resolve(address.as_str())?;
+            held.handle_of(target)
+                .is_some_and(|own| own == **address)
+                .then(|| (target.clone(), (row.identity.clone(), address.to_string())))
+        })
+        .collect()
 }
 
 /// **Every body the batch decides, revised once**: the identities as the loop and
@@ -347,7 +544,7 @@ fn retire_what_the_build_dropped(
                     day,
                 })
             }));
-            events.extend(clear_what_the_build_supplied(held, &identity));
+            clear(held, &identity, &mut events);
             continue;
         }
         if let Some((bare, overlay)) = held.supplied_row(&identity) {
@@ -385,39 +582,21 @@ fn retire_what_the_build_dropped(
                 targets: vec![],
             }));
         }
-        events.extend(clear_what_the_build_supplied(held, &identity));
+        clear(held, &identity, &mut events);
     }
     events
 }
 
 /// **The build's page and defaults taken off a supply identity it no longer
 /// supplies**, so no read through a link or a handle serves them.
-fn clear_what_the_build_supplied(held: &State, identity: &ObjectId) -> Vec<Event<ClaimEvent>> {
-    let mut events = Vec::new();
-    let record = defaults_record(identity);
-    if let Some(old) = held.record(&record) {
-        let mut claim = old.claim.clone();
-        claim.content = String::new();
-        if old.claim != claim {
-            events.push(event(ClaimEvent::RecordRevised {
-                record: record.clone(),
-                claim,
-            }));
-        }
-    }
-    for key in held.defaults_fields(identity).into_keys() {
-        let key = KeyId(key);
-        events.push(event(ClaimEvent::FieldWritten {
-            record: record.clone(),
-            subject: identity.clone(),
-            ordinal: held.next_ordinal(identity, &key),
-            key,
-            class: WriteClass::Own,
-            write: FieldValue::Clear,
-            targets: vec![],
-        }));
-    }
-    events
+fn clear(held: &State, identity: &ObjectId, events: &mut Vec<Event<ClaimEvent>>) {
+    let claim = held
+        .record(&defaults_record(identity))
+        .map(|old| ClaimBody {
+            content: String::new(),
+            ..old.claim.clone()
+        });
+    write_defaults(held, identity, claim, Vec::new(), BTreeMap::new(), events);
 }
 
 impl State {

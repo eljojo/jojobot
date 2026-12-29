@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use super::claims::{State as Claims, supplied};
+use super::claims::{State as Claims, supply};
 use super::mail::{Post, Sender};
 use super::projection::{FamilyImage, FamilyView};
 use super::sessions::Run;
@@ -352,7 +352,7 @@ impl Words {
                 let held = claims.record(record)?;
                 // No read serves the build's own records, nor a claim that a merge left behind.
                 let home = &held.claim.home;
-                if supplied::is_defaults(record) || claims.survivor(home) != home {
+                if supply::is_defaults(record) || claims.survivor(home) != home {
                     return None;
                 }
                 let fact = claims.fact(record)?;

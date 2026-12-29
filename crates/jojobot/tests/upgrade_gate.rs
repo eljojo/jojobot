@@ -1,8 +1,8 @@
 //! Upgrade the one store the last deployed release wrote, supplied by CI.
 //! No SQL dump is committed; a cache miss records the deployed tag again.
 #![cfg(not(jojobot_sandbox))]
-use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::codec;
+use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::projection::Member;
@@ -139,12 +139,11 @@ async fn append_to_the_log(log: &jojobot_adapters::dolt_log::DoltLog, event: &Te
 fn lesson_in(member: &[u8]) -> Option<TeachingEvent> {
     let event: serde_json::Value = serde_json::from_slice(member).expect("an event is plain JSON");
     let kind = event["event_kind"].as_str().expect("an event has a kind");
-    kind.starts_with("Teaching").then(|| {
-        match codec::decode(member) {
+    kind.starts_with("Teaching")
+        .then(|| match codec::decode(member) {
             Ok(Member::Teaching(event)) => event,
             other => panic!("this build cannot decode an event of the log: {other:?}"),
-        }
-    })
+        })
 }
 
 /// A lesson event as the log stores it.

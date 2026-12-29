@@ -53,14 +53,17 @@ async fn a_batch_carries_both_families_and_the_seam_applies_both() {
         .read_from(Position(0), 10)
         .await
         .unwrap();
-    // The first batch is the three events that finish a fresh log.
+    // The first batch finishes a fresh log.
     assert_eq!(batches.len(), 2, "one batch for one transaction");
     assert_eq!(
         batches[1].members().len(),
         3,
         "a ledger member and two claims"
     );
-    assert_eq!(batches[1].range().last, Position(6));
+    assert_eq!(
+        batches[1].range().last,
+        Position(batches[0].range().last.0 + 3)
+    );
     assert!(
         seam.read(|state| state.lookup(&actor(), &request_id(), at(1)).is_some()),
         "the spent id answers from the ledgers"
@@ -114,6 +117,12 @@ async fn a_rolled_back_transaction_leaves_neither_family() {
             .expect("the seam opens")
     };
     let before = seam.read_claims(Clone::clone);
+    let logged = writer
+        .shared_log(&store)
+        .read_from(Position(0), 10)
+        .await
+        .unwrap();
+    let end = logged.last().expect("a fresh log has a batch").range().last;
 
     {
         let (seam, pool) = (seam.clone(), pool.clone());
@@ -137,7 +146,7 @@ async fn a_rolled_back_transaction_leaves_neither_family() {
     assert!(
         writer
             .shared_log(&store)
-            .read_from(Position(3), 10)
+            .read_from(end, 10)
             .await
             .unwrap()
             .is_empty(),

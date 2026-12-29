@@ -373,7 +373,7 @@ async fn read_handles_hit_and_unknown_claim_control() {
 /// built on the supplied one, and a second stored claim points at the supplied
 /// record through a key.
 fn supplying_fixture() -> Reads {
-    use crate::log::claims::import::{SuppliedRow, reconcile_kinds, reconcile_supply_list};
+    use crate::log::claims::import::reconcile_kinds;
     use std::sync::{Arc, Mutex};
     let mut state = State::default();
     for event in reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[]) {
@@ -386,14 +386,26 @@ fn supplying_fixture() -> Reads {
     ) {
         state.apply(&event);
     }
-    let row = SuppliedRow {
-        handle: "view:loops".into(),
-        first_handle: "view:loops".into(),
-        kind: "view".into(),
-        name: "Loops".into(),
-        source: "jojobot".into(),
-    };
-    for event in reconcile_supply_list(&state, &[row], jiff::civil::date(2026, 5, 11)) {
+    let supplied =
+        crate::memory::owned::Provisions::new(vec![crate::memory::owned::Provision::record(
+            crate::memory::Entity {
+                id: EntityId("view:loops".into()),
+                kind: crate::memory::EntityKind::VIEW,
+                name: "Loops".into(),
+                source: "jojobot".into(),
+                aliases: vec![],
+                folded_names: vec![],
+                parent: None,
+                crm: None,
+                boot: Default::default(),
+                merged_into: None,
+                badge: None,
+                archived: None,
+            },
+            Default::default(),
+        )]);
+    let day = jiff::civil::date(2026, 5, 11);
+    for event in crate::log::claims::supply::reconcile(&state, &supplied, day) {
         state.apply(&event);
     }
     let shipped = crate::log::claims::import::supply_identity("view:loops");

@@ -3220,7 +3220,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     jojobot_adapters::claims_import::begin_a_fresh_log(
         &Writer::default(),
         &pool,
-        &first_build,
+        &jojobot_domain::log::claims::supply::Build::of(first_build.clone()),
         jiff::Timestamp::now(),
     )
     .await
@@ -3253,7 +3253,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     jojobot_adapters::claims_import::begin_a_fresh_log(
         &Writer::default(),
         &pool,
-        &second_build,
+        &jojobot_domain::log::claims::supply::Build::of(second_build.clone()),
         jiff::Timestamp::now(),
     )
     .await
@@ -3296,7 +3296,7 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     jojobot_adapters::claims_import::begin_a_fresh_log(
         &Writer::default(),
         &pool,
-        &provisions,
+        &jojobot_domain::log::claims::supply::Build::of(provisions.clone()),
         jiff::Timestamp::now(),
     )
     .await

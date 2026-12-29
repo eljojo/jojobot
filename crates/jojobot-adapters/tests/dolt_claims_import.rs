@@ -9,6 +9,7 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{open_seam, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::Event;
+use jojobot_domain::log::claims::supply::Build;
 use jojobot_domain::log::claims::{ClaimEvent, State};
 
 use jojobot_domain::memory::owned::{Provision, Provisions};
@@ -50,12 +51,15 @@ async fn logged(pool: &sqlx::MySqlPool) -> Vec<Event<ClaimEvent>> {
     events
 }
 
-/// The names a list of declarations carries: what a build ships, for a list that
-/// is also the build's whole shipped set.
-fn names_of(list: &[jojobot_domain::memory::types::DeclaredType]) -> Vec<String> {
-    list.iter()
-        .map(|declaration| declaration.name.clone())
-        .collect()
+/// A build that ships these records and this list, and no other declaration.
+fn build(
+    supplied: &Provisions,
+    declarations: Vec<jojobot_domain::memory::types::DeclaredType>,
+) -> Build {
+    Build {
+        supplied: supplied.clone(),
+        declarations,
+    }
 }
 
 /// The run's own day. `at()` is 08:00 UTC on the 15th of January 2027, so the day
@@ -123,10 +127,10 @@ fn supplied_views(handles: &[&str]) -> Provisions {
 /// one batch; the same list again appends no batch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
-    use jojobot_adapters::claims_import::reconcile_supply_list_once;
+    use jojobot_adapters::claims_import::compare_once;
     let pool = store("claims-reconcile").await;
     let first = supplied_views(&["view:loops"]);
-    begin_a_fresh_log(&Writer::default(), &pool, &first, at())
+    begin_a_fresh_log(&Writer::default(), &pool, &Build::of(first.clone()), at())
         .await
         .expect("the import runs");
     let batches = |pool: sqlx::MySqlPool| async move {
@@ -141,18 +145,28 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
     // The import takes the supplied records from the same reconcile: the identity, the
     // binding, the page and the defaults are in the log, so the first reconcile adds nothing.
     assert_eq!(
-        reconcile_supply_list_once(&seamed(&pool).await, &first, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        compare_once(
+            &seamed(&pool).await,
+            &Build::of(first.clone()),
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the import already holds the build's values"
     );
     let after_values = batches(pool.clone()).await;
     assert_eq!(after_values, after_import, "no batch");
     assert_eq!(
-        reconcile_supply_list_once(&seamed(&pool).await, &first, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        compare_once(
+            &seamed(&pool).await,
+            &Build::of(first.clone()),
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the list the log holds appends nothing"
     );
@@ -160,9 +174,14 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
 
     let later = supplied_views(&["view:loops", "view:board"]);
     assert!(
-        reconcile_supply_list_once(&seamed(&pool).await, &later, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs")
+        compare_once(
+            &seamed(&pool).await,
+            &Build::of(later.clone()),
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs")
             >= 2,
         "the new record's creation and binding, and its values"
     );
@@ -172,9 +191,14 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
         "in one batch"
     );
     assert_eq!(
-        reconcile_supply_list_once(&seamed(&pool).await, &later, &[], &[], at(), the_day())
-            .await
-            .expect("reconcile runs"),
+        compare_once(
+            &seamed(&pool).await,
+            &Build::of(later.clone()),
+            at(),
+            the_day()
+        )
+        .await
+        .expect("reconcile runs"),
         0,
         "the same list again appends nothing"
     );
@@ -195,12 +219,12 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
 /// handle are refused before anything is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_handle() {
-    use jojobot_adapters::claims_import::reconcile_supply_list_once;
+    use jojobot_adapters::claims_import::compare_once;
     let pool = store("claims-reconcile-rename").await;
     begin_a_fresh_log(
         &Writer::default(),
         &pool,
-        &supplied_views(&["view:loops"]),
+        &Build::of(supplied_views(&["view:loops"])),
         at(),
     )
     .await
@@ -214,9 +238,14 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             })
             .collect(),
     );
-    reconcile_supply_list_once(&seamed(&pool).await, &renamed, &[], &[], at(), the_day())
-        .await
-        .expect("the rename reconciles");
+    compare_once(
+        &seamed(&pool).await,
+        &Build::of(renamed.clone()),
+        at(),
+        the_day(),
+    )
+    .await
+    .expect("the rename reconciles");
     let retired_on: Vec<_> = logged(&pool)
         .await
         .iter()
@@ -251,10 +280,14 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
             })
             .collect(),
     );
-    let refused =
-        reconcile_supply_list_once(&seamed(&pool).await, &twice, &[], &[], at(), the_day())
-            .await
-            .expect_err("two records with one first handle are refused");
+    let refused = compare_once(
+        &seamed(&pool).await,
+        &Build::of(twice.clone()),
+        at(),
+        the_day(),
+    )
+    .await
+    .expect_err("two records with one first handle are refused");
     assert!(
         matches!(&refused, ClaimsImportError::Unmappable(why) if why.contains("first supplied under")),
         "{refused:?}"
@@ -269,15 +302,20 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
 /// before it, and the same list appends nothing the second time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
-    use jojobot_adapters::claims_import::reconcile_supply_list_once;
+    use jojobot_adapters::claims_import::compare_once;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-kinds").await;
-    begin_a_fresh_log(&Writer::default(), &pool, &Provisions::default(), at())
-        .await
-        .expect("the import runs");
-    let build = jojobot_domain::memory::kinds::shipped_declarations();
+    begin_a_fresh_log(
+        &Writer::default(),
+        &pool,
+        &build(&Provisions::default(), Vec::new()),
+        at(),
+    )
+    .await
+    .expect("the import runs");
+    let shipped = jojobot_domain::memory::kinds::shipped_declarations();
     // The list an earlier build declared: the same kinds, `person` with another key.
-    let earlier: Vec<DeclaredType> = build
+    let earlier: Vec<DeclaredType> = shipped
         .iter()
         .map(|declaration| {
             if declaration.name == "person" {
@@ -290,11 +328,9 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
     let run = |list: Vec<DeclaredType>| {
         let pool = pool.clone();
         async move {
-            reconcile_supply_list_once(
+            compare_once(
                 &seamed(&pool).await,
-                &Provisions::default(),
-                &list,
-                &names_of(&list),
+                &build(&Provisions::default(), list),
                 at(),
                 the_day(),
             )
@@ -303,26 +339,19 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         }
     };
     assert_eq!(
-        jojobot_adapters::claims_import::declare_the_kinds_once(&seamed(&pool).await, at())
-            .await
-            .expect("the kinds are declared"),
-        build.len(),
-        "the kind step makes the kind object of every shipped kind"
-    );
-    assert_eq!(
         run(earlier.clone()).await,
-        build.len(),
+        shipped.len(),
         "the first boot declares every shipped kind"
     );
     assert_eq!(run(earlier).await, 0, "the same list appends nothing");
     assert_eq!(
-        run(build.clone()).await,
+        run(shipped.clone()).await,
         1,
         "only the kind the build changed is declared again"
     );
     let held = logged(&pool).await;
     let state = State::replay(held.iter());
-    let person = build
+    let person = shipped
         .iter()
         .find(|declaration| declaration.name == "person")
         .expect("person is shipped");
@@ -346,7 +375,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         "the import's marker stays before the new declaration"
     );
     assert_eq!(
-        run(build).await,
+        run(shipped).await,
         0,
         "the build's list appends nothing again"
     );
@@ -360,7 +389,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
 /// nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() {
-    use jojobot_adapters::claims_import::reconcile_supply_list_once;
+    use jojobot_adapters::claims_import::compare_once;
     use jojobot_domain::log::ObjectId;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-removed-kind").await;
@@ -400,11 +429,9 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     let run = |list: Vec<DeclaredType>| {
         let pool = pool.clone();
         async move {
-            reconcile_supply_list_once(
+            compare_once(
                 &seamed(&pool).await,
-                &Provisions::default(),
-                &list,
-                &names_of(&list),
+                &build(&Provisions::default(), list),
                 at(),
                 the_day(),
             )
@@ -432,51 +459,6 @@ async fn claims_reconcile_withdraws_a_shipped_kind_the_build_stopped_shipping() 
     assert_eq!(run(now).await, 0, "a second run appends nothing");
 }
 
-/// **A name the build ships is not withdrawn because the list compared leaves it
-/// out.** The reconcile is handed the declarations to compare and, apart from them,
-/// every name the build ships. A shipped kind missing from the compared list stays
-/// declared; the same kind missing from the shipped names goes.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn claims_reconcile_keeps_a_shipped_name_the_compared_list_leaves_out() {
-    use jojobot_adapters::claims_import::reconcile_supply_list_once;
-    use jojobot_domain::log::ObjectId;
-    use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-    let pool = store("claims-reconcile-ships-apart").await;
-    begin_a_fresh_log(&Writer::default(), &pool, &Provisions::default(), at())
-        .await
-        .expect("the import runs");
-    let dobro = DeclaredType::shipped("dobro", vec![Field::new("strings", ValueType::Text)]);
-    let list = vec![dobro];
-    let run = |compared: Vec<DeclaredType>, ships: Vec<String>| {
-        let pool = pool.clone();
-        async move {
-            reconcile_supply_list_once(
-                &seamed(&pool).await,
-                &Provisions::default(),
-                &compared,
-                &ships,
-                at(),
-                the_day(),
-            )
-            .await
-            .expect("reconcile runs")
-        }
-    };
-    run(list.clone(), names_of(&list)).await;
-    let kept = run(Vec::new(), names_of(&list)).await;
-    assert_eq!(kept, 0, "the build ships it, so nothing is withdrawn");
-    let state = State::replay(logged(&pool).await.iter());
-    assert!(
-        state.declared(&ObjectId("dobro".into())).is_some(),
-        "the declaration stays"
-    );
-    assert_eq!(
-        run(Vec::new(), Vec::new()).await,
-        1,
-        "a name the build does not ship goes"
-    );
-}
-
 /// **A relist after an unrelated write keeps the operator's name on a record the
 /// build supplies, over the real store.** The import binds the record in the log,
 /// so the claims State lists it under the build's name; the relist the next write
@@ -500,7 +482,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     let view = EntityId("view:loops".to_string());
     {
         let writer = Writer::default();
-        let imported = begin_a_fresh_log(&writer, &pool, &supplied, at())
+        let imported = begin_a_fresh_log(&writer, &pool, &Build::of(supplied.clone()), at())
             .await
             .expect("the import runs");
         assert!(matches!(imported, Imported::Done { .. }), "{imported:?}");

@@ -84,24 +84,12 @@ async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     // boot's reconcile makes them before anything is served, so the State holds the
     // declarations the store answers with.
     let shipped = folded.reads().declared_types();
-    // Every name the build ships, kinds and types, as the boot hands the reconcile.
-    let mut names: Vec<String> = shipped.iter().map(|held| held.name.clone()).collect();
-    names.extend(
-        jojobot_domain::memory::kinds::SHIPPED
-            .iter()
-            .map(|token| token.to_string()),
-    );
-    jojobot_adapters::claims_import::declare_the_kinds_once(
+    jojobot_adapters::claims_import::compare_once(
         &folded.writer(),
-        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
-    )
-    .await
-    .expect("the shipped kinds reach the log");
-    jojobot_adapters::claims_import::reconcile_supply_list_once(
-        &folded.writer(),
-        &jojobot_domain::memory::owned::Provisions::default(),
-        &shipped,
-        &names,
+        &jojobot_domain::log::claims::supply::Build {
+            supplied: Default::default(),
+            declarations: shipped,
+        },
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
         jiff::civil::date(2026, 9, 1),
     )

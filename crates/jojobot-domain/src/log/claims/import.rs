@@ -22,29 +22,17 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 
-use super::{ClaimEvent, KindId, ObjectBody, State};
+use super::{ClaimEvent, KindId, ObjectBody};
 use crate::actor::Actor;
 use crate::log::{Event, ObjectId, RecordId, RunId};
-use crate::memory::types::{DeclaredType, Origin};
+use crate::memory::types::Origin;
+
+#[cfg(any(test, feature = "testing"))]
+pub use super::supply::testing::{reconcile_kinds, reconcile_shipped_declarations};
 
 /// The envelope kind and meaning every imported claim event wears.
 pub const EVENT_KIND: &str = "claim";
 pub const MEANING_VERSION: u32 = 1;
-
-/// **A record the build supplies**, as the import is handed it. It is no row of
-/// the store: the build owns it, and the reconcile writes its fields and prose to
-/// the State beside its identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SuppliedRow {
-    /// The handle it answers at.
-    pub handle: String,
-    /// **The handle it was first supplied under**, which its identity derives
-    /// from: the same as `handle` unless a later build renamed the record.
-    pub first_handle: String,
-    pub kind: String,
-    pub name: String,
-    pub source: String,
-}
 
 /// **The identity a supplied record has in the log.** Deterministic from its
 /// handle, so the same handle gives the same key on every boot and every retry.
@@ -60,91 +48,11 @@ pub fn supply_identity(handle: &str) -> ObjectId {
 /// back into the handle.
 pub const SUPPLY_PREFIX: &str = "supplied/";
 
-/// **What a supplied record is in the log**: its identity. Its page and its
-/// default fields are written beside it, on its defaults record and in the State's
-/// streams, and are read from there.
-fn supplied_body(row: &SuppliedRow) -> ObjectBody {
-    ObjectBody {
-        kind: KindId(row.kind.clone()),
-        parent: None,
-        name: row.name.clone(),
-        source: row.source.clone(),
-        aliases: Vec::new(),
-        boot: None,
-        metadata: BTreeMap::new(),
-        archived: false,
-        bound_to: None,
-    }
-}
-
 /// **The event that ends an import**, after the `mapped` events the mapping made.
 pub fn import_completed(mapped: usize) -> Event<ClaimEvent> {
     plain(ClaimEvent::ImportCompleted {
         events: mapped as u64,
     })
-}
-
-/// **The events a later boot appends so the log holds the build's supply list.**
-/// The import made the supply identity of every record the build supplied at its
-/// boot; a later build can supply more. Each record the log holds no object for is
-/// created, and a handle nothing answers to yet is bound to it. **Where a stored
-/// row wears the handle, that row holds the binding** (rule 508) and the supplied
-/// object stays unbound. A list the log already holds gives no event, so an
-/// unchanged list appends nothing.
-pub fn reconcile_supply_list(
-    state: &State,
-    supplied: &[SuppliedRow],
-    day: jiff::civil::Date,
-) -> Vec<Event<ClaimEvent>> {
-    // **Every retirement is decided before any binding.** One build can move a
-    // record into the address another record leaves, so a binding is judged
-    // against the addresses the batch retires, not against the State before it.
-    let mut created = Vec::new();
-    let mut retired = Vec::new();
-    for row in supplied {
-        let identity = supply_identity(&row.first_handle);
-        if state.object(&identity).is_none() {
-            created.push(plain(ClaimEvent::ObjectCreated {
-                object: identity.clone(),
-                body: supplied_body(row),
-            }));
-        }
-        // **A renamed record keeps its identity**: the address it answered at is
-        // retired, with the day, and the new one is bound.
-        for held in state.addresses_of(&identity) {
-            if held != row.handle {
-                retired.push((identity.clone(), held));
-            }
-        }
-    }
-    let mut bound = Vec::new();
-    for row in supplied {
-        let identity = supply_identity(&row.first_handle);
-        // A handle a stored row wears stays that row's: only an address nothing
-        // answers to, or one this batch retires from a supplied record, is bound.
-        let free = match state.resolve(&row.handle) {
-            None => true,
-            Some(holder) => retired
-                .iter()
-                .any(|(object, address)| object == holder && *address == row.handle),
-        };
-        if free {
-            bound.push(plain(ClaimEvent::AddressBound {
-                object: identity,
-                address: row.handle.clone(),
-            }));
-        }
-    }
-    let mut events = created;
-    events.extend(retired.into_iter().map(|(object, address)| {
-        plain(ClaimEvent::AddressRetired {
-            object,
-            address,
-            day,
-        })
-    }));
-    events.extend(bound);
-    events
 }
 
 /// **What every kind object's identity begins with.** It carries a `/`, which no
@@ -174,128 +82,6 @@ pub(crate) fn kind_body(token: &str, origin: Origin, archived: bool) -> ObjectBo
         archived,
         bound_to: None,
     }
-}
-
-/// **The events a boot appends so the State holds an object for each kind.** Each
-/// shipped kind the State lacks, or holds archived, gets a live object. A shipped
-/// kind the build stopped shipping has its object archived, never deleted, so what
-/// wears it stays readable (rule 508). `stored` is the kind table, read once: it
-/// counts only while the State holds no kind object at all, and then every
-/// caller's kind in it is created too. A list the State already holds gives no event.
-pub fn reconcile_kinds(
-    state: &State,
-    ships: &[&str],
-    stored: &[(String, Origin)],
-) -> Vec<Event<ClaimEvent>> {
-    let first = state.kind_objects().next().is_none();
-    let mut wanted: BTreeMap<&str, Origin> = ships
-        .iter()
-        .map(|token| (*token, Origin::Shipped))
-        .collect();
-    if first {
-        for (token, origin) in stored {
-            if *origin == Origin::Declared {
-                wanted.entry(token.as_str()).or_insert(Origin::Declared);
-            }
-        }
-    }
-    let mut events = Vec::new();
-    for (token, origin) in &wanted {
-        let identity = kind_identity(token);
-        match state.object(&identity) {
-            None => events.push(plain(ClaimEvent::ObjectCreated {
-                object: identity,
-                body: kind_body(token, *origin, false),
-            })),
-            Some(body) if body.archived => events.push(plain(ClaimEvent::ObjectRevised {
-                object: identity,
-                body: kind_body(token, *origin, false),
-            })),
-            Some(_) => {}
-        }
-    }
-    for (token, body) in state.kind_objects() {
-        let shipped = body
-            .metadata
-            .get(super::KIND_ORIGIN_KEY)
-            .map(String::as_str)
-            == Some(Origin::Shipped.as_token());
-        if shipped && !body.archived && !wanted.contains_key(token) {
-            events.push(plain(ClaimEvent::ObjectRevised {
-                object: kind_identity(token),
-                body: kind_body(token, Origin::Shipped, true),
-            }));
-        }
-    }
-    events
-}
-
-/// **The declarations a later boot appends so the State holds what the build ships.**
-/// A release can change a shipped kind or type, and no import runs for it. Each
-/// shipped declaration the State does not hold as it is, or does not hold at all,
-/// is declared again, so the newest in force is the build's. The shipped list is
-/// authoritative for the names it carries; a declaration already held appends
-/// nothing. **Each event carries `at`, the boot's moment**, so a shipped declaration
-/// that lands on a caller's leaves the day it did so in the State.
-pub fn reconcile_shipped_declarations(
-    state: &State,
-    shipped: &[DeclaredType],
-    at: Timestamp,
-) -> Vec<Event<ClaimEvent>> {
-    shipped
-        .iter()
-        .filter(|declaration| {
-            state.declared(&ObjectId(declaration.name.clone())) != Some(*declaration)
-        })
-        .map(|declaration| {
-            live(
-                ClaimEvent::TypeDeclared {
-                    kind: ObjectId(declaration.name.clone()),
-                    declaration: declaration.clone(),
-                },
-                at,
-                None,
-            )
-        })
-        .collect()
-}
-
-/// **What a later boot takes back of the declarations the build stopped shipping.**
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Withdrawals {
-    /// One `TypeWithdrawn` for each declaration the build shipped once and no
-    /// longer ships, whose kind no object wears.
-    pub events: Vec<Event<ClaimEvent>>,
-    /// The kinds the build no longer ships that an object still wears. They are
-    /// not withdrawn, so no object is left with a kind nothing declares (rule 508);
-    /// the boot names each.
-    pub held_back: Vec<ObjectId>,
-}
-
-/// **The declarations the State holds that the build shipped once and now does not.**
-/// A declaration in force whose origin is the software's and whose name the list
-/// does not carry is withdrawn, unless an object wears the kind. `ships` is every name
-/// the build ships, kept apart from the declarations the reconcile compares, so a
-/// list that leaves a shipped name out of that comparison never reads as the build
-/// having dropped it. A declaration a caller made is never the build's to take back.
-pub fn reconcile_removed_declarations(state: &State, ships: &[String]) -> Withdrawals {
-    let mut withdrawals = Withdrawals::default();
-    for kind in state.declared_names() {
-        let ours = state
-            .declared(kind)
-            .is_some_and(|declaration| declaration.origin == Origin::Shipped);
-        if !ours || ships.contains(&kind.0) {
-            continue;
-        }
-        if state.holds_object_of_kind(kind) {
-            withdrawals.held_back.push(kind.clone());
-        } else {
-            withdrawals
-                .events
-                .push(plain(ClaimEvent::TypeWithdrawn { kind: kind.clone() }));
-        }
-    }
-    withdrawals
 }
 
 /// **The identity a claim is filed under in the log**: the home and the local id

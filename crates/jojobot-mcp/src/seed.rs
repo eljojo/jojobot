@@ -186,18 +186,9 @@ pub fn shipped_types() -> Vec<DeclaredType> {
     ]
 }
 
-/// Declare the types this build ships. **Every boot, unconditionally.**
-///
-/// There is no version stamp and no seed-once flag, and each of those would
-/// buy the opposite bug: a build that adds a key to a shipped type has to
-/// reach the instances already running, and an instance that skipped the write
-/// because it had been seeded once would serve a vocabulary the software no
-/// longer has. Overwriting is safe because a shipped name is closed to
-/// callers, so the only declaration this can replace is a previous build's.
-///
-/// Returns how many types are now declared, or why the store could not take
-/// them. A store that cannot be reached at startup is reported, never fatal:
-/// the rest of the boot says the same thing about the same store.
+/// Declare the types this build ships into a case's memory. A boot declares them in
+/// the comparison of the log with what the build ships.
+#[cfg(any(test, feature = "testing"))]
 pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError> {
     let types = shipped_types();
     for declared in &types {
@@ -238,19 +229,16 @@ pub struct StartupSeeds {
     pub identities: Vec<(&'static str, Seeded)>,
     /// The instance's own record.
     pub instance: Seeded,
-    /// How many shipped types were declared, or why none were.
-    pub types: Result<usize, MemoryError>,
 }
 
 /// **The seeding passes a boot runs once the stores are wired**, as one call: the
-/// shipped identities, the instance record, and the shipped types.
+/// shipped identities and the instance record.
 /// The binary's boot and the test harness both call it, so a pass that breaks here
 /// reddens the boot and every case that boots a stack.
 pub async fn startup_seeds(writes: &Writes, reads: &Reads, clock: &Clock) -> StartupSeeds {
     StartupSeeds {
         identities: ensure_shipped_identities(writes, reads, clock).await,
         instance: ensure_instance_record(writes, reads).await,
-        types: ensure_shipped_types(writes).await,
     }
 }
 

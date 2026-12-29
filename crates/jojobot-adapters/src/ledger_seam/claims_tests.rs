@@ -564,23 +564,22 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     };
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
     let provisions = jojobot_domain::memory::owned::Provisions::default();
-    crate::claims_import::begin_a_fresh_log(&writer, &store, &provisions, at)
+    let mut ships = jojobot_domain::log::claims::supply::Build {
+        supplied: provisions,
+        declarations: Vec::new(),
+    };
+    crate::claims_import::begin_a_fresh_log(&writer, &store, &ships, at)
         .await
         .expect("the import runs");
     let shipped = [DeclaredType::new(
         "pledge",
         vec![Field::new("witness", ValueType::Text)],
     )];
-    let events = crate::claims_import::reconcile_supply_list_once(
-        &writer,
-        &provisions,
-        &shipped,
-        &["pledge".to_string()],
-        at,
-        jiff::civil::date(2023, 11, 14),
-    )
-    .await
-    .expect("the reconcile runs");
+    ships.declarations = shipped.to_vec();
+    let events =
+        crate::claims_import::compare_once(&writer, &ships, at, jiff::civil::date(2023, 11, 14))
+            .await
+            .expect("the reconcile runs");
     assert!(events > 0, "the reconcile declared the shipped type");
     assert!(
         seam.read_claims(|state| state.declared(&ObjectId("pledge".into())).is_some()),
@@ -615,7 +614,7 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
     crate::claims_import::begin_a_fresh_log(
         &writer,
         &store,
-        &jojobot_domain::memory::owned::Provisions::default(),
+        &jojobot_domain::log::claims::supply::Build::of(Default::default()),
         at,
     )
     .await
@@ -641,9 +640,11 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the planted kind is live"
     );
 
-    let appended = crate::claims_import::declare_the_kinds_once(&writer, at)
+    let ships = jojobot_domain::log::claims::supply::Build::of(Default::default());
+    let day = jiff::civil::date(2023, 11, 14);
+    let appended = crate::claims_import::compare_once(&writer, &ships, at, day)
         .await
-        .expect("the kind step runs");
+        .expect("the comparison runs");
     assert_eq!(appended, 1, "one revision: the dropped kind's object");
     assert!(
         seam.read_claims(|state| state
@@ -652,9 +653,9 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the dropped kind keeps its object, archived, in the State the seam holds"
     );
     assert_eq!(
-        crate::claims_import::declare_the_kinds_once(&writer, at)
+        crate::claims_import::compare_once(&writer, &ships, at, day)
             .await
-            .expect("the kind step runs again"),
+            .expect("the comparison runs again"),
         0,
         "a second run appends nothing"
     );

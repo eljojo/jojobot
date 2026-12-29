@@ -9,12 +9,28 @@ use jiff::Timestamp;
 use super::super::{
     ClaimBody, ClaimEvent, FieldValue, KeyId, KindId, MovedRecord, ObjectBody, ObjectSnapshot,
 };
-use super::{SuppliedRow, envelope, plain, record_id, supplied_body, supply_identity};
+use super::{envelope, plain, record_id, supply_identity};
+use crate::log::claims::supply::bare_body;
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::merge::{self, ServedWrite};
 use crate::memory::types::DeclaredType;
 use crate::memory::write_origin::{self, WriteOrigin};
 use crate::memory::{EntityId, WriteClass};
+
+/// **A record the build supplies**, as the import is handed it. It is no row of
+/// the store: the build owns it, and the reconcile writes its fields and prose to
+/// the State beside its identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuppliedRow {
+    /// The handle it answers at.
+    pub handle: String,
+    /// **The handle it was first supplied under**, which its identity derives
+    /// from: the same as `handle` unless a later build renamed the record.
+    pub first_handle: String,
+    pub kind: String,
+    pub name: String,
+    pub source: String,
+}
 
 /// **One `entity` row with its aliases.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,7 +393,7 @@ pub fn import(rows: &Rows) -> Result<Vec<Event<ClaimEvent>>, ImportError> {
     for row in &rows.supplied {
         events.push(plain(ClaimEvent::ObjectCreated {
             object: supply_identity(&row.first_handle),
-            body: supplied_body(row),
+            body: bare_body(&row.kind, &row.name, &row.source),
         }));
     }
     // **Each adopted handle is created once, under its own identity**, with the

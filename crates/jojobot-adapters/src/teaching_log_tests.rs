@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{Append, BatchId, LogStore, Position, RunId, SealedBatch};
-use jojobot_domain::log::projection::Member;
 use jojobot_domain::teaching::events::TeachingEvent;
 use jojobot_domain::teaching::testing::Lessons;
 

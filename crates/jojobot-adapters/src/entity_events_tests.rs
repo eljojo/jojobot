@@ -675,9 +675,14 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
         .expect("admitted");
     let seam = world.writer.seam().expect("the imported seam");
     // The build stops shipping it: the kind step archives the object.
-    crate::claims_import::declare_the_kinds_once(&world.writer, at)
-        .await
-        .expect("the kind step runs");
+    crate::claims_import::compare_once(
+        &world.writer,
+        &jojobot_domain::log::claims::supply::Build::of(Default::default()),
+        at,
+        jiff::civil::date(2026, 1, 1),
+    )
+    .await
+    .expect("the kind step runs");
     assert!(
         !seam.read_claims(|state| state
             .declared_kinds()
@@ -711,9 +716,14 @@ async fn a_world_before_kind_retirement(name: &str) -> World {
 
 /// Retirement removes admission to the kind, never the records written under it.
 async fn retire_the_fixture_kind(world: &World) {
-    crate::claims_import::declare_the_kinds_once(&world.writer, jiff::Timestamp::now())
-        .await
-        .expect("the build retires the kind");
+    crate::claims_import::compare_once(
+        &world.writer,
+        &jojobot_domain::log::claims::supply::Build::of(Default::default()),
+        jiff::Timestamp::now(),
+        jiff::civil::date(2026, 1, 1),
+    )
+    .await
+    .expect("the build retires the kind");
     assert!(
         !world.writer.seam().expect("the seam").read_claims(|state| {
             state
@@ -844,9 +854,11 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     );
     // The pointer was made while its kind was known; retiring the kind must
     // leave that stored pointer readable.
-    crate::claims_import::declare_the_kinds_once(
+    crate::claims_import::compare_once(
         &world.writer,
+        &jojobot_domain::log::claims::supply::Build::of(Default::default()),
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
+        jiff::civil::date(2026, 1, 1),
     )
     .await
     .expect("the build retires the kind");

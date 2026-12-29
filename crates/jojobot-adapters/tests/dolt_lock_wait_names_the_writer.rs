@@ -64,7 +64,7 @@ async fn a_held_log(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
         begin_a_fresh_log(
             &beginning,
             &pool,
-            &Provisions::default(),
+            &jojobot_domain::log::claims::supply::Build::of(Provisions::default()),
             Timestamp::from_second(1_800_000_000).expect("a moment"),
         )
         .await
@@ -78,7 +78,7 @@ async fn a_held_log(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
     begin_a_fresh_log(
         &first,
         &pool,
-        &Provisions::default(),
+        &jojobot_domain::log::claims::supply::Build::of(Provisions::default()),
         Timestamp::from_second(1_800_000_000).expect("a moment"),
     )
     .await
@@ -127,7 +127,7 @@ async fn a_claims_import_beside_a_held_log_says_another_writer_holds_it() {
     let refused = begin_a_fresh_log(
         &second,
         &pool,
-        &Provisions::default(),
+        &jojobot_domain::log::claims::supply::Build::of(Provisions::default()),
         Timestamp::from_second(1_800_000_001).expect("a moment"),
     )
     .await;

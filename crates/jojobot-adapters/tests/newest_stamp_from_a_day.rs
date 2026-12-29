@@ -37,15 +37,12 @@ async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Write
     jojobot_adapters::claims_import::begin_a_fresh_log(
         &writer,
         pool,
-        &Default::default(),
+        &jojobot_domain::log::claims::supply::Build::of(Default::default()),
         Timestamp::UNIX_EPOCH,
     )
     .await
     .expect("the claims log begins");
     writer.open_ledgers(pool).await.expect("the State replays");
-    jojobot_adapters::claims_import::declare_the_kinds_once(&writer, Timestamp::UNIX_EPOCH)
-        .await
-        .expect("the shipped kinds");
     writer
 }
 

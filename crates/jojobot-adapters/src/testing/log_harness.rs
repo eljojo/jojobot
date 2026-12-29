@@ -15,7 +15,7 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
-use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, supplied};
+use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, supply};
 use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
@@ -277,7 +277,7 @@ impl LogHarness {
         commit(&seam, kind_events, at).await;
         let declared = seam.read_claims(|state| reconcile_shipped_declarations(state, shipped, at));
         commit(&seam, declared, at).await;
-        let records = seam.read_claims(|state| supplied::reconcile(state, supplied, day));
+        let records = seam.read_claims(|state| supply::reconcile(state, supplied, day));
         commit(&seam, records, at).await;
 
         let writer = Writer::holding(seam.clone());

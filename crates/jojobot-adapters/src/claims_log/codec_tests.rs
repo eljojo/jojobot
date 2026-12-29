@@ -273,7 +273,7 @@ pub(crate) fn enveloped(payload: ClaimEvent) -> Event<ClaimEvent> {
 /// With `cleared`, a second claim clears the name before the retirement, so the
 /// newest write of the key is not the claim that holds it.
 fn retire_an_overlaid_view(cleared: bool) {
-    use jojobot_domain::log::claims::{State, supplied};
+    use jojobot_domain::log::claims::{State, supply};
     use jojobot_domain::memory::owned::{OVERLAY_NAME, Provision, Provisions};
     use jojobot_domain::memory::{Entity, EntityId, EntityKind};
 
@@ -294,7 +294,7 @@ fn retire_an_overlaid_view(cleared: bool) {
         },
         BTreeMap::new(),
     )]);
-    let mut events = supplied::reconcile(&State::default(), &provisions, date(2026, 4, 1));
+    let mut events = supply::reconcile(&State::default(), &provisions, date(2026, 4, 1));
     let mut live = State::replay(&events);
     let identity = live.resolve("view:loops").expect("supplied handle").clone();
     let mut note = claim();
@@ -344,7 +344,7 @@ fn retire_an_overlaid_view(cleared: bool) {
         live.apply(event);
     }
     events.extend(overlay);
-    let retired = supplied::reconcile(&live, &Provisions::default(), date(2026, 4, 2));
+    let retired = supply::reconcile(&live, &Provisions::default(), date(2026, 4, 2));
     assert!(
         retired.iter().any(|event| matches!(
             &event.payload,
@@ -374,7 +374,7 @@ fn retire_an_overlaid_view(cleared: bool) {
         object: identity,
         body: renamed,
     }));
-    for event in &supplied::reconcile(&live, &provisions, date(2026, 4, 3)) {
+    for event in &supply::reconcile(&live, &provisions, date(2026, 4, 3)) {
         live.apply(event);
     }
     let back = live

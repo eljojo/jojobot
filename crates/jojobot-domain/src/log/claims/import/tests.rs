@@ -5,12 +5,14 @@ use jiff::Timestamp;
 use super::importer::origin_of;
 use super::*;
 use crate::app::{AppId, AppStamp};
+use crate::log::claims::supply::{Build, differences, reconcile};
 use crate::log::claims::tests::{body, claim, key, object};
 use crate::log::claims::{ClaimBody, FieldValue, MovedRecord, ObjectSnapshot, Revision, State};
 use crate::memory::merge;
+use crate::memory::owned::{Provision, Provisions};
 use crate::memory::types::DeclaredType;
 use crate::memory::write_origin;
-use crate::memory::{EntityId, WriteClass};
+use crate::memory::{Entity, EntityId, EntityKind, WriteClass};
 use crate::memory::{FactId, FactStatus, KeyWrite, RETRACTS};
 
 fn at(second: i64) -> Option<Timestamp> {
@@ -2282,29 +2284,73 @@ fn a_retired_supplied_handle_is_adopted_under_an_identity_of_its_own() {
     assert_eq!(state.resolve("view:board"), Some(&identity));
 }
 
+/// A build that supplies one view for each `(handle, first handle)`.
+fn views(records: &[(&str, &str)]) -> Provisions {
+    Provisions::new(
+        records
+            .iter()
+            .map(|(handle, first)| {
+                Provision::record(
+                    Entity {
+                        id: EntityId((*handle).into()),
+                        kind: EntityKind::VIEW,
+                        name: "Loops".into(),
+                        source: "jojobot".into(),
+                        aliases: vec![],
+                        folded_names: vec![],
+                        parent: None,
+                        crm: None,
+                        boot: Default::default(),
+                        merged_into: None,
+                        badge: None,
+                        archived: None,
+                    },
+                    Default::default(),
+                )
+                .first_supplied_as(*first)
+            })
+            .collect(),
+    )
+}
+
+/// What a later boot of a build that supplies `records` appends to `held`.
+fn boot(held: &[Event<ClaimEvent>], records: &[(&str, &str)]) -> Vec<Event<ClaimEvent>> {
+    let ships = Build::of(views(records));
+    differences(&State::replay(held), &ships, Timestamp::UNIX_EPOCH, day()).events
+}
+
+/// The supplied identities the events create, without the kind objects.
+fn created_supplies(events: &[Event<ClaimEvent>]) -> Vec<&ObjectId> {
+    created_objects(events)
+        .into_iter()
+        .filter(|object| object.0.starts_with(SUPPLY_PREFIX))
+        .collect()
+}
+
 /// **A later boot appends only what the supply list added.** The import made the
 /// record the first build supplied; a later build supplies one more. The log then
-/// holds exactly that record's creation and binding, and a second pass over the
-/// same list appends nothing.
+/// holds that record's creation and binding, and a second pass over the same list
+/// appends nothing.
 #[test]
 fn a_new_supplied_record_is_created_and_bound_and_an_unchanged_list_appends_nothing() {
-    let first = vec![supplied("view:loops")];
+    let first = [("view:loops", "view:loops")];
     let mut held = imported(&Rows {
-        supplied: first.clone(),
+        supplied: vec![supplied("view:loops")],
         ..Default::default()
     });
+    held.extend(boot(&held, &first));
     assert!(
-        reconcile_supply_list(&State::replay(&held), &first, day()).is_empty(),
-        "the list the import saw appends nothing"
+        boot(&held, &first).is_empty(),
+        "the list the log holds appends nothing"
     );
-    let later = vec![supplied("view:loops"), supplied("view:board")];
-    let added = reconcile_supply_list(&State::replay(&held), &later, day());
+    let later = [("view:loops", "view:loops"), ("view:board", "view:board")];
+    let added = boot(&held, &later);
     let board = supply_identity("view:board");
-    assert_eq!(created_objects(&added), vec![&board]);
+    assert_eq!(created_supplies(&added), vec![&board]);
     assert_eq!(bound_addresses(&added), vec![(&board, "view:board")]);
     held.extend(added);
     assert!(
-        reconcile_supply_list(&State::replay(&held), &later, day()).is_empty(),
+        boot(&held, &later).is_empty(),
         "an unchanged list appends nothing the second time"
     );
 }
@@ -2317,9 +2363,9 @@ fn a_stored_row_at_a_newly_supplied_handle_keeps_the_binding_on_a_later_boot() {
         entities: vec![entity("k1", "view:board")],
         ..Default::default()
     });
-    let added = reconcile_supply_list(&State::replay(&held), &[supplied("view:board")], day());
+    let added = boot(&held, &[("view:board", "view:board")]);
     let board = supply_identity("view:board");
-    assert_eq!(created_objects(&added), vec![&board]);
+    assert_eq!(created_supplies(&added), vec![&board]);
     assert!(
         bound_addresses(&added).is_empty(),
         "the stored row holds the binding: {added:?}"
@@ -2340,12 +2386,11 @@ fn a_renamed_supplied_record_keeps_its_identity_and_moves_its_address() {
         supplied: vec![supplied("view:loops")],
         ..Default::default()
     });
-    let mut renamed = supplied("view:board");
-    renamed.first_handle = "view:loops".into();
-    let moved = reconcile_supply_list(&State::replay(&held), &[renamed.clone()], day());
+    let renamed = [("view:board", "view:loops")];
+    let moved = boot(&held, &renamed);
     let identity = supply_identity("view:loops");
     assert!(
-        created_objects(&moved).is_empty(),
+        created_supplies(&moved).is_empty(),
         "no second object: {moved:?}"
     );
     assert!(moved.iter().any(|event| matches!(
@@ -2359,7 +2404,7 @@ fn a_renamed_supplied_record_keeps_its_identity_and_moves_its_address() {
     assert_eq!(state.resolve("view:board"), Some(&identity));
     assert_eq!(state.resolve("view:loops"), None);
     assert!(
-        reconcile_supply_list(&state, &[renamed], day()).is_empty(),
+        boot(&held, &renamed).is_empty(),
         "the renamed list appends nothing the second time"
     );
 }
@@ -2371,18 +2416,12 @@ fn a_renamed_supplied_record_keeps_its_identity_and_moves_its_address() {
 /// one a record still holds. A second pass appends nothing.
 #[test]
 fn chained_supplied_renames_in_one_build_keep_every_binding() {
-    let held = imported(&Rows {
+    let mut after = imported(&Rows {
         supplied: vec![supplied("view:loops"), supplied("view:board")],
         ..Default::default()
     });
-    let mut a = supplied("view:board");
-    a.first_handle = "view:loops".into();
-    let mut b = supplied("view:ready");
-    b.first_handle = "view:board".into();
-    let list = [a, b];
-    let moved = reconcile_supply_list(&State::replay(&held), &list, day());
-    let mut after = held;
-    after.extend(moved);
+    let list = [("view:board", "view:loops"), ("view:ready", "view:board")];
+    after.extend(boot(&after, &list));
     let state = State::replay(&after);
     assert_eq!(
         state.resolve("view:board"),
@@ -2396,14 +2435,14 @@ fn chained_supplied_renames_in_one_build_keep_every_binding() {
     );
     assert_eq!(state.resolve("view:loops"), None);
     assert!(
-        reconcile_supply_list(&state, &list, day()).is_empty(),
+        boot(&after, &list).is_empty(),
         "a second pass appends nothing"
     );
 }
 
 /// **A supplied record a later build stops supplying keeps its log identity for
 /// life.** The import saw the record and a claim on it. A later list lacks the
-/// record: the reconcile appends nothing, the handle still resolves to the supply
+/// record: the comparison retires it, the handle still resolves to the supply
 /// identity, and the claim's home is unchanged. Withdrawal changes what supplies
 /// a record, not what it is.
 #[test]
@@ -2416,18 +2455,15 @@ fn a_withdrawn_supplied_record_keeps_its_identity_binding_and_claims() {
     for write in &mut claim_row.writes {
         write.claim.home = home.clone();
     }
-    let held = imported(&Rows {
+    let mut held = imported(&Rows {
         supplied: vec![supplied("view:loops")],
         facts: vec![claim_row],
         ..Default::default()
     });
     let state = State::replay(&held);
     assert_eq!(state.resolve("view:loops"), Some(&home));
-    let later: Vec<SuppliedRow> = Vec::new();
-    assert!(
-        reconcile_supply_list(&state, &later, day()).is_empty(),
-        "a record missing from the list appends nothing"
-    );
+    held.extend(boot(&held, &[]));
+    let state = State::replay(&held);
     assert_eq!(
         state.resolve("view:loops"),
         Some(&home),
@@ -2554,8 +2590,15 @@ fn a_withdrawal_reads_the_build_s_names_apart_from_the_declarations_compared() {
     })
     .collect();
     let state = State::replay(&held);
-    let ships = vec!["kept".to_string()];
-    let gone = reconcile_removed_declarations(&state, &ships);
+    // What a build that ships these declarations and no record compares.
+    let compare = |declarations: Vec<DeclaredType>| {
+        let ships = Build {
+            supplied: Default::default(),
+            declarations,
+        };
+        differences(&state, &ships, Timestamp::UNIX_EPOCH, day())
+    };
+    let gone = compare(vec![shipped_declaration("kept", &["a_key"])]);
     let mut withdrawn: Vec<&str> = gone
         .events
         .iter()
@@ -2571,11 +2614,12 @@ fn a_withdrawal_reads_the_build_s_names_apart_from_the_declarations_compared() {
         "a shipped type and a kind with a caller's key go; the caller's own and the shipped stay"
     );
     assert!(gone.held_back.is_empty(), "no object wears them");
-    let all = ["kept", "pledge", "runs-out"].map(String::from);
+    let all = ["kept", "pledge", "runs-out"].map(|name| shipped_declaration(name, &["a_key"]));
     assert!(
-        reconcile_removed_declarations(&state, &all)
+        !compare(all.to_vec())
             .events
-            .is_empty(),
+            .iter()
+            .any(|event| matches!(event.payload, ClaimEvent::TypeWithdrawn { .. })),
         "a name the build ships is never withdrawn, whatever list the reconcile compared"
     );
 }
@@ -2673,15 +2717,8 @@ fn a_kind_the_build_stopped_shipping_is_archived_and_a_callers_stays() {
 #[test]
 fn a_supplied_record_at_a_kind_handle_leaves_the_kind_object_its_own_identity() {
     let record = |archived: bool| {
-        let rows = [SuppliedRow {
-            handle: "kind:person".into(),
-            first_handle: "kind:person".into(),
-            kind: "thing".into(),
-            name: "Person card".into(),
-            source: "the build".into(),
-        }];
-        let mut held =
-            reconcile_supply_list(&State::default(), &rows, jiff::civil::date(2026, 9, 1));
+        let card = views(&[("kind:person", "kind:person")]);
+        let mut held = reconcile(&State::default(), &card, jiff::civil::date(2026, 9, 1));
         if archived {
             let identity = supply_identity("kind:person");
             let mut body = State::replay(&held)

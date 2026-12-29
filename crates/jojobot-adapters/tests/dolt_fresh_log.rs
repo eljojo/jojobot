@@ -48,14 +48,24 @@ async fn empty_database(label: &str) -> sqlx::MySqlPool {
 async fn beginning_a_log_that_has_begun_appends_nothing() {
     let pool = empty_database("fresh_log_twice").await;
     let writer = Writer::default();
-    let first = begin_a_fresh_log(&writer, &pool, &Provisions::default(), at())
-        .await
-        .expect("the log begins");
+    let first = begin_a_fresh_log(
+        &writer,
+        &pool,
+        &jojobot_domain::log::claims::supply::Build::of(Provisions::default()),
+        at(),
+    )
+    .await
+    .expect("the log begins");
     assert!(matches!(first, Imported::Done { .. }), "{first:?}");
     let held = claims_events(&pool).await.len();
-    let second = begin_a_fresh_log(&writer, &pool, &Provisions::default(), at())
-        .await
-        .expect("the second call answers");
+    let second = begin_a_fresh_log(
+        &writer,
+        &pool,
+        &jojobot_domain::log::claims::supply::Build::of(Provisions::default()),
+        at(),
+    )
+    .await
+    .expect("the second call answers");
     assert_eq!(second, Imported::NotEmpty);
     assert_eq!(
         claims_events(&pool).await.len(),

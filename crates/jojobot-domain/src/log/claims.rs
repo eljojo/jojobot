@@ -1983,7 +1983,7 @@ pub use writes_handle::tried;
 pub use writes_handle::{Refuses, Serial, Writes};
 mod rules;
 mod stored;
-pub mod supplied;
+pub mod supply;
 pub mod turn;
 pub mod type_change;
 pub use indexes::Located;
