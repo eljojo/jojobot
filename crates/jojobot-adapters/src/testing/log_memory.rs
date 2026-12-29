@@ -599,34 +599,6 @@ mod restated_contract_tests {
         LogHarness::boot(&Provisions::default(), &shipped).await
     }
 
-    /// The heartbeat home of a log world, read for the role it was kept under: the home is
-    /// filed under the key the role is stored under, which is the identity of its object.
-    struct Heartbeats<'a>(&'a LogHarness);
-
-    #[async_trait::async_trait]
-    impl contract::LeaseHeartbeat for Heartbeats<'_> {
-        async fn rows(&self) -> Vec<jojobot_domain::session::LeaseRenewal> {
-            self.0.lease_home().rows()
-        }
-
-        async fn heartbeat_of(&self, role: &EntityId) -> Option<String> {
-            let key = self
-                .0
-                .read_claims(|state| state.resolve(role.as_str()).map(|object| object.0.clone()))?;
-            self.0.lease_home().moment_of(&EntityId(key))
-        }
-    }
-
-    #[tokio::test]
-    async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles_over_the_log() {
-        let world = a_world().await;
-        contract::a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
     #[tokio::test]
     async fn a_chain_of_sixty_five_merges_loses_no_claim_over_the_log() {
         let world = a_world().await;
@@ -639,67 +611,6 @@ mod restated_contract_tests {
         contract::a_manager_folded_through_a_long_chain_is_the_bot_it_became(&LogMemory::of(
             &world,
         ))
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_renewal_writes_the_lease_to_its_heartbeat_home_over_the_log() {
-        let world = a_world().await;
-        contract::a_renewal_writes_the_lease_to_its_heartbeat_home(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_over_the_log() {
-        let world = a_world().await;
-        contract::the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_claim_and_refuses_a_noted_renewal(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal_over_the_log() {
-        let world = a_world().await;
-        contract::a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was_over_the_log() {
-        let world = a_world().await;
-        contract::a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was_over_the_log()
-    {
-        let world = a_world().await;
-        contract::a_claimed_edit_refused_at_the_spend_leaves_the_heartbeat_home_as_it_was(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was_over_the_log() {
-        let world = a_world().await;
-        contract::a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was(
-            &LogMemory::of(&world),
-            &Heartbeats(&world),
-        )
         .await;
     }
 

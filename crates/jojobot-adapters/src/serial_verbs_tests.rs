@@ -9,12 +9,10 @@ use std::sync::Arc;
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
-use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::request::{self, Scope};
-use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
 use crate::dolt::Dolt;
@@ -43,7 +41,7 @@ async fn world(name: &str) -> World {
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let home = HeartbeatHome::open(pool.clone(), Clock::Real);
+    let home = HeartbeatHome::open(pool.clone());
 
     let (bot, homer, role) = (
         EntityId("bot:marge".into()),
@@ -227,10 +225,10 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
     world.finish().await;
 }
 
-/// **A role's claim, renewal and next claim over the rows of the real heartbeat table.**
-/// The claim leaves no row; the renewal keeps one under the key the role is filed under;
-/// the boot's load of the table resolves that key and serves the renewed moment over a
-/// claim hours old; the next claim clears the row.
+/// **A role's claim and its renewals over the rows of the real heartbeat table.** The claim leaves
+/// no row; a renewal keeps one under the key the role is filed under, and the next replaces it;
+/// the boot's load of the table resolves that key and serves the renewed moment over a claim hours
+/// old. **A renewal whose row cannot be written is a renewal all the same**: the memory holds it.
 #[tokio::test]
 async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_its_key() {
     let world = world("serial-role").await;
@@ -240,22 +238,22 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .read_claims(|state| state.resolve(world.role.as_str()).cloned())
         .expect("the State holds the role")
         .0;
-    let now = jiff::Timestamp::now();
-    let claimed = now - jiff::SignedDuration::from_hours(3);
-    let renewed = now - jiff::SignedDuration::from_mins(2);
-    let derived = |holder: &str, at| fields_at(holder, at).into_keys().collect();
-
-    let claim = world
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    let after = |minutes| claimed + jiff::SignedDuration::from_mins(minutes);
+    let served = || {
+        let fields = world.reads().fields(&world.role).expect("the role reads");
+        fields.get(ROLE_CLAIMED_AT).cloned()
+    };
+    let claim = build_new_fact(
+        world.role.clone(),
+        "delta claims the role",
+        date(2026, 11, 1),
+    )
+    .with_fields(fields_at("delta", claimed))
+    .with_derived(fields_at("delta", claimed).into_keys().collect());
+    world
         .writes
-        .capture(
-            build_new_fact(
-                world.role.clone(),
-                "delta claims the role",
-                date(2026, 11, 1),
-            )
-            .with_fields(fields_at("delta", claimed))
-            .with_derived(derived("delta", claimed)),
-        )
+        .capture(claim)
         .await
         .expect("the claim commits")
         .written()
@@ -265,69 +263,39 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         "a claim leaves no row of the home"
     );
 
-    world
-        .writes
-        .update_fact(
-            &claim.address(),
-            RoleWrite::Renew {
-                claimant: "delta",
-                at: renewed,
-            }
-            .patch("lease-stamp"),
-            &world.bot,
-        )
-        .await
-        .expect("the renewal lands")
-        .written()
-        .expect("not blocked");
-    assert_eq!(
-        world.heartbeat_rows().await,
-        vec![(key.clone(), renewed.to_string())],
-        "the renewal is one row of the real table, filed under the key of the role"
-    );
+    for renewed in [after(10), after(20)] {
+        world
+            .writes
+            .renew_leases("delta", renewed)
+            .await
+            .expect("the renewal lands");
+        assert_eq!(
+            world.heartbeat_rows().await,
+            vec![(key.clone(), renewed.to_string())],
+            "the renewal is one row of the real table, filed under the key of the role"
+        );
+    }
 
-    // One role asked for answers its own renewal, and a role nobody holds answers none.
-    let kept = world.home.renewal(&EntityId(key.clone())).await;
-    assert_eq!(
-        kept.expect("the known role reads")
-            .map(|(moment, _)| moment),
-        Some(renewed.to_string()),
-        "the row holds the renewed moment under the role's key"
-    );
-    let unknown = world.home.renewal(&EntityId("role:gamma".into())).await;
-    assert_eq!(unknown.expect("the unknown role reads"), None);
-
-    // The boot's load, and what the State then serves.
     world
         .home
         .load_into(Arc::new(world.writer.clone()))
         .await
         .expect("the home loads");
-    let served = world.reads().fields(&world.role).expect("the role reads");
     assert_eq!(
-        served.get(ROLE_CLAIMED_AT),
-        Some(&renewed.to_string()),
+        served(),
+        Some(after(20).to_string()),
         "the State serves the renewed moment, not the claim's"
     );
 
-    // The next claim clears the row, so it never holds the previous moment. The holder
-    // claims again: a rival is refused while the lease is live.
+    sqlx::query("DROP TABLE role_lease_heartbeat")
+        .execute(&world.pool)
+        .await
+        .expect("the table is gone");
     world
         .writes
-        .capture(
-            build_new_fact(
-                world.role.clone(),
-                "delta claims the role again",
-                date(2026, 11, 1),
-            )
-            .with_fields(fields_at("delta", now))
-            .with_derived(derived("delta", now)),
-        )
+        .renew_leases("delta", after(30))
         .await
-        .expect("the claim commits");
-    assert!(
-        world.heartbeat_rows().await.is_empty(),
-        "a claim clears the row of the home"
-    );
+        .expect("the renewal lands without its row");
+    assert_eq!(served(), Some(after(30).to_string()));
     world.finish().await;
 }

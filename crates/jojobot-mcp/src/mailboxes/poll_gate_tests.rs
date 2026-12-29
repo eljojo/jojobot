@@ -320,13 +320,12 @@ async fn a_hung_renewal_is_cut_off_at_its_timeout() {
     )
     .await
     .expect("the hung renewal was never cut off");
-    polled(&server, &holder, true).await;
-    // **The hung append is the writer's, not the renewal's**: cutting the renewal off leaves
-    // the write waiting in the writer's queue, so the new renewal queues behind it and
-    // reaches the store when the gate lets go.
+    // **The hung step is the writer's, not the renewal's**: cutting the renewal off leaves
+    // the step waiting in the writer's queue, so it is kept when the gate lets go.
     world.release_the_writer().await;
+    until_renewed(&world, 1).await;
+    polled(&world.at(4000), &holder, true).await;
     until_renewed(&world, 2).await;
-    server.registry.role_renewals().settled().await;
 }
 
 /// **Reading your own message by id renews your role claim; reading another

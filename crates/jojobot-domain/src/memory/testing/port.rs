@@ -188,6 +188,10 @@ impl LogMemory {
         self.writes.update_fact(address, patch, caller).await
     }
 
+    pub async fn renew_leases(&self, run: &str, at: jiff::Timestamp) -> Result<(), MemoryError> {
+        self.writes.renew_leases(run, at).await
+    }
+
     pub async fn history(
         &self,
         entity: &EntityId,
@@ -331,14 +335,5 @@ impl LogMemory {
 
     pub fn declared_kinds(&self) -> Vec<(String, m::types::Origin)> {
         self.reads.declared_kinds()
-    }
-
-    /// The renewals of a heartbeat home: the log world keeps none.
-    pub async fn lease_renewals(
-        &self,
-        only: Option<&EntityId>,
-    ) -> Result<Vec<crate::session::LeaseRenewal>, MemoryError> {
-        let _ = only;
-        Ok(Vec::new())
     }
 }

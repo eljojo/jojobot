@@ -1864,7 +1864,7 @@ impl State {
             .things
             .get(self.survivor(subject))
             .and_then(|held| held.newest)
-            .max(self.lease_change(subject))
+            .max(self.lease_of(subject).map(|(_, kept_at)| kept_at))
     }
 
     /// **Note a write that may be the thing's newest change**, when it counts as
@@ -1895,7 +1895,6 @@ impl State {
         write: &FieldValue,
         at: Option<Timestamp>,
     ) {
-        self.drop_lease_on(subject, &key.0);
         let names_the_ledger = key.0 == memory::capacity::ENGINE_RECORD
             && matches!(write, FieldValue::Set(value) if value == memory::capacity::RELEASE_NOTES_RECORD);
         if names_the_ledger {

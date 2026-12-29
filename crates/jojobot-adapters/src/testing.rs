@@ -478,11 +478,8 @@ async fn begin_the_log(
 /// event and no row is imported.
 #[derive(Clone)]
 pub struct TestStore {
-    /// The database of the store, which a home on another clock opens over.
-    pool: sqlx::MySqlPool,
     writer: crate::writer::Writer,
-    /// The home the renewals of a role are kept in, over the same store and on the
-    /// real clock.
+    /// The home the renewals of a role are kept in, over the same store.
     pub home: crate::dolt::lease_note::HeartbeatHome,
     /// The reads of the fold's claims State, with the publication gate open.
     pub reads: jojobot_domain::log::claims::Reads,
@@ -507,12 +504,10 @@ impl TestStore {
         crate::testing::log_memory::LogMemory::over(self.writes.clone(), self.reads.clone())
     }
 
-    /// The handle a case writes through when the server acts out `clock`'s day. A
-    /// renewal of a role is kept on that clock too, as the boot keeps it.
+    /// The handle a case writes through when the server acts out `clock`'s day.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
-        let home = crate::dolt::lease_note::HeartbeatHome::open(self.pool.clone(), clock);
         jojobot_domain::log::claims::Writes::over_log(std::sync::Arc::new(self.writer()), clock)
-            .with_lease_home(std::sync::Arc::new(home))
+            .with_lease_home(std::sync::Arc::new(self.home.clone()))
     }
 
     /// A store that knows no supplied record.
@@ -538,10 +533,7 @@ impl TestStore {
     /// A store over a log that is already begun, as a restart finds it: the caller
     /// imported or began the log, and this opens the seam on a new fold.
     pub async fn over_begun_log(pool: &sqlx::MySqlPool) -> TestStore {
-        let home = crate::dolt::lease_note::HeartbeatHome::open(
-            pool.clone(),
-            jojobot_domain::clock::Clock::Real,
-        );
+        let home = crate::dolt::lease_note::HeartbeatHome::open(pool.clone());
         let writer = writer_over(pool).await;
         let keeper = std::sync::Arc::new(writer.clone());
         let reads = jojobot_domain::log::claims::Reads::new(keeper.clone());
@@ -555,7 +547,6 @@ impl TestStore {
             writes: writes.clone(),
         };
         TestStore {
-            pool: pool.clone(),
             writer,
             home,
             reads,

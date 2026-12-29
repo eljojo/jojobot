@@ -729,7 +729,7 @@ fn bookkeeping_world(kind: &str) -> State {
                 agent: Some("alpha-agent"),
                 runs_agent: None,
             }
-            .patch("alpha")
+            .patch()
             .fields
         }
         "voucher" => crate::voucher::Voucher {
@@ -892,7 +892,7 @@ fn bookkeeping_patch_keeps_engine_and_ordinary_record_edits() {
     let state = bookkeeping_world("role");
     let mut engine = request(
         "role:alpha#f1",
-        crate::session::role_write::RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+        crate::session::role_write::RoleWrite::Release { claimant: "alpha" }.patch(),
     );
     engine.door.actor = Actor::System("jojobot".into());
     assert!(prepare_patch(&state, &[], &engine).is_ok());

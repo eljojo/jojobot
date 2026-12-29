@@ -1,13 +1,11 @@
-//! **A write judges a role's lease by the renewals the heartbeat home holds.** A
-//! renewal is no event (rule 743): State can still hold the moment of the claim.
-//! Admission must check the newer renewal on the home before a rival can take it.
+//! **A write judges a role's lease by its last renewal, before and after a restart.** A renewal is
+//! no event (rule 743): the memory holds it, and a row of the heartbeat home keeps it for the next
+//! start.
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
-use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::memory::{EntityId, NewEntity};
-use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
@@ -19,131 +17,13 @@ fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<St
     ])
 }
 
-/// The renewal the heartbeat home keeps for a role, under the key of its object, and when it
-/// was kept.
-async fn kept_on_the_home(
-    memory: &jojobot_adapters::testing::TestStore,
-    role: &EntityId,
-) -> (String, jiff::Timestamp) {
-    let key = memory
-        .writer()
-        .read_claims(|state| state.resolve(role.as_str()).cloned())
-        .expect("the State holds the role");
-    memory
-        .home
-        .renewal(&EntityId(key.0))
+/// When the heartbeat home kept the one renewal it holds.
+async fn kept_on_the_home(pool: &sqlx::MySqlPool) -> jiff::Timestamp {
+    let kept: String = sqlx::query_scalar("SELECT written_at FROM role_lease_heartbeat")
+        .fetch_one(pool)
         .await
-        .expect("the renewal is read")
-        .expect("the home keeps one")
-}
-
-/// **A rival's claim is refused while the holder's renewal is on the home**, though
-/// the State was never told of it. The claim was made an hour
-/// ago, longer than a lease lasts; the renewal is a few minutes old.
-#[tokio::test]
-async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() {
-    let pool = shared_database("leasefresh")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let writes = memory.writes.clone();
-
-    let bot = EntityId("bot:contract-lease-holder".into());
-    writes
-        .add_entity(NewEntity::new(
-            bot.clone(),
-            "Contract Lease Holder",
-            "user-named",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let role = EntityId("role:contract-lease-stamp".into());
-    writes
-        .add_entity(NewEntity {
-            parent: Some(bot.clone()),
-            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
-        })
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let now = jiff::Timestamp::now();
-    let claimed = now - jiff::SignedDuration::from_mins(60);
-    let renewed_at = now - jiff::SignedDuration::from_mins(5);
-    writes
-        .capture(
-            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
-                .with_fields(fields_at("delta", claimed))
-                .with_derived(fields_at("delta", claimed).into_keys().collect()),
-        )
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let (key, claimed_in_state) = memory.reads.lent(|state| {
-        let object = state.resolve(role.as_str()).expect("the role is held");
-        (
-            jojobot_domain::log::claims::lease_home::storage_key_in(state, object),
-            state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone(),
-        )
-    });
-    assert_eq!(claimed_in_state, claimed.to_string());
-    memory
-        .home
-        .keep(&key, &renewed_at.to_string())
-        .await
-        .expect("the heartbeat home keeps the renewal");
-    let still_claimed = memory.reads.lent(|state| {
-        let object = state.resolve(role.as_str()).expect("the role is held");
-        state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone()
-    });
-    assert_eq!(
-        still_claimed,
-        claimed.to_string(),
-        "the State was not told of the renewal"
-    );
-
-    let rival = writes
-        .capture(
-            build_new_fact(role.clone(), "gamma claims the role", date(2026, 9, 1))
-                .with_fields(fields_at("gamma", now))
-                .with_derived(fields_at("gamma", now).into_keys().collect()),
-        )
-        .await;
-    assert!(
-        rival.says_no("RoleTaken", &[]),
-        "the rival took a role whose holder renewed minutes ago: {rival:?}"
-    );
-    let held = memory.reads.lent(|state| {
-        let object = state.resolve(role.as_str()).expect("the role is held");
-        state.fields(object, &state.declared_types_shared())[ROLE_HOLDER].clone()
-    });
-    assert_eq!(held, "delta", "a refused claim lands nothing");
-    memory
-        .home
-        .keep(&key, &claimed.to_string())
-        .await
-        .expect("the home now holds an expired renewal");
-    let taken = writes
-        .capture(
-            build_new_fact(
-                role.clone(),
-                "gamma takes the expired role",
-                date(2026, 9, 1),
-            )
-            .with_fields(fields_at("gamma", now))
-            .with_derived(fields_at("gamma", now).into_keys().collect()),
-        )
-        .await
-        .expect("the expired lease can be taken")
-        .written()
-        .expect("the claim is not blocked");
-    assert_eq!(taken.fields[ROLE_HOLDER], "gamma");
+        .expect("the home keeps one");
+    kept.parse().expect("a moment")
 }
 
 /// **A role whose lease is live at a restart keeps it with no heartbeat row.** The
@@ -353,7 +233,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("not blocked");
     let now = jiff::Timestamp::now();
     let claimed = now - jiff::SignedDuration::from_mins(10);
-    let claim = memory_writes
+    memory_writes
         .capture(
             build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
                 .with_fields(fields_at("delta", claimed))
@@ -363,20 +243,11 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let renewed = memory_writes
-        .update_fact(
-            &claim.address(),
-            RoleWrite::Renew {
-                claimant: "delta",
-                at: now - jiff::SignedDuration::from_mins(2),
-            }
-            .patch("lease-stamp"),
-            &bot,
-        )
+    memory_writes
+        .renew_leases("delta", now - jiff::SignedDuration::from_mins(2))
         .await
         .expect("the renewal lands");
-    assert!(renewed.written().is_some(), "the renewal was blocked");
-    let (_, kept_at) = kept_on_the_home(&memory, &role).await;
+    let kept_at = kept_on_the_home(&pool).await;
     let moment = memory.reads.moment(jiff::Timestamp::now(), None);
     assert_eq!(
         moment
@@ -424,7 +295,7 @@ async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
         .written()
         .expect("not blocked");
     let claimed = clock.now();
-    let claim = memory_writes
+    memory_writes
         .capture(
             build_new_fact(role.clone(), "delta claims the role", day)
                 .with_fields(fields_at("delta", claimed))
@@ -434,152 +305,15 @@ async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
         .expect("capture ok")
         .written()
         .expect("not blocked");
-    let renewed = memory_writes
-        .update_fact(
-            &claim.address(),
-            RoleWrite::Renew {
-                claimant: "delta",
-                at: claimed + jiff::SignedDuration::from_mins(8),
-            }
-            .patch("lease-stamp"),
-            &bot,
-        )
+    memory_writes
+        .renew_leases("delta", claimed + jiff::SignedDuration::from_mins(8))
         .await
         .expect("the renewal lands");
-    assert!(renewed.written().is_some(), "the renewal was blocked");
 
-    let (_, kept_at) = kept_on_the_home(&memory, &role).await;
+    let kept_at = kept_on_the_home(&pool).await;
     assert_eq!(
         kept_at.to_zoned(jiff::tz::TimeZone::UTC).date(),
         day,
         "the home stamps the renewal on the day the writes act out"
     );
-}
-
-/// **A renewal appends nothing to the log.** The fold counts its own changes, and the
-/// lease read takes the moment the home kept.
-#[tokio::test]
-async fn a_renewal_appends_nothing_to_the_log() {
-    let pool = shared_database("leaserowsstop")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let memory_writes = memory.writes.clone();
-    let bot = EntityId("bot:contract-lease-holder".into());
-    memory_writes
-        .add_entity(NewEntity::new(
-            bot.clone(),
-            "Contract Lease Holder",
-            "user-named",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let role = EntityId("role:contract-lease-stamp".into());
-    memory_writes
-        .add_entity(NewEntity {
-            parent: Some(bot.clone()),
-            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
-        })
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let now = jiff::Timestamp::now();
-    let claim = memory_writes
-        .capture(
-            build_new_fact(role.clone(), "delta claims the role", date(2026, 9, 1))
-                .with_fields(fields_at(
-                    "delta",
-                    now - jiff::SignedDuration::from_mins(10),
-                ))
-                .with_derived(fields_at("delta", now).into_keys().collect()),
-        )
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-    let logged = || async {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM event_log")
-            .fetch_one(&pool)
-            .await
-            .expect("a count")
-    };
-    let before = logged().await;
-
-    let renewed = memory_writes
-        .update_fact(
-            &claim.address(),
-            RoleWrite::Renew {
-                claimant: "delta",
-                at: now - jiff::SignedDuration::from_mins(2),
-            }
-            .patch("lease-stamp"),
-            &bot,
-        )
-        .await
-        .expect("the renewal lands");
-    assert!(renewed.written().is_some(), "the renewal was blocked");
-
-    assert_eq!(logged().await, before, "a renewal appended to the log");
-}
-
-/// **The heartbeat home keeps a renewal in place and appends nothing to the log.** The
-/// domain's write bodies renew through it.
-#[tokio::test]
-async fn the_heartbeat_home_keeps_a_renewal_in_place_without_appending() {
-    use jojobot_domain::log::claims::lease_home::LeaseHome;
-
-    let pool = shared_database("leasehomerows")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let memory_writes = memory.writes.clone();
-    let role = EntityId("role:contract-lease-stamp".into());
-    memory_writes
-        .add_entity(NewEntity::new(
-            role.clone(),
-            "lease-stamp",
-            "contract-fixture",
-        ))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    let key: String = {
-        let object_key = memory.reads.lent(|state| {
-            let object = state
-                .resolve(role.as_str())
-                .expect("the State holds the role")
-                .clone();
-            jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
-        });
-        object_key.as_str().to_string()
-    };
-    let logged = || async {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM event_log")
-            .fetch_one(&pool)
-            .await
-            .expect("a count")
-    };
-    let before = logged().await;
-
-    let home = memory.home.clone();
-    let moment = jiff::Timestamp::now().to_string();
-    home.keep_in_place(&EntityId(key.clone()), &role, &moment, None)
-        .await
-        .expect("the renewal is kept");
-
-    let kept: String = sqlx::query_scalar("SELECT moment FROM role_lease_heartbeat WHERE role = ?")
-        .bind(&key)
-        .fetch_one(&pool)
-        .await
-        .expect("the home holds the renewal");
-    assert_eq!(kept, moment, "the renewal is on the home");
-    assert_eq!(logged().await, before, "the home appended to the log");
 }

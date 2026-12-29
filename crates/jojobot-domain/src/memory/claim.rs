@@ -257,11 +257,10 @@ pub struct FactPatch {
     /// only when the edit could make the record a thought; it names no
     /// change, so it never makes a patch a change.
     pub aged_before: Option<jiff::Timestamp>,
-    /// **This edit renews or releases a role's lease, and says whose.** The
-    /// store applies it only while that sid still holds the role — see
-    /// [`crate::session::RoleMove`]. A patch with none is an ordinary edit or
-    /// a claim, which the store decides as it always did.
-    pub role_move: Option<crate::session::RoleMove>,
+    /// **This edit releases a role's lease, and says which run's.** It applies only
+    /// while that run still holds the role. Set only by this crate's own code, never by
+    /// a caller of a verb. A patch with none is an ordinary edit or a claim.
+    pub released_by: Option<String>,
     /// **The session making this edit** — the `sid` of the run that sent it, when
     /// a run did. Never a caller's claim about itself: the verb fills it from the
     /// session the call came in on. A store records it beside the write, and
@@ -299,50 +298,25 @@ pub fn role_named_by(subject: &EntityId) -> Option<String> {
     (kind == EntityKind::ROLE.as_token()).then(|| slug.to_string())
 }
 
-/// **Whether a patch is the plain renewal of a lease and nothing else**: the
-/// renewal move, the holder and the moment, and no other member. This is the one
-/// patch a store may answer by keeping the lease moment in the heartbeat home and
-/// appending nothing. A patch that also carries the claim's words, another key, an edge or
-/// any other member is an ordinary edit with a renewal inside it, and a store
-/// that kept only the moment would answer `Written` for an edit it dropped.
-pub fn is_a_plain_renewal(patch: &FactPatch) -> bool {
-    use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMoveKind};
-    patch
-        .role_move
-        .as_ref()
-        .is_some_and(|m| m.kind == RoleMoveKind::Renew)
-        && patch.fields.contains_key(ROLE_CLAIMED_AT)
-        && patch
-            .fields
-            .keys()
-            .all(|key| key == ROLE_CLAIMED_AT || key == ROLE_HOLDER)
-        && FactPatch {
-            fields: BTreeMap::new(),
-            derived: Default::default(),
-            role_move: None,
-            ..patch.clone()
-        } == FactPatch::default()
-}
-
 /// **The store's atomic decision on a write to a role object**, taken against
 /// the role's state as read in the same act as the write: `None` lets it land.
 ///
-/// One function for the three writes a role takes. A renewal or a release
-/// (`role_move`) applies only while its own sid still holds the role, so one
-/// that arrives after the holder gave the role up is refused. A claim, which
+/// One function for the two writes a role takes. A release (`released_by`)
+/// applies only while its own sid still holds the role, so one that arrives
+/// after the holder gave the role up is refused. A claim, which
 /// names a holder and a moment in `fields`, is decided by
 /// [`crate::session::claim_role`]. Anything else written to a role object, such
 /// as the agent key or a watcher's mark, is not a lease question and lands.
 /// `state` is [`crate::session::role_state`] of the role object.
 pub fn refuses_role_write(
     role: &str,
-    role_move: Option<&crate::session::RoleMove>,
+    released_by: Option<&str>,
     fields: &BTreeMap<String, String>,
     state: &crate::session::RoleState,
 ) -> Option<MemoryError> {
-    if let Some(role_move) = role_move {
-        return (state.holder.as_deref() != Some(role_move.claimant.as_str())).then(|| {
-            let say = format!("'{role}' is not held by '{}'", role_move.claimant);
+    if let Some(run) = released_by {
+        return (state.holder.as_deref() != Some(run)).then(|| {
+            let say = format!("'{role}' is not held by '{run}'");
             decline("RoleNotHeld", role, say).into()
         });
     }

@@ -57,17 +57,15 @@ fn claimed_at(state: &State) -> Option<String> {
         .remove(ROLE_CLAIMED_AT)
 }
 
+/// **A renewal is a change of the thing**, as old as the moment it was kept.
 #[test]
-fn a_renewals_signal_marks_the_newest_change() {
+fn a_renewal_marks_the_newest_change() {
     let state = a_claimed_role();
-    let kept_at = at(RENEWED);
-    let changed_at = kept_at + jiff::SignedDuration::from_millis(2);
-    assert!(state.note_lease("role:alpha", RENEWED, kept_at, Some(changed_at)));
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
     let ages = state.field_ages_of(&object("k1"), &state.declared_types());
-    assert_eq!(ages.keys[ROLE_CLAIMED_AT], kept_at);
-    assert_eq!(ages.newest, Some(changed_at));
-    state.load_leases([("k1", RENEWED, kept_at, Some(changed_at))]);
-    assert_eq!(state.newest_change(&object("k1")), Some(changed_at));
+    assert_eq!(ages.keys[ROLE_CLAIMED_AT], at(RENEWED));
+    assert_eq!(ages.newest, Some(at(RENEWED)));
+    assert_eq!(state.newest_change(&object("k1")), Some(at(RENEWED)));
 }
 
 /// **A row filed under an object id that is not the object's handle loads and is served.**
@@ -80,12 +78,12 @@ fn a_row_filed_under_an_object_id_loads_and_is_served() {
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
     let kept_at = at(RENEWED);
     state.load_leases([
-        ("k1", RENEWED, kept_at, Some(kept_at)),
-        ("nothing-answers-to-this", CLAIMED, kept_at, Some(kept_at)),
+        ("k1", RENEWED, kept_at),
+        ("nothing-answers-to-this", CLAIMED, kept_at),
     ]);
     assert_eq!(claimed_at(&state).as_deref(), Some(RENEWED));
 
-    state.load_leases([("role:alpha", RENEWED, kept_at, Some(kept_at))]);
+    state.load_leases([("role:alpha", RENEWED, kept_at)]);
     assert_eq!(
         claimed_at(&state).as_deref(),
         Some(RENEWED),
@@ -104,7 +102,7 @@ async fn a_renewal_is_served_through_the_reads_handle() {
         reads.fields(&role).expect("the role reads")[ROLE_CLAIMED_AT],
         CLAIMED
     );
-    assert!(held.change(|state| state.note_lease("role:alpha", RENEWED, at(RENEWED), None)));
+    held.change(|state| state.note_lease(object("k1"), RENEWED, at(RENEWED)));
     assert_eq!(
         reads.fields(&role).expect("the renewed role reads")[ROLE_CLAIMED_AT],
         RENEWED
@@ -123,7 +121,7 @@ fn a_renewal_is_what_every_read_of_the_lease_serves() {
     let state = a_claimed_role();
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
 
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
 
     let declared = state.declared_types_shared();
     assert_eq!(claimed_at(&state).as_deref(), Some(RENEWED), "fields");
@@ -151,22 +149,28 @@ fn a_renewal_is_what_every_read_of_the_lease_serves() {
     );
 }
 
+/// **A later write of the moment is the lease**: a release writes an older moment, and the renewal
+/// must not hide it, in the memory or from the row that is left of it at the next start.
 #[test]
-fn a_write_of_the_moment_drops_the_renewal() {
+fn a_later_write_of_the_moment_hides_the_renewal() {
     let mut state = a_claimed_role();
-    state.note_lease("role:alpha", RENEWED, at(RENEWED), None);
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
 
-    // A release writes an older moment; the renewal must not hide it.
-    state.apply(&under(None, None, write(2, "1970-01-01T00:00:00Z")));
+    let mut released = under(None, None, write(2, "1970-01-01T00:00:00Z"));
+    released.written_at = Some(at(RENEWED) + jiff::SignedDuration::from_secs(1));
+    state.apply(&released);
 
-    assert_eq!(claimed_at(&state).as_deref(), Some("1970-01-01T00:00:00Z"));
+    let released = Some("1970-01-01T00:00:00Z");
+    assert_eq!(claimed_at(&state).as_deref(), released);
+    state.load_leases([("k1", RENEWED, at(RENEWED))]);
+    assert_eq!(claimed_at(&state).as_deref(), released);
 }
 
 #[test]
 fn the_renewal_is_no_part_of_the_state() {
     let kept = a_claimed_role();
     let renewed = a_claimed_role();
-    renewed.note_lease("role:alpha", RENEWED, at(RENEWED), None);
+    renewed.note_lease(object("k1"), RENEWED, at(RENEWED));
     assert_eq!(kept, renewed, "equal States differ only by the overlay");
     assert_eq!(
         serde_json::to_string(&kept).expect("serializes"),
@@ -183,8 +187,8 @@ fn the_renewal_is_no_part_of_the_state() {
 #[test]
 fn a_load_replaces_what_was_held_and_skips_a_role_that_is_not_there() {
     let state = a_claimed_role();
-    state.note_lease("role:alpha", RENEWED, at(RENEWED), None);
-    state.load_leases([("k2", RENEWED, at(RENEWED), None)]);
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
+    state.load_leases([("k2", RENEWED, at(RENEWED))]);
     assert_eq!(claimed_at(&state).as_deref(), Some(CLAIMED));
 }
 
@@ -224,7 +228,7 @@ fn merged_into_a_survivor(state: &mut State) {
 #[test]
 fn a_renewed_role_merged_into_another_thing_does_not_carry_its_renewal() {
     let mut state = a_claimed_role();
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
     merged_into_a_survivor(&mut state);
 
     let declared = state.declared_types_shared();
@@ -238,15 +242,14 @@ fn a_renewed_role_merged_into_another_thing_does_not_carry_its_renewal() {
     );
 }
 
-/// **A row filed under the handle of a merged-away role loads onto nobody.** A merge whose
-/// clear of the home was lost leaves the row there, and the handle still names the folded
-/// role; following it to the survivor would serve the survivor as renewed at the folded
+/// **A row filed under the handle of a merged-away role loads onto nobody.** A merge leaves
+/// the row there, and the handle still names the folded role; following it to the survivor would serve the survivor as renewed at the folded
 /// role's moment.
 #[test]
 fn a_row_filed_under_the_handle_of_a_merged_away_role_is_skipped() {
     let mut state = a_claimed_role();
     merged_into_a_survivor(&mut state);
-    state.load_leases([("role:alpha", RENEWED, at(RENEWED), None)]);
+    state.load_leases([("role:alpha", RENEWED, at(RENEWED))]);
 
     let declared = state.declared_types_shared();
     assert_eq!(
@@ -335,7 +338,7 @@ fn beta_claimed_at_and_merged_into_alpha(state: &mut State, claimed_at: &str) {
 fn a_renewal_older_than_an_inherited_claim_is_not_served() {
     const LATER: &str = "2026-05-28T20:57:40Z";
     let mut state = a_claimed_role();
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
     let declared = state.declared_types_shared();
     assert_eq!(
         state
@@ -377,7 +380,7 @@ fn a_renewal_newer_than_an_inherited_claim_is_served() {
         Some(EARLIER),
         "the inherited claim is the newest write of the moment until a renewal is held"
     );
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    state.note_lease(object("k1"), RENEWED, at(RENEWED));
     assert_eq!(
         state
             .fields(&object("k1"), &declared)

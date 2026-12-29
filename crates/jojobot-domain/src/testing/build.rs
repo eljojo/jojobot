@@ -20,7 +20,6 @@ use crate::memory::{
     ClaimAttributes, Edge, EntityId, EntityPatch, Fact, FactAddress, FactId, FactPatch, FactStatus,
     NewFact, Provenance, Receipt, Standing,
 };
-use crate::session::RoleMove;
 
 /// A claim about `subject` as a capture takes it.
 pub fn build_new_fact(subject: EntityId, content: impl Into<String>, recorded_at: Date) -> NewFact {
@@ -215,7 +214,7 @@ setters!(FactPatchSetters for FactPatch {
     with_clear_stale_after => clear_stale_after: bool,
     with_confirmed_by_user => confirmed_by_user: bool,
     with_aged_before => aged_before: Option<Timestamp>,
-    with_role_move => role_move: Option<RoleMove>,
+    with_released_by => released_by: Option<String>,
     with_session => session: Option<String>,
     with_sets => sets: BTreeSet<String>,
     with_derived => derived: BTreeSet<String>,

@@ -1,8 +1,7 @@
 //! **The rows a role's renewals are kept in** (HEARTBEAT, rule 743). A renewal is no event: the
-//! memory holds it, and one row for each role keeps it for the next start. A row is written
-//! after the batch it belongs to, so a write that landed never fails for its row.
+//! memory holds it, and one row for each role keeps it for the next start.
 
-use jojobot_domain::clock::Clock;
+use jiff::Timestamp;
 use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::command::queued;
 use jojobot_domain::log::projection::Keeper;
@@ -12,18 +11,12 @@ use sqlx::MySqlPool;
 #[derive(Clone)]
 pub struct HeartbeatHome {
     pool: MySqlPool,
-    clock: Clock,
-}
-
-fn store(error: sqlx::Error) -> MemoryError {
-    tracing::error!(%error, "the rows of the role renewals failed");
-    MemoryError::Store("the memory store could not be reached".into())
 }
 
 impl HeartbeatHome {
-    /// Open the durable renewal home over the server's pool and clock.
-    pub fn open(pool: MySqlPool, clock: Clock) -> Self {
-        Self { pool, clock }
+    /// Open the home over the server's pool.
+    pub fn open(pool: MySqlPool) -> Self {
+        Self { pool }
     }
 
     /// **Lay every renewal the rows hold over the memory**, before anything reads a role: without
@@ -37,7 +30,7 @@ impl HeartbeatHome {
             held.now().claims.load_leases(
                 renewals
                     .iter()
-                    .map(|(key, moment, at)| (key.as_str(), moment.as_str(), *at, Some(*at))),
+                    .map(|(key, moment, at)| (key.as_str(), moment.as_str(), *at)),
             );
             Ok(())
         });
@@ -50,7 +43,7 @@ impl HeartbeatHome {
 
     /// Every row: the key of the role, the moment, and when it was kept. One whose stamp does not
     /// parse is as unreadable as the table: left out, its role would read as lapsed.
-    async fn renewals(&self) -> Result<Vec<(String, String, jiff::Timestamp)>, sqlx::Error> {
+    async fn renewals(&self) -> Result<Vec<(String, String, Timestamp)>, sqlx::Error> {
         let rows: Vec<(String, String, String)> =
             sqlx::query_as("SELECT role, moment, written_at FROM role_lease_heartbeat")
                 .fetch_all(&self.pool)
@@ -64,77 +57,21 @@ impl HeartbeatHome {
         });
         read.collect()
     }
-
-    /// Say that a row was not written, for a write that landed all the same.
-    fn named<T>(
-        role: &EntityId,
-        what: &str,
-        done: Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
-        done.inspect_err(|error| {
-            tracing::warn!(
-                role = %role,
-                %error,
-                "the heartbeat home could not {what}; the write landed and the log holds the moment"
-            );
-        })
-    }
 }
 
 #[async_trait::async_trait]
 impl LeaseHome for HeartbeatHome {
-    async fn renewal(
-        &self,
-        role: &EntityId,
-    ) -> Result<Option<(String, jiff::Timestamp)>, MemoryError> {
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT moment, written_at FROM role_lease_heartbeat WHERE role = ?")
-                .bind(role.as_str())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(store)?;
-        Ok(row.and_then(|(moment, kept)| match kept.parse() {
-            Ok(at) => Some((moment, at)),
-            Err(error) => {
-                tracing::warn!(%error, %role, "a renewal's stamp does not parse; it is not used");
-                None
-            }
-        }))
-    }
-
-    async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
-        let kept = self.keep_in_place(role, role, moment, None).await;
-        Self::named(role, "keep the renewal", kept)
-    }
-
-    async fn keep_in_place(
-        &self,
-        role: &EntityId,
-        _handle: &EntityId,
-        moment: &str,
-        _session: Option<&str>,
-    ) -> Result<jiff::Timestamp, MemoryError> {
-        let kept_at = self.clock.now();
-        sqlx::query(
+    async fn keep(&self, role: &EntityId, moment: Timestamp, kept_at: Timestamp) {
+        let kept = sqlx::query(
             "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
         )
         .bind(role.as_str())
-        .bind(moment)
+        .bind(moment.to_string())
         .bind(kept_at.to_string())
-        .execute(&self.pool)
-        .await
-        .map_err(store)?;
-        Ok(kept_at)
-    }
-
-    async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
-        let cleared = sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
-            .bind(role.as_str())
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .map_err(store);
-        Self::named(role, "clear the row", cleared)
+        .execute(&self.pool);
+        if let Err(error) = kept.await {
+            tracing::warn!(%role, %error, "the row of a renewal was not written; the memory holds the renewal until the server ends");
+        }
     }
 }
 
@@ -142,45 +79,28 @@ impl LeaseHome for HeartbeatHome {
 mod tests {
     use super::*;
 
-    /// **The heartbeat home keeps a moment, replaces it and clears it**, in the rows the
-    /// store reads at its fill: one row for each role, written outside any transaction
-    /// of a write.
+    /// **The heartbeat home keeps a moment and replaces it**: one row for each role, written
+    /// outside any transaction of a write, and every row is read at the start.
     #[tokio::test]
-    async fn the_heartbeat_home_keeps_replaces_and_clears_the_row_of_a_role() {
+    async fn the_heartbeat_home_keeps_one_row_for_each_role() {
         let pool = crate::testing::shared_database("heartbeathome")
             .await
             .expect("a database");
         crate::dolt::migrate::run(&pool).await.expect("the schema");
-        let home = HeartbeatHome::open(pool.clone(), Clock::Real);
+        let home = HeartbeatHome::open(pool);
         let role = EntityId("badge-r".into());
-        let moment_of = || async {
-            sqlx::query_scalar::<_, String>(
-                "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
-            )
-            .bind(role.as_str())
-            .fetch_optional(&pool)
-            .await
-            .expect("the row reads")
-        };
-
-        let first = home
-            .keep(&role, "2026-11-25T01:00:00Z")
-            .await
-            .expect("the moment is kept");
-        assert_eq!(moment_of().await.as_deref(), Some("2026-11-25T01:00:00Z"));
-
-        let second = home
-            .keep(&role, "2026-11-25T01:30:00Z")
-            .await
-            .expect("the moment is replaced");
-        assert!(second >= first, "the instant kept does not run backwards");
-        assert_eq!(
-            moment_of().await.as_deref(),
-            Some("2026-11-25T01:30:00Z"),
-            "one row for each role, replaced in place"
-        );
-
-        home.clear(&role).await.expect("the row is cleared");
-        assert_eq!(moment_of().await, None, "a clear leaves no row");
+        let at = |text: &str| text.parse::<Timestamp>().expect("a timestamp");
+        for moment in ["2026-11-25T01:00:00Z", "2026-11-25T01:30:00Z"] {
+            home.keep(&role, at(moment), at("2026-11-25T02:00:00Z"))
+                .await;
+            assert_eq!(
+                home.renewals().await.expect("the rows read"),
+                [(
+                    role.to_string(),
+                    moment.to_string(),
+                    at("2026-11-25T02:00:00Z")
+                )]
+            );
+        }
     }
 }

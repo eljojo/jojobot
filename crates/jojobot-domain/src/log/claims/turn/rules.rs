@@ -50,7 +50,7 @@ impl Rules<'_> {
         let after = self.chart(now).held_by(home);
         told(memory::role_named_by(&laid.handle).and_then(|role| {
             let lease = crate::session::role_state(Some(&was.fields(home, declared)));
-            memory::refuses_role_write(&role, patch.role_move.as_ref(), &patch.fields, &lease)
+            memory::refuses_role_write(&role, patch.released_by.as_deref(), &patch.fields, &lease)
         }))?;
         told(self.no_callers(&fact))?;
         told(self.licence(&before, &after))?;

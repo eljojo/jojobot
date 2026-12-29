@@ -26,107 +26,49 @@ use jojobot_domain::memory::types::DeclaredType;
 
 use crate::writer::Writer;
 
+/// A row of the heartbeat home: the moment a renewal moved the lease to, and when it was kept.
+type Row = (jiff::Timestamp, jiff::Timestamp);
+
 /// **The heartbeat home of a harness, kept in a map** (rule 743): a renewal of a role's
-/// lease is a row replaced in place, so a renewal appends nothing to the log, as it does in
-/// production, and a claim or a release clears the row. Without it a renewal is an edit that
-/// rewrites every key it carries.
+/// lease is a row replaced in place, as it is in production.
 #[derive(Default)]
 pub struct MapLeaseHome {
-    rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
+    rows: std::sync::Mutex<std::collections::BTreeMap<String, Row>>,
     renewals: std::sync::atomic::AtomicUsize,
-    /// The role whose renewal the home cannot keep, when a case names one.
-    refused: std::sync::Mutex<Option<String>>,
 }
 
 impl MapLeaseHome {
-    /// **Keep no renewal of this role from now on**, named by the key its row is filed under.
-    pub fn refuse(&self, key: &jojobot_domain::memory::EntityId) {
-        *self.refused.lock().expect("the refusal") = Some(key.to_string());
-    }
-
-    /// **The moment the home holds for a role**, or none when no renewal kept one.
-    pub fn moment_of(&self, role: &jojobot_domain::memory::EntityId) -> Option<String> {
-        self.rows
-            .lock()
-            .expect("the rows")
-            .get(role.as_str())
-            .map(|(moment, _)| moment.clone())
-    }
-
-    /// **Every row the home holds**, each under the key it is filed under.
-    pub fn rows(&self) -> Vec<jojobot_domain::session::LeaseRenewal> {
-        self.rows
-            .lock()
-            .expect("the rows")
-            .iter()
-            .map(
-                |(key, (moment, kept_at))| jojobot_domain::session::LeaseRenewal {
-                    key: jojobot_domain::memory::EntityId(key.clone()),
-                    moment: moment.clone(),
-                    kept_at: *kept_at,
-                    changed_at: Some(*kept_at),
-                },
-            )
-            .collect()
-    }
-
-    /// **How many renewals that append nothing the home has kept**: the renewals a poll
-    /// makes, which no event of the log records.
+    /// **How many renewals the home has kept**, which no event of the log records.
     pub fn renewals(&self) -> usize {
         self.renewals.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// **Lay every row over a State**, as the start does.
+    pub fn load_into(&self, state: &jojobot_domain::log::claims::State) {
+        let rows = self.rows.lock().expect("the rows").clone();
+        let said: Vec<_> = rows
+            .into_iter()
+            .map(|(key, (moment, kept_at))| (key, moment.to_string(), kept_at))
+            .collect();
+        state.load_leases(
+            said.iter()
+                .map(|(key, moment, kept_at)| (key.as_str(), moment.as_str(), *kept_at)),
+        );
     }
 }
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
-    async fn renewal(
-        &self,
-        role: &jojobot_domain::memory::EntityId,
-    ) -> Result<Option<(String, jiff::Timestamp)>, jojobot_domain::memory::MemoryError> {
-        Ok(self
-            .rows
-            .lock()
-            .expect("the rows")
-            .get(role.as_str())
-            .cloned())
-    }
-
     async fn keep(
         &self,
         role: &jojobot_domain::memory::EntityId,
-        moment: &str,
-    ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
-        let kept_at = jiff::Timestamp::now();
-        self.rows
-            .lock()
-            .expect("the rows")
-            .insert(role.to_string(), (moment.to_string(), kept_at));
-        Ok(kept_at)
-    }
-
-    async fn keep_in_place(
-        &self,
-        role: &jojobot_domain::memory::EntityId,
-        _handle: &jojobot_domain::memory::EntityId,
-        moment: &str,
-        _session: Option<&str>,
-    ) -> Result<jiff::Timestamp, jojobot_domain::memory::MemoryError> {
-        if self.refused.lock().expect("the refusal").as_deref() == Some(role.as_str()) {
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "a lease was not kept".into(),
-            ));
-        }
+        moment: jiff::Timestamp,
+        kept_at: jiff::Timestamp,
+    ) {
+        let mut rows = self.rows.lock().expect("the rows");
+        rows.insert(role.to_string(), (moment, kept_at));
         self.renewals
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.keep(role, moment).await
-    }
-
-    async fn clear(
-        &self,
-        role: &jojobot_domain::memory::EntityId,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
-        self.rows.lock().expect("the rows").remove(role.as_str());
-        Ok(())
     }
 }
 

@@ -334,7 +334,7 @@ pub async fn boot_store_observed(
         Some(day) => clock.continuing_after(writer.now().newest_stamp_from(day)),
     };
 
-    let heartbeat = HeartbeatHome::open(store.pool().clone(), clock);
+    let heartbeat = HeartbeatHome::open(store.pool().clone());
 
     // **The renewals are laid over the memory before anything reads a role or appends**: a
     // renewal is no event, so the log alone serves a role at its claim.

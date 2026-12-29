@@ -437,33 +437,6 @@ pub fn lease_verdict(
     }
 }
 
-/// **What a write to a role's own fields is, when it is not a claim.**
-///
-/// A renewal and a release both name the holder they act for, and the store
-/// applies them ONLY WHILE that sid still holds the role. A claim may take a
-/// role nobody holds, so a renewal that was decided as a claim would lease
-/// the role again to a session whose release landed an instant earlier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoleMoveKind {
-    /// Keeps the holder's lease fresh: writes the holder and a new moment.
-    Renew,
-    /// Gives the role up: clears the holder and its agent, and writes a moment
-    /// that reads as stale.
-    Release,
-}
-
-/// **A renewal or a release, naming whose it is.** Set only by this crate's
-/// own code, never by a caller of a verb.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleMove {
-    /// Which of the two this is.
-    pub kind: RoleMoveKind,
-    /// The role it acts on.
-    pub role: String,
-    /// The session id it acts for.
-    pub claimant: String,
-}
-
 /// One claim's outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseClaim {
@@ -522,45 +495,6 @@ pub struct RoleState {
     pub holder: Option<String>,
     /// When the role was last claimed or renewed, if it ever was.
     pub claimed_at: Option<Timestamp>,
-}
-
-/// **A role's last renewal as its heartbeat home keeps it**: the moment the holder
-/// renewed at, and when the home was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeaseRenewal {
-    /// The key the row is filed under, which names the role's object. After a merge only
-    /// the key tells a row of the folded role from the survivor's own.
-    pub key: crate::memory::EntityId,
-    /// The renewed `claimed_at`.
-    pub moment: String,
-    /// When the store kept it.
-    pub kept_at: Timestamp,
-    /// When the renewal changed the role: the moment the store kept it.
-    pub changed_at: Option<Timestamp>,
-}
-
-/// **The fields of a thing with its renewal laid over `claimed_at`**, when the
-/// renewal is the newer write. A renewal is a write of the moment kept off the log,
-/// so it is ordered against the write that holds the moment by when each was
-/// kept, and the newest wins: a claim or a release made after the renewal is the
-/// moment, whatever thing it landed on. **A tie goes to the write in the log.**
-/// `ages` is each key's holding write's moment (see
-/// [`crate::log::claims::State::held_since`]), and a write that was never stamped is older
-/// than any renewal.
-pub fn with_the_renewal_laid_over(
-    mut fields: std::collections::BTreeMap<String, String>,
-    ages: &std::collections::BTreeMap<String, Timestamp>,
-    renewal: Option<(&str, Timestamp)>,
-) -> std::collections::BTreeMap<String, String> {
-    if fields.contains_key(ROLE_CLAIMED_AT)
-        && let Some((moment, kept_at)) = renewal
-        && ages
-            .get(ROLE_CLAIMED_AT)
-            .is_none_or(|written| kept_at > *written)
-    {
-        fields.insert(ROLE_CLAIMED_AT.to_string(), moment.to_string());
-    }
-    fields
 }
 
 /// **A role's state, read off the role object.**

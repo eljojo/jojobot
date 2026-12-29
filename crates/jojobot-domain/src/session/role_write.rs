@@ -1,13 +1,16 @@
-//! The keys a claim, renewal or release writes together.
+//! The keys a claim or a release of a role writes together.
 
-use super::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
-use crate::memory::FactPatch;
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
+
+use super::{ROLE_CLAIMED_AT, ROLE_HOLDER};
+use crate::memory::FactPatch;
 
 /// A role's pointer to the agent hosting its holder.
 pub const ROLE_AGENT: &str = "agent";
 
-/// The three writes to a role's binding and lease.
+/// The two writes to a role's binding and lease. A renewal is neither: it writes no key (rule 743).
 pub enum RoleWrite<'a> {
     /// Take the role with the agent the call names. A call that names none
     /// takes the agent the claiming run recorded at its boot, and a run that
@@ -19,58 +22,38 @@ pub enum RoleWrite<'a> {
         agent: Option<&'a str>,
         runs_agent: Option<&'a str>,
     },
-    /// Keep the current holder's lease fresh without changing its agent.
-    Renew { claimant: &'a str, at: Timestamp },
     /// Give up the holder and its agent together.
     Release { claimant: &'a str },
 }
 
 impl RoleWrite<'_> {
-    /// The whole binding change, applied under the store's lease check.
-    pub fn patch(&self, role: &str) -> FactPatch {
-        let (claimant, moment, kind) = match self {
-            Self::Claim { claimant, now, .. } => (*claimant, *now, None),
-            Self::Renew { claimant, at } => (*claimant, *at, Some(RoleMoveKind::Renew)),
-            Self::Release { claimant } => (
-                *claimant,
-                Timestamp::UNIX_EPOCH,
-                Some(RoleMoveKind::Release),
-            ),
-        };
-        let mut fields =
-            std::collections::BTreeMap::from([(ROLE_CLAIMED_AT.to_string(), moment.to_string())]);
-        fields.insert(
-            ROLE_HOLDER.to_string(),
-            if kind == Some(RoleMoveKind::Release) {
-                ""
-            } else {
-                claimant
-            }
-            .to_string(),
-        );
-        let agent = match self {
+    /// The whole binding change, applied under the store's lease check. A blank agent wins over
+    /// one written on a different claim.
+    pub fn patch(&self) -> FactPatch {
+        let (claimant, holder, moment, agent) = match *self {
             Self::Claim {
-                agent, runs_agent, ..
-            } => Some(agent.or(*runs_agent).unwrap_or_default()),
-            Self::Release { .. } => Some(""),
-            Self::Renew { .. } => None,
+                claimant,
+                now,
+                agent,
+                runs_agent,
+            } => (
+                claimant,
+                claimant,
+                now,
+                agent.or(runs_agent).unwrap_or_default(),
+            ),
+            Self::Release { claimant } => (claimant, "", Timestamp::UNIX_EPOCH, ""),
         };
-        if let Some(agent) = agent {
-            // A blank wins over a legacy agent written on a different claim.
-            fields.insert(ROLE_AGENT.to_string(), agent.to_string());
-        }
+        let fields = BTreeMap::from([
+            (ROLE_CLAIMED_AT.to_string(), moment.to_string()),
+            (ROLE_HOLDER.to_string(), holder.to_string()),
+            (ROLE_AGENT.to_string(), agent.to_string()),
+        ]);
         FactPatch {
             derived: fields.keys().cloned().collect(),
             fields,
-            role_move: kind.map(|kind| RoleMove {
-                kind,
-                role: role.to_string(),
-                claimant: claimant.to_string(),
-            }),
-            // A plain renewal names no session: a session on the patch makes
-            // it an ordinary edit, rather than an overwritten heartbeat with
-            // nothing appended (see is_a_plain_renewal).
-            session: (kind != Some(RoleMoveKind::Renew)).then(|| claimant.to_string()),
+            released_by: matches!(self, Self::Release { .. }).then(|| claimant.to_string()),
+            session: Some(claimant.to_string()),
             ..FactPatch::default()
         }
     }
@@ -129,15 +112,6 @@ pub mod testing {
                 Some("gamma"),
             ),
             (
-                RoleWrite::Renew {
-                    claimant: "gamma",
-                    at: now,
-                },
-                None,
-                vec![],
-                Some("gamma"),
-            ),
-            (
                 RoleWrite::Release { claimant: "gamma" },
                 Some(""),
                 vec![],
@@ -146,7 +120,7 @@ pub mod testing {
         ];
         let mut failures = Vec::new();
         for (row, (write, agent, clear, holder)) in rows.into_iter().enumerate() {
-            let patch = write.patch("dev-dispatch");
+            let patch = write.patch();
             if patch.fields.get(ROLE_AGENT).map(String::as_str) != agent
                 || patch.fields.get(ROLE_HOLDER).map(String::as_str) != holder
                 || patch.clear_fields != clear

@@ -174,7 +174,7 @@ impl Turn<'_> {
             }
             kept => kept?,
         };
-        let patch = write.patch(role);
+        let patch = write.patch();
         match kept.get(ROLE_CLAIMED_AT).or(kept.get(ROLE_HOLDER)) {
             Some(held) => self.edit(&FactAddress::new(object.clone(), held.fact.clone()), patch),
             None => self.capture(NewFact {

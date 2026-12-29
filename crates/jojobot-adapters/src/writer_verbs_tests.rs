@@ -1,15 +1,12 @@
-//! What a write verb does to the log and to the heartbeat home, over the one writer.
+//! What a write verb does to the log, over the one writer.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use jiff::Timestamp;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::claims::job;
-use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{LogStore, Position};
 use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
@@ -22,7 +19,7 @@ use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 use jojobot_domain::testing::*;
 
-use crate::testing::log_harness::{LogHarness, MapLeaseHome};
+use crate::testing::log_harness::LogHarness;
 
 const CLAIMED: &str = "2026-11-25T01:00:00Z";
 const RENEWED: &str = "2026-11-25T01:30:00Z";
@@ -288,83 +285,11 @@ async fn a_merge_into_a_bot_request_numbers_it_on_the_account_in_one_batch() {
     assert_eq!(numbered, vec![merged.record.id]);
 }
 
-/// The heartbeat home of a harness, with the faults a case turns on and the calls it was given.
-#[derive(Default)]
-struct Faulty {
-    home: MapLeaseHome,
-    told: std::sync::Mutex<Vec<&'static str>>,
-    clear_fails: AtomicBool,
-    keep_fails: AtomicBool,
-    renewal_is_lost: AtomicBool,
-    renewal_answer_is_lost: AtomicBool,
-    row_is_unreadable: AtomicBool,
-}
-
-impl Faulty {
-    fn told(&self) -> Vec<&'static str> {
-        self.told.lock().expect("the calls").clone()
-    }
-
-    fn note(&self, call: &'static str) {
-        self.told.lock().expect("the calls").push(call);
-    }
-}
-
-fn lost(what: &str) -> MemoryError {
-    MemoryError::Store(what.into())
-}
-
-#[async_trait::async_trait]
-impl LeaseHome for Faulty {
-    async fn renewal(&self, role: &EntityId) -> Result<Option<(String, Timestamp)>, MemoryError> {
-        if self.row_is_unreadable.load(Ordering::SeqCst) {
-            return Err(lost("the row was not read"));
-        }
-        self.home.renewal(role).await
-    }
-
-    async fn keep(&self, role: &EntityId, moment: &str) -> Result<Timestamp, MemoryError> {
-        self.note("keep");
-        if self.keep_fails.load(Ordering::SeqCst) {
-            return Err(lost("the moment was not kept"));
-        }
-        self.home.keep(role, moment).await
-    }
-
-    async fn keep_in_place(
-        &self,
-        role: &EntityId,
-        handle: &EntityId,
-        moment: &str,
-        session: Option<&str>,
-    ) -> Result<Timestamp, MemoryError> {
-        self.note("keep_in_place");
-        if self.renewal_is_lost.load(Ordering::SeqCst) {
-            return Err(lost("the renewal write failed"));
-        }
-        let kept = self.home.keep_in_place(role, handle, moment, session).await;
-        if self.renewal_answer_is_lost.load(Ordering::SeqCst) {
-            return Err(lost("the renewal answer was lost"));
-        }
-        kept
-    }
-
-    async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
-        self.note("clear");
-        if self.clear_fails.load(Ordering::SeqCst) {
-            return Err(lost("the row was not cleared"));
-        }
-        self.home.clear(role).await
-    }
-}
-
-/// A booted log holding a role, with write verbs over a home the case can fault.
-async fn a_role() -> (LogHarness, Writes, Arc<Faulty>) {
+/// A booted log holding a role.
+async fn a_role() -> LogHarness {
     let world = world().await;
     add(&world.writes, "role:alpha", "alpha", Some("bot:homer")).await;
-    let home = Arc::new(Faulty::default());
-    let writes = Writes::over_log(world.port(), Clock::Real).with_lease_home(home.clone());
-    (world, writes, home)
+    world
 }
 
 fn a_claim() -> NewFact {
@@ -390,69 +315,23 @@ fn moment(world: &LogHarness) -> Option<String> {
     fields.get(ROLE_CLAIMED_AT).cloned()
 }
 
-fn renewal() -> jojobot_domain::memory::FactPatch {
-    let at = RENEWED.parse().expect("a moment");
-    let claimant = "alpha";
-    RoleWrite::Renew { claimant, at }.patch("alpha")
+/// What the next start serves as the lease's moment: the log is replayed, and the rows of the
+/// home are laid over it.
+async fn moment_after_a_start(world: &LogHarness) -> Option<String> {
+    let next = LogHarness::boot_over(world.log().clone(), &Provisions::default(), &[]).await;
+    next.read_claims(|state| world.lease_home().load_into(state));
+    moment(&next)
 }
 
-/// **A home that cannot be cleared after the claim landed does not fail the call.**
-#[tokio::test]
-async fn a_claim_lands_when_the_heartbeat_home_cannot_be_cleared() {
-    let (world, writes, home) = a_role().await;
-    home.clear_fails.store(true, Ordering::SeqCst);
-
-    claim(&writes).await;
-
-    assert_eq!(home.told(), ["clear"], "the home was tried");
-    assert_eq!(moment(&world).as_deref(), Some(CLAIMED));
-}
-
-/// **A claim whose answer was lost tells the home nothing**: it may not have landed.
-#[tokio::test]
-async fn a_claim_with_a_lost_answer_tells_the_heartbeat_home_nothing() {
-    let (world, writes, home) = a_role().await;
-
-    world.log().inject(Fault::LandedWithNoFence).await;
-    let unknown = writes.capture(a_claim()).await;
-
-    assert!(
-        matches!(unknown, Err(MemoryError::Indeterminate)),
-        "{unknown:?}"
-    );
-    assert!(home.told().is_empty(), "{:?}", home.told());
-}
-
-/// **A merge that is refused tells the home nothing**: the row of the role stays.
-#[tokio::test]
-async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
-    let (_world, writes, home) = a_role().await;
-    claim(&writes).await;
-    let told = home.told();
-
-    let refused = writes
-        .merge(
-            &id("role:alpha"),
-            &id("role:beta"),
-            None,
-            day(),
-            &id("bot:homer"),
-            None,
-        )
-        .await;
-
-    assert!(refused.is_err(), "there is no role:beta: {refused:?}");
-    assert_eq!(home.told(), told);
-}
-
-/// **The claim of a seat is not retracted**, and the home is told nothing. Another claim of the
-/// role is retracted as any claim is.
+/// **The claim of a seat is not retracted.** Another claim of the role is retracted as any claim
+/// is.
 #[tokio::test]
 async fn the_claim_of_a_seat_cannot_be_retracted_and_an_ordinary_one_of_the_role_can() {
-    let (world, writes, home) = a_role().await;
-    let seat = claim(&writes).await;
-    let note = say(&writes, "role:alpha", "was handed over by mail").await;
-    let (held, told) = (batches(world.log()).await, home.told());
+    let world = a_role().await;
+    let writes = &world.writes;
+    let seat = claim(writes).await;
+    let note = say(writes, "role:alpha", "was handed over by mail").await;
+    let held = batches(world.log()).await;
     let caller = id("bot:homer");
 
     writes
@@ -465,106 +344,56 @@ async fn the_claim_of_a_seat_cannot_be_retracted_and_an_ordinary_one_of_the_role
 
     assert!(refused.says_no("RoleFieldGuarded", &[]), "{refused:?}");
     assert_eq!(batches(world.log()).await, held + 1);
-    assert_eq!(home.told(), told);
 }
 
-/// **A renewal that carries more than the lease lands when the home cannot keep its moment**:
-/// the log holds the moment, and the next start serves it.
+/// **A lease reads the same before and after a start**, after each write that can move it: a claim,
+/// a renewal, a release, the claim of the next holder and a merge of the role. A renewal appends
+/// nothing, and its row stays in the home when a later write moves the lease.
 #[tokio::test]
-async fn a_renewal_in_the_log_needs_no_row_in_the_heartbeat_home() {
-    let (world, writes, home) = a_role().await;
-    let seat = claim(&writes).await;
-    home.keep_fails.store(true, Ordering::SeqCst);
+async fn a_lease_reads_the_same_before_and_after_a_start() {
+    const LATER: &str = "2026-11-25T02:00:00Z";
+    const RELEASED: &str = "1970-01-01T00:00:00Z";
+    let world = a_role().await;
+    let writes = &world.writes;
+    let reads = async |what: &str, expected: &str| {
+        assert_eq!(moment(&world).as_deref(), Some(expected), "{what}");
+        let after = moment_after_a_start(&world).await;
+        assert_eq!(after.as_deref(), Some(expected), "{what}, after a start");
+    };
 
-    let mut patch = renewal();
-    patch.details = Some("renewed with a note".into());
+    let seat = claim(writes).await;
+    reads("a claim", CLAIMED).await;
+
+    let held = batches(world.log()).await;
+    let at = RENEWED.parse().expect("a moment");
+    writes.renew_leases("alpha", at).await.expect("renewed");
+    assert_eq!(world.lease_home().renewals(), 1);
+    assert_eq!(batches(world.log()).await, held, "nothing is appended");
+    reads("a renewal", RENEWED).await;
+
+    let release = RoleWrite::Release { claimant: "alpha" }.patch();
     let engine = job::test_job(&Actor::System("role".into()));
     let caller = id("bot:homer");
-    let renewed = job::within(engine, writes.update_fact(&seat, patch, &caller))
-        .await
-        .expect("the call answers");
-
-    assert!(renewed.written().is_some());
-    assert_eq!(home.told().last(), Some(&"keep"), "the home was tried");
-    let next = LogHarness::boot_over(world.log().clone(), &Provisions::default(), &[]).await;
-    assert_eq!(moment(&next).as_deref(), Some(RENEWED));
-}
-
-/// **A renewal in place is judged by what the home holds**, because that row is the whole write:
-/// one whose answer was lost after the row landed is written. One that left no row, or whose row
-/// cannot be read, fails and serves what was held.
-#[tokio::test]
-async fn a_renewal_with_a_failed_answer_is_written_only_when_the_row_holds_it() {
-    for (landed, readable) in [(true, true), (false, true), (true, false)] {
-        let written = landed && readable;
-        let (world, writes, home) = a_role().await;
-        let seat = claim(&writes).await;
-        let held = batches(world.log()).await;
-        home.renewal_answer_is_lost.store(landed, Ordering::SeqCst);
-        home.renewal_is_lost.store(!landed, Ordering::SeqCst);
-        home.row_is_unreadable.store(!readable, Ordering::SeqCst);
-
-        let renewed = writes.update_fact(&seat, renewal(), &id("bot:homer")).await;
-
-        assert_eq!(home.told().last(), Some(&"keep_in_place"));
-        if written {
-            let renewed = renewed.expect("the row is there").written();
-            assert_eq!(renewed.expect("written").fields[ROLE_CLAIMED_AT], RENEWED);
-        } else {
-            assert!(matches!(renewed, Err(MemoryError::Store(_))), "{renewed:?}");
-        }
-        let served = if written { RENEWED } else { CLAIMED };
-        assert_eq!(
-            moment(&world).as_deref(),
-            Some(served),
-            "landed={landed} readable={readable}"
-        );
-        assert_eq!(batches(world.log()).await, held, "nothing is appended");
-    }
-}
-
-/// **A claim made after the renewal of a previous holder is served after the next start**, when
-/// the home still holds the row of that renewal: the home could not be cleared.
-#[tokio::test]
-async fn a_stale_renewal_of_a_previous_holder_is_not_served_after_the_next_start() {
-    let (world, writes, home) = a_role().await;
-    let seat = claim(&writes).await;
-    let caller = id("bot:homer");
-    let kept = writes.update_fact(&seat, renewal(), &caller).await;
-    kept.expect("the renewal answers")
-        .written()
-        .expect("kept in the home");
-    home.clear_fails.store(true, Ordering::SeqCst);
-
-    let claimant = "alpha";
-    let release = RoleWrite::Release { claimant }.patch("alpha");
-    let engine = job::test_job(&Actor::System("role".into()));
     let released = job::within(engine, writes.update_fact(&seat, release, &caller)).await;
-    released
-        .expect("the release answers")
-        .written()
-        .expect("released");
+    let released = released.expect("the release answers");
+    released.written().expect("released");
+    reads("a release", RELEASED).await;
+
     let mut next_claim = a_claim();
-    next_claim.fields.insert(ROLE_HOLDER.into(), "beta".into());
-    let later = "2026-11-25T02:00:00Z";
-    next_claim
-        .fields
-        .insert(ROLE_CLAIMED_AT.into(), later.into());
+    let taken = [(ROLE_HOLDER, "beta"), (ROLE_CLAIMED_AT, LATER)];
+    let taken = taken.map(|(key, value)| (key.to_string(), value.to_string()));
+    next_claim.fields.extend(taken);
     let claimed = writes.capture(next_claim).await.expect("the claim answers");
     claimed.written().expect("claimed");
-    let rows = home.home.rows();
-    assert_eq!(rows[0].moment, RENEWED, "the old row is still in the home");
+    reads("the claim of the next holder", LATER).await;
 
-    // The next start lays the rows of the home over the State that the log holds.
-    let next = LogHarness::boot_over(world.log().clone(), &Provisions::default(), &[]).await;
-    next.read_claims(|state| {
-        state.load_leases(rows.iter().map(|row| {
-            let (key, moment) = (row.key.as_str(), row.moment.as_str());
-            (key, moment, row.kept_at, row.changed_at)
-        }))
-    });
-
-    assert_eq!(moment(&next).as_deref(), Some(later));
+    // The role is renewed again and then folded into a person, who holds the claim it made.
+    let at = "2026-11-25T02:30:00Z".parse().expect("a moment");
+    writes.renew_leases("beta", at).await.expect("renewed");
+    let (role, lisa) = (id("role:alpha"), id("person:lisa"));
+    let merged = writes.merge(&role, &lisa, None, day(), &caller, None).await;
+    merged.expect("the merge lands");
+    reads("a merge", LATER).await;
 }
 
 /// **A claim keeps its words and its details as they were sent**, through an edit and in its

@@ -13,7 +13,7 @@ use jiff::{Timestamp, civil::Date};
 use super::capture_write::{jobless_actor, jobless_job};
 use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
-use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
+use super::lease_home::{LeaseHome, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{ClaimEvent, MergeRequest, RenameRequest, State, job, prepare_merge};
@@ -26,13 +26,11 @@ use crate::log::projection::{Keeper, Member, Memory};
 use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
-    self as memory, Entity, EntityId, EntityKind, Fact, FactAddress, FactPatch, Guarded,
-    MemoryError, Merge, NewEntity, NewFact, Retraction, mention, types,
+    self as memory, Entity, EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, Merge,
+    NewEntity, NewFact, Retraction, mention, types,
 };
 use crate::request::events::{AppAttempt, AppKey, Commit, LedgerEvent, RequestKey};
 use crate::request::{Request, RequestId, json_text};
-use crate::session::role_write::RoleWrite;
-use crate::session::{ROLE_HOLDER, renewal_is_due, role_state};
 
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
@@ -43,8 +41,7 @@ pub struct Writes {
     /// **A clock a case moves between two writes.** When it is held, each write reads the
     /// clock from it, and the fixed `clock` is the one the handle was made with.
     hand: Option<Arc<std::sync::Mutex<Clock>>>,
-    /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
-    /// moves a lease tells after its batch has landed.
+    /// HEARTBEAT (rule 743): where a role's renewals are kept for the next start.
     lease_home: Option<Arc<dyn LeaseHome>>,
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
@@ -317,16 +314,8 @@ impl Writes {
         Ok(answer)
     }
 
-    /// **Save a change, in the one order**: the leases it claims are asked of the heartbeat home,
-    /// then the append with the id it spends, then the home. The call has landed at the append, so
-    /// no later step fails it.
+    /// **Save a change**, as one append with the id it spends.
     async fn save(&self, change: Change, landed: String, at: Timestamp) -> Result<(), MemoryError> {
-        let keeper = self.keeper.as_ref();
-        if let Some(home) = &self.lease_home {
-            for (role, fields) in &change.leases {
-                check_claim(home.as_ref(), keeper, role, fields).await?;
-            }
-        }
         if change.events.is_empty() && change.beside.is_empty() && !change.spends_unchanged {
             return Ok(());
         }
@@ -347,16 +336,9 @@ impl Writes {
         if members.is_empty() {
             return Ok(());
         }
-        keeper.submit(members, at).await?;
+        self.keeper.submit(members, at).await?;
         if let (Some(call), Some(key)) = (call, key) {
             call.spend(key);
-        }
-        if let Some(home) = &self.lease_home {
-            let renewal = change.renewal.as_deref();
-            after_append(home.as_ref(), keeper, &change.events, renewal).await;
-            if let Some(folded) = &change.folded_role {
-                let _ = home.clear(folded).await;
-            }
         }
         Ok(())
     }
@@ -544,9 +526,6 @@ impl Writes {
                 let code = "MergeWouldChangeWhoMayReadMail";
                 return Err(memory::decline(code, request.survivor, say).into());
             }
-            if memory::role_named_by(&request.folded).is_some() {
-                turn.change.folded_role = Some(storage_key_in(&turn.now, &plan.folded));
-            }
             let was = turn.now.clone();
             turn.numbered(|turn| {
                 turn.push(events);
@@ -610,8 +589,7 @@ impl Writes {
         answered(captured.await)
     }
 
-    /// **A claim edited.** A renewal of a role's lease that appends nothing is kept in the
-    /// heartbeat home in place (rule 743).
+    /// **A claim edited.**
     pub async fn update_fact(
         &self,
         address: &FactAddress,
@@ -621,12 +599,6 @@ impl Writes {
         let (me, address) = (self.clone(), address.clone());
         let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
         let edited = self.run(Rail::Memory, Operation::Write, async move {
-            if let Some(home) = &me.lease_home
-                && let Some(renewed) =
-                    renew_in_place(home.as_ref(), me.keeper.as_ref(), &address, &patch).await?
-            {
-                return Ok(renewed);
-            }
             me.decided(by, patch.session.clone(), |turn| {
                 let record = turn.edit(&address, patch)?;
                 let landed = crate::request::claim_landed(&address.to_string(), None);
@@ -638,45 +610,26 @@ impl Writes {
     }
 
     /// **Renew the lease on every role `run` holds**, where the last renewal is old enough to
-    /// spend a write on. A heartbeat stays off the log (rule 743).
+    /// spend a write on. A renewal is a heartbeat and stays off the log (rule 743): the memory
+    /// holds it, and its row keeps it for the next start.
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
-        let now = self.now();
-        let state = &now.claims;
-        let test = memory::filter::Test::Equals(run.to_string());
-        let roles = state.keys_holding(ROLE_HOLDER, &test, Some(EntityKind::ROLE));
-        let due = |role: EntityId| {
-            let since = role_state(state.fields_of(&role).ok().as_ref()).claimed_at;
-            let kept = state.backing_of(&role).ok()?.remove(ROLE_HOLDER)?;
-            renewal_is_due(since, at).then(|| FactAddress::new(role, kept.fact))
-        };
-        // A role that cannot be renewed leaves the others to be, and is answered at the end.
-        let mut failed = Ok(());
-        for role in roles.into_iter().filter_map(due) {
-            let renewed = self.renew(&role, run, at).await;
-            if renewed.is_err() {
-                failed = renewed;
-            }
+        if self.now().claims.leases_due(run, at).is_empty() {
+            return Ok(());
         }
-        failed
-    }
-
-    /// One lease renewed: asked again when another write came between, and left alone when the
-    /// role is another run's by now.
-    async fn renew(
-        &self,
-        address: &FactAddress,
-        run: &str,
-        at: Timestamp,
-    ) -> Result<(), MemoryError> {
-        let mut again = true;
-        loop {
-            let patch = RoleWrite::Renew { claimant: run, at }.patch(address.home.slug());
-            match self.update_fact(address, patch, &address.home).await {
-                Err(MemoryError::Conflict) if std::mem::take(&mut again) => {}
-                Err(no) if no.is("RoleTaken") || no.is("RoleNotHeld") => return Ok(()),
-                renewed => return renewed.map(drop),
+        let (me, run) = (self.clone(), run.to_string());
+        let renewed = self.run(Rail::Memory, Operation::Write, async move {
+            // Asked again in the queue: the run may have given a role up since.
+            let (now, kept_at) = (me.now(), me.clock().now());
+            for role in now.claims.leases_due(&run, at) {
+                let row = storage_key_in(&now.claims, &role);
+                now.claims.note_lease(role, &at.to_string(), kept_at);
+                if let Some(home) = &me.lease_home {
+                    home.keep(&row, at, kept_at).await;
+                }
             }
-        }
+            Ok(())
+        });
+        renewed.await
     }
 
     /// **A retraction**: the claim archived and a dated account written beside it, as one append.

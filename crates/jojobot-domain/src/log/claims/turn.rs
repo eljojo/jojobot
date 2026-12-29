@@ -14,7 +14,6 @@ use jiff::{Timestamp, civil::Date};
 use super::capture_write::BOTLESS_ACTOR;
 use super::import::live;
 use super::job::{self, BootMeasure, CaptureJob};
-use super::lease_home::renewal_moment;
 use super::prepare::{self, limits};
 use super::{ClaimEvent, FieldValue, KeyId, State};
 use crate::actor::Actor;
@@ -62,12 +61,6 @@ pub(super) struct Change {
     /// The mail in it, what it does to runs, what a run forgets it was taught, and the attempt of
     /// an app it is.
     pub(super) beside: Vec<Member>,
-    /// The role claims in it, which a newer heartbeat can still refuse, and the moment of a
-    /// renewal, which the heartbeat home keeps (rule 743).
-    pub(super) leases: Vec<(EntityId, Fields)>,
-    pub(super) renewal: Option<String>,
-    /// The role a merge folded, whose lease ends with it.
-    pub(super) folded_role: Option<EntityId>,
     /// The call answers as landed when it changes nothing, so it spends its request id.
     pub(super) spends_unchanged: bool,
 }
@@ -385,10 +378,6 @@ impl<'a> Turn<'a> {
             .aged_before
             .or_else(|| self.quiet_before(&address.home));
         patch.session = self.run.as_ref().map(|run| run.0.clone());
-        self.change.renewal = renewal_moment(&patch).or(self.change.renewal.take());
-        if patch.role_move.is_none() {
-            self.leases(&address.home, &patch.fields);
-        }
         let declared = self.now.declared_types();
         let laid = Laid::over(&self.now, &declared, address, patch, self.by_caller())?;
         self.put(laid, &declared, engine, false)
@@ -422,15 +411,6 @@ impl<'a> Turn<'a> {
         .hold()?;
         self.admit(given_up.into_iter().collect());
         Ok(laid.record)
-    }
-
-    /// A write of a role's claim is asked of the heartbeat home before it is saved, unless nobody
-    /// holds the role, as after this same change released it: no renewal is kept for it then.
-    fn leases(&mut self, thing: &EntityId, fields: &Fields) {
-        let held = |held: Fields| crate::session::role_state(Some(&held)).holder.is_some();
-        if memory::role_named_by(thing).is_some() && self.now.fields_of(thing).is_ok_and(held) {
-            self.change.leases.push((thing.clone(), fields.clone()));
-        }
     }
 
     /// **Say something new about a thing.**
@@ -517,7 +497,6 @@ impl<'a> Turn<'a> {
         engine: bool,
         creating: bool,
     ) -> Result<RecordId, MemoryError> {
-        self.leases(&fact.subject, &fact.fields);
         let declared = self.now.declared_types();
         let by_caller = !engine && self.by_caller();
         let laid = Laid::new(&self.now, &declared, job::fresh_record(), fact, by_caller)?;

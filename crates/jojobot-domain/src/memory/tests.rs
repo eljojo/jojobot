@@ -818,44 +818,13 @@ fn the_class_of_a_key_follows_its_bag_and_whether_jojobot_computed_it() {
     }
 }
 
-/// **A renewal that names the keys as computed is still a plain renewal.** The
-/// store answers a plain renewal by keeping the lease moment in the heartbeat home and appending
-/// nothing, and the keys the role writer marks as computed are no reason to
-/// answer it as an ordinary edit.
-#[test]
-fn a_renewal_marked_as_computed_is_still_a_plain_renewal() {
-    use crate::memory::is_a_plain_renewal;
-    use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind};
-    let keys = [ROLE_HOLDER, ROLE_CLAIMED_AT];
-    let renewal = build_fact_patch()
-        .with_fields(
-            keys.iter()
-                .map(|key| (key.to_string(), "v".to_string()))
-                .collect(),
-        )
-        .with_derived(keys.iter().map(|key| key.to_string()).collect())
-        .with_role_move(Some(RoleMove {
-            kind: RoleMoveKind::Renew,
-            role: "gamma".into(),
-            claimant: "a1b2".into(),
-        }));
-    assert!(is_a_plain_renewal(&renewal));
-    let edit = renewal.with_content(Some("other words".into()));
-    assert!(
-        !is_a_plain_renewal(&edit),
-        "an edit with a renewal inside is not plain"
-    );
-}
-
-/// **The decision on a write to a role object, one row per case.** A renewal or a
+/// **The decision on a write to a role object, one row per case.** A
 /// release applies only while its own sid holds the role; a claim is refused only
 /// while another sid's lease is fresh, and the lease ends exactly at the freshness
 /// window.
 #[test]
 fn a_write_to_a_role_object_is_refused_by_the_holder_and_the_lease() {
-    use crate::session::{
-        LEASE_FRESHNESS, ROLE_CLAIMED_AT, ROLE_HOLDER, RoleMove, RoleMoveKind, RoleState,
-    };
+    use crate::session::{LEASE_FRESHNESS, ROLE_CLAIMED_AT, ROLE_HOLDER, RoleState};
     let claimed = at("2026-07-01T00:00:00Z");
     let held_by_delta = RoleState {
         holder: Some("delta".into()),
@@ -871,38 +840,25 @@ fn a_write_to_a_role_object_is_refused_by_the_holder_and_the_lease() {
             (ROLE_CLAIMED_AT.to_string(), moment.to_string()),
         ])
     };
-    let moving = |kind, claimant: &str| RoleMove {
-        kind,
-        role: "gamma".into(),
-        claimant: claimant.into(),
-    };
-    let refused_move = |kind, claimant: &str, state: &RoleState| {
-        refuses_role_write(
-            "gamma",
-            Some(&moving(kind, claimant)),
-            &BTreeMap::new(),
-            state,
-        )
+    let refused_release = |run: &str, state: &RoleState| {
+        refuses_role_write("gamma", Some(run), &BTreeMap::new(), state)
     };
     let refused_claim = |claimant: &str, moment, state: &RoleState| {
         refuses_role_write("gamma", None, &claim(claimant, moment), state)
     };
 
-    for kind in [RoleMoveKind::Renew, RoleMoveKind::Release] {
-        assert!(
-            refused_move(kind, "delta", &held_by_delta).is_none(),
-            "the holder's own move: {kind:?}"
-        );
-        assert!(
-            refused_move(kind, "epsilon", &held_by_delta)
-                .says_no("RoleNotHeld", &["gamma", "epsilon"]),
-            "a move by a sid that is not the holder: {kind:?}"
-        );
-        assert!(
-            refused_move(kind, "delta", &released).says_no("RoleNotHeld", &[]),
-            "a move that arrives after the release: {kind:?}"
-        );
-    }
+    assert!(
+        refused_release("delta", &held_by_delta).is_none(),
+        "the holder's own release"
+    );
+    assert!(
+        refused_release("epsilon", &held_by_delta).says_no("RoleNotHeld", &["gamma", "epsilon"]),
+        "a release by a run that is not the holder"
+    );
+    assert!(
+        refused_release("delta", &released).says_no("RoleNotHeld", &[]),
+        "a release that arrives after the release"
+    );
 
     let inside = claimed + LEASE_FRESHNESS - jiff::SignedDuration::from_secs(1);
     let ends = claimed + LEASE_FRESHNESS;

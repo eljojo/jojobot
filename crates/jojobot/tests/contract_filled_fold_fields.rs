@@ -123,7 +123,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
                     agent: Some("alpha-agent"),
                     runs_agent: None,
                 }
-                .patch("alpha"),
+                .patch(),
                 &EntityId("bot:gamma".into()),
             ),
         )

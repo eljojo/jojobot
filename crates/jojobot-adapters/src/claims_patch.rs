@@ -44,7 +44,7 @@ mod tests {
             agent: None,
             runs_agent: None,
         }
-        .patch("alpha");
+        .patch();
         let mut first = build_new_fact(
             role.clone(),
             jojobot_domain::session::role_keys::role_claim_content("alpha"),
@@ -63,7 +63,7 @@ mod tests {
             job::test_job(&engine),
             writes.update_fact(
                 &fact.address(),
-                RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
+                RoleWrite::Release { claimant: "alpha" }.patch(),
                 &caller,
             ),
         )

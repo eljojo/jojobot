@@ -1862,7 +1862,7 @@ mod tests {
         let row = stored_row_at(&mut state, "k-loops", &handle);
         boot(&mut state, &supplied, the_day());
         let kept: jiff::Timestamp = "2026-04-05T10:00:00Z".parse().expect("a moment");
-        assert!(state.note_lease(handle.as_str(), "2026-04-05T10:00:00Z", kept, None));
+        state.note_lease(row.clone(), "2026-04-05T10:00:00Z", kept);
         assert_eq!(
             state
                 .fields(&row, &state.declared_types())
