@@ -84,7 +84,7 @@ impl Jojobot {
         };
         // Not the call's own write, so it spends no request id.
         let tallied = self.writes.decide(job.actor.clone(), Some(run.0), tally);
-        if let Err(error) = Box::pin(tallied).await {
+        if let Err(error) = jojobot_domain::request::outside(Box::pin(tallied)).await {
             tracing::warn!(
                 %error, class, run = %caller.sid,
                 "a session beat could not be written — the verb it is about still succeeded"

@@ -181,7 +181,7 @@ impl Scope {
 }
 
 tokio::task_local! {
-    static CURRENT: Arc<Scope>;
+    static CURRENT: Option<Arc<Scope>>;
     /// Whether a write of the call has begun, or false once none of them ever will.
     static BEGUN: Arc<OnceLock<bool>>;
 }
@@ -207,14 +207,20 @@ pub async fn in_time<T: Send + 'static>(
 
 /// Run `work` with `scope` visible to every save it makes.
 pub async fn within<F: Future>(scope: Arc<Scope>, work: F) -> F::Output {
-    CURRENT.scope(scope, work).await
+    CURRENT.scope(Some(scope), work).await
+}
+
+/// Run `work` outside the call's id: what it saves is the server's own and spends no id.
+pub async fn outside<F: Future>(work: F) -> F::Output {
+    CURRENT.scope(None, work).await
 }
 
 /// The call in flight, while its id is not spent.
 pub(crate) fn unspent() -> Option<Arc<Scope>> {
     CURRENT
-        .try_with(Arc::clone)
+        .try_with(Clone::clone)
         .ok()
+        .flatten()
         .filter(|scope| scope.spent().is_none())
 }
 
@@ -229,7 +235,7 @@ pub struct Context {
 impl Context {
     pub fn capture() -> Self {
         Self {
-            current: CURRENT.try_with(Arc::clone).ok(),
+            current: CURRENT.try_with(Clone::clone).ok().flatten(),
             begun: BEGUN.try_with(Arc::clone).ok(),
             capture: job::current(),
         }

@@ -1853,3 +1853,52 @@ async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
     assert_eq!(answer["status"], "blocked", "{answer}");
     assert!(answer.to_string().contains("read_from"), "{answer}");
 }
+
+/// What a `put_document` sent under a `request_id` answers, as the dispatch runs it: a spent id
+/// answers from the ledger and runs nothing.
+async fn put_under_an_id(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
+    let sid = args["sid"].as_str().expect("a sid").to_string();
+    let params = rmcp::model::CallToolRequestParams::new("put_document")
+        .with_arguments(args.as_object().expect("arguments").clone());
+    let call = jojobot.call_context(Some(&sid), "put_document", false);
+    match jojobot.begin_request(&params, &call).await {
+        crate::request::Begun::Fresh(scope, _flight) => {
+            json_of(&jojobot_domain::request::within(scope, put(jojobot, args)).await)
+        }
+        crate::request::Begun::Repeat(receipt) => receipt,
+        _ => panic!("the id can neither run nor repeat"),
+    }
+}
+
+/// **A restore that changes nothing keeps its request id**, so the same call sent again after
+/// another edit restores the document.
+#[tokio::test]
+async fn a_restore_that_changes_nothing_spends_no_request_id() {
+    let jojobot = handler();
+    ensure(&jojobot, "bot:otto").await;
+    let sid = writing_as(&jojobot);
+    put_ok(&jojobot, "document:alpha", "# One\n\nbody\n").await;
+    let restore = json!({
+        "document": "document:alpha",
+        "restore_to": jiff::Timestamp::now().to_string(),
+        "request_id": "restore-1",
+        "sid": sid,
+    });
+    let unchanged = put_under_an_id(&jojobot, restore.clone()).await;
+    assert_ne!(unchanged["status"], "blocked", "{unchanged}");
+    let one = records(&jojobot, "document:alpha").await[0]["address"].clone();
+    let added = with_args(
+        put_args("document:alpha", "# Two\n\nadded\n").await,
+        json!({"after": one}),
+    );
+    let added = json_of(&put(&jojobot, added).await);
+    assert_ne!(added["status"], "blocked", "{added}");
+
+    let resent = put_under_an_id(&jojobot, restore).await;
+    assert!(resent.get("repeat").is_none(), "{resent}");
+    assert_eq!(
+        read_all(&jojobot, "document:alpha").await,
+        "# One\n\nbody\n",
+        "{resent}"
+    );
+}
