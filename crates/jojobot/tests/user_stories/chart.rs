@@ -306,6 +306,46 @@ async fn a_write_that_names_no_manager_is_told_to_name_one_and_sends_nobody_look
     s.wrap("looked at a write that names no manager").await;
 }
 
+/// "Can a stranger take another bot's team by folding that bot into itself?"
+/// No. A merge of a bot takes the right to archive both bots.
+#[tokio::test]
+async fn a_stranger_cannot_take_a_bots_reports_with_a_merge() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    for (handle, name) in [
+        ("bot:alpha", "Alpha"),
+        ("bot:beta", "Beta"),
+        ("bot:omega", "Omega"),
+    ] {
+        s.add(handle, name).await;
+    }
+    let omega = story.as_bot("bot:omega").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    assistant
+        .call("capture", reporting_to("bot:beta", "bot:alpha"))
+        .await;
+    let taking = || {
+        json!({"duplicate": "bot:alpha", "survivor": "bot:omega",
+               "reason": "trying to take the team"})
+    };
+
+    omega
+        .refused("merge_entities", taking())
+        .await
+        .says("\"wrote\":false")
+        .says("merge it");
+    s.call("recall", json!({"subject": "bot:beta"}))
+        .await
+        .says("\"reports_to\":\"bot:alpha\"");
+
+    // ── the assistant, who may archive both, makes the same merge ──────────
+    assistant.call("merge_entities", taking()).await;
+    s.call("recall", json!({"subject": "bot:beta"}))
+        .await
+        .says("\"reports_to\":\"bot:omega\"");
+
+    s.wrap("tried to take a team").await;
+}
+
 /// "I hired somebody to report to me. Does that put me in charge of the whole
 /// instance?" No. The instance has one head, at the top of the assistant's
 /// chain.
