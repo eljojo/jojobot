@@ -202,8 +202,8 @@ impl Writer {
     }
 
     /// **Append the lessons that the last answer told**, after that answer and before the next
-    /// write: a read does not wait for them. The memory keeps what the log did not take, so the
-    /// run is told it again after the next start and not before.
+    /// write: a read does not wait for them. The memory keeps what the log did not take, because
+    /// the run was told it: the run is told again only after a start that no snapshot helps.
     async fn save_lessons(&self) {
         let lessons = self.0.lessons.lock().expect("the lessons").take();
         if let Some(batch) = lessons
@@ -280,6 +280,13 @@ impl Keeper for Writer {
             return Err(LogError::Store("the server is ending".into()));
         }
         let before = self.now();
+        // A start mends a binding that breaks the rules of a handle; a write is refused.
+        let claims = members.iter().filter_map(|member| match member {
+            Member::Claims(event) => Some(event),
+            _ => None,
+        });
+        let sound = before.claims.check(claims);
+        sound.map_err(|why| LogError::Refused(why.to_string()))?;
         let batch = sealed(before.position, &members, at)?;
         let mut after = Memory::clone(&before);
         let members = read_into(&mut after, &batch).map_err(LogError::Refused)?;

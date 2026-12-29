@@ -32,8 +32,13 @@ async fn add(writes: &Writes, handle: &str) -> Result<(), MemoryError> {
 
 /// Commit one member as a job of its own.
 async fn send(writer: &Writer, member: Member) -> Result<(), LogError> {
+    send_all(writer, vec![member]).await
+}
+
+/// Commit these members as one job.
+async fn send_all(writer: &Writer, members: Vec<Member>) -> Result<(), LogError> {
     let sending = writer.clone();
-    let work = async move { sending.submit(vec![member], Timestamp::now()).await };
+    let work = async move { sending.submit(members, Timestamp::now()).await };
     jojobot_domain::log::command::queued(writer, work).await
 }
 
@@ -136,6 +141,54 @@ async fn an_event_that_the_memory_cannot_take_never_reaches_the_log() {
     assert!(matches!(answer, Err(LogError::Refused(_))), "{answer:?}");
     assert_eq!(batches(&log).await, held);
     add(&writes, "person:homer").await.expect("the next lands");
+}
+
+/// **A write that breaks the rules of a handle never reaches the log**: a second live handle for
+/// a thing, and the retirement of a spelling the thing does not hold. A start would mend the first
+/// with a warning. The same handle again, a numbered alias and a rename are no fault.
+#[tokio::test]
+async fn a_binding_that_breaks_the_rules_of_a_handle_never_reaches_the_log() {
+    let log = started().await;
+    let (writer, writes) = over(&log).await;
+    add(&writes, "person:homer").await.expect("it lands");
+    add(&writes, "person:lisa").await.expect("it lands");
+    let homer = writer.read_claims(|claims| claims.resolve("person:homer").expect("held").clone());
+    let claim =
+        |payload| Member::Claims(jojobot_domain::log::Event::new("bound", 1, None, payload));
+    let bound = |address: &str| {
+        claim(ClaimEvent::AddressBound {
+            object: homer.clone(),
+            address: address.into(),
+        })
+    };
+    let retired = |address: &str| {
+        claim(ClaimEvent::AddressRetired {
+            object: homer.clone(),
+            address: address.into(),
+            day: jiff::civil::date(2026, 11, 5),
+        })
+    };
+    let held = batches(&log).await;
+    for (what, broken) in [
+        ("a second handle", bound("person:marge")),
+        ("a spelling nobody holds", retired("person:marge")),
+        ("the spelling of another", retired("person:lisa")),
+    ] {
+        let answer = send(&writer, broken).await;
+        assert!(
+            matches!(answer, Err(LogError::Refused(_))),
+            "{what}: {answer:?}"
+        );
+    }
+    assert_eq!(batches(&log).await, held);
+
+    for sound in [
+        vec![bound("person:homer"), bound("person:homer/1")],
+        vec![retired("person:homer"), bound("person:marge")],
+    ] {
+        send_all(&writer, sound).await.expect("no rule is broken");
+    }
+    assert!(holds(&writer, "person:marge") && !holds(&writer, "person:homer"));
 }
 
 /// **A job that panics fails its own caller and no later one.**

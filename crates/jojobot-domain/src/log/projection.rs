@@ -53,16 +53,6 @@ pub enum ApplyError {
     Sessions(#[from] crate::log::sessions::ApplyError),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum CheckError {
-    #[error(transparent)]
-    Claims(#[from] crate::memory::MemoryError),
-    #[error(transparent)]
-    Mail(#[from] crate::log::mail::ApplyError),
-    #[error(transparent)]
-    Sessions(#[from] crate::log::sessions::ApplyError),
-}
-
 /// Apply the planned claim events to a shared copy. Other families are borrowed
 /// unchanged by the write and are not copied here.
 pub fn stage_claims(
@@ -111,35 +101,6 @@ impl Memory {
                     .newest()
                     .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day),
             )
-    }
-
-    /// **Refuse a batch that this State cannot apply**, by applying it to a copy. The State
-    /// itself is left alone. A family the batch does not touch is not copied, and a copy
-    /// shares its entries with the State, so the cost is that of the entries that change.
-    pub fn check_members<'a>(
-        &self,
-        members: impl IntoIterator<Item = &'a Member, IntoIter: Clone>,
-    ) -> Result<(), CheckError> {
-        let members = members.into_iter();
-        let (mut mail, mut sessions) = (None, None);
-        for member in members.clone() {
-            match member {
-                Member::Mail(event) => mail
-                    .get_or_insert_with(|| self.mail.clone())
-                    .apply_in_run(&event.payload, None)?,
-                Member::Sessions(event) => sessions
-                    .get_or_insert_with(|| self.sessions.clone())
-                    .apply(&event.payload)?,
-                Member::Claims(_) | Member::Teaching(_) | Member::Ledger(_) => {}
-            }
-        }
-        // The claims interpreter repairs what it meets, so a malformed binding is asked for.
-        self.claims
-            .check(members.filter_map(|member| match member {
-                Member::Claims(event) => Some(event),
-                _ => None,
-            }))?;
-        Ok(())
     }
 
     /// **Apply one member**, at boot and for a live write alike. The answer says what the
