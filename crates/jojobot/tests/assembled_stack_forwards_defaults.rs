@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use jiff::civil::date;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -104,24 +105,21 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
             booted.clock.now(),
         ))
         .await;
-    let families = booted.writer.family_port();
-    assert!(families.lend(&mut |view| {
-        assert!(
-            view.mail.import_completed(),
-            "boot activates the mail family"
-        );
-        assert!(
-            view.mail.letter(&posted.id).is_some(),
-            "the live write reaches State"
-        );
-    }));
+    let view = Keeper::now(&booted.writer);
+    assert!(
+        view.mail.import_completed(),
+        "boot activates the mail family"
+    );
+    assert!(
+        view.mail.letter(&posted.id).is_some(),
+        "the live write reaches State"
+    );
     mail.read(&posted.id).await;
     mail.finish(&posted.id, Some("done")).await;
-    assert!(families.lend(&mut |view| {
-        let history = &view.mail.letter(&posted.id).expect("it is held").steps;
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[1].notes.as_deref(), Some("done"));
-    }));
+    let view = Keeper::now(&booted.writer);
+    let history = &view.mail.letter(&posted.id).expect("it is held").steps;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].notes.as_deref(), Some("done"));
 
     let delta = EntityId("bot:delta".into());
     booted

@@ -29,8 +29,9 @@ use std::time::{Duration, Instant};
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
-use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
+use jojobot_adapters::testing::{Scratch, end_of, free_port, load_dump, split_sql_statements};
 use jojobot_adapters::writer::Writer;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::log::{BatchId, LogStore, Position, RunId, SealedBatch};
 use jojobot_domain::teaching::events::TeachingEvent;
 
@@ -641,7 +642,7 @@ fn filler(bytes: i64) -> String {
 
 async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
     use jojobot_domain::log::claims::ClaimEvent;
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the shape log opens");
     let mut depths = std::collections::BTreeMap::new();
@@ -692,11 +693,10 @@ type ClaimHistories = std::collections::BTreeMap<
 async fn calibration_histories(pool: &sqlx::MySqlPool) -> ClaimHistories {
     use jojobot_domain::log::claims::ClaimEvent;
 
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone())
-        .await
-        .expect("the calibration history opens");
-    let state = claims_state_from(&writer);
+    let writer = Writer::over(pool).await;
+    let writer = writer.expect("the calibration history opens");
+    let log = writer.log();
+    let state = writer.now().claims.clone();
     // The entity history listing hides supplied defaults; calibration counts
     // those records too, so discover identities from the actual claim events.
     let mut records = std::collections::BTreeSet::new();
@@ -815,11 +815,10 @@ fn assert_claim_calibration(
 async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
     use jojobot_domain::log::Append;
     use jojobot_domain::log::claims::ClaimEvent;
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone())
-        .await
-        .expect("the calibration log opens");
-    let mut head = log.head().expect("the calibration head reads");
+    let writer = Writer::over(pool).await;
+    let writer = writer.expect("the calibration log opens");
+    let log = writer.log();
+    let mut head = writer.now().position;
     let mut records = std::collections::BTreeMap::new();
     for batch in log
         .read_from(Position(0), 1_000_000)
@@ -844,7 +843,7 @@ async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
             }
         }
     }
-    let state = claims_state_from(&writer);
+    let state = writer.now().claims.clone();
     let mut records: Vec<_> = records.into_iter().collect();
     records.sort_by(|(a, _), (b, _)| {
         state
@@ -912,10 +911,10 @@ async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
 /// the log's own writer and codec as the server's writes are.
 async fn add_the_pre_import_log(pool: &sqlx::MySqlPool, events: u64, batches: u64) -> String {
     use jojobot_domain::log::Append;
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the log opens to take its earlier events");
-    let mut head = log.head().expect("the log holds its head");
+    let mut head = end_of(&log).await;
     let (each, remainder) = (events / batches, events % batches);
     let mut next = 1;
     for index in 0..batches {
@@ -1088,13 +1087,8 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
     jojobot_adapters::testing::begin_fresh_log(pool).await;
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(pool).await;
     {
-        let writer = Writer::default();
-        jojobot_adapters::testing::open_seam(&writer, pool).await;
-        let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial());
+        let writer = jojobot_adapters::testing::writer_over(pool).await;
+        let writes = writer.writes(jojobot_domain::clock::Clock::Real);
         let home = EntityId("thing:kettle".into());
         writes
             .add_entity(NewEntity::new(home.clone(), "Kettle", "fixture"))
@@ -1185,9 +1179,7 @@ async fn the_pre_import_log_holds_the_events_and_batches_it_is_asked_for() {
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
     add_the_pre_import_log(&pool, 7, 3).await;
-    let log = DoltLog::open(pool.clone(), Writer::default())
-        .await
-        .expect("the log opens");
+    let log = DoltLog::open(pool.clone()).await.expect("the log opens");
     let held = log
         .read_from(Position(0), 1_000)
         .await
@@ -1232,23 +1224,6 @@ fn claims_counts(batches: &[SealedBatch]) -> (usize, usize) {
         }
     }
     (records, imports)
-}
-
-/// **The claims State the production seam holds, copied out of the writer that opened the log.**
-/// Opening a `DoltLog` over a writer runs a job of that writer, which opens the seam production
-/// serves from: it replays both families and imports nothing into a log that already holds the
-/// import. The lend answers only when the import is in the log and no member is unread, so the
-/// State this returns is the State a read would be answered from, not one a test rebuilt.
-pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims::State {
-    let mut taken = None;
-    let answered = writer
-        .family_port()
-        .lend_claims(&mut |state| taken = Some(state.clone()));
-    assert!(
-        answered,
-        "the seam's claims State could not answer: the import is not in the log, or a member is unread"
-    );
-    taken.expect("the lend answered and ran its reader")
 }
 
 async fn restore_the_claims_seed() -> Scratch {
@@ -1594,15 +1569,12 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
         .await
         .expect("the store comes up with no binary over it");
     let pool = store.pool().clone();
-    let writer = Writer::default();
     // **The log of the grown store holds the claims the boot imported**, and the
     // snapshot replay decodes a declared type that points at a kind only in a
     // process that holds the kind set. The binary loads it at boot; this process
     // loads the 25 shipped kinds here. A kind the store declares itself would
     // need `kinds::seed` over the store, which this case does not do.
-    let log = DoltLog::open(pool.clone(), writer.clone())
-        .await
-        .expect("the log opens");
+    let log = DoltLog::open(pool.clone()).await.expect("the log opens");
     // **The binary's first boot and stop left a snapshot of the restored log**,
     // so the case starts from none unless it takes one.
     sqlx::query("DELETE FROM log_snapshot")
@@ -1615,7 +1587,7 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
             .expect("the baseline snapshot");
     }
     let half = (events / PER_BATCH) / 2;
-    let mut head = log.head().expect("the log holds a head");
+    let mut head = end_of(&log).await;
     for n in 0..events / PER_BATCH {
         let sealed = batch(
             &format!("measure-{n}"),
@@ -1669,8 +1641,6 @@ async fn prepare(state: &Scratch, plan: Plan, events: u64) -> Size {
         size.messages
     );
     drop(log);
-    writer.drain().await;
-    drop(writer);
     store.stop().await;
     size
 }

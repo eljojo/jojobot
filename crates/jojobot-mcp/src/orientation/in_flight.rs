@@ -125,7 +125,7 @@ impl Jojobot {
     ) -> Option<jojobot_domain::log::sessions::Board> {
         self.seen(|view| {
             let owner = view.claims.resolve(bot.as_str())?;
-            Some(view.sessions.board(view.claims, owner, now, today))
+            Some(view.sessions.board(&view.claims, owner, now, today))
         })?
     }
 

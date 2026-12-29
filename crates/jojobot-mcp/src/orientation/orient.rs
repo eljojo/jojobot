@@ -12,7 +12,7 @@ use jojobot_domain::log::mail::Post;
 
 /// Boot inputs read at one log position. The Mail probe runs before this borrow.
 pub(crate) struct BootView<'a> {
-    pub view: jojobot_domain::log::projection::FamilyView<'a>,
+    pub view: &'a jojobot_domain::log::projection::Memory,
     pub reads: Option<&'a jojobot_domain::log::claims::Reads>,
     pub clock: jojobot_domain::clock::Clock,
 }
@@ -50,7 +50,7 @@ impl BootView<'_> {
         as_of: jiff::civil::Date,
     ) -> Result<Vec<Layer>, McpError> {
         let bot = &entity.id;
-        let state = self.view.claims;
+        let state = &self.view.claims;
         let charter = if charter_elided {
             None
         } else {
@@ -118,7 +118,7 @@ impl BootView<'_> {
         charter_elided: bool,
         as_of: Option<jiff::civil::Date>,
     ) -> Result<BootParts, McpError> {
-        let state = self.view.claims;
+        let state = &self.view.claims;
         let fields = self.checked(
             "fields",
             Some(jojobot_domain::memory::INSTANCE_RECORD),
@@ -1713,12 +1713,9 @@ mod tests {
     async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
         let mail_world = crate::harness::Served::bare();
         let unloaded = Jojobot::new(mail_world.ports(), crate::harness::seeded_registry())
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                Arc::new(std::sync::Mutex::new(
-                    jojobot_domain::log::claims::State::default(),
-                )),
-                Arc::new(|| Ok(())),
-            ));
+            .with_reads(jojobot_domain::log::claims::Reads::new(Arc::new(
+                jojobot_domain::log::testing::Unlogged::default(),
+            )));
         // Anonymous: an empty State knows no bot to boot as.
         let anonymous: serde_json::Value =
             serde_json::from_value(serde_json::json!({})).expect("the arguments of a bare boot");

@@ -13,7 +13,7 @@ impl Turn<'_> {
     ) -> Result<T, MemoryError> {
         let Prepared { events, answer } = act(
             Post {
-                mail: self.before.mail,
+                mail: &self.before.mail,
                 claims: &self.now,
             },
             self.at,

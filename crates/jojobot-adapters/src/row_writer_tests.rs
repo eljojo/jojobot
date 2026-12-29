@@ -1,6 +1,5 @@
 //! Rewrites after job captures and merges over the log.
 use crate::testing::log_harness::LogHarness;
-use crate::writer::Writer;
 use jiff::civil::date;
 use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
 use jojobot_domain::testing::*;
@@ -8,13 +7,10 @@ use std::sync::Arc;
 
 struct World {
     harness: Arc<LogHarness>,
-    writer: Writer,
 }
 async fn world(_name: &str) -> World {
-    let harness = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
     World {
-        writer: harness.writer(),
-        harness,
+        harness: Arc::new(LogHarness::boot(&Default::default(), &[]).await),
     }
 }
 fn id(handle: &str) -> EntityId {
@@ -45,7 +41,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
     world.capture(fact("person:homer", "b1"), true).await;
     let merge = |from: &str, to: &str| {
         let (memory, from, to) = (world.harness.writes.clone(), id(from), id(to));
-        world.writer.run(async move {
+        async move {
             memory
                 .merge(
                     &from,
@@ -57,7 +53,7 @@ async fn a_job_capture_after_a_merge_keeps_the_rows_and_replay_in_agreement() {
                 )
                 .await
                 .expect("the merge runs");
-        })
+        }
     };
     merge("person:bart", "person:homer").await;
     let seam = world.harness.clone();
@@ -173,7 +169,7 @@ impl World {
     }
     async fn capture(&self, fact: NewFact, through_the_job: bool) -> jojobot_domain::memory::Fact {
         let memory = self.harness.writes.clone();
-        let work = self.writer.run(async move { memory.capture(fact).await });
+        let work = async move { memory.capture(fact).await };
         let captured = if through_the_job {
             let job =
                 jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator);
@@ -207,22 +203,20 @@ async fn a_rewrite_unstars_a_claim_the_job_route_starred() {
     };
     assert_eq!(seats(&world).await, Some(3));
     let (memory, first) = (world.harness.writes.clone(), addresses[0].clone());
-    world
-        .writer
-        .run(async move {
-            memory
-                .update_fact(
-                    &first,
-                    build_fact_patch()
-                        .with_fields([("starred".to_string(), "false".to_string())].into()),
-                    &id("bot:lisa"),
-                )
-                .await
-                .expect("the claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
-        .await;
+    async move {
+        memory
+            .update_fact(
+                &first,
+                build_fact_patch()
+                    .with_fields([("starred".to_string(), "false".to_string())].into()),
+                &id("bot:lisa"),
+            )
+            .await
+            .expect("the claim is rewritten")
+            .written()
+            .expect("not blocked");
+    }
+    .await;
     assert_eq!(
         seats(&world).await,
         Some(2),
@@ -261,41 +255,37 @@ async fn a_rewrite_after_a_merge_revises_the_moved_claim_and_not_the_survivors()
         id("person:bart"),
         id("person:homer"),
     );
-    world
-        .writer
-        .run(async move {
-            memory
-                .merge(
-                    &from,
-                    &to,
-                    Some("filed twice"),
-                    date(2026, 4, 20),
-                    &id("person:homer"),
-                    None,
-                )
-                .await
-                .expect("the merge runs");
-        })
-        .await;
+    async move {
+        memory
+            .merge(
+                &from,
+                &to,
+                Some("filed twice"),
+                date(2026, 4, 20),
+                &id("person:homer"),
+                None,
+            )
+            .await
+            .expect("the merge runs");
+    }
+    .await;
     // Served now: the survivor's own claim is f1 and the moved one is f2.
     let (memory, caller) = (world.harness.writes.clone(), id("person:marge"));
     world.add("person:marge", "Marge").await;
     let moved = FactAddress::new(id("person:homer"), FactId("f2".into()));
-    world
-        .writer
-        .run(async move {
-            memory
-                .update_fact(
-                    &moved,
-                    build_fact_patch().with_content(Some("the moved claim, rewritten".to_string())),
-                    &caller,
-                )
-                .await
-                .expect("the moved claim is rewritten")
-                .written()
-                .expect("not blocked");
-        })
-        .await;
+    async move {
+        memory
+            .update_fact(
+                &moved,
+                build_fact_patch().with_content(Some("the moved claim, rewritten".to_string())),
+                &caller,
+            )
+            .await
+            .expect("the moved claim is rewritten")
+            .written()
+            .expect("not blocked");
+    }
+    .await;
     let read = world
         .harness
         .reads

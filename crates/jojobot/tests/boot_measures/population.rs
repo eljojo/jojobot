@@ -29,23 +29,16 @@ async fn scale_to_grows_the_retained_log_population() {
         tool_calls: 11,
     };
     let prefix = {
-        let writer = Writer::default();
-        let log = DoltLog::open(pool.clone(), writer.clone())
+        let log = DoltLog::open(pool.clone())
             .await
             .expect("the seed log opens");
-        let held = log
-            .read_from(Position(0), 100_000)
-            .await
-            .expect("the seed log reads");
-        drop(log);
-        writer.drain().await;
-        held
+        let held = log.read_from(Position(0), 100_000).await;
+        held.expect("the seed log reads")
     };
     let counts = scale_to(&pool, &target).await;
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone())
-        .await
-        .expect("the grown log opens");
+    let writer = Writer::over(&pool).await;
+    let writer = writer.expect("the grown log opens");
+    let log = writer.log();
     let batches = log
         .read_from(Position(0), 100_000)
         .await
@@ -55,7 +48,7 @@ async fn scale_to_grows_the_retained_log_population() {
         prefix.as_slice(),
         "the retained prefix stays byte-for-byte"
     );
-    let state = claims_state_from(&writer);
+    let state = writer.now().claims.clone();
     let home = state
         .resolve("thing:kettle")
         .expect("the original thing remains");
@@ -258,17 +251,16 @@ async fn scale_to_appends_claims_in_bounded_batches() {
         tool_calls: 1,
     };
     let counts = scale_to(&pool, &target).await;
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone())
-        .await
-        .expect("the grown log opens");
-    let batches = every_batch(&log).await;
+    let writer = Writer::over(&pool).await;
+    let writer = writer.expect("the grown log opens");
+    let log = writer.log();
+    let batches = every_batch(log.as_ref()).await;
     let largest = batches.iter().map(|batch| batch.members().len()).max();
     assert!(
         largest.is_some_and(|members| members <= CLAIM_BATCH_MEMBERS),
         "a batch holds {largest:?} members: {counts}"
     );
-    let state = claims_state_from(&writer);
+    let state = writer.now().claims.clone();
     let home = state.resolve("thing:kettle").expect("the thing remains");
     assert_eq!(state.active_records(home).len(), 200, "{counts}");
     drop(log);
@@ -379,28 +371,29 @@ fn added_calls(batches: &[SealedBatch], tool_calls: i64, run_calls: i64) -> Vec<
         .collect()
 }
 
-async fn every_batch(log: &DoltLog) -> Vec<SealedBatch> {
+async fn every_batch(log: &dyn LogStore) -> Vec<SealedBatch> {
     log.read_from(Position(0), 1_000_000)
         .await
         .expect("the population log reads")
 }
 
-async fn append(log: &DoltLog, members: Vec<Vec<u8>>) {
-    let head = log.head().expect("the population head reads");
+/// Append one batch after `head`, and move `head` to its last position.
+async fn append(log: &DoltLog, head: &mut Position, members: Vec<Vec<u8>>) {
     let batch = SealedBatch::seal(
         BatchId(format!("boot-population-{}", head.0)),
-        head,
+        *head,
         jiff::Timestamp::now(),
         1,
         members,
     )
     .expect("the population batch seals");
     assert!(matches!(
-        log.append(head, &batch)
+        log.append(*head, &batch)
             .await
             .expect("the population appends"),
         Append::Committed(_)
     ));
+    *head = batch.range().last;
 }
 
 /// The members of one claim batch at most: the size of the batches that hold
@@ -409,9 +402,14 @@ const CLAIM_BATCH_MEMBERS: usize = 128;
 
 /// Add one claim's events to the pending batch, and append the batch first when
 /// they do not fit in it.
-async fn push_claim(log: &DoltLog, pending: &mut Vec<Vec<u8>>, claim: Vec<Vec<u8>>) {
+async fn push_claim(
+    log: &DoltLog,
+    head: &mut Position,
+    pending: &mut Vec<Vec<u8>>,
+    claim: Vec<Vec<u8>>,
+) {
     if !pending.is_empty() && pending.len() + claim.len() > CLAIM_BATCH_MEMBERS {
-        append(log, std::mem::take(pending)).await;
+        append(log, head, std::mem::take(pending)).await;
     }
     pending.extend(claim);
 }
@@ -486,10 +484,10 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             .collect()
     }
 
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the population log opens");
+    let mut head = end_of(&log).await;
     let original = events(&log).await;
     let mut held = dimensions(&original);
     let mut records = BTreeMap::new();
@@ -546,7 +544,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
         let copied = copy_fields(&fields[source], &record, &mut ordinals, usize::MAX);
         held[3] += copied.len() as i64;
         claim_events.extend(copied);
-        push_claim(&log, &mut members, claim_events).await;
+        push_claim(&log, &mut head, &mut members, claim_events).await;
         held[1] += 1;
         held[2] += 1;
     }
@@ -578,28 +576,27 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
         );
         held[3] += copied.len() as i64;
         claim_events.extend(copied);
-        push_claim(&log, &mut members, claim_events).await;
+        push_claim(&log, &mut head, &mut members, claim_events).await;
         index += 1;
     }
     if !members.is_empty() {
-        append(&log, members).await;
+        append(&log, &mut head, members).await;
     }
     let held = every_batch(&log).await;
     // Mail lands in batches of the size a busy day writes, so no one batch carries
     // the whole mailbox.
     for chunk in copied_mail(&held, target.messages).chunks(500) {
-        append(&log, chunk.to_vec()).await;
+        append(&log, &mut head, chunk.to_vec()).await;
     }
     let calls = added_calls(&held, target.tool_calls, target.run_calls);
     if !calls.is_empty() {
-        append(&log, calls).await;
+        append(&log, &mut head, calls).await;
     }
     let held = every_batch(&log).await;
     let [things, claims, fact_writes, field_writes] = dimensions(&events(&log).await);
     let (tool_calls, run_calls) = calls_in_the_log(&held);
     // The next reader of this store opens the log for itself.
     drop(log);
-    writer.drain().await;
     [
         things,
         claims,

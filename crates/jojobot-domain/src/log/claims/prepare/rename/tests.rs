@@ -23,7 +23,7 @@ fn refused_with_boot(state: &State, request: &RenameRequest) -> MemoryError {
     };
     let floor = heavy_boot();
     let to = request.to.clone();
-    let measure = move |_: crate::log::projection::FamilyView<'_>, bot: &EntityId| {
+    let measure = move |_: &crate::log::projection::Memory, bot: &EntityId| {
         Some(super::super::BootSize {
             total: if bot == &to {
                 floor.after
@@ -34,7 +34,7 @@ fn refused_with_boot(state: &State, request: &RenameRequest) -> MemoryError {
         })
     };
     let at = jiff::Timestamp::UNIX_EPOCH;
-    let image = crate::log::projection::State {
+    let image = crate::log::projection::Memory {
         claims: state.clone(),
         ..Default::default()
     };
@@ -42,13 +42,7 @@ fn refused_with_boot(state: &State, request: &RenameRequest) -> MemoryError {
         .into_iter()
         .map(|event| crate::log::claims::import::live(event, at, None))
         .collect();
-    super::super::refuses_boot(
-        image.family_view(crate::log::Position(0)),
-        &events,
-        at,
-        &measure,
-    )
-    .expect("the rename is refused")
+    super::super::refuses_boot(&image, &events, at, &measure).expect("the rename is refused")
 }
 
 #[test]

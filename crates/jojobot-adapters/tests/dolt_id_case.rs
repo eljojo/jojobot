@@ -9,7 +9,7 @@
 //! handle and a request id. Each read must answer for the id it was
 //! given and for no other.
 
-use jojobot_adapters::served_state::ServedState;
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::testing::*;
 
 use std::sync::Arc;
@@ -22,22 +22,21 @@ use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 
 #[derive(Clone)]
 struct Store {
-    _folded: Arc<ServedState>,
+    _folded: Arc<Writer>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
             _folded: folded,
         }
@@ -59,7 +58,7 @@ async fn a_handle_spelled_with_a_capital_does_not_read_the_thing_the_lower_case_
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
 
     let lower = EntityId("thing:kettle".into());
@@ -125,7 +124,7 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let subject = EntityId("thing:kettle".into());
     memory

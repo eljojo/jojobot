@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, civil::Date};
 
-use super::capture_write::{Lent, jobless_actor, jobless_job};
+use super::capture_write::{jobless_actor, jobless_job};
 use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, storage_key_in};
@@ -20,9 +20,9 @@ use super::{ClaimEvent, MergeRequest, RenameRequest, State, job, prepare_merge};
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
-use crate::log::command::{Prepared, serially};
+use crate::log::command::{Prepared, queued};
 use crate::log::mail::{MailEvent, Post};
-use crate::log::projection::{FamilyPort, FamilyView, Member};
+use crate::log::projection::{Keeper, Member, Memory};
 use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
@@ -37,8 +37,7 @@ use crate::session::{ROLE_HOLDER, renewal_is_due, role_state};
 /// **A cheap handle on the memory writes.** Cloning it shares the one write path.
 #[derive(Clone)]
 pub struct Writes {
-    port: Arc<dyn FamilyPort>,
-    serial: Option<Serial>,
+    keeper: Arc<dyn Keeper>,
     watched: Watched,
     clock: Clock,
     /// **A clock a case moves between two writes.** When it is held, each write reads the
@@ -65,17 +64,6 @@ pub use testing::tried;
 #[cfg(feature = "testing")]
 type BeforeWrite =
     Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
-
-/// **What enters the writer's queue with an owned piece of work**: it runs the work in
-/// the one writer, which serialises every write, and answers when the work is done.
-/// The store's writer builds it; a case builds one over a queue of its own.
-pub type Serial = Arc<
-    dyn Fn(
-            std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-        + Send
-        + Sync,
->;
 
 /// How many passes a race for one app attempt may take before the write gives up.
 const APP_ATTEMPTS: usize = 3;
@@ -144,17 +132,12 @@ impl Writes {
     ) -> impl Future<Output = Result<T, E>> + Send {
         let work = Box::pin(work);
         async move {
-            // The store refuses such a call from inside, so it is refused before it is asked.
-            if self.serial.is_none() && self.port.needs_the_writer() {
-                let words = "the writes have no writer: build them with serialised_by";
-                return Err(MemoryError::Store(words.into()).into());
-            }
             #[cfg(feature = "testing")]
             if let Some(before) = &self.before {
                 before().await;
             }
             let began = std::time::Instant::now();
-            let answer = serially(self.serial.as_ref(), work).await;
+            let answer = queued(self.keeper.as_ref(), work).await;
             let end = answer.as_ref().map_or_else(E::end, |_| End::Ok);
             self.watched.ended(rail, operation, end, began);
             answer
@@ -169,24 +152,18 @@ impl Writes {
         }
     }
 
-    /// The State the log holds, for a decision that reads it more than once.
-    fn lent(&self) -> Lent<'_> {
-        Lent(self.port.as_ref())
-    }
-
-    /// Run `read` over the State the log holds, or say the State cannot answer.
-    fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        self.lent().view(read)
+    /// The memory now.
+    fn now(&self) -> Arc<Memory> {
+        self.keeper.now()
     }
 }
 
 /// How the handle is built.
 impl Writes {
     /// **The handle over the log**: each verb decides over its State and commits through it.
-    pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
+    pub fn over_log(keeper: Arc<dyn Keeper>, clock: Clock) -> Writes {
         Writes {
-            port,
-            serial: None,
+            keeper,
             watched: Watched::default(),
             clock,
             hand: None,
@@ -242,13 +219,6 @@ impl Writes {
         self.before = Some(Arc::new(move || Box::pin(before())));
         self
     }
-
-    /// **Run every verb in `serial`**, the writer's queue, with an owned copy of its call. A
-    /// handle with none runs a verb in the task that called it.
-    pub fn serialised_by(mut self, serial: Serial) -> Writes {
-        self.serial = Some(serial);
-        self
-    }
 }
 
 /// **One change, decided and saved.** Every verb below is this with a decision in it.
@@ -296,7 +266,6 @@ impl Writes {
     ) -> Result<T, E> {
         let me = self.clone();
         self.run(rail, Operation::Write, async move {
-            me.port.settle().await.map_err(MemoryError::from)?;
             me.decided(by, run, decide).await
         })
         .await
@@ -313,8 +282,8 @@ impl Writes {
         + 'static,
     ) -> Result<T, MemoryError> {
         let (at, began) = (self.clock().now(), std::time::Instant::now());
-        let looked = self.lent().families(|view| act(view.into(), at));
-        let looked = looked.and_then(|looked| looked);
+        let now = self.now();
+        let looked = act(now.as_ref().into(), at);
         if looked
             .as_ref()
             .is_ok_and(|looked| !looked.events.is_empty())
@@ -337,20 +306,13 @@ impl Writes {
     ) -> Result<T, E> {
         let at = self.clock().now();
         let job = job::current().unwrap_or_else(|| jobless_job(&by));
-        let (answer, landed, change) = self.lent().families(|view| {
-            let mut turn = Turn::new(
-                view,
-                by,
-                run.map(RunId),
-                at,
-                job,
-                self.draw.clone(),
-                self.pushes,
-            );
+        let (answer, landed, change) = {
+            let (now, draw) = (self.now(), self.draw.clone());
+            let mut turn = Turn::new(&now, by, run.map(RunId), at, job, draw, self.pushes);
             let (answer, landed) = decide(&mut turn)?;
             turn.starts_still_fit()?;
-            Ok::<_, E>((answer, landed, turn.change))
-        })??;
+            (answer, landed, turn.change)
+        };
         self.save(change, landed, at).await?;
         Ok(answer)
     }
@@ -359,10 +321,10 @@ impl Writes {
     /// then the append with the id it spends, then the home. The call has landed at the append, so
     /// no later step fails it.
     async fn save(&self, change: Change, landed: String, at: Timestamp) -> Result<(), MemoryError> {
-        let lent = self.lent();
+        let keeper = self.keeper.as_ref();
         if let Some(home) = &self.lease_home {
             for (role, fields) in &change.leases {
-                check_claim(home.as_ref(), &lent, role, fields).await?;
+                check_claim(home.as_ref(), keeper, role, fields).await?;
             }
         }
         if change.events.is_empty() && change.beside.is_empty() && !change.spends_unchanged {
@@ -385,18 +347,13 @@ impl Writes {
         if members.is_empty() {
             return Ok(());
         }
-        self.port.submit(members, at).await?;
+        keeper.submit(members, at).await?;
         if let (Some(call), Some(key)) = (call, key) {
             call.spend(key);
         }
         if let Some(home) = &self.lease_home {
-            after_append(
-                home.as_ref(),
-                &lent,
-                &change.events,
-                change.renewal.as_deref(),
-            )
-            .await;
+            let renewal = change.renewal.as_deref();
+            after_append(home.as_ref(), keeper, &change.events, renewal).await;
             if let Some(folded) = &change.folded_role {
                 let _ = home.clear(folded).await;
             }
@@ -415,16 +372,15 @@ impl Writes {
         landed: String,
         at: Timestamp,
     ) -> Result<Commit, MemoryError> {
-        self.lent().families(|view| {
-            let bot = view.claims.wearer_of(request.bot.as_str()).cloned();
-            let bot = bot.ok_or_else(|| {
-                MemoryError::Refused("the bot of the request answers to nothing".into())
-            })?;
-            match view.ledger.lookup(&bot, &request.id, at) {
-                Some(_) => Err(MemoryError::Conflict),
-                None => Ok(Commit::of(request, bot, landed, at)),
-            }
-        })?
+        let now = self.now();
+        let bot = now.claims.wearer_of(request.bot.as_str()).cloned();
+        let bot = bot.ok_or_else(|| {
+            MemoryError::Refused("the bot of the request answers to nothing".into())
+        })?;
+        match now.ledger.lookup(&bot, &request.id, at) {
+            Some(_) => Err(MemoryError::Conflict),
+            None => Ok(Commit::of(request, bot, landed, at)),
+        }
     }
 
     /// **What an id was spent on**, or none for one that is free. It waits its turn behind the
@@ -436,14 +392,9 @@ impl Writes {
     ) -> Result<Option<Commit>, MemoryError> {
         let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
         self.run(Rail::Requests, Operation::Lookup, async move {
-            me.port.settle().await?;
-            let at = me.clock().now();
-            let held = |view: FamilyView<'_>| {
-                view.ledger
-                    .lookup(view.claims.wearer_of(bot.as_str())?, &id, at)
-                    .cloned()
-            };
-            me.lent().families(held)
+            let (now, at) = (me.now(), me.clock().now());
+            let bot = now.claims.wearer_of(bot.as_str());
+            Ok(bot.and_then(|bot| now.ledger.lookup(bot, &id, at)).cloned())
         })
         .await
     }
@@ -453,8 +404,7 @@ impl Writes {
         let me = self.clone();
         let kept = Member::Ledger(LedgerEvent::RequestReceiptRecorded { key, receipt });
         self.run(Rail::Requests, Operation::Fill, async move {
-            me.port.settle().await?;
-            Ok(me.port.submit(vec![kept], me.clock().now()).await?)
+            Ok(me.keeper.submit(vec![kept], me.clock().now()).await?)
         })
         .await
     }
@@ -671,10 +621,9 @@ impl Writes {
         let (me, address) = (self.clone(), address.clone());
         let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
         let edited = self.run(Rail::Memory, Operation::Write, async move {
-            me.port.settle().await.map_err(MemoryError::from)?;
             if let Some(home) = &me.lease_home
                 && let Some(renewed) =
-                    renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
+                    renew_in_place(home.as_ref(), me.keeper.as_ref(), &address, &patch).await?
             {
                 return Ok(renewed);
             }
@@ -691,7 +640,9 @@ impl Writes {
     /// **Renew the lease on every role `run` holds**, where the last renewal is old enough to
     /// spend a write on. A heartbeat stays off the log (rule 743).
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
-        let due = self.read(|state| {
+        let now = self.now();
+        let state = &now.claims;
+        let due = {
             let test = memory::filter::Test::Equals(run.to_string());
             let roles = state.keys_holding(ROLE_HOLDER, &test, Some(EntityKind::ROLE));
             let due = |role: EntityId| {
@@ -707,8 +658,8 @@ impl Writes {
                     _ => None,
                 }
             };
-            Ok::<Vec<_>, MemoryError>(roles?.into_iter().filter_map(due).collect())
-        })??;
+            roles?.into_iter().filter_map(due).collect::<Vec<_>>()
+        };
         // A role that cannot be renewed leaves the others to be, and is answered at the end.
         let mut failed = Ok(());
         for role in due {

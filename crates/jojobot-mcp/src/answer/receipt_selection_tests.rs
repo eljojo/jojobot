@@ -517,16 +517,17 @@ async fn a_part_spent_before_a_loss_stays_served() {
     assert!(!jojobot.untaught("possible-subject:free", &caller).await);
 }
 
-/// A write of the lessons that fails after selection uses the same composer again.
+/// **An answer does not wait until its lesson is saved**, so a save that fails takes nothing off
+/// it. The session is not told the lesson again until the next start.
 #[tokio::test]
-async fn s7_a_failed_teaching_commit_recomposes_without_teaching() {
+async fn s7_a_lesson_whose_save_fails_is_served_and_stays_told() {
     use jojobot_domain::log::testing::{Fault, FaultLog};
 
     let world = Served::plain();
     let jojobot = handler_on(&world);
     let core = json!({"success":true, "id":"person:alpha", "address":"person:alpha#f1"});
     let answer = Answer::new(
-        core.clone(),
+        core,
         vec![lesson("failure_note", "owner-test:failed-commit", "a note")],
     );
     world.beneath().log().inject(Fault::BetweenMembers).await;
@@ -534,8 +535,13 @@ async fn s7_a_failed_teaching_commit_recomposes_without_teaching() {
         .scope(crate::settings::TokenSaving::on(), select(&jojobot, answer))
         .await;
 
-    assert_eq!(served, core, "no unrecorded teaching ships");
+    assert_eq!(served["teaching"], json!(["a note"]), "{served}");
     assert!(world.lessons_written().is_empty());
+    assert!(
+        !jojobot
+            .untaught("owner-test:failed-commit", &the_caller())
+            .await
+    );
 }
 
 /// A failed write of the lessons leaves only the core: no undelivered teaching,

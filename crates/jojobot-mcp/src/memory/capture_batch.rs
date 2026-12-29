@@ -168,14 +168,18 @@ mod tests {
         }
     }
 
-    /// The store takes the group and the answer is lost. The caller sends the call again.
+    /// The store takes the group and the answer is lost. That ends the server, so the caller
+    /// sends the call again to the one that starts next.
     #[tokio::test]
     async fn a_batch_whose_outcome_is_unknown_is_written_once_by_its_resend() {
         use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 
         let log = InMemoryLog::default();
-        let jojobot =
-            crate::session::testing::handler_over_store(std::sync::Arc::new(log.clone())).await;
+        let started = || {
+            let log = std::sync::Arc::new(log.clone());
+            crate::session::testing::handler_over_store(log)
+        };
+        let jojobot = started().await;
         ensure(&jojobot, "bot:otto").await;
         ensure(&jojobot, "list:alpha").await;
         let mut args = capture_args("list:alpha", "");
@@ -186,6 +190,10 @@ mod tests {
         let lost = served(&jojobot, "capture", args.clone()).await;
         assert!(lost["wrote"] != true, "the outcome is not known: {lost}");
 
+        let ending = served(&jojobot, "capture", args.clone()).await;
+        assert!(ending.get("error").is_some(), "{ending}");
+
+        let jojobot = started().await;
         let resent = served(&jojobot, "capture", args).await;
         assert!(resent.get("error").is_none(), "{resent}");
         let facts = jojobot

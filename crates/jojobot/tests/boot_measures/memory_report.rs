@@ -1297,14 +1297,10 @@ async fn claims_state_bytes(state: &Scratch) -> Vec<u8> {
     let mut store = Dolt::start(&state.0.join("db"), free_port())
         .await
         .expect("the store opens");
-    let writer = super::Writer::default();
-    let log = super::DoltLog::open(store.pool().clone(), writer.clone())
-        .await
-        .expect("the log opens");
-    let held = super::claims_state_from(&writer);
-    drop(log);
+    let writer = super::Writer::over(store.pool()).await;
+    let held = super::Keeper::now(&writer.expect("the log opens"));
     store.stop().await;
-    serde_json::to_vec(&held).expect("the State serializes")
+    serde_json::to_vec(&held.claims).expect("the State serializes")
 }
 
 /// **The ruled snapshot storage at production size, on the store that served the day.** The
@@ -1329,7 +1325,7 @@ async fn record_snapshot_table_proof(state: &Scratch, at_first_boot: &[u8]) {
     let mut store = Dolt::start(&path, free_port())
         .await
         .expect("the store opens, and the start collects");
-    let log = super::DoltLog::open(store.pool().clone(), super::Writer::default())
+    let log = super::DoltLog::open(store.pool().clone())
         .await
         .expect("the log opens");
     let envelope = log
@@ -1921,13 +1917,9 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         let expected_link_bytes;
         {
             use jojobot_domain::memory::{EntityId, Guarded, NewEntity, Provenance, Receipt};
-            let writer = jojobot_adapters::writer::Writer::default();
-            jojobot_adapters::testing::open_seam(&writer, &pool).await;
-            let writes = jojobot_domain::log::claims::Writes::over_log(
-                writer.family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(writer.serial());
+
+            let writer = jojobot_adapters::testing::writer_over(&pool).await;
+            let writes = writer.writes(jojobot_domain::clock::Clock::Real);
             let home = EntityId("person:homer".into());
             writes
                 .add_entity(NewEntity::new(home.clone(), "Homer", "fixture"))
@@ -1957,7 +1949,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             let Guarded::Written(second) = writes.capture(second).await.unwrap() else {
                 panic!("metadata claim admitted")
             };
-            let held = super::super::claims_state_from(&writer);
+            let now = super::super::Keeper::now(&writer);
+            let held = &now.claims;
             let object = held.resolve(home.as_str()).unwrap();
             let record_bytes = held
                 .claim_at(&second.address().to_string())
@@ -2082,14 +2075,14 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     fn the_event_log_boot_line_of_the_report_keeps_the_servers_fields() {
         let served = "2026-11-15T00:24:20.000000Z  INFO jojobot_adapters::log_snapshot: event log boot \
                       from_snapshot=true restored_at=180790 snapshot_load_ms=2210 \
-                      snapshot_bytes=169494660 snapshot_decode_ms=1980 tail_batches=2 \
+                      tail_batches=2 \
                       head=180792 total_ms=2260";
         let line = event_log_boot_line(served);
         assert!(
             line.starts_with("memory-report second boot event log: from_snapshot=true "),
             "{line}"
         );
-        assert!(line.contains("snapshot_decode_ms=1980"), "{line}");
+        assert!(line.contains("snapshot_load_ms=2210"), "{line}");
         assert!(!line.contains("INFO"), "{line}");
     }
 

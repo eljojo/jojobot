@@ -206,6 +206,8 @@ impl Jojobot {
         // message that was closed before, is announced as not kept.
         let held = kept.or_else(|| messages[0].notes.as_deref().filter(|_| !many));
         let held = held.unwrap_or_default();
+        // A batch that closed nothing keeps no note, so there is none to compare.
+        let asked = asked.filter(|_| !many || kept.is_some());
         let differs = asked.and_then(|asked| crate::answer::difference("notes", asked, held));
         let mut layers = crate::answer::delta_layers(differs.into_iter().collect());
         let (body, standing) = match many {

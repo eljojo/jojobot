@@ -29,12 +29,9 @@ impl Store {
             .flat_map(|batch| batch.members().iter())
             .filter_map(|bytes| crate::codec::decode_own(bytes).expect("claims decode"))
             .collect();
-        Reads::new(
-            Arc::new(std::sync::Mutex::new(
-                jojobot_domain::log::claims::State::replay(&events),
-            )),
-            Arc::new(|| Ok(())),
-        )
+        Reads::new(Arc::new(jojobot_domain::log::testing::Unlogged::of(
+            jojobot_domain::log::claims::State::replay(&events),
+        )))
     }
 }
 
@@ -613,7 +610,6 @@ async fn reads_missing_pages_match_the_port() {
             Some(None),
             "{road}: a key the thing does not hold"
         );
-        assert!(reads.claims_lender().is_some(), "{road}");
         let declared = reads.declared_types_shared();
         let alpha = declared
             .iter()

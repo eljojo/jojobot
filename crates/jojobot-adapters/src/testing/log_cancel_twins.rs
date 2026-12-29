@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::log::projection::FamilyPort;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Override};
@@ -20,24 +20,21 @@ use super::log_harness::LogHarness;
 
 /// A port that holds every commit after it landed, until the case lets it go.
 struct HoldsAfterTheCommit {
-    inner: Arc<dyn FamilyPort>,
+    inner: Arc<dyn Keeper>,
     landed: Arc<AtomicUsize>,
     held: Arc<tokio::sync::Semaphore>,
 }
 
-impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for HoldsAfterTheCommit {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
     async fn submit(
         &self,
@@ -59,9 +56,8 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
 #[derive(Default)]
 struct Deliveries(AtomicUsize);
 
-#[async_trait::async_trait]
-impl crate::writer::publish::Subscriber for Deliveries {
-    async fn applied(&self, _batches: &[Arc<crate::replica::StoredBatch>]) {
+impl crate::writer::Subscriber for Deliveries {
+    fn applied(&self, _: &[jojobot_domain::log::projection::Member]) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -92,12 +88,9 @@ impl Rows {
                 held: held.clone(),
             }),
             Clock::Real,
-        )
-        .serialised_by(world.writer().serial());
+        );
         let delivered = Arc::new(Deliveries::default());
-        world
-            .writer()
-            .subscribe_borrowed(Arc::downgrade(&delivered) as _);
+        world.writer().subscribe(Arc::downgrade(&delivered) as _);
         Rows {
             writes: world.writes.clone(),
             world,
@@ -137,17 +130,12 @@ impl Rows {
             ended.is_cancelled(),
             "{verb}: the call was cancelled, it did not panic: {ended:?}"
         );
-        assert_eq!(
-            self.delivered.0.load(Ordering::SeqCst),
-            delivered_before,
-            "{verb}: nothing is delivered while the commit is held"
-        );
         self.held.add_permits(1);
         // **A drain that does not end fails the case in seconds.** A verb that commits a second
         // batch waits on the same hold, which only one release lifts, so the writer never drains.
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            self.world.writer().run(async {}),
+            self.world.writer().drain(),
         )
         .await
         .unwrap_or_else(|_| {

@@ -95,14 +95,15 @@ async fn every_lesson_write_dropped(log: Arc<dyn LogStore>) {
     for (known, told) in [(false, true), (true, false)] {
         assert_eq!(lessons.told("homer", "claims").unwrap(), known);
         store.hold_the_next();
-        let write = async {
-            match told {
-                true => lessons.tell("homer", &["claims"]).await.map(drop),
-                false => lessons.forget("homer").await,
-            }
-        };
-        let cancelled = cancelled_after_commit(store.committed.notified(), write).await;
-        assert!(cancelled.is_err(), "the call ended on its own");
+        if told {
+            // The caller has its answer while the log still holds back its own.
+            lessons.tell("homer", &["claims"]).await.expect("told");
+            store.committed.notified().await;
+        } else {
+            let write = lessons.forget("homer");
+            let cancelled = cancelled_after_commit(store.committed.notified(), write).await;
+            assert!(cancelled.is_err(), "the call ended on its own");
+        }
         store.release.notify_one();
         writer.drain().await;
         assert_eq!(lessons.told("homer", "claims").unwrap(), told);
@@ -125,9 +126,7 @@ async fn a_lesson_dropped_after_the_real_store_committed_leaves_the_reads_correc
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let log = crate::dolt_log::DoltLog::open(pool, crate::writer::Writer::default())
-        .await
-        .unwrap();
+    let log = crate::dolt_log::DoltLog::open(pool).await.unwrap();
     every_lesson_write_dropped(Arc::new(log)).await;
     server.stop().await;
 }

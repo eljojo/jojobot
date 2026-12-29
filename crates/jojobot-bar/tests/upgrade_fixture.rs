@@ -476,7 +476,7 @@ inputs = [
     'crates/jojobot-exercise/src/surface.rs',
     'crates/jojobot-adapters/src/codec.rs',
     'crates/jojobot-adapters/src/dolt_log.rs',
-    'crates/jojobot-adapters/src/writer/sql.rs',
+    'crates/jojobot-adapters/src/writer.rs',
     'crates/jojobot-adapters/src/testing.rs',
     'crates/jojobot-adapters/src/dolt/migrate.rs',
     'crates/jojobot-adapters/migrations/0124_field_write_live_clear.sql',
@@ -492,7 +492,7 @@ inputs = [
 unused_source = [
     'crates/jojobot/src/main.rs',
     'crates/jojobot-adapters/src/search.rs',
-    'crates/jojobot-adapters/src/writer/publish.rs',
+    'crates/jojobot-domain/src/log/projection.rs',
     'crates/jojobot-domain/src/log/claims/reads.rs',
     'crates/jojobot-mcp/src/lib.rs',
     'crates/jojobot-mcp/release-notes/deploy-9.3.3/alpha.md',

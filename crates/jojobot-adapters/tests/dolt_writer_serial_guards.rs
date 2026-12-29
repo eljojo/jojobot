@@ -19,7 +19,6 @@ use std::time::Duration;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::testing::contract as memory;
@@ -42,7 +41,7 @@ async fn store_and_writer(name: &str, database: &str) -> (Scratch, Dolt, Store, 
     let served = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let writer = served.writer();
     (scratch, store, served, writer)
@@ -64,29 +63,28 @@ async fn make(memory: &Store, handle: &str) -> EntityId {
 
 #[derive(Clone)]
 struct Store {
-    folded: Arc<ServedState>,
+    folded: Arc<Writer>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
             folded,
         }
     }
 
     fn writer(&self) -> jojobot_adapters::writer::Writer {
-        self.folded.writer()
+        Writer::clone(&self.folded)
     }
 }
 

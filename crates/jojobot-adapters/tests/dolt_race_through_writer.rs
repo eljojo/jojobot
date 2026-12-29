@@ -28,7 +28,11 @@ use tokio::time::timeout;
 /// bound costs time only when the writer works. The count is the evidence that
 /// the race was run and not merely started.
 struct Rendezvous {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
+    door: Arc<Door>,
+}
+
+struct Door {
     armed: AtomicBool,
     meet: Barrier,
     inside: AtomicUsize,
@@ -38,28 +42,26 @@ struct Rendezvous {
 /// How long a capture waits for a second one when the writer keeps them apart.
 const WAIT_FOR_THE_OTHER: Duration = Duration::from_secs(2);
 
-impl jojobot_domain::log::projection::FamilyLender for Rendezvous {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for Rendezvous {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inside.fetch_add(1, Ordering::SeqCst);
-        if self.armed.load(Ordering::SeqCst) {
-            let _ = timeout(WAIT_FOR_THE_OTHER, self.meet.wait()).await;
-        }
-        self.peak
-            .fetch_max(self.inside.load(Ordering::SeqCst), Ordering::SeqCst);
-        let answer = self.inner.settle().await;
-        self.inside.fetch_sub(1, Ordering::SeqCst);
-        answer
+impl jojobot_domain::log::projection::Keeper for Rendezvous {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
-
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        let door = self.door.clone();
+        self.inner.queued(Box::pin(async move {
+            door.inside.fetch_add(1, Ordering::SeqCst);
+            if door.armed.load(Ordering::SeqCst) {
+                let _ = timeout(WAIT_FOR_THE_OTHER, door.meet.wait()).await;
+            }
+            door.peak
+                .fetch_max(door.inside.load(Ordering::SeqCst), Ordering::SeqCst);
+            work.await;
+            door.inside.fetch_sub(1, Ordering::SeqCst);
+        }))
     }
 
     async fn submit(
@@ -94,22 +96,21 @@ async fn the_race() {
 
     let served = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
-    let writer = served.writer();
-    let door = Arc::new(Rendezvous {
-        inner: writer.family_port(),
+        .writer();
+    let writer = served.clone();
+    let door = Arc::new(Door {
         armed: AtomicBool::new(false),
         meet: Barrier::new(2),
         inside: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
     });
-    jojobot_adapters::testing::open_seam(&writer, &pool).await;
-
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        door.clone(),
+        Arc::new(Rendezvous {
+            inner: Arc::new(writer.clone()),
+            door: door.clone(),
+        }),
         jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
+    );
     let reads = served.reads();
     let thread = EntityId("thread:record-capacity-race".into());
     writes

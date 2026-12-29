@@ -1,10 +1,9 @@
 //! What only the cases call.
 
 use super::*;
-use crate::replica::{Replica, StoredBatch};
 
 /// Replay durable claims for the one-time migration guard and offline inspection.
-/// Runtime startup restores the seam from its snapshot and tail.
+/// A start restores the memory from its snapshot and the events after it.
 ///
 /// **A member of any family that this build cannot read is an error**, as it is to a full
 /// replay: the guard lets a migration drop a table only when this build can read the whole log.
@@ -15,11 +14,10 @@ pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
-    let mut replica = Replica::empty();
+    let mut memory = jojobot_domain::log::projection::Memory::default();
     for payload in payloads {
-        let batch = crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| e.to_string())?;
-        let batch = StoredBatch::read(&batch).map_err(|e| e.to_string())?;
-        replica.apply_claims(&batch)?;
+        let batch = crate::dolt_log::StoredBatch::decode(&payload).map_err(|e| e.to_string())?;
+        crate::writer::read_into(&mut memory, &batch)?;
     }
-    Ok(std::sync::Arc::unwrap_or_clone(replica.projection).claims)
+    Ok(memory.claims)
 }

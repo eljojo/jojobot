@@ -280,10 +280,9 @@ async fn one_position_card_miss_preserves_served_damage() {
             },
         });
     }
-    let reads = jojobot_domain::log::claims::Reads::new(
-        Arc::new(std::sync::Mutex::new(state)),
-        Arc::new(|| Ok(())),
-    );
+    let reads = jojobot_domain::log::claims::Reads::new(Arc::new(
+        jojobot_domain::log::testing::Unlogged::of(state),
+    ));
     let reader = healthy.with_reads(reads);
     for parent in [false, true] {
         let answer = reader

@@ -65,13 +65,8 @@ async fn boot_store_refuses_when_the_role_renewals_cannot_be_read() {
     jojobot_adapters::testing::begin_fresh_log(server.pool()).await;
     // An earlier start opened this log, so it holds the snapshot an open makes when it finds
     // none. Every later open reads that one and stores nothing.
-    let earlier = jojobot_adapters::writer::Writer::default();
-    earlier
-        .open_ledgers(server.pool())
-        .await
-        .expect("the log opens");
-    earlier.drain().await;
-    drop(earlier);
+    let earlier = jojobot_adapters::writer::Writer::over(server.pool()).await;
+    drop(earlier.expect("the log opens"));
     sqlx::query("RENAME TABLE role_lease_heartbeat TO role_lease_heartbeat_away")
         .execute(server.pool())
         .await

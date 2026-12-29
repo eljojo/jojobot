@@ -20,11 +20,11 @@ use std::sync::Arc;
 use super::{ClaimSize, State};
 use crate::actor::Actor;
 use crate::log::RunId;
-use crate::log::projection::FamilyView;
+use crate::log::projection::Memory;
 use crate::memory::{EntityId, Fact};
 
 /// A boot rendered from the writer's held families, with no reads outside them.
-pub type BootMeasure = dyn Fn(FamilyView<'_>, &EntityId) -> Option<super::BootSize> + Send + Sync;
+pub type BootMeasure = dyn Fn(&Memory, &EntityId) -> Option<super::BootSize> + Send + Sync;
 
 /// **The size of a claim on a thing as a read would serve it, and the room one answer has for
 /// it**: with no claim, of the thing's own row. `None` for a thing the State does not hold. Pure. It is the answer's
@@ -44,7 +44,7 @@ pub struct CaptureJob {
 
 /// Which bot each run belongs to. A run that no record answers to names nobody.
 pub fn run_bots(
-    view: &FamilyView<'_>,
+    view: &Memory,
     runs: impl IntoIterator<Item = RunId>,
 ) -> std::collections::BTreeMap<RunId, EntityId> {
     let bot = |run: RunId| {

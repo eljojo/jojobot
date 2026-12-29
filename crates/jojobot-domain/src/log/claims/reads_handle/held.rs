@@ -189,13 +189,12 @@ mod tests {
     use super::*;
     use crate::log::claims::ClaimEvent;
     use crate::log::claims::tests::{body, claim, shipped_state, stamped};
-    use std::sync::Mutex;
 
     fn at(day: u8) -> Timestamp {
         format!("2026-04-{day:02}T00:00:00Z").parse().unwrap()
     }
 
-    fn fixture() -> (Arc<Mutex<State>>, Reads, FactAddress) {
+    fn fixture() -> (Arc<crate::log::testing::Unlogged>, Reads, FactAddress) {
         let mut state = shipped_state();
         for (kind, name, day) in [
             ("thing", "alpha", 1),
@@ -233,8 +232,8 @@ mod tests {
                 claim: fact,
             },
         ));
-        let held = Arc::new(Mutex::new(state));
-        let reads = Reads::new(held.clone(), Arc::new(|| Ok(())));
+        let held = Arc::new(crate::log::testing::Unlogged::of(state));
+        let reads = Reads::new(held.clone());
         let address = FactAddress::parse("thing:delta#f1").unwrap();
         (held, reads, address)
     }
@@ -242,8 +241,8 @@ mod tests {
     /// `entity_held` dates a thing by `newest_change` alone.
     #[test]
     fn newest_change_is_the_newest_of_the_field_ages() {
-        let (held, _, _) = fixture();
-        let state = held.lock().unwrap();
+        let (_, reads, _) = fixture();
+        let state = &reads.now().claims;
         let declared = state.declared_types_shared();
         let things = state
             .objects
@@ -261,8 +260,7 @@ mod tests {
     #[test]
     fn a_change_two_levels_below_dates_what_is_around_a_thing() {
         let (held, reads, _) = fixture();
-        {
-            let mut state = held.lock().unwrap();
+        held.change(|state| {
             for (name, parent, day) in [("epsilon", "alpha", 5), ("zeta", "epsilon", 6)] {
                 let mut below = body("thing", name);
                 below.parent = Some(ObjectId(parent.into()));
@@ -279,7 +277,7 @@ mod tests {
                     state.apply(&stamped(Some(at(day)), None, event));
                 }
             }
-        }
+        });
         let alpha = reads.entity_held(&EntityId("thing:alpha".into())).unwrap();
         assert_eq!(alpha.around, Some(at(6)));
         assert_eq!(alpha.all_descendants, 2);
@@ -289,8 +287,7 @@ mod tests {
     async fn claim_held_skips_a_source_refused_as_stored_damage() {
         let (held, reads, address) = fixture();
         assert_eq!(reads.claim_held(&address).unwrap().around, Some(at(2)));
-        {
-            let mut state = held.lock().unwrap();
+        held.change(|state| {
             for (folded, survivor) in [("beta", "gamma"), ("gamma", "beta")] {
                 state.apply(&stamped(
                     Some(at(4)),
@@ -303,7 +300,7 @@ mod tests {
                     },
                 ));
             }
-        }
+        });
         assert!(matches!(
             reads.field_ages(&EntityId("role:beta".into())),
             Err(MemoryError::StoredDamage { .. })

@@ -1,12 +1,11 @@
 //! A fresh store begins its claims log before serving writes from the State.
 
-use jojobot_adapters::served_state::ServedState;
+use jojobot_adapters::writer::Writer;
 use std::sync::Arc;
 
 use jojobot_adapters::claims_import::{Imported, begin_a_fresh_log};
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
-use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
@@ -17,16 +16,15 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
         }
     }
@@ -47,7 +45,7 @@ async fn empty_database(label: &str) -> sqlx::MySqlPool {
 #[tokio::test]
 async fn beginning_a_log_that_has_begun_appends_nothing() {
     let pool = empty_database("fresh_log_twice").await;
-    let writer = Writer::default();
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
     let first = begin_a_fresh_log(
         &writer,
         &pool,
@@ -83,7 +81,7 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
     let pool = empty_database("fresh_log_store").await;
     // The kinds the process parses a handle against are loaded, as a booted store's are.
     jojobot_adapters::testing::booted(&pool).await;
-    let world = Store::of(TestStore::open(&pool).await.into_folded());
+    let world = Store::of(TestStore::open(&pool).await.writer());
     let homer = EntityId("person:homer".into());
     world
         .writes

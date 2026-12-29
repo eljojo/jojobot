@@ -108,11 +108,6 @@ pub fn matching_note(is_a_handle: bool) -> &'static str {
     }
 }
 
-/// What a search says while nobody knows whether the last write landed.
-pub const UNSETTLED_NOTE: &str = "PARTIAL: jojobot does not know yet whether an earlier write \
-    landed, so what it wrote may be missing here. recall may miss it too. Every hit here is real. \
-    The next write settles it; search again after that write.";
-
 /// **What a reader that lists only entities and claims says of the hits it holds and does
 /// not list**: how many, and where they are read. The count leads, so a reader can take it
 /// off the line. The reader asks for no mail and no asker, so the only hits it holds and

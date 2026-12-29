@@ -145,7 +145,7 @@ impl Show<'_> {
                         "entry": entry.id.as_str(),
                         "of": entry.before.len() + 1,
                         "revision": wording.revision,
-                        "text": mention::rendered_in(view.claims, &wording.text),
+                        "text": mention::rendered_in(&view.claims, &wording.text),
                         "touched": wording.touched.map(|touched| touched.to_string()),
                         "written_at": wording.written_at.to_string(),
                     });

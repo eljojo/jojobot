@@ -135,13 +135,13 @@ pub fn tried<T>(
     at: Timestamp,
     act: impl FnOnce(&mut Turn<'_>) -> Result<T, MemoryError>,
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
-    let held = crate::log::projection::State {
+    let held = crate::log::projection::Memory {
         claims: state.clone(),
         ..Default::default()
     };
     let job = jobless_job(&by);
     let draw = Arc::new(|| crate::handle::draw(KEY_LEN));
-    let view = held.family_view(crate::log::Position(0));
+    let view = &held;
     let mut turn = Turn::new(view, by, None, at, job, draw, false);
     act(&mut turn)?;
     Ok(turn

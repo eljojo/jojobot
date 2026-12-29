@@ -68,7 +68,6 @@ fn state_patch(mut patch: FactPatch) -> FactPatch {
     patch
 }
 
-mod bare_merge;
 mod merge_numbering;
 
 #[tokio::test]
@@ -411,12 +410,8 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     migrate::run(&pool).await.expect("the schema");
 
     let first = EntityId::person("person:contract-badge-collision-holder");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
     let taken = writes
         .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
         .await
@@ -480,12 +475,8 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
     migrate::run(&pool).await.expect("the schema");
 
     let first = EntityId::person("person:contract-badge-collision-blocker");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
     let taken = writes
         .add_entity(NewEntity::new(first.clone(), "First", "contract-fixture"))
         .await
@@ -539,15 +530,11 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
 
     use jojobot_domain::memory::THOUGHT_CAPACITY;
     use jojobot_domain::memory::{Edge, EdgeShape};
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
     let reads = memory.reads();
 
     let bot = EntityId("bot:contract-drop-session".into());
@@ -624,14 +611,10 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
 
     use jojobot_domain::memory::{Edge, EdgeShape, THOUGHT_BODY_CAP};
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
 
     let author = EntityId("bot:contract-nested-author".into());
     let middle = EntityId("bot:contract-nested-middle".into());
@@ -729,13 +712,9 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
 
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
     let reads = memory.reads();
 
     let folded = EntityId("bot:contract-identity-folded".into());
@@ -805,14 +784,10 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
 
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
 
     let thread = EntityId("thread:contract-folded-filled".into());
     let filler = EntityId("bot:contract-folded-filler".into());
@@ -890,14 +865,10 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.writer();
 
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(memory.writer().serial());
+    let writes = memory.writes(jojobot_domain::clock::Clock::Real);
 
     let [filler, boss, outsider] = [
         "bot:contract-stocker",

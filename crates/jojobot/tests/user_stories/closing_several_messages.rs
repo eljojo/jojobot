@@ -62,6 +62,10 @@ async fn a_batch_closes_the_open_messages_and_leaves_a_closed_one_as_it_was() {
     // The same call again closes nothing and changes no note.
     let again = gamma.call("mark_processed", batch).await.json();
     assert_eq!(again["processed"], 0, "{again}");
+    assert!(
+        again.get("delta").is_none(),
+        "no note is sent and lost: {again}"
+    );
     assert_eq!(read(&gamma, &first).await["notes"], "swept");
 }
 

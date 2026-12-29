@@ -16,16 +16,14 @@ use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
 use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, supply};
-use jojobot_domain::log::projection::FamilyPort;
+use jojobot_domain::log::command::queued;
+use jojobot_domain::log::projection::{Keeper, Member};
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 
-use crate::ledger_log::REPRESENTATION_VERSION;
-use crate::ledger_seam::Seam;
-use crate::served_state::ServedState;
 use crate::writer::Writer;
 
 /// **The heartbeat home of a harness, kept in a map** (rule 743): a renewal of a role's
@@ -132,10 +130,19 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
     }
 }
 
+/// **The runtime of every harness's queue**, for the whole process: a case can wait for a write
+/// from a call that blocks its own runtime, and a queue outlives the call that opened it.
+static QUEUES: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a runtime for the queues")
+});
+
 /// `Writes` and `Reads` over one seam over an in-memory log.
 pub struct LogHarness {
-    seam: Arc<Seam>,
-    /// The in-memory log under the seam, when the harness was booted over one.
+    /// The in-memory log under the writer, when the harness was booted over one.
     log: Option<InMemoryLog>,
     writer: Writer,
     clock: Clock,
@@ -257,7 +264,7 @@ impl LogHarness {
                 BatchId("claims-import:0:0".into()),
                 Position(0),
                 jiff::Timestamp::UNIX_EPOCH,
-                REPRESENTATION_VERSION,
+                1,
                 vec![crate::codec::encode_own(&import_completed(0))],
             )
             .expect("a batch");
@@ -266,64 +273,45 @@ impl LogHarness {
                 .await
                 .expect("the import marker appends");
         }
-        let seam = Seam::over(store)
+        let writer = QUEUES
+            .spawn(Writer::open(store, None))
             .await
-            .expect("the seam opens over the log");
+            .expect("the open does not panic")
+            .expect("the writer opens over the log");
         let at = clock.now();
         let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
 
         // The kinds come first: an entity is admitted against the kinds the State holds.
-        let kind_events = seam.read_claims(|state| reconcile_kinds(state, &kinds::SHIPPED, &[]));
-        commit(&seam, kind_events, at).await;
-        let declared = seam.read_claims(|state| reconcile_shipped_declarations(state, shipped, at));
-        commit(&seam, declared, at).await;
-        let records = seam.read_claims(|state| supply::reconcile(state, supplied, day));
-        commit(&seam, records, at).await;
+        let kind_events = reconcile_kinds(&writer.now().claims, &kinds::SHIPPED, &[]);
+        commit(&writer, kind_events, at).await;
+        let declared = reconcile_shipped_declarations(&writer.now().claims, shipped, at);
+        commit(&writer, declared, at).await;
+        let records = supply::reconcile(&writer.now().claims, supplied, day);
+        commit(&writer, records, at).await;
 
-        let writer = Writer::holding(seam.clone());
-        let mut imported = false;
-        assert!(seam.lend_families(&mut |state| imported = state.mail.import_completed()));
-        if !imported {
-            let marker = jojobot_domain::log::projection::Member::Mail(Event {
-                event_kind: String::new(),
-                meaning_version: 0,
-                actor: None,
-                run: None,
-                session_card: None,
-                request: None,
-                occurred_at: None,
+        fn finished<P>(payload: P, at: jiff::Timestamp) -> Event<P> {
+            Event {
                 written_at: Some(at),
-                imported_source_time: None,
-                payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
-            });
-            seam.submit_members(vec![marker], at)
-                .await
-                .expect("the empty mail import commits");
+                ..Event::new("", 0, None, payload)
+            }
         }
-        let mut sessions_ready = false;
-        assert!(
-            seam.lend_families(&mut |state| sessions_ready = state.sessions.import_completed())
-        );
-        if !sessions_ready && complete_sessions_import {
-            let marker = jojobot_domain::log::projection::Member::Sessions(Event {
-                written_at: Some(at),
-                ..Event::new(
-                    "",
-                    0,
-                    None,
-                    jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted,
-                )
-            });
-            seam.submit_members(vec![marker], at)
-                .await
-                .expect("the empty sessions import commits");
+        if !writer.now().mail.import_completed() {
+            let event = jojobot_domain::log::mail::MailEvent::MailImportCompleted;
+            let event = Member::Mail(finished(event, at));
+            let done = writer.submit(vec![event], at).await;
+            done.expect("the empty mail import commits");
+        }
+        if !writer.now().sessions.import_completed() && complete_sessions_import {
+            let event = jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted;
+            let event = Member::Sessions(finished(event, at));
+            let done = writer.submit(vec![event], at).await;
+            done.expect("the empty sessions import commits");
         }
         let lease_home = Arc::new(MapLeaseHome::default());
-        let writes = Writes::over_log(writer.family_port(), clock)
-            .serialised_by(writer.serial())
-            .with_lease_home(lease_home.clone());
+        let port: Arc<dyn Keeper> = Arc::new(writer.clone());
+        let writes = Writes::over_log(port.clone(), clock).with_lease_home(lease_home.clone());
         let counting = Arc::new(crate::counting::Counting::new(writes.clone(), clock));
-        let reads = ServedState::over(writer.clone()).reads();
+        let reads = Reads::new(port);
         let mail = jojobot_domain::log::mail::testing::Mail {
             reads: reads.clone(),
             writes: writes.clone(),
@@ -337,7 +325,6 @@ impl LogHarness {
             writes: writes.clone(),
         };
         LogHarness {
-            seam,
             log,
             writer,
             clock,
@@ -370,12 +357,7 @@ impl LogHarness {
         why: &str,
     ) {
         use jojobot_domain::log::mail::{MailEvent, RawCell, Unreadable};
-        let mut held = None;
-        assert!(
-            self.writer
-                .family_port()
-                .lend(&mut |view| held = view.claims.resolve(owner).cloned())
-        );
+        let held = self.read_claims(|state| state.resolve(owner).cloned());
         let (box_id, owner) = (
             format!("the box of {owner}"),
             held.expect("its owner is held"),
@@ -438,30 +420,20 @@ impl LogHarness {
                 })
             })
             .collect();
-        let seam = self.seam.clone();
-        self.writer
-            .run(async move {
-                seam.submit_members(members, at)
-                    .await
-                    .expect("the mail fixtures commit");
-            })
-            .await;
-    }
-
-    /// The seam the handles of this harness write through.
-    #[cfg(test)]
-    pub(crate) fn seam(&self) -> Arc<Seam> {
-        self.seam.clone()
+        let writer = self.writer.clone();
+        queued(
+            &self.writer,
+            async move { writer.submit(members, at).await },
+        )
+        .await
+        .expect("the mail fixtures commit");
     }
 
     /// **Append events the verbs would not write**, as one batch at the head of the log,
     /// and apply them to the State: a merge chain that loops, a state the guard refuses.
     /// The batch is sealed at the harness's clock.
     pub async fn submit_events(&self, events: Vec<Event<ClaimEvent>>) {
-        self.seam
-            .submit(Vec::new(), events, self.clock.now())
-            .await
-            .expect("the events commit");
+        commit(&self.writer, events, self.clock.now()).await;
     }
 
     /// **Declare exactly these kinds, as a store does that loses its set**: each kind named is
@@ -574,8 +546,8 @@ impl LogHarness {
     /// **The port the write verbs commit through**, so a case can wrap it, as a port that
     /// gives way or fails is, and build its own `Writes::over_log(wrapper(port), clock)`
     /// over the State this harness's `reads` answer from.
-    pub fn port(&self) -> Arc<dyn FamilyPort> {
-        self.writer.family_port()
+    pub fn port(&self) -> Arc<dyn Keeper> {
+        Arc::new(self.writer.clone())
     }
 
     /// **The write verbs of this harness at another clock**: the same seam, writer and lease
@@ -588,30 +560,23 @@ impl LogHarness {
     /// **The write verbs of this harness over a port a case wraps**, stamping with `clock`: the
     /// same seam, writer and lease home, and the commits go through the port given, so
     /// a case can fail the ones it names.
-    pub fn writes_over(&self, port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
-        Writes::over_log(port, clock)
-            .serialised_by(self.writer.serial())
-            .with_lease_home(self.lease_home.clone())
+    pub fn writes_over(&self, port: Arc<dyn Keeper>, clock: Clock) -> Writes {
+        Writes::over_log(port, clock).with_lease_home(self.lease_home.clone())
     }
 
     /// Read the State the seam holds.
     pub fn read_claims<T>(&self, read: impl FnOnce(&State) -> T) -> T {
-        self.seam.read_claims(read)
+        read(&self.writer.now().claims)
     }
 }
 
 /// Append `events` as one batch, or nothing when there are none.
-async fn commit(
-    seam: &Arc<Seam>,
-    events: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
-    at: jiff::Timestamp,
-) {
-    if events.is_empty() {
-        return;
+async fn commit(writer: &Writer, events: Vec<Event<ClaimEvent>>, at: jiff::Timestamp) {
+    if !events.is_empty() {
+        let members = events.into_iter().map(Member::Claims).collect();
+        let done = writer.submit(members, at).await;
+        done.expect("the events commit");
     }
-    seam.submit(Vec::new(), events, at)
-        .await
-        .expect("the boot reconcile commits");
 }
 
 #[cfg(test)]
@@ -888,23 +853,21 @@ mod tests {
         use jojobot_domain::log::testing::{Fault, FaultLog};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        struct Counts(Arc<dyn FamilyPort>, Arc<AtomicUsize>);
-        impl jojobot_domain::log::projection::FamilyLender for Counts {
-            fn lend(
-                &self,
-                read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-            ) -> bool {
-                jojobot_domain::log::projection::FamilyLender::lend(self.0.as_ref(), read)
-            }
-        }
+        struct Counts(Arc<dyn Keeper>, Arc<AtomicUsize>);
         #[async_trait::async_trait]
-        impl jojobot_domain::log::projection::FamilyPort for Counts {
-            async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-                self.0.settle().await
+        impl Keeper for Counts {
+            fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+                self.0.now()
+            }
+            fn queued(
+                &self,
+                work: jojobot_domain::log::projection::Work,
+            ) -> jojobot_domain::log::projection::Work {
+                self.0.queued(work)
             }
             async fn submit(
                 &self,
-                members: Vec<jojobot_domain::log::projection::Member>,
+                members: Vec<Member>,
                 at: jiff::Timestamp,
             ) -> Result<(), jojobot_domain::log::LogError> {
                 self.1.fetch_add(1, Ordering::SeqCst);
@@ -1255,31 +1218,24 @@ mod tests {
     /// batch is on the log cannot cut what follows the commit, and a search finds the write.
     #[tokio::test]
     async fn a_write_whose_caller_was_dropped_after_the_commit_still_reaches_the_index() {
-        use jojobot_domain::log::projection::FamilyPort;
         use jojobot_domain::memory::search::{Hit, SearchQuery};
-        use std::sync::atomic::{AtomicUsize, Ordering};
 
         /// A port that holds every commit after it landed, until the case lets it go.
         struct HoldsAfterTheCommit {
-            inner: Arc<dyn FamilyPort>,
-            landed: Arc<AtomicUsize>,
+            inner: Arc<dyn Keeper>,
+            landed: Arc<tokio::sync::Notify>,
             held: Arc<tokio::sync::Semaphore>,
         }
-        impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
-            fn lend(
-                &self,
-                read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
-            ) -> bool {
-                jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-            }
-        }
         #[async_trait::async_trait]
-        impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
-            async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-                self.inner.settle().await
+        impl Keeper for HoldsAfterTheCommit {
+            fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+                self.inner.now()
             }
-            fn needs_the_writer(&self) -> bool {
-                self.inner.needs_the_writer()
+            fn queued(
+                &self,
+                work: jojobot_domain::log::projection::Work,
+            ) -> jojobot_domain::log::projection::Work {
+                self.inner.queued(work)
             }
             async fn submit(
                 &self,
@@ -1287,7 +1243,7 @@ mod tests {
                 at: jiff::Timestamp,
             ) -> Result<(), jojobot_domain::log::LogError> {
                 self.inner.submit(members, at).await?;
-                self.landed.fetch_add(1, Ordering::SeqCst);
+                self.landed.notify_one();
                 self.held
                     .acquire()
                     .await
@@ -1299,7 +1255,7 @@ mod tests {
 
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
         let retrieval = crate::testing::Words(harness.reads.clone());
-        let landed = Arc::new(AtomicUsize::new(0));
+        let landed = Arc::new(tokio::sync::Notify::new());
         let held = Arc::new(tokio::sync::Semaphore::new(0));
         let hanging = Writes::over_log(
             Arc::new(HoldsAfterTheCommit {
@@ -1308,8 +1264,7 @@ mod tests {
                 held: held.clone(),
             }),
             Clock::Real,
-        )
-        .serialised_by(harness.writer().serial());
+        );
 
         let marge = EntityId("person:marge".into());
         let call = {
@@ -1320,17 +1275,13 @@ mod tests {
                     .await
             })
         };
-        for _ in 0..1000 {
-            if landed.load(Ordering::SeqCst) >= 1 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(landed.load(Ordering::SeqCst), 1, "the batch is on the log");
+        tokio::time::timeout(std::time::Duration::from_secs(30), landed.notified())
+            .await
+            .expect("the batch is on the log");
         call.abort();
         let _ = call.await;
         held.add_permits(1);
-        harness.writer().run(async {}).await;
+        harness.writer().drain().await;
 
         let found = |hits: &[Hit]| {
             hits.iter().any(|hit| {
@@ -1338,17 +1289,10 @@ mod tests {
                     .is_some_and(|thing| thing.id.as_str() == "person:marge")
             })
         };
-        let mut hits = Vec::new();
-        for _ in 0..50 {
-            hits = retrieval
-                .search(&SearchQuery::text("Marge"))
-                .await
-                .expect("search ok");
-            if found(&hits) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        let hits = retrieval
+            .search(&SearchQuery::text("Marge"))
+            .await
+            .expect("search ok");
         assert!(
             found(&hits),
             "a search finds the write whose caller was dropped: {hits:?}"

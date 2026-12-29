@@ -6,7 +6,7 @@ use super::{FORMER, Key, NAME, Text, Words, hits, name_forms, stems};
 use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
 use crate::log::mail::Post;
-use crate::log::projection::FamilyView;
+use crate::log::projection::Memory;
 use crate::mailbox::MessageId;
 use crate::mailbox::visibility::MessageVisibility;
 use crate::memory::search::relevance::{self, Rank};
@@ -23,7 +23,7 @@ thread_local! {
 /// A question, with the things it names found once.
 struct Asked<'a> {
     query: &'a SearchQuery,
-    view: FamilyView<'a>,
+    view: &'a Memory,
     /// The thing its claims are about. None when it names one that is not there.
     subject: Option<Option<&'a ObjectId>>,
     /// The texts that may draw the edge it names.
@@ -34,7 +34,7 @@ impl Words {
     /// **The best hits and how many there are**, all from this one moment.
     pub(crate) fn page(
         &self,
-        view: FamilyView<'_>,
+        view: &Memory,
         query: &SearchQuery,
     ) -> Result<RankedPage, MemoryError> {
         query.validate()?;
@@ -42,7 +42,7 @@ impl Words {
         if kinds::all().is_empty() {
             return Err(MemoryError::KindsNeverLoaded { attempted: None });
         }
-        let claims = view.claims;
+        let claims = &view.claims;
         let asked = Asked {
             query,
             view,
@@ -93,12 +93,7 @@ impl Words {
 
     /// **The best few in their order**: the better rank first, and texts of one rank by what they
     /// are. That is asked only of those that rank with the last one kept or above it.
-    pub(super) fn best(
-        &self,
-        view: FamilyView<'_>,
-        mut found: Vec<(Rank, u32)>,
-        most: usize,
-    ) -> Vec<u32> {
+    pub(super) fn best(&self, view: &Memory, mut found: Vec<(Rank, u32)>, most: usize) -> Vec<u32> {
         if (1..found.len()).contains(&most) {
             let (_, (last, _), _) =
                 found.select_nth_unstable_by(most - 1, |a, b| relevance::compare(&b.0, &a.0));
@@ -241,7 +236,7 @@ impl Words {
 
     /// **Whether the question lets a text in**, with what kind of an answer it is and its day.
     fn lets_in(&self, asked: &Asked<'_>, key: &Key, text: &Text) -> Option<(u64, u64)> {
-        let (query, claims) = (asked.query, asked.view.claims);
+        let (query, claims) = (asked.query, &asked.view.claims);
         let of_kind = |object: &ObjectId| {
             let kind = || claims.own_handle(object).and_then(|handle| handle.kind());
             query.kind.is_none() || kind() == query.kind
@@ -294,7 +289,7 @@ impl Words {
     /// **The things the question names outright**, strongest first, by the write guard's own
     /// rule, so "the same name" means one thing here. A name with a slip in it names nothing.
     fn named_outright(&self, asked: &Asked<'_>) -> Vec<Key> {
-        let (query, claims) = (asked.query, asked.view.claims);
+        let (query, claims) = (asked.query, &asked.view.claims);
         let Some(text) = query.terms().filter(|_| !query.is_fact_scoped()) else {
             return Vec::new();
         };
@@ -328,7 +323,7 @@ impl Words {
 }
 
 /// When a message was sent, as a rank's day.
-fn sent(view: FamilyView<'_>, id: &MessageId) -> u64 {
+fn sent(view: &Memory, id: &MessageId) -> u64 {
     let letter = view.mail.letter(id);
     letter.map_or(0, |letter| {
         u64::try_from(letter.posted.sent_at.as_microsecond()).unwrap_or(0)

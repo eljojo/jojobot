@@ -33,10 +33,9 @@ pub async fn replayed_reads(pool: &sqlx::MySqlPool) -> Reads {
             }
         }
     }
-    Reads::new(
-        std::sync::Arc::new(std::sync::Mutex::new(state)),
-        std::sync::Arc::new(|| Ok(())),
-    )
+    Reads::new(std::sync::Arc::new(
+        jojobot_domain::log::testing::Unlogged::of(state),
+    ))
 }
 
 pub struct ReplayProbe<'a> {

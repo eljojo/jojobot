@@ -2628,17 +2628,17 @@ fn replay_events(events: &[Event<ClaimEvent>]) -> State {
     State::replay(events)
 }
 
-/// **Reads serves the kinds the State holds, and refuses through a closed gate.**
+/// **Reads serves the kinds the State holds.**
 #[tokio::test]
-async fn reads_serves_the_declared_kinds_of_the_state_and_refuses_when_the_gate_is_closed() {
-    use std::sync::{Arc, Mutex};
+async fn reads_serves_the_declared_kinds_of_the_state() {
     let table: Vec<(String, Origin)> = Vec::new();
-    let held = Arc::new(Mutex::new(replay_events(&reconcile_kinds(
+    let held = replay_events(&reconcile_kinds(
         &State::default(),
         &["person", "thing"],
         &table,
-    ))));
-    let open = crate::log::claims::Reads::new(held.clone(), Arc::new(|| Ok(())));
+    ));
+    let held = crate::log::testing::Unlogged::of(held);
+    let open = crate::log::claims::Reads::new(std::sync::Arc::new(held));
     assert_eq!(
         open.declared_kinds(),
         vec![

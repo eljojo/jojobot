@@ -77,8 +77,9 @@ async fn the_stack_the_binary_builds_names_the_claim_a_survivor_cannot_serve_and
         )
         .await
         .unwrap();
-    jojobot_adapters::testing::plant_claim_event(server.pool(), "stray-claim", &stray).await;
+    // The log takes one writer, so the fixture lets go of it before the claim is planted.
     drop(fixture);
+    jojobot_adapters::testing::plant_claim_event(server.pool(), "stray-claim", &stray).await;
     server.stop().await;
 
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)

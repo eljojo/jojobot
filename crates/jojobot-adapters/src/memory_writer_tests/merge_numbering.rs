@@ -27,23 +27,18 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
     migrate::run(&pool).await.expect("the schema");
     let opened = crate::testing::TestStore::open(&pool).await;
 
-    let folded = opened.into_folded();
-    let setup = Writes::over_log(
-        folded.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(folded.writer().serial());
+    let folded = opened.writer();
+    let setup = folded.writes(jojobot_domain::clock::Clock::Real);
     let (request, one, two, manager) =
         a_request_and_two_notes_that_each_change_its_spec(&setup).await;
 
     let pause = std::sync::Arc::new(MergePause::default());
     let port = std::sync::Arc::new(PausedMerge {
-        port: folded.writer().family_port(),
+        port: std::sync::Arc::new(folded.clone()),
         pause: pause.clone(),
     });
     let writes =
-        jojobot_domain::log::claims::Writes::over_log(port, jojobot_domain::clock::Clock::Real)
-            .serialised_by(folded.writer().serial());
+        jojobot_domain::log::claims::Writes::over_log(port, jojobot_domain::clock::Clock::Real);
     let reads = folded.reads();
     let day = jiff::civil::date(2026, 10, 4);
     let first = writes.merge(&one, &request, None, day, &manager, None);
@@ -89,29 +84,27 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
 
 // Pause after the decision reaches submit, while the writer still owns the job.
 struct PausedMerge {
-    port: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    port: std::sync::Arc<dyn jojobot_domain::log::projection::Keeper>,
     pause: std::sync::Arc<MergePause>,
 }
 
-impl jojobot_domain::log::projection::FamilyLender for PausedMerge {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.port.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for PausedMerge {
-    fn needs_the_writer(&self) -> bool {
-        self.port.needs_the_writer()
+impl jojobot_domain::log::projection::Keeper for PausedMerge {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        self.port.now()
     }
-
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.pause
-            .entries
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.port.settle().await
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        let pause = self.pause.clone();
+        self.port.queued(Box::pin(async move {
+            pause
+                .entries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            work.await
+        }))
     }
-
     async fn submit(
         &self,
         members: Vec<jojobot_domain::log::projection::Member>,

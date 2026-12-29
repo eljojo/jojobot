@@ -815,7 +815,7 @@ fn own_settings(
     let Some(runs) = runs else {
         return Ok(None);
     };
-    let writers = jojobot_domain::log::claims::job::run_bots(&turn.before, runs.clone());
+    let writers = jojobot_domain::log::claims::job::run_bots(turn.before, runs.clone());
     let own = runs.iter().all(|run| writers.get(run) == turn.bot());
     Ok(own.then_some(address))
 }

@@ -42,7 +42,7 @@ pub async fn finish_or_abandon(mut task: JoinHandle<()>, grace: Duration) -> End
 pub async fn finish_writer_then_stop(
     writer: &jojobot_adapters::writer::Writer,
     bound: Duration,
-    last: impl std::future::Future<Output = ()> + Send + 'static,
+    last: jojobot_domain::log::projection::Work,
     stop: impl std::future::Future<Output = ()>,
 ) -> Ended {
     let ended = match tokio::time::timeout(bound, writer.finish(last)).await {
@@ -103,6 +103,12 @@ mod tests {
         (kept, tracing::subscriber::set_default(subscriber))
     }
 
+    async fn a_writer() -> jojobot_adapters::writer::Writer {
+        let log = std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let writer = jojobot_adapters::writer::Writer::open(log, None).await;
+        writer.expect("an empty log opens")
+    }
+
     /// **A task that ends inside the grace is waited for and reports finished**,
     /// with its work done.
     #[tokio::test]
@@ -146,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn a_final_job_past_its_bound_is_cut_and_the_store_still_stops() {
         let (log, _subscriber) = capture();
-        let writer = jojobot_adapters::writer::Writer::default();
+        let writer = a_writer().await;
         let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stopped.clone();
         let ended = tokio::time::timeout(
@@ -154,7 +160,7 @@ mod tests {
             finish_writer_then_stop(
                 &writer,
                 Duration::from_millis(100),
-                std::future::pending::<()>(),
+                Box::pin(std::future::pending::<()>()),
                 async move { stopping.store(true, std::sync::atomic::Ordering::SeqCst) },
             ),
         )
@@ -180,7 +186,7 @@ mod tests {
     #[tokio::test]
     async fn a_final_job_inside_its_bound_runs_and_the_store_stops_after_it() {
         let (log, _subscriber) = capture();
-        let writer = jojobot_adapters::writer::Writer::default();
+        let writer = a_writer().await;
         let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let running = ran.clone();
         let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -188,7 +194,7 @@ mod tests {
         let ended = finish_writer_then_stop(
             &writer,
             Duration::from_secs(30),
-            async move { running.store(true, std::sync::atomic::Ordering::SeqCst) },
+            Box::pin(async move { running.store(true, std::sync::atomic::Ordering::SeqCst) }),
             async move {
                 assert!(
                     seen_ran.load(std::sync::atomic::Ordering::SeqCst),

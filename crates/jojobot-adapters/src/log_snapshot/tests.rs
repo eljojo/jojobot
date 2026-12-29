@@ -109,7 +109,7 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     }
     append(&log, "mail-alpha", members).await;
     let replayed = boot(&log).await.unwrap();
-    let serialized = serde_json::to_value(&replayed.replica.projection).unwrap();
+    let serialized = serde_json::to_value(&replayed.0).unwrap();
     let mail: jojobot_domain::log::mail::State = serde_json::from_value(
         serialized
             .get("mail")
@@ -126,12 +126,9 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .unwrap();
+    assert_eq!(reason_of(&log).await, None, "the snapshot is used");
     let restored = boot(&log).await.unwrap();
-    assert!(restored.report.from_snapshot);
-    assert_eq!(
-        serde_json::to_value(&restored.replica.projection).unwrap(),
-        serialized
-    );
+    assert_eq!(serde_json::to_value(&restored.0).unwrap(), serialized);
 }
 
 async fn prefix(log: &dyn LogStore, run: &str) {
@@ -233,7 +230,7 @@ impl LogStore for ReadLog {
     }
 }
 
-fn projection(state: &State) -> Vec<u8> {
+fn projection(state: &Memory) -> Vec<u8> {
     serde_json::to_vec(state).unwrap()
 }
 
@@ -243,7 +240,7 @@ async fn compressed_snapshots_restore_and_replay_when_damaged() {
     let log = InMemoryLog::default();
     prefix(&log, "homer").await;
     let replayed = boot(&log).await.unwrap();
-    let expected = projection(&replayed.replica.projection);
+    let expected = projection(&replayed.0);
     // Both replay publication and publication from the serving State use the format.
     for serving in [false, true] {
         if serving {
@@ -257,9 +254,9 @@ async fn compressed_snapshots_restore_and_replay_when_damaged() {
             "snapshot is not compressed"
         );
         assert_eq!(good.snapshot_format_version, 2);
+        assert_eq!(reason_of(&log).await, None, "the snapshot is used");
         let restored = boot(&log).await.unwrap();
-        assert!(restored.report.from_snapshot);
-        assert_eq!(projection(&restored.replica.projection), expected);
+        assert_eq!(projection(&restored.0), expected);
 
         for (damage, reason) in [
             (0, Skip::Length),
@@ -280,8 +277,7 @@ async fn compressed_snapshots_restore_and_replay_when_damaged() {
             log.replace_snapshot(Some(broken));
             assert_eq!(reason_of(&log).await, Some(reason));
             let recovered = boot(&log).await.unwrap();
-            assert!(!recovered.report.from_snapshot);
-            assert_eq!(projection(&recovered.replica.projection), expected);
+            assert_eq!(projection(&recovered.0), expected);
         }
         log.replace_snapshot(Some(good));
     }
@@ -293,7 +289,7 @@ async fn snapshot_format_levels_keep_shape_changes_and_damage_distinct() {
     let _counting = FINGERPRINT_SKIPS.lock().await;
     let log = InMemoryLog::default();
     prefix(&log, "homer").await;
-    let expected = projection(&boot(&log).await.unwrap().replica.projection);
+    let expected = projection(&boot(&log).await.unwrap().0);
     let good = log.load_snapshot().await.unwrap().unwrap();
     for (format, fingerprint, reason, level) in [
         (1, PROJECTION_FINGERPRINT ^ 1, "fingerprint", "INFO"),
@@ -311,8 +307,8 @@ async fn snapshot_format_levels_keep_shape_changes_and_damage_distinct() {
             .with_max_level(tracing::Level::INFO)
             .finish();
         let replayed = boot(&log).with_subscriber(subscriber).await.unwrap();
-        assert!(!replayed.report.from_snapshot);
-        assert_eq!(projection(&replayed.replica.projection), expected);
+        assert!(captured.text().contains("from_snapshot=false"));
+        assert_eq!(projection(&replayed.0), expected);
         let said = captured.text();
         let reasons: Vec<_> = said
             .lines()
@@ -350,22 +346,10 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         no_snapshot.positions.lock().unwrap().first(),
         Some(&Position(0))
     );
-    assert!(
-        !full
-            .replica
-            .projection
-            .teaching
-            .told(&RunId("homer".into()), "claims")
-    );
-    assert!(
-        full.replica
-            .projection
-            .teaching
-            .told(&RunId("marge".into()), "mail")
-    );
+    assert!(!full.0.teaching.told(&RunId("homer".into()), "claims"));
+    assert!(full.0.teaching.told(&RunId("marge".into()), "mail"));
     assert_eq!(
-        full.replica
-            .projection
+        full.0
             .ledger
             .lookup(
                 &request().key.actor,
@@ -377,7 +361,7 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
             .as_deref(),
         Some("beta")
     );
-    let expected = projection(&full.replica.projection);
+    let expected = projection(&full.0);
     let wire: serde_json::Value =
         serde_json::from_slice(&zstd::stream::decode_all(&good.blob[..]).unwrap()).unwrap();
     assert!(
@@ -391,8 +375,8 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         ..ReadLog::default()
     };
     let from_snapshot = boot(&read).await.unwrap();
-    assert_eq!(projection(&from_snapshot.replica.projection), expected);
-    assert_eq!(from_snapshot.replica.applied, full.replica.applied);
+    assert_eq!(projection(&from_snapshot.0), expected);
+    assert_eq!(from_snapshot.0.position, full.0.position);
     assert_eq!(
         read.positions.lock().unwrap()[..2],
         [Position(good.covered_position.0 - 1), good.covered_position]
@@ -456,11 +440,7 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
             ..ReadLog::default()
         };
         let restored = boot(&read).await.unwrap();
-        assert_eq!(
-            projection(&restored.replica.projection),
-            expected,
-            "discard row {row}"
-        );
+        assert_eq!(projection(&restored.0), expected, "discard row {row}");
         assert!(
             read.positions.lock().unwrap().contains(&Position(0)),
             "discard row {row} must replay"
@@ -477,10 +457,7 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         log: log.clone(),
         ..ReadLog::default()
     };
-    assert_eq!(
-        projection(&boot(&read).await.unwrap().replica.projection),
-        expected
-    );
+    assert_eq!(projection(&boot(&read).await.unwrap().0), expected);
     assert!(!read.positions.lock().unwrap().contains(&Position(0)));
     assert_eq!(
         log.store_snapshot(&good).await,
@@ -495,7 +472,7 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .unwrap();
-    assert_eq!(boot(&log).await.unwrap().replica.applied, Position(0));
+    assert_eq!(boot(&log).await.unwrap().0.position, Position(0));
     prefix(&log, "homer").await;
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
@@ -509,7 +486,7 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
 
     let mut projections = Vec::new();
     for reverse in [false, true] {
-        let mut state = State::default();
+        let mut state = Memory::default();
         let mut keys: Vec<_> = (0..16).collect();
         if reverse {
             keys.reverse();
@@ -544,41 +521,28 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
     use crate::dolt::Dolt;
     use crate::dolt_log::DoltLog;
     use crate::testing::{Scratch, free_port, migrated_database};
-    use crate::writer::Writer;
 
     let scratch = Scratch::new("snapshot-boot");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
-    let writer = Writer::default();
-    let log = DoltLog::open(pool.clone(), writer.clone()).await.unwrap();
+    let log = DoltLog::open(pool.clone()).await.unwrap();
     prefix(&log, "homer").await;
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .unwrap();
     tail(&log).await;
-    let reopened = DoltLog::open(pool, writer.clone()).await.unwrap();
+    drop(log);
+    let reopened = DoltLog::open(pool).await.unwrap();
     let restored = boot(&reopened).await.unwrap();
-    let mut full = Boot::empty();
+    let mut full = Memory::default();
     for batch in reopened.read_from(Position(0), 256).await.unwrap() {
-        full.replica
-            .apply(&StoredBatch::read(&batch).unwrap())
-            .unwrap();
+        crate::writer::read_into(&mut full, &batch).unwrap();
     }
-    assert_eq!(
-        projection(&restored.replica.projection),
-        projection(&full.replica.projection)
-    );
-    assert!(
-        restored
-            .replica
-            .projection
-            .teaching
-            .told(&RunId("marge".into()), "mail")
-    );
+    assert_eq!(projection(&restored.0), projection(&full));
+    assert!(restored.0.teaching.told(&RunId("marge".into()), "mail"));
     assert_eq!(
         restored
-            .replica
-            .projection
+            .0
             .ledger
             .lookup(
                 &request().key.actor,
@@ -591,8 +555,6 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
         Some("beta")
     );
     drop(reopened);
-    drop(log);
-    writer.drain().await;
     server.stop().await;
 }
 
@@ -650,7 +612,7 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
         .await
         .unwrap()
         .expect("the snapshot is used");
-    let declarations = restored.replica.projection.claims.declared_types();
+    let declarations = restored.0.claims.declared_types();
     assert_eq!(
         declarations,
         vec![DeclaredType {
@@ -933,12 +895,9 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
     };
     prefix(&log, "homer").await;
     tail(&log).await;
-    let mut expected = Boot::empty();
+    let mut expected = Memory::default();
     for batch in log.read_from(Position(0), 256).await.unwrap() {
-        expected
-            .replica
-            .apply(&StoredBatch::read(&batch).unwrap())
-            .unwrap();
+        crate::writer::read_into(&mut expected, &batch).unwrap();
     }
     let captured = crate::log_capture::Captured::default();
     let subscriber = tracing_subscriber::fmt()
@@ -947,12 +906,9 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
         .with_max_level(tracing::Level::INFO)
         .finish();
     let boot = boot(&log).with_subscriber(subscriber).await.unwrap();
-    assert_eq!(
-        projection(&boot.replica.projection),
-        projection(&expected.replica.projection)
-    );
-    assert_eq!(boot.replica.applied, Position(6));
-    assert_eq!(credited(&boot.report), Position(0));
+    assert_eq!(projection(&boot.0), projection(&expected));
+    assert_eq!(boot.0.position, Position(6));
+    assert_eq!(boot.1, Position(0));
     assert!(log.load_snapshot().await.unwrap().is_none());
     let said = captured.text();
     assert!(

@@ -3,16 +3,7 @@
 
 use super::*;
 use jojobot_domain::log::claims::Reads;
-use jojobot_domain::log::projection::{FamilyImage, FamilyLender, FamilyView};
-
-struct EmptyMemory;
-
-impl FamilyLender for EmptyMemory {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        read(FamilyImage::default().view());
-        true
-    }
-}
+use jojobot_domain::log::testing::Unlogged;
 
 /// One session, and how each thing stands.
 struct Run {
@@ -38,7 +29,7 @@ impl Run {
 
     /// Hand an answer over, and hold what it showed.
     fn is_handed(&mut self, verb: &str, reship: bool, mut answer: Value) -> Value {
-        let empty = Reads::new(Arc::new(EmptyMemory), Arc::new(|| Ok(())));
+        let empty = Reads::new(Arc::new(Unlogged::of(Default::default())));
         let shelf = Shelf {
             now: empty.moment(Timestamp::now(), None).expect("a moment"),
             session: self.session.clone(),

@@ -42,12 +42,8 @@ async fn a_restore_and_its_history_claim_land_together() {
 
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.writer().serial());
+        .writer();
+    let writes = writer.writes(jojobot_domain::clock::Clock::Real);
     let memory = writer.reads();
     let kappa = EntityId("work:kappa".to_string());
     writes

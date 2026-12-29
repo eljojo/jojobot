@@ -5,28 +5,31 @@ use super::{Index, Words};
 use crate::log::claims::ClaimEvent;
 use crate::log::claims::tests::{Thing, apply, state_of};
 use crate::log::mail::{MailEvent, Posted, Sender};
-use crate::log::projection::FamilyImage;
+use crate::log::projection::Memory;
 use crate::log::sessions::{SessionEvent, Started};
 use crate::log::{ObjectId, RecordId, RunId, SessionCardId};
 use crate::mailbox::MessageId;
 use crate::memory::search::{Found, Hit, SearchQuery};
 use crate::session::EntryId;
 
-fn holding(handles: &[&'static str]) -> FamilyImage {
+fn holding(handles: &[&'static str]) -> Memory {
     let things = handles.iter().map(|handle| Thing {
         handle,
         ..Thing::default()
     });
-    FamilyImage::of_claims(state_of(&things.collect::<Vec<_>>()))
+    Memory {
+        claims: state_of(&things.collect::<Vec<_>>()),
+        ..Memory::default()
+    }
 }
 
 /// The claims that say "holds", as many as `limit`, and how many there are.
-fn found(words: &Words, held: &FamilyImage, limit: usize) -> (Vec<String>, usize) {
+fn found(words: &Words, held: &Memory, limit: usize) -> (Vec<String>, usize) {
     let query = SearchQuery {
         limit: Some(limit),
         ..SearchQuery::text("holds")
     };
-    let page = words.page(held.view(), &query).expect("the search answers");
+    let page = words.page(held, &query).expect("the search answers");
     let address = |hit: &Hit| match &hit.found {
         Found::Claim(fact) => fact.address().to_string(),
         other => panic!("only claims say it: {other:?}"),
@@ -38,13 +41,13 @@ fn found(words: &Words, held: &FamilyImage, limit: usize) -> (Vec<String>, usize
 fn a_question_does_not_wait_for_one_that_still_reads() {
     let held = holding(&["work:alpha"]);
     let index = Index::default();
-    let (reading, texts) = index.at(held.view());
+    let (reading, texts) = index.at(&held);
     assert!(texts > 0, "the first question reads every text");
     std::thread::scope(|scope| {
         let (answered, waits) = mpsc::channel();
         let (index, held) = (&index, &held);
         scope.spawn(move || {
-            let (words, texts) = index.at(held.view());
+            let (words, texts) = index.at(held);
             answered.send((found(&words, held, 5).1, texts))
         });
         let beside = waits.recv_timeout(Duration::from_secs(20));
@@ -61,7 +64,7 @@ fn each_moment_is_answered_from_its_own_words() {
     );
     let index = Index::default();
     for (held, total) in [(&before, 1), (&after, 2), (&before, 1)] {
-        let (words, _) = index.at(held.view());
+        let (words, _) = index.at(held);
         assert_eq!(found(&words, held, 5).1, total);
     }
 }
@@ -152,8 +155,8 @@ fn a_change_of_each_part_is_read_by_the_next_question() {
     ];
     for (what, now) in moments {
         let index = Index::default();
-        drop(index.at(held.view()));
-        assert!(index.at(now.view()).1 > 0, "{what} is not read");
+        drop(index.at(&held));
+        assert!(index.at(&now).1 > 0, "{what} is not read");
     }
 }
 
@@ -161,7 +164,7 @@ fn a_change_of_each_part_is_read_by_the_next_question() {
 fn an_index_left_half_read_is_begun_again() {
     let held = holding(&["work:alpha"]);
     let index = Index::default();
-    drop(index.at(held.view()));
+    drop(index.at(&held));
     std::thread::scope(|scope| {
         let failed = scope.spawn(|| {
             let _words = index.words.write();
@@ -169,7 +172,7 @@ fn an_index_left_half_read_is_begun_again() {
         });
         assert!(failed.join().is_err());
     });
-    let (words, texts) = index.at(held.view());
+    let (words, texts) = index.at(&held);
     assert!(texts > 0, "every text is read again");
     assert_eq!(found(&words, &held, 5).1, 1);
 }
@@ -178,9 +181,9 @@ fn an_index_left_half_read_is_begun_again() {
 fn of_hits_that_rank_alike_the_first_addresses_are_kept() {
     // The first by address is the last that was read.
     let index = Index::default();
-    drop(index.at(holding(&["work:delta", "work:beta", "work:gamma"]).view()));
+    drop(index.at(&holding(&["work:delta", "work:beta", "work:gamma"])));
     let held = holding(&["work:delta", "work:beta", "work:gamma", "work:alpha"]);
-    let (words, _) = index.at(held.view());
+    let (words, _) = index.at(&held);
     let first = ["work:alpha#f1", "work:beta#f1"].map(String::from);
     assert_eq!(found(&words, &held, 2), (first.to_vec(), 4));
 }

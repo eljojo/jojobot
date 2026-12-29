@@ -115,34 +115,6 @@ fn has(
     })
 }
 
-/// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 24] = [
-    "admit_behind",
-    "admit_import",
-    "applied",
-    "apply",
-    "behind",
-    "boot_report",
-    "catch_up_apply",
-    "catch_up_cursor",
-    "catch_up_finish",
-    "catch_up_reset",
-    "claims_settle_apply",
-    "claims_settle",
-    "claims_settle_cursor",
-    "claims_settle_finish",
-    "commit_head",
-    "commit_unknown",
-    "import_check",
-    "import_plan",
-    "members_check",
-    "served_read",
-    "session_mark",
-    "settle",
-    "snapshot",
-    "staged_unknown",
-];
-
 /// The values the `rail` label of the store operation series can take.
 const STORE_RAILS: [&str; 4] = ["memory", "mailboxes", "requests", "bookkeeping"];
 
@@ -314,7 +286,6 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 }
                 "outcome" => ends.contains(value.as_str()),
                 "rail" => STORE_RAILS.contains(&value.as_str()),
-                "site" => SEAM_SITES.contains(&value.as_str()),
                 "operation" => {
                     use jojobot_domain::log::watch::Operation;
                     Operation::ALL.iter().any(|op| op.as_str() == value)
@@ -351,24 +322,6 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         }
     }
 
-    for family in [
-        "jojobot_seam_lock_wait_seconds",
-        "jojobot_seam_lock_hold_seconds",
-    ] {
-        // The sites a served write and a served read pass through.
-        for site in [
-            "admit_behind",
-            "admit_import",
-            "apply",
-            "claims_settle",
-            "commit_head",
-            "members_check",
-            "served_read",
-            "session_mark",
-        ] {
-            assert!(has(&all, family, &[("site", site)]), "{site}: {text}");
-        }
-    }
     assert!(has(&all, "jojobot_build", &[]), "{text}");
     let silent: Vec<_> = STORE_RAILS
         .into_iter()

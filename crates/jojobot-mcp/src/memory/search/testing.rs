@@ -1,7 +1,7 @@
 //! Gather search notes through the served verb.
 
 use super::*;
-use crate::harness::{handler, handler_staged, json_of};
+use crate::harness::{handler, json_of};
 
 pub(crate) async fn search_body(handler: &Jojobot, args: Value) -> Value {
     json_of(&handler.call("search", args).await.expect("search answers"))
@@ -51,18 +51,6 @@ pub(crate) async fn coverage_notes() -> Vec<(String, String)> {
     found.push((
         "search's mail note (searched)".into(),
         answered["mail"].to_string(),
-    ));
-
-    let (unsettled, world) = handler_staged();
-    // A queued job can settle a real append before search reads its coverage.
-    world.writer().set_behind(true);
-    let answered = search_body(&unsettled, json!({"query": "damper"})).await;
-    world.writer().set_behind(false);
-    assert_eq!(answered["memory"]["behind"], "unsettled", "{answered}");
-    assert!(answered["memory"]["note"].is_string(), "{answered}");
-    found.push((
-        "search's memory note (unsettled)".into(),
-        answered["memory"].to_string(),
     ));
     found
 }

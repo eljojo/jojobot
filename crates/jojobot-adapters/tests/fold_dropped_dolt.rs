@@ -11,39 +11,35 @@
 
 use jojobot_domain::testing::*;
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use jiff::civil::date;
-use jojobot_adapters::replica::StoredBatch;
 use jojobot_adapters::testing::{TestStore, booted, claims_events, shared_database};
-use jojobot_adapters::writer::publish::Subscriber;
+use jojobot_adapters::writer::Subscriber;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, State, Writes};
-use jojobot_domain::log::projection::FamilyPort;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, Override};
 
 /// A port that holds every commit after it landed, until the case lets it go.
 struct HoldsAfterTheCommit {
-    inner: Arc<dyn FamilyPort>,
+    inner: Arc<dyn Keeper>,
     landed: Arc<AtomicUsize>,
     held: Arc<tokio::sync::Semaphore>,
 }
 
-impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for HoldsAfterTheCommit {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
     async fn submit(
         &self,
@@ -65,10 +61,9 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
 #[derive(Default)]
 struct Told(AtomicUsize);
 
-#[async_trait::async_trait]
 impl Subscriber for Told {
-    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
-        self.0.fetch_add(batches.len(), Ordering::SeqCst);
+    fn applied(&self, _: &[jojobot_domain::log::projection::Member]) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -94,16 +89,15 @@ impl World {
         let held = Arc::new(tokio::sync::Semaphore::new(0));
         let writer = store.writer();
         let told = Arc::new(Told::default());
-        writer.subscribe_borrowed(Arc::downgrade(&told) as _);
+        writer.subscribe(Arc::downgrade(&told) as _);
         let hanging = Writes::over_log(
             Arc::new(HoldsAfterTheCommit {
-                inner: writer.family_port(),
+                inner: std::sync::Arc::new(writer.clone()),
                 landed: landed.clone(),
                 held: held.clone(),
             }),
             Clock::Real,
-        )
-        .serialised_by(writer.serial());
+        );
         World {
             pool,
             told,
@@ -169,10 +163,9 @@ impl World {
             events.len() > events_before,
             "{verb}: the batch is on the log"
         );
-        let replayed = Reads::new(
-            Arc::new(Mutex::new(State::replay(events.iter()))),
-            Arc::new(|| Ok(())),
-        );
+        let replayed = Reads::new(Arc::new(jojobot_domain::log::testing::Unlogged::of(
+            State::replay(events.iter()),
+        )));
         let live = served(&self.store.reads).await;
         assert_eq!(
             live,

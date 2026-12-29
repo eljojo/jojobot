@@ -29,7 +29,7 @@ use jojobot_domain::teaching::events::TeachingEvent;
 use crate::claims_log::codec_tests as claims;
 use crate::codec::tests as mail;
 use crate::codec::{decode, encode};
-use crate::ledger_log::tests as ledger;
+use crate::ledger_codec_tests as ledger;
 
 const FROZEN: &str = include_str!("codec_frozen.json");
 

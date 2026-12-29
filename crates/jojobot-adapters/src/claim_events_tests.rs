@@ -2,7 +2,6 @@
 //! the seam holds answers what the store answers for the claim it touched.
 
 use jiff::civil::date;
-use jojobot_domain::log::LogStore;
 use jojobot_domain::log::Position;
 use jojobot_domain::memory::{EntityId, FactId, FieldBacking, NewEntity, Provenance, Standing};
 use jojobot_domain::request::{self, Request, RequestId, Scope};
@@ -32,33 +31,28 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool) {
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     // The thing is added by the writer, so the State holds it: an edit is decided
     // over the State and finds nothing a bare add left behind.
-    let writer = Writer::default();
-    crate::testing::open_seam(&writer, &pool).await;
-    let adding = jojobot_domain::log::claims::Writes::over_log(
-        writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
-    writer
-        .run(async move {
-            adding
-                .add_entity(NewEntity::new(
-                    EntityId("person:homer".into()),
-                    "Homer",
-                    "fixture",
-                ))
-                .await
-                .expect("add")
-                .written()
-                .expect("written");
-        })
-        .await;
+
+    let writer = crate::testing::writer_over(&pool).await;
+    let adding = writer.writes(jojobot_domain::clock::Clock::Real);
+    async move {
+        adding
+            .add_entity(NewEntity::new(
+                EntityId("person:homer".into()),
+                "Homer",
+                "fixture",
+            ))
+            .await
+            .expect("add")
+            .written()
+            .expect("written");
+    }
+    .await;
     (scratch, server, writer, pool)
 }
 
 #[derive(Clone)]
 struct Store {
-    _folded: std::sync::Arc<crate::served_state::ServedState>,
+    _folded: std::sync::Arc<crate::writer::Writer>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
@@ -66,14 +60,11 @@ struct Store {
 async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPool) {
     let (scratch, server, writer, pool) = world(name).await;
     let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
-    let folded = std::sync::Arc::new(crate::served_state::ServedState::over(writer.clone()));
+    let folded = std::sync::Arc::new(writer.clone());
     let store = Store {
-        writes: jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial())
-        .with_lease_home(std::sync::Arc::new(home)),
+        writes: writer
+            .writes(jojobot_domain::clock::Clock::Real)
+            .with_lease_home(std::sync::Arc::new(home)),
         reads: folded.reads(),
         _folded: folded,
     };
@@ -81,14 +72,11 @@ async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPo
 }
 
 async fn as_request<T: Send + 'static>(
-    writer: &Writer,
     id: &str,
     job: impl std::future::Future<Output = T> + Send + 'static,
 ) -> T {
     let scope = scope(id);
-    writer
-        .run(async move { request::within(scope, job).await })
-        .await
+    async move { request::within(scope, job).await }.await
 }
 
 /// **A claim's own label, changed by a rewrite, is changed in the State**: a
@@ -102,7 +90,6 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "keep every reply short", date(2026, 9, 1));
@@ -121,19 +108,14 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
     };
     // The thing was filed by the log, so the State names its object.
     let key = writer
-        .seam()
-        .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(homer.as_str()).cloned())
         .expect("the State holds the thing");
-    let seam = writer.seam().expect("the seam opened with the first begin");
-    let seats = |seam: &std::sync::Arc<crate::ledger_seam::Seam>| {
-        seam.read_claims(|state| state.starred_rules(&key).len())
-    };
+    let seam = writer.clone();
+    let seats = |seam: &Writer| seam.read_claims(|state| state.starred_rules(&key).len());
     assert_eq!(seats(&seam), 1, "the captured claim is starred");
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -162,13 +144,12 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
 /// revises it.
 #[tokio::test]
 async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-revised").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-revised").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "eats donuts", date(2026, 9, 1));
@@ -188,7 +169,6 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -209,7 +189,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         .await;
     }
 
-    let seam = writer.seam().expect("the seam opened with the first begin");
+    let seam = writer.clone();
     let (content, revisions) = seam.read_claims(|state| {
         let located = state
             .claim_at(&made.to_string())
@@ -221,11 +201,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
     });
     assert_eq!(content, "eats donuts daily");
     assert_eq!(revisions, 1, "the second write revised the record");
-    let batches = writer
-        .shared_log(&pool)
-        .read_from(Position(0), 10)
-        .await
-        .unwrap();
+    let batches = writer.log().read_from(Position(0), 10).await.unwrap();
     // The import the world opened with, which holds what the build ships, the thing
     // the world added, and one batch for each request.
     assert_eq!(batches.len(), 4, "one batch for each request");
@@ -244,7 +220,6 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "eats donuts", date(2026, 9, 1));
@@ -269,7 +244,6 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -297,13 +271,10 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
 
     // The thing was filed by the log, so the State names its object.
     let key = writer
-        .seam()
-        .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(homer.as_str()).cloned())
         .expect("the State holds the thing");
     let declared = memory.reads.declared_types();
-    let seam = writer.seam().expect("the seam opened with the first begin");
-    let (held, ages, backing) = seam.read_claims(|state| {
+    let (held, ages, backing) = writer.read_claims(|state| {
         (
             state.fields(&key, &declared),
             state.held_since(&key, &declared),
@@ -325,20 +296,16 @@ async fn the_keys_a_claim_sets_are_held_by_the_state() {
 async fn agrees(
     memory: &Store,
     writer: &Writer,
-    pool: &sqlx::MySqlPool,
     thing: &EntityId,
     expected: &[(&str, &str, &FactId)],
 ) -> std::collections::BTreeMap<String, String> {
     use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
 
     let key = writer
-        .seam()
-        .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(thing.as_str()).cloned())
         .expect("the State holds the thing");
     let declared = memory.reads.declared_types();
-    let seam = writer.seam().expect("the seam opened with the first begin");
-    let (held, ages, backing) = seam.read_claims(|state| {
+    let (held, ages, backing) = writer.read_claims(|state| {
         (
             state.fields(&key, &declared),
             state.held_since(&key, &declared),
@@ -349,7 +316,7 @@ async fn agrees(
     let served = memory.reads.field_ages(thing).expect("the served ages");
     let served_backing = memory.reads.backing(thing).expect("the served backing");
     let events: Vec<_> = writer
-        .shared_log(pool)
+        .log()
         .read_from(Position(0), 100)
         .await
         .expect("the sealed log reads")
@@ -424,15 +391,14 @@ async fn agrees(
 /// where the survivor serves it. The claim the merge moved wears its new id.
 #[tokio::test]
 async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_holds_them() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-merge").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-merge").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
     let (adding, new) = (
         memory.clone(),
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
-    writer
-        .run(async move { adding.writes.add_entity(new).await })
+    async move { adding.writes.add_entity(new).await }
         .await
         .expect("add")
         .written()
@@ -462,13 +428,11 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
             })
         };
     let _happy = as_request(
-        &writer,
         "alpha",
         said(homer.clone(), "eats donuts", &[("mood", "happy")]),
     )
     .await;
     let calm = as_request(
-        &writer,
         "beta",
         said(
             marge.clone(),
@@ -478,7 +442,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     )
     .await;
     let grumpy = as_request(
-        &writer,
         "gamma",
         said(homer.clone(), "is grumpy", &[("mood", "grumpy")]),
     )
@@ -486,7 +449,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
         as_request(
-            &writer,
             "delta",
             Box::pin(async move {
                 memory
@@ -507,7 +469,7 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     }
     // The merge names the bot that made it as its actor.
     let merged_by: Vec<Option<jojobot_domain::actor::Actor>> = writer
-        .shared_log(&pool)
+        .log()
         .read_from(Position(0), 100)
         .await
         .unwrap()
@@ -532,7 +494,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     let held = agrees(
         &memory,
         &writer,
-        &pool,
         &homer,
         &[
             ("mood", "grumpy", &grumpy.local),
@@ -575,9 +536,8 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
                 .expect("not blocked");
         })
     };
-    as_request(&writer, "epsilon", rewrite(grumpy.clone(), "restless")).await;
+    as_request("epsilon", rewrite(grumpy.clone(), "restless")).await;
     as_request(
-        &writer,
         "zeta",
         rewrite(
             jojobot_domain::memory::FactAddress::new(homer.clone(), moved.clone()),
@@ -589,7 +549,6 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     let held = agrees(
         &memory,
         &writer,
-        &pool,
         &homer,
         &[("mood", "serene", &moved), ("hat", "red", &moved)],
     )
@@ -611,8 +570,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         memory.clone(),
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
-    writer
-        .run(async move { adding.writes.add_entity(new).await })
+    async move { adding.writes.add_entity(new).await }
         .await
         .expect("add")
         .written()
@@ -621,7 +579,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let source = {
         let (memory, marge) = (memory.clone(), marge.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(marge, "keeps the house", date(2026, 9, 1));
@@ -641,7 +598,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     {
         let (memory, marge, homer) = (memory.clone(), marge.clone(), homer.clone());
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -671,7 +627,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     let citing = {
         let (memory, homer, served) = (memory.clone(), homer.clone(), served.clone());
         as_request(
-            &writer,
             "gamma",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "is reminded of the house", date(2026, 9, 4));
@@ -692,7 +647,6 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     {
         let (memory, citing, served) = (memory.clone(), citing.clone(), served.clone());
         as_request(
-            &writer,
             "delta",
             Box::pin(async move {
                 memory
@@ -713,7 +667,7 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
         .await;
     }
 
-    let seam = writer.seam().expect("the seam opened with the first begin");
+    let seam = writer.clone();
     let stored = seam
         .read_claims(|state| state.claim_at(&source.to_string()))
         .expect("the State holds the source at its address")
@@ -771,33 +725,30 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
         let role = EntityId(handle.into());
         let note = {
             let (memory, role) = (memory.clone(), role.clone());
-            writer
-                .run(async move {
-                    memory
-                        .writes
-                        .add_entity(NewEntity::new(
-                            role.clone(),
-                            role.as_str().trim_start_matches("role:"),
-                            "fixture",
-                        ))
-                        .await
-                        .expect("add")
-                        .written()
-                        .expect("written");
-                    memory
-                        .writes
-                        .capture(build_new_fact(role, "a note", date(2026, 4, 20)))
-                        .await
-                        .expect("capture")
-                        .written()
-                        .expect("not blocked")
-                        .address()
-                })
-                .await
+            async move {
+                memory
+                    .writes
+                    .add_entity(NewEntity::new(
+                        role.clone(),
+                        role.as_str().trim_start_matches("role:"),
+                        "fixture",
+                    ))
+                    .await
+                    .expect("add")
+                    .written()
+                    .expect("written");
+                memory
+                    .writes
+                    .capture(build_new_fact(role, "a note", date(2026, 4, 20)))
+                    .await
+                    .expect("capture")
+                    .written()
+                    .expect("not blocked")
+                    .address()
+            }
+            .await
         };
         let filed = writer
-            .seam()
-            .expect("the open seam")
             .read_claims(|state| state.resolve(role.as_str()).cloned())
             .expect("the role is filed")
             .0;
@@ -821,72 +772,68 @@ async fn a_claim_of_a_seat_clears_the_heartbeat_home_through_a_batch_a_patch_and
             &jojobot_domain::actor::Actor::System("jojobot".into()),
         );
         let (memory, role, claimed) = (memory.clone(), role.clone(), seat("2026-04-22T10:00:00Z"));
-        writer
-            .run(async move {
-                Box::pin(jojobot_domain::log::claims::job::within(job, async move {
-                    let sets: std::collections::BTreeSet<String> =
-                        claimed.keys().cloned().collect();
-                    match path {
-                        "a capture" => {
-                            let mut fact =
-                                build_new_fact(role, "claims the seat", date(2026, 4, 22));
-                            fact.fields = claimed;
-                            fact.sets = sets.clone();
-                            fact.derived = sets;
-                            memory
-                                .writes
-                                .capture(fact)
-                                .await
-                                .expect("the capture")
-                                .written()
-                                .expect("not blocked");
-                        }
-                        "a patch of a claim" => {
-                            memory
-                                .writes
-                                .update_fact(
-                                    &note,
-                                    build_fact_patch()
-                                        .with_fields(claimed)
-                                        .with_sets(sets)
-                                        .with_provenance(Some(Provenance::Inference)),
-                                    &EntityId("bot:sigma".into()),
-                                )
-                                .await
-                                .expect("the patch")
-                                .written()
-                                .expect("not blocked");
-                        }
-                        _ => {
-                            let mut claim =
-                                build_new_fact(role, "claims the seat", date(2026, 4, 22));
-                            claim.fields = claimed;
-                            claim.sets = sets.clone();
-                            claim.derived = sets;
-                            memory
-                                .writes
-                                .update_fact(
-                                    &note,
-                                    build_fact_patch().with_content(Some("a note, edited".into())),
-                                    &EntityId("bot:sigma".into()),
-                                )
-                                .await
-                                .expect("the edit")
-                                .written()
-                                .expect("not blocked");
-                            memory
-                                .writes
-                                .capture(claim)
-                                .await
-                                .expect("the claim beside it")
-                                .written()
-                                .expect("not blocked");
-                        }
+        async move {
+            Box::pin(jojobot_domain::log::claims::job::within(job, async move {
+                let sets: std::collections::BTreeSet<String> = claimed.keys().cloned().collect();
+                match path {
+                    "a capture" => {
+                        let mut fact = build_new_fact(role, "claims the seat", date(2026, 4, 22));
+                        fact.fields = claimed;
+                        fact.sets = sets.clone();
+                        fact.derived = sets;
+                        memory
+                            .writes
+                            .capture(fact)
+                            .await
+                            .expect("the capture")
+                            .written()
+                            .expect("not blocked");
                     }
-                }))
-                .await;
-            })
+                    "a patch of a claim" => {
+                        memory
+                            .writes
+                            .update_fact(
+                                &note,
+                                build_fact_patch()
+                                    .with_fields(claimed)
+                                    .with_sets(sets)
+                                    .with_provenance(Some(Provenance::Inference)),
+                                &EntityId("bot:sigma".into()),
+                            )
+                            .await
+                            .expect("the patch")
+                            .written()
+                            .expect("not blocked");
+                    }
+                    _ => {
+                        let mut claim = build_new_fact(role, "claims the seat", date(2026, 4, 22));
+                        claim.fields = claimed;
+                        claim.sets = sets.clone();
+                        claim.derived = sets;
+                        memory
+                            .writes
+                            .update_fact(
+                                &note,
+                                build_fact_patch().with_content(Some("a note, edited".into())),
+                                &EntityId("bot:sigma".into()),
+                            )
+                            .await
+                            .expect("the edit")
+                            .written()
+                            .expect("not blocked");
+                        memory
+                            .writes
+                            .capture(claim)
+                            .await
+                            .expect("the claim beside it")
+                            .written()
+                            .expect("not blocked");
+                    }
+                }
+            }))
             .await;
+        }
+        .await;
         assert_eq!(held().await, 0, "{path}: the heartbeat home is cleared");
     }
     writer.drain().await;
@@ -904,22 +851,19 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
     let role = EntityId("role:delta".into());
     {
         let (memory, role) = (memory.clone(), role.clone());
-        writer
-            .run(async move {
-                memory
-                    .writes
-                    .add_entity(NewEntity::new(role, "Delta", "fixture"))
-                    .await
-                    .expect("add")
-                    .written()
-                    .expect("written");
-            })
-            .await;
+        async move {
+            memory
+                .writes
+                .add_entity(NewEntity::new(role, "Delta", "fixture"))
+                .await
+                .expect("add")
+                .written()
+                .expect("written");
+        }
+        .await;
     }
     // The heartbeat home is keyed as the store files the role object.
     let filed: String = writer
-        .seam()
-        .expect("the seam opened with the first begin")
         .read_claims(|state| state.resolve(role.as_str()).cloned())
         .expect("the State holds the role")
         .0;
@@ -951,20 +895,19 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
         "jojobot".into(),
     ));
     let capturing = memory.clone();
-    writer
-        .run(async move {
-            Box::pin(jojobot_domain::log::claims::job::within(job, async move {
-                capturing
-                    .writes
-                    .capture(claimed)
-                    .await
-                    .expect("capture")
-                    .written()
-                    .expect("not blocked");
-            }))
-            .await;
-        })
+    async move {
+        Box::pin(jojobot_domain::log::claims::job::within(job, async move {
+            capturing
+                .writes
+                .capture(claimed)
+                .await
+                .expect("capture")
+                .written()
+                .expect("not blocked");
+        }))
         .await;
+    }
+    .await;
     assert_eq!(
         held().await,
         0,
@@ -980,7 +923,7 @@ async fn a_claim_of_a_seat_through_the_job_clears_the_heartbeat_home_of_the_role
 /// does not return. The State is the only holder of the values, ages and backing.
 #[tokio::test]
 async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-clear").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-clear").await;
     let homer = EntityId("person:homer".into());
 
     let said = |what: &'static str, mood: &'static str| {
@@ -1018,14 +961,13 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
                 .expect("not blocked");
         })
     };
-    let older = as_request(&writer, "alpha", said("felt content", "content")).await;
-    let newer = as_request(&writer, "beta", said("felt queasy", "queasy")).await;
+    let older = as_request("alpha", said("felt content", "content")).await;
+    let newer = as_request("beta", said("felt queasy", "queasy")).await;
 
-    as_request(&writer, "gamma", clear(older)).await;
+    as_request("gamma", clear(older)).await;
     let held = agrees(
         &memory,
         &writer,
-        &pool,
         &homer,
         &[("mood", "queasy", &newer.local)],
     )
@@ -1035,8 +977,8 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
         "the clear on the older claim leaves the value"
     );
 
-    as_request(&writer, "delta", clear(newer)).await;
-    let held = agrees(&memory, &writer, &pool, &homer, &[]).await;
+    as_request("delta", clear(newer)).await;
+    let held = agrees(&memory, &writer, &homer, &[]).await;
     assert!(
         !held.contains_key("mood"),
         "the clear on the holder takes the key off, and nothing older returns: {held:?}"
@@ -1049,13 +991,12 @@ async fn a_clear_is_held_by_the_state_as_the_store_holds_it() {
 /// so the key it held leaves the thing.
 #[tokio::test]
 async fn a_retraction_is_held_by_the_state() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-retract").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-retract").await;
     let homer = EntityId("person:homer".into());
 
     let made = {
         let (memory, homer) = (memory.clone(), homer.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "felt giddy", date(2026, 9, 1));
@@ -1074,20 +1015,12 @@ async fn a_retraction_is_held_by_the_state() {
         )
         .await
     };
-    let held = agrees(
-        &memory,
-        &writer,
-        &pool,
-        &homer,
-        &[("mood", "giddy", &made.local)],
-    )
-    .await;
+    let held = agrees(&memory, &writer, &homer, &[("mood", "giddy", &made.local)]).await;
     assert_eq!(held["mood"], "giddy");
 
     {
         let memory = memory.clone();
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -1105,7 +1038,7 @@ async fn a_retraction_is_held_by_the_state() {
         )
         .await;
     }
-    let held = agrees(&memory, &writer, &pool, &homer, &[]).await;
+    let held = agrees(&memory, &writer, &homer, &[]).await;
     assert!(
         !held.contains_key("mood"),
         "the retracted claim's write stopped counting: {held:?}"
@@ -1119,14 +1052,13 @@ async fn a_retraction_is_held_by_the_state() {
 /// record a write creates is first written by it.
 #[tokio::test]
 async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-actor").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-actor").await;
     let homer = EntityId("person:homer".into());
     let sigma = EntityId("bot:sigma".into());
 
     let made = {
         let (memory, homer, sigma) = (memory.clone(), homer.clone(), sigma.clone());
         as_request(
-            &writer,
             "alpha",
             Box::pin(async move {
                 let mut fact = build_new_fact(homer, "felt giddy", date(2026, 9, 1));
@@ -1147,7 +1079,6 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
         as_request(
-            &writer,
             "beta",
             Box::pin(async move {
                 memory
@@ -1170,7 +1101,6 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
     {
         let (memory, made, sigma) = (memory.clone(), made.clone(), sigma.clone());
         as_request(
-            &writer,
             "gamma",
             Box::pin(async move {
                 memory
@@ -1185,7 +1115,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
 
     let by_sigma = Some(jojobot_domain::actor::Actor::Bot(sigma));
     let records: Vec<jojobot_domain::log::RecordId> = writer
-        .shared_log(&pool)
+        .log()
         .read_from(Position(0), 100)
         .await
         .unwrap()
@@ -1202,7 +1132,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
         2,
         "the claim and the record of its retraction"
     );
-    let seam = writer.seam().expect("the seam opened with the first begin");
+    let seam = writer.clone();
     for record in &records {
         let (first, history) = seam.read_claims(|state| {
             let held = state.record(record).expect("the State holds the record");
@@ -1232,7 +1162,7 @@ async fn the_bot_that_wrote_is_the_actor_of_every_claim_write() {
 /// write of every record on the survivor names it.
 #[tokio::test]
 async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
-    let (_scratch, mut server, memory, writer, pool) =
+    let (_scratch, mut server, memory, writer, _pool) =
         store_world("claim-events-merge-actor").await;
     let homer = EntityId("person:homer".into());
     let marge = EntityId("person:marge".into());
@@ -1241,8 +1171,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         memory.clone(),
         NewEntity::new(marge.clone(), "Marge", "fixture"),
     );
-    writer
-        .run(async move { adding.writes.add_entity(new).await })
+    async move { adding.writes.add_entity(new).await }
         .await
         .expect("add")
         .written()
@@ -1254,7 +1183,6 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
     ] {
         let (memory, sigma) = (memory.clone(), sigma.clone());
         as_request(
-            &writer,
             id,
             Box::pin(async move {
                 let mut fact = build_new_fact(about, what, date(2026, 9, 1));
@@ -1275,7 +1203,6 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         let (memory, homer, marge, sigma) =
             (memory.clone(), homer.clone(), marge.clone(), sigma.clone());
         as_request(
-            &writer,
             "gamma",
             Box::pin(async move {
                 memory
@@ -1297,7 +1224,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
 
     let by_sigma = Some(jojobot_domain::actor::Actor::Bot(sigma));
     let records: Vec<jojobot_domain::log::RecordId> = writer
-        .shared_log(&pool)
+        .log()
         .read_from(Position(0), 100)
         .await
         .unwrap()
@@ -1314,7 +1241,7 @@ async fn the_bot_that_merged_is_the_actor_of_the_claim_the_merge_writes() {
         3,
         "Homer's claim, Marge's claim and the record of the fold"
     );
-    let seam = writer.seam().expect("the seam opened with the first begin");
+    let seam = writer.clone();
     for record in &records {
         let (first, history) = seam.read_claims(|state| {
             let held = state.record(record).expect("the State holds the record");
@@ -1346,7 +1273,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     use jojobot_domain::memory::Guarded;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
-    let (_scratch, mut server, memory, writer, pool) = store_world("claim-events-renewal").await;
+    let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-renewal").await;
     let bot = EntityId("bot:sigma".into());
     let role = EntityId("role:contract-lease-version".into());
     let t0 = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
@@ -1359,42 +1286,41 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     let claimed = {
         let (memory, bot, role, fields) =
             (memory.clone(), bot.clone(), role.clone(), fields_at(t0));
-        writer
-            .run(async move {
-                memory
-                    .writes
-                    .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
-                    .await
-                    .expect("add")
-                    .written()
-                    .expect("written");
-                memory
-                    .writes
-                    .add_entity(NewEntity {
-                        parent: Some(bot),
-                        ..NewEntity::new(role.clone(), "lease-version", "fixture")
-                    })
-                    .await
-                    .expect("add")
-                    .written()
-                    .expect("written");
-                let mut fact = build_new_fact(role, "delta claims the role", date(2026, 9, 1));
-                fact.derived = fields.keys().cloned().collect();
-                fact.fields = fields;
-                memory
-                    .writes
-                    .capture(fact)
-                    .await
-                    .expect("capture")
-                    .written()
-                    .expect("written")
-                    .address()
-            })
-            .await
+        async move {
+            memory
+                .writes
+                .add_entity(NewEntity::new(bot.clone(), "Sigma", "user-named"))
+                .await
+                .expect("add")
+                .written()
+                .expect("written");
+            memory
+                .writes
+                .add_entity(NewEntity {
+                    parent: Some(bot),
+                    ..NewEntity::new(role.clone(), "lease-version", "fixture")
+                })
+                .await
+                .expect("add")
+                .written()
+                .expect("written");
+            let mut fact = build_new_fact(role, "delta claims the role", date(2026, 9, 1));
+            fact.derived = fields.keys().cloned().collect();
+            fact.fields = fields;
+            memory
+                .writes
+                .capture(fact)
+                .await
+                .expect("capture")
+                .written()
+                .expect("written")
+                .address()
+        }
+        .await
     };
     let members_in_the_log = || async {
         writer
-            .shared_log(&pool)
+            .log()
             .read_from(Position(0), 1000)
             .await
             .expect("the log reads")
@@ -1411,33 +1337,32 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
             role.clone(),
             fields_at(t0 + jiff::SignedDuration::from_mins(5)),
         );
-        writer
-            .run(async move {
-                let renewed_at: jiff::Timestamp = fields[ROLE_CLAIMED_AT]
-                    .parse()
-                    .expect("the renewed moment parses");
-                let patch = jojobot_domain::session::role_write::RoleWrite::Renew {
-                    claimant: "delta",
-                    at: renewed_at,
-                }
-                .patch("lease-version");
-                let job = jojobot_domain::log::claims::job::test_job(
-                    &jojobot_domain::actor::Actor::System("jojobot".into()),
-                );
-                jojobot_domain::log::claims::job::within(job, async {
-                    memory.writes.update_fact(&claimed, patch, &bot).await?;
-                    memory
-                        .writes
-                        .capture(build_new_fact(
-                            role,
-                            "delta renews the role",
-                            date(2026, 9, 1),
-                        ))
-                        .await
-                })
-                .await
+        async move {
+            let renewed_at: jiff::Timestamp = fields[ROLE_CLAIMED_AT]
+                .parse()
+                .expect("the renewed moment parses");
+            let patch = jojobot_domain::session::role_write::RoleWrite::Renew {
+                claimant: "delta",
+                at: renewed_at,
+            }
+            .patch("lease-version");
+            let job = jojobot_domain::log::claims::job::test_job(
+                &jojobot_domain::actor::Actor::System("jojobot".into()),
+            );
+            jojobot_domain::log::claims::job::within(job, async {
+                memory.writes.update_fact(&claimed, patch, &bot).await?;
+                memory
+                    .writes
+                    .capture(build_new_fact(
+                        role,
+                        "delta renews the role",
+                        date(2026, 9, 1),
+                    ))
+                    .await
             })
             .await
+        }
+        .await
     };
     assert!(
         matches!(landed, Ok(Guarded::Written(_))),
@@ -1445,7 +1370,7 @@ async fn a_renewals_companion_claim_is_in_the_log_with_its_rows() {
     );
     writer.drain().await;
     let companions: Vec<String> = writer
-        .shared_log(&pool)
+        .log()
         .read_from(Position(0), 1000)
         .await
         .expect("the log reads")

@@ -19,30 +19,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
+use jojobot_adapters::claims_import::{self, Imported};
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
-use jojobot_adapters::served_state::ServedState;
-use jojobot_adapters::snapshot_keeper::ServingSnapshots;
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::LogError;
 use jojobot_domain::log::claims::Reads;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::owned::Provisions;
-
-/// **The newest stamp the replayed families hold on `day` or after it**, which a stated
-/// clock continues from.
-pub fn newest_stamp_from(
-    writer: &jojobot_adapters::writer::Writer,
-    day: jiff::civil::Date,
-) -> Result<Option<jiff::Timestamp>, sqlx::Error> {
-    let mut newest = None;
-    if !writer.family_port().lend(&mut |view| {
-        newest = view.newest_stamp_from(day);
-    }) {
-        return Err(sqlx::Error::Protocol(
-            "the replayed State cannot answer the clock read".into(),
-        ));
-    }
-    Ok(newest)
-}
 
 /// **Run one startup step and log what it cost, on its own line.** Every step
 /// that reads or rewrites the store goes through here, so no stretch of the boot
@@ -149,9 +134,6 @@ pub struct Booted {
     pub clock: Clock,
     /// **The one writer**, which subscribers read the State's changes from.
     pub writer: jojobot_adapters::writer::Writer,
-    /// **The snapshots of the event log**: the caller runs their loop while it
-    /// serves and ends it before the store stops, which takes the last snapshot.
-    pub snapshots: Arc<ServingSnapshots>,
 }
 
 /// **What the boot says when it cannot load the role renewals**, for the log and for the
@@ -300,15 +282,20 @@ pub async fn boot_store_observed(
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
     let ships = what_ships(supplied.clone());
-    let writer = jojobot_adapters::writer::Writer::default();
-    // **The log of an empty store begins here**, before the ledgers open and before the
+    // **The memory is read before anything fills or serves**: every pass below asks it.
+    let writer = timed("open-log", Box::pin(Writer::over(store.pool())));
+    let writer = writer.await.map_err(|why| {
+        let line = format!("the event log could not be opened at startup: {why}");
+        tracing::error!("{line}");
+        anyhow::anyhow!("{line}")
+    })?;
+    // **The log of an empty store begins here**, before the
     // entity-creating startup passes: one batch with the supply identity of each supplied
     // record and the events that say claims, mail and sessions are complete. Entity creation
-    // is admitted over this State, so it cannot run before, and a store that has no State at
-    // the fill reads the store thing by thing for every document of the index.
+    // is admitted over this memory, so it cannot run before.
     let began_a_log = match timed(
         "claims-import",
-        Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
+        Box::pin(claims_import::begin_a_fresh_log(
             &writer,
             store.pool(),
             &ships,
@@ -317,11 +304,11 @@ pub async fn boot_store_observed(
     )
     .await
     {
-        Ok(jojobot_adapters::claims_import::Imported::Done { events }) => {
+        Ok(Imported::Done { events }) => {
             tracing::info!(events, "began the event log of an empty store");
             true
         }
-        Ok(jojobot_adapters::claims_import::Imported::NotEmpty) => false,
+        Ok(Imported::NotEmpty) => false,
         // **A log that could not be begun stops the boot, whatever the error.** A store
         // that failed transiently heals on the restart, because nothing was appended; a
         // data failure needs a fix and is loud.
@@ -331,24 +318,9 @@ pub async fn boot_store_observed(
             anyhow::bail!("{line}");
         }
     };
-    // **The ledgers open before anything fills**: the State answers nothing until they are
-    // open, and a fill that ran first would read the store thing by thing for every document
-    // of the index.
-    Box::pin(timed("open-ledgers", writer.open_ledgers(store.pool())))
-        .await
-        .map_err(|why| {
-            let line = format!("the ledgers could not be opened at startup: {why}");
-            tracing::error!("{line}");
-            anyhow::anyhow!("{line}")
-        })?;
     // **A store whose conversion the release before this one did not finish is refused**,
     // before anything serves it: this build holds no code that reads the old tables.
-    let unfinished =
-        jojobot_adapters::claims_import::unfinished_imports(&writer).map_err(|why| {
-            let line = claims_import_failure(&why);
-            tracing::error!("{line}");
-            anyhow::anyhow!("{line}")
-        })?;
+    let unfinished = claims_import::unfinished_imports(&writer);
     if !unfinished.is_empty() {
         let line = format!(
             "STORE NOT CONVERTED — the log of the store at {} holds no finished import of {}. \
@@ -361,7 +333,7 @@ pub async fn boot_store_observed(
         anyhow::bail!("{line}");
     }
     // The run is served all the same. What wrote it is what somebody has to find.
-    for (run, shape) in jojobot_adapters::claims_import::odd_runs(&writer) {
+    for (run, shape) in claims_import::odd_runs(&writer) {
         tracing::warn!(
             run,
             shape,
@@ -375,61 +347,46 @@ pub async fn boot_store_observed(
     // here and every stamp below, in the memory store and above it, comes from
     // this one.
     //
-    // **Fatal on a stated clock.** A store that cannot answer here would leave a
-    // clock that stamps from the day's midnight, and a new record may then sort
-    // before an older one with nothing to say so afterwards. Refusing is the same
-    // fact said where somebody can act on it. The real clock reads nothing here.
+    // The real clock reads nothing here.
     let clock = match clock.stated() {
         None => clock,
-        Some(day) => {
-            let newest = newest_stamp_from(&writer, day).with_context(|| {
-                format!(
-                    "STATED CLOCK NOT CONTINUED — the newest stamp from the stated day {day} \
-                         on could not be read, so the server would stamp from the day's midnight \
-                         and a new record could sort before an older one. Nothing stored was \
-                         changed; start again once the store is reachable."
-                )
-            })?;
-            clock.continuing_after(newest)
-        }
+        Some(day) => clock.continuing_after(writer.now().newest_stamp_from(day)),
     };
 
     let heartbeat = HeartbeatHome::open(store.pool().clone(), clock);
 
-    let served = ServedState::over(writer);
-    // **The renewals are laid over the State before anything reads a role or appends**: a
-    // renewal is no event, so the State of the log alone serves a role at its claim.
-    Box::pin(timed("load-renewals", served.load_leases(&heartbeat)))
+    // **The renewals are laid over the memory before anything reads a role or appends**: a
+    // renewal is no event, so the log alone serves a role at its claim.
+    let renewals = heartbeat.load_into(Arc::new(writer.clone()));
+    Box::pin(timed("load-renewals", renewals))
         .await
         .map_err(|why| {
             let line = renewals_failure(&why);
             tracing::error!("{line}");
             anyhow::anyhow!("{line}")
         })?;
-    tracing::info!("fold: the claims State answers every memory read");
-    open_provisioned(&served.reads(), supplied)?;
+    let reads = writer.reads();
+    open_provisioned(&reads, supplied)?;
     // **The log is compared with what the build ships before the seeds**: the
-    // permanent-id pass parses the mentions of old mail against the kinds the State holds,
+    // permanent-id pass parses the mentions of old mail against the kinds the memory holds,
     // and the seeds make things of kinds it must declare.
-    write_what_ships(&served.writer(), &served.reads(), &ships, &clock).await?;
-    let snapshots = ServingSnapshots::of(&served.writer()).context("the event log is not open")?;
-    let snapshots = Arc::new(snapshots);
+    write_what_ships(&writer, &reads, &ships, &clock).await?;
 
     // **A log begun by this boot is covered before anything serves**, so a stop with no
     // orderly end does not leave the next boot to replay it.
     if began_a_log {
-        snapshots.after_import().await;
+        writer.keep_snapshot(1, " after import").await;
     }
 
     // **The one handle the process writes memory through**: the verbs that have moved
-    // decide over the claims State and commit through the writer's own ledgers, in the
-    // writer's queue, and the handle holds no memory port. The report of the rules'
+    // decide over the memory and commit through the writer, in its queue. The report of the rules'
     // findings and the heartbeat home are the store's, given to the handle because the
     // domain reaches no store.
     //
     // Each write is timed on the memory rail, and the mcp layer times the verb a caller named.
-    let writes = served
-        .writes(clock, &heartbeat)
+    let writes = writer
+        .writes(clock)
+        .with_lease_home(Arc::new(heartbeat))
         .watched_by(observation.clone());
     let writes = if pushing { writes.pushing() } else { writes };
 
@@ -440,28 +397,27 @@ pub async fn boot_store_observed(
 
     timed(
         "startup-passes",
-        run_startup_passes(&writes, &served.reads(), &clock),
+        run_startup_passes(&writes, &reads, &clock),
     )
     .await;
     // **A log this start began holds no bot when it is compared**, so the links of the
     // bots the seeds made are written now.
     if began_a_log {
-        write_what_ships(&served.writer(), &served.reads(), &ships, &clock).await?;
+        write_what_ships(&writer, &reads, &ships, &clock).await?;
     }
 
     // The words are read once the comparison above has bound what this build supplies, so every
     // supplied record is among them.
-    read_words(&served.reads()).await;
+    read_words(&reads).await;
 
     Ok(Booted {
         store,
         writes,
-        reads: served.reads(),
+        reads,
         counting,
         registry: Arc::default(),
         clock,
-        writer: served.writer(),
-        snapshots,
+        writer,
     })
 }
 
@@ -546,20 +502,20 @@ async fn the_day_of_this_boot(
 /// fails the same way, and names the one step: report the line, because the fix
 /// is a build that imports the row. It never tells anyone to change production
 /// rows (rule 796: a fault in production is fixed forward).
-fn claims_import_failure(why: &jojobot_adapters::claims_import::ClaimsImportError) -> String {
+fn claims_import_failure(why: &LogError) -> String {
     claims_failure("THE CLAIMS IMPORT", why)
 }
 
 /// **The same words for the boot's reconcile of the supply list**: it refuses a
 /// batch the same way, and a refusal does not heal on a restart there either.
-fn supply_reconcile_failure(why: &jojobot_adapters::claims_import::ClaimsImportError) -> String {
+fn supply_reconcile_failure(why: &LogError) -> String {
     claims_failure("THE SUPPLY LIST RECONCILE", why)
 }
 
 /// One function chooses the words of a boot pass of the claims import by whether
 /// a restart can heal what failed, so no pass tells a refusal as a retry.
-fn claims_failure(pass: &str, why: &jojobot_adapters::claims_import::ClaimsImportError) -> String {
-    if why.heals_on_restart() {
+fn claims_failure(pass: &str, why: &LogError) -> String {
+    if claims_import::heals_on_restart(why) {
         format!(
             "{pass} FAILED — nothing was appended to the log; the boot stops \
              and the next start tries again. {why}"
@@ -592,7 +548,7 @@ pub async fn write_what_ships(
     clock: &Clock,
 ) -> anyhow::Result<()> {
     let day = the_day_of_this_boot(reads, clock).await;
-    let compared = jojobot_adapters::claims_import::compare_once(writer, ships, clock.now(), day);
+    let compared = claims_import::compare_once(writer, ships, clock.now(), day);
     match timed("claims-reconcile", Box::pin(compared)).await {
         Ok(0) => tracing::info!("claims reconcile: the log holds what the build ships"),
         Ok(events) => tracing::info!(
@@ -628,7 +584,7 @@ mod tests {
     /// either, so its line names a build that imports the row and not a retry.
     #[test]
     fn the_supply_reconcile_tells_a_refusal_from_a_retry_by_the_same_words() {
-        use jojobot_adapters::claims_import::ClaimsImportError as Why;
+        use jojobot_domain::log::LogError as Why;
         let refused = supply_reconcile_failure(&Why::Refused("a handle nothing binds".into()));
         assert!(!refused.contains("the next start tries again"), "{refused}");
         assert!(
@@ -645,18 +601,18 @@ mod tests {
     /// and no line tells anyone to change production rows (rule 796).
     #[test]
     fn the_import_failure_line_tells_a_retry_from_a_row_that_needs_a_build() {
-        use jojobot_adapters::claims_import::ClaimsImportError as Why;
+        use jojobot_domain::log::LogError as Why;
         let retry = "the next start tries again";
         for why in [Why::Store("connection lost".into()), Why::Indeterminate] {
             let line = claims_import_failure(&why);
             assert!(line.contains(retry), "{line}");
         }
         let data = [
-            Why::Unmappable(
+            Why::Refused(
                 "claim person:homer/f1 holds a metadata row under mood, which no event carries"
                     .into(),
             ),
-            Why::Unmappable(
+            Why::Refused(
                 "merge numbers must run 1, 2, 3 without a gap: expected 3, found 5".into(),
             ),
             Why::Refused("the ledger refused the batch: a handle nothing binds".into()),
@@ -742,6 +698,11 @@ mod tests {
                 .is_empty()
         );
 
+        // The queue runs on threads of its own, so it is held until the caller has gone.
+        let (goes_on, held) = tokio::sync::oneshot::channel::<()>();
+        let _holds = writer.queued(Box::pin(async move {
+            let _ = held.await;
+        }));
         let before = writer.submitted_jobs();
         let mut append = Box::pin(runs.say("ab12", "periwinkle", at));
         std::future::poll_fn(|cx| {
@@ -751,6 +712,7 @@ mod tests {
         })
         .await;
         drop(append);
+        goes_on.send(()).expect("the queue waits");
         writer.drain().await;
 
         assert!(finds(
@@ -942,16 +904,15 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
+        let writer = Writer::over(store.pool()).await.expect("the log opens");
         begin_a_fresh_log(
-            &Writer::default(),
+            &writer,
             store.pool(),
             &Build::of(view("view:loops", None)),
             Clock::Real.now(),
         )
         .await
         .expect("the import runs");
-        let writer = Writer::default();
-        jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
         write_what_ships(
             &writer,
             &memory.reads,

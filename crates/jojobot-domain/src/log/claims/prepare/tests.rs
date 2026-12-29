@@ -1983,13 +1983,12 @@ fn prepare_with_boot(
     floor: Option<BootFloor>,
 ) -> Result<Admitted, MemoryError> {
     let admitted = prepare(state, &[], request)?;
-    let image = crate::log::projection::State {
+    let image = crate::log::projection::Memory {
         claims: state.clone(),
         ..Default::default()
     };
     let record = request.record.clone();
-    let measure = move |view: crate::log::projection::FamilyView<'_>,
-                        _: &crate::memory::EntityId| {
+    let measure = move |view: &crate::log::projection::Memory, _: &crate::memory::EntityId| {
         floor.as_ref().map(|floor| BootSize {
             total: if view.claims.record(&record).is_some() {
                 floor.after
@@ -2005,12 +2004,7 @@ fn prepare_with_boot(
         .cloned()
         .map(|event| crate::log::claims::import::live(event, now, None))
         .collect();
-    if let Some(refused) = refuses_boot(
-        image.family_view(crate::log::Position(0)),
-        &events,
-        now,
-        &measure,
-    ) {
+    if let Some(refused) = refuses_boot(&image, &events, now, &measure) {
         return Err(refused);
     }
     Ok(admitted)

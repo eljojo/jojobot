@@ -31,9 +31,8 @@ test_file_bytes = 100000
 # it would print 0 and read like a deletion. The fates are the architect's
 # ruling: a `move` entry names a pool whose lines go to another place, and
 # `unsettled` a pool the end state has not decided. The projection counts an
-# `unsettled` pool as gone and as kept, so it is a bracket. `fold/uncertain.rs`,
-# `observe.rs` and `counted*` have no entry: they share their files with code that
-# stays, and the bar counts whole files.
+# `unsettled` pool as gone and as kept, so it is a bracket. `counted*` has no
+# entry: it shares its files with code that stays, and the bar counts whole files.
 
 [series]
 base = "deploy-9.2.4"

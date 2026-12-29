@@ -507,7 +507,7 @@ fn a_history_names_the_label_a_chain_of_merges_gave_the_claim() {
 /// claim miss.
 #[tokio::test]
 async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     let mut state = state_of(
         made("k1", "person:alpha")
             .into_iter()
@@ -521,7 +521,7 @@ async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
         Vec::new(),
         &Default::default(),
     ));
-    let reads = super::super::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    let reads = super::super::Reads::new(Arc::new(crate::log::testing::Unlogged::of(state)));
     let at = |home: &str| crate::memory::FactAddress::new(handle(home), FactId("f999".into()));
     {
         let refused = reads.claim_history(&at("person:alpha"));

@@ -28,7 +28,7 @@ impl Jojobot {
             return Some(crate::caller::retired_key_declined(&run, by, at));
         }
         let run = self.seen(|view| {
-            let runs = view.sessions;
+            let runs = &view.sessions;
             let over =
                 |run: &&Run| run.state == SessionState::Wrapped && run.takes_writes(now).is_err();
             let own = key

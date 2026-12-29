@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use super::{Key, stems};
 use crate::log::claims::State as Claims;
 use crate::log::mail::Post;
-use crate::log::projection::FamilyView;
+use crate::log::projection::Memory;
 use crate::log::{ObjectId, RecordId};
 use crate::memory::search::excerpt::{self, Match};
 use crate::memory::search::{Found, Hit, SearchQuery};
@@ -14,7 +14,7 @@ use crate::session::SessionId;
 
 /// Where a text stands among those that answer equally well: things, claims, pages, then what was
 /// written at a moment, the oldest first.
-pub(super) fn place(view: FamilyView<'_>, key: &Key) -> (u8, Option<Timestamp>, String) {
+pub(super) fn place(view: &Memory, key: &Key) -> (u8, Option<Timestamp>, String) {
     let worn = |object: &ObjectId| view.claims.called(object).0;
     match key {
         Key::Thing(object) => (0, None, worn(object)),
@@ -43,12 +43,8 @@ pub(super) fn place(view: FamilyView<'_>, key: &Key) -> (u8, Option<Timestamp>, 
 }
 
 /// **What a text is served as.** None for one that no read serves.
-pub(super) fn hit(
-    view: FamilyView<'_>,
-    key: &Key,
-    terms: &[String],
-) -> Result<Option<Hit>, MemoryError> {
-    let claims = view.claims;
+pub(super) fn hit(view: &Memory, key: &Key, terms: &[String]) -> Result<Option<Hit>, MemoryError> {
+    let claims = &view.claims;
     let shown = |text: &str| mention::rendered(&claims.kind_set(), text, claims);
     let (found, text) = match key {
         Key::Thing(object) => match claims.entity(&claims.called(object)) {

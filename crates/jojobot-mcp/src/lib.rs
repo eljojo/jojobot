@@ -815,14 +815,6 @@ impl Jojobot {
             }
             request::Begun::Fresh(scope, flight) => Some((scope, flight)),
         };
-        // **One readiness check per call, at its entry** (decision 292): a State that
-        // cannot answer refuses the call before any verb reads, so a read inside a verb
-        // has no failure to report. It follows the request lookup, because a spent id
-        // answers from the ledger of request ids, a store apart from the State. `ping`
-        // reads nothing and stays answerable.
-        if let Some(refused) = self.unready_refusal(&request.name) {
-            return (Err(refused), true);
-        }
         let routed = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.

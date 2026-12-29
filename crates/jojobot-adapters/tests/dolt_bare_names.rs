@@ -2,7 +2,7 @@
 //! store: no link is made for it, on a capture or on an edit. The links are read
 //! from the claims State.
 
-use jojobot_adapters::served_state::ServedState;
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
@@ -20,16 +20,15 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
         }
     }
@@ -46,7 +45,7 @@ async fn a_bare_line_name_is_refused_without_a_dangling_link() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let memory = Store::of(begun.into_folded());
+    let memory = Store::of(begun.writer());
     memory
         .writes
         .declare_type(
@@ -118,7 +117,7 @@ async fn a_bare_line_name_is_refused_on_update_without_a_dangling_link() {
     booted(&pool).await;
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let memory = Store::of(begun.into_folded());
+    let memory = Store::of(begun.writer());
     memory
         .writes
         .declare_type(

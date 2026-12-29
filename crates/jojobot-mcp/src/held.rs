@@ -110,7 +110,7 @@ fn stands(now: &Moment, what: &Held) -> Result<Option<Version>, MemoryError> {
             Some(Version::Claim(held))
         }
         Held::Message(id) => {
-            let mail = now.view().mail;
+            let mail = &now.view().mail;
             mail.letter(&MessageId(id.clone())).and_then(|letter| {
                 let state = mail.state_of(letter);
                 let state = state.map(|state| format!("{state:?}").to_lowercase());

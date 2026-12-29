@@ -6,7 +6,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::log::claims::lease_home::LeaseHome;
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 use jojobot_domain::testing::SaysNo;
@@ -17,6 +17,24 @@ fn fields_at(holder: &str, at: jiff::Timestamp) -> std::collections::BTreeMap<St
         (ROLE_HOLDER.to_string(), holder.to_string()),
         (ROLE_CLAIMED_AT.to_string(), at.to_string()),
     ])
+}
+
+/// The renewal the heartbeat home keeps for a role, under the key of its object, and when it
+/// was kept.
+async fn kept_on_the_home(
+    memory: &jojobot_adapters::testing::TestStore,
+    role: &EntityId,
+) -> (String, jiff::Timestamp) {
+    let key = memory
+        .writer()
+        .read_claims(|state| state.resolve(role.as_str()).cloned())
+        .expect("the State holds the role");
+    memory
+        .home
+        .renewal(&EntityId(key.0))
+        .await
+        .expect("the renewal is read")
+        .expect("the home keeps one")
 }
 
 /// **A rival's claim is refused while the holder's renewal is on the home**, though
@@ -296,7 +314,8 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let after_writes = after.writes.clone();
     after
-        .load_leases(&after.home)
+        .home
+        .load_into(std::sync::Arc::new(after.writer()))
         .await
         .expect("the home is laid over the State");
     let rival = after_writes
@@ -369,11 +388,18 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .await
         .expect("the renewal lands");
     assert!(renewed.written().is_some(), "the renewal was blocked");
-    let kept = memory.home.renewals().await.expect("the renewals are read");
-    assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
+    let (_, kept_at) = kept_on_the_home(&memory, &role).await;
+    let moment = memory
+        .reads
+        .moment(jiff::Timestamp::now(), None)
+        .expect("a moment");
     assert_eq!(
-        kept[0].changed_at,
-        Some(kept[0].kept_at),
+        moment
+            .thing(&role)
+            .expect("the role is there")
+            .ages()
+            .newest,
+        Some(kept_at),
         "the change of a renewal is the moment the home kept it"
     );
 }
@@ -437,12 +463,11 @@ async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
         .expect("the renewal lands");
     assert!(renewed.written().is_some(), "the renewal was blocked");
 
-    let kept = memory.home.renewals().await.expect("the renewals are read");
-    assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
+    let (_, kept_at) = kept_on_the_home(&memory, &role).await;
     assert_eq!(
-        kept[0].kept_at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+        kept_at.to_zoned(jiff::tz::TimeZone::UTC).date(),
         day,
-        "the home stamps the renewal on the day the writes act out: {kept:?}"
+        "the home stamps the renewal on the day the writes act out"
     );
 }
 
@@ -575,28 +600,4 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_appending() {
         .expect("the home holds the renewal");
     assert_eq!(kept, moment, "the renewal is on the home");
     assert_eq!(logged().await, before, "the home appended to the log");
-}
-
-/// **A load over a State that lends nothing is an error that names the table**, so a boot
-/// stops there and never serves a role without its renewals. The home itself reads.
-#[tokio::test]
-async fn a_load_the_state_cannot_take_is_an_error() {
-    let pool = shared_database("leasenostate")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    let home = jojobot_adapters::dolt::lease_note::HeartbeatHome::open(
-        pool.clone(),
-        jojobot_domain::clock::Clock::Real,
-    );
-    home.renewals().await.expect("the home reads");
-    // No ledger is open on this writer, so it lends no State.
-    let state = jojobot_adapters::served_state::ServedState::over(
-        jojobot_adapters::writer::Writer::default(),
-    );
-    let refused = state.load_leases(&home).await;
-    assert!(
-        matches!(&refused, Err(MemoryError::Store(said)) if said.contains("role_lease_heartbeat")),
-        "{refused:?}"
-    );
 }

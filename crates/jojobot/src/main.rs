@@ -41,6 +41,9 @@ fn allocator_bytes() -> Option<jojobot::metrics::AllocatorBytes> {
 /// do so cleanly.
 const CUT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How often a serving process looks whether a snapshot of the event log is due.
+const SNAPSHOT_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long the release-notes send and the push task are given to end, after the
 /// drain, before the store stops.
 const TASK_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -171,6 +174,8 @@ async fn main() -> anyhow::Result<()> {
     ))
     .await?;
 
+    let writer = booted.writer;
+
     // **Pushes to the operator's phone**, only when the instance is set up for
     // them. An instance with no ntfy settings starts no task and says nothing.
     let runner: Option<Arc<jojobot::push::Runner>> = match &config.ntfy {
@@ -195,7 +200,7 @@ async fn main() -> anyhow::Result<()> {
     // this binding is its owner for the life of the process.
     let _nudge = runner
         .clone()
-        .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&booted.writer, runner));
+        .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, runner));
 
     let metadata_url = format!(
         "{}/.well-known/oauth-protected-resource",
@@ -203,9 +208,6 @@ async fn main() -> anyhow::Result<()> {
     );
     let (notes_writes, notes_reads, notes_clock) =
         (booted.writes.clone(), booted.reads.clone(), booted.clock);
-    // **The claims State this process serves from**: the ledgers of the shared writer,
-    // which is where the writes land.
-    let claims = booted.writer.family_port();
     if let Some(metrics) = &metrics {
         metrics.watch_reads(booted.reads.clone());
     }
@@ -284,14 +286,14 @@ async fn main() -> anyhow::Result<()> {
     // **What the process holds beside what the State must hold, stated at the ready
     // line** so a boot's log carries the measure the scrape serves. A separate line,
     // before the serving line, which callers read for its address.
-    if let Some(overhead) = jojobot::metrics::overhead(&*claims) {
-        tracing::info!(
-            payload_bytes = overhead.payload.bytes,
-            payload_records = overhead.payload.records,
-            resident_bytes = overhead.resident_bytes,
-            "memory at ready"
-        );
-    }
+    let overhead =
+        jojobot::metrics::overhead(&jojobot_domain::log::projection::Keeper::now(&writer).claims);
+    tracing::info!(
+        payload_bytes = overhead.payload.bytes,
+        payload_records = overhead.payload.records,
+        resident_bytes = overhead.resident_bytes,
+        "memory at ready"
+    );
     // **The address the listener holds, not the one configured.** A bind on port 0
     // takes its port from the operating system, and this line is where a caller
     // that asked for that learns which port it got.
@@ -313,8 +315,18 @@ async fn main() -> anyhow::Result<()> {
     // is taken by the writer after the shutdown tasks and its queue drain. A
     // snapshot is disposable: a miss costs the next boot some replay and nothing else.
     let snapshots = {
-        let (snapshots, stop) = (booted.snapshots.clone(), ct.clone());
-        tokio::spawn(async move { snapshots.run(stop.cancelled_owned()).await })
+        let (writer, stop) = (writer.clone(), ct.clone());
+        tokio::spawn(async move {
+            while !stop.is_cancelled() {
+                writer
+                    .keep_snapshot(jojobot_adapters::writer::SNAPSHOT_EVERY, "")
+                    .await;
+                tokio::select! {
+                    () = tokio::time::sleep(SNAPSHOT_CHECK) => {}
+                    () = stop.cancelled() => {}
+                }
+            }
+        })
     };
 
     // **A stop drains before it cuts.** The signal closes the listener, so no new
@@ -356,6 +368,8 @@ async fn main() -> anyhow::Result<()> {
             let status = ended.context("waiting on the store's server")?;
             anyhow::bail!("the store's server ended while this served ({status})");
         }
+        // **A write whose end nobody knows ends it too**: the next start reads what the log holds.
+        why = writer.ended() => anyhow::bail!("{why}"),
         served = &mut serving => served.context("server error")?,
         () = window_ends => {
             tracing::warn!(
@@ -411,10 +425,11 @@ async fn main() -> anyhow::Result<()> {
     // **The store outlives the drain and stops here, asked and then killed.** The
     // unit signals this process alone, and the store has a process group of its
     // own, so nothing stops it before the calls above have finished with it.
+    let last = writer.clone();
     let final_job = jojobot::background::finish_writer_then_stop(
-        &booted.writer,
+        &writer,
         FINAL_JOB_BOUND,
-        async move { booted.snapshots.shutdown().await },
+        Box::pin(async move { last.keep_snapshot(1, " at shutdown").await }),
         store.stop(),
     )
     .await;

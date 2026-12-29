@@ -180,7 +180,13 @@ mod tests {
         let before = writer.submitted_jobs();
         let held = tokio::spawn({
             let (writer, release) = (writer.clone(), release.clone());
-            async move { writer.run(async move { release.notified().await }).await }
+            async move {
+                jojobot_domain::log::projection::Keeper::queued(
+                    &writer,
+                    Box::pin(async move { release.notified().await }),
+                )
+                .await
+            }
         });
         while writer.submitted_jobs() == before {
             tokio::task::yield_now().await;
@@ -233,12 +239,13 @@ mod tests {
             for _ in 0..20 {
                 tokio::task::yield_now().await;
             }
-            assert_eq!(counted(&world), vec![expected], "{trigger}");
             assert_eq!(
                 world.writer().submitted_jobs() - before,
                 1,
                 "{trigger}: one batch"
             );
+            world.writer().drain().await;
+            assert_eq!(counted(&world), vec![expected], "{trigger}");
             tokio::time::resume();
         }
     }
@@ -334,7 +341,7 @@ mod tests {
             .await;
         let selected = world
             .sessions
-            .ask(|view| jojobot_domain::memory::instance::frame_of_state(view.claims));
+            .ask(|view| jojobot_domain::memory::instance::frame_of_state(&view.claims));
         assert_eq!(
             selected.iana_name(),
             Some("Etc/GMT+5"),
@@ -418,7 +425,13 @@ mod tests {
         let before = writer.submitted_jobs();
         let held = tokio::spawn({
             let (writer, release) = (writer.clone(), release.clone());
-            async move { writer.run(async move { release.notified().await }).await }
+            async move {
+                jojobot_domain::log::projection::Keeper::queued(
+                    &writer,
+                    Box::pin(async move { release.notified().await }),
+                )
+                .await
+            }
         });
         while writer.submitted_jobs() == before {
             tokio::task::yield_now().await;

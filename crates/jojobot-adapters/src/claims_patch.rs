@@ -2,7 +2,6 @@
 
 #[cfg(test)]
 mod tests {
-    use jojobot_domain::log::LogStore;
     use jojobot_domain::testing::*;
 
     use jiff::Timestamp;
@@ -20,13 +19,8 @@ mod tests {
             .await
             .expect("a database");
         migrate::run(&pool).await.expect("the schema");
-        let memory = crate::testing::TestStore::open(&pool).await.into_folded();
-        let writer = memory.writer();
-        let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial());
+        let writer = crate::testing::TestStore::open(&pool).await.writer();
+        let writes = writer.writes(jojobot_domain::clock::Clock::Real);
         let caller = EntityId("bot:marge".into());
         let role = EntityId("role:alpha".into());
         writes
@@ -77,9 +71,8 @@ mod tests {
         .expect("released")
         .written()
         .expect("admitted");
-        let events = memory
-            .writer()
-            .shared_log(&pool)
+        let events = writer
+            .log()
             .read_from(jojobot_domain::log::Position(0), 1000)
             .await
             .expect("the log");
@@ -92,7 +85,7 @@ mod tests {
             .collect();
         assert_eq!(actors, vec![Some(engine)]);
         assert_eq!(
-            memory.reads().fields(&role).expect("fields").get("holder"),
+            writer.reads().fields(&role).expect("fields").get("holder"),
             None
         );
     }

@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::request::events::LedgerEvent;
 use crate::teaching::events::TeachingEvent;
 
-/// **A copy of the State copies no entry**: the maps of the claims, the mail, the sessions and
-/// the ledger share theirs between copies, and the teaching State, which holds none, is shared
-/// whole.
+/// **The whole memory at one position of the log.** A copy copies no entry: the maps of the
+/// claims, the mail, the sessions and the ledger share theirs between copies, and the teaching
+/// State, which holds none, is shared whole.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct State {
+pub struct Memory {
     pub teaching: Arc<crate::teaching::events::State>,
     pub ledger: Arc<crate::request::events::State>,
     pub claims: crate::log::claims::State,
@@ -25,6 +25,10 @@ pub struct State {
     #[serde(skip)]
     #[schemars(skip)]
     pub working_on_writers: std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
+    /// The last position of the log that it holds.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub position: super::Position,
 }
 
 /// One event of one family, as a batch holds it.
@@ -59,41 +63,6 @@ pub enum CheckError {
     Sessions(#[from] crate::log::sessions::ApplyError),
 }
 
-/// Every family a write decides over, borrowed at one applied position.
-#[derive(Clone, Copy)]
-pub struct FamilyView<'a> {
-    pub teaching: &'a Arc<crate::teaching::events::State>,
-    pub ledger: &'a Arc<crate::request::events::State>,
-    pub claims: &'a crate::log::claims::State,
-    pub mail: &'a crate::log::mail::State,
-    pub sessions: &'a crate::log::sessions::State,
-    pub working_on_writers: &'a std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
-    pub position: super::Position,
-}
-
-/// The families retained by a batch while its earlier claims are applied.
-#[derive(Clone, Default)]
-pub struct FamilyImage {
-    teaching: Arc<crate::teaching::events::State>,
-    ledger: Arc<crate::request::events::State>,
-    pub claims: crate::log::claims::State,
-    pub mail: crate::log::mail::State,
-    pub sessions: crate::log::sessions::State,
-    pub working_on_writers: std::collections::BTreeMap<crate::memory::EntityId, Option<String>>,
-    pub position: super::Position,
-}
-
-#[cfg(test)]
-impl FamilyImage {
-    /// The image of a claims State a case built by hand, beside empty families.
-    pub(crate) fn of_claims(claims: crate::log::claims::State) -> FamilyImage {
-        FamilyImage {
-            claims,
-            ..Default::default()
-        }
-    }
-}
-
 /// Apply the planned claim events to a shared copy. Other families are borrowed
 /// unchanged by the write and are not copied here.
 pub fn stage_claims(
@@ -107,7 +76,30 @@ pub fn stage_claims(
     after
 }
 
-impl FamilyView<'_> {
+/// Work for the one queue that every write goes through.
+pub type Work = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// **The one holder of the memory.** The store of a server is one, and so is a log in memory
+/// (rule 806).
+#[async_trait::async_trait]
+pub trait Keeper: Send + Sync {
+    /// The memory now. A reader keeps the pointer, so no write waits for a read.
+    fn now(&self) -> Arc<Memory>;
+
+    /// Run `work` when every write before it has ended.
+    fn queued(&self, work: Work) -> Work;
+
+    /// **Commit one write as one append**, from inside [`Keeper::queued`]: the log holds every
+    /// member of it or none, and [`Keeper::now`] holds them when this answers. A commit whose
+    /// outcome is not known answers [`LogError::Indeterminate`](super::LogError).
+    async fn submit(
+        &self,
+        members: Vec<Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), super::LogError>;
+}
+
+impl Memory {
     /// The newest stamp of the families on `day` or after it.
     pub fn newest_stamp_from(&self, day: jiff::civil::Date) -> Option<jiff::Timestamp> {
         self.claims
@@ -119,104 +111,6 @@ impl FamilyView<'_> {
                     .newest()
                     .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day),
             )
-    }
-
-    pub fn to_owned(&self) -> FamilyImage {
-        FamilyImage {
-            teaching: Arc::clone(self.teaching),
-            ledger: Arc::clone(self.ledger),
-            claims: self.claims.clone(),
-            mail: self.mail.clone(),
-            sessions: self.sessions.clone(),
-            working_on_writers: self.working_on_writers.clone(),
-            position: self.position,
-        }
-    }
-}
-
-impl FamilyImage {
-    pub fn view(&self) -> FamilyView<'_> {
-        FamilyView {
-            teaching: &self.teaching,
-            ledger: &self.ledger,
-            claims: &self.claims,
-            mail: &self.mail,
-            sessions: &self.sessions,
-            working_on_writers: &self.working_on_writers,
-            position: self.position,
-        }
-    }
-}
-
-/// **A holder of the State that lends it to one synchronous read or decision.**
-pub trait FamilyLender: Send + Sync {
-    /// Run `read` on the State and say so, or answer `false` and run nothing when the
-    /// State cannot answer: it is short of the log, or no import has filled it yet.
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool;
-
-    /// Whether [`FamilyLender::lend`] would run a read now. A verb asks once, at
-    /// its entry, and refuses when the answer is no. A lender that cannot fall
-    /// behind its log keeps the default.
-    fn ready(&self) -> bool {
-        true
-    }
-
-    /// Whether a write is out whose outcome nobody knows yet: the State may lack what it wrote.
-    fn unsettled(&self) -> bool {
-        false
-    }
-
-    /// Run `read` on the State as it stands, for a call that passed
-    /// [`FamilyLender::ready`]. `false` only when there is no State to read.
-    fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.lend(read)
-    }
-
-    /// [`FamilyLender::lend`] for a read of the claims alone.
-    fn lend_claims(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
-        self.lend(&mut |view| read(view.claims))
-    }
-}
-
-/// **The one port a write reaches the log through.** A write settles, decides over the
-/// State it borrows, and submits one batch. The ledger seam implements it, so a write runs
-/// the same over the stored log and over one in memory (rule 806).
-#[async_trait::async_trait]
-pub trait FamilyPort: FamilyLender {
-    /// Bring the State level with the log when an earlier commit's outcome was not known,
-    /// so the write is decided over what the log holds.
-    async fn settle(&self) -> Result<(), super::LogError>;
-
-    /// **Commit one write as one append**: the log holds every member of it or none.
-    /// A commit whose outcome is not known answers
-    /// [`LogError::Indeterminate`](super::LogError) and leaves the next write to settle first, so
-    /// a resend finds its id. A log that another writer moved answers
-    /// [`LogError::Conflict`](super::LogError), and the caller decides the write again.
-    async fn submit(
-        &self,
-        members: Vec<Member>,
-        at: jiff::Timestamp,
-    ) -> Result<(), super::LogError>;
-
-    /// **Whether a write through this port has to run in the writer's queue.** A port over
-    /// the store's own log commits from inside the writer's job and refuses a write made
-    /// outside one; a port over a log of its own does not.
-    fn needs_the_writer(&self) -> bool {
-        false
-    }
-}
-
-impl State {
-    pub fn family_view(&self, position: super::Position) -> FamilyView<'_> {
-        FamilyView {
-            teaching: &self.teaching,
-            ledger: &self.ledger,
-            claims: &self.claims,
-            mail: &self.mail,
-            sessions: &self.sessions,
-            working_on_writers: &self.working_on_writers,
-            position,
-        }
     }
 
     /// **Refuse a batch that this State cannot apply**, by applying it to a copy. The State
@@ -255,6 +149,7 @@ impl State {
         member: &Member,
         position: super::Position,
     ) -> Result<crate::log::claims::Applied, ApplyError> {
+        self.position = position;
         match member {
             Member::Claims(event) => return Ok(self.claims.apply_at(event, position)),
             Member::Teaching(event) => Arc::make_mut(&mut self.teaching).apply(event),
@@ -290,7 +185,7 @@ mod tests {
         use crate::log::sessions::{self, Started};
         let day = jiff::civil::date(2026, 6, 1);
         let late: jiff::Timestamp = "2026-06-02T00:00:00.5Z".parse().unwrap();
-        let mut state = State::default();
+        let mut state = Memory::default();
         state
             .sessions
             .apply(&sessions::SessionEvent::SessionsImportCompleted)
@@ -305,25 +200,15 @@ mod tests {
             started_on: Some(day),
         });
         state.sessions.apply(&started).unwrap();
-        assert_eq!(
-            state
-                .family_view(super::super::Position(0))
-                .newest_stamp_from(day),
-            Some(late)
-        );
-        assert_eq!(
-            state
-                .family_view(super::super::Position(0))
-                .newest_stamp_from(jiff::civil::date(2026, 6, 3)),
-            None
-        );
+        assert_eq!(state.newest_stamp_from(day), Some(late));
+        assert_eq!(state.newest_stamp_from(jiff::civil::date(2026, 6, 3)), None);
     }
 
     #[test]
     fn stated_clock_reads_cleared_teaching_from_the_family_view() {
         let day = jiff::civil::date(2026, 6, 1);
         let late: jiff::Timestamp = "2026-06-02T00:00:00.5Z".parse().unwrap();
-        let mut state = State::default();
+        let mut state = Memory::default();
         let run = crate::log::RunId("abc123".into());
         let teaching = Arc::make_mut(&mut state.teaching);
         teaching.apply(&TeachingEvent::Recorded {
@@ -333,24 +218,10 @@ mod tests {
         });
         teaching.apply(&TeachingEvent::Cleared { run });
         assert!(teaching.all().is_empty());
-        assert_eq!(
-            state
-                .family_view(super::super::Position(0))
-                .newest_stamp_from(day),
-            Some(late)
-        );
-        assert_eq!(
-            state
-                .family_view(super::super::Position(0))
-                .newest_stamp_from(jiff::civil::date(2026, 6, 3)),
-            None
-        );
-        let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        assert_eq!(
-            restored
-                .family_view(super::super::Position(0))
-                .newest_stamp_from(day),
-            Some(late)
-        );
+        assert_eq!(state.newest_stamp_from(day), Some(late));
+        assert_eq!(state.newest_stamp_from(jiff::civil::date(2026, 6, 3)), None);
+        let restored: Memory =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(restored.newest_stamp_from(day), Some(late));
     }
 }

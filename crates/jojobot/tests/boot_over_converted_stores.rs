@@ -162,7 +162,7 @@ async fn a_finished_store_answers_the_same_from_a_snapshot_and_from_a_replay() {
     use_it(&first).await;
     let before = answers(&first).await;
     assert_used(&before);
-    first.snapshots.shutdown().await;
+    first.writer.keep_snapshot(1, "").await;
     stop(first).await;
 
     let restored = boot(&scratch).await;

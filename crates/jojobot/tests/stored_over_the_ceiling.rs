@@ -178,13 +178,7 @@ async fn over_the_log_a_store_holding_none_reports_none() {
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
-async fn a_real_store(
-    label: &str,
-) -> (
-    Dolt,
-    jojobot_adapters::served_state::ServedState,
-    std::path::PathBuf,
-) {
+async fn a_real_store(label: &str) -> (Dolt, jojobot_adapters::writer::Writer, std::path::PathBuf) {
     let dir = jojobot_adapters::testing::scratch_path(&format!("jojobot-stored-over-{label}"));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let store = start_unhurried(&dir, free_port())
@@ -196,19 +190,15 @@ async fn a_real_store(
     migrate::run(&pool).await.expect("the schema");
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
+        .writer();
     (store, writer, dir)
 }
 
 #[tokio::test]
 async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling() {
     let (mut store, writer, dir) = a_real_store("names").await;
-    let rail = writer.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        rail.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(rail.serial());
+    let rail = writer.clone();
+    let writes = rail.writes(jojobot_domain::clock::Clock::Real);
     the_scan_names_exactly_the_record_over_the_ceiling(&writer.reads(), &writes).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);
@@ -217,12 +207,8 @@ async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling(
 #[tokio::test]
 async fn over_the_real_store_a_store_holding_none_reports_none() {
     let (mut store, writer, dir) = a_real_store("none").await;
-    let rail = writer.writer();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        rail.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(rail.serial());
+    let rail = writer.clone();
+    let writes = rail.writes(jojobot_domain::clock::Clock::Real);
     a_store_holding_none_reports_none(&writer.reads(), &writes).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);

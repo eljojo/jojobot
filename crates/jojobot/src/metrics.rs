@@ -15,8 +15,8 @@
 //! nothing to the store; a gauge that needs a store read reads it once, with a
 //! timeout, and a read that fails or runs out of time is a metric saying so.
 
-use jojobot_adapters::observe::SEAM_LOCK_HISTOGRAMS;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::State as Claims;
 use jojobot_domain::log::sessions::Run;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -245,13 +245,6 @@ impl Metrics {
             "Time from writer submission to job execution",
             jojobot_adapters::writer::QUEUE_WAIT_SECONDS.clone(),
         );
-        for (name, histogram) in ["wait", "hold"].into_iter().zip(&*SEAM_LOCK_HISTOGRAMS) {
-            registry.register(
-                format!("jojobot_seam_lock_{name}_seconds"),
-                "Seam lock duration by caller site",
-                histogram.clone(),
-            );
-        }
         let http_requests = Family::<RouteStatus, Counter>::default();
         registry.register(
             "jojobot_http_requests",
@@ -610,8 +603,7 @@ impl Metrics {
         let payload = self
             .reads
             .get()
-            .and_then(|reads| reads.claims_lender())
-            .and_then(|lender| Self::payload_of(lender.as_ref()));
+            .and_then(|reads| reads.at(Self::payload_of).ok());
         self.payload_bytes
             .set(payload.map_or(0, |held| i64::try_from(held.0.bytes).unwrap_or(i64::MAX)));
         self.payload_records
@@ -621,18 +613,9 @@ impl Metrics {
         self.answered(READ_PAYLOAD, payload.is_some());
     }
 
-    /// **The State's own count of what it holds**, or `None` when it cannot answer:
-    /// a store with no State to lend, or one that is behind the log.
-    fn payload_of(
-        lender: &dyn jojobot_domain::log::projection::FamilyLender,
-    ) -> Option<(jojobot_domain::log::claims::Payload, u64)> {
-        let mut payload = None;
-        lender
-            .lend_claims(&mut |state| {
-                payload = Some((state.payload(), state.history_payload_bytes()))
-            })
-            .then_some(payload)
-            .flatten()
+    /// **The State's own count of what it holds**, and of what its history holds.
+    fn payload_of(state: &Claims) -> (jojobot_domain::log::claims::Payload, u64) {
+        (state.payload(), state.history_payload_bytes())
     }
 
     fn answered(&self, read: &'static str, ok: bool) {
@@ -755,17 +738,16 @@ pub struct Overhead {
     pub resident_bytes: u64,
 }
 
-/// **The overhead now**, or `None` when the State cannot answer.
-pub fn overhead(lender: &dyn jojobot_domain::log::projection::FamilyLender) -> Option<Overhead> {
+/// **The overhead now.**
+pub fn overhead(state: &Claims) -> Overhead {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let resident_bytes = resident_bytes().unwrap_or_default();
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let resident_bytes = 0;
-    let (payload, _) = Metrics::payload_of(lender)?;
-    Some(Overhead {
-        payload,
+    Overhead {
+        payload: state.payload(),
         resident_bytes,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -855,17 +837,11 @@ mod tests {
             .expect("not blocked");
         let clock = jojobot_domain::clock::Clock::default();
         let closed = Metrics::new();
-        closed.watch_reads(jojobot_domain::log::claims::Reads::new(
-            memory
-                .reads
-                .claims_lender()
-                .expect("the fake lends its State"),
-            Arc::new(|| {
-                Err(jojobot_domain::memory::MemoryError::Store(
-                    "the rail is uncertain".into(),
-                ))
-            }),
-        ));
+        closed.watch_reads(memory.reads.clone().with_read_fault(|_| {
+            Err(jojobot_domain::memory::MemoryError::Store(
+                "the rail is uncertain".into(),
+            ))
+        }));
         let text = closed.scrape(clock).await;
         assert!(
             !text.lines().any(|line| line.starts_with("jojobot_things{")),
@@ -1134,12 +1110,7 @@ mod tests {
             .expect("capture")
             .written()
             .expect("not blocked");
-        let mut held = jojobot_domain::log::claims::Payload::default();
-        memory
-            .reads
-            .claims_lender()
-            .expect("the fake lends its State")
-            .lend_claims(&mut |state| held = state.payload());
+        let held = memory.reads.lent(Claims::payload);
         assert!(held.bytes > 0 && held.records >= 2, "{held:?}");
 
         let metrics = Metrics::new();
@@ -1199,14 +1170,9 @@ mod tests {
             .written()
             .expect("not blocked");
         let clock = jojobot_domain::clock::Clock::default();
-        let count = |lender: Arc<dyn jojobot_domain::log::projection::FamilyLender>| {
-            let mut held = jojobot_domain::log::claims::Payload::default();
-            lender.lend_claims(&mut |state| held = state.payload());
-            held
-        };
         let other = LogHarness::boot(&Default::default(), &[]).await;
-        let watched = count(served.reads.claims_lender().expect("the fake lends"));
-        let others = count(other.reads.claims_lender().expect("the fake lends"));
+        let watched = served.reads.lent(Claims::payload);
+        let others = other.reads.lent(Claims::payload);
         assert_ne!(watched.records, others.records, "the two States differ");
 
         let metrics = Metrics::new();
@@ -1235,13 +1201,8 @@ mod tests {
             .expect("add")
             .written()
             .expect("not blocked");
-        let mut held = jojobot_domain::log::claims::Payload::default();
-        let lender = memory
-            .reads
-            .claims_lender()
-            .expect("the fake lends its State");
-        lender.lend_claims(&mut |state| held = state.payload());
-        let overhead = overhead(lender.as_ref()).expect("the State answers");
+        let held = memory.reads.lent(Claims::payload);
+        let overhead = memory.reads.lent(overhead);
         assert_eq!(overhead.payload, held);
         assert!(held.bytes > 0, "{held:?}");
         #[cfg(all(target_os = "linux", target_env = "gnu"))]

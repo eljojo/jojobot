@@ -65,9 +65,20 @@ async fn serve_counting(
     counting: bool,
     unpublished: bool,
 ) -> Served {
+    let log = InMemoryLog::default();
+    serve_over(log, apps, auth_on, counting, unpublished).await
+}
+
+/// [`serve_counting`] over a log an earlier server may have written.
+async fn serve_over(
+    log: InMemoryLog,
+    apps: Vec<AppPrincipal>,
+    auth_on: bool,
+    counting: bool,
+    unpublished: bool,
+) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let log = InMemoryLog::default();
     let opened = log_stack::LogStack::open(Clock::default(), Some(log.clone())).await;
     let stack = opened.start(Clock::default()).await;
     let validator = auth_on.then(|| {
@@ -84,20 +95,21 @@ async fn serve_counting(
     state.metrics = counting.then(|| Arc::new(jojobot::metrics::Metrics::new()));
     if unpublished {
         state.writes =
-            jojobot_domain::log::claims::Writes::over_log(stack.harness.port(), Clock::default())
-                .serialised_by(stack.harness.writer().serial());
+            jojobot_domain::log::claims::Writes::over_log(stack.harness.port(), Clock::default());
     }
-    state
-        .writes
-        .add_entity(NewEntity::new(
-            EntityId(THREAD.into()),
-            "Deploys Alpha",
-            "fixture",
-        ))
-        .await
-        .expect("add")
-        .written()
-        .expect("not blocked");
+    if !state.reads.lent(|claims| claims.resolve(THREAD).is_some()) {
+        state
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId(THREAD.into()),
+                "Deploys Alpha",
+                "fixture",
+            ))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+    }
     let ct = CancellationToken::new();
     let metrics_addr = match &state.metrics {
         Some(metrics) => {
@@ -264,11 +276,12 @@ async fn a_retry_answers_the_first_receipt_and_another_body_is_a_conflict() {
 }
 
 /// **A save whose outcome is unknown asks for the same call again.** The attempt id
-/// makes the resend safe: it answers the receipt and no second event is written.
+/// makes the resend safe: the server that starts next answers the receipt and writes no second
+/// event.
 #[tokio::test]
 async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event() {
     let (app, token) = enrolled("springfield-ci", false);
-    let served = serve(vec![app], false).await;
+    let served = serve(vec![app.clone()], false).await;
     served.log.inject(Fault::LandedWithNoFence).await;
     // No other case in this binary may reach the warning: one that reaches it first
     // on a thread with no subscriber can leave it disabled for this one.
@@ -284,6 +297,7 @@ async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event()
         "{lost}"
     );
 
+    let served = serve_over(served.log.clone(), vec![app], false, false, false).await;
     let (status, again) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
     assert_eq!(status, 200, "{again}");
     assert_eq!(again["repeat"], true, "{again}");

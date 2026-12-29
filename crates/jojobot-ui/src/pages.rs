@@ -749,7 +749,7 @@ fn sessions_section(now: &Moment, bot: &EntityId) -> String {
                 escape(&entry.at.to_string()),
                 escape(entry.beat.as_deref().unwrap_or("")),
                 block(&jojobot_domain::session::mention::rendered_in(
-                    now.view().claims,
+                    &now.view().claims,
                     &entry.text
                 )),
             ));

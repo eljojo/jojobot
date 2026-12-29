@@ -1,7 +1,7 @@
 //! **The memory writes through the `Writes` handle, over the real store**, read back through
 //! the State.
-//! The cases left are the sequences the log cases of `ledger_seam` do not assert: a later
-//! group beside an earlier claim, an edit then a retract, a merge then the listing.
+//! The cases are sequences: a later group beside an earlier claim, an edit then a retract, a
+//! merge then the listing.
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;

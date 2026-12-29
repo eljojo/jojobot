@@ -2,7 +2,6 @@
 //! and answered by the claims State, what it refuses leaves nothing, and a
 //! measure is taken on the State the job finds, not on one before it.
 
-use jojobot_domain::log::LogStore;
 use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,9 +18,9 @@ use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId};
 use jojobot_domain::memory::{EntityId, Fact, Guarded, NewFact, Provenance, Standing};
 
 use crate::dolt::Dolt;
-use crate::ledger_seam::Seam;
 use crate::testing::{Scratch, free_port, migrated_database};
-use crate::writer::{Writer, sql};
+use crate::writer::Writer;
+use jojobot_domain::log::projection::{Keeper, Member};
 
 fn at() -> Timestamp {
     Timestamp::from_second(1_700_000_000).expect("a moment")
@@ -136,40 +135,29 @@ fn seeded_things() -> Vec<Event<ClaimEvent>> {
 }
 
 /// A store whose log holds homer, read by a writer that opens after the seed.
-async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::Pool, Writer) {
+async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
-    let pool = sql::Pool::from(store.clone());
-    let seeding = Writer::default();
+    let seeding = crate::testing::writer_over(&store).await;
     {
-        let (opener, pool) = (seeding.clone(), pool.clone());
-        seeding
-            .run(async move {
-                let seam = opener.ensure_seam(&pool).await.unwrap();
-                let mut tx = pool.writer().begin().await.unwrap();
-                let pending = seam
-                    .stage_members(&mut tx, Seam::members(Vec::new(), seeded()), at())
-                    .await
-                    .unwrap();
-                sql::commit(tx).await.unwrap();
-                pending.committed();
-            })
-            .await;
+        let opener = seeding.clone();
+        async move {
+            let members = seeded().into_iter().map(Member::Claims).collect();
+            opener.submit(members, at()).await.unwrap();
+        }
+        .await;
     }
     seeding.drain().await;
     drop(seeding);
-    (scratch, server, store, pool, Writer::default())
+    let writer = crate::testing::writer_over(&store).await;
+    (scratch, server, store, writer)
 }
 
 /// Capture one claim about homer, and note how many claims homer holds as its size is asked.
-async fn capture_once(
-    writer: &Writer,
-    pool: &sqlx::MySqlPool,
-    saw: Arc<Mutex<Vec<(usize, bool)>>>,
-) -> Fact {
-    let memory = declared(writer, pool).await;
+async fn capture_once(writer: &Writer, saw: Arc<Mutex<Vec<(usize, bool)>>>) -> Fact {
+    let memory = Arc::new(writer.writes(Clock::Real));
     let size = move |state: &State, _: &EntityId, claim: Option<&Fact>| {
         let held = state.live_records(&homer()).len();
         let stamped = claim.is_some_and(|claim| claim.inserted_at.is_some());
@@ -189,7 +177,7 @@ async fn capture_once(
         "a claim",
         date(2026, 4, 19),
     );
-    let written = within(job, writer.run(async move { memory.capture(fact).await })).await;
+    let written = within(job, async move { memory.capture(fact).await }).await;
     written
         .expect("the capture is admitted")
         .written()
@@ -199,19 +187,14 @@ async fn capture_once(
 /// **An admitted capture is sealed with the commit and the State answers it.**
 #[tokio::test]
 async fn an_admitted_capture_is_sealed_and_the_state_answers_it() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-admitted").await;
-    crate::testing::open_seam(&writer, &store).await;
-    let cursor = writer.seam().unwrap().applied().unwrap();
+    let (_scratch, mut server, _pool, writer) = world("capture-job-admitted").await;
+    let cursor = writer.now().position;
     let saw = Arc::new(Mutex::new(Vec::new()));
-    let fact = capture_once(&writer, &store, saw).await;
+    let fact = capture_once(&writer, saw).await;
 
-    let batches = writer
-        .shared_log(&store)
-        .read_from(cursor, 10)
-        .await
-        .unwrap();
+    let batches = writer.log().read_from(cursor, 10).await.unwrap();
     assert_eq!(batches.len(), 1, "one batch for the one transaction");
-    let seam = writer.seam().expect("the seam is open");
+    let seam = writer.clone();
     let record = RecordId(fact_record(&seam, "f1"));
     let held = seam.read_claims(|state| state.fact(&record));
     assert_eq!(
@@ -227,9 +210,9 @@ async fn an_admitted_capture_is_sealed_and_the_state_answers_it() {
 /// the moment of the write that admitted it.
 #[tokio::test]
 async fn an_admitted_capture_is_served_with_the_moment_it_was_inserted() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-inserted").await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-inserted").await;
     let before = Timestamp::now();
-    let fact = capture_once(&writer, &store, Default::default()).await;
+    let fact = capture_once(&writer, Default::default()).await;
     let inserted = fact
         .inserted_at
         .expect("the claim says when it was inserted");
@@ -245,21 +228,15 @@ async fn an_admitted_capture_is_served_with_the_moment_it_was_inserted() {
 /// the admitting job stamped: it is read back from the log, not remembered.
 #[tokio::test]
 async fn a_reopened_seam_serves_the_moment_a_claim_was_inserted() {
-    let (_scratch, mut server, store, pool, writer) = world("capture-job-inserted-replay").await;
-    let fact = capture_once(&writer, &store, Default::default()).await;
+    let (_scratch, mut server, store, writer) = world("capture-job-inserted-replay").await;
+    let fact = capture_once(&writer, Default::default()).await;
     writer.drain().await;
     // The first writer keeps the store's connection until it is dropped.
     drop(writer);
 
-    let reopened = Writer::default();
-    let seam = {
-        let (opener, pool) = (reopened.clone(), pool.clone());
-        reopened
-            .run(async move { opener.ensure_seam(&pool).await })
-            .await
-            .expect("the seam opens")
-    };
-    let record = RecordId(fact_record(&seam, "f1"));
+    let reopened = crate::testing::writer_over(&store).await;
+    let seam = &reopened;
+    let record = RecordId(fact_record(seam, "f1"));
     let replayed = seam.read_claims(|state| state.fact(&record));
     assert_eq!(
         replayed
@@ -276,40 +253,33 @@ async fn a_reopened_seam_serves_the_moment_a_claim_was_inserted() {
 /// record is served under the current one.
 #[tokio::test]
 async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
-    let (_scratch, mut server, store, pool, writer) = world("capture-job-former").await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-former").await;
     {
-        let (opener, pool) = (writer.clone(), pool.clone());
-        writer
-            .run(async move {
-                let seam = opener.ensure_seam(&pool).await.unwrap();
-                let mut tx = pool.writer().begin().await.unwrap();
-                let renamed = vec![
-                    envelope(ClaimEvent::AddressRetired {
-                        object: homer(),
-                        address: "person:homer".into(),
-                        day: date(2026, 4, 20),
-                    }),
-                    envelope(ClaimEvent::AddressBound {
-                        object: homer(),
-                        address: "person:marge".into(),
-                    }),
-                ];
-                let pending = seam
-                    .stage_members(&mut tx, Seam::members(Vec::new(), renamed), at())
-                    .await
-                    .unwrap();
-                sql::commit(tx).await.unwrap();
-                pending.committed();
-            })
-            .await;
+        let opener = writer.clone();
+        async move {
+            let renamed = vec![
+                envelope(ClaimEvent::AddressRetired {
+                    object: homer(),
+                    address: "person:homer".into(),
+                    day: date(2026, 4, 20),
+                }),
+                envelope(ClaimEvent::AddressBound {
+                    object: homer(),
+                    address: "person:marge".into(),
+                }),
+            ];
+            let members = renamed.into_iter().map(Member::Claims).collect();
+            opener.submit(members, at()).await.unwrap();
+        }
+        .await;
     }
-    let memory = declared(&writer, &store).await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let fact = build_new_fact(
         EntityId("person:homer".into()),
         "typed under the old handle",
         date(2026, 4, 19),
     );
-    let written = within(job(), writer.run(async move { memory.capture(fact).await })).await;
+    let written = within(job(), async move { memory.capture(fact).await }).await;
     let Ok(Guarded::Written(fact)) = written else {
         panic!("a former handle is admitted: {written:?}");
     };
@@ -326,29 +296,24 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
 /// it was (rule 268).
 #[tokio::test]
 async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-actor-id").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-actor-id").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let fact = build_new_fact(
         EntityId("person:homer".into()),
         "written by a bot",
         date(2026, 4, 19),
     );
     let bot = Actor::Bot(EntityId("person:homer".into()));
-    let filed = within(
-        job_as(bot),
-        writer.run(async move {
-            let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
-                panic!("the capture is admitted");
-            };
-            let seam = crate::writer::Writer::current()
-                .and_then(|writer| writer.seam())
-                .expect("the writer holds its seam");
-            seam.read_claims(|state| {
-                let located = state.claim_at(&fact.address().to_string())?;
-                state.record(&located.record)?.first_writer.clone()
-            })
-        }),
-    )
+    let seam = writer.clone();
+    let filed = within(job_as(bot), async move {
+        let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
+            panic!("the capture is admitted");
+        };
+        seam.read_claims(|state| {
+            let located = state.claim_at(&fact.address().to_string())?;
+            state.record(&located.record)?.first_writer.clone()
+        })
+    })
     .await;
     assert_eq!(
         filed,
@@ -363,8 +328,8 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
 /// names a bot, and the first writer of the claim is still the engine actor.
 #[tokio::test]
 async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-run-engine").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let mut fact = build_new_fact(
         EntityId("person:homer".into()),
         "written by the engine in a run",
@@ -387,48 +352,38 @@ async fn filed_in_a_run_of_homer(
     actor: Actor,
 ) -> Option<Actor> {
     crate::testing::start_run(writer, "sb01", "person:homer").await;
-    within(
-        job_as(actor),
-        writer.run(async move {
-            let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
-                panic!("the capture is admitted");
-            };
-            let seam = crate::writer::Writer::current()
-                .and_then(|writer| writer.seam())
-                .expect("the writer holds its seam");
-            seam.read_claims(|state| {
-                let located = state.claim_at(&fact.address().to_string())?;
-                state.record(&located.record)?.first_writer.clone()
-            })
-        }),
-    )
+    let seam = writer.clone();
+    within(job_as(actor), async move {
+        let Ok(Guarded::Written(fact)) = memory.capture(fact).await else {
+            panic!("the capture is admitted");
+        };
+        seam.read_claims(|state| {
+            let located = state.claim_at(&fact.address().to_string())?;
+            state.record(&located.record)?.first_writer.clone()
+        })
+    })
     .await
 }
 
 /// **A refused capture leaves nothing**: no event in the log, no record held.
 #[tokio::test]
 async fn a_refused_capture_leaves_nothing() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-refused").await;
-    let memory = declared(&writer, &store).await;
-    let cursor = writer.seam().unwrap().applied().unwrap();
+    let (_scratch, mut server, _pool, writer) = world("capture-job-refused").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
+    let cursor = writer.now().position;
     let fact = build_new_fact(
         EntityId("person:marge".into()),
         "a claim",
         date(2026, 4, 19),
     );
-    let refused = within(job(), writer.run(async move { memory.capture(fact).await })).await;
+    let refused = within(job(), async move { memory.capture(fact).await }).await;
     assert!(
         matches!(refused, Ok(Guarded::Blocked { .. })),
         "an unknown subject is blocked: {refused:?}"
     );
 
     assert!(
-        writer
-            .shared_log(&store)
-            .read_from(cursor, 10)
-            .await
-            .unwrap()
-            .is_empty(),
+        writer.log().read_from(cursor, 10).await.unwrap().is_empty(),
         "the log holds only the seed"
     );
     writer.drain().await;
@@ -439,11 +394,11 @@ async fn a_refused_capture_leaves_nothing() {
 /// back to back: the second one's measure sees the first one's record.
 #[tokio::test]
 async fn a_measure_sees_the_state_the_earlier_write_left() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-measured").await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-measured").await;
     let saw = Arc::new(Mutex::new(Vec::new()));
-    capture_once(&writer, &store, saw.clone()).await;
+    capture_once(&writer, saw.clone()).await;
     let first = saw.lock().unwrap().last().expect("it was measured").0;
-    capture_once(&writer, &store, saw.clone()).await;
+    capture_once(&writer, saw.clone()).await;
     let second = saw.lock().unwrap().last().expect("it was measured").0;
     assert_eq!(
         second,
@@ -458,9 +413,9 @@ async fn a_measure_sees_the_state_the_earlier_write_left() {
 /// decides it never sees a claim that would be taken for one from before stamps.
 #[tokio::test]
 async fn the_claim_a_measure_sees_carries_the_moment_of_the_write() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-moment").await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-moment").await;
     let saw = Arc::new(Mutex::new(Vec::new()));
-    capture_once(&writer, &store, saw.clone()).await;
+    capture_once(&writer, saw.clone()).await;
     assert!(
         saw.lock().unwrap().iter().all(|(_, stamped)| *stamped),
         "a claim with no moment"
@@ -513,8 +468,8 @@ fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJo
 /// is a block; neither the old tables nor a second route is written.
 #[tokio::test]
 async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-port").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-port").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let written = {
         let memory = Arc::clone(&memory);
         let fact = build_new_fact(
@@ -522,7 +477,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
             "a claim",
             date(2026, 4, 19),
         );
-        within(job(), writer.run(async move { memory.capture(fact).await })).await
+        within(job(), async move { memory.capture(fact).await }).await
     };
     let Ok(Guarded::Written(fact)) = written else {
         panic!("the capture is decided over the State: {written:?}");
@@ -530,7 +485,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
     assert_eq!(fact.id.0, "f1");
     assert_eq!(fact.home.0, "person:homer");
     assert_eq!(fact.content, "a claim");
-    let seam = writer.seam().expect("the seam is open");
+    let seam = writer.clone();
     // The record is named first: the seam's lock is not reentrant, so a read of
     // the State cannot ask the seam again inside itself.
     let record = RecordId(fact_record(&seam, "f1"));
@@ -547,7 +502,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
             "a claim",
             date(2026, 4, 19),
         );
-        within(job(), writer.run(async move { memory.capture(fact).await })).await
+        within(job(), async move { memory.capture(fact).await }).await
     };
     assert!(
         matches!(blocked, Ok(Guarded::Blocked { .. })),
@@ -558,7 +513,7 @@ async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
 }
 
 /// The record that carries `label`, as the State holds it.
-fn fact_record(seam: &Arc<crate::ledger_seam::Seam>, label: &str) -> String {
+fn fact_record(seam: &Writer, label: &str) -> String {
     seam.read_claims(|state| {
         let home = state.resolve("person:homer").cloned().expect("homer");
         state
@@ -584,8 +539,8 @@ fn starred(subject: &str) -> NewFact {
 /// is one, and the job of the engine's writes names the system as the actor.
 #[tokio::test]
 async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-engine").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-engine").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let record = || {
         let mut fact = build_new_fact(
             EntityId("person:homer".into()),
@@ -597,7 +552,7 @@ async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb(
     };
     let as_a_verb = {
         let (memory, fact) = (Arc::clone(&memory), record());
-        within(job(), writer.run(async move { memory.capture(fact).await })).await
+        within(job(), async move { memory.capture(fact).await }).await
     };
     assert!(
         !matches!(as_a_verb, Ok(Guarded::Written(_))),
@@ -606,11 +561,7 @@ async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb(
     let as_the_engine = {
         let (memory, fact) = (Arc::clone(&memory), record());
         let engine = job_as(Actor::System("jojobot".into()));
-        within(
-            engine,
-            writer.run(async move { memory.capture(fact).await }),
-        )
-        .await
+        within(engine, async move { memory.capture(fact).await }).await
     };
     assert!(
         matches!(as_the_engine, Ok(Guarded::Written(_))),
@@ -625,43 +576,36 @@ async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb(
 /// holds one write of the generation for each spec the request had.
 #[tokio::test]
 async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
-    let (_scratch, mut server, store, pool, writer) = world("capture-job-generation").await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-generation").await;
     {
-        let (opener, pool) = (writer.clone(), pool.clone());
-        writer
-            .run(async move {
-                let seam = opener.ensure_seam(&pool).await.unwrap();
-                let mut tx = pool.writer().begin().await.unwrap();
-                let request = vec![
-                    envelope(ClaimEvent::ObjectCreated {
-                        object: ObjectId("k9".into()),
-                        body: ObjectBody {
-                            kind: KindId("bot-request".into()),
-                            parent: None,
-                            name: "bot-request:alpha".into(),
-                            source: "operator".into(),
-                            aliases: Vec::new(),
-                            boot: None,
-                            metadata: Default::default(),
-                            archived: false,
-                            bound_to: None,
-                        },
-                    }),
-                    envelope(ClaimEvent::AddressBound {
-                        object: ObjectId("k9".into()),
-                        address: "bot-request:alpha".into(),
-                    }),
-                ];
-                let pending = seam
-                    .stage_members(&mut tx, Seam::members(Vec::new(), request), at())
-                    .await
-                    .unwrap();
-                sql::commit(tx).await.unwrap();
-                pending.committed();
-            })
-            .await;
+        let opener = writer.clone();
+        async move {
+            let request = vec![
+                envelope(ClaimEvent::ObjectCreated {
+                    object: ObjectId("k9".into()),
+                    body: ObjectBody {
+                        kind: KindId("bot-request".into()),
+                        parent: None,
+                        name: "bot-request:alpha".into(),
+                        source: "operator".into(),
+                        aliases: Vec::new(),
+                        boot: None,
+                        metadata: Default::default(),
+                        archived: false,
+                        bound_to: None,
+                    },
+                }),
+                envelope(ClaimEvent::AddressBound {
+                    object: ObjectId("k9".into()),
+                    address: "bot-request:alpha".into(),
+                }),
+            ];
+            let members = request.into_iter().map(Member::Claims).collect();
+            opener.submit(members, at()).await.unwrap();
+        }
+        .await;
     }
-    let memory = declared(&writer, &store).await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     for desired in ["running", "stopped", "stopped"] {
         let memory = Arc::clone(&memory);
         let mut fact = build_new_fact(
@@ -671,17 +615,17 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
         );
         fact.fields = BTreeMap::from([("desired".to_string(), desired.to_string())]);
         fact.sets = BTreeSet::from(["desired".to_string()]);
-        let written = within(job(), writer.run(async move { memory.capture(fact).await })).await;
+        let written = within(job(), async move { memory.capture(fact).await }).await;
         assert!(
             matches!(written, Ok(Guarded::Written(_))),
             "the capture is admitted: {written:?}"
         );
     }
-    let seam = writer.seam().expect("the seam is open");
+    let seam = writer.clone();
     let held = seam.read_claims(|state| state.fields(&ObjectId("k9".into()), &[]));
     assert_eq!(held.get("generation").map(String::as_str), Some("2"));
     let numbers: Vec<String> = writer
-        .shared_log(&store)
+        .log()
         .read_from(Position(0), 100)
         .await
         .unwrap()
@@ -708,9 +652,9 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
 
 #[tokio::test]
 async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-heavy").await;
-    let memory = declared(&writer, &store).await;
-    let cursor = writer.seam().unwrap().applied().unwrap();
+    let (_scratch, mut server, _pool, writer) = world("capture-job-boot-heavy").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
+    let cursor = writer.now().position;
     let asked = Arc::new(AtomicUsize::new(0));
     let heavy = BootFloor {
         after: jojobot_domain::text::BOOT_ANSWER.budget + 1,
@@ -720,10 +664,9 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     };
     let refused = {
         let memory = Arc::clone(&memory);
-        within(
-            job_with_boot(Some(heavy), Arc::clone(&asked)),
-            writer.run(async move { memory.capture(starred("bot:alpha")).await }),
-        )
+        within(job_with_boot(Some(heavy), Arc::clone(&asked)), async move {
+            memory.capture(starred("bot:alpha")).await
+        })
         .await
     };
     assert!(
@@ -735,11 +678,7 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
         2,
         "an overgrown boot asks after, then before"
     );
-    let tail = writer
-        .shared_log(&store)
-        .read_from(cursor, 10)
-        .await
-        .unwrap();
+    let tail = writer.log().read_from(cursor, 10).await.unwrap();
     assert!(
         tail.is_empty(),
         "the refused star wrote nothing: cursor={cursor:?}, batches={:?}",
@@ -753,13 +692,13 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
 /// cannot be read passes.
 #[tokio::test]
 async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-asked").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-boot-asked").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     let asked = Arc::new(AtomicUsize::new(0));
     let capture = |fact: NewFact| {
         let memory = Arc::clone(&memory);
         let job = job_with_boot(None, Arc::clone(&asked));
-        within(job, writer.run(async move { memory.capture(fact).await }))
+        within(job, async move { memory.capture(fact).await })
     };
     let plain = build_new_fact(EntityId("bot:alpha".into()), "a note", date(2026, 4, 19));
     assert!(matches!(capture(plain).await, Ok(Guarded::Written(_))));
@@ -785,7 +724,7 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
     assert!(matches!(
         within(
             fits,
-            writer.run(async move { memory.capture(starred("bot:alpha")).await })
+            async move { memory.capture(starred("bot:alpha")).await }
         )
         .await,
         Ok(Guarded::Written(_))
@@ -807,29 +746,26 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
 async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_state_answers() {
     use jojobot_domain::memory::owned::is_overlay_key;
 
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-overlay").await;
-    let memory = declared(&writer, &store).await;
+    let (_scratch, mut server, _pool, writer) = world("capture-job-overlay").await;
+    let memory = Arc::new(writer.writes(Clock::Real));
     // The name edit creates the engine's overlay claim through the public write
     // handle; an ordinary capture cannot set engine-owned overlay keys.
     let subject = EntityId("view:loops".into());
     let written = {
         let memory = Arc::clone(&memory);
-        within(
-            job(),
-            writer.run(async move {
-                let patch = build_entity_patch()
-                    .with_name(Some("Weekly rounds".into()))
-                    .with_aliases(Some(vec!["Rounds".into()]));
-                memory.update_entity(&subject, patch).await
-            }),
-        )
+        within(job(), async move {
+            let patch = build_entity_patch()
+                .with_name(Some("Weekly rounds".into()))
+                .with_aliases(Some(vec!["Rounds".into()]));
+            memory.update_entity(&subject, patch).await
+        })
         .await
     };
     let Ok(Guarded::Written(entity)) = written else {
         panic!("the claim on a supplied record is admitted: {written:?}");
     };
     assert_eq!(entity.name, "Weekly rounds");
-    let seam = writer.seam().expect("the seam is open");
+    let seam = writer.clone();
     let (fields, held) = seam
         .read_claims(|state| {
             let object = state.resolve("view:loops")?;
@@ -846,15 +782,4 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     );
     writer.drain().await;
     server.stop().await;
-}
-
-async fn declared(
-    writer: &Writer,
-    pool: &sqlx::MySqlPool,
-) -> Arc<jojobot_domain::log::claims::Writes> {
-    crate::testing::open_seam(writer, pool).await;
-    Arc::new(
-        jojobot_domain::log::claims::Writes::over_log(writer.family_port(), Clock::Real)
-            .serialised_by(writer.serial()),
-    )
 }

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::log::LogError;
-use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+use jojobot_domain::log::projection::{Keeper, Member, Memory, Work};
 use jojobot_domain::log::sessions::SessionEvent;
 use jojobot_domain::request::events::LedgerEvent;
 
@@ -147,7 +147,7 @@ impl CommitFaults {
     }
 
     /// The port that holds these faults over `inner`.
-    pub fn over(self: &Arc<Self>, inner: Arc<dyn FamilyPort>) -> Arc<dyn FamilyPort> {
+    pub fn over(self: &Arc<Self>, inner: Arc<dyn Keeper>) -> Arc<dyn Keeper> {
         Arc::new(FaultingPort {
             inner,
             faults: self.clone(),
@@ -156,26 +156,19 @@ impl CommitFaults {
 }
 
 struct FaultingPort {
-    inner: Arc<dyn FamilyPort>,
+    inner: Arc<dyn Keeper>,
     faults: Arc<CommitFaults>,
 }
 
-impl FamilyLender for FaultingPort {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.inner.lend(read)
-    }
-}
-
 #[async_trait::async_trait]
-impl FamilyPort for FaultingPort {
-    async fn settle(&self) -> Result<(), LogError> {
-        self.inner.settle().await
+impl Keeper for FaultingPort {
+    fn now(&self) -> Arc<Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(&self, work: Work) -> Work {
+        self.inner.queued(work)
     }
-
     async fn submit(&self, members: Vec<Member>, at: jiff::Timestamp) -> Result<(), LogError> {
         match self.faults.meets(&members) {
             Some(error) => Err(error),

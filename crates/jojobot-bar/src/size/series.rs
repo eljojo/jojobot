@@ -1087,9 +1087,7 @@ mod real;
         let files: Vec<(String, Option<usize>)> = [
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
-            ("dolt/memory_boot.rs", None),
-            ("fold/uncertain.rs", None),
-            ("observe.rs", None),
+            ("dolt/migrate/baseline.rs", None),
         ]
         .iter()
         .map(|(path, entry)| (format!("{a}/{path}"), *entry))
@@ -1117,7 +1115,10 @@ mod real;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): a file with no test code.
-        assert_eq!(now.get(&format!("{a}/observe.rs")), Some(&16));
+        assert_eq!(
+            now.get(&format!("{a}/dolt/migrate/baseline.rs")),
+            Some(&128)
+        );
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
         assert_eq!(fates, Vec::<Fate>::new());
     }

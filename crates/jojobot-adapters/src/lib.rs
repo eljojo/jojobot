@@ -8,21 +8,17 @@
 //! ([`search`]) reads those same handles. CalDAV and Raindrop clients are still pending.
 
 pub mod claims_import;
+#[cfg(any(test, feature = "testing"))]
 pub mod claims_log;
 pub(crate) mod claims_patch;
 pub mod codec;
 pub mod counting;
 pub mod dolt;
 pub mod dolt_log;
-pub mod fold;
-pub mod ledger_log;
-pub(crate) mod ledger_seam;
+#[cfg(test)]
+mod fold;
 pub mod log_snapshot;
 pub mod nudge;
-pub mod observe;
-pub mod replica;
-pub mod served_state;
-pub mod snapshot_keeper;
 pub mod writer;
 
 // The port helper the suites share lives behind this feature, exactly as the
@@ -41,6 +37,9 @@ mod log_capture;
 mod codec_frozen_tests;
 
 #[cfg(test)]
+mod ledger_codec_tests;
+
+#[cfg(test)]
 mod fold_image_tests;
 
 #[cfg(test)]
@@ -50,20 +49,9 @@ mod fold_dropped_tests;
 mod teaching_log_tests;
 #[cfg(test)]
 mod words_upkeep_tests;
-#[cfg(test)]
-mod writer_recovery_tests;
-
-#[cfg(test)]
-mod writer_recovery_outcome_tests;
-
-#[cfg(test)]
-mod served_run_bots_tests;
 
 #[cfg(test)]
 mod session_marks_tests;
-
-#[cfg(test)]
-mod ledger_seam_tests;
 
 #[cfg(test)]
 mod push_tests;

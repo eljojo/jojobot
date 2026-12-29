@@ -898,7 +898,7 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
             .written()
             .unwrap();
     }
-    let bytes = || port.0.lock().unwrap().history_payload_bytes();
+    let bytes = || port.change(|state| state.history_payload_bytes());
     let baseline = bytes();
     let fact = writes
         .capture(build_new_fact(
@@ -934,8 +934,10 @@ async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
         13,
         "only the earlier wording is retained in history"
     );
-    let encoded = serde_json::to_vec(&*port.0.lock().unwrap()).unwrap();
-    *port.0.lock().unwrap() = serde_json::from_slice(&encoded).unwrap();
+    port.change(|state| {
+        let encoded = serde_json::to_vec(state).unwrap();
+        *state = serde_json::from_slice(&encoded).unwrap();
+    });
     assert_eq!(bytes() - baseline, 13);
     assert_eq!(reads.claim_history(&fact.address()).unwrap(), history);
 }

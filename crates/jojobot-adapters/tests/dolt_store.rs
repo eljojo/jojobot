@@ -303,10 +303,8 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
-use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::SearchQuery;
 use jojobot_domain::memory::testing::contract as memory;
@@ -986,16 +984,6 @@ async fn logged_value(
         .max_by_key(|(ordinal, _)| *ordinal)
         .map(|(_, value)| value)
         .expect("the log holds a write of the key")
-}
-
-/// **The claims State of a fold whose writer is open**, read through the same
-/// handle a served read uses, with the publication gate open.
-async fn reads_over(
-    folded: &ServedState,
-    pool: &sqlx::MySqlPool,
-) -> jojobot_domain::log::claims::Reads {
-    jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
-    jojobot_domain::log::claims::Reads::new(Arc::new(folded.writer()), Arc::new(|| Ok(())))
 }
 
 /// **A write made as the engine**, the door a role's lease is renewed through: a
@@ -3218,7 +3206,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     booted(&pool).await;
     let first_build = supplied();
     jojobot_adapters::claims_import::begin_a_fresh_log(
-        &Writer::default(),
+        &jojobot_adapters::testing::writer_over(&pool).await,
         &pool,
         &jojobot_domain::log::claims::supply::Build::of(first_build.clone()),
         jiff::Timestamp::now(),
@@ -3251,7 +3239,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     drop(before);
     drop(before_writer);
     jojobot_adapters::claims_import::begin_a_fresh_log(
-        &Writer::default(),
+        &jojobot_adapters::testing::writer_over(&pool).await,
         &pool,
         &jojobot_domain::log::claims::supply::Build::of(second_build.clone()),
         jiff::Timestamp::now(),
@@ -3294,7 +3282,7 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     booted(&pool).await;
     let provisions = supplied();
     jojobot_adapters::claims_import::begin_a_fresh_log(
-        &Writer::default(),
+        &jojobot_adapters::testing::writer_over(&pool).await,
         &pool,
         &jojobot_domain::log::claims::supply::Build::of(provisions.clone()),
         jiff::Timestamp::now(),
@@ -3559,7 +3547,7 @@ async fn a_legacy_write_naming_a_supplied_record_files_its_pointers_on_its_ident
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let served = served_over_a_bound_store(&pool).await;
-    let reads = reads_over(&served, &pool).await;
+    let reads = served.reads.clone();
     let loops = EntityId("view:loops".into());
     let holder = EntityId("work:contract-links-alpha".into());
 
@@ -3873,11 +3861,9 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     // store, which lays the home over the claim itself, so the lease is read with
     // `image_field`, which answers from the State alone.
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let folded = ServedState::over(jojobot_adapters::writer::Writer::default());
+    let folded = jojobot_adapters::testing::writer_over(&pool).await;
     let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
-    jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
-    folded
-        .load_leases(&home)
+    home.load_into(Arc::new(folded.clone()))
         .await
         .expect("the home is laid over the State");
     assert_eq!(

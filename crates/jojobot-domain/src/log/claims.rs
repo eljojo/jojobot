@@ -1977,10 +1977,10 @@ mod who;
 mod writes_handle;
 pub use moment::{Among, Dropped, LeftOut, Moment, Passes, Picked, Reached, Thing, Unlicensed};
 pub use reads::Written;
-pub use reads_handle::{ClaimHeld, EntityHeld, ReadGate, Reads};
+pub use reads_handle::{ClaimHeld, EntityHeld, Reads};
 #[cfg(any(test, feature = "testing"))]
 pub use writes_handle::tried;
-pub use writes_handle::{Refuses, Serial, Writes};
+pub use writes_handle::{Refuses, Writes};
 mod rules;
 mod stored;
 pub mod supply;

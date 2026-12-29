@@ -353,7 +353,7 @@ mod tests {
 
     use jojobot_domain::log::LogError;
     use jojobot_domain::log::mail::PushEnd;
-    use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+    use jojobot_domain::log::projection::{Keeper, Member, Memory, Work};
     use jojobot_domain::memory::{EntityId, NewEntity};
     use jojobot_domain::push::testing::FakeNotifier;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -366,49 +366,40 @@ mod tests {
 
     /// Faults on the generic State port leave the real queue and push policy in the path.
     struct Failures {
-        inner: Arc<dyn FamilyPort>,
-        reads: AtomicU32,
+        inner: Arc<dyn Keeper>,
         writes: AtomicU32,
     }
     fn spend(left: &AtomicU32) -> bool {
         left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
     }
-    impl FamilyLender for Failures {
-        fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-            !spend(&self.reads) && self.inner.lend(read)
-        }
-    }
     #[async_trait::async_trait]
-    impl FamilyPort for Failures {
-        async fn settle(&self) -> Result<(), LogError> {
-            self.inner.settle().await
+    impl Keeper for Failures {
+        fn now(&self) -> Arc<Memory> {
+            self.inner.now()
         }
+
+        fn queued(&self, work: Work) -> Work {
+            self.inner.queued(work)
+        }
+
         async fn submit(&self, members: Vec<Member>, at: Timestamp) -> Result<(), LogError> {
             if spend(&self.writes) {
                 return Err(LogError::Store("the fixture refused the append".into()));
             }
             self.inner.submit(members, at).await
         }
-        fn needs_the_writer(&self) -> bool {
-            self.inner.needs_the_writer()
-        }
     }
     struct Rows {
         _world: jojobot_adapters::testing::log_harness::LogHarness,
-        port: Arc<dyn FamilyPort>,
+        port: Arc<dyn Keeper>,
         message: jojobot_domain::mailbox::MessageId,
     }
     impl Rows {
         fn outcome(&self) -> Option<PushEnd> {
-            let mut outcome = None;
-            assert!(self.port.lend(&mut |view| {
-                outcome = view
-                    .mail
-                    .letter(&self.message)
-                    .and_then(|letter| letter.push.as_ref()?.ended.map(|(end, _)| end));
-            }));
-            outcome
+            let now = self.port.now();
+            let push = now.mail.letter(&self.message)?.push.as_ref()?;
+            push.ended.map(|(end, _)| end)
         }
     }
     async fn running(reads: u32, writes: u32) -> (Runner, Rows, Arc<FakeNotifier>) {
@@ -443,15 +434,19 @@ mod tests {
                 .with_subject(Some("a subject".into())),
             )
             .await;
-        let port = world.writer().family_port();
+        let port = world.port();
         let port_that_fails = Arc::new(Failures {
             inner: port.clone(),
-            reads: AtomicU32::new(reads),
             writes: AtomicU32::new(writes),
         });
-        let reads = Reads::new(port_that_fails.clone(), Arc::new(|| Ok(())));
-        let writes = Writes::over_log(port_that_fails, jojobot_domain::clock::Clock::Real)
-            .serialised_by(world.writer().serial());
+        let reads = AtomicU32::new(reads);
+        let reads = Reads::new(port.clone()).with_read_fault(move |_| match spend(&reads) {
+            true => Err(jojobot_domain::memory::MemoryError::Store(
+                "the read fails".into(),
+            )),
+            false => Ok(()),
+        });
+        let writes = Writes::over_log(port_that_fails, jojobot_domain::clock::Clock::Real);
         let runner = Runner::start(reads, writes, notifier, QUICK);
         (
             runner,

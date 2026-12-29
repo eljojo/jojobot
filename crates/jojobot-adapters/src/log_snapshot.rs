@@ -1,23 +1,23 @@
 //! One snapshot of every log-owned projection, followed by complete tail batches.
 //! The family interpreters and codecs are the same ones ordinary writes use.
 
-use jojobot_domain::log::projection::State;
+use jojobot_domain::log::projection::Memory;
 use jojobot_domain::log::{LogError, LogStore, Position, ValidatedSnapshot, Validity};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-use crate::ledger_seam::Seam;
-use crate::replica::{READ_BOUND, Replica, StoredBatch};
+/// The batches that one read of the log returns.
+pub(crate) const READ_BOUND: usize = 256;
 
 include!(concat!(env!("OUT_DIR"), "/snapshot_shape.rs"));
 
 const FORMAT: u32 = 2;
 
 /// Stream the JSON through compression so publication never holds the whole JSON value.
-pub(crate) fn encode(state: &State) -> Result<Vec<u8>, LogError> {
+pub(crate) fn encode(memory: &Memory) -> Result<Vec<u8>, LogError> {
     let encoder = zstd::stream::Encoder::new(Vec::new(), 1).map_err(unreadable)?;
     let mut buffered = std::io::BufWriter::new(encoder);
-    serde_json::to_writer(&mut buffered, state).map_err(unreadable)?;
+    serde_json::to_writer(&mut buffered, memory).map_err(unreadable)?;
     buffered
         .into_inner()
         .map_err(unreadable)?
@@ -28,38 +28,6 @@ pub(crate) fn encode(state: &State) -> Result<Vec<u8>, LogError> {
 /// The process-wide count tests and foreign-shape boot tests share this lock.
 #[cfg(test)]
 pub(crate) static FINGERPRINT_SKIPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-pub struct Boot {
-    pub replica: Replica,
-    batch_checksum: [u8; 32],
-    /// What the boot did, for its line and for a case that reads it.
-    pub report: BootReport,
-}
-
-impl Boot {
-    /// The boot of a log with no history: an empty State at position zero.
-    fn empty() -> Self {
-        Boot {
-            replica: Replica::empty(),
-            batch_checksum: [0; 32],
-            report: BootReport::default(),
-        }
-    }
-}
-
-/// **What one boot did**: whether it started from a snapshot and how far the snapshot
-/// reached, what loading it cost, and the batches replayed after it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BootReport {
-    pub from_snapshot: bool,
-    pub restored_at: u64,
-    /// The position this boot published from its replayed State, or zero.
-    pub published_at: u64,
-    /// The bytes of the snapshot the boot read, and the time its State took to decode.
-    pub snapshot_bytes: u64,
-    pub decode_ms: u64,
-    pub tail_batches: u64,
-}
 
 fn unreadable(error: impl std::fmt::Display) -> LogError {
     LogError::Store(error.to_string())
@@ -180,19 +148,6 @@ fn skipped(skip: Skip, nothing_to_replay: bool) {
     }
 }
 
-/// **The position a boot's snapshot covers**, or zero when the boot
-/// neither restored nor published one. A refused snapshot earns no coverage; a
-/// successful publication from this boot's replayed State does.
-pub(crate) fn credited(report: &BootReport) -> Position {
-    if report.published_at != 0 {
-        Position(report.published_at)
-    } else if report.from_snapshot {
-        Position(report.restored_at)
-    } else {
-        Position(0)
-    }
-}
-
 /// **Whether `snapshot` is of the shape this build reads.** The one place the
 /// rule is written: the boot refuses a snapshot that fails it.
 pub(crate) fn is_this_builds(snapshot: &ValidatedSnapshot) -> bool {
@@ -231,7 +186,11 @@ fn refusal(snapshot: &ValidatedSnapshot, validity: &Validity) -> Option<Skip> {
     None
 }
 
-async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot, Skip>, LogError> {
+/// The memory of the snapshot the log holds, and the checksum of the last batch in it.
+async fn restored(
+    log: &dyn LogStore,
+    validity: &Validity,
+) -> Result<Result<(Memory, [u8; 32]), Skip>, LogError> {
     let Some(snapshot) = log.load_snapshot().await? else {
         return Ok(Err(Skip::NoneHeld));
     };
@@ -245,113 +204,83 @@ async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot
     {
         return Ok(Err(Skip::Boundary));
     }
-    let decoding = std::time::Instant::now();
-    let state = {
-        let Ok(json) = zstd::stream::decode_all(&snapshot.blob[..]) else {
-            return Ok(Err(Skip::Unreadable));
-        };
-        let Ok(state) = serde_json::from_slice::<State>(&json) else {
-            return Ok(Err(Skip::Unreadable));
-        };
-        state
-    };
-    // **The one door a loaded State comes through**: what a family leaves out of its
-    // serialized form is made again here.
-    let Ok(state) = state.restored() else {
+    let Ok(json) = zstd::stream::decode_all(&snapshot.blob[..]) else {
         return Ok(Err(Skip::Unreadable));
     };
-    Ok(Ok(Boot {
-        replica: Replica::at(state, snapshot.covered_position),
-        batch_checksum: snapshot.batch_checksum,
-        report: BootReport {
-            from_snapshot: true,
-            restored_at: snapshot.covered_position.0,
-            published_at: 0,
-            snapshot_bytes: snapshot.blob.len() as u64,
-            decode_ms: decoding.elapsed().as_millis() as u64,
-            tail_batches: 0,
-        },
-    }))
+    // **The one door a loaded memory comes through**: what a family leaves out of its
+    // serialized form is made again here.
+    let read = serde_json::from_slice::<Memory>(&json).map(Memory::restored);
+    let Ok(Ok(mut memory)) = read else {
+        return Ok(Err(Skip::Unreadable));
+    };
+    memory.position = snapshot.covered_position;
+    Ok(Ok((memory, snapshot.batch_checksum)))
 }
 
-/// Restore a compatible whole State, or replay from zero when it is disposable.
-/// **A boot that cannot use the snapshot the log holds says so and is counted.**
-pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
+/// **The memory a start serves**, and the last event the newest snapshot holds. It is the
+/// snapshot the log holds and the events after it, or the whole log when that snapshot cannot be
+/// used, which is said and counted. A start that read the whole log leaves a snapshot.
+pub async fn boot(log: &dyn LogStore) -> Result<(Memory, Position), LogError> {
     let began = std::time::Instant::now();
     let validity = log.validity().await?;
-    // The skip is reported once the replay is done: whether the log held any history
-    // is known only then.
-    let mut skip_to_report = None;
-    let (mut boot, from_snapshot) = match restored(log, &validity).await? {
-        Ok(boot) => (boot, true),
-        Err(skip) => {
-            skip_to_report = Some(skip);
-            (Boot::empty(), false)
-        }
+    let (mut memory, mut checksum, skip) = match restored(log, &validity).await? {
+        Ok((memory, checksum)) => (memory, checksum, None),
+        Err(skip) => (Memory::default(), [0; 32], Some(skip)),
     };
-    let (restored_at, loaded_ms) = (boot.replica.applied, began.elapsed().as_millis() as u64);
+    let restored_at = memory.position;
+    let snapshot_load_ms = began.elapsed().as_millis() as u64;
     let mut tail_batches = 0u64;
     loop {
-        let batches = log.read_from(boot.replica.applied, READ_BOUND).await?;
-        if batches.is_empty() {
-            boot.replica.refresh_working_on_writers();
-            if let Some(skip) = skip_to_report {
-                skipped(skip, boot.replica.applied == Position(0));
-            }
-            boot.report.tail_batches = tail_batches;
-            tracing::info!(
-                from_snapshot,
-                restored_at = restored_at.0,
-                snapshot_load_ms = loaded_ms,
-                snapshot_bytes = boot.report.snapshot_bytes,
-                snapshot_decode_ms = boot.report.decode_ms,
-                tail_batches,
-                head = boot.replica.applied.0,
-                total_ms = began.elapsed().as_millis() as u64,
-                "event log boot"
-            );
-            // A State whose claims stopped at a member this build cannot read is not
-            // published as the State of the whole log.
-            if !from_snapshot
-                && boot.replica.applied != Position(0)
-                && boot.replica.claims_unreadable.is_none()
-            {
-                let (position, checksum) = (boot.replica.applied, boot.batch_checksum);
-                let now = jiff::Timestamp::now();
-                let published = match encode(&boot.replica.projection) {
-                    Ok(blob) => publish(log, validity, blob, position, checksum, now).await,
-                    Err(error) => Err(error),
-                };
-                match published {
-                    Ok(position) => boot.report.published_at = position.0,
-                    Err(error) => {
-                        tracing::warn!(%error, "no snapshot after replay; the boot uses the replayed State")
-                    }
-                }
-            }
-            return Ok(boot);
-        }
-        for batch in batches {
-            let read = StoredBatch::read(&batch).map_err(unreadable)?;
-            boot.replica.apply(&read).map_err(unreadable)?;
-            boot.batch_checksum = batch.header().checksum;
-            tail_batches += 1;
+        let batches = log.read_from(memory.position, READ_BOUND).await?;
+        let Some(last) = batches.last() else {
+            break;
+        };
+        checksum = last.header().checksum;
+        tail_batches += batches.len() as u64;
+        for batch in &batches {
+            crate::writer::read_into(&mut memory, batch).map_err(LogError::Store)?;
         }
     }
+    memory.refresh_working_on_writers();
+    if let Some(skip) = skip {
+        skipped(skip, memory.position == Position(0));
+    }
+    tracing::info!(
+        from_snapshot = skip.is_none(),
+        restored_at = restored_at.0,
+        snapshot_load_ms,
+        tail_batches,
+        head = memory.position.0,
+        total_ms = began.elapsed().as_millis() as u64,
+        "event log boot"
+    );
+    let mut covered = restored_at;
+    if skip.is_some() && memory.position != Position(0) {
+        let now = jiff::Timestamp::now();
+        let published = match encode(&memory) {
+            Ok(blob) => publish(log, validity, blob, memory.position, checksum, now).await,
+            Err(error) => Err(error),
+        };
+        match published {
+            Ok(()) => covered = memory.position,
+            Err(error) => {
+                tracing::warn!(%error, "no snapshot after replay; the boot uses the replayed State")
+            }
+        }
+    }
+    Ok((memory, covered))
 }
 
-/// **Publish the State the process serves** as the snapshot of the log, and answer the
-/// position it covers. It replays nothing and reads no batch: the State is whole at the last
-/// batch it applied, and later appends stay in the tail. Publication checks the generation
-/// again atomically in the backend.
-pub(crate) async fn take(seam: Arc<Seam>, at: jiff::Timestamp) -> Result<Position, LogError> {
-    let log = seam.store().clone();
-    // Read first, so a generation that moves while the State is encoded refuses the result.
+/// **Publish `memory` as the snapshot of the log.** It replays nothing: later events stay in the
+/// tail. Publication checks the generation again atomically in the backend.
+pub(crate) async fn take(
+    log: &dyn LogStore,
+    memory: Arc<Memory>,
+    at: jiff::Timestamp,
+) -> Result<(), LogError> {
+    // Read first, so a generation that moves while the memory is encoded refuses the result.
     let validity = log.validity().await?;
-    // Off the executor: the State of a served log takes a long time to encode.
-    let (blob, covered) = tokio::task::spawn_blocking(move || seam.encoded())
-        .await
-        .map_err(unreadable)??;
+    let covered = memory.position;
     let checksum = match covered {
         Position(0) => [0; 32],
         covered => log
@@ -359,20 +288,20 @@ pub(crate) async fn take(seam: Arc<Seam>, at: jiff::Timestamp) -> Result<Positio
             .await?
             .ok_or_else(|| LogError::Store(format!("no batch of the log ends at {}", covered.0)))?,
     };
-    publish(&*log, validity, blob, covered, checksum, at).await
+    // Off the executor: the memory of a served log takes a long time to encode.
+    let blob = tokio::task::spawn_blocking(move || encode(&memory))
+        .await
+        .map_err(unreadable)??;
+    publish(log, validity, blob, covered, checksum, at).await
 }
 
-/// Leave a snapshot on a log no process serves, for a case: the log is opened as a process
-/// opens it, and the State that opening holds is published.
+/// Leave a snapshot on a log no process serves, for a case.
 #[cfg(any(test, feature = "testing"))]
-pub async fn take_snapshot(
-    log: &(impl LogStore + Clone + 'static),
-    at: jiff::Timestamp,
-) -> Result<Position, LogError> {
-    let seam = Seam::over(Arc::new(log.clone()))
-        .await
-        .map_err(unreadable)?;
-    take(seam, at).await
+pub async fn take_snapshot(log: &dyn LogStore, at: jiff::Timestamp) -> Result<Position, LogError> {
+    let (memory, _) = boot(log).await?;
+    let covered = memory.position;
+    take(log, Arc::new(memory), at).await?;
+    Ok(covered)
 }
 
 async fn publish(
@@ -382,7 +311,7 @@ async fn publish(
     covered_position: Position,
     batch_checksum: [u8; 32],
     at: jiff::Timestamp,
-) -> Result<Position, LogError> {
+) -> Result<(), LogError> {
     let snapshot = ValidatedSnapshot {
         snapshot_format_version: FORMAT,
         projection_version: PROJECTION_FINGERPRINT,
@@ -396,8 +325,7 @@ async fn publish(
         serialized_length: blob.len() as u64,
         blob,
     };
-    log.store_snapshot(&snapshot).await?;
-    Ok(covered_position)
+    log.store_snapshot(&snapshot).await
 }
 
 #[cfg(test)]

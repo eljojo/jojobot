@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use jiff::Timestamp;
 use jojobot_domain::log::RunId;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::{Entity, EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::SessionState;
 use tokio::sync::oneshot;
 
-use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
+use crate::dolt_log::tests::losing;
 use crate::testing::{TestStore, runs_of, start_run};
 use crate::writer::Writer;
 
@@ -41,9 +42,9 @@ async fn add(store: &TestStore, handle: &str) -> Entity {
         .expect("not blocked")
 }
 
-/// Wrap `run` through a store whose connection drops at the wrap's COMMIT, and hand back
+/// Wrap `run` through a store whose connection drops at the wrap's append, and hand back
 /// what the wrap was told and the store's marks. `lands` says whether the store was sent
-/// that COMMIT.
+/// that append.
 async fn wrap_without_an_answer(
     label: &str,
     run: &'static str,
@@ -53,14 +54,7 @@ async fn wrap_without_an_answer(
         .await
         .expect("a database of its own");
     let armed = Arc::new(AtomicBool::new(false));
-    let upstream = pool.connect_options().get_port();
-    let (port, dropped, proxy) = if lands {
-        lost_commit_reply_proxy_when(upstream, armed.clone()).await
-    } else {
-        unsent_commit_proxy_when(upstream, armed.clone()).await
-    };
-    let through = sqlx::mysql::MySqlPoolOptions::new()
-        .connect_lazy_with((*pool.connect_options()).clone().port(port));
+    let through = losing(&pool, &armed, lands).await;
     let store = opened(&through).await;
     let writer = store.writer();
     start_run(&writer, run, "bot:marge").await;
@@ -72,11 +66,7 @@ async fn wrap_without_an_answer(
     armed.store(true, Ordering::SeqCst);
     let told = close(writer.clone(), run).await;
     writer.drain().await;
-    dropped.notified().await;
-
-    let marks = marks(&pool).await;
-    proxy.abort();
-    (told, marks)
+    (told, marks(&pool).await)
 }
 
 /// Wrap `run`, as the job a served verb is.
@@ -87,29 +77,20 @@ async fn wrap(writer: Writer, run: &'static str) {
 /// What a wrap of `run` is told.
 async fn close(writer: Writer, run: &'static str) -> Result<(), MemoryError> {
     let runs = runs_of(&writer);
-    writer
-        .run_as_a_job(async move { runs.wrap(run, Timestamp::now()).await })
-        .await
+    async move { runs.wrap(run, Timestamp::now()).await }.await
 }
 
 /// Hold the writer at a job that ends when the case says so, so that what the case sends
 /// next waits in the queue together.
 async fn hold(writer: &Writer) -> oneshot::Sender<()> {
     let (release, held) = oneshot::channel::<()>();
-    let before = writer.submitted_jobs();
-    let holder = writer.clone();
-    tokio::spawn(async move {
-        holder
-            .run_as_a_job(async move {
-                let _ = held.await;
-            })
-            .await;
-    });
-    queued(writer, before + 1).await;
+    tokio::spawn(writer.queued(Box::pin(async move {
+        let _ = held.await;
+    })));
     release
 }
 
-async fn queued(writer: &Writer, jobs: u64) {
+async fn queued(writer: &Writer, jobs: usize) {
     while writer.submitted_jobs() < jobs {
         tokio::task::yield_now().await;
     }
@@ -172,9 +153,7 @@ async fn one_batch_that_ends_two_runs_names_both_in_one_mark() {
         at: Timestamp::now(),
     });
     let runs = runs_of(&writer);
-    writer
-        .run_as_a_job(async move { runs.put(move |_, _| ends.to_vec()).await })
-        .await;
+    async move { runs.put(move |_, _| ends.to_vec()).await }.await;
     writer.drain().await;
 
     let marks = marks(&pool).await;
@@ -199,7 +178,7 @@ async fn an_end_accepted_before_the_writer_finishes_is_marked() {
     let wrapped = tokio::spawn(wrap(writer.clone(), "run-gamma"));
     queued(&writer, before + 1).await;
     let closing = writer.clone();
-    let finished = tokio::spawn(async move { closing.finish(async {}).await });
+    let finished = tokio::spawn(async move { closing.finish(Box::pin(async {})).await });
     queued(&writer, before + 2).await;
     release.send(()).expect("the holding job waits");
     wrapped.await.expect("the wrap ends");
@@ -216,13 +195,16 @@ async fn an_end_accepted_before_the_writer_finishes_is_marked() {
 async fn a_mark_that_fails_warns_and_the_write_stands() {
     let log = crate::log_capture::log_sink();
     let (pool, store) = world("session-marks-failed").await;
-    let writer = store.writer();
+    store.writer().drain().await;
+    drop(store);
     let nowhere = crate::testing::shared_database("session-marks-nowhere")
         .await
         .expect("a database of its own");
     nowhere.close().await;
-    let seam = writer.seam().expect("the ledgers are open");
-    assert!(seam.marks_to.set(nowhere.into()).is_ok(), "set once");
+    let log_of_the_store = crate::dolt_log::DoltLog::open(pool.clone()).await;
+    let log_of_the_store = Arc::new(log_of_the_store.expect("the log opens"));
+    let writer = Writer::open(log_of_the_store, Some(nowhere)).await;
+    let writer = writer.expect("the writer opens");
 
     start_run(&writer, "run-zeta", "bot:marge").await;
     wrap(writer.clone(), "run-zeta").await;

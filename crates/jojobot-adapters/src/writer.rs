@@ -1,336 +1,362 @@
-//! One owner of prepare, commit and publication across the serving rails.
+//! **The one owner of the memory and of the log that keeps it.** A write is a job of one queue.
+//! It is decided over the memory and applied to a copy of it; the log takes it, and the copy
+//! becomes the memory. A read takes a pointer to the memory, so it waits for no write and asks no
+//! store. A start builds the memory from the newest snapshot of the log and the events after it.
+//!
+//! **A write whose end nobody knows ends the server**, and so does a second writer's event in the
+//! log: the next start reads what the log holds. Until then a read answers from the memory as it
+//! was before that write.
 
-use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
+use std::time::Instant;
 
 use futures_util::FutureExt;
+use jiff::Timestamp;
+use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::{ClaimEvent, Reads, Writes};
+use jojobot_domain::log::projection::{Keeper, Member, Memory, Work};
+use jojobot_domain::log::sessions::{Change, SessionEvent};
+use jojobot_domain::log::{Append, BatchId, LogError, LogStore, Position, SealedBatch};
 use jojobot_domain::request::Context;
-use tokio::sync::{mpsc, oneshot};
+use jojobot_domain::session::SessionState;
+use jojobot_domain::teaching::events::TeachingEvent as Taught;
+use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
+use sqlx::MySqlPool;
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::Instrument;
 
-mod fence;
-pub(crate) use fence::LOCK_HELD;
-pub mod publish;
-pub(crate) mod sql;
+use crate::log_snapshot;
 
-#[cfg(test)]
-mod fence_tests;
+/// The version of the stored form that a batch names.
+const REPRESENTATION: u32 = 1;
 
-#[cfg(test)]
-mod definite_error_tests;
-
-#[cfg(test)]
-mod publish_tests;
-
-#[cfg(test)]
-mod serial_tests;
+/// How many events past the newest snapshot make the next one due.
+pub const SNAPSHOT_EVERY: u64 = 10_000;
 
 /// Time admitted jobs wait before execution, without caller-controlled labels.
-pub static QUEUE_WAIT_SECONDS: LazyLock<prometheus_client::metrics::histogram::Histogram> =
-    LazyLock::new(|| {
-        prometheus_client::metrics::histogram::Histogram::new(
-            prometheus_client::metrics::histogram::exponential_buckets(0.001, 2.0, 16),
-        )
-    });
+pub static QUEUE_WAIT_SECONDS: LazyLock<Histogram> =
+    LazyLock::new(|| Histogram::new(exponential_buckets(0.001, 2.0, 16)));
 
-type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
-
-tokio::task_local! {
-    static CURRENT: u64;
-    static OWNER: Weak<Driver>;
+/// **Who is told of a committed write**, in the writer's queue, once the memory holds it. The
+/// writer holds it weakly, because it can hold the writer.
+pub trait Subscriber: Send + Sync {
+    fn applied(&self, members: &[Member]);
 }
 
-struct Driver {
-    queue_wait: prometheus_client::metrics::histogram::Histogram,
-    id: u64,
-    /// The queue, until the last operation is in it.
-    sender: OnceLock<Mutex<Option<mpsc::UnboundedSender<Job>>>>,
-    sql: OnceLock<fence::Session>,
-    /// The store's event log, one head for every family that appends to it.
-    log: OnceLock<crate::dolt_log::DoltLog>,
-    /// The request and app ledgers, opened on the first write to the store.
-    seam: tokio::sync::OnceCell<Arc<crate::ledger_seam::Seam>>,
-    publication: publish::Publication,
-    /// What the job now running still has to do once its caller has the answer.
-    after_answer: Mutex<Vec<Pin<Box<dyn Future<Output = ()> + Send>>>>,
-    subscriber_panics: AtomicU64,
-    #[cfg(any(test, feature = "testing"))]
-    coverage_behind: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
-    contended: tokio::sync::Notify,
-    #[cfg(any(test, feature = "testing"))]
-    submitted: AtomicU64,
-}
-
-/// Clones submit to the same task. The serving process shares this owner across
-/// its rails; dropping an answer never drops an accepted write.
+/// Clones share one queue and one memory.
 #[derive(Clone)]
-pub struct Writer(Arc<Driver>);
+pub struct Writer(Arc<Inner>);
 
-impl Default for Writer {
-    fn default() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self(Arc::new(Driver {
-            queue_wait: QUEUE_WAIT_SECONDS.clone(),
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            sender: OnceLock::new(),
-            sql: OnceLock::new(),
-            log: OnceLock::new(),
-            seam: tokio::sync::OnceCell::new(),
-            publication: publish::Publication::default(),
-            after_answer: Mutex::new(Vec::new()),
-            subscriber_panics: AtomicU64::new(0),
-            #[cfg(any(test, feature = "testing"))]
-            coverage_behind: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            contended: tokio::sync::Notify::new(),
-            #[cfg(any(test, feature = "testing"))]
-            submitted: AtomicU64::new(0),
-        }))
-    }
+struct Inner {
+    log: Arc<dyn LogStore>,
+    memory: RwLock<Arc<Memory>>,
+    /// The queue, until the last job is in it.
+    jobs: Mutex<Option<mpsc::UnboundedSender<Work>>>,
+    subscribers: Mutex<Vec<Weak<dyn Subscriber>>>,
+    /// The database whose own history marks where a session starts and ends.
+    marks: Option<MySqlPool>,
+    /// What the running job has to mark there once its caller has the answer.
+    boundaries: Mutex<Vec<String>>,
+    /// The lessons of the running job, which the memory holds and the log not yet.
+    lessons: Mutex<Option<SealedBatch>>,
+    /// The last event the newest snapshot holds.
+    covered: Mutex<Position>,
+    #[cfg(any(test, feature = "testing"))]
+    queued: std::sync::atomic::AtomicUsize,
+    /// Why the server has to end.
+    ended: watch::Sender<Option<String>>,
 }
 
 impl Writer {
-    /// Read every batch this writer publishes, after the State holds it, for as
-    /// long as the caller keeps the subscriber alive. **The publication never
-    /// owns a subscriber:** one that holds this writer would close a cycle back
-    /// to it, and the instance could not release its writer.
-    pub fn subscribe_borrowed(&self, subscriber: Weak<dyn publish::Subscriber>) {
-        self.0.publication.subscribe_borrowed(subscriber);
-    }
-
-    /// Record a batch the State just applied. The writer delivers it once,
-    /// when the write that made it has finished.
-    pub(crate) fn publish(&self, batch: Arc<crate::replica::StoredBatch>) {
-        self.0.publication.record(batch);
-    }
-
-    /// **End the native connection and hold its lock**, on a connection of its own: what the old
-    /// one sent has committed by then, or never will. None when there is no native connection
-    /// to end. Close the answer to let the next write take the lock.
-    pub(crate) async fn fence(&self) -> Option<Result<sqlx::MySqlConnection, sqlx::Error>> {
-        let fenced = self.0.sql.get()?.recover(self).await;
-        sql::handled();
-        Some(fenced)
-    }
-
-    /// **Whether a commit of unknown outcome may have left the State behind the log.** A read
-    /// then answers from before that commit, until the writer's own job settles it.
-    pub(crate) fn behind(&self) -> bool {
-        #[cfg(any(test, feature = "testing"))]
-        if self.0.coverage_behind.load(Ordering::SeqCst) {
-            return true;
-        }
-        self.seam().is_some_and(|seam| seam.behind())
-    }
-
-    /// **The event log of this writer's store.** One head serves every family
-    /// that appends: a second handle on the same table would hold a head the
-    /// first one moved past, and refuse each of its own writes as a conflict.
-    pub(crate) fn shared_log(&self, pool: &sqlx::MySqlPool) -> crate::dolt_log::DoltLog {
-        self.0
-            .log
-            .get_or_init(|| crate::dolt_log::DoltLog::unread(pool.clone()))
-            .clone()
-    }
-
-    /// The ledgers, when they are open. A covered commit that finds none fails.
-    pub(crate) fn seam(&self) -> Option<Arc<crate::ledger_seam::Seam>> {
-        self.0.seam.get().cloned()
-    }
-
-    /// **What a handle over the log runs its verbs in**: each verb enters this writer's
-    /// queue with an owned copy of its call, so its settle, its decision and its append
-    /// are one step of the one writer and a second verb sees the first. The queue carries
-    /// the task-local context of the caller (the request, the job) into the work.
-    pub fn serial(&self) -> jojobot_domain::log::claims::Serial {
-        let writer = self.clone();
-        Arc::new(move |work| {
-            let writer = writer.clone();
-            Box::pin(async move { writer.run(work).await })
-        })
-    }
-
-    /// **The port a handle over the log commits through**: this writer's ledgers, found
-    /// at the call because they open on the writer's first job.
-    pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
-        Arc::new(self.clone())
-    }
-
-    /// **Open the ledgers over the store on the first call and hand them back.**
-    /// It runs as a job of this writer and before any transaction of the caller
-    /// begins: the writer holds one connection, so the open (a replay, and the
-    /// import of the old tables into a log that holds no ledger event) cannot
-    /// run beside a transaction that has taken it.
-    pub(crate) async fn ensure_seam(
-        &self,
-        pool: &sql::Pool,
-    ) -> Result<Arc<crate::ledger_seam::Seam>, crate::ledger_log::LedgerError> {
-        self.0
-            .seam
-            .get_or_try_init(|| crate::ledger_seam::Seam::open(self, pool))
-            .await
-            .cloned()
-    }
-
-    /// **Open the ledgers over the store now**, as the first job of the writer would
-    /// have. The claims State answers nothing until they are open, and every read of
-    /// a fold goes to the store until it does, so the boot opens them before it
-    /// fills anything. The database holds the claims import before this runs.
-    pub async fn open_ledgers(
-        &self,
-        pool: &sqlx::MySqlPool,
-    ) -> Result<(), crate::ledger_log::LedgerError> {
-        let (opener, pool) = (self.clone(), sql::Pool::from(pool.clone()));
-        self.run(async move { opener.ensure_seam(&pool).await.map(|_| ()) })
-            .await
-    }
-
-    pub(crate) fn current() -> Option<Self> {
-        OWNER.try_with(Weak::upgrade).ok().flatten().map(Self)
-    }
-
-    /// How many times a subscriber panicked while told of a committed write.
-    pub fn subscriber_panics(&self) -> u64 {
-        self.0.subscriber_panics.load(Ordering::SeqCst)
-    }
-
-    /// A nested call shares the current write rather than queueing behind it.
-    pub(crate) fn inside(&self) -> bool {
-        CURRENT.try_with(|id| *id == self.0.id).unwrap_or(false)
-    }
-
-    /// Open the owner lazily so port assembly needs no executor. The queue owns
-    /// the complete operation, including publication after commit.
-    pub(crate) async fn run<T: Send + 'static>(
-        &self,
-        work: impl Future<Output = T> + Send + 'static,
-    ) -> T {
-        if self.inside() {
-            return work.await;
-        }
-        // **The work is boxed once, here, at the job's submission.** In a debug build
-        // the work of a write is a large future, and the job built below would hold
-        // a second copy of it on the stack of the thread that polls the caller. The
-        // box leaves the job holding a pointer.
-        self.submit(Box::pin(work), false).await
-    }
-
-    /// Queue `work`, and close admission behind it when it is the `last`.
-    async fn submit<T: Send + 'static>(
-        &self,
-        work: Pin<Box<impl Future<Output = T> + Send + 'static>>,
-        last: bool,
-    ) -> T {
-        if self.inside() {
-            return work.await;
-        }
-        let submitted = std::time::Instant::now();
-        let sender = self.0.sender.get_or_init(|| {
-            let (sender, mut jobs) = mpsc::unbounded_channel::<Job>();
-            let id = self.0.id;
-            let owner = Arc::downgrade(&self.0);
-            tokio::spawn(CURRENT.scope(
-                id,
-                OWNER.scope(owner, async move {
-                    while let Some(job) = jobs.recv().await {
-                        // A job that panics fails its own caller (its answer
-                        // channel drops) and must not end the queue for every
-                        // later write on every rail.
-                        if AssertUnwindSafe(job).catch_unwind().await.is_err() {
-                            tracing::error!("a write panicked; the writer keeps serving");
-                        }
-                    }
-                }),
-            ));
-            Mutex::new(Some(sender))
-        });
-        let context = Context::capture();
-        let span = tracing::Span::current();
-        let (answer, waiting) = oneshot::channel();
-        let owner = self.clone();
-        #[cfg(any(test, feature = "testing"))]
-        self.0.submitted.fetch_add(1, Ordering::SeqCst);
-        let job: Job = Box::pin(async move {
-            owner
-                .0
-                .queue_wait
-                .observe(submitted.elapsed().as_secs_f64());
-            let result = sql::job(&owner, context.run(work))
-                .instrument(span.clone())
-                .await;
-            // **A write of unknown outcome is settled here**, in its own job and before
-            // its caller has the answer, so no read and no later write meets a State
-            // that is behind the log. When the log cannot be read the seam stays behind
-            // and the next use settles it, as before.
-            if let Some(seam) = owner.seam()
-                && seam.behind()
-                && let Err(error) = seam.settle().await
-            {
-                tracing::warn!(%error, "a write of unknown outcome is not settled yet");
-            }
-            // After the State holds the write and before the next write
-            // starts. The job owns this step, so a caller that stopped
-            // waiting cannot lose it.
-            let panicked = owner.0.publication.deliver().await;
-            owner
-                .0
-                .subscriber_panics
-                .fetch_add(panicked, Ordering::SeqCst);
-            let _ = answer.send(result);
-            let due = std::mem::take(&mut *owner.0.after_answer.lock().expect("after answer lock"));
-            for work in due {
-                sql::job(&owner, work).instrument(span.clone()).await;
+    /// **Build the memory from `log`** and start the queue of its writes.
+    pub async fn open(
+        log: Arc<dyn LogStore>,
+        marks: Option<MySqlPool>,
+    ) -> Result<Writer, LogError> {
+        let (memory, covered) = Box::pin(log_snapshot::boot(&*log)).await?;
+        tracing::info!(
+            duplicate_handle_bindings = memory.claims.duplicate_handle_bindings(),
+            last_duplicate_handle_binding_at = ?memory.claims.last_duplicate_handle_binding_at(),
+            "claims replay complete"
+        );
+        let (jobs, mut queue) = mpsc::unbounded_channel::<Work>();
+        tokio::spawn(async move {
+            while let Some(job) = queue.recv().await {
+                // A job that panics fails its own caller and no later one.
+                if AssertUnwindSafe(job).catch_unwind().await.is_err() {
+                    tracing::error!("a write panicked; the writer keeps serving");
+                }
             }
         });
-        let accepted = {
-            let mut admission = sender.lock().expect("writer admission lock");
-            let accepted = admission.as_ref().map(|sender| sender.send(job));
-            // Closing admission and queueing the last operation share this lock,
-            // so no write can land behind the snapshot.
-            if last {
-                admission.take();
-            }
-            accepted
+        Ok(Writer(Arc::new(Inner {
+            log,
+            memory: RwLock::new(Arc::new(memory)),
+            jobs: Mutex::new(Some(jobs)),
+            subscribers: Mutex::default(),
+            marks,
+            boundaries: Mutex::default(),
+            lessons: Mutex::default(),
+            covered: Mutex::new(covered),
+            #[cfg(any(test, feature = "testing"))]
+            queued: Default::default(),
+            ended: watch::Sender::new(None),
+        })))
+    }
+
+    /// **The writer of the log in a database**, which it holds the lock of.
+    pub async fn over(pool: &MySqlPool) -> Result<Writer, LogError> {
+        let log = crate::dolt_log::DoltLog::open(pool.clone()).await?;
+        Self::open(Arc::new(log), Some(pool.clone())).await
+    }
+
+    /// The reads of the memory.
+    pub fn reads(&self) -> Reads {
+        Reads::new(Arc::new(self.clone()))
+    }
+
+    /// The writes into the memory and its log, on `clock`'s day.
+    pub fn writes(&self, clock: Clock) -> Writes {
+        Writes::over_log(Arc::new(self.clone()), clock)
+    }
+
+    /// Tell `subscriber` of every committed write, for as long as its owner keeps it.
+    pub fn subscribe(&self, subscriber: Weak<dyn Subscriber>) {
+        let mut subscribers = self.0.subscribers.lock().expect("the subscribers");
+        subscribers.push(subscriber);
+    }
+
+    /// Queue `work`, and close the queue behind it when it is the `last`. A caller that stops
+    /// waiting does not stop the work.
+    fn queue(&self, work: Work, last: bool) -> Work {
+        let (admitted, span) = (Instant::now(), tracing::Span::current());
+        let (context, writer) = (Context::capture(), self.clone());
+        let (done, waiting) = oneshot::channel();
+        let job = async move {
+            QUEUE_WAIT_SECONDS.observe(admitted.elapsed().as_secs_f64());
+            context.run(work).await;
+            let _ = done.send(());
+            writer.save_lessons().await;
+            writer.mark_sessions().await;
         };
-        accepted
-            .expect("the writer stopped accepting writes")
-            .unwrap_or_else(|_| panic!("the writer task stopped before accepting its write"));
-        waiting
-            .await
-            .expect("the writer task stopped during a write")
+        let mut jobs = self.0.jobs.lock().expect("the queue");
+        if let Some(jobs) = jobs.as_ref() {
+            #[cfg(any(test, feature = "testing"))]
+            self.0
+                .queued
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = jobs.send(Box::pin(job.instrument(span)));
+        }
+        if last {
+            jobs.take();
+        }
+        Box::pin(async move { waiting.await.expect("the writer runs the job") })
     }
 
-    /// **Run `work` inside the job now running, after its caller has the answer.** The job
-    /// does not end until `work` has run, so no later write starts before it, and closing
-    /// admission cannot drop it. Call it from inside a job.
-    pub(crate) fn after_answer(&self, work: impl Future<Output = ()> + Send + 'static) {
-        self.0
-            .after_answer
-            .lock()
-            .expect("after answer lock")
-            .push(Box::pin(work));
+    /// Run `work` after every accepted write, and accept no other.
+    pub fn finish(&self, work: Work) -> Work {
+        self.queue(work, true)
     }
 
-    /// Wait for accepted writes before stopping their store.
+    /// Wait for the writes accepted so far.
     pub async fn drain(&self) {
-        self.run(async {}).await;
+        self.queued(Box::pin(async {})).await;
     }
 
-    /// Close admission and run the last operation after every accepted write.
-    pub async fn finish<T: Send + 'static>(
-        &self,
-        work: impl Future<Output = T> + Send + 'static,
-    ) -> T {
-        self.submit(Box::pin(work), true).await
+    /// **Why the server has to end**, when it has to.
+    pub async fn ended(&self) -> String {
+        let mut ended = self.0.ended.subscribe();
+        let why = ended.wait_for(Option::is_some).await;
+        why.expect("the writer holds the sender")
+            .clone()
+            .expect("the reason that was waited for")
+    }
+
+    /// Serve `members` with the memory that holds them.
+    fn publish(&self, memory: Memory, members: &[Member]) {
+        let marks = members
+            .iter()
+            .filter_map(|member| session_boundary(&memory, member));
+        let mut boundaries = self.0.boundaries.lock().expect("the boundaries");
+        boundaries.extend(marks);
+        drop(boundaries);
+        *self.0.memory.write().expect("the memory") = Arc::new(memory);
+        let subscribers = self.0.subscribers.lock().expect("the subscribers").clone();
+        for subscriber in subscribers.iter().filter_map(Weak::upgrade) {
+            // The write is saved: a panic here must not tell its caller that it failed.
+            let told = AssertUnwindSafe(|| subscriber.applied(members));
+            if std::panic::catch_unwind(told).is_err() {
+                tracing::error!("a subscriber panicked after the write committed");
+            }
+        }
+    }
+
+    /// **Mark in the store's own history where the sessions of the last job start or end** (rule
+    /// 197): after its caller has the answer and before the next write. A mark that fails only
+    /// logs.
+    async fn mark_sessions(&self) {
+        let boundaries = std::mem::take(&mut *self.0.boundaries.lock().expect("the boundaries"));
+        if let (Some(pool), false) = (&self.0.marks, boundaries.is_empty()) {
+            crate::dolt::snapshot(pool, &boundaries.join("; ")).await;
+        }
+    }
+
+    /// **Append the lessons that the last answer told**, after that answer and before the next
+    /// write: a read does not wait for them. The memory keeps what the log did not take, so the
+    /// run is told it again after the next start and not before.
+    async fn save_lessons(&self) {
+        let lessons = self.0.lessons.lock().expect("the lessons").take();
+        if let Some(batch) = lessons
+            && let Err(error) = self.append(&batch).await
+        {
+            tracing::warn!(%error, "the lessons of an answer were not saved");
+            let mut memory = Memory::clone(&self.now());
+            memory.position = batch.header().expected_previous_position;
+            *self.0.memory.write().expect("the memory") = Arc::new(memory);
+        }
+    }
+
+    /// Append `batch`. A write whose end nobody knows ends the server, and so does a conflict.
+    async fn append(&self, batch: &SealedBatch) -> Result<(), LogError> {
+        let head = batch.header().expected_previous_position;
+        let ends = match self.0.log.append(head, batch).await {
+            Ok(Append::Committed(_)) => return Ok(()),
+            Ok(Append::DefinitelyNotCommitted) => {
+                let why = "the write was not committed; send it again";
+                return Err(LogError::Store(why.into()));
+            }
+            Ok(Append::Indeterminate) => LogError::Indeterminate,
+            Err(ends @ (LogError::Indeterminate | LogError::Conflict)) => ends,
+            Err(error) => return Err(error),
+        };
+        let why = format!("the memory may differ from the log: {ends}");
+        tracing::error!(%why, "THE SERVER ENDS: the next start reads what the log holds");
+        self.0.ended.send_replace(Some(why));
+        Err(ends)
+    }
+
+    /// The last event the newest snapshot holds.
+    pub fn covered(&self) -> Position {
+        *self.0.covered.lock().expect("the coverage")
+    }
+
+    /// **Take a snapshot when the newest one is `behind` events old**, and say so with the
+    /// `moment` it was taken at. One that fails costs the next start some time and nothing else.
+    pub async fn keep_snapshot(&self, behind: u64, moment: &str) {
+        let memory = self.now();
+        let covers = memory.position;
+        if covers.0.saturating_sub(self.covered().0) < behind {
+            return;
+        }
+        match log_snapshot::take(&*self.0.log, memory, Timestamp::now()).await {
+            Ok(()) => {
+                let mut covered = self.0.covered.lock().expect("the coverage");
+                *covered = covers.max(*covered);
+                tracing::info!(covered = covers.0, "snapshot taken{moment}");
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                "snapshot not taken{moment}; until one is, a boot replays more of the log"
+            ),
+        }
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_only;
+#[async_trait::async_trait]
+impl Keeper for Writer {
+    fn now(&self) -> Arc<Memory> {
+        self.0.memory.read().expect("the memory").clone()
+    }
+
+    fn queued(&self, work: Work) -> Work {
+        self.queue(work, false)
+    }
+
+    /// **What the memory cannot take never reaches the log**: the batch is read back as a start
+    /// reads it, into a copy, before it is sent. Lessons alone are sent once the answer has left.
+    async fn submit(&self, members: Vec<Member>, at: Timestamp) -> Result<(), LogError> {
+        self.save_lessons().await;
+        if self.0.ended.borrow().is_some() {
+            return Err(LogError::Store("the server is ending".into()));
+        }
+        let before = self.now();
+        let batch = sealed(before.position, &members, at)?;
+        let mut after = Memory::clone(&before);
+        let members = read_into(&mut after, &batch).map_err(LogError::Refused)?;
+        if members.iter().any(|m| matches!(m, Member::Claims(_))) {
+            after.refresh_working_on_writers();
+        }
+        let told = |member: &Member| matches!(member, Member::Teaching(Taught::Recorded { .. }));
+        if members.iter().all(told) {
+            *self.0.lessons.lock().expect("the lessons") = Some(batch);
+        } else {
+            self.append(&batch).await?;
+        }
+        self.publish(after, &members);
+        Ok(())
+    }
+}
+
+/// The members as the batch after `head`.
+fn sealed(head: Position, members: &[Member], at: Timestamp) -> Result<SealedBatch, LogError> {
+    let members: Vec<Vec<u8>> = members.iter().map(crate::codec::encode).collect();
+    let text: Vec<_> = members.iter().map(|m| String::from_utf8_lossy(m)).collect();
+    let digest = jojobot_domain::request::digest_of(&format!("{}:{}", head.0, text.join("\n")));
+    let id = BatchId(format!("ledger:{digest}"));
+    SealedBatch::seal(id, head, at, REPRESENTATION, members)
+}
+
+/// **Read one batch of the log into the memory**, and answer its members. One that this build
+/// cannot read or the memory cannot take is an error that names its position.
+pub(crate) fn read_into(memory: &mut Memory, batch: &SealedBatch) -> Result<Vec<Member>, String> {
+    let stored = (batch.range().first.0..).zip(batch.members());
+    let read = stored.map(|(position, stored)| {
+        let named = |why: String| format!("the log cannot be read at position {position}: {why}");
+        let member = crate::codec::decode(stored).map_err(|why| named(why.to_string()))?;
+        let applied = memory.apply(&member, Position(position));
+        let applied = applied.map_err(|why| named(why.to_string()))?;
+        if let Some(former) = applied.replaced_handle
+            && let Member::Claims(event) = &member
+            && let ClaimEvent::AddressBound { object, address } = &event.payload
+        {
+            tracing::warn!(
+                object = %object.0,
+                former,
+                current = %address,
+                duplicate_handle_bindings = memory.claims.duplicate_handle_bindings(),
+                replacing_event_at = ?memory.claims.last_duplicate_handle_binding_at(),
+                "a durable claims binding replaced a live handle"
+            );
+        }
+        Ok(member)
+    });
+    read.collect()
+}
+
+/// The words that mark `member` in the store's history, when it starts or ends a session.
+fn session_boundary(memory: &Memory, member: &Member) -> Option<String> {
+    let Member::Sessions(event) = member else {
+        return None;
+    };
+    let (run, how) = match &event.payload {
+        SessionEvent::SessionStarted(started) => (&started.run, "opened"),
+        SessionEvent::SessionChanged {
+            run,
+            change: Change::State { state, .. },
+            ..
+        } => match state {
+            SessionState::Wrapped => (run, "ended wrapped"),
+            SessionState::Abandoned => (run, "ended abandoned"),
+            SessionState::Active => return None,
+        },
+        _ => return None,
+    };
+    let written = memory.sessions.written(&run.0).ok()?;
+    let bot = memory.claims.called(&written.bot);
+    Some(format!("session {} ({bot}) {how}", run.0))
+}
 
 #[cfg(any(test, feature = "testing"))]
-pub(crate) mod gated;
+mod testing;
+#[cfg(test)]
+mod tests;

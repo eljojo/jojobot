@@ -3,15 +3,16 @@
 //! role's lease is kept in the heartbeat rows of the real table. `serial_tests` runs
 //! `set_prose` this way; these cases run the verbs the claims and the roles reach.
 
-use jojobot_domain::log::LogStore;
 use jojobot_domain::testing::*;
 use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
+use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
+use jojobot_domain::log::projection::Keeper;
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
@@ -43,36 +44,35 @@ async fn world(name: &str) -> World {
     crate::testing::begin_fresh_log(&pool).await;
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     let home = HeartbeatHome::open(pool.clone(), Clock::Real);
-    let writer = Writer::default();
+
     let (bot, homer, role) = (
         EntityId("bot:marge".into()),
         EntityId("person:homer".into()),
         EntityId("role:contract-lease-stamp".into()),
     );
-    crate::testing::open_seam(&writer, &pool).await;
-    let adding = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
+    let writer = crate::testing::writer_over(&pool).await;
+    let adding = writer.writes(Clock::Real);
     let (b, h, r) = (bot.clone(), homer.clone(), role.clone());
-    writer
-        .run(async move {
-            for new in [
-                NewEntity::new(b.clone(), "Marge Bot", "fixture"),
-                NewEntity::new(h, "Homer", "fixture"),
-                NewEntity {
-                    parent: Some(b),
-                    ..NewEntity::new(r, "lease-stamp", "contract-fixture")
-                },
-            ] {
-                adding
-                    .add_entity(new)
-                    .await
-                    .expect("add")
-                    .written()
-                    .expect("written");
-            }
-        })
-        .await;
-    let writes = Writes::over_log(writer.family_port(), Clock::Real)
-        .serialised_by(writer.serial())
+    async move {
+        for new in [
+            NewEntity::new(b.clone(), "Marge Bot", "fixture"),
+            NewEntity::new(h, "Homer", "fixture"),
+            NewEntity {
+                parent: Some(b),
+                ..NewEntity::new(r, "lease-stamp", "contract-fixture")
+            },
+        ] {
+            adding
+                .add_entity(new)
+                .await
+                .expect("add")
+                .written()
+                .expect("written");
+        }
+    }
+    .await;
+    let writes = writer
+        .writes(Clock::Real)
         .with_lease_home(Arc::new(home.clone()));
     World {
         _scratch: scratch,
@@ -88,48 +88,28 @@ async fn world(name: &str) -> World {
 }
 
 impl World {
-    async fn renewals(
-        &self,
-        only: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        let mut renewals = self
-            .home
-            .renewals()
-            .await
-            .map_err(crate::dolt::memory_boot::store)?;
-        if let Some(handle) = only {
-            let key = self
-                .reads()
-                .at(|state| state.resolve(handle.as_str()).cloned())?;
-            renewals.retain(|renewal| key.as_ref().is_some_and(|key| key.0 == renewal.key.0));
-        }
-        Ok(renewals)
-    }
-
     fn reads(&self) -> Reads {
-        Reads::new(
-            Arc::new(self.writer.clone()),
-            Arc::new(|| Ok::<(), MemoryError>(())),
-        )
+        Reads::new(Arc::new(self.writer.clone()))
     }
 
     /// What the ledger holds for the id `id` of the bot's calls, as it landed.
     fn landed_of(&self, id: &str) -> Option<String> {
-        let seam = self.writer.seam().expect("the ledgers are open");
-        let actor = seam
-            .read_claims(|state| state.wearer_of(self.bot.as_str()).cloned())
+        let memory = self.writer.now();
+        let actor = memory
+            .claims
+            .wearer_of(self.bot.as_str())
+            .cloned()
             .expect("the bot is held");
-        seam.read(|ledger| {
-            ledger
-                .lookup(&actor, &LogRequestId(id.into()), jiff::Timestamp::now())
-                .map(|commit| commit.landed.clone())
-        })
+        memory
+            .ledger
+            .lookup(&actor, &LogRequestId(id.into()), jiff::Timestamp::now())
+            .map(|commit| commit.landed.clone())
     }
 
     /// How many batches the log holds.
     async fn batches(&self) -> usize {
         self.writer
-            .shared_log(&self.pool)
+            .log()
             .read_from(jojobot_domain::log::Position(0), 100)
             .await
             .expect("the log reads")
@@ -257,8 +237,6 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     // The renewal is filed under the object the State names for the role.
     let key: String = world
         .writer
-        .seam()
-        .expect("the ledgers are open")
         .read_claims(|state| state.resolve(world.role.as_str()).cloned())
         .expect("the State holds the role")
         .0;
@@ -304,41 +282,27 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .expect("not blocked");
     assert_eq!(
         world.heartbeat_rows().await,
-        vec![(key, renewed.to_string())],
+        vec![(key.clone(), renewed.to_string())],
         "the renewal is one row of the real table, filed under the key of the role"
     );
 
-    // The boot's load: the rows the store hands the State, and what the State then serves.
-    let renewals = world.renewals(None).await.expect("the renewals read");
-    assert_eq!(renewals.len(), 1, "{renewals:?}");
-    assert_eq!(
-        renewals[0].moment,
-        renewed.to_string(),
-        "the row handed to the State holds the renewed moment under the role's key"
-    );
     // One role asked for answers its own renewal, and a role nobody holds answers none.
-    let known = world
-        .renewals(Some(&world.role))
+    let kept = world.home.renewal(&EntityId(key.clone())).await;
+    assert_eq!(
+        kept.expect("the known role reads")
+            .map(|(moment, _)| moment),
+        Some(renewed.to_string()),
+        "the row holds the renewed moment under the role's key"
+    );
+    let unknown = world.home.renewal(&EntityId("role:gamma".into())).await;
+    assert_eq!(unknown.expect("the unknown role reads"), None);
+
+    // The boot's load, and what the State then serves.
+    world
+        .home
+        .load_into(Arc::new(world.writer.clone()))
         .await
-        .expect("the known role reads");
-    assert_eq!(known.len(), 1, "{known:?}");
-    assert_eq!(known[0].moment, renewals[0].moment);
-    let unknown = world
-        .renewals(Some(&EntityId("role:gamma".into())))
-        .await
-        .expect("the unknown role reads");
-    assert!(unknown.is_empty(), "{unknown:?}");
-    let seam = world.writer.seam().expect("the ledgers are open");
-    seam.read_claims(|state| {
-        state.load_leases(renewals.iter().map(|renewal| {
-            (
-                renewal.key.as_str(),
-                renewal.moment.as_str(),
-                renewal.kept_at,
-                renewal.changed_at,
-            )
-        }))
-    });
+        .expect("the home loads");
     let served = world.reads().fields(&world.role).expect("the role reads");
     assert_eq!(
         served.get(ROLE_CLAIMED_AT),

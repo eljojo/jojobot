@@ -4,7 +4,7 @@
 //! A read of the thing decodes its handle; only a write is judged against the kinds the
 //! State declares now.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::import::reconcile_kinds;
 use super::tests::{body, object, under};
@@ -59,8 +59,10 @@ fn not_a_kind_refusal<T>(read: &str, answer: Result<T, MemoryError>) {
 
 #[tokio::test]
 async fn the_reads_of_a_stored_thing_decode_its_archived_kind() {
-    let held = Arc::new(Mutex::new(a_thing_of_an_archived_kind()));
-    let reads = super::Reads::new(held, Arc::new(|| Ok(())));
+    let held = Arc::new(crate::log::testing::Unlogged::of(
+        a_thing_of_an_archived_kind(),
+    ));
+    let reads = super::Reads::new(held);
     let thing = EntityId(format!("{RETIRED}:morsel"));
     let address = FactAddress::new(thing.clone(), FactId("f1".into()));
 

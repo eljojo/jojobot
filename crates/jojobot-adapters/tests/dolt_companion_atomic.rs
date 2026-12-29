@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
 
@@ -27,15 +27,11 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Self {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn of(folded: impl Into<Arc<Writer>>) -> Self {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Self {
-            writes: jojobot_domain::log::claims::Writes::over_log(
-                writer.family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(writer.serial()),
+            writes: writer.writes(jojobot_domain::clock::Clock::Real),
             reads: folded.reads(),
         }
     }
@@ -113,7 +109,7 @@ async fn a_companion_refused_inside_the_transaction_leaves_nothing() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
 
     // **A ceiling of one holds the first claim and no companion.** The companion

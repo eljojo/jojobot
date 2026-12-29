@@ -1087,18 +1087,12 @@ mod tests {
     /// pass makes) and answer every other, so one bot's read can fail and the rest read.
     fn reads_failing_one(memory: &Served, failing: usize) -> Reads {
         let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        Reads::new(
-            memory
-                .reads
-                .claims_lender()
-                .expect("the fake lends a State"),
-            Arc::new(move || {
-                match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
-                    true => Err(MemoryError::Store("that one read failed".into())),
-                    false => Ok(()),
-                }
-            }),
-        )
+        memory.reads.clone().with_read_fault(move |_| {
+            match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
+                true => Err(MemoryError::Store("that one read failed".into())),
+                false => Ok(()),
+            }
+        })
     }
 
     /// **The line that names the notes survives what a store does to the end of a

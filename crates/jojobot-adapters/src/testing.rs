@@ -233,12 +233,11 @@ impl Words {
 pub fn runs_of(writer: &crate::writer::Writer) -> jojobot_domain::log::sessions::testing::Runs {
     use jojobot_domain::log::claims::{Reads, Writes};
     jojobot_domain::log::sessions::testing::Runs {
-        reads: Reads::new(
+        reads: Reads::new(std::sync::Arc::new(writer.clone())),
+        writes: Writes::over_log(
             std::sync::Arc::new(writer.clone()),
-            std::sync::Arc::new(|| Ok(())),
+            jojobot_domain::clock::Clock::Real,
         ),
-        writes: Writes::over_log(writer.family_port(), jojobot_domain::clock::Clock::Real)
-            .serialised_by(writer.serial()),
     }
 }
 
@@ -332,15 +331,27 @@ fn shared_port() -> u16 {
     })
 }
 
-/// **Open the ledgers of a writer over a database now**, as the boot does before
-/// anything serves, so a fold on this writer reads the claims State from its first
-/// read and not from its first write. The database holds the claims import
-/// ([`TestStore::open`]) before this runs.
-pub async fn open_seam(writer: &crate::writer::Writer, pool: &sqlx::MySqlPool) {
-    writer
-        .open_ledgers(pool)
-        .await
-        .expect("the ledgers open over the imported log");
+/// **The writer of the log in a database**, opened as the start opens it. The database holds
+/// the claims import ([`TestStore::open`]) before this runs.
+pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::writer::Writer {
+    let writer = crate::writer::Writer::over(pool).await;
+    writer.expect("the log opens")
+}
+
+/// Every member the log holds, oldest first, read with no log opened over them.
+async fn members_of_the_log(
+    pool: &sqlx::MySqlPool,
+) -> Vec<jojobot_domain::log::projection::Member> {
+    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("the log is readable");
+    let stored = payloads.iter().flat_map(|payload| stored_members(payload));
+    stored
+        .map(|member| crate::codec::decode(&member).expect("a member this build reads"))
+        .collect()
 }
 
 /// **A rendering with the moments of entity writes taken out.** The State dates an
@@ -449,7 +460,7 @@ async fn begin_the_log(
     pool: &sqlx::MySqlPool,
     supplied: &jojobot_domain::memory::owned::Provisions,
 ) {
-    let writer = crate::writer::Writer::default();
+    let writer = writer_over(pool).await;
     crate::claims_import::begin_a_fresh_log(
         &writer,
         pool,
@@ -463,14 +474,13 @@ async fn begin_the_log(
 
 /// **A store over a database that holds no rows, opened the way a fresh deploy
 /// opens one**: the log begins fresh, the ledgers open, and a fold reads the claims
-/// State from its first read. A case seeds it by writing through
-/// [`folded`](Self::folded), so every write is an event and no row is imported.
+/// State from its first read. A case seeds it by writing through the verbs, so every write is an
+/// event and no row is imported.
 #[derive(Clone)]
 pub struct TestStore {
     /// The database of the store, which a home on another clock opens over.
     pool: sqlx::MySqlPool,
-    /// The fold over the claims State; the writes of a case go through it.
-    pub folded: std::sync::Arc<crate::served_state::ServedState>,
+    writer: crate::writer::Writer,
     /// The home the renewals of a role are kept in, over the same store and on the
     /// real clock.
     pub home: crate::dolt::lease_note::HeartbeatHome,
@@ -487,7 +497,7 @@ pub struct TestStore {
 impl TestStore {
     /// The writer of the fold's log.
     pub fn writer(&self) -> crate::writer::Writer {
-        self.folded.writer()
+        self.writer.clone()
     }
 
     /// **The memory port of the served handles over this store**: the writes the boot builds
@@ -501,7 +511,8 @@ impl TestStore {
     /// renewal of a role is kept on that clock too, as the boot keeps it.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
         let home = crate::dolt::lease_note::HeartbeatHome::open(self.pool.clone(), clock);
-        self.folded.writes(clock, &home)
+        jojobot_domain::log::claims::Writes::over_log(std::sync::Arc::new(self.writer()), clock)
+            .with_lease_home(std::sync::Arc::new(home))
     }
 
     /// A store that knows no supplied record.
@@ -531,44 +542,26 @@ impl TestStore {
             pool.clone(),
             jojobot_domain::clock::Clock::Real,
         );
-        let folded = std::sync::Arc::new(crate::served_state::ServedState::over(
-            crate::writer::Writer::default(),
-        ));
-        open_seam(&folded.writer(), pool).await;
-        // **The publication gate is open from the first read.** The boot's gate starts
-        // closed and opens when the image is published, so a case here never meets
-        // the closed gate; a case about that window builds its own `Reads`.
-        let reads = jojobot_domain::log::claims::Reads::new(
-            std::sync::Arc::new(folded.writer()),
-            std::sync::Arc::new(|| Ok(())),
-        );
-        let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
+        let writer = writer_over(pool).await;
+        let keeper = std::sync::Arc::new(writer.clone());
+        let reads = jojobot_domain::log::claims::Reads::new(keeper.clone());
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            keeper,
+            jojobot_domain::clock::Clock::Real,
+        )
+        .with_lease_home(std::sync::Arc::new(home.clone()));
         let mail = jojobot_domain::log::mail::testing::Mail {
             reads: reads.clone(),
             writes: writes.clone(),
         };
         TestStore {
             pool: pool.clone(),
-            folded,
+            writer,
             home,
             reads,
             writes,
             mail,
         }
-    }
-
-    /// The fold by value, for a case that hands it on or wraps it itself. The fold
-    /// is the only holder of its own `Arc`, so this takes it back out.
-    pub fn into_folded(self) -> crate::served_state::ServedState {
-        std::sync::Arc::try_unwrap(self.folded)
-            .unwrap_or_else(|_| panic!("nothing else holds the fold of a fresh store"))
-    }
-}
-
-impl std::ops::Deref for TestStore {
-    type Target = crate::served_state::ServedState;
-    fn deref(&self) -> &crate::served_state::ServedState {
-        &self.folded
     }
 }
 
@@ -593,9 +586,7 @@ async fn settle_supply(
 ) -> usize {
     let ships = what_a_case_ships(supplied);
     let now = jiff::Timestamp::now();
-    // The seam is what the comparison plans over and commits through.
-    let writer = crate::writer::Writer::default();
-    open_seam(&writer, pool).await;
+    let writer = writer_over(pool).await;
     crate::claims_import::compare_once(
         &writer,
         &ships,
@@ -878,9 +869,14 @@ pub async fn wait_for_serving_line(
 pub async fn ledger_events(
     pool: &sqlx::MySqlPool,
 ) -> Vec<jojobot_domain::request::events::LedgerEvent> {
-    crate::ledger_log::gated::read_events(pool)
+    members_of_the_log(pool)
         .await
-        .expect("the log is readable")
+        .into_iter()
+        .filter_map(|member| match member {
+            jojobot_domain::log::projection::Member::Ledger(event) => Some(event),
+            _ => None,
+        })
+        .collect()
 }
 
 /// **Append one ledger event to the log as the ledger's own writer would**, in a
@@ -973,32 +969,37 @@ pub async fn plant_unknown_ledger_member(pool: &sqlx::MySqlPool, name: &str) -> 
 }
 
 async fn plant_member(pool: &sqlx::MySqlPool, name: &str, member: Vec<u8>) -> u64 {
-    use jojobot_domain::log::{BatchId, Position, SealedBatch};
-    let log = crate::dolt_log::DoltLog::standalone(pool.clone())
+    use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
+    let head: Option<u64> = sqlx::query_scalar("SELECT MAX(last_position) FROM event_log")
+        .fetch_one(pool)
         .await
-        .expect("the log opens");
-    let mut tx = pool.begin().await.expect("a transaction");
-    let head = log.head_in(&mut tx).await.expect("the head");
+        .expect("the head");
+    let head = Position(head.unwrap_or(0));
     let batch = SealedBatch::seal(
         BatchId(format!("foreign:{name}")),
-        Position(head),
+        head,
         jiff::Timestamp::now(),
         1,
         vec![member],
     )
     .expect("a batch");
-    let staged = log
-        .stage(&mut tx, Position(head), &batch)
-        .await
-        .expect("the batch is staged");
-    tx.commit().await.expect("the batch commits");
-    staged.committed();
+    let log = crate::dolt_log::DoltLog::open(pool.clone()).await;
+    let landed = log.expect("the log opens").append(head, &batch).await;
+    landed.expect("the batch is appended");
     batch.range().first.0
+}
+
+/// Where a log ends.
+pub async fn end_of(log: &dyn jojobot_domain::log::LogStore) -> jojobot_domain::log::Position {
+    let start = jojobot_domain::log::Position(0);
+    let held = log.read_from(start, 1_000_000).await;
+    let held = held.expect("the log reads");
+    held.last().map_or(start, |batch| batch.range().last)
 }
 
 /// **The members of one stored batch, whichever form its row is in.**
 pub fn stored_members(payload: &[u8]) -> Vec<Vec<u8>> {
-    crate::dolt_log::DoltLog::decode_stored(payload)
+    crate::dolt_log::StoredBatch::decode(payload)
         .expect("a stored batch")
         .members()
         .to_vec()
@@ -1006,7 +1007,7 @@ pub fn stored_members(payload: &[u8]) -> Vec<Vec<u8>> {
 
 /// The import detector's page size, for fixtures that must lie beyond it.
 pub fn claims_import_page_size() -> usize {
-    crate::replica::READ_BOUND
+    crate::log_snapshot::READ_BOUND
 }
 
 /// **Every claims event the store's log holds, oldest first.** A case that wants
@@ -1136,6 +1137,8 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
 
 /// **What an earlier release put in the log**, for a case about a store it served.
 pub mod legacy {
+    use jojobot_domain::log::projection::Keeper;
+
     /// **A log as release 9.3.6 leaves it when it stops partway through its first
     /// start**: the claims import is complete, mail is complete when `mail` is set, and
     /// sessions are not.
@@ -1154,20 +1157,19 @@ pub mod legacy {
             }));
         }
         let batch = SealedBatch::seal(
-            BatchId(format!("{}0:0", crate::ledger_seam::CLAIMS_IMPORT_PREFIX)),
+            BatchId("claims-import:0:0".into()),
             Position(0),
             at,
-            crate::ledger_log::REPRESENTATION_VERSION,
+            1,
             members.iter().map(crate::codec::encode).collect(),
         )
         .expect("the batch seals");
-        let writer = crate::writer::Writer::default();
-        let log = writer.shared_log(pool);
-        writer
-            .run(async move { log.append(Position(0), &batch).await })
-            .await
-            .expect("the unfinished log lands");
-        writer.drain().await;
+        let log = crate::dolt_log::DoltLog::open(pool.clone()).await;
+        let landed = log
+            .expect("the log opens")
+            .append(Position(0), &batch)
+            .await;
+        landed.expect("the unfinished log lands");
     }
 
     /// Put the kind object a preceding release already wrote into the log.
@@ -1176,10 +1178,10 @@ pub mod legacy {
         token: &str,
         origin: jojobot_domain::memory::types::Origin,
     ) -> Result<(), String> {
-        let writer = crate::writer::Writer::default();
-        super::open_seam(&writer, pool).await;
-        let seam = writer.seam().ok_or("the seam is missing")?;
-        let events = seam.read_claims(|state| {
+        let writer = super::writer_over(pool).await;
+        let now = writer.now();
+        let state = &now.claims;
+        let events = {
             if state.kind_objects().next().is_none() {
                 match origin {
                     jojobot_domain::memory::types::Origin::Shipped => {
@@ -1196,17 +1198,15 @@ pub mod legacy {
             } else {
                 jojobot_domain::log::testing::kind_object_events(state, token, Some(origin))
             }
-        });
-        if !events.is_empty() {
-            writer
-                .run(async move {
-                    seam.submit(Vec::new(), events, jiff::Timestamp::now())
-                        .await
-                })
-                .await
-                .map_err(|e| e.to_string())?;
+        };
+        let members: Vec<_> = events
+            .into_iter()
+            .map(jojobot_domain::log::projection::Member::Claims)
+            .collect();
+        if !members.is_empty() {
+            let done = writer.submit(members, jiff::Timestamp::now()).await;
+            done.map_err(|e| e.to_string())?;
         }
-        writer.drain().await;
         Ok(())
     }
 }

@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::claims::{State as Claims, supply};
 use super::mail::{Post, Sender};
-use super::projection::{FamilyImage, FamilyView};
+use super::projection::Memory;
 use super::sessions::Run;
 use super::shared_map::changed;
 use super::{ObjectId, RecordId, RunId};
@@ -61,7 +61,7 @@ struct Text {
 #[derive(Default)]
 pub struct Words {
     /// The moment the index is level with.
-    level: Option<FamilyImage>,
+    level: Memory,
     numbers: HashMap<Key, u32>,
     texts: HashMap<u32, (Key, Text)>,
     next: u32,
@@ -96,7 +96,7 @@ pub struct Index {
 
 impl Index {
     /// The index level with a moment, and how many texts were read for that.
-    pub(crate) fn at(&self, view: FamilyView<'_>) -> (RwLockReadGuard<'_, Words>, usize) {
+    pub(crate) fn at(&self, view: &Memory) -> (RwLockReadGuard<'_, Words>, usize) {
         let level = || self.words.read().ok().filter(|words| words.is_level(view));
         if let Some(words) = level() {
             return (words, 0);
@@ -119,31 +119,27 @@ impl Index {
 
 impl Words {
     /// Whether nothing that a text is read from changed since the index was brought level.
-    fn is_level(&self, view: FamilyView<'_>) -> bool {
-        self.level.as_ref().is_some_and(|level| {
-            let (was, is) = (&level.claims, view.claims);
-            was.addresses.ptr_eq(&is.addresses)
-                && was.redirects.ptr_eq(&is.redirects)
-                && was.objects.ptr_eq(&is.objects)
-                && was.records.ptr_eq(&is.records)
-                && level.mail.letters.ptr_eq(&view.mail.letters)
-                && level.sessions.runs.ptr_eq(&view.sessions.runs)
-        })
+    fn is_level(&self, view: &Memory) -> bool {
+        let (was, is) = (&self.level.claims, &view.claims);
+        was.addresses.ptr_eq(&is.addresses)
+            && was.redirects.ptr_eq(&is.redirects)
+            && was.objects.ptr_eq(&is.objects)
+            && was.records.ptr_eq(&is.records)
+            && self.level.mail.letters.ptr_eq(&view.mail.letters)
+            && self.level.sessions.runs.ptr_eq(&view.sessions.runs)
     }
 
     /// **Bring the index level with a moment**: what changed since the last one is read again.
     /// The answer is how many texts that was.
-    fn level(&mut self, view: FamilyView<'_>) -> usize {
-        let empty = FamilyImage::default();
-        let before = self.level.replace(view.to_owned()).unwrap_or(empty);
-        let before = before.view();
+    fn level(&mut self, view: &Memory) -> usize {
+        let before = std::mem::replace(&mut self.level, view.clone());
         let mut stale = BTreeSet::new();
         // Another name is another word in every text that names the thing.
         let mut renamed: BTreeSet<ObjectId> = BTreeSet::new();
         renamed.extend(
             changed(&before.claims.addresses, &view.claims.addresses).flat_map(|spelling| {
                 let of = |claims: &Claims| claims.addresses.get(spelling).cloned();
-                [of(before.claims), of(view.claims)].into_iter().flatten()
+                [of(&before.claims), of(&view.claims)].into_iter().flatten()
             }),
         );
         renamed.extend(changed(&before.claims.redirects, &view.claims.redirects).cloned());
@@ -162,14 +158,14 @@ impl Words {
                 let thing = claims.entity(&claims.own_handle(object)?)?;
                 Some((thing.name, thing.aliases))
             };
-            if labels(before.claims) != labels(view.claims) {
+            if labels(&before.claims) != labels(&view.claims) {
                 renamed.insert(object.clone());
             }
         }
         for object in &renamed {
             // Whatever was merged into it before is read with the survivor's name too.
             let survivor = view.claims.survivor(object);
-            let naming = self.naming(view.claims, survivor).into_iter();
+            let naming = self.naming(&view.claims, survivor).into_iter();
             stale.extend(naming.map(|number| self.texts[&number].0.clone()));
             let homed = view.claims.records_homed_on(survivor);
             stale.extend(homed.into_iter().cloned().map(Key::Claim));
@@ -208,12 +204,8 @@ impl Words {
     }
 
     /// The claims that name a thing, by their words, their edge, their refs or a key.
-    pub(crate) fn claims_naming(
-        &self,
-        view: FamilyView<'_>,
-        object: &ObjectId,
-    ) -> BTreeSet<RecordId> {
-        let naming = self.naming(view.claims, object).into_iter();
+    pub(crate) fn claims_naming(&self, view: &Memory, object: &ObjectId) -> BTreeSet<RecordId> {
+        let naming = self.naming(&view.claims, object).into_iter();
         let claims = naming.filter_map(|number| match &self.texts[&number].0 {
             Key::Claim(record) => Some(record.clone()),
             _ => None,
@@ -310,8 +302,8 @@ impl Words {
     }
 
     /// **What a text says**, or none for one that no search finds.
-    fn read(&mut self, view: FamilyView<'_>, key: &Key) -> Option<Read> {
-        let claims = view.claims;
+    fn read(&mut self, view: &Memory, key: &Key) -> Option<Read> {
+        let claims = &view.claims;
         let mut hidden = Vec::new();
         let mut shown = |text: &str| {
             hidden.extend(named_in(text));

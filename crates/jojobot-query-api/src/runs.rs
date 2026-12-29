@@ -42,7 +42,7 @@ pub fn runs_and_withheld<'a>(
     now: &'a Moment,
     asker: Option<&EntityId>,
 ) -> (Vec<Listed<'a>>, Vec<EntityId>) {
-    let claims = now.view().claims;
+    let claims = &now.view().claims;
     let mut others = Vec::new();
     let own = read_runs(now, asker, |owner| others.push(claims.called(owner)));
     (own, others)
@@ -65,7 +65,7 @@ fn read_runs<'a>(
                 return None;
             }
             Some(Listed {
-                focus: mention::rendered_in(view.claims, &run.focus),
+                focus: mention::rendered_in(&view.claims, &run.focus),
                 state: now.state_of(run),
                 run,
             })

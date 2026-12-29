@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use jojobot_domain::log::mail::PushEnd;
 use jojobot_domain::log::mail::testing::Mail;
-use jojobot_domain::log::projection::FamilyPort;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::mailbox::MessageId;
 use jojobot_domain::memory::{EntityId, NewEntity};
@@ -45,16 +45,17 @@ struct HeldPush {
     attempts: u32,
     next_attempt_at: Timestamp,
 }
-struct Pushes(Arc<dyn FamilyPort>);
+struct Pushes(Arc<dyn Keeper>);
 impl Boxes {
     fn pushes(&self) -> Pushes {
-        Pushes(self.world.writer().family_port())
+        Pushes(self.world.port())
     }
 }
 impl Pushes {
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
-        assert!(self.0.lend(&mut |view| {
+        {
+            let view = self.0.now();
             for letter in view.mail.all() {
                 if let Some(push) = &letter.push {
                     rows.push(Row {
@@ -72,7 +73,7 @@ impl Pushes {
                     });
                 }
             }
-        }));
+        }
         rows
     }
 }

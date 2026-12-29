@@ -186,7 +186,12 @@ impl Show<'_> {
         let handle = |bot: &ObjectId| view.claims.called(bot);
         let mut readable = BTreeMap::new();
         let (mut docs, mut others) = (Vec::new(), Vec::new());
-        for week in weeks::weeks(view.sessions, &handle, &|at| self.frame.day(at), self.today) {
+        for week in weeks::weeks(
+            &view.sessions,
+            &handle,
+            &|at| self.frame.day(at),
+            self.today,
+        ) {
             let doc = week.projected();
             let owner = doc.owner.clone().expect("a week has a bot");
             let may = match readable.get(&owner) {
@@ -270,7 +275,7 @@ impl Show<'_> {
         let said = run
             .entries
             .iter()
-            .map(|entry| rendered_in(view.claims, &entry.text));
+            .map(|entry| rendered_in(&view.claims, &entry.text));
         said.collect::<Vec<_>>().join("\n\n")
     }
 }

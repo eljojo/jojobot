@@ -2,7 +2,7 @@
 //! Nothing but the two declaration events says it happened, so the State derives it.
 
 use crate::testing::SaysNo;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::tests::{moment, object, under};
 use super::{ClaimEvent, State};
@@ -204,7 +204,7 @@ fn a_snapshot_written_before_the_note_existed_reads_back_with_none() {
 
 #[tokio::test]
 async fn the_reads_handle_serves_the_note() {
-    let held = Arc::new(Mutex::new(state_of([
+    let held = Arc::new(crate::log::testing::Unlogged::of(state_of([
         declared(
             keys("sloth", Origin::Declared, &["hat"]),
             Some("2026-05-01T00:00:00Z"),
@@ -216,7 +216,7 @@ async fn the_reads_handle_serves_the_note() {
             None,
         ),
     ])));
-    let reads = super::Reads::new(held, Arc::new(|| Ok(())));
+    let reads = super::Reads::new(held);
     let served = reads.displaced_type("sloth").expect("the note is served");
     assert_eq!(served.replaced_on, day("2026-06-02"));
     assert_eq!(

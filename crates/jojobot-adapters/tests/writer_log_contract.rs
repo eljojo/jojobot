@@ -1,11 +1,10 @@
 mod writer_log_contract {
     // The complete-batch contract's cases that ask nothing of a fault harness,
-    // run on the log owned by the one writer.
+    // run on the log in the database.
     use jojobot_adapters::{
         dolt::Dolt,
         dolt_log::DoltLog,
         testing::{Scratch, free_port, migrated_database},
-        writer::Writer,
     };
     use jojobot_domain::log::testing::contract;
     macro_rules! case {
@@ -15,12 +14,9 @@ mod writer_log_contract {
             let scratch = Scratch::new("writer-log-contract");
             let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
             let pool = migrated_database(&server, "alpha").await.unwrap();
-            let writer = Writer::default();
-            let log = DoltLog::open(pool, writer.clone()).await.unwrap();
+            let log = DoltLog::open(pool).await.unwrap();
             contract::$name(&log).await;
             drop(log);
-            writer.drain().await;
-            drop(writer);
             server.stop().await;
         }
     )+};

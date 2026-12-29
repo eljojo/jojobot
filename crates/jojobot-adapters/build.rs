@@ -2,7 +2,7 @@
 mod shape;
 
 fn main() {
-    let fingerprint = shape::fingerprint::<jojobot_domain::log::projection::State>();
+    let fingerprint = shape::fingerprint::<jojobot_domain::log::projection::Memory>();
     let out =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo's output directory"));
     std::fs::write(

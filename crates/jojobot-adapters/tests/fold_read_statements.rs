@@ -1,6 +1,6 @@
 //! **How many statements the fold's full read sends the store.**
 //!
-//! The read behind `ServedState::rebuild` sends none. The claims State answers what the
+//! The read behind `Writer::rebuild` sends none. The claims State answers what the
 //! fold holds and the kinds it admits by are kind objects in that State, so neither
 //! the number of things nor the number of claims a thing holds moves the count.
 
@@ -10,8 +10,8 @@ use std::io::Write as _;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity};
 use std::sync::Arc;
 
@@ -21,16 +21,15 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
         }
     }
 }
@@ -70,7 +69,7 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
     let folded = Arc::new(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let memory = Store::of(folded.clone());
     let ids: Vec<EntityId> = GREEK[..things]

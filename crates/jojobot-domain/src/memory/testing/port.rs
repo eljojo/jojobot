@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 
 use crate::log::claims::{Reads, Writes};
-use crate::log::projection::FamilyLender;
 use crate::memory as m;
 use crate::memory::{EntityId, MemoryError};
 
@@ -308,10 +307,6 @@ impl LogMemory {
         entity: &EntityId,
     ) -> Result<Option<m::search::DocScan>, MemoryError> {
         self.reads.scan_entity(entity)
-    }
-
-    pub fn claims_lender(&self) -> Option<std::sync::Arc<dyn FamilyLender>> {
-        self.reads.claims_lender()
     }
 
     pub async fn declare_type(

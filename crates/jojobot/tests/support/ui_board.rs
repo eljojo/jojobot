@@ -17,7 +17,9 @@ use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{
+    Edge, EdgeShape, EntityId, MemoryError, NewEntity, NewFact, Provenance,
+};
 use tokio_util::sync::CancellationToken;
 
 use super as support;
@@ -367,25 +369,14 @@ impl LogBoard {
 
     /// The reads of the State, which answer nothing while `state_down` is set.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
-        let writer = self.stack.harness.writer();
-        let lender = LentUnlessDown {
-            port: writer.family_port(),
-            down: self.state_down.clone(),
-        };
-        jojobot_domain::log::claims::Reads::new(Arc::new(lender), Arc::new(|| Ok(())))
-    }
-}
-
-/// The writer's own State, which is not lent while `down` is set, as the writer lends none
-/// while its State is behind the log.
-struct LentUnlessDown {
-    port: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    down: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl jojobot_domain::log::projection::FamilyLender for LentUnlessDown {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        !self.down.load(std::sync::atomic::Ordering::SeqCst) && self.port.lend(read)
+        let down = self.state_down.clone();
+        let reads = self.stack.harness.reads.clone();
+        reads.with_read_fault(
+            move |_| match down.load(std::sync::atomic::Ordering::SeqCst) {
+                true => Err(MemoryError::Store("the read fails".into())),
+                false => Ok(()),
+            },
+        )
     }
 }
 

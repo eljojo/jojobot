@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
 use sqlx::MySqlPool;
 
@@ -23,15 +23,11 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Self {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn of(folded: impl Into<Arc<Writer>>) -> Self {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Self {
-            writes: jojobot_domain::log::claims::Writes::over_log(
-                writer.family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(writer.serial()),
+            writes: writer.writes(jojobot_domain::clock::Clock::Real),
             reads: folded.reads(),
         }
     }
@@ -74,7 +70,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
 
     let eta = EntityId("work:eta".to_string());
@@ -182,7 +178,7 @@ async fn a_first_claim_under_a_job_is_stored_trimmed_as_without_one() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let theta = EntityId("work:theta".to_string());
     let mut claim = build_new_fact(theta.clone(), "  alpha  ", date(2026, 10, 7));

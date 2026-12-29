@@ -838,7 +838,7 @@ fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
 /// restore puts back what was there, however heavy the start is by now. A new name is weighed.
 #[test]
 fn a_restore_is_never_refused_for_the_weight_of_a_start() {
-    use crate::log::projection::{FamilyView, State as Projection};
+    use crate::log::projection::Memory;
     let mut state = world();
     let marge = object("k-bot");
     let made = [
@@ -863,7 +863,7 @@ fn a_restore_is_never_refused_for_the_weight_of_a_start() {
     away.iter().for_each(|event| apply(&mut state, event));
 
     let (back, _) = prepare_restore(&state, "bot:marge", &itself).expect("a restore is admitted");
-    let image = Projection {
+    let image = Memory {
         claims: state.clone(),
         ..Default::default()
     };
@@ -871,14 +871,14 @@ fn a_restore_is_never_refused_for_the_weight_of_a_start() {
         let live = |event: &ClaimEvent| super::super::import::live(event.clone(), at(), None);
         let events: Vec<_> = events.iter().map(live).collect();
         let (marge, before) = (marge.clone(), state.clone());
-        let heavier = move |view: FamilyView<'_>, _: &EntityId| {
+        let heavier = move |view: &Memory, _: &EntityId| {
             let grown = view.claims.object(&marge)? != before.object(&marge)?;
             Some(super::super::BootSize {
                 total: crate::text::BOOT_ANSWER.budget + usize::from(grown),
                 parts: Vec::new(),
             })
         };
-        let view = image.family_view(crate::log::Position(0));
+        let view = &image;
         super::super::refuses_boot(view, &events, at(), &heavier)
     };
     assert!(weighed(&back).is_none());

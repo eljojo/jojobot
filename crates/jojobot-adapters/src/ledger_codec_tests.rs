@@ -1,11 +1,11 @@
+//! The stored spelling of the ledger's events.
+
 use jiff::Timestamp;
 use jojobot_domain::log::{Event, ObjectId, RequestId};
 use jojobot_domain::request::events::{
     AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
 use jojobot_domain::request::parts_left;
-
-use super::*;
 
 /// The ledger's side of the one codec.
 mod codec {
@@ -280,6 +280,7 @@ fn what_the_build_before_stored_reads_as_the_events_of_this_one() {
 async fn an_id_that_the_build_before_left_half_written_stays_spent_with_its_part() {
     use std::sync::Arc;
 
+    use jojobot_domain::log::projection::Keeper;
     use jojobot_domain::log::testing::InMemoryLog;
     use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
 
@@ -288,7 +289,7 @@ async fn an_id_that_the_build_before_left_half_written_stays_spent_with_its_part
         BatchId("the-build-before".into()),
         Position(0),
         at(1),
-        REPRESENTATION_VERSION,
+        1,
         vec![BEFORE_PART.as_bytes().to_vec()],
     )
     .expect("a batch");
@@ -296,11 +297,13 @@ async fn an_id_that_the_build_before_left_half_written_stays_spent_with_its_part
         .await
         .expect("the batch appends");
 
-    let seam = crate::ledger_seam::Seam::over(Arc::new(log))
+    let writer = crate::writer::Writer::open(Arc::new(log), None)
         .await
         .expect("the start reads the old part");
-    let spent = seam
-        .read(|ledger| ledger.lookup(&actor(), &id(), at(1)).cloned())
+    let now = writer.now();
+    let spent = now
+        .ledger
+        .lookup(&actor(), &id(), at(1))
         .expect("the id stays spent");
 
     assert_eq!(

@@ -252,8 +252,8 @@ pub(crate) enum Down {
 /// one lets through is visible through the healthy one.
 type Wrapper = Box<
     dyn FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+        Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper>,
 >;
 
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
@@ -311,19 +311,13 @@ pub(crate) fn reads_failing_read_with(
     fault: fn() -> MemoryError,
 ) -> jojobot_domain::log::claims::Reads {
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    jojobot_domain::log::claims::Reads::new(
-        jojobot
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(move || {
-            if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == reads {
-                Err(fault())
-            } else {
-                Ok(())
-            }
-        }),
-    )
+    jojobot.reads.clone().with_read_fault(move |_| {
+        if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == reads {
+            Err(fault())
+        } else {
+            Ok(())
+        }
+    })
 }
 
 /// **Two handlers over one store, the second's State failing its read number `reads`
@@ -332,26 +326,6 @@ pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     let gated = reads_failing_read(&healthy, reads);
     (healthy, blind.with_reads(gated))
-}
-
-/// **Two handlers over one store, the second reading through a handle whose
-/// State cannot answer**: its rail is uncertain and unfilled, so every read fails
-/// as a whole. The fault a write verb's read can meet now that its reads go
-/// through the handle.
-pub(crate) fn healthy_and_blind() -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
-    (healthy, blind)
 }
 
 /// **Two handlers over one store, the second reading through a handle whose gate
@@ -366,20 +340,14 @@ pub(crate) fn healthy_and_failing_reads(
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = reads.clone();
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        Arc::new(
-            move || match fails(counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
-                true => Err(jojobot_domain::memory::MemoryError::Store(
-                    "a read fails".into(),
-                )),
-                false => Ok(()),
-            },
-        ),
-    ));
+    let blind = blind.with_reads(healthy.reads.clone().with_read_fault(move |_| {
+        match fails(counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
+            true => Err(jojobot_domain::memory::MemoryError::Store(
+                "a read fails".into(),
+            )),
+            false => Ok(()),
+        }
+    }));
     (healthy, blind, reads)
 }
 
@@ -391,21 +359,18 @@ pub(crate) fn healthy_and_failing_reads(
 /// a verb's order.
 pub(crate) fn healthy_and_failing_read_of(read: &'static str) -> (Jojobot, Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(
-        jojobot_domain::log::claims::Reads::new(
+    let blind =
+        blind.with_reads(
             healthy
                 .reads
-                .claims_lender()
-                .expect("the fake lends a State"),
-            Arc::new(|| Ok(())),
-        )
-        .with_read_fault(move |asked| match asked == read {
-            true => Err(jojobot_domain::memory::MemoryError::Store(
-                "a read fails".into(),
-            )),
-            false => Ok(()),
-        }),
-    );
+                .clone()
+                .with_read_fault(move |asked| match asked == read {
+                    true => Err(jojobot_domain::memory::MemoryError::Store(
+                        "a read fails".into(),
+                    )),
+                    false => Ok(()),
+                }),
+        );
     (healthy, blind)
 }
 

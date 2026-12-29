@@ -121,12 +121,8 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
     // Entities are made through a writer that holds the claims State.
     let warm = jojobot_adapters::testing::TestStore::open(&warm_pool)
         .await
-        .into_folded();
-    let warm_writes = jojobot_domain::log::claims::Writes::over_log(
-        warm.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(warm.writer().serial());
+        .writer();
+    let warm_writes = warm.writes(jojobot_domain::clock::Clock::Real);
     let homer = EntityId("person:homer".to_string());
     let marge = EntityId("person:marge".to_string());
     for handle in [&homer, &marge] {
@@ -149,12 +145,8 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .expect("a pool of one connection");
     let writer = jojobot_adapters::testing::TestStore::open(&cold)
         .await
-        .into_folded();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.writer().serial());
+        .writer();
+    let writes = writer.writes(jojobot_domain::clock::Clock::Real);
     let merged = tokio::time::timeout(
         Duration::from_secs(60),
         writes.merge(
@@ -192,12 +184,8 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     let homer = EntityId("person:homer".to_string());
     let warm_folded = jojobot_adapters::testing::TestStore::open(&warm)
         .await
-        .into_folded();
-    let warm_writes = jojobot_domain::log::claims::Writes::over_log(
-        warm_folded.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(warm_folded.writer().serial());
+        .writer();
+    let warm_writes = warm_folded.writes(jojobot_domain::clock::Clock::Real);
     warm_writes
         .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
         .await
@@ -214,12 +202,8 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .expect("a pool of one connection");
     let writer = jojobot_adapters::testing::TestStore::open(&cold)
         .await
-        .into_folded();
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.writer().serial());
+        .writer();
+    let writes = writer.writes(jojobot_domain::clock::Clock::Real);
     tokio::time::timeout(Duration::from_secs(60), async {
         writes
             .update_entity(

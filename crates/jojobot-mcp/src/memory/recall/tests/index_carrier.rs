@@ -45,7 +45,7 @@ async fn over_the_real_store_a_field_filtered_recall_answers_the_carriers() {
     a_field_filtered_recall_answers_the_carriers(
         writer.reads.clone(),
         writer.writes.clone(),
-        writer.folded.writer(),
+        writer.writer(),
     )
     .await;
     store.stop().await;

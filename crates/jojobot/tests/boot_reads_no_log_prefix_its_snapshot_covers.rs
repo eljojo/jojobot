@@ -49,15 +49,14 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
             .written()
             .unwrap();
     }
-    let log = DoltLog::open(seeding.pool().clone(), fixture.writer())
+    drop(fixture);
+    let log = DoltLog::open(seeding.pool().clone())
         .await
         .expect("the log");
     let covered = take_snapshot(&log, jiff::Timestamp::now())
         .await
         .expect("the snapshot");
     drop(log);
-    fixture.writer().drain().await;
-    drop(fixture);
     // Import detection reads its first page. A covered batch beyond that
     // page and before the snapshot boundary is observable only to a prefix replay.
     let (slot, end): (String, u64) = sqlx::query_as(

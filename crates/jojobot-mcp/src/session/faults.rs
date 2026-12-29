@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::log::LogError;
-use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+use jojobot_domain::log::projection::{Keeper, Member, Memory, Work};
 use jojobot_domain::log::sessions::{Change, SessionEvent, Window};
 
 use super::*;
@@ -86,7 +86,7 @@ pub(crate) fn writes_an_entry(event: &SessionEvent) -> bool {
 }
 
 pub(crate) struct SessionFaults {
-    inner: Arc<dyn FamilyPort>,
+    inner: Arc<dyn Keeper>,
     reads: AtomicUsize,
     fail_at: AtomicUsize,
     down: AtomicBool,
@@ -107,7 +107,7 @@ impl SessionFaults {
     /// verb reads it.
     pub(crate) fn over(served: &crate::harness::Served, jojobot: Jojobot) -> (Jojobot, Arc<Self>) {
         let faults = Arc::new(Self {
-            inner: served.writer().family_port(),
+            inner: Arc::new(served.writer()),
             reads: AtomicUsize::new(0),
             fail_at: AtomicUsize::new(0),
             down: AtomicBool::new(false),
@@ -117,19 +117,29 @@ impl SessionFaults {
             parked: Mutex::new(None),
         });
         let port = faults.clone();
-        let reads = jojobot_domain::log::claims::Reads::new(faults.clone(), Arc::new(|| Ok(())));
+        let read = faults.clone();
+        let reads = served.reads.clone().with_read_fault(move |_| read.read());
         let jojobot = jojobot
             .with_writes(served.over(|_| port).writes)
             .with_reads(reads);
         (jojobot, faults)
     }
 
-    /// How many times the State has been lent so far.
+    /// One read, counted, and failed when the case asked for that.
+    fn read(&self) -> Result<(), MemoryError> {
+        let n = self.reads.fetch_add(1, SeqCst) + 1;
+        if self.down.load(SeqCst) || self.fail_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
+            return Err(MemoryError::Store("the read fails".into()));
+        }
+        Ok(())
+    }
+
+    /// How many times the State has been read so far.
     pub(crate) fn reads(&self) -> usize {
         self.reads.load(SeqCst)
     }
 
-    /// Refuse to lend the State on the `n`th read from now, once.
+    /// Fail the `n`th read from now, once.
     pub(crate) fn fail_after_reads(&self, n: usize) {
         self.fail_at.store(self.reads() + n, SeqCst);
     }
@@ -182,29 +192,16 @@ fn holds(kind: &Mutex<Option<Kind>>, members: &[Member]) -> bool {
     })
 }
 
-impl FamilyLender for SessionFaults {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        let n = self.reads.fetch_add(1, SeqCst) + 1;
-        if self.down.load(SeqCst) || self.fail_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
-            return false;
-        }
-        self.inner.lend(read)
-    }
-
-    /// A call that passed its entry check reads what the State holds, faults or none.
-    fn lend_now(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.inner.lend_now(read)
-    }
-}
-
 #[async_trait::async_trait]
-impl FamilyPort for SessionFaults {
-    async fn settle(&self) -> Result<(), LogError> {
-        self.inner.settle().await
+impl Keeper for SessionFaults {
+    fn now(&self) -> Arc<Memory> {
+        self.inner.now()
     }
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+
+    fn queued(&self, work: Work) -> Work {
+        self.inner.queued(work)
     }
+
     async fn submit(&self, members: Vec<Member>, at: jiff::Timestamp) -> Result<(), LogError> {
         if holds(&self.refusing, &members) {
             return Err(LogError::Store(

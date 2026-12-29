@@ -118,10 +118,7 @@ pub struct SearchArgs {
     /// when you want what a session knows: a report filed for another session is
     /// exactly the context you would not know to go looking for. `mail` in the
     /// answer says whether messages were searched (`searched: false` means none
-    /// was). `memory` says the same for entities, facts and prose, and with
-    /// `behind: unsettled` it is not known yet whether an earlier write landed,
-    /// until the next write settles it. The hits are real either way. `recall`
-    /// is complete, except while `unsettled`.
+    /// was). `memory` says the same for entities, facts and prose.
     #[serde(default)]
     pub(crate) include_mail: Option<bool>,
     /// Include relationships and references on results. Omitted by default.

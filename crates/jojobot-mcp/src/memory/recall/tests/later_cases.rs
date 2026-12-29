@@ -764,31 +764,6 @@ async fn a_key_history_over_a_walk_in_along_an_edge_names_the_damaged_thing() {
     assert_eq!(named_damage(&served), "work:gamma", "{served}");
 }
 
-/// **An unavailable read stops a named view lookup** (rule 130).
-#[tokio::test]
-async fn a_view_that_cannot_be_read_stops_the_lookup_and_is_not_no_such_view() {
-    let healthy = handler();
-    declared_view(&healthy, "alpha", &[]).await;
-    let lender = healthy
-        .reads
-        .claims_lender()
-        .expect("the fake lends a State");
-    let declining = healthy.with_reads(jojobot_domain::log::claims::Reads::new(
-        lender,
-        Arc::new(|| Err(MemoryError::Store("the view cannot be read".into()))),
-    ));
-
-    let stopped = declining
-        .call("recall", by_view("alpha"))
-        .await
-        .expect_err("an unavailable read must stop the lookup");
-    assert_eq!(stopped.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
-    assert_eq!(
-        stopped.data.expect("the error names its kind")["refusal_code"],
-        "Store"
-    );
-}
-
 /// **A view made with no keys is a view**, so the lookup finds it, and a name that no
 /// view has is refused.
 #[tokio::test]

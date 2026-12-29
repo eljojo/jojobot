@@ -79,13 +79,6 @@ fn a_checksum_column_round_trips_and_refuses_what_is_not_64_hex_digits() {
     assert!(checksum_of_text(&text.replace('e', "z")).is_err());
 }
 
-async fn stage_one(pool: &MySqlPool, log: &DoltLog, head: u64, batch: &SealedBatch) {
-    let mut tx = pool.begin().await.unwrap();
-    let staged = log.stage(&mut tx, Position(head), batch).await.unwrap();
-    tx.commit().await.unwrap();
-    staged.committed();
-}
-
 /// **The boundary checksum of a row written in the new form is answered by its columns.** The
 /// row's payload is then made unreadable: a whole read of it fails and the checksum still
 /// answers, so no payload was read. A legacy row (no checksum column) answers through the whole
@@ -98,7 +91,6 @@ async fn the_checksum_ending_at_a_position_is_read_from_its_column_and_from_a_le
         .await
         .unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
-    let log = DoltLog::standalone(pool.clone()).await.unwrap();
     let legacy = text_batch("batch-legacy", 0);
     let current = text_batch("batch-current", legacy.range().last.0);
     // The legacy row: the old statement, which names no checksum column, and the old payload.
@@ -122,11 +114,9 @@ async fn the_checksum_ending_at_a_position_is_read_from_its_column_and_from_a_le
     .execute(&pool)
     .await
     .unwrap();
-    // The row went in beneath the log, so the log reads its tail again, as a restart would.
-    log.settle(&mut pool.acquire().await.unwrap())
-        .await
-        .unwrap();
-    stage_one(&pool, &log, legacy.range().last.0, &current).await;
+    let log = DoltLog::open(pool.clone()).await.unwrap();
+    let landed = log.append(legacy.range().last, &current).await.unwrap();
+    assert_eq!(landed, Append::Committed(current.range()));
     let stored: Option<String> =
         sqlx::query_scalar("SELECT checksum FROM event_log WHERE slot = ?")
             .bind(DoltLog::slot_of(&current))

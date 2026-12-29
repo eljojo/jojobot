@@ -39,14 +39,14 @@ impl Shown<'_> {
     /// The keys beside the hits, and the notes. What was not looked at is part of the answer, so
     /// it waits for no room.
     pub(super) fn said(&self, total: usize, saving: &TokenSaving) -> (Value, Vec<Layer>) {
-        let (query, unsettled) = (self.query, self.now.unsettled);
+        let query = self.query;
         let no_mail = self.no_mail();
         let by_event = query.clock == Some(RankClock::HappenedAt);
         let mut core = json!({
             "total": total,
             "rank_clock": if by_event { "happened_at" } else { "recorded_on" },
             "matching": { "exact": query.names_a_handle() },
-            "memory": { "searched": true, "behind": unsettled.then_some("unsettled") },
+            "memory": { "searched": true },
             "mail": {
                 "searched": no_mail.is_none(),
                 "not_searched": no_mail.is_none().then_some(MAIL_NEVER_SEARCHED),
@@ -59,11 +59,7 @@ impl Shown<'_> {
         } else {
             CURRENT_WORDINGS
         };
-        let looked_at = [
-            ("memory", unsettled.then_some(words::UNSETTLED_NOTE)),
-            ("mail", no_mail),
-            ("corpus", Some(corpus)),
-        ];
+        let looked_at = [("mail", no_mail), ("corpus", Some(corpus))];
         let looked_at = looked_at.into_iter();
         let mut layers: Vec<_> = looked_at
             .filter_map(|(key, text)| Some(note_in(key, Weight::Always, text?, recovery)))

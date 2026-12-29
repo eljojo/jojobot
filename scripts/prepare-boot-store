@@ -56,7 +56,6 @@ GROWER_INPUTS = (
     "crates/jojobot-adapters/src/dolt/migrate/**/*",
     "crates/jojobot-adapters/src/dolt_log.rs",
     "crates/jojobot-adapters/src/writer.rs",
-    "crates/jojobot-adapters/src/writer/sql.rs",
     "crates/jojobot-adapters/src/testing.rs",
     "crates/jojobot-domain/Cargo.toml",
     "crates/jojobot-domain/src/actor.rs",

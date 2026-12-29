@@ -252,8 +252,8 @@ fn fields_from_apply_kept_off_keys_use_the_record_selector() {
 #[tokio::test]
 async fn fields_from_apply_empty_damage_does_not_add_a_browse() {
     use crate::memory::{EntityKind, filter::Test};
-    use std::sync::{Arc, Mutex};
-    let reads = Reads::new(Arc::new(Mutex::new(many_claims())), Arc::new(|| Ok(())));
+    use std::sync::Arc;
+    let reads = Reads::new(Arc::new(crate::log::testing::Unlogged::of(many_claims())));
     reset();
     let held = reads
         .keys_holding("mood", &Test::Exists, Some(EntityKind::WORK))
@@ -344,7 +344,7 @@ fn fields_from_apply_key_history_seeks_one_stream_and_skips_record_writes() {
 #[test]
 fn what_is_alike_does_not_walk_a_word_that_everyone_says() {
     use crate::log::words::PLACES_COUNTED;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     let mut events = home();
     events.extend((1..=200).map(|n| {
         let said = format!("the kiln {}", "relined ".repeat(20));
@@ -353,7 +353,7 @@ fn what_is_alike_does_not_walk_a_word_that_everyone_says() {
             claim(&format!("f{n}"), "work:alpha", &said, 3),
         )
     }));
-    let reads = Reads::new(Arc::new(Mutex::new(replay(&events))), Arc::new(|| Ok(())));
+    let reads = Reads::new(Arc::new(crate::log::testing::Unlogged::of(replay(&events))));
     PLACES_COUNTED.set(0);
     let now = reads.moment(jiff::Timestamp::UNIX_EPOCH, None).unwrap();
     let alike = now.related(&EntityId("work:alpha".into())).unwrap();

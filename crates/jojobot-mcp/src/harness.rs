@@ -267,7 +267,13 @@ impl Served {
     }
 
     pub(crate) fn of(harness: jojobot_adapters::testing::log_harness::LogHarness) -> Served {
-        note_run(&harness.sessions, TEST_RUN, "bot:otto", TEST_SID);
+        // A second start over one log finds the run that the first one noted.
+        if harness
+            .sessions
+            .ask(|view| view.sessions.run(TEST_RUN).is_none())
+        {
+            note_run(&harness.sessions, TEST_RUN, "bot:otto", TEST_SID);
+        }
         Served::noting_no_run(harness)
     }
 
@@ -304,6 +310,7 @@ impl Served {
         use jojobot_domain::log::projection::Member;
         use jojobot_domain::log::{LogStore, Position};
         use jojobot_domain::teaching::events::TeachingEvent;
+        on_a_runtime(self.harness.writer().drain()); // the lessons follow the answer
         let batches = on_a_runtime(self.harness.log().read_from(Position(0), 100_000))
             .expect("the log reads");
         let told = |member: &Vec<u8>| match jojobot_adapters::codec::decode(member) {
@@ -338,14 +345,13 @@ impl Served {
     pub(crate) fn over(
         &self,
         wrap: impl FnOnce(
-            Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-        ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+            Arc<dyn jojobot_domain::log::projection::Keeper>,
+        ) -> Arc<dyn jojobot_domain::log::projection::Keeper>,
     ) -> Served {
         let writes = jojobot_domain::log::claims::Writes::over_log(
             wrap(self.harness.port()),
             jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(self.harness.writer().serial());
+        );
         Served {
             reads: self.reads.clone(),
             writes,
@@ -566,35 +572,15 @@ impl Served {
         fields: &'static [(&'static str, &'static str)],
     ) -> Served {
         let harness = self.harness.clone();
-        let queue = harness.writer().serial();
-        let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let raced: jojobot_domain::log::claims::Serial = {
-            let harness = harness.clone();
-            Arc::new(move |work| {
-                let (queue, harness, armed) = (queue.clone(), harness.clone(), armed.clone());
-                Box::pin(async move {
-                    if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                        harness
-                            .submit_events(staged_fields_events(&harness, handle, fields))
-                            .await;
-                    }
-                    queue(work).await
-                })
+        self.over(|inner| {
+            Arc::new(RacesAhead {
+                inner,
+                ahead: std::sync::Mutex::new(Some(Box::pin(async move {
+                    let staged = staged_fields_events(&harness, handle, fields);
+                    harness.submit_events(staged).await;
+                }))),
             })
-        };
-        let writes = jojobot_domain::log::claims::Writes::over_log(
-            self.harness.port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(raced);
-        Served {
-            reads: self.reads.clone(),
-            writes,
-            mail: self.mail.clone(),
-            sessions: self.sessions.clone(),
-            counting: self.counting.clone(),
-            harness: self.harness.clone(),
-        }
+        })
     }
 }
 
@@ -662,39 +648,68 @@ pub(crate) fn staged_fields_events(
     events
 }
 
-/// **A port that gives up the thread before it settles and before it submits**, so two verbs
+/// **A port that runs a piece of work ahead of the first work queued on it.**
+struct RacesAhead {
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ahead: std::sync::Mutex<Option<jojobot_domain::log::projection::Work>>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::Keeper for RacesAhead {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
+    }
+
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        let ahead = self.ahead.lock().expect("the work ahead").take();
+        self.inner.queued(Box::pin(async move {
+            if let Some(ahead) = ahead {
+                ahead.await;
+            }
+            work.await
+        }))
+    }
+
+    async fn submit(
+        &self,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(members, at).await
+    }
+}
+
+/// **A port that gives up the thread before it queues and before it submits**, so two verbs
 /// started together both read the State before either has committed. It is the interleaving
 /// two calls make when a verb waits on the store, made certain; the log-world twin of a store
 /// that yields between its steps.
 pub(crate) struct YieldsAround {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
 }
 
 impl YieldsAround {
     pub(crate) fn wrapping() -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
         |inner| Arc::new(YieldsAround { inner })
     }
 }
 
-impl jojobot_domain::log::projection::FamilyLender for YieldsAround {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for YieldsAround {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        tokio::task::yield_now().await;
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for YieldsAround {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
-
     async fn submit(
         &self,
         members: Vec<jojobot_domain::log::projection::Member>,
@@ -709,7 +724,7 @@ impl jojobot_domain::log::projection::FamilyPort for YieldsAround {
 /// and before the commit lands: the log-world twin of a store call held between a read and the
 /// write built on it. It yields like [`YieldsAround`], so a second verb can run meanwhile.
 pub(crate) struct HoldsTheNextCommit {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
     gate: Arc<crate::memory::testing::ListingPause>,
 }
 
@@ -717,8 +732,8 @@ impl HoldsTheNextCommit {
     pub(crate) fn wrapping(
         gate: Arc<crate::memory::testing::ListingPause>,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
         move |inner| {
             Arc::new(HoldsTheNextCommit {
                 inner: YieldsAround::wrapping()(inner),
@@ -728,22 +743,18 @@ impl HoldsTheNextCommit {
     }
 }
 
-impl jojobot_domain::log::projection::FamilyLender for HoldsTheNextCommit {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for HoldsTheNextCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for HoldsTheNextCommit {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
-
     async fn submit(
         &self,
         members: Vec<jojobot_domain::log::projection::Member>,
@@ -759,7 +770,7 @@ impl jojobot_domain::log::projection::FamilyPort for HoldsTheNextCommit {
 /// while every read and every settle answers. It is the log-world twin of a store that
 /// stops taking writes: a commit is one append, so what is counted is commits, not claims.
 pub(crate) struct FailsFromCommit {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
     fails_from: usize,
     cause: crate::memory::testing::Cause,
     seen: std::sync::atomic::AtomicUsize,
@@ -769,8 +780,8 @@ impl FailsFromCommit {
     pub(crate) fn wrapping(
         fails_from: usize,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
         FailsFromCommit::wrapping_for(fails_from, crate::memory::testing::Cause::Outage)
     }
 
@@ -780,8 +791,8 @@ impl FailsFromCommit {
         fails_from: usize,
         cause: crate::memory::testing::Cause,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
         move |inner| {
             Arc::new(FailsFromCommit {
                 inner,
@@ -793,22 +804,18 @@ impl FailsFromCommit {
     }
 }
 
-impl jojobot_domain::log::projection::FamilyLender for FailsFromCommit {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for FailsFromCommit {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
-
     async fn submit(
         &self,
         members: Vec<jojobot_domain::log::projection::Member>,
@@ -834,13 +841,13 @@ impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
 /// the write that blanks the holder of a role. A refused commit tells its reservation, as the
 /// seam's port does.
 pub(crate) struct FailsRoleRelease {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
 }
 
 impl FailsRoleRelease {
     pub(crate) fn wrapping(
-        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
+    ) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
         Arc::new(FailsRoleRelease { inner })
     }
 }
@@ -862,22 +869,18 @@ fn releases_a_role(member: &jojobot_domain::log::projection::Member) -> bool {
     blank && key.0 == jojobot_domain::session::ROLE_HOLDER
 }
 
-impl jojobot_domain::log::projection::FamilyLender for FailsRoleRelease {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for FailsRoleRelease {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
-
     async fn submit(
         &self,
         members: Vec<jojobot_domain::log::projection::Member>,

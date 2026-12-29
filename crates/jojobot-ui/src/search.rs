@@ -87,16 +87,11 @@ pub(crate) async fn results(
         ));
     }
     let matching = words::matching_note(query.names_a_handle());
-    for (id, note) in [
-        (
-            "search-behind",
-            now.unsettled.then_some(words::UNSETTLED_NOTE),
-        ),
-        ("search-matching", (hits.len() < THIN).then_some(matching)),
-    ] {
-        if let Some(note) = note {
-            body.push_str(&format!("<p id=\"{id}\">{}</p>\n", pages::escape(note)));
-        }
+    if hits.len() < THIN {
+        body.push_str(&format!(
+            "<p id=\"search-matching\">{}</p>\n",
+            pages::escape(matching)
+        ));
     }
     pages::html(&shell::page("Search", "", &body))
 }

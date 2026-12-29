@@ -1,17 +1,20 @@
-//! **The boot passes over the claims log.** It begins a log over an empty store,
-//! tells which imports a log has not finished, and writes where the log differs
-//! from what the build ships. Each runs as a job of the writer, so the log head is
-//! the one every family shares. A refusal appends nothing: a crash loop is the cost
-//! of silent damage in the log.
+//! **The start's passes over the log.** One begins the log of an empty store, one tells which
+//! imports a log has not finished, and one writes where the log differs from what the build
+//! ships. Each is a job of the writer. A refusal appends nothing: a start that fails each time is
+//! the cost of silent damage in the log.
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::import::import_completed;
 use jojobot_domain::log::claims::supply::{Build, differences};
-use jojobot_domain::log::projection::Member;
+use jojobot_domain::log::command::queued;
+use jojobot_domain::log::mail::MailEvent;
+use jojobot_domain::log::projection::{Keeper, Member};
+use jojobot_domain::log::sessions::SessionEvent;
+use jojobot_domain::log::{Event, LogError, Position};
 use jojobot_domain::memory::owned::Provisions;
 use sqlx::MySqlPool;
 
-use crate::writer::{Writer, sql};
+use crate::writer::Writer;
 
 /// What one call did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,85 +25,17 @@ pub enum Imported {
     NotEmpty,
 }
 
-/// Why the import appended nothing.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ClaimsImportError {
-    /// The store or the log could not be read or written.
-    #[error("the claims import could not reach the store: {0}")]
-    Store(String),
-    /// The rows do not map to events.
-    #[error("the stored rows do not map to claims events: {0}")]
-    Unmappable(String),
-    /// Admission refused the reconciliation before it reached the log.
-    #[error("the claims import refused the batch: {0}")]
-    Refused(String),
-    /// Whether the batch committed is not known. The next start reads the log.
-    #[error("the claims import does not know whether its batch committed")]
-    Indeterminate,
-}
-
-impl ClaimsImportError {
-    /// **Whether starting again can pass.** A failure to reach the store or the log
-    /// may be gone on the next start; a row the import will not take fails the same
-    /// way on every start until a build that takes it.
-    pub fn heals_on_restart(&self) -> bool {
-        crate::writer::sql::StoreError::unknown(self)
-    }
-}
-
-/// **What a refusal of the seam to commit is to the boot pass that sent it.** Admission
-/// refusing the batch is a row this build will not take: a restart fails the same
-/// way until a build that takes it. A failed read or write of the log, a batch
-/// whose commit is unknown and another writer's position are failures to reach the
-/// store, which a restart may heal.
-fn seam_failed(error: crate::ledger_log::LedgerError) -> ClaimsImportError {
-    use crate::ledger_log::LedgerError;
-    match error {
-        LedgerError::Refused(why) => ClaimsImportError::Refused(why),
-        LedgerError::Store(why) => ClaimsImportError::Store(why),
-        LedgerError::Indeterminate => ClaimsImportError::Indeterminate,
-        LedgerError::Conflict => ClaimsImportError::Store(error.to_string()),
-    }
-}
-
-impl crate::writer::sql::StoreError for ClaimsImportError {
-    fn store(why: String) -> Self {
-        Self::Store(why)
-    }
-    fn indeterminate() -> Self {
-        Self::Indeterminate
-    }
-    fn unknown(&self) -> bool {
-        matches!(self, Self::Store(_) | Self::Indeterminate)
-    }
-}
-
-fn log_failed(error: jojobot_domain::log::LogError) -> ClaimsImportError {
-    ClaimsImportError::Store(error.to_string())
+/// **Whether starting again can pass.** A store that was not reached may answer the next start; a
+/// batch that was refused is refused again until a build that takes it.
+pub fn heals_on_restart(error: &LogError) -> bool {
+    !matches!(error, LogError::Refused(_))
 }
 
 /// **Is the store empty?** Its log holds no batch, and it holds no table but the ones
 /// the baseline of this build makes. A store an earlier release served holds that
 /// release's tables.
-async fn store_is_empty(
-    writer: &Writer,
-    pool: &sql::Pool,
-    tables: &MySqlPool,
-) -> Result<bool, ClaimsImportError> {
-    let log = writer.shared_log(pool);
-    // The head is read on the writer's connection, which takes the one-writer
-    // lock first, as the ledger seam's open does.
-    let mut tx = pool
-        .writer()
-        .begin()
-        .await
-        .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let head = match log.settle(&mut tx).await {
-        Ok(()) => log.head_in(&mut tx).await,
-        Err(error) => Err(error),
-    };
-    let _ = tx.rollback().await;
-    if head.map_err(log_failed)? > 0 {
+async fn store_is_empty(writer: &Writer, tables: &MySqlPool) -> Result<bool, LogError> {
+    if writer.now().position != Position(0) {
         return Ok(false);
     }
     let others: i64 = sqlx::query_scalar(
@@ -112,113 +47,67 @@ async fn store_is_empty(
     )
     .fetch_one(tables)
     .await
-    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    .map_err(|e| LogError::Store(e.to_string()))?;
     Ok(others == 0)
 }
 
 /// **The imports the log does not hold finished**, by name. Every store but an empty
 /// one was converted by the release before this one, so all three are finished.
-pub fn unfinished_imports(writer: &Writer) -> Result<Vec<&'static str>, ClaimsImportError> {
-    let mut unfinished = Vec::new();
-    let read = writer.seam().map(|seam| {
-        seam.lend_now(&mut |view| {
-            unfinished = [
-                ("claims", view.claims.import_completed()),
-                ("mail", view.mail.import_completed()),
-                ("sessions", view.sessions.import_completed()),
-            ]
-            .into_iter()
-            .filter_map(|(name, finished)| (!finished).then_some(name))
-            .collect();
-        })
-    });
-    match read {
-        Some(()) => Ok(unfinished),
-        None => Err(ClaimsImportError::Store(
-            "the event log is not open on this writer".into(),
-        )),
-    }
+pub fn unfinished_imports(writer: &Writer) -> Vec<&'static str> {
+    let now = writer.now();
+    let imports = [
+        ("claims", now.claims.import_completed()),
+        ("mail", now.mail.import_completed()),
+        ("sessions", now.sessions.import_completed()),
+    ];
+    let unfinished = imports.into_iter().filter(|(_, finished)| !finished);
+    unfinished.map(|(name, _)| name).collect()
 }
 
 /// **What the log says of a run that no call can write**, with the run's name.
 pub fn odd_runs(writer: &Writer) -> Vec<(String, String)> {
-    let mut odd = Vec::new();
-    if let Some(seam) = writer.seam() {
-        seam.lend_now(&mut |view| {
-            let named = view.sessions.odd.iter();
-            odd = named
-                .map(|(run, shape)| (run.0.clone(), shape.clone()))
-                .collect();
-        });
-    }
-    odd
-}
-
-/// **The seam stages the import**, under the id it reads as a completed import:
-/// until the log holds one, the seam refuses every other claims event. The stage
-/// and commit that begin a fresh log.
-async fn stage_the_import(
-    writer: &Writer,
-    pool: &sql::Pool,
-    events: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
-    at: Timestamp,
-) -> Result<(), ClaimsImportError> {
-    let seam = writer
-        .ensure_seam(pool)
-        .await
-        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    let mut tx = pool
-        .writer()
-        .begin()
-        .await
-        .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let staged = seam
-        .stage_import(&mut tx, events, at)
-        .await
-        .map_err(seam_failed)?;
-    match sql::commit(tx).await {
-        Ok(()) => {
-            staged.committed();
-            Ok(())
-        }
-        Err(error) => {
-            staged.unknown();
-            // The error goes through the writer's own classification, which marks
-            // the native connection uncertain so the job fences it before the next
-            // read of the tail.
-            Err(sql::store_error::<ClaimsImportError>(error))
-        }
-    }
+    let now = writer.now();
+    let odd = now.sessions.odd.iter();
+    odd.map(|(run, shape)| (run.0.clone(), shape.clone()))
+        .collect()
 }
 
 /// **Begin the log of an empty store**: one batch with what the build ships and
-/// the event that says the claims, mail and sessions are complete. Appends
-/// nothing to a store that is not empty. It reads no row.
+/// the events that say claims, mail and sessions are complete, so a death cannot leave a new
+/// store with some of its families finished and others not. Appends nothing to a store that is
+/// not empty.
 pub async fn begin_a_fresh_log(
     writer: &Writer,
     pool: &MySqlPool,
     ships: &Build,
     at: Timestamp,
-) -> Result<Imported, ClaimsImportError> {
+) -> Result<Imported, LogError> {
     refuse_two_records_with_one_first_handle(&ships.supplied)?;
-    let tables = pool.clone();
-    let pool = sql::Pool::from(pool.clone());
-    let owner = writer.clone();
-    let ships = ships.clone();
-    writer
-        .run(async move {
-            if !store_is_empty(&owner, &pool, &tables).await? {
-                return Ok(Imported::NotEmpty);
-            }
-            let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-            let held = jojobot_domain::log::claims::State::default();
-            let mut events = differences(&held, &ships, at, day).events;
-            let mapped = events.len();
-            events.push(import_completed(mapped));
-            stage_the_import(&owner, &pool, events, at).await?;
-            Ok(Imported::Done { events: mapped })
-        })
-        .await
+    let (tables, owner, ships) = (pool.clone(), writer.clone(), ships.clone());
+    queued(writer, async move {
+        if !store_is_empty(&owner, &tables).await? {
+            return Ok(Imported::NotEmpty);
+        }
+        let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let mut claims = differences(&owner.now().claims, &ships, at, day).events;
+        let events = claims.len();
+        claims.push(import_completed(events));
+        let members = claims.into_iter().map(Member::Claims).chain([
+            Member::Mail(finishing(MailEvent::MailImportCompleted, at)),
+            Member::Sessions(finishing(SessionEvent::SessionsImportCompleted, at)),
+        ]);
+        owner.submit(members.collect(), at).await?;
+        Ok(Imported::Done { events })
+    })
+    .await
+}
+
+/// An event of a family that is complete from the first batch of its log.
+fn finishing<P>(payload: P, at: Timestamp) -> Event<P> {
+    Event {
+        written_at: Some(at),
+        ..Event::new("", 0, None, payload)
+    }
 }
 
 /// **Write where the log differs from what the build ships**, in one batch, and
@@ -228,66 +117,35 @@ pub async fn compare_once(
     ships: &Build,
     at: Timestamp,
     day: jiff::civil::Date,
-) -> Result<usize, ClaimsImportError> {
+) -> Result<usize, LogError> {
     refuse_two_records_with_one_first_handle(&ships.supplied)?;
-    let owner = writer.clone();
-    let ships = ships.clone();
-    writer
-        .run(async move {
-            append_over_the_seam(&owner, at, |state| {
-                let found = differences(state, &ships, at, day);
-                // Info, not warn: a kind an object wears stays declared on every boot, and
-                // the upgrade gate fails a boot on any warning.
-                for kind in &found.held_back {
-                    tracing::info!(
-                        kind = %kind.0,
-                        "the build no longer ships this kind and objects still wear it, so its declaration stays"
-                    );
-                }
-                found.events
-            })
-            .await
-        })
-        .await
-}
-
-/// **Append the events `plan` makes over the claims State the seam holds**, and answer
-/// how many. The plan reads the State the startup passes are admitted against, so what
-/// it appends is in that State when this returns, and the log is not read again. The
-/// batch commits as every other write does. An empty plan appends no batch.
-async fn append_over_the_seam(
-    writer: &Writer,
-    at: Timestamp,
-    plan: impl FnOnce(
-        &jojobot_domain::log::claims::State,
-    ) -> Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
-) -> Result<usize, ClaimsImportError> {
-    let seam = writer.seam().ok_or_else(|| {
-        ClaimsImportError::Store("the event log is not open on this writer".into())
-    })?;
-    seam.catch_up().await.map_err(seam_failed)?;
-    let members: Vec<_> = seam
-        .read_claims(plan)
-        .into_iter()
-        .map(Member::Claims)
-        .collect();
-    let count = members.len();
-    if count > 0 {
-        seam.submit_members(members, at)
-            .await
-            .map_err(seam_failed)?;
-    }
-    Ok(count)
+    let (owner, ships) = (writer.clone(), ships.clone());
+    queued(writer, async move {
+        let found = differences(&owner.now().claims, &ships, at, day);
+        // Info, not warn: a kind an object wears stays declared on every boot, and
+        // the upgrade gate fails a boot on any warning.
+        for kind in &found.held_back {
+            tracing::info!(
+                kind = %kind.0,
+                "the build no longer ships this kind and objects still wear it, so its declaration stays"
+            );
+        }
+        let members: Vec<_> = found.events.into_iter().map(Member::Claims).collect();
+        let count = members.len();
+        if count > 0 {
+            owner.submit(members, at).await?;
+        }
+        Ok(count)
+    })
+    .await
 }
 
 /// **Two records cannot hold one identity.** An identity derives from the handle a
 /// record was first supplied under, so two records naming the same first handle
 /// are refused before anything is read or written.
-fn refuse_two_records_with_one_first_handle(
-    supplied: &Provisions,
-) -> Result<(), ClaimsImportError> {
+fn refuse_two_records_with_one_first_handle(supplied: &Provisions) -> Result<(), LogError> {
     match supplied.duplicate_first_handle() {
-        Some(first) => Err(ClaimsImportError::Unmappable(format!(
+        Some(first) => Err(LogError::Refused(format!(
             "two supplied records were first supplied under {first:?}"
         ))),
         None => Ok(()),
@@ -297,7 +155,6 @@ fn refuse_two_records_with_one_first_handle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger_log::LedgerError;
     use jojobot_domain::memory::types::DeclaredType;
 
     #[tokio::test]
@@ -378,7 +235,7 @@ mod tests {
 
         log.inject(Fault::BetweenMembers).await;
         let lost = reconcile().await.expect_err("the log took nothing");
-        assert!(lost.heals_on_restart(), "{lost:?}");
+        assert!(heals_on_restart(&lost), "{lost:?}");
         assert!(!pledge());
 
         assert_eq!(reconcile().await, Ok(1));
@@ -392,99 +249,5 @@ mod tests {
             world.read_claims(|state| state.declared_kinds().len()),
             held
         );
-    }
-
-    /// **Which variant each way the seam can refuse to stage the import reaches the
-    /// boot as**, and whether a restart can heal it. A batch admission refuses is
-    /// a row this build will not take, and a failed read or write of the log is a
-    /// failure to reach the store; neither is an event the build cannot read.
-    #[test]
-    fn a_failure_to_stage_the_import_reaches_the_boot_as_what_it_is() {
-        let refused = seam_failed(LedgerError::Refused("a handle nothing binds".into()));
-        assert!(
-            matches!(refused, ClaimsImportError::Refused(_)),
-            "{refused:?}"
-        );
-        assert!(!refused.heals_on_restart(), "a refused batch fails again");
-
-        let store = seam_failed(LedgerError::Store("connection lost".into()));
-        assert!(matches!(store, ClaimsImportError::Store(_)), "{store:?}");
-        assert!(
-            store.heals_on_restart(),
-            "a store error may pass on the next start"
-        );
-
-        let unknown = seam_failed(LedgerError::Indeterminate);
-        assert!(
-            matches!(unknown, ClaimsImportError::Indeterminate),
-            "{unknown:?}"
-        );
-        assert!(unknown.heals_on_restart());
-
-        let taken = seam_failed(LedgerError::Conflict);
-        assert!(matches!(taken, ClaimsImportError::Store(_)), "{taken:?}");
-        assert!(
-            taken.heals_on_restart(),
-            "another writer's position is gone on the next start"
-        );
-    }
-
-    /// **The commit of the import whose answer does not come back** fails the import and
-    /// leaves the State behind until the log is read: the log then says whether it holds
-    /// the import, and only an import it does not hold can be staged again.
-    #[tokio::test]
-    async fn an_import_commit_of_unknown_outcome_is_settled_from_the_log() {
-        use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        for lands in [true, false] {
-            let pool = crate::testing::shared_database(&format!("import_commit_{lands}"))
-                .await
-                .unwrap();
-            let armed = Arc::new(AtomicBool::new(false));
-            let upstream = pool.connect_options().get_port();
-            let (port, dropped, proxy) = if lands {
-                lost_commit_reply_proxy_when(upstream, armed.clone()).await
-            } else {
-                unsent_commit_proxy_when(upstream, armed.clone()).await
-            };
-            let through = sql::Pool::from(
-                sqlx::mysql::MySqlPoolOptions::new()
-                    .connect_lazy_with((*pool.connect_options()).clone().port(port)),
-            );
-            let writer = Writer::default();
-            let (owner, job_pool, arm) = (writer.clone(), through.clone(), armed.clone());
-            let (failed, behind, seam) = writer
-                .run(async move {
-                    let seam = owner.ensure_seam(&job_pool).await.expect("the seam opens");
-                    arm.store(true, Ordering::SeqCst);
-                    let failed =
-                        stage_the_import(&owner, &job_pool, Vec::new(), jiff::Timestamp::now())
-                            .await;
-                    let behind = seam.behind();
-                    (failed, behind, seam)
-                })
-                .await;
-            dropped.notified().await;
-
-            assert!(
-                matches!(failed, Err(ClaimsImportError::Indeterminate)),
-                "lands {lands}: {failed:?}"
-            );
-            assert!(
-                behind,
-                "lands {lands}: the failed job left the State current"
-            );
-            let (owner, job_pool) = (writer.clone(), through.clone());
-            let again = writer
-                .run(async move {
-                    stage_the_import(&owner, &job_pool, Vec::new(), jiff::Timestamp::now()).await
-                })
-                .await;
-            assert_eq!(again.is_ok(), !lands, "lands {lands}: {again:?}");
-            assert!(!seam.behind(), "lands {lands}");
-            proxy.abort();
-        }
     }
 }

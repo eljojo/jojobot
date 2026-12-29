@@ -95,20 +95,16 @@ fn a_row_filed_under_an_object_id_loads_and_is_served() {
 
 #[tokio::test]
 async fn a_renewal_is_served_through_the_reads_handle() {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    let held = Arc::new(Mutex::new(a_claimed_role()));
-    let reads = super::Reads::new(held.clone(), Arc::new(|| Ok(())));
+    let held = Arc::new(crate::log::testing::Unlogged::of(a_claimed_role()));
+    let reads = super::Reads::new(held.clone());
     let role = EntityId("role:alpha".into());
     assert_eq!(
         reads.fields(&role).expect("the role reads")[ROLE_CLAIMED_AT],
         CLAIMED
     );
-    assert!(
-        held.lock()
-            .expect("the State")
-            .note_lease("role:alpha", RENEWED, at(RENEWED), None)
-    );
+    assert!(held.change(|state| state.note_lease("role:alpha", RENEWED, at(RENEWED), None)));
     assert_eq!(
         reads.fields(&role).expect("the renewed role reads")[ROLE_CLAIMED_AT],
         RENEWED

@@ -909,13 +909,10 @@ mod tests {
     #[tokio::test]
     async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
         let (memory, _) = ports();
-        let closed = Reads::new(
-            memory
-                .reads
-                .claims_lender()
-                .expect("the world lends a State"),
-            Arc::new(|| Err(MemoryError::Store("the rail is uncertain".into()))),
-        );
+        let closed = memory
+            .reads
+            .clone()
+            .with_read_fault(|_| Err(MemoryError::Store("the rail is uncertain".into())));
 
         assert!(
             matches!(

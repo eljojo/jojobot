@@ -20,7 +20,7 @@ pub(crate) use jojobot_domain::log::claims::{PURPOSE_FILING_MAX, widest_stamp};
 use jojobot_domain::memory::FactStatus;
 
 pub(crate) struct BootMeasure<'a> {
-    pub(crate) view: jojobot_domain::log::projection::FamilyView<'a>,
+    pub(crate) view: &'a jojobot_domain::log::projection::Memory,
     pub(crate) clock: jojobot_domain::clock::Clock,
     pub(crate) skills: &'static [crate::orientation::skills::Skill],
 }
@@ -261,15 +261,14 @@ pub(super) mod tests {
             let measure = task.boot.expect("the job supplies the floor");
             let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let observed = Arc::clone(&seen);
-            let traced = move |view: jojobot_domain::log::projection::FamilyView<'_>,
-                               bot: &EntityId| {
+            let traced = move |view: &jojobot_domain::log::projection::Memory, bot: &EntityId| {
                 let floor = measure(view, bot);
                 observed.fetch_or(floor.is_some(), std::sync::atomic::Ordering::SeqCst);
                 floor
             };
             let now = self.clock().now();
             match self.seen(|view| {
-                let planned = match plan(view.claims) {
+                let planned = match plan(&view.claims) {
                     Ok(events) => events,
                     Err(refused) => return Some(refused),
                 };
@@ -449,9 +448,9 @@ pub(super) mod tests {
                     );
                 }
                 BootMeasure {
-                    view: jojobot_domain::log::projection::FamilyView {
-                        claims: &state,
-                        ..view
+                    view: &jojobot_domain::log::projection::Memory {
+                        claims: state,
+                        ..view.clone()
                     },
                     clock: *self.clock(),
                     skills: self.skills,
@@ -463,30 +462,30 @@ pub(super) mod tests {
 
     async fn capture_weight(
         jojobot: &Jojobot,
-        state: &jojobot_domain::log::projection::FamilyImage,
+        state: &jojobot_domain::log::projection::Memory,
         new: &NewFact,
         task: &job::CaptureJob,
     ) -> BootFloor {
-        let view = state.view();
+        let view = state;
         let measure = task.boot.as_ref().expect("a boot renderer");
         let before = measure(view, &new.subject).expect("the floor before");
         let events = capture_plan(
-            view.claims,
+            &view.claims,
             new,
             &new.subject,
             Some(widest_stamp(jojobot.clock().now())),
         )
         .expect("the capture events");
         let after = jojobot_domain::log::projection::stage_claims(
-            view.claims,
+            &view.claims,
             events
                 .into_iter()
                 .map(|event| claims::import::live(event, jojobot.clock().now(), None)),
         );
         let floor = measure(
-            jojobot_domain::log::projection::FamilyView {
-                claims: &after,
-                ..view
+            &jojobot_domain::log::projection::Memory {
+                claims: after,
+                ..view.clone()
             },
             &new.subject,
         )

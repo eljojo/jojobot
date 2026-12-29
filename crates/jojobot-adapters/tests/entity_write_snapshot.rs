@@ -53,12 +53,7 @@ async fn log_handles(
     jojobot_domain::log::claims::Reads,
 ) {
     let folded = jojobot_adapters::testing::TestStore::open(pool).await;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(folded.writer().serial());
-    (writes, folded.reads())
+    (folded.writes, folded.reads)
 }
 
 fn version(
@@ -225,14 +220,10 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
     let (_scratch, mut store, pool) = store_with_old_rows("survivor").await;
     let folded_store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
+        .writer();
     let writer = {
-        let port = folded_store.writer();
-        jojobot_domain::log::claims::Writes::over_log(
-            port.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(port.serial())
+        let port = folded_store.clone();
+        port.writes(jojobot_domain::clock::Clock::Real)
     };
     let reads = folded_store.reads();
     let folded = EntityId("person:krusty".into());

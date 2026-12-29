@@ -1,6 +1,6 @@
 //! What a search says of claims that only an old log could have written.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::Reads;
 use super::tests::{Thing, apply, claim, created, state_of, write};
@@ -40,7 +40,7 @@ fn reads_of(claims: &[(&str, &str, FactStatus)], takes_back: &[(&str, &str)]) ->
         let target = format!("{SUBJECT}#{target}");
         apply(&mut state, &write(&on, SUBJECT, "retracts", 1, &target));
     }
-    Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())))
+    Reads::new(Arc::new(crate::log::testing::Unlogged::of(state)))
 }
 
 /// **A claim archived before a retraction named its target reads as archived**, not as taken

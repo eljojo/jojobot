@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 #[derive(Clone)]
@@ -20,16 +20,15 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
         }
     }
@@ -42,7 +41,7 @@ async fn a_store(label: &str) -> Store {
     Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     )
 }
 

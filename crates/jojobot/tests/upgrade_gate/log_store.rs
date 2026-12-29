@@ -3,14 +3,14 @@
 //! tables, and the gate reads those where they hold the row.
 use super::*;
 use jojobot_adapters::codec::{self, FamilyEvent};
-use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
+use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::sessions as family;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::session::{RetiredBy, SessionState};
 
 async fn batches(pool: &sqlx::MySqlPool) -> (DoltLog, Vec<SealedBatch>) {
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the event log opens");
     let batches = log

@@ -17,14 +17,15 @@ sessions that boot *from jojobot* instead of from files.
 
 **One server instance, the only writer — so every read comes from memory.**
 jojobot runs as exactly one process, and every write passes through it. That
-is why the claims State is held in memory and answers memory reads; each
-write updates the store and the State in the same step. The store holds the
+is why the State is held in memory and answers every read. The store holds the
 event log. A boot restores the State from the newest snapshot of that log and
-replays the events after it, and every memory read is answered from the State.
-**No read falls back to the store**: while a write's outcome is unknown, a read
-is answered from the State as it was before that write. A read is refused only
-when a committed write failed to apply, a claims event cannot be read, or the
-claims import is missing. ⚠️ A second writer of any kind —
+replays the events after it. A write changes a copy of the State, the log takes
+the write, and then reads are answered from that copy. A write that the log
+refused changes nothing. When nobody knows whether the log took a write, the
+server ends and the next start reads the log. **No read falls back to the
+store**: until the server has ended, a read is answered from the State as it was
+before that write. A read is refused only when what it names is damaged in the
+log. ⚠️ A second writer of any kind —
 another worker, a restore, a migration tool, a person running SQL — makes the
 memory copy silently wrong. (Decision log 292.)
 
@@ -305,9 +306,8 @@ verb outside these grants is a ticket to the EM.
   log, with the write and read handles over its State. A story server
   does not scan at start: the first question brings the search index level (the
   binary reads the words at boot). This does not restore or replay a log. The
-  startup passes (the shipped identities, the instance record and the shipped
-  types) are one function, `run_startup_passes`, that the binary and the story server
-  both call.
+  startup passes (the shipped identities and the instance record) are one function,
+  `run_startup_passes`, that the binary and the story server both call.
 - **And a third bar, which neither of the first two can reach: whether a session
   that was told nothing FINDS the capability.** A story is written by somebody
   who already knows the answer, so it can only prove a capability is reachable —

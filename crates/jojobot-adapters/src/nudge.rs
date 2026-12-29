@@ -8,10 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::replica::StoredBatch;
-use crate::writer::Writer;
-use crate::writer::publish::Subscriber;
-use async_trait::async_trait;
+use crate::writer::{Subscriber, Writer};
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::push::Nudge;
@@ -24,22 +21,19 @@ impl NudgeOnPost {
     #[must_use = "the nudge reads posts only while its owner is kept"]
     pub fn subscribe(writer: &Writer, push: Arc<dyn Nudge>) -> Arc<Self> {
         let nudge = Arc::new(Self { push });
-        writer.subscribe_borrowed(Arc::downgrade(&nudge) as _);
+        writer.subscribe(Arc::downgrade(&nudge) as _);
         nudge
     }
 }
 
-#[async_trait]
 impl Subscriber for NudgeOnPost {
-    async fn applied(&self, batches: &[Arc<StoredBatch>]) {
-        for batch in batches {
-            let queued = batch.members.iter().any(|(_, member)| {
-                matches!(member, Member::Mail(event)
-                    if matches!(event.payload, MailEvent::PushQueued { .. }))
-            });
-            if queued {
-                self.push.nudge();
-            }
+    fn applied(&self, members: &[Member]) {
+        let queued = members.iter().any(|member| {
+            matches!(member, Member::Mail(event)
+                if matches!(event.payload, MailEvent::PushQueued { .. }))
+        });
+        if queued {
+            self.push.nudge();
         }
     }
 }

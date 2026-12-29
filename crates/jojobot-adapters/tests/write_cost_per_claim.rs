@@ -19,8 +19,8 @@ use std::time::Instant;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, Fact, FactStatus, Guarded, NewEntity, NewFact, Provenance, guard,
 };
@@ -81,7 +81,7 @@ async fn measured(
 }
 
 /// A store with the kinds seeded, behind the pool the counter reads.
-async fn store_of(store: &Dolt, name: &str) -> (ServedState, sqlx::MySqlPool) {
+async fn store_of(store: &Dolt, name: &str) -> (Writer, sqlx::MySqlPool) {
     let pool = migrated_database(store, name)
         .await
         .expect("a database of this case's own");
@@ -89,7 +89,7 @@ async fn store_of(store: &Dolt, name: &str) -> (ServedState, sqlx::MySqlPool) {
     (
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
         pool,
     )
 }
@@ -163,11 +163,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
         .await
         .expect("the store comes up");
     let (seed, counter) = store_of(&store, "writecost").await;
-    let memory_store = jojobot_domain::log::claims::Writes::over_log(
-        seed.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(seed.writer().serial());
+    let memory_store = seed.writes(jojobot_domain::clock::Clock::Real);
     let owner = EntityId("bot:assistant".into());
     let anchor = EntityId("topic:write-cost-anchor".into());
     let empty = EntityId("work:write-cost-empty".into());
@@ -211,13 +207,9 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     let folded = Arc::new(
         jojobot_adapters::testing::TestStore::over_begun_log(&counter)
             .await
-            .into_folded(),
+            .writer(),
     );
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(folded.writer().serial());
+    let writes = Writer::clone(&folded).writes(jojobot_domain::clock::Clock::Real);
 
     // **The first capture of a run is the cold one** (24 statements against 11), so
     // each layer takes one the count does not read. Without it the thing of none
@@ -297,11 +289,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         .await
         .expect("the store comes up");
     let (bare, _pool) = store_of(&store, "writecostdiff").await;
-    let writes = jojobot_domain::log::claims::Writes::over_log(
-        bare.writer().family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(bare.writer().serial());
+    let writes = bare.writes(jojobot_domain::clock::Clock::Real);
     let owner = EntityId("bot:assistant".into());
     let other = EntityId("bot:delta".into());
     let subject = EntityId("work:write-cost-subject".into());

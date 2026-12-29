@@ -1,4 +1,2 @@
-//! How a port error says what became of a write.
-#[cfg(test)]
+//! The cases that compare the memory with the rows an earlier release held.
 mod testing;
-mod uncertain;

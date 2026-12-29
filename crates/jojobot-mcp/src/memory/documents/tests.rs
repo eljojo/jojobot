@@ -1756,25 +1756,21 @@ fn sections_that_share_an_order_key_read_in_the_order_of_their_ids() {
 }
 
 struct UnstampedDocumentWrites {
-    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-}
-
-impl jojobot_domain::log::projection::FamilyLender for UnstampedDocumentWrites {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
+    inner: Arc<dyn jojobot_domain::log::projection::Keeper>,
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for UnstampedDocumentWrites {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for UnstampedDocumentWrites {
+    fn now(&self) -> Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
 
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
-
     async fn submit(
         &self,
         mut members: Vec<jojobot_domain::log::projection::Member>,

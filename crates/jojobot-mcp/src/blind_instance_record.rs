@@ -10,17 +10,11 @@ use serde_json::json;
 
 fn blind_and_healthy() -> (crate::Jojobot, crate::Jojobot) {
     let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-        healthy
-            .reads
-            .claims_lender()
-            .expect("the fake lends a State"),
-        std::sync::Arc::new(|| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }),
-    ));
+    let blind = blind.with_reads(healthy.reads.clone().with_read_fault(|_| {
+        Err(jojobot_domain::memory::MemoryError::Store(
+            "the rail is uncertain".into(),
+        ))
+    }));
     (healthy, blind)
 }
 

@@ -542,12 +542,12 @@ mod driver {
         Built: std::future::Future<Output = TestStore>,
     {
         let trace = run_sequence(seed, steps, &store.writes, &|_| {}).await;
-        store.folded.writer().drain().await;
+        store.writer().drain().await;
         let running = transcript(&store.reads).await;
         drop(store);
         let replayed = replay().await;
         let answered = transcript(&replayed.reads).await;
-        replayed.folded.writer().drain().await;
+        replayed.writer().drain().await;
         match first_difference(&running, &answered) {
             Some(differs) => Err(format!(
                 "seed {seed}: the running fold differs from a fold replayed from the log\n{differs}\nsteps:\n  {}",

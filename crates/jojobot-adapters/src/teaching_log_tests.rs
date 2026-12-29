@@ -10,7 +10,6 @@ use jojobot_domain::log::{Append, BatchId, LogStore, Position, RunId, SealedBatc
 use jojobot_domain::teaching::events::TeachingEvent;
 use jojobot_domain::teaching::testing::Lessons;
 
-use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::testing::log_harness::LogHarness;
 
 fn encode(event: &TeachingEvent) -> Vec<u8> {
@@ -44,6 +43,7 @@ async fn over(log: &InMemoryLog) -> (LogHarness, Lessons) {
 }
 
 /// The batches appended after `from`, and the position behind them.
+/// A lesson is saved after the answer that tells it: a case that counts one drains the writer first.
 async fn since(log: &InMemoryLog, from: Position) -> (usize, Position) {
     let batches = log.read_from(from, 1000).await.expect("the log reads");
     let head = batches.last().map_or(from, |batch| batch.range().last);
@@ -75,7 +75,7 @@ fn an_event_this_build_does_not_know_is_refused() {
 #[tokio::test]
 async fn lessons_append_only_what_changes_and_one_answer_is_one_batch() {
     let log = InMemoryLog::default();
-    let (_world, lessons) = over(&log).await;
+    let (world, lessons) = over(&log).await;
     let (_, booted) = since(&log, Position::default()).await;
 
     let told = lessons.tell("homer", &["claims"]).await.unwrap();
@@ -83,6 +83,7 @@ async fn lessons_append_only_what_changes_and_one_answer_is_one_batch() {
     let told = lessons.tell("homer", &["alpha", "beta"]).await;
     assert_eq!(told.unwrap(), set(&["alpha", "beta"]));
     lessons.tell("marge", &["claims"]).await.unwrap();
+    world.writer().drain().await;
     let (batches, head) = since(&log, booted).await;
     assert_eq!(batches, 3);
 
@@ -103,13 +104,14 @@ async fn lessons_append_only_what_changes_and_one_answer_is_one_batch() {
 #[tokio::test]
 async fn competing_answers_tell_a_lesson_once() {
     let log = InMemoryLog::default();
-    let (_world, lessons) = over(&log).await;
+    let (world, lessons) = over(&log).await;
     let (_, booted) = since(&log, Position::default()).await;
     let (one, other) = tokio::join!(
         lessons.tell("homer", &["claims"]),
         lessons.tell("homer", &["claims"])
     );
     assert_eq!(one.unwrap().len() + other.unwrap().len(), 1);
+    world.writer().drain().await;
     assert_eq!(since(&log, booted).await.0, 1);
 }
 
@@ -153,7 +155,7 @@ fn foreign_member() -> Vec<u8> {
 async fn append_members(log: &InMemoryLog, members: Vec<Vec<u8>>) {
     let (_, head) = since(log, Position::default()).await;
     let id = BatchId(format!("mixed:{}", head.0));
-    let batch = SealedBatch::seal(id, head, at(9), REPRESENTATION_VERSION, members).unwrap();
+    let batch = SealedBatch::seal(id, head, at(9), 1, members).unwrap();
     let appended = log.append(head, &batch).await.unwrap();
     assert!(matches!(appended, Append::Committed(_)));
 }
@@ -171,9 +173,10 @@ async fn a_lesson_in_a_batch_of_two_families_is_applied() {
         }
         append_members(&log, members).await;
         let (_, behind) = since(&log, Position::default()).await;
-        let (_world, lessons) = over(&log).await;
+        let (world, lessons) = over(&log).await;
         assert!(lessons.told("marge", "mail").unwrap(), "{foreign_first}");
         lessons.tell("homer", &["claims"]).await.unwrap();
+        world.writer().drain().await;
         assert_eq!(since(&log, behind).await.0, 1);
     }
 }
@@ -186,7 +189,7 @@ async fn an_unknown_kind_of_the_lessons_own_family_fails_the_replay() {
         serde_json::from_slice(&encode(&recorded("homer", "claims"))).unwrap();
     event["event_kind"] = "TeachingForgotten".into();
     append_members(&log, vec![serde_json::to_vec(&event).unwrap()]).await;
-    let opened = crate::ledger_seam::Seam::over(Arc::new(log)).await;
+    let opened = crate::writer::Writer::open(Arc::new(log), None).await;
     let why = opened.err().expect("the replay fails").to_string();
     assert!(why.contains("TeachingForgotten"), "{why}");
 }

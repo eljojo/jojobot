@@ -29,52 +29,51 @@ pub trait FaultLog: LogStore {
     async fn restart(&self);
 }
 
-/// A claims State on its own, for a case of the claims alone: the other families are empty.
-impl projection::FamilyLender for std::sync::Mutex<claims::State> {
-    fn lend(&self, read: &mut dyn FnMut(projection::FamilyView<'_>)) -> bool {
-        read(projection::FamilyView {
-            teaching: &Default::default(),
-            ledger: &Default::default(),
-            claims: &self.lock().expect("the State is not poisoned"),
-            mail: &Default::default(),
-            sessions: &Default::default(),
-            working_on_writers: &Default::default(),
-            position: Position(0),
-        });
-        true
-    }
-}
-
-/// **A family whose State the writer cannot lend**: every read answers nothing, every write
-/// is refused. What a door over a process that lost its writer reads as.
+/// **A memory of one process with no log beneath it**: what a case submits is applied to it.
 #[derive(Default)]
-struct Unlent {
-    /// What settling the log answers, when it answers an error.
-    unsettled: Option<LogError>,
-}
+pub struct Unlogged(pub std::sync::Mutex<std::sync::Arc<projection::Memory>>);
 
-impl projection::FamilyLender for Unlent {
-    fn lend(&self, _: &mut dyn FnMut(projection::FamilyView<'_>)) -> bool {
-        false
+impl Unlogged {
+    /// The memory that holds `claims` and nothing else.
+    pub fn of(claims: claims::State) -> Self {
+        Self(std::sync::Mutex::new(std::sync::Arc::new(
+            projection::Memory {
+                claims,
+                ..Default::default()
+            },
+        )))
+    }
+
+    /// Change the claims in place.
+    pub fn change<T>(&self, change: impl FnOnce(&mut claims::State) -> T) -> T {
+        let mut held = self.0.lock().expect("the memory is not poisoned");
+        change(&mut std::sync::Arc::make_mut(&mut held).claims)
     }
 }
 
 #[async_trait::async_trait]
-impl projection::FamilyPort for Unlent {
-    async fn settle(&self) -> Result<(), LogError> {
-        self.unsettled.clone().map_or(Ok(()), Err)
+impl projection::Keeper for Unlogged {
+    fn now(&self) -> std::sync::Arc<projection::Memory> {
+        self.0.lock().expect("the memory is not poisoned").clone()
     }
-    async fn submit(&self, _: Vec<projection::Member>, _: jiff::Timestamp) -> Result<(), LogError> {
-        Err(LogError::Store("the writer is gone".into()))
-    }
-}
 
-/// The memory writes over a log whose settling answers `error`.
-pub fn unsettled_writes(error: LogError) -> claims::Writes {
-    claims::Writes::over_log(
-        std::sync::Arc::new(Unlent {
-            unsettled: Some(error),
-        }),
-        crate::clock::Clock::default(),
-    )
+    fn queued(&self, work: projection::Work) -> projection::Work {
+        work
+    }
+
+    async fn submit(
+        &self,
+        members: Vec<projection::Member>,
+        _: jiff::Timestamp,
+    ) -> Result<(), LogError> {
+        let mut held = self.0.lock().expect("the memory is not poisoned");
+        let memory = std::sync::Arc::make_mut(&mut held);
+        for member in &members {
+            let next = Position(memory.position.0 + 1);
+            memory
+                .apply(member, next)
+                .expect("the memory takes the event");
+        }
+        Ok(())
+    }
 }

@@ -11,6 +11,7 @@ use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{runs_of, shared_database};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RunId;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::log::sessions::testing::Begin;
 use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::testing::*;
@@ -19,13 +20,7 @@ fn newest_stamp_from(
     writer: &jojobot_adapters::writer::Writer,
     day: jiff::civil::Date,
 ) -> Option<Timestamp> {
-    let mut newest = None;
-    assert!(
-        writer
-            .family_port()
-            .lend(&mut |view| newest = view.newest_stamp_from(day))
-    );
-    newest
+    writer.now().newest_stamp_from(day)
 }
 
 fn at(raw: &str) -> Timestamp {
@@ -33,7 +28,7 @@ fn at(raw: &str) -> Timestamp {
 }
 
 async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Writer {
-    let writer = jojobot_adapters::writer::Writer::default();
+    let writer = jojobot_adapters::testing::writer_over(pool).await;
     jojobot_adapters::claims_import::begin_a_fresh_log(
         &writer,
         pool,
@@ -42,26 +37,22 @@ async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Write
     )
     .await
     .expect("the claims log begins");
-    writer.open_ledgers(pool).await.expect("the State replays");
     writer
 }
 
 /// The bot whose runs the cases write, added before any day a case reads.
 async fn bot(writer: &jojobot_adapters::writer::Writer) {
-    jojobot_domain::log::claims::Writes::over_log(
-        writer.family_port(),
-        Clock::stating(date(2026, 5, 1)),
-    )
-    .serialised_by(writer.serial())
-    .add_entity(NewEntity::new(
-        EntityId("bot:marge".into()),
-        "Marge",
-        "fixture",
-    ))
-    .await
-    .expect("the bot is added")
-    .written()
-    .expect("not blocked");
+    writer
+        .writes(Clock::stating(date(2026, 5, 1)))
+        .add_entity(NewEntity::new(
+            EntityId("bot:marge".into()),
+            "Marge",
+            "fixture",
+        ))
+        .await
+        .expect("the bot is added")
+        .written()
+        .expect("not blocked");
 }
 
 /// A run begun at `started_at`, taken in then.
@@ -162,14 +153,9 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
     let writer = clock_writer(&pool).await;
     // The rest of a boot: without it this process cannot read a handle.
     let clock = Clock::stating(date(2026, 6, 1));
-    let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-        .serialised_by(writer.serial())
-        .pushing();
+    let writes = writer.writes(clock).pushing();
     let mail = jojobot_domain::log::mail::testing::Mail {
-        reads: jojobot_domain::log::claims::Reads::new(
-            std::sync::Arc::new(writer.clone()),
-            std::sync::Arc::new(|| Ok(())),
-        ),
+        reads: jojobot_domain::log::claims::Reads::new(std::sync::Arc::new(writer.clone())),
         writes: writes.clone(),
     };
     let person = EntityId("person:ned-flanders".into());
@@ -217,16 +203,14 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         )
         .await
         .expect("the landing is kept");
-    let port = writer.family_port();
-    assert!(port.lend(&mut |view| {
-        let letter = view.mail.letter(&posted).expect("the message is held");
-        let push = letter.push.as_ref().expect("the push intent is held");
-        assert_eq!(push.attempts, 2);
-        assert_eq!(
-            push.ended,
-            Some((jojobot_domain::log::mail::PushEnd::Sent, retry))
-        );
-    }));
+    let view = jojobot_domain::log::projection::Keeper::now(&writer);
+    let letter = view.mail.letter(&posted).expect("the message is held");
+    let push = letter.push.as_ref().expect("the push intent is held");
+    assert_eq!(push.attempts, 2);
+    assert_eq!(
+        push.ended,
+        Some((jojobot_domain::log::mail::PushEnd::Sent, retry))
+    );
 
     let newest = newest_stamp_from(&writer, date(2026, 6, 1));
 

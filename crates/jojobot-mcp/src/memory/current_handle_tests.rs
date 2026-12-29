@@ -395,7 +395,7 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
     handler
         .seen(|view| {
             super::list_delta::resolve_list_deltas(
-                view.claims,
+                &view.claims,
                 &EntityId("work:delta".into()),
                 None,
                 Some(remove),

@@ -258,7 +258,7 @@ mod reader_contract;
 /// case.
 struct Written {
     verbs: jojobot_domain::log::claims::Writes,
-    _folded: jojobot_adapters::served_state::ServedState,
+    _folded: jojobot_adapters::writer::Writer,
 }
 
 impl std::ops::Deref for Written {
@@ -283,14 +283,9 @@ async fn written_world(
     migrate::run(&pool).await.expect("the schema");
     let begun = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = begun.reads.clone();
-    let folded = begun.into_folded();
-    let writer = folded.writer();
+    let folded = begun.writer();
     let writes = Written {
-        verbs: jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial()),
+        verbs: folded.writes(jojobot_domain::clock::Clock::Real),
         _folded: folded,
     };
     let things = [

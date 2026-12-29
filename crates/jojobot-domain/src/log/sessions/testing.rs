@@ -6,7 +6,7 @@ use super::{Change, Run, SessionEvent, Started, State, Verifier};
 use crate::actor::Actor;
 use crate::log::claims::turn::{Counted, Turn};
 use crate::log::claims::{Reads, State as Claims, Writes};
-use crate::log::projection::FamilyView;
+use crate::log::projection::Memory;
 use crate::log::{ObjectId, RunId, SessionCardId};
 use crate::memory::{EntityId, MemoryError};
 use crate::session::{EntryId, RetiredBy, SessionState};
@@ -31,7 +31,7 @@ pub struct Begin {
 }
 
 impl Runs {
-    pub fn ask<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> T {
+    pub fn ask<T>(&self, read: impl FnOnce(&Memory) -> T) -> T {
         self.reads.over(read).expect("the runs are read")
     }
 
@@ -42,7 +42,7 @@ impl Runs {
 
     /// The runs of one bot, newest first.
     pub fn of(&self, bot: &str) -> Vec<Run> {
-        let runs = |view: FamilyView<'_>| {
+        let runs = |view: &Memory| {
             let owner = view.claims.resolve(bot)?;
             Some(view.sessions.of(owner).into_iter().cloned().collect())
         };

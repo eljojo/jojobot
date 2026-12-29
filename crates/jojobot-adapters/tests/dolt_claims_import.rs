@@ -3,14 +3,14 @@
 use jojobot_domain::testing::*;
 
 use jiff::{Timestamp, civil::date};
-use jojobot_adapters::claims_import::{ClaimsImportError, Imported, begin_a_fresh_log};
+use jojobot_adapters::claims_import::{Imported, begin_a_fresh_log};
 use jojobot_adapters::codec;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::{open_seam, shared_database};
+use jojobot_adapters::testing::shared_database;
 use jojobot_adapters::writer::Writer;
-use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::supply::Build;
 use jojobot_domain::log::claims::{ClaimEvent, State};
+use jojobot_domain::log::{Event, LogError};
 
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
@@ -18,9 +18,7 @@ use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
 /// **A writer whose seam holds the log the import filled**: the reconcile plans over
 /// the State the seam holds and commits through it, and a writer with no seam has none.
 async fn seamed(pool: &sqlx::MySqlPool) -> Writer {
-    let writer = Writer::default();
-    open_seam(&writer, pool).await;
-    writer
+    jojobot_adapters::testing::writer_over(pool).await
 }
 
 /// A migrated store of this case's own, with the shipped kinds.
@@ -130,9 +128,14 @@ async fn claims_reconcile_appends_the_new_record_and_then_nothing() {
     use jojobot_adapters::claims_import::compare_once;
     let pool = store("claims-reconcile").await;
     let first = supplied_views(&["view:loops"]);
-    begin_a_fresh_log(&Writer::default(), &pool, &Build::of(first.clone()), at())
-        .await
-        .expect("the import runs");
+    begin_a_fresh_log(
+        &jojobot_adapters::testing::writer_over(&pool).await,
+        &pool,
+        &Build::of(first.clone()),
+        at(),
+    )
+    .await
+    .expect("the import runs");
     let batches = |pool: sqlx::MySqlPool| async move {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL",
@@ -222,7 +225,7 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
     use jojobot_adapters::claims_import::compare_once;
     let pool = store("claims-reconcile-rename").await;
     begin_a_fresh_log(
-        &Writer::default(),
+        &jojobot_adapters::testing::writer_over(&pool).await,
         &pool,
         &Build::of(supplied_views(&["view:loops"])),
         at(),
@@ -289,7 +292,7 @@ async fn claims_reconcile_moves_a_renamed_record_and_refuses_two_with_one_first_
     .await
     .expect_err("two records with one first handle are refused");
     assert!(
-        matches!(&refused, ClaimsImportError::Unmappable(why) if why.contains("first supplied under")),
+        matches!(&refused, LogError::Refused(why) if why.contains("first supplied under")),
         "{refused:?}"
     );
 }
@@ -306,7 +309,7 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     let pool = store("claims-reconcile-kinds").await;
     begin_a_fresh_log(
-        &Writer::default(),
+        &jojobot_adapters::testing::writer_over(&pool).await,
         &pool,
         &build(&Provisions::default(), Vec::new()),
         at(),
@@ -481,7 +484,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     let supplied = supplied_view("view:loops");
     let view = EntityId("view:loops".to_string());
     {
-        let writer = Writer::default();
+        let writer = jojobot_adapters::testing::writer_over(&pool).await;
         let imported = begin_a_fresh_log(&writer, &pool, &Build::of(supplied.clone()), at())
             .await
             .expect("the import runs");
@@ -494,45 +497,33 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     // build supplies and the fold over it, so a search by the name is read too.
     let folded = jojobot_adapters::testing::TestStore::knowing(&pool, supplied)
         .await
-        .folded;
-    // The boot opens the ledgers before it fills the fold; an edit is decided over
-    // the State they hold.
-    folded
-        .writer()
-        .open_ledgers(&pool)
-        .await
-        .expect("the ledgers open");
+        .writer();
 
     // **The operator names the record through the stack, as the server does**: the
     // write is logged as a claim on the record and filed in the rows under its
     // handle, and the listing reads the name back.
-    let writer = folded.writer();
+    let writer = folded.clone();
     {
         let (writes, view) = (
-            jojobot_domain::log::claims::Writes::over_log(
-                writer.family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(writer.serial()),
+            writer.writes(jojobot_domain::clock::Clock::Real),
             view.clone(),
         );
-        writer
-            .run_as_a_job(async move {
-                job::within(
-                    job::test_job(&Actor::Operator),
-                    writes.update_entity(
-                        &view,
-                        build_entity_patch()
-                            .with_name(Some("Weekly rounds".into()))
-                            .with_aliases(Some(vec!["rounds".into()])),
-                    ),
-                )
-                .await
-            })
+        async move {
+            job::within(
+                job::test_job(&Actor::Operator),
+                writes.update_entity(
+                    &view,
+                    build_entity_patch()
+                        .with_name(Some("Weekly rounds".into()))
+                        .with_aliases(Some(vec!["rounds".into()])),
+                ),
+            )
             .await
-            .expect("the operator names the view")
-            .written()
-            .expect("it lands");
+        }
+        .await
+        .expect("the operator names the view")
+        .written()
+        .expect("it lands");
     }
     let named = |listed: &[Entity]| {
         listed
@@ -560,27 +551,22 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "the control: a search finds the record by the operator's name before the write"
     );
 
-    let unrelated = jojobot_domain::log::claims::Writes::over_log(
-        writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(writer.serial());
-    writer
-        .run_as_a_job(Box::pin(async move {
-            job::within(
-                job::test_job(&Actor::Operator),
-                unrelated.add_entity(NewEntity::new(
-                    EntityId("person:homer".to_string()),
-                    "Homer",
-                    "fixture",
-                )),
-            )
-            .await
-        }))
+    let unrelated = writer.writes(jojobot_domain::clock::Clock::Real);
+    (Box::pin(async move {
+        job::within(
+            job::test_job(&Actor::Operator),
+            unrelated.add_entity(NewEntity::new(
+                EntityId("person:homer".to_string()),
+                "Homer",
+                "fixture",
+            )),
+        )
         .await
-        .expect("the unrelated entity is added")
-        .written()
-        .expect("not blocked");
+    }))
+    .await
+    .expect("the unrelated entity is added")
+    .written()
+    .expect("not blocked");
     assert!(
         found_by_name(),
         "a search by the operator's name no longer finds the record after the unrelated write"

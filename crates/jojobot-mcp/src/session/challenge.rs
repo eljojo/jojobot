@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(fields["state"], "replaced", "{fields:?}");
     }
 
-    /// **P3: a boot whose session store is down says that, not that it was
+    /// **P3: a boot that the store does not take says that, not that it was
     /// handed a choice.** The code is not spent either way.
     #[tokio::test]
     async fn a_coded_boot_names_an_unavailable_session_store() {
@@ -856,7 +856,7 @@ mod tests {
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let (handle, code) = asked(&jojobot).await;
-        faults.read_down(true);
+        faults.refuse(|_| true);
         let booted = json_of(
             &jojobot
                 .call(
@@ -875,7 +875,7 @@ mod tests {
             booted["session"]["trust"]["code"]["because"], "session_store_unavailable",
             "{booted}"
         );
-        faults.read_down(false);
+        faults.lift();
         let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
     }

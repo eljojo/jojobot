@@ -65,7 +65,7 @@ async fn ours_selects_before_theirs_lands<T>(
     let gate = story.holds_the_next_landed_write();
     let theirs_may_start = tokio::sync::Notify::new();
     let ours_may_start = tokio::sync::Notify::new();
-    let admitted = |count: u64| {
+    let admitted = |count: usize| {
         let writer = writer.clone();
         async move {
             while writer.submitted_jobs() < count {

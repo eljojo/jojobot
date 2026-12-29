@@ -14,7 +14,7 @@
 use super::*;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::claims::Moment;
-use jojobot_domain::log::projection::FamilyView;
+use jojobot_domain::log::projection::Memory;
 use jojobot_domain::log::sessions::State as Runs;
 use jojobot_domain::session::{RetiredBy, Sid};
 
@@ -131,7 +131,7 @@ enum KeyOpens {
 }
 
 /// The caller a run is, read off the view that holds it.
-fn caller_of(view: FamilyView<'_>, held: &Run) -> Caller {
+fn caller_of(view: &Memory, held: &Run) -> Caller {
     Caller {
         sid: Sid(held.run.0.clone()),
         bot: view.claims.called(&held.bot),
@@ -227,15 +227,6 @@ pub(crate) fn retired_key_declined(run: &Caller, by: RetiredBy, at: jiff::Timest
 }
 
 impl Jojobot {
-    /// **The refusal of a call whose State cannot answer**, or `None` when it can.
-    /// The one place a read's outage is judged: a verb that passes it reads on.
-    pub(crate) fn unready_refusal(&self, verb: &str) -> Option<McpError> {
-        if verb == "ping" {
-            return None;
-        }
-        self.reads.ready().err().map(crate::answer::lane_error)
-    }
-
     /// **Refuse a call that writes a live secret into text.** Every string in
     /// the arguments, keys and values alike, nested at any depth, is read for a
     /// token that has the shape of a run key or of a wrap code. Only such a
@@ -301,7 +292,7 @@ impl Jojobot {
     }
 
     /// Every family of the log at one moment, or none while the log cannot be read.
-    pub(crate) fn seen<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
+    pub(crate) fn seen<T>(&self, read: impl FnOnce(&Memory) -> T) -> Option<T> {
         self.reads.over(read).ok()
     }
 
@@ -311,7 +302,7 @@ impl Jojobot {
         find: impl for<'a> FnOnce(&'a Runs, jiff::Timestamp) -> Option<&'a Run>,
     ) -> Option<Caller> {
         let now = self.clock().now();
-        self.seen(|view| Some(caller_of(view, find(view.sessions, now)?)))?
+        self.seen(|view| Some(caller_of(view, find(&view.sessions, now)?)))?
     }
 
     /// The run `key` opens.
@@ -564,7 +555,6 @@ impl Jojobot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::through_the_router;
     use crate::harness::with_args;
     use crate::harness::*;
     use crate::mailboxes::testing::*;
@@ -590,99 +580,6 @@ mod tests {
         assert!(
             blind.caller(Some(&sid)).expect("the next read").is_some(),
             "live"
-        );
-    }
-
-    /// **A State that cannot answer refuses a call at its entry** (decision 292),
-    /// whatever verb it names, and `ping` stays answerable.
-    #[tokio::test]
-    async fn a_call_to_a_state_that_cannot_answer_is_refused_at_entry() {
-        let (healthy, blind) = healthy_and_blind();
-        for verb in ["recall", "capture", "start_here", "read_mailbox"] {
-            assert!(
-                healthy.unready_refusal(verb).is_none(),
-                "{verb} on a filled State"
-            );
-            let refused = blind.unready_refusal(verb);
-            assert!(refused.is_some(), "{verb} on a State that cannot answer");
-        }
-        assert!(blind.unready_refusal("ping").is_none());
-    }
-
-    /// **A resend of a spent id is answered from the ledger of request ids, a store
-    /// apart from the State**, so a State that cannot answer does not turn it into an
-    /// outage. A fresh call to the same State is still refused.
-    #[tokio::test]
-    async fn a_resend_of_a_spent_id_is_answered_while_the_state_cannot_answer() {
-        let world = crate::harness::Served::bare();
-        let healthy = crate::harness::handler_on(&world);
-        let blind = healthy
-            .clone()
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                healthy
-                    .reads
-                    .claims_lender()
-                    .expect("the fake lends a State"),
-                Arc::new(|| {
-                    Err(jojobot_domain::memory::MemoryError::Store(
-                        "the rail is uncertain".into(),
-                    ))
-                }),
-            ));
-        let sid = writing_as(&healthy);
-        let _ = writing_as(&blind);
-        crate::memory::testing::ensure(&healthy, "bot:otto").await;
-        let call = serde_json::json!({
-            "sid": sid, "request_id": "spent-once", "kind": "thing",
-            "handle": "alpha", "name": "alpha", "source": "user-named"
-        });
-        let first = through_the_router(&healthy, "add_entity", call.clone()).await;
-        assert!(
-            first.get("result").is_some(),
-            "the first call wrote: {first}"
-        );
-        let resent = through_the_router(&blind, "add_entity", call).await;
-        assert!(
-            resent.get("result").is_some(),
-            "a spent id is answered from the ledger: {resent}"
-        );
-        let fresh = serde_json::json!({
-            "sid": sid, "request_id": "never-spent", "kind": "thing",
-            "handle": "beta", "name": "beta", "source": "user-named"
-        });
-        let refused = through_the_router(&blind, "add_entity", fresh).await;
-        assert!(
-            refused.to_string().contains("HandleDeclined"),
-            "a fresh call to a State that cannot answer is refused: {refused}"
-        );
-    }
-
-    /// **The entry check is on the served path**: a call through the router, not the
-    /// check called beside it, is refused on a State that cannot answer and runs on a
-    /// filled one. `ping` answers on both.
-    #[tokio::test]
-    async fn a_served_call_to_a_state_that_cannot_answer_is_refused() {
-        let (healthy, blind) = healthy_and_blind();
-        assert!(
-            through_the_router(&blind, "recall", serde_json::json!({"sid": TEST_SID}))
-                .await
-                .get("error")
-                .is_some(),
-            "a blind State refuses a served recall"
-        );
-        assert!(
-            through_the_router(&blind, "ping", serde_json::json!({"sid": TEST_SID}))
-                .await
-                .get("result")
-                .is_some(),
-            "ping stays answerable"
-        );
-        assert!(
-            through_the_router(&healthy, "recall", serde_json::json!({"sid": TEST_SID}))
-                .await
-                .get("error")
-                .is_none(),
-            "a filled State does not refuse"
         );
     }
 

@@ -15,7 +15,6 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 
 use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
-use crate::writer::Writer;
 
 fn id(handle: &str) -> EntityId {
     EntityId(handle.to_string())
@@ -31,23 +30,17 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CountStatements {
     }
 }
 
-async fn rename(
-    memory: &jojobot_domain::log::claims::Writes,
-    writer: &Writer,
-    from: &str,
-    to: &str,
-) -> Entity {
+async fn rename(memory: &jojobot_domain::log::claims::Writes, from: &str, to: &str) -> Entity {
     let (memory, from, to) = (memory.clone(), id(from), id(to));
-    writer
-        .run(async move {
-            memory
-                .rename_entity(&from, &to, None, date(2026, 4, 22), Override::none(), None)
-                .await
-        })
-        .await
-        .expect("the rename is admitted")
-        .written()
-        .expect("not blocked")
+    async move {
+        memory
+            .rename_entity(&from, &to, None, date(2026, 4, 22), Override::none(), None)
+            .await
+    }
+    .await
+    .expect("the rename is admitted")
+    .written()
+    .expect("not blocked")
 }
 
 // The writer and caller share this thread's SQL tracing dispatcher.
@@ -62,31 +55,24 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     let store = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&store).await;
     crate::testing::declare_shipped_kinds_in_the_log(&store).await;
-    let writer = Writer::default();
-    crate::testing::open_seam(&writer, &store).await;
-    let memory = jojobot_domain::log::claims::Writes::over_log(
-        writer.family_port(),
-        Clock::stating(date(2026, 4, 22)),
-    )
-    .serialised_by(writer.serial());
+
+    let writer = crate::testing::writer_over(&store).await;
+    let memory = writer.writes(Clock::stating(date(2026, 4, 22)));
     for (handle, name) in [("person:homer", "Homer"), ("person:marge", "Marge")] {
         let (memory, new) = (memory.clone(), NewEntity::new(id(handle), name, "fixture"));
-        writer
-            .run(async move { memory.add_entity(new).await })
+        async move { memory.add_entity(new).await }
             .await
             .expect("add")
             .written()
             .expect("not blocked");
     }
-    let seam = writer.seam().expect("setup opened the claims State");
+    let seam = writer.clone();
     let original = seam
         .read_claims(|state| state.resolve("person:homer").cloned())
         .expect("the State holds the thing before the rename");
     let start = statements.load(Ordering::SeqCst);
     assert_eq!(
-        rename(&memory, &writer, "person:homer", "person:bart")
-            .await
-            .id,
+        rename(&memory, "person:homer", "person:bart").await.id,
         id("person:bart")
     );
     let without_references = statements.load(Ordering::SeqCst) - start;
@@ -117,14 +103,14 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
         fact.fields = [(format!("friend{n}"), "person:bart".to_string())].into();
         fact.sets = [format!("friend{n}")].into();
         let memory = memory.clone();
-        let work = writer.run(async move { memory.capture(fact).await });
+        let work = async move { memory.capture(fact).await };
         match within(job(), work).await.expect("capture") {
             Guarded::Written(_) => {}
             blocked => panic!("the capture was blocked: {blocked:?}"),
         }
     }
     let start = statements.load(Ordering::SeqCst);
-    let renamed = rename(&memory, &writer, "person:bart", "person:lisa").await;
+    let renamed = rename(&memory, "person:bart", "person:lisa").await;
     let with_references = statements.load(Ordering::SeqCst) - start;
     assert_eq!(
         with_references, without_references,

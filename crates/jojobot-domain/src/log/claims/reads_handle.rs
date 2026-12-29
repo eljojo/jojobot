@@ -1,12 +1,8 @@
 //! **The memory reads, through one handle.**
 //!
-//! A [`Reads`] holds the State's lender and a gate. A read takes the State once and asks it, so
-//! what a read says is written on the State, once, for a reader with a handle and for one that
-//! holds a moment of the memory.
-//!
-//! **It reads the State and nothing else.** Where the State cannot answer (it is
-//! behind its log) the read is an error, not a read of the store: there is no store
-//! beneath.
+//! A read takes the memory once and asks it, so what a read says is written on the State, once,
+//! for a reader with a handle and for one that holds a moment of the memory. There is no store
+//! beneath it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,7 +10,7 @@ use std::sync::Arc;
 use super::{KeyId, State};
 use crate::log::ObjectId;
 use crate::log::mail::Post;
-use crate::log::projection::{FamilyLender, FamilyView};
+use crate::log::projection::{Keeper, Memory};
 use crate::log::words::Index;
 use crate::memory::filter::Test;
 use crate::memory::search::{DocScan, RankedPage, SearchQuery};
@@ -32,14 +28,10 @@ pub(super) mod testing;
 mod version_tests;
 pub use held::{ClaimHeld, EntityHeld};
 
-/// What a read asks first: whether the rail the State follows can be read now.
-pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
-
 /// **A cheap handle on the claims State for reads.**
 #[derive(Clone)]
 pub struct Reads {
-    pub(super) lender: Arc<dyn FamilyLender>,
-    gate: ReadGate,
+    keeper: Arc<dyn Keeper>,
     /// The index of every word the memory says. A question brings it level.
     pub(super) words: Arc<Index>,
     /// What a case puts into a read. Compiled with the `testing` feature alone, so a
@@ -49,10 +41,9 @@ pub struct Reads {
 }
 
 impl Reads {
-    pub fn new(lender: Arc<dyn FamilyLender>, gate: ReadGate) -> Reads {
+    pub fn new(keeper: Arc<dyn Keeper>) -> Reads {
         Reads {
-            lender,
-            gate,
+            keeper,
             words: Default::default(),
             #[cfg(feature = "testing")]
             faults: Default::default(),
@@ -69,8 +60,7 @@ impl Reads {
 
     /// Check a named read before answering it from an already borrowed view.
     pub fn check_read(&self, read: &'static str, about: Option<&str>) -> Result<(), MemoryError> {
-        self.asked(read, about)?;
-        (self.gate)()
+        self.asked(read, about)
     }
 
     /// One read of the State, by its name.
@@ -81,61 +71,34 @@ impl Reads {
         read: impl FnOnce(&State) -> Result<T, MemoryError>,
     ) -> Result<T, MemoryError> {
         self.asked(name, Some(about))?;
-        self.at(read)?
+        self.lent(read)
     }
 
-    /// **The one question a verb asks before it reads**: whether the rail the State
-    /// follows can be read now. A verb that is refused here ran nothing.
-    pub fn ready(&self) -> Result<(), MemoryError> {
-        (self.gate)()?;
-        match self.lender.ready() {
-            true => Ok(()),
-            false => Err(MemoryError::Store(
-                "the claims State cannot answer: it is behind its log".into(),
-            )),
-        }
+    /// The memory now.
+    pub fn now(&self) -> Arc<Memory> {
+        self.keeper.now()
     }
 
-    /// **A read that cannot fail**: the call passed [`Reads::ready`] at its entry, and the
-    /// State answers from where it stands.
+    /// **A read that cannot fail**, of the things.
     pub fn lent<T>(&self, read: impl FnOnce(&State) -> T) -> T {
-        let mut read = Some(read);
-        let mut out = None;
-        self.lender.lend_now(&mut |view| {
-            if let Some(read) = read.take() {
-                out = Some(read(view.claims));
-            }
-        });
-        out.expect("a call that passed the entry check has a State to read")
+        read(&self.now().claims)
     }
 
-    /// **One lend of the State, for a read that needs one position.** The gate
-    /// answers first; a State that cannot answer is an error.
+    /// [`Reads::lent`], for a caller that hands an error on.
     pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        self.over(|view| read(view.claims))
+        self.asked("memory", None)?;
+        Ok(self.lent(read))
     }
 
     /// Read mail and the things it names at one moment.
     pub fn mail<T>(&self, read: impl FnOnce(Post<'_>) -> T) -> Result<T, MemoryError> {
-        self.over(|view| read(view.into()))
+        self.over(|now| read(now.into()))
     }
 
-    /// [`Reads::at`], over every family the log holds.
-    pub fn over<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError> {
-        (self.gate)()?;
-        let mut read = Some(read);
-        let mut out = None;
-        let answered = self.lender.lend(&mut |view| {
-            if let Some(read) = read.take() {
-                out = Some(read(view));
-            }
-        });
-        match (answered, out) {
-            (true, Some(out)) => Ok(out),
-            _ => Err(MemoryError::Store(
-                "the claims State cannot answer: it is behind its log".into(),
-            )),
-        }
+    /// [`Reads::at`], over the whole memory.
+    pub fn over<T>(&self, read: impl FnOnce(&Memory) -> T) -> Result<T, MemoryError> {
+        self.asked("memory", None)?;
+        Ok(read(&self.now()))
     }
 
     /// **What a question finds in the words of the memory**, the best first, and how much of it
@@ -148,10 +111,6 @@ impl Reads {
     /// how many texts that was.
     pub fn read_words(&self) -> Result<usize, MemoryError> {
         self.over(|view| self.words.at(view).1)
-    }
-
-    pub fn claims_lender(&self) -> Option<Arc<dyn FamilyLender>> {
-        Some(self.lender.clone())
     }
 
     /// Every document there is, those of folded things too, by handle.

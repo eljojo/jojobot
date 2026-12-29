@@ -97,12 +97,12 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         1,
         stray_event.written_at,
     );
-    jojobot_adapters::testing::plant_claim_event(&pool, "stray-claim", &stray_event).await;
     drop(fixture);
+    jojobot_adapters::testing::plant_claim_event(&pool, "stray-claim", &stray_event).await;
     let stray = FactAddress::new(gone.clone(), jojobot_domain::memory::FactId("f9".into()));
     let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool)
         .await
-        .into_folded();
+        .writer();
     // The account on the survivor keeps the handle it folded, under the key
     // every stored account spells.
     let account = folded

@@ -22,7 +22,7 @@ struct Store {
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
     /// Held so the writer and the State behind the verbs stay up for the case.
-    _folded: jojobot_adapters::served_state::ServedState,
+    _folded: jojobot_adapters::writer::Writer,
 }
 
 /// A database of its own on the shared store, and the verbs and reads over it.
@@ -31,14 +31,9 @@ async fn store_of(name: &str) -> Store {
     migrate::run(&pool).await.expect("the schema");
     let folded = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
-    let writer = folded.writer();
+        .writer();
     Store {
-        writes: jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial()),
+        writes: folded.writes(jojobot_domain::clock::Clock::Real),
         reads: folded.reads(),
         _folded: folded,
     }

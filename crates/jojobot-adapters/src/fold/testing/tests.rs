@@ -1,7 +1,7 @@
 use super::*;
 use jiff::civil::date;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::log::projection::FamilyPort;
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{Field, ValueType};
 use jojobot_domain::memory::{FactId, NewEntity};
@@ -270,7 +270,7 @@ async fn the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing() {
 
 /// Holds one append before or after its commit, so each case controls the exact boundary.
 struct HoldsFirstAppend {
-    inner: Arc<dyn FamilyPort>,
+    inner: Arc<dyn Keeper>,
     first: AtomicBool,
     after_commit: bool,
     stalled: tokio::sync::Notify,
@@ -278,7 +278,7 @@ struct HoldsFirstAppend {
 }
 
 impl HoldsFirstAppend {
-    fn new(inner: Arc<dyn FamilyPort>, after_commit: bool) -> Self {
+    fn new(inner: Arc<dyn Keeper>, after_commit: bool) -> Self {
         Self {
             inner,
             first: AtomicBool::new(true),
@@ -294,19 +294,16 @@ impl HoldsFirstAppend {
     }
 }
 
-impl jojobot_domain::log::projection::FamilyLender for HoldsFirstAppend {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 #[async_trait::async_trait]
-impl jojobot_domain::log::projection::FamilyPort for HoldsFirstAppend {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.settle().await
+impl jojobot_domain::log::projection::Keeper for HoldsFirstAppend {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        self.inner.now()
     }
-    fn needs_the_writer(&self) -> bool {
-        self.inner.needs_the_writer()
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
     }
     async fn submit(
         &self,

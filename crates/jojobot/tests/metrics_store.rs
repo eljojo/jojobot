@@ -8,6 +8,10 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use jojobot::metrics::{Metrics, router};
+use jojobot_adapters::testing::log_harness::LogHarness;
+use jojobot_domain::log::LogError;
+use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::projection::{Keeper, Member, Memory, Work};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use tower::ServiceExt;
 
@@ -50,8 +54,7 @@ async fn process_memory_is_on_each_metrics_scrape() {
 
 #[tokio::test]
 async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let world = LogHarness::boot(&Default::default(), &[]).await;
     for owner in [
         "bot:assistant",
         "bot:defrag",
@@ -126,15 +129,43 @@ async fn metrics_store_mailbox_labels_name_a_shipped_owner_and_no_other() {
     }
 }
 
-/// Each rail, and the operations the fixture makes on it: each once to its end and once
-/// over a store that cannot answer.
-const STORE_CALLS: &[(&str, &str)] = &[
-    ("memory", "write"),
-    ("mailboxes", "write"),
-    ("bookkeeping", "write"),
-    ("requests", "lookup"),
-    ("requests", "fill"),
+/// Each rail, and the operations the fixture makes on it: each once to its end, and once over a
+/// log that takes nothing where the operation asks the log. A lookup asks the memory alone.
+const STORE_CALLS: &[(&str, &str, &[&str])] = &[
+    ("memory", "write", &["ok", "store_error"]),
+    ("mailboxes", "write", &["ok", "store_error"]),
+    ("bookkeeping", "write", &["ok", "store_error"]),
+    ("requests", "lookup", &["ok"]),
+    ("requests", "fill", &["ok", "store_error"]),
 ];
+
+/// **The memory of a world over a log that takes nothing**: every append answers `error`.
+struct TakesNothing {
+    world: Arc<dyn Keeper>,
+    error: LogError,
+}
+
+#[async_trait::async_trait]
+impl Keeper for TakesNothing {
+    fn now(&self) -> Arc<Memory> {
+        self.world.now()
+    }
+    fn queued(&self, work: Work) -> Work {
+        self.world.queued(work)
+    }
+    async fn submit(&self, _: Vec<Member>, _: jiff::Timestamp) -> Result<(), LogError> {
+        Err(self.error.clone())
+    }
+}
+
+/// The writes of `world` over a log that answers `error`.
+fn failing(world: &LogHarness, error: LogError) -> Writes {
+    let world = world.port();
+    Writes::over_log(
+        Arc::new(TakesNothing { world, error }),
+        jojobot_domain::clock::Clock::Real,
+    )
+}
 
 /// The key of a use of `id`.
 fn a_spent(id: &jojobot_domain::request::RequestId) -> jojobot_domain::request::events::RequestKey {
@@ -147,35 +178,26 @@ fn a_spent(id: &jojobot_domain::request::RequestId) -> jojobot_domain::request::
 }
 
 /// Both successful and failed calls pass through the assembly's observation
-/// boundary. A State that cannot be lent and an unsettled append reproduce real
-/// adapter errors without a server.
+/// boundary. A log that takes nothing reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
     use jojobot_domain::log::watch::Watched;
     use jojobot_domain::request::RequestId;
 
     let metrics = Arc::new(Metrics::new());
     let observation = Watched::by(metrics.clone());
-    let memory =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let memory = LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
-    for (writes, answers) in [
-        (memory.writes.clone(), true),
-        (
-            jojobot_domain::log::testing::unsettled_writes(jojobot_domain::log::LogError::Store(
-                "the writer is gone".into(),
-            )),
-            false,
-        ),
+    let gone = failing(&memory, LogError::Store("the writer is gone".into()));
+    for (name, writes, answers) in [
+        ("bot:marge", memory.writes.clone(), true),
+        ("bot:patty", gone.clone(), false),
     ] {
         let made = writes
             .watched_by(observation.clone())
-            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .add_entity(NewEntity::new(EntityId(name.into()), name, "fixture"))
             .await;
         assert_eq!(made.is_ok_and(|made| made.written().is_some()), answers);
     }
-    let gone = jojobot_domain::log::testing::unsettled_writes(
-        jojobot_domain::log::LogError::Store("the writer is gone".into()),
-    );
     for (writes, answers) in [(memory.writes.clone(), true), (gone.clone(), false)] {
         let mail = jojobot_domain::log::mail::testing::Mail {
             reads: memory.reads.clone(),
@@ -189,17 +211,22 @@ async fn observed_calls() -> String {
         );
         assert_eq!(mail.try_leave(word).await.is_ok(), answers);
     }
-    for (writes, answers) in [(memory.writes.clone(), true), (gone.clone(), false)] {
+    for (lesson, writes, answers) in [
+        ("upsilon", memory.writes.clone(), true),
+        ("omicron", gone.clone(), false),
+    ] {
         let lessons = jojobot_domain::teaching::testing::Lessons {
             reads: memory.reads.clone(),
             writes: writes.watched_by(observation.clone()),
         };
-        assert_eq!(lessons.tell("hmr1", &["upsilon"]).await.is_ok(), answers);
+        assert_eq!(lessons.tell("hmr1", &[lesson]).await.is_ok(), answers);
     }
     let id = RequestId::parse("hmr1").unwrap();
     for (writes, answers) in [(memory.writes.clone(), true), (gone, false)] {
         let writes = writes.watched_by(observation.clone());
-        assert_eq!(writes.spent(&marge, &id).await.is_ok(), answers);
+        if answers {
+            assert!(writes.spent(&marge, &id).await.is_ok());
+        }
         let kept = writes.keep_answer(a_spent(&id), "marble".into()).await;
         assert_eq!(kept.is_ok(), answers);
     }
@@ -225,7 +252,8 @@ fn sample(text: &str, name: &str, labels: &[(&str, &str)]) -> Option<f64> {
 #[tokio::test]
 async fn metrics_store_observer_counts_errors_on_every_store_rail() {
     let text = observed_calls().await;
-    for (rail, operation) in STORE_CALLS {
+    for (rail, operation, ends) in STORE_CALLS {
+        let failed = ends.contains(&"store_error").then_some(1.0);
         assert_eq!(
             sample(
                 &text,
@@ -236,7 +264,7 @@ async fn metrics_store_observer_counts_errors_on_every_store_rail() {
                     ("outcome", "store_error"),
                 ]
             ),
-            Some(1.0),
+            failed,
             "{rail}.{operation}: {text}"
         );
         for outcome in ["ok", "refused"] {
@@ -257,13 +285,13 @@ async fn metrics_store_observer_counts_errors_on_every_store_rail() {
     }
 }
 
-/// Each operation the fixture makes on `rail` is timed once at each of its two ends.
+/// Each operation the fixture makes on `rail` is timed once at each end it comes to.
 async fn each_operation_is_timed_once(rail: &str) {
     let text = observed_calls().await;
-    let calls: Vec<_> = STORE_CALLS.iter().filter(|(on, _)| *on == rail).collect();
+    let calls: Vec<_> = STORE_CALLS.iter().filter(|(on, ..)| *on == rail).collect();
     assert!(!calls.is_empty(), "the fixture calls {rail}");
-    for (rail, operation) in calls {
-        for outcome in ["ok", "store_error"] {
+    for (rail, operation, ends) in calls {
+        for outcome in *ends {
             let labels = [
                 ("rail", *rail),
                 ("operation", *operation),
@@ -316,8 +344,7 @@ async fn metrics_store_observer_times_the_requests_rail() {
 async fn metrics_store_observer_tells_a_refused_write_from_a_store_error() {
     let metrics = Arc::new(Metrics::new());
     let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let world = LogHarness::boot(&Default::default(), &[]).await;
     let by = jojobot_domain::actor::Actor::System("jojobot".into());
     let refused = |_: &mut jojobot_domain::log::claims::turn::Turn<'_>| {
         Err::<((), String), _>(MemoryError::InvalidQuery("no such thing".into()))
@@ -362,13 +389,16 @@ fn timed(text: &str, rail: &str, operation: &str) -> [Option<f64>; 3] {
 /// see the outage or the contention.
 #[tokio::test]
 async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_store_errors() {
-    use jojobot_domain::log::LogError;
-    use jojobot_domain::log::testing::unsettled_writes;
     use jojobot_domain::request::RequestId;
 
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let world = LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
+    let made = NewEntity::new(marge.clone(), "Marge", "fixture");
+    world
+        .writes
+        .add_entity(made)
+        .await
+        .expect("the bot is made");
     let id = RequestId::parse("hmr1").unwrap();
     let mut miscounted = Vec::new();
     for error in [LogError::Indeterminate, LogError::Conflict] {
@@ -376,9 +406,10 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
         let observation = jojobot_domain::log::watch::Watched::by(metrics.clone());
 
         let conflict = error == LogError::Conflict;
-        let writes = unsettled_writes(error.clone()).watched_by(observation.clone());
+        let writes = failing(&world, error.clone()).watched_by(observation.clone());
+        let patty = EntityId("bot:patty".into());
         let made = writes
-            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .add_entity(NewEntity::new(patty, "Patty", "fixture"))
             .await;
         assert!(
             match conflict {
@@ -388,7 +419,6 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
             "{error:?}: {made:?}"
         );
 
-        assert!(writes.spent(&marge, &id).await.is_err());
         assert!(
             writes
                 .keep_answer(a_spent(&id), "marble".into())
@@ -411,7 +441,6 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
         for (rail, operation) in [
             ("memory", "write"),
             ("mailboxes", "write"),
-            ("requests", "lookup"),
             ("requests", "fill"),
         ] {
             let ends = timed(&text, rail, operation);
@@ -427,8 +456,7 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
 /// the message was taken before and nothing changes.
 #[tokio::test]
 async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
-    let memory =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let memory = LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
     let made = memory
         .writes
@@ -463,8 +491,7 @@ async fn metrics_store_observer_counts_one_read_of_a_mailbox_once() {
 #[tokio::test]
 async fn metrics_store_a_mail_write_that_is_refused_or_changes_nothing_is_counted() {
     use jojobot_domain::mailbox::{MessageId, TakenBy};
-    let memory =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let memory = LogHarness::boot(&Default::default(), &[]).await;
     let marge = EntityId("bot:marge".into());
     let made = memory
         .writes
@@ -546,7 +573,9 @@ async fn metrics_store_observer_labels_are_closed_and_carry_no_record_data() {
             let rail = labels.get("rail").expect("a rail label");
             let operation = labels.get("operation").expect("an operation label");
             assert!(
-                STORE_CALLS.contains(&(rail.as_str(), operation.as_str())),
+                STORE_CALLS
+                    .iter()
+                    .any(|(a, b, _)| (*a, *b) == (rail.as_str(), operation.as_str())),
                 "{family}: {labels:?}"
             );
             for (key, value) in labels {
@@ -593,8 +622,7 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::sessions::testing::Begin;
 
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let world = LogHarness::boot(&Default::default(), &[]).await;
     world
         .writes
         .add_entity(NewEntity::new(
@@ -621,16 +649,13 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let lost = Arc::new(AtomicBool::new(true));
     let gate = lost.clone();
     let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));
-    metrics.watch_reads(jojobot_domain::log::claims::Reads::new(
-        world
-            .reads
-            .claims_lender()
-            .expect("the harness lends its State"),
-        Arc::new(move || match gate.load(Ordering::SeqCst) {
+    let reads = world.reads.clone();
+    metrics.watch_reads(
+        reads.with_read_fault(move |_| match gate.load(Ordering::SeqCst) {
             true => Err(MemoryError::Store("the log is gone".into())),
             false => Ok(()),
         }),
-    ));
+    );
     let first_failed = scrape(metrics.clone()).await;
     lost.store(false, Ordering::SeqCst);
     let healthy = scrape(metrics.clone()).await;
@@ -664,8 +689,7 @@ async fn metrics_store_live_sessions_leave_out_a_quiet_run() {
     use jojobot_domain::log::sessions::testing::Begin;
     use jojobot_domain::log::sessions::{Change, SessionEvent};
 
-    let world =
-        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let world = LogHarness::boot(&Default::default(), &[]).await;
     world
         .writes
         .add_entity(NewEntity::new(

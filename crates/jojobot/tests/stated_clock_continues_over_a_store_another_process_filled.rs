@@ -15,6 +15,7 @@ use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, start_unhurried};
+use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 const DAY: &str = "2026-06-01";
@@ -49,7 +50,9 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
-        let writer = jojobot_adapters::writer::Writer::default();
+        let writer = jojobot_adapters::writer::Writer::over(seeding.pool())
+            .await
+            .expect("the log opens");
         jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
             seeding.pool(),
@@ -58,19 +61,11 @@ async fn stamp_of_a_beat_over(
         )
         .await
         .expect("the claims log begins");
-        writer
-            .open_ledgers(seeding.pool())
-            .await
-            .expect("the State replays");
         // The mailbox owner predates the stated day; only the push uses wall time.
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
-        let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-            .serialised_by(writer.serial());
+        let writes = writer.writes(clock);
         let mail = jojobot_domain::log::mail::testing::Mail {
-            reads: jojobot_domain::log::claims::Reads::new(
-                std::sync::Arc::new(writer.clone()),
-                std::sync::Arc::new(|| Ok(())),
-            ),
+            reads: writer.reads(),
             writes: writes.clone().pushing(),
         };
         let person = EntityId("person:ned-flanders".into());
@@ -90,8 +85,7 @@ async fn stamp_of_a_beat_over(
         ))
         .await;
         assert_eq!(
-            jojobot::wiring::newest_stamp_from(&writer, jiff::civil::date(2026, 6, 1))
-                .expect("the seeded activity reads"),
+            Keeper::now(&writer).newest_stamp_from(jiff::civil::date(2026, 6, 1)),
             Some(format!("{DAY}T00:00:01Z").parse().expect("a moment")),
             "the queued push has no unrelated wall-time claim activity"
         );
@@ -106,7 +100,9 @@ async fn stamp_of_a_beat_over(
             .expect("the schema applies");
         // The earlier process knew its bot: a run is filed under the permanent identity
         // of its bot, and a bot nothing holds has none.
-        let writer = jojobot_adapters::writer::Writer::default();
+        let writer = jojobot_adapters::writer::Writer::over(seeding.pool())
+            .await
+            .expect("the log opens");
         jojobot_adapters::claims_import::begin_a_fresh_log(
             &writer,
             seeding.pool(),
@@ -115,13 +111,9 @@ async fn stamp_of_a_beat_over(
         )
         .await
         .expect("the claims log begins");
-        writer
-            .open_ledgers(seeding.pool())
-            .await
-            .expect("the State replays");
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
-        jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-            .serialised_by(writer.serial())
+        writer
+            .writes(clock)
             .add_entity(NewEntity::new(
                 EntityId("bot:marge".into()),
                 "Marge",
@@ -132,12 +124,8 @@ async fn stamp_of_a_beat_over(
             .written()
             .unwrap();
         jojobot_domain::log::sessions::testing::Runs {
-            reads: jojobot_domain::log::claims::Reads::new(
-                std::sync::Arc::new(writer.clone()),
-                std::sync::Arc::new(|| Ok(())),
-            ),
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            reads: writer.reads(),
+            writes: writer.writes(clock),
         }
         .begin(jojobot_domain::log::sessions::testing::Begin {
             run: jojobot_domain::log::RunId("hmr1".into()),

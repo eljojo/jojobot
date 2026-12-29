@@ -10,7 +10,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use super::prepare::numbering;
 use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
-use crate::log::projection::{FamilyImage, FamilyView};
+use crate::log::projection::Memory;
 use crate::log::sessions::Run;
 use crate::log::words::Index;
 use crate::memory::graph::{ChildCounts, REPLACEMENT_CHAIN_BOUND, decision_order};
@@ -34,12 +34,10 @@ pub use work::{Dropped, LeftOut, Passes};
 /// counts as live in it: the clock, and the day the asking run stated.
 #[derive(Clone)]
 pub struct Moment {
-    held: FamilyImage,
+    held: Arc<Memory>,
     declared: Arc<Vec<DeclaredType>>,
     at: Timestamp,
     stated: Option<Date>,
-    /// Whether it may lack a write whose outcome nobody knew yet.
-    pub unsettled: bool,
     /// The index of the words, which knows who names a thing.
     index: Arc<Index>,
     words: OnceLock<BTreeMap<String, String>>,
@@ -57,11 +55,11 @@ impl Reads {
     /// **The memory as it stands now.** What it holds is shared with the memory, so taking
     /// one copies nothing large.
     pub fn moment(&self, at: Timestamp, stated: Option<Date>) -> Result<Moment, MemoryError> {
-        Ok(self.moment_of(self.over(|view| view.to_owned())?, at, stated))
+        Ok(self.moment_of(self.now(), at, stated))
     }
 
     /// [`Self::moment`], of the memory as a write left it.
-    pub fn moment_of(&self, held: FamilyImage, at: Timestamp, stated: Option<Date>) -> Moment {
+    pub fn moment_of(&self, held: Arc<Memory>, at: Timestamp, stated: Option<Date>) -> Moment {
         held.claims.intern_every_kind();
         let declared = held.claims.declared_types_shared();
         Moment {
@@ -69,7 +67,6 @@ impl Reads {
             declared,
             at,
             stated,
-            unsettled: self.lender.unsettled(),
             index: self.words.clone(),
             words: OnceLock::new(),
         }
@@ -81,14 +78,16 @@ impl Moment {
     /// The moment of a State a case built by hand.
     pub(crate) fn of_state(claims: State) -> Moment {
         let at = Timestamp::now();
-        let held = FamilyImage::of_claims(claims);
+        let held = Arc::new(Memory {
+            claims,
+            ..Memory::default()
+        });
         let declared = held.claims.declared_types_shared();
         Moment {
             held,
             declared,
             at,
             stated: None,
-            unsettled: false,
             index: Default::default(),
             words: OnceLock::new(),
         }
@@ -96,8 +95,8 @@ impl Moment {
 }
 
 impl Moment {
-    pub fn view(&self) -> FamilyView<'_> {
-        self.held.view()
+    pub fn view(&self) -> &Memory {
+        &self.held
     }
 
     pub fn declared(&self) -> &[DeclaredType] {

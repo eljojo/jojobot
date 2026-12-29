@@ -71,11 +71,11 @@ async fn logged<P: jojobot_adapters::codec::FamilyEvent>(
 /// what it wrote.
 pub(super) async fn the_log_gives_the_recorded_mail_answers(pool: &sqlx::MySqlPool, fixture: &str) {
     jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
-    let writer = Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
+
+    let writer = jojobot_adapters::testing::writer_over(pool).await;
     let events: Vec<MailEvent> = logged(pool, |_| false).await.0;
     let state = replayed(&events);
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let reads = writer.clone().reads();
     recorded_behavior(&reads, &state, fixture);
     drop(reads);
     writer.drain().await;
@@ -135,8 +135,8 @@ pub(super) async fn logged_runs(pool: &sqlx::MySqlPool) -> family::State {
 /// `recorded` names the recording whose mail answers the store must still give.
 pub(super) async fn the_log_holds_every_row(pool: &sqlx::MySqlPool, recorded: Option<&str>) {
     jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
-    let writer = Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
+
+    let writer = jojobot_adapters::testing::writer_over(pool).await;
     compare_mail(pool, &writer, recorded).await;
     compare_sessions(pool, &writer).await;
     writer.drain().await;
@@ -354,7 +354,7 @@ fn recorded_answers_hold(live: Post<'_>, state: &State, fixture: &str) {
 /// Every message of the tables with its state, history, order and pushes, and the
 /// answers the old release recorded over it when a recording is named.
 async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<&str>) {
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let reads = writer.clone().reads();
     let known = reads.list_entities(None).expect("entity world");
     let kinds = jojobot_domain::memory::kinds::KindSet::new(
         known
@@ -733,9 +733,8 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
 
 /// A push the tables hold as pending is over once its window has passed.
 pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool) {
-    let writer = Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let writer = jojobot_adapters::testing::writer_over(pool).await;
+    let reads = writer.clone().reads();
     let pending = rows(pool)
         .await
         .pushes
@@ -1021,7 +1020,7 @@ async fn old_served(pool: &sqlx::MySqlPool) -> BTreeMap<(String, jiff::civil::Da
 /// Every run of the tables with its entries, wordings, changes and key trail, and
 /// every call count and served count.
 async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let reads = writer.clone().reads();
     let known = reads.list_entities(None).unwrap();
     let kinds = reads.kind_set();
     let former = reads.at(|state| state.former_handles()).unwrap();

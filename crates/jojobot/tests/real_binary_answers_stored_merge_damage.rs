@@ -100,9 +100,10 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     } else {
         unreachable!()
     };
+    // The log takes one writer, so the fixture lets go of it before the merge is planted.
+    drop(fixture);
     jojobot_adapters::testing::plant_claim_event(seeding_server.pool(), "merge-loop", &loop_event)
         .await;
-    drop(fixture);
     seeding_server.stop().await;
 
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");

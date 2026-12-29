@@ -24,9 +24,9 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use super::capture_write::Lent;
 use super::{ClaimEvent, FieldValue};
 use crate::log::Event;
+use crate::log::projection::Keeper;
 use crate::memory::{
     EntityId, Fact, FactAddress, FactPatch, FactStatus, MemoryError, is_a_plain_renewal,
     refuses_role_write, role_named_by,
@@ -63,7 +63,7 @@ pub trait LeaseHome: Send + Sync {
 /// heartbeat against the key's write age without changing the served State.
 pub async fn check_claim(
     home: &dyn LeaseHome,
-    view: &Lent<'_>,
+    keeper: &dyn Keeper,
     subject: &EntityId,
     fields: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), MemoryError> {
@@ -73,18 +73,17 @@ pub async fn check_claim(
     if crate::session::role_claim_in(fields).is_none() {
         return Ok(());
     }
-    let held = view.view(|state| {
-        let object = state.resolve(subject.as_str())?;
-        let declared = state.declared_types_shared();
-        Some((
-            storage_key_in(state, object),
-            state.fields(object, &declared),
-            state.held_since(object, &declared),
-        ))
-    })?;
-    let Some((key, held, ages)) = held else {
+    let now = keeper.now();
+    let state = &now.claims;
+    let Some(object) = state.resolve(subject.as_str()) else {
         return Ok(());
     };
+    let declared = state.declared_types_shared();
+    let key = storage_key_in(state, object);
+    let (held, ages) = (
+        state.fields(object, &declared),
+        state.held_since(object, &declared),
+    );
     let renewal = home.renewal(&key).await?;
     let held = crate::session::with_the_renewal_laid_over(
         held,
@@ -116,7 +115,7 @@ pub fn renewal_moment(patch: &FactPatch) -> Option<String> {
 /// hook's to report: the call has landed and is not failed.
 pub async fn after_append(
     home: &dyn LeaseHome,
-    view: &Lent<'_>,
+    keeper: &dyn Keeper,
     events: &[Event<ClaimEvent>],
     renewal: Option<&str>,
 ) {
@@ -133,21 +132,17 @@ pub async fn after_append(
         if key.0 != ROLE_CLAIMED_AT {
             continue;
         }
-        let Ok(Some((handle, thing))) = view.view(|state| {
-            state
-                .handle(subject)
-                .map(|h| (h, storage_key_in(state, subject)))
-        }) else {
+        let state = &keeper.now().claims;
+        let Some(handle) = state.handle(subject) else {
             continue;
         };
         if role_named_by(&handle).is_none() {
             continue;
         }
+        let thing = storage_key_in(state, subject);
         if renewal == Some(moment.as_str()) {
             if let Ok(kept_at) = home.keep(&thing, moment).await {
-                let _ = view.view(|state| {
-                    state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at))
-                });
+                state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at));
             }
         } else {
             let _ = home.clear(&thing).await;
@@ -167,7 +162,7 @@ pub async fn after_append(
 /// because the home write is the whole write.
 pub async fn renew_in_place(
     home: &dyn LeaseHome,
-    view: &Lent<'_>,
+    keeper: &dyn Keeper,
     address: &FactAddress,
     patch: &FactPatch,
 ) -> Result<Option<Fact>, MemoryError> {
@@ -177,7 +172,9 @@ pub async fn renew_in_place(
     if !is_a_plain_renewal(patch) || patch.expected_revision.is_some() {
         return Ok(None);
     }
-    let held = view.view(|state| {
+    let now = keeper.now();
+    let state = &now.claims;
+    let held = || {
         let located = state.claim_at(&address.to_string())?;
         let fact = state.fact(&located.record)?;
         let key = storage_key_in(state, &located.home);
@@ -185,8 +182,8 @@ pub async fn renew_in_place(
         let object = state.resolve(fact.home.as_str())?;
         let fields = state.fields(object, &state.declared_types());
         Some((fact, key, role, role_state(Some(&fields))))
-    })?;
-    let Some((fact, key, role, lease)) = held else {
+    };
+    let Some((fact, key, role, lease)) = held() else {
         return Ok(None);
     };
     // A claim that also carries an edge, a source, a ref or a mark is served the
@@ -213,7 +210,7 @@ pub async fn renew_in_place(
             _ => return Err(error),
         },
     };
-    view.view(|state| state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at)))?;
+    state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at));
     let mut fields = fact.fields.clone();
     fields.insert(ROLE_CLAIMED_AT.to_string(), moment.clone());
     Ok(Some(Fact {

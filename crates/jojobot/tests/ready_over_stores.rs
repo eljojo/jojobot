@@ -123,10 +123,9 @@ async fn over_the_real_store_readiness_is_read_from_the_store() {
     // The case archives, which is decided over the claims State a writer holds.
     let writer = jojobot_adapters::testing::TestStore::open(&pool)
         .await
-        .into_folded();
-    let rail = writer.writer();
-    let writes = Writes::over_log(rail.family_port(), jojobot_domain::clock::Clock::Real)
-        .serialised_by(rail.serial());
+        .writer();
+    let rail = writer.clone();
+    let writes = rail.writes(jojobot_domain::clock::Clock::Real);
     readiness_is_read_from_the_store(&writes, &writer.reads()).await;
     store.stop().await;
     let _ = std::fs::remove_dir_all(dir);

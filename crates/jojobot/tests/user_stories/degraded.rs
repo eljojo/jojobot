@@ -1,73 +1,52 @@
-//! "The notes service was down when I started this morning. It came back, and
-//! then it went away again."
+//! "The notes service lost what I was writing halfway. Did it keep it or not?"
 //!
-//! Every other story runs against a store that is always there. This one is
-//! about the half of the surface that only exists when it is not: `search`
-//! reads an in-process index, so a store it could not read leaves material
-//! missing, and an answer that came back without saying so would read as
-//! "nothing says that".
-//!
-//! The session never learns the store is a store. What it gets is its own
-//! position — whether this answer covered everything, and which way it is
-//! behind when it did not — and the verb that reads past the index.
+//! Every other story runs over a log that always answers. In this one the log
+//! takes a write and its answer is lost. Nobody can say then whether the write is
+//! kept, so the server ends, and the next one reads the log to find out. Until it
+//! has ended it answers every question from what it held before that write.
 
 use serde_json::json;
 
 use super::dsl::Story;
 
-/// **A search while the State may be behind the log says which way it is behind.** The
-/// claims State answers every read, so a store that goes away leaves an answer whole; what
-/// an answer can miss is a commit whose outcome is unknown, which the State may not hold.
-/// While the State is like that the answer says `unsettled`, and says so beside the hits it
-/// found; once the State is level with the log it says nothing. `recall` of a person is the State's and
-/// still answers, and it may miss the same write, so the note does not call it complete.
-/// The `unscanned` half is gone: a boot cannot complete without the store, so no production
-/// server starts with its corpus unread. **Staging, not production**: the story holds the
-/// coverage condition of a commit with an unknown outcome until it clears it. A normal
-/// writer turn can settle the real seam and must not erase this fixture.
+/// **A write whose outcome is unknown is not served and not lost.** The caller is told that
+/// nobody knows. A search and a recall go on without it, and no later write is taken. The next
+/// server holds it, because the log did.
 #[tokio::test]
-async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missing() {
+async fn a_write_that_was_lost_halfway_is_found_after_the_restart() {
+    use jojobot_domain::log::testing::{Fault, FaultLog};
+
     let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
-
-    // ── something recorded while everything worked, and a merge beside it ────
     s.add("person:milhouse", "Milhouse").await;
     s.fact("person:milhouse", "allergic to shellfish").await;
-    s.add("person:homer", "Homer").await;
-    s.add("person:marge", "Marge").await;
-    s.merge_entities(
-        "person:marge",
-        "person:homer",
-        "one person filed twice",
-        None,
-    )
-    .await;
-    let whole = s.find("shellfish").await;
-    whole.says("\"searched\":true").never_says("\"behind\"");
-    whole.says("allergic to shellfish");
 
-    // ── a commit of unknown outcome ─────────────────────────────────────────
-    //
-    // The index holds what it read and the State answers, but the last commit may have
-    // written what neither holds: the answer says it is behind.
-    story.writer.set_behind(true);
-    story.writer.run_as_a_job(async {}).await;
-    let unsettled = s.find("shellfish").await;
-    unsettled.says("\"searched\":true");
-    unsettled.says("\"behind\":\"unsettled\"");
-    unsettled.says("allergic to shellfish");
-    // `recall` of a person is the State's: the store is not asked.
+    // ── the log takes the write, and its answer is lost ─────────────────────
+    let lost = |words: &str| json!({"subject": "person:milhouse", "content": words, "provenance": "testimony"});
+    story.log().inject(Fault::LandedWithNoFence).await;
+    s.refused("capture", lost("collects marbles"))
+        .await
+        .holds_at("/refusal_code", "Indeterminate");
+
+    // ── the server still answers, from before that write ────────────────────
+    s.find("shellfish").await.says("allergic to shellfish");
+    let held = s.recall("person:milhouse").await;
+    held.says("allergic to shellfish")
+        .never_says("collects marbles");
+    s.refused("capture", lost("collects spoons")).await;
+    story.writer.ended().await;
+
+    // ── the next one reads the log ──────────────────────────────────────────
+    let restarted = story.restarted().await;
+    let s = restarted.session_carried_from(&s).await;
+    s.find("marbles").await.says("collects marbles");
     s.recall("person:milhouse")
         .await
-        .says("allergic to shellfish");
+        .says("allergic to shellfish")
+        .says("collects marbles")
+        .never_says("collects spoons");
 
-    // ── the log is settled again ──────────────────────────────────────────────
-    story.writer.set_behind(false);
-    let again = s.find("shellfish").await;
-    again.says("\"searched\":true").never_says("\"behind\"");
-    again.says("allergic to shellfish");
-
-    s.wrap("searched through a store that came and went, and was told so")
+    s.wrap("a write was lost halfway, and the restart found it")
         .await;
 }
 

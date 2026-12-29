@@ -52,7 +52,7 @@ async fn counted(server: &Jojobot, verb: &str, code: &str) {
         .seen(|view| {
             let ((_, today, _, _), _) = view.sessions.calls().next().expect("a call was counted");
             let week = weeks(
-                view.sessions,
+                &view.sessions,
                 &|object| view.claims.called(object),
                 &|at| at.to_zoned(jiff::tz::TimeZone::UTC).date(),
                 *today,

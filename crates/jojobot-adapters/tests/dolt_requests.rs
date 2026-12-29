@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 
@@ -18,29 +18,28 @@ use jojobot_domain::request::{Request, RequestId, Scope, digest_of, within};
 /// writer's seam in its queue, and `Reads` answer from the State the seam holds.
 #[derive(Clone)]
 struct Store {
-    folded: Arc<ServedState>,
+    folded: Arc<Writer>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
+    fn of(folded: impl Into<Arc<Writer>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<ServedState> = folded.into();
-        let writer = folded.writer();
+    fn at(folded: impl Into<Arc<Writer>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<Writer> = folded.into();
+        let writer = Writer::clone(&folded);
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
-                .serialised_by(writer.serial()),
+            writes: writer.writes(clock),
             reads: folded.reads(),
             folded,
         }
     }
 
     fn writer(&self) -> jojobot_adapters::writer::Writer {
-        self.folded.writer()
+        Writer::clone(&self.folded)
     }
 }
 
@@ -130,7 +129,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let ledger = memory.writes.clone();
 
@@ -260,7 +259,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let mail = mail_over(&memory);
     thing(&memory, "bot:omega", "Omega").await;
@@ -509,7 +508,7 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let ledger = memory.writes.clone();
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -603,7 +602,7 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .folded,
+            .writer(),
     );
     let ledger = memory.writes.clone();
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -709,7 +708,7 @@ async fn a_call_that_loses_at_the_commit_under_one_id_is_told_to_send_it_again()
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .folded,
+            .writer(),
     );
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -795,7 +794,7 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     let memory = Store::at(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
         at(0),
     );
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -879,7 +878,7 @@ async fn two_ids_that_differ_only_in_case_are_two_ids_in_the_ledger() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let ledger = memory.writes.clone();
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -944,7 +943,7 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let ledger = memory.writes.clone();
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
@@ -1053,7 +1052,7 @@ async fn a_claim_that_fails_before_it_inserts_leaves_the_request_for_the_next_co
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -1113,7 +1112,7 @@ async fn two_merges_under_one_id_leave_one_event() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let survivor = thing(&memory, "person:lisa", "Lisa").await;
     let first = thing(&memory, "person:nelson", "Nelson").await;
@@ -1156,9 +1155,7 @@ async fn two_merges_under_one_id_leave_one_event() {
     let events = payloads
         .iter()
         .flat_map(|payload| jojobot_adapters::testing::stored_members(payload))
-        .filter_map(|bytes| {
-            jojobot_adapters::claims_log::codec::decode_own(&bytes).expect("decodes")
-        })
+        .filter_map(|bytes| jojobot_adapters::codec::decode_own(&bytes).expect("decodes"))
         .filter(|event| {
             matches!(
                 event.payload,
@@ -1170,42 +1167,23 @@ async fn two_merges_under_one_id_leave_one_event() {
 }
 
 /// **A log that holds a kind of the ledger's own family this build does not know
-/// stops the writer.** A later build wrote it; this build cannot read what the log
-/// holds, so it must not serve a ledger that has it wrong. The first write is
-/// refused and nothing is appended behind the unknown member.
+/// stops the start.** A later build wrote it; this build cannot read what the log
+/// holds, so it must not serve a ledger that has it wrong. The refusal names the
+/// position, and nothing is appended behind the unknown member.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
+async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_start() {
     let pool = shared_database("requests_unknown")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let milhouse = EntityId("person:milhouse".into());
-    let seeding = jojobot_adapters::testing::TestStore::open(&pool).await;
-    for (handle, name) in [("person:milhouse", "Milhouse"), ("bot:sigma", "Sigma")] {
-        seeding
-            .writes
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
-            .await
-            .expect("legacy entity rows");
-    }
-    seeding.writer().drain().await;
-    drop(seeding);
-    let memory = Store::of(
-        jojobot_adapters::testing::TestStore::over_begun_log(&pool)
-            .await
-            .into_folded(),
-    );
+    drop(jojobot_adapters::testing::TestStore::open(&pool).await);
     let planted = jojobot_adapters::testing::plant_unknown_ledger_member(&pool, "future").await;
 
-    let (stored, _) = captured(
-        &memory,
-        request("bot:sigma", "first"),
-        claim_about(&milhouse, "wears glasses"),
-    )
-    .await;
+    let refused = Writer::over(&pool).await.err().expect("the start stops");
+    let said = refused.to_string();
     assert!(
-        !stored,
-        "the write is refused over a log this build cannot read"
+        said.contains(&format!("position {planted}")) && said.contains("LedgerSomethingNew"),
+        "{said}"
     );
     let behind: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL AND first_position > ?",
@@ -1230,7 +1208,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_and_a_mail_write() {
     migrate::run(&pool).await.expect("the schema");
     let opened = || async {
         let store = jojobot_adapters::testing::TestStore::open(&pool).await;
-        Store::of(store.into_folded())
+        Store::of(store.writer())
     };
     let note = |body: &str| {
         let (to, from) = (EntityId("bot:marge".into()), "bot:omega".to_string());

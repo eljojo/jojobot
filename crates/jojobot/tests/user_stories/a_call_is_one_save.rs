@@ -261,8 +261,8 @@ async fn sealed_batch_story_a_failed_document_group_retries_all_sections_once() 
 }
 
 /// "The store saved my manual and the answer never came. I sent it again; is it
-/// there twice?" A put whose outcome is unknown asks for the same call again,
-/// and that call writes nothing more.
+/// there twice?" A put whose outcome is unknown ends the server and asks for the
+/// same call again, and that call writes nothing more on the server that starts next.
 #[tokio::test]
 async fn a_put_with_an_unknown_outcome_sent_again_writes_the_manual_once() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
@@ -274,6 +274,8 @@ async fn a_put_with_an_unknown_outcome_sent_again_writes_the_manual_once() {
     story.log().inject(Fault::LandedWithNoFence).await;
     let lost = s.refused("put_document", args.clone()).await;
     lost.holds_at("/refusal_code", "Indeterminate");
+    let next = story.restarted().await;
+    let s = next.session_carried_from(&s).await;
     let again = s.call("put_document", args).await.json();
     assert_eq!(again["repeat"], true, "{again}");
 

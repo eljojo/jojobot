@@ -1,7 +1,7 @@
 use crate::log::claims::{Reads, Writes, Written};
-use crate::log::projection::{FamilyLender, FamilyView};
+use crate::log::testing::Unlogged;
 use crate::memory::mention::Named;
-use crate::memory::testing::state_log::{StateLog, state_log};
+use crate::memory::testing::state_log::state_log;
 use crate::memory::*;
 use crate::testing::*;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn day() -> jiff::civil::Date {
     jiff::civil::date(2026, 11, 1)
 }
 
-async fn fixture() -> (Writes, Reads, Arc<StateLog>, Entity) {
+async fn fixture() -> (Writes, Reads, Arc<Unlogged>, Entity) {
     let (writes, reads, log) = state_log();
     let thing = writes
         .add_entity(NewEntity::new(
@@ -61,15 +61,6 @@ async fn rename(writes: &Writes, from: &str, to: &str) {
         .unwrap()
         .written()
         .unwrap();
-}
-
-/// A store whose State cannot be read: it lends nothing, as a declined read does.
-struct Withheld;
-
-impl FamilyLender for Withheld {
-    fn lend(&self, _read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        false
-    }
 }
 
 #[tokio::test]
@@ -123,15 +114,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
             .prose,
         "see @thing:beta"
     );
-}
-
-#[tokio::test]
-async fn mentions_reader_a_declined_state_never_falls_back_to_rows() {
-    // The handle has one source of names, the State: a State that cannot be read leaves a write
-    // and a read with an error and nothing to consult instead.
-    let withheld = Reads::new(Arc::new(Withheld), Arc::new(|| Ok(())));
-    assert!(stored_by(&withheld, "see @thing:alpha").await.is_err());
-    assert!(served_by(&withheld, "see @thing:alpha").await.is_err());
 }
 
 #[tokio::test]

@@ -115,13 +115,13 @@ pub const PURPOSE_FILING_MAX: usize = 80;
 
 /// Judge the complete write. Unstarring and retractions never add a check.
 pub fn refuses_boot(
-    view: crate::log::projection::FamilyView<'_>,
+    view: &crate::log::projection::Memory,
     events: &[crate::log::Event<ClaimEvent>],
     at: jiff::Timestamp,
     measure: &super::super::job::BootMeasure,
 ) -> Option<MemoryError> {
     use super::super::FieldValue;
-    let state = view.claims;
+    let state = &view.claims;
     let mut bots = std::collections::BTreeSet::new();
     let mut changed = Vec::new();
     let mut new_stars = std::collections::BTreeSet::new();
@@ -193,7 +193,7 @@ pub fn refuses_boot(
         return None;
     }
     let widest = widest_stamp(at);
-    let after = crate::log::projection::stage_claims(
+    let claims = crate::log::projection::stage_claims(
         state,
         events.iter().cloned().map(|mut event| {
             if let ClaimEvent::RecordCreated { record, claim } = &mut event.payload
@@ -204,10 +204,11 @@ pub fn refuses_boot(
             event
         }),
     );
-    let after_view = crate::log::projection::FamilyView {
-        claims: &after,
-        ..view
+    let after_view = crate::log::projection::Memory {
+        claims,
+        ..view.clone()
     };
+    let after = &after_view.claims;
     for bot in bots {
         let Some(handle) = after
             .handle(&bot)
@@ -215,7 +216,7 @@ pub fn refuses_boot(
         else {
             continue;
         };
-        let Some(heavier) = measure(after_view, &handle) else {
+        let Some(heavier) = measure(&after_view, &handle) else {
             continue;
         };
         if heavier.total <= crate::text::BOOT_ANSWER.budget {

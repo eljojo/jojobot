@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use super::Event;
-use super::claims::Serial;
+use super::projection::Keeper;
 use crate::actor::Actor;
 
 /// What a call decided: the events to append, possibly none, and its answer.
@@ -23,23 +23,20 @@ impl<E, T> Prepared<E, T> {
     }
 }
 
-/// Run `work` in the writer's queue, or in place when there is none.
-pub async fn serially<T: Send + 'static>(
-    serial: Option<&Serial>,
+/// Run `work` in the one queue of the writes, and answer what it answered.
+pub async fn queued<T: Send + 'static>(
+    keeper: &dyn Keeper,
     work: impl Future<Output = T> + Send + 'static,
 ) -> T {
     let work = Box::pin(work); // the caller's future holds a pointer, not the work
-    let Some(serial) = serial else {
-        return work.await;
-    };
     let slot = Arc::new(Mutex::new(None));
     let put = Arc::clone(&slot);
-    serial(Box::pin(async move {
+    let ran = keeper.queued(Box::pin(async move {
         *put.lock().expect("the answer slot") = Some(work.await);
-    }))
-    .await;
+    }));
+    ran.await;
     let answer = slot.lock().expect("the answer slot").take();
-    answer.expect("the writer ran the work it was given")
+    answer.expect("the queue ran the work it was given")
 }
 
 impl<P> Event<P> {

@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{booted, shared_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::app::{
     AppOutcome, AppPrincipal, AppSpec, DeployEvent, authorize, hash_token, mint_token,
 };
@@ -20,21 +20,17 @@ use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 
 #[derive(Clone)]
 struct Store {
-    _folded: Arc<ServedState>,
+    _folded: Arc<Writer>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<ServedState>>) -> Self {
+    fn of(folded: impl Into<Arc<Writer>>) -> Self {
         let folded = folded.into();
-        let writer = folded.writer();
+        let writer = Writer::clone(&folded);
         Self {
-            writes: jojobot_domain::log::claims::Writes::over_log(
-                writer.family_port(),
-                jojobot_domain::clock::Clock::Real,
-            )
-            .serialised_by(writer.serial()),
+            writes: writer.writes(jojobot_domain::clock::Clock::Real),
             reads: folded.reads(),
             _folded: folded,
         }
@@ -113,7 +109,7 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
         let memory = Store::of(
             jojobot_adapters::testing::TestStore::open(&pool)
                 .await
-                .into_folded(),
+                .writer(),
         );
         memory
             .writes
@@ -136,7 +132,7 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let again = memory
         .writes
@@ -186,7 +182,7 @@ async fn calls_racing_on_one_attempt_land_one_event() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     let thread = EntityId("thread:deploys-alpha".into());
     memory
@@ -276,13 +272,9 @@ mod capture_done_gate {
         booted(&pool).await;
         let memory = jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded();
-        let writer = memory.writer();
-        let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(writer.serial());
+            .writer();
+        let writer = memory.clone();
+        let writes = writer.writes(jojobot_domain::clock::Clock::Real);
         let reads = memory.reads();
         within(job(), async {
             done_gate(&writes, &reads).await;
@@ -329,7 +321,7 @@ mod capture_done_gate {
             assert!(message.contains(&open.address().to_string()), "{message}");
         })
         .await;
-        memory.writer().drain().await;
+        memory.drain().await;
     }
     async fn done_gate(
         writes: &jojobot_domain::log::claims::Writes,
@@ -463,7 +455,7 @@ async fn an_app_events_first_claim_may_name_the_event_it_creates() {
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::open(&pool)
             .await
-            .into_folded(),
+            .writer(),
     );
     memory
         .writes

@@ -208,17 +208,13 @@ fn an_empty_store_set_turns_a_mention_into_a_refusal_rather_than_leaving_it_as_w
 fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its_words() {
     use jojobot_domain::log::claims::{Reads, State, import};
     use jojobot_domain::memory::MemoryError;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime for this one case");
-    let reads_over = |state: State| {
-        Reads::new(
-            Arc::new(Mutex::new(state)),
-            Arc::new(|| Ok::<(), MemoryError>(())),
-        )
-    };
+    let reads_over =
+        |state: State| Reads::new(Arc::new(jojobot_domain::log::testing::Unlogged::of(state)));
     let reason = "because @person:milhouse said so";
 
     let mut declaring = State::default();

@@ -8,18 +8,19 @@ use std::sync::{Arc, Mutex};
 use jiff::civil::date;
 
 use super::{ClaimEvent, Reads, State, Writes};
-use crate::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+use crate::log::projection::{Keeper, Member, Memory, Work};
+use crate::log::testing::Unlogged;
 use crate::log::{Event, Position};
-use crate::memory::testing::state_log::StateLog;
 use crate::memory::{
     EntityId, Fact, FactAddress, FactPatch, FactStatus, NewEntity, NewFact, Override, Provenance,
     Standing, kinds,
 };
 use crate::testing::*;
 
-/// The append boundary in memory, keeping each event with its place in the log.
+/// The memory of one process, keeping each event with its place in the log.
+#[derive(Default)]
 struct Log {
-    state: Mutex<State>,
+    held: Unlogged,
     events: Mutex<Vec<(Position, Event<ClaimEvent>)>>,
 }
 
@@ -27,10 +28,7 @@ impl Log {
     fn append(&self, event: Event<ClaimEvent>) {
         let mut events = self.events.lock().expect("the events lock");
         let position = Position(events.len() as u64 + 1);
-        self.state
-            .lock()
-            .expect("the State lock")
-            .apply_at(&event, position);
+        self.held.change(|state| state.apply_at(&event, position));
         events.push((position, event));
     }
 
@@ -39,16 +37,13 @@ impl Log {
     }
 }
 
-impl FamilyLender for Log {
-    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-        self.state.lend(read)
-    }
-}
-
 #[async_trait::async_trait]
-impl FamilyPort for Log {
-    async fn settle(&self) -> Result<(), crate::log::LogError> {
-        Ok(())
+impl Keeper for Log {
+    fn now(&self) -> Arc<Memory> {
+        self.held.now()
+    }
+    fn queued(&self, work: Work) -> Work {
+        work
     }
     async fn submit(
         &self,
@@ -66,7 +61,7 @@ impl FamilyPort for Log {
 }
 
 fn reads_over(state: State) -> Reads {
-    Reads::new(Arc::new(StateLog(Mutex::new(state))), Arc::new(|| Ok(())))
+    Reads::new(Arc::new(Unlogged::of(state)))
 }
 
 /// The handle without its kind, which is the name a case gives the thing.
@@ -85,10 +80,7 @@ fn id(handle: &str) -> EntityId {
 
 /// A log with the shipped kinds, the writing bot and `things`.
 async fn world(things: &[&str]) -> World {
-    let log = Arc::new(Log {
-        state: Mutex::new(State::default()),
-        events: Mutex::new(Vec::new()),
-    });
+    let log = Arc::new(Log::default());
     let shipped = super::import::reconcile_kinds(&State::default(), &kinds::SHIPPED, &[]);
     for event in shipped {
         log.append(event);
@@ -107,7 +99,7 @@ async fn world(things: &[&str]) -> World {
 
 impl World {
     fn reads(&self) -> Reads {
-        Reads::new(self.log.clone(), Arc::new(|| Ok(())))
+        Reads::new(self.log.clone())
     }
 
     async fn capture(&self, fact: NewFact) -> Fact {

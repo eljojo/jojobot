@@ -252,7 +252,7 @@ fn a_read_looks_only_at_the_streams_of_its_own_thing() {
 
 fn read_handle_fixture() -> crate::log::claims::Reads {
     use crate::log::claims::Reads;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     let mut state = plain(
         &[
             thing(),
@@ -268,7 +268,7 @@ fn read_handle_fixture() -> crate::log::claims::Reads {
     {
         state.apply(&event);
     }
-    Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())))
+    Reads::new(Arc::new(crate::log::testing::Unlogged::of(state)))
 }
 
 async fn count_read_handle(
@@ -374,7 +374,7 @@ async fn read_handles_hit_and_unknown_claim_control() {
 /// record through a key.
 fn supplying_fixture() -> Reads {
     use crate::log::claims::import::reconcile_kinds;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     let mut state = State::default();
     for event in reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[]) {
         state.apply(&event);
@@ -442,7 +442,7 @@ fn supplying_fixture() -> Reads {
     for event in events {
         state.apply(&stamped(None, None, event));
     }
-    Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())))
+    Reads::new(Arc::new(crate::log::testing::Unlogged::of(state)))
 }
 
 /// **Every read that gates on a thing existing answers alike for a record the

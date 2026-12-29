@@ -9,8 +9,8 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
+use jojobot_adapters::writer::Writer;
 use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
 use jojobot_domain::testing::*;
 
@@ -72,12 +72,11 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
 }
 
 /// **The served State over the real store, loaded from its log and heartbeat home.**
-async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
+async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, Writer) {
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let home = world.home.clone();
-    let folded = ServedState::over(world.writer());
-    folded
-        .load_leases(&home)
+    let folded = world.writer();
+    home.load_into(std::sync::Arc::new(folded.clone()))
         .await
         .expect("the heartbeat home loads");
     // **The shipped declarations the store holds are declared in the log**, as the
@@ -85,7 +84,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     // declarations the store answers with.
     let shipped = folded.reads().declared_types();
     jojobot_adapters::claims_import::compare_once(
-        &folded.writer(),
+        &folded,
         &jojobot_domain::log::claims::supply::Build {
             supplied: Default::default(),
             declarations: shipped,
@@ -112,11 +111,13 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
-    let writer = folded.writer();
+    let writer = Writer::clone(&folded);
     // The handle the served process writes through, with the heartbeat home: a plain
     // renewal is kept in place there and appends no write to the claim.
-    let writes = jojobot_adapters::served_state::ServedState::over(writer.clone())
-        .writes(jojobot_domain::clock::Clock::Real, &home);
+    let writes = writer
+        .clone()
+        .writes(jojobot_domain::clock::Clock::Real)
+        .with_lease_home(std::sync::Arc::new(home.clone()));
     Box::pin(jojobot_domain::log::claims::job::within(
         job,
         renewal(&writes, &folded.reads()),

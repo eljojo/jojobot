@@ -3,6 +3,7 @@
 #![cfg(not(jojobot_sandbox))]
 use jojobot_adapters::codec;
 use jojobot_adapters::dolt::Dolt;
+use jojobot_adapters::log_snapshot::take_snapshot;
 use jojobot_adapters::testing::{Scratch, free_port, load_dump, split_sql_statements};
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::projection::Member;
@@ -102,8 +103,8 @@ async fn the_restored_log_holds_a_batch(pool: &sqlx::MySqlPool) -> bool {
 /// Seed the legacy rows explicitly beside the log, as the recorded release
 /// wrote them. The current ledger no longer keeps that retired representation.
 async fn seed_the_teaching_marks_through_the_log(pool: &sqlx::MySqlPool) {
-    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    use jojobot_adapters::dolt_log::DoltLog;
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the event log opens over the recording");
     for (sid, taught_at) in TEACHING_MARKS {
@@ -127,7 +128,7 @@ async fn seed_the_teaching_marks_through_the_log(pool: &sqlx::MySqlPool) {
 /// One lesson event as the next batch of the log.
 async fn append_to_the_log(log: &jojobot_adapters::dolt_log::DoltLog, event: &TeachingEvent) {
     use jojobot_domain::log::{Append, BatchId, LogStore, SealedBatch};
-    let head = log.head().expect("the log is settled");
+    let head = jojobot_adapters::testing::end_of(log).await;
     let (id, at) = (BatchId(format!("mark:{}", head.0)), jiff::Timestamp::now());
     let batch = SealedBatch::seal(id, head, at, 1, vec![lesson_bytes(event.clone())]);
     let batch = batch.expect("a batch seals");
@@ -340,7 +341,7 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
 /// stands, fails the restore and names it: a family that reaches the log
 /// cannot be left un-aged without notice.
 async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
-    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
+    use jojobot_adapters::dolt_log::DoltLog;
     use jojobot_domain::log::{Append, LogStore, Position, SealedBatch};
     let earlier = jiff::SignedDuration::from_hours(hours);
     let move_back = |moment: jiff::Timestamp| {
@@ -348,14 +349,14 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
             .checked_sub(earlier)
             .expect("an aged moment is in range")
     };
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the event log opens to be aged");
-    // **A snapshot is removed, not aged.** It holds the checksum of the batch it was
+    // **A snapshot is taken again, not aged.** It holds the checksum of the batch it was
     // taken at and the moments of the State it was built from; ageing the batches
     // changes that checksum, so the boot would refuse it and warn. The aged log
-    // holds every event the snapshot summarises, so the boot replays it and reads
-    // the aged moments. The cases that restore with no ageing keep the snapshot.
+    // holds every event the snapshot summarises, so the one taken at the end reads
+    // the aged moments. The cases that restore with no ageing keep the recorded one.
     sqlx::query("DELETE FROM event_log WHERE slot LIKE 'snapshot%'")
         .execute(pool)
         .await
@@ -417,31 +418,16 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
             .expect("an aged batch seals"),
         );
     }
-    // **The delete and the owner's read of the tail share one connection.** The raw pool
-    // hands each statement to any of its connections, and a connection that did not
-    // make the delete can still read the old batches: the tail read then holds the old
-    // head, and the first aged append is refused because the log it finds is empty.
-    let one = sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(1)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .expect("a connection of its own to take the batches out");
+    // The store changes beneath the log's owner, so the owner goes first and another reads what
+    // is left.
+    drop(log);
     sqlx::query("DELETE FROM event_log WHERE first_position IS NOT NULL")
-        .execute(&one)
+        .execute(pool)
         .await
         .expect("the old batches are taken out of the log");
-    // The store changed beneath the log's owner, so the head it holds is the
-    // old one: the owner reads the tail again, as it does after a fence, on the
-    // connection that made the delete.
-    log.settle(
-        &mut one
-            .acquire()
-            .await
-            .expect("the connection that made the delete"),
-    )
-    .await
-    .expect("the log's head is read again after the batches were taken out");
-    one.close().await;
+    let log = DoltLog::open(pool.clone())
+        .await
+        .expect("the event log opens with no batch in it");
     for batch in &aged {
         let landed = match log
             .append(batch.header().expected_previous_position, batch)
@@ -480,6 +466,10 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
             "an aged batch did not commit: {landed:?}"
         );
     }
+    // A store that a release served holds a snapshot, and a boot that finds none warns.
+    take_snapshot(&log, jiff::Timestamp::now())
+        .await
+        .expect("the aged log is covered by a snapshot");
 }
 
 /// Whether the old `session` table holds the run of this name.
@@ -1371,7 +1361,7 @@ async fn teaching_rows(pool: &sqlx::MySqlPool) -> Vec<Mark> {
 /// run's marks, a mark recorded again takes the newer time, and the result is
 /// ordered by key as the rows read.
 async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
-    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
+    use jojobot_adapters::dolt_log::DoltLog;
     use jojobot_domain::log::{LogStore, Position};
     // The served child loaded its own catalog. This process decodes the whole
     // log too, including claims declarations whose reference fields name kinds.
@@ -1381,7 +1371,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
     jojobot_domain::memory::kinds::intern_declared(
         declared.kind_objects().map(|(token, _)| token.to_string()),
     );
-    let log = DoltLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone())
         .await
         .expect("the event log opens");
     let mut imported: Vec<Mark> = Vec::new();
@@ -1431,7 +1421,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<Mark> {
 /// This needs no recording, so it is the local witness of the ageing step.
 #[tokio::test]
 async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
-    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
+    use jojobot_adapters::dolt_log::DoltLog;
     use jojobot_domain::log::{LogStore, Position};
     let scratch = Scratch::new("gate-ageing-log");
     let server = Dolt::start(&scratch.0, free_port())
@@ -1450,9 +1440,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     .expect("the recorded marks table");
     {
         seed_the_teaching_marks_through_the_log(&pool).await;
-        let log = DoltLog::open(pool.clone(), Writer::default())
-            .await
-            .expect("the log opens");
+        let log = DoltLog::open(pool.clone()).await.expect("the log opens");
         let run = RunId("alpha".into());
         append_to_the_log(&log, &TeachingEvent::Cleared { run }).await;
         sqlx::query("DELETE FROM session_teaching WHERE sid = 'alpha'")
@@ -1461,9 +1449,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
             .expect("clear the retired fixture row");
     }
     let before = {
-        let log = DoltLog::open(pool.clone(), Writer::default())
-            .await
-            .expect("the log opens");
+        let log = DoltLog::open(pool.clone()).await.expect("the log opens");
         log.read_from(Position(0), 100_000)
             .await
             .expect("the seeded batches read")
@@ -1475,9 +1461,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     assert!(matches!(clear, Some(TeachingEvent::Cleared { run }) if run.0 == "alpha"));
     age_the_recording(&pool, 6).await;
     let after = {
-        let log = DoltLog::open(pool.clone(), Writer::default())
-            .await
-            .expect("the log opens");
+        let log = DoltLog::open(pool.clone()).await.expect("the log opens");
         log.read_from(Position(0), 100_000)
             .await
             .expect("the aged batches read")
@@ -1621,9 +1605,8 @@ struct LoggedLedger {
 /// log gives. The last deployed build keeps no entity row, so the log is where a bot
 /// is found, and its object id is the key a request receipt names.
 async fn the_object_id_of_a_bot(pool: &sqlx::MySqlPool, git_ref: &str) -> String {
-    let writer = jojobot_adapters::writer::Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+    let writer = jojobot_adapters::testing::writer_over(pool).await;
+    let reads = writer.clone().reads();
     let scan = reads.scan().expect("the recorded State scans");
     let bot = scan
         .iter()
@@ -1703,9 +1686,9 @@ async fn assert_the_log_alone_answers_the_old_ledger(
         lost.is_empty(),
         "the boot over the store recorded at {git_ref} lost ledger events the log held: {lost:?}"
     );
-    let writer = jojobot_adapters::writer::Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, &pool).await;
-    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
+
+    let writer = jojobot_adapters::testing::writer_over(&pool).await;
+    let reads = writer.clone().reads();
     // **A receipt names the bot's object id.**
     let kept = |badge: &str, id: &str| {
         let bot = jojobot_domain::log::ObjectId(badge.into());

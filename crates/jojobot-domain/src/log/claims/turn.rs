@@ -19,7 +19,7 @@ use super::prepare::{self, limits};
 use super::{ClaimEvent, FieldValue, KeyId, State};
 use crate::actor::Actor;
 use crate::attention::DUE_ON;
-use crate::log::projection::{FamilyImage, FamilyView, Member};
+use crate::log::projection::{Member, Memory};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
 use crate::memory::bot_request::{self, GENERATION};
@@ -75,7 +75,7 @@ pub(super) struct Change {
 /// See the module's words.
 pub struct Turn<'a> {
     /// Every family as it stands, before this change.
-    pub before: FamilyView<'a>,
+    pub before: &'a Memory,
     /// What is known with this change.
     pub now: State,
     /// Every run with this change.
@@ -126,7 +126,7 @@ pub(super) fn retraction_account(
 
 impl<'a> Turn<'a> {
     pub(super) fn new(
-        before: FamilyView<'a>,
+        before: &'a Memory,
         by: Actor,
         run: Option<RunId>,
         at: Timestamp,
@@ -163,10 +163,12 @@ impl<'a> Turn<'a> {
     }
 
     /// The memory with this change.
-    pub fn held(&self) -> FamilyImage {
-        let mut held = self.before.to_owned();
-        (held.claims, held.sessions) = (self.now.clone(), self.runs.clone());
-        held
+    pub fn held(&self) -> Arc<Memory> {
+        Arc::new(Memory {
+            claims: self.now.clone(),
+            sessions: self.runs.clone(),
+            ..self.before.clone()
+        })
     }
 
     /// The bot that makes the change, when one does.
@@ -232,7 +234,7 @@ impl<'a> Turn<'a> {
     pub(super) fn runs(&self, home: &EntityId) -> BTreeMap<RunId, EntityId> {
         let mut runs = self.now.first_runs_on(home.as_str());
         runs.extend(self.run.clone());
-        job::run_bots(&self.before, runs)
+        job::run_bots(self.before, runs)
     }
 
     /// **Edit one claim**: what was sent, bound to the things it names and laid over the claim as

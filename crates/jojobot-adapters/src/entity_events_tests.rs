@@ -1,8 +1,8 @@
 //! Entity writes append events in the writer's transaction and the claims State reads them.
 
 use jiff::civil::date;
-use jojobot_domain::log::LogStore;
 use jojobot_domain::log::ObjectId;
+use jojobot_domain::log::projection::{Keeper, Member};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, Override};
 use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
@@ -14,54 +14,44 @@ use crate::writer::Writer;
 struct World {
     _scratch: Scratch,
     server: Dolt,
-    store: sqlx::MySqlPool,
     writer: Writer,
 }
 
+/// A world over a database whose log holds what the build ships.
 async fn world(name: &str) -> World {
-    world_over(name, true).await
+    let (scratch, server, store) = begun(name).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&store).await;
+    opened(scratch, server, &store).await
 }
 
-/// A world over a database with a completed claims import, or without one for a
-/// case that runs the import itself.
-async fn world_over(name: &str, imported: bool) -> World {
+/// A database with a completed claims import and nothing else in its log.
+async fn begun(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool) {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = match imported {
-        true => {
-            let pool = migrated_database(&server, "alpha").await.unwrap();
-            crate::testing::begin_fresh_log(&pool).await;
-            pool
-        }
-        false => migrated_database(&server, "alpha").await.unwrap(),
-    };
-    if imported {
-        crate::testing::declare_shipped_kinds_in_the_log(&store).await;
-    }
+    let store = migrated_database(&server, "alpha").await.unwrap();
+    crate::testing::begin_fresh_log(&store).await;
+    (scratch, server, store)
+}
+
+async fn opened(scratch: Scratch, server: Dolt, store: &sqlx::MySqlPool) -> World {
     World {
         _scratch: scratch,
         server,
-        store,
-        writer: Writer::default(),
+        writer: crate::testing::writer_over(store).await,
     }
 }
 
 impl World {
     async fn writes(&self) -> jojobot_domain::log::claims::Writes {
-        crate::testing::open_seam(&self.writer, &self.store).await;
-        jojobot_domain::log::claims::Writes::over_log(
-            self.writer.family_port(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .serialised_by(self.writer.serial())
+        self.writer.writes(jojobot_domain::clock::Clock::Real)
     }
 
-    /// Run a write as a job of the writer, so it joins the log.
+    /// Run a write to its end.
     async fn job<T: Send + 'static>(
         &self,
         work: impl std::future::Future<Output = T> + Send + 'static,
     ) -> T {
-        self.writer.run(work).await
+        (work).await
     }
 }
 
@@ -242,16 +232,11 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
         .writes()
         .await
         .drawing(std::sync::Arc::new(|| "alpha001".to_string()));
-    let reads = jojobot_domain::log::claims::Reads::new(
-        std::sync::Arc::new(world.writer.clone()),
-        std::sync::Arc::new(|| Ok::<(), jojobot_domain::memory::MemoryError>(())),
-    );
+    let reads = world.writer.reads();
     let homer = id("person:homer");
     let body = || {
         world
             .writer
-            .seam()
-            .expect("the ledgers are open")
             .read_claims(|state| state.object(&ObjectId("alpha001".into())).cloned())
     };
     let held = || async {
@@ -432,14 +417,10 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     }
     let key = world
         .writer
-        .seam()
-        .expect("the seam is open")
         .read_claims(|state| state.resolve("person:homer").cloned())
         .expect("the creation bound its spelling");
     let expected = world
         .writer
-        .seam()
-        .expect("the seam is open")
         .read_claims(|state| state.object(&key).cloned())
         .expect("the created object");
     {
@@ -458,13 +439,11 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     assert_eq!(
         world
             .writer
-            .seam()
-            .expect("the seam is open")
             .read_claims(|state| state.object(&key).cloned()),
         Some(expected),
         "the renamed spelling keeps the complete object"
     );
-    let seam = world.writer.seam().expect("the seam is open");
+    let seam = world.writer.clone();
     assert_eq!(
         seam.read_claims(|state| state.resolve("person:homer-simpson").cloned()),
         Some(key),
@@ -480,7 +459,7 @@ async fn a_rename_moves_the_spelling_and_keeps_the_object() {
     let stored = "2026-11-05".to_string();
     let days: Vec<String> = world
         .writer
-        .shared_log(&world.store)
+        .log()
         .read_from(jojobot_domain::log::Position(0), 100)
         .await
         .expect("the log reads")
@@ -548,7 +527,7 @@ async fn rename_checks_the_boot_measure_after_the_writer_takes_ownership() {
         result.says_no("BootTooHeavy", &["bot:beta"]),
         "the owned writer returned {result:?}"
     );
-    let seam = world.writer.seam().expect("the seam is open");
+    let seam = world.writer.clone();
     assert!(seam.read_claims(
         |state| state.resolve("bot:alpha").is_some() && state.resolve("bot:beta").is_none()
     ));
@@ -585,8 +564,6 @@ async fn a_type_declaration_emits_only_when_it_differs_from_the_state() {
 
     let held = world
         .writer
-        .seam()
-        .expect("the seam is open")
         .read_claims(|state| state.declarations_of(&ObjectId("pledge".into())).to_vec());
     assert_eq!(
         held,
@@ -605,7 +582,7 @@ async fn a_type_declaration_emits_only_when_it_differs_from_the_state() {
 /// process has seen declared answer, and a shipped kind is always among them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
-    let mut world = world_over("entity-events-row-kinds", true).await;
+    let mut world = world("entity-events-row-kinds").await;
     let writes = world.writes().await;
     world
         .job(async move {
@@ -651,17 +628,17 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
 /// thing decodes its handle and does not ask the declarations.
 async fn a_world_with_an_archived_kind(name: &str) -> World {
     use jojobot_domain::memory::kinds;
-    let world = world_over(name, false).await;
+    let (scratch, server, store) = begun(name).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
     kinds::intern_declared([ARCHIVED_KIND]);
-    crate::testing::begin_fresh_log(&world.store).await;
     crate::testing::legacy::seed_kind_in_log(
-        &world.store,
+        &store,
         ARCHIVED_KIND,
         jojobot_domain::memory::types::Origin::Shipped,
     )
     .await
     .expect("the earlier kind object");
+    let world = opened(scratch, server, &store).await;
     let writes = world.writes().await;
     world
         .job(async move {
@@ -673,7 +650,7 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
         .expect("the entity is written")
         .written()
         .expect("admitted");
-    let seam = world.writer.seam().expect("the imported seam");
+    let seam = world.writer.clone();
     // The build stops shipping it: the kind step archives the object.
     crate::claims_import::compare_once(
         &world.writer,
@@ -696,7 +673,7 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
 /// The old build supplies this kind while the fixture makes its links.
 async fn a_world_before_kind_retirement(name: &str) -> World {
     let world = a_world_with_an_archived_kind(name).await;
-    let seam = world.writer.seam().expect("the imported seam");
+    let seam = world.writer.clone();
     let events = seam.read_claims(|state| {
         jojobot_domain::log::testing::kind_object_events(
             state,
@@ -706,8 +683,11 @@ async fn a_world_before_kind_retirement(name: &str) -> World {
     });
     world
         .job(async move {
-            seam.submit(Vec::new(), events, jiff::Timestamp::now())
-                .await
+            seam.submit(
+                events.into_iter().map(Member::Claims).collect(),
+                jiff::Timestamp::now(),
+            )
+            .await
         })
         .await
         .expect("the earlier build supplies the kind");
@@ -724,14 +704,12 @@ async fn retire_the_fixture_kind(world: &World) {
     )
     .await
     .expect("the build retires the kind");
-    assert!(
-        !world.writer.seam().expect("the seam").read_claims(|state| {
-            state
-                .declared_kinds()
-                .iter()
-                .any(|(kind, _)| kind == ARCHIVED_KIND)
-        })
-    );
+    assert!(!world.writer.read_claims(|state| {
+        state
+            .declared_kinds()
+            .iter()
+            .any(|(kind, _)| kind == ARCHIVED_KIND)
+    }));
 }
 
 const ARCHIVED_KIND: &str = "retired-walrus-two";
@@ -810,7 +788,7 @@ async fn built_on_a_claim_of_an_archived_kind_still_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-referring-archived-kind").await;
-    let seam = world.writer.seam().expect("the imported seam");
+    let seam = world.writer.clone();
     let events = seam.read_claims(|state| {
         jojobot_domain::log::testing::kind_object_events(
             state,
@@ -820,8 +798,11 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     });
     world
         .job(async move {
-            seam.submit(Vec::new(), events, jiff::Timestamp::now())
-                .await
+            seam.submit(
+                events.into_iter().map(Member::Claims).collect(),
+                jiff::Timestamp::now(),
+            )
+            .await
         })
         .await
         .expect("the earlier build still supplies the kind");
@@ -862,14 +843,12 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     )
     .await
     .expect("the build retires the kind");
-    assert!(
-        !world.writer.seam().expect("the seam").read_claims(|state| {
-            state
-                .declared_kinds()
-                .iter()
-                .any(|(kind, _)| kind == ARCHIVED_KIND)
-        })
-    );
+    assert!(!world.writer.read_claims(|state| {
+        state
+            .declared_kinds()
+            .iter()
+            .any(|(kind, _)| kind == ARCHIVED_KIND)
+    }));
     let memory = the_fold_over(&world).await.reads();
     let read = world
         .job(async move { memory.referring_to(&id(ARCHIVED_THING)) })
@@ -969,9 +948,9 @@ async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() 
 
 /// **The fold over the world, with its image loaded**: the State it reads holds the
 /// archived kind's object, and the fold answers a read from it before the store.
-async fn the_fold_over(world: &World) -> crate::served_state::ServedState {
+async fn the_fold_over(world: &World) -> crate::writer::Writer {
     // The world's own writer holds the seam, so the fold shares it.
-    crate::served_state::ServedState::over(world.writer.clone())
+    world.writer.clone()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1132,12 +1111,7 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     use std::collections::BTreeMap;
 
     let mut world = world("folded-write-newest").await;
-    crate::testing::open_seam(&world.writer, &world.store).await;
-    let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(world.writer.serial());
+    let memory = world.writer.writes(jojobot_domain::clock::Clock::Real);
     let (memory, alpha, beta) = (memory, id("person:alpha"), id("person:beta"));
     for handle in [&alpha, &beta] {
         let (memory, new) = (
@@ -1158,7 +1132,7 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
         )
     };
     let check = |world: &World, after: &str| {
-        let seam = world.writer.seam().expect("the seam opened");
+        let seam = world.writer.clone();
         if let Err(differs) = seam.read_claims(|state| state.held_fields_are_what_a_fold_makes()) {
             panic!("after {after}: {differs}");
         }
@@ -1182,7 +1156,7 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     // **What the State holds of the survivor's `mood`**, so a write that never reached the
     // State shows: the state is read for the value, the stream and the newest moment.
     let mood_of_alpha = |world: &World| {
-        let seam = world.writer.seam().expect("the seam opened");
+        let seam = world.writer.clone();
         seam.read_claims(|state| {
             let object = state
                 .resolve(alpha.as_str())
@@ -1327,12 +1301,7 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
 
     const MERGES: usize = 65;
     let mut world = world("folded-write-chain").await;
-    crate::testing::open_seam(&world.writer, &world.store).await;
-    let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.family_port(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .serialised_by(world.writer.serial());
+    let memory = world.writer.writes(jojobot_domain::clock::Clock::Real);
     let letters = |n: usize| {
         format!(
             "{}{}",
@@ -1434,7 +1403,7 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     // revision names**: the walk of where a claim is served follows the chain of merges to its
     // end, and the revision's claim body carries what it found. A walk that stopped early
     // names a thing that was itself folded away.
-    let seam = world.writer.seam().expect("the seam opened");
+    let seam = world.writer.clone();
     let badge_of = |handle: EntityId| {
         seam.read_claims(|state| state.resolve(handle.as_str()).cloned())
             .expect("the State holds the thing")

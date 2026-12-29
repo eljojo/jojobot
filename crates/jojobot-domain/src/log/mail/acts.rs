@@ -12,7 +12,7 @@ use super::state::{Letter, State};
 use crate::log::ObjectId;
 use crate::log::claims::{State as Claims, Written};
 use crate::log::command;
-use crate::log::projection::FamilyView;
+use crate::log::projection::Memory;
 use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::mailbox::{
     Delivered, Delivery, Mailbox, Message, MessageEvent, MessageEventKind, MessageId, MessageState,
@@ -32,11 +32,11 @@ pub struct Post<'a> {
     pub claims: &'a Claims,
 }
 
-impl<'a> From<FamilyView<'a>> for Post<'a> {
-    fn from(view: FamilyView<'a>) -> Self {
+impl<'a> From<&'a Memory> for Post<'a> {
+    fn from(view: &'a Memory) -> Self {
         Post {
-            mail: view.mail,
-            claims: view.claims,
+            mail: &view.mail,
+            claims: &view.claims,
         }
     }
 }
