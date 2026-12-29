@@ -2,6 +2,7 @@
 //! one is the domain's, and the stories ask the whole of it.
 
 use super::*;
+use crate::seen::MAX_HELD_PER_SESSION;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::log::testing::Unlogged;
 
@@ -358,53 +359,155 @@ async fn a_held_thing_that_cannot_be_read_stays_held_as_it_was() {
     assert_eq!(holds(), was);
 }
 
-/// **A thing that moved only around is no news and keeps the version it was served at**: an
-/// answer about another thing does not move what the session holds of it, and the next read of
-/// it comes whole.
+/// **A thing that moved only around is no news, and its whole version is not worked out**: the
+/// session keeps what it holds of the thing, and of a claim that names what moved.
 #[tokio::test]
-async fn a_thing_that_moved_only_around_keeps_the_version_it_was_served_at() {
-    use crate::harness::{as_bot, handler_staged, make_bot, with_args};
-    use crate::memory::testing::{capture_args, capture_ok, ensure};
+async fn a_thing_that_moved_only_around_is_not_worked_out_again() {
+    use jojobot_domain::log::claims::State;
 
-    let (jojobot, _served) = handler_staged();
-    for bot in ["otto", "gamma"] {
-        make_bot(&jojobot, bot).await;
-    }
-    for thing in ["thing:alpha", "thing:theta", "thing:kettle"] {
-        ensure(&jojobot, thing).await;
-    }
-    let named = json!({"sets": {"holder": "thing:theta"}});
-    capture_ok(
-        &jojobot,
-        with_args(capture_args("thing:alpha", "is held"), named),
-    )
-    .await;
-    let (otto, other) = (as_bot(&jojobot, "otto"), as_bot(&jojobot, "gamma"));
-    let reads = async |asked: Value| {
-        let asked = with_args(asked, json!({ "sid": otto }));
-        let answer = jojobot.call("recall", asked).await.expect("an answer");
-        crate::harness::delivered(&jojobot, answer, Some(&otto), "recall").await
-    };
-    let me = jojobot.call_context(Some(&otto), "recall", false);
-    let me = me.caller().expect("a run").sid.clone();
-    let holds = || {
-        let session = jojobot.registry.seen().session(me.as_str());
-        session.held[&Held::Entity("thing:alpha".into())]
-            .version
-            .clone()
-    };
-    reads(json!({"subject": "thing:alpha"})).await;
-    let was = holds();
-    let renamed = json!({"sid": other, "handle": "thing:theta", "name": "Theta Two"});
-    jojobot
-        .call("update_entity", renamed)
-        .await
-        .expect("the rename lands");
+    let around = Around::new().await;
+    let was = around.holds();
+    around.rename_theta().await;
 
-    let next = reads(json!({"subject": "thing:kettle"})).await;
+    State::reset_held_reads();
+    let next = around.reads(json!({"subject": "thing:kettle"})).await;
+    let reads = State::held_reads();
+    assert_eq!(around.holds()[1], was[1], "the claim keeps its version");
+    assert_eq!(reads, 1, "the kettle alone: {next}");
+    assert_eq!(around.holds()[0], was[0], "and so does the thing");
     assert_eq!(next.get(HELD_CHANGED), None, "{next}");
-    assert_eq!(holds(), was);
-    let again = reads(json!({"subject": "thing:alpha"})).await;
+    let again = around.reads(json!({"subject": "thing:alpha"})).await;
     assert_eq!(again.get(HELD_CHANGED), None, "{again}");
     assert_eq!(again.get(collapse::COLLAPSED), None, "{again}");
+}
+
+/// **A full ledger keeps a thing that moved only around**, behind older places as it is: the
+/// ledger counts it as touched when it has to drop something.
+#[tokio::test]
+async fn a_thing_that_moved_only_around_outlives_older_places_in_a_full_ledger() {
+    let around = Around::new().await;
+    around.fills_the_ledger_to(MAX_HELD_PER_SESSION);
+    around.rename_theta().await;
+
+    around.reads(json!({"subject": "thing:kettle"})).await;
+    let session = around.jojobot.registry.seen().session(&around.me);
+    assert_eq!(session.held.len(), MAX_HELD_PER_SESSION);
+    assert!(
+        session
+            .held
+            .contains_key(&Held::Entity("thing:alpha".into())),
+        "the thing that moved around is still held"
+    );
+}
+
+/// **A change is told after a search drops things from a full ledger**: a thing that moved
+/// around stands behind older places until then, and a search tells only of its own hits.
+#[tokio::test]
+async fn a_thing_that_moved_around_is_still_told_of_after_a_search_fills_the_ledger() {
+    use crate::memory::testing::{capture_args, capture_ok, ensure};
+
+    let around = Around::new().await;
+    for hit in ["delta", "epsilon", "lambda", "omega"] {
+        let hit = format!("thing:{hit}");
+        ensure(&around.jojobot, &hit).await;
+        capture_ok(&around.jojobot, capture_args(&hit, "stands on the wharf")).await;
+    }
+    around.fills_the_ledger_to(MAX_HELD_PER_SESSION - 1);
+    around.rename_theta().await;
+    around.reads(json!({"subject": "thing:kettle"})).await;
+    let found = around.asks("search", json!({"query": "wharf"})).await;
+    assert!(found.to_string().contains("thing:omega"), "{found}");
+    assert_eq!(found.get(HELD_CHANGED), None, "{found}");
+
+    around.rename("thing:alpha", "Alpha Two").await;
+    let next = around.reads(json!({"subject": "thing:kettle"})).await;
+    let told = next[HELD_CHANGED].as_array();
+    let told = told.is_some_and(|told| told.iter().any(|told| told["handle"] == "thing:alpha"));
+    assert!(told, "{next}");
+}
+
+/// A session that holds `thing:alpha` and its claim, which names `thing:theta`.
+struct Around {
+    jojobot: Jojobot,
+    claim: Held,
+    otto: String,
+    other: String,
+    me: String,
+}
+
+impl Around {
+    async fn new() -> Around {
+        use crate::harness::{as_bot, handler_staged, make_bot, with_args};
+        use crate::memory::testing::{address_of, capture_args, capture_ok, ensure};
+
+        let (jojobot, _served) = handler_staged();
+        for bot in ["otto", "gamma"] {
+            make_bot(&jojobot, bot).await;
+        }
+        for thing in ["thing:alpha", "thing:theta", "thing:kettle"] {
+            ensure(&jojobot, thing).await;
+        }
+        let args = capture_args("thing:alpha", "is held by @thing:theta");
+        let named = json!({"sets": {"holder": "thing:theta"}});
+        let claim = capture_ok(&jojobot, with_args(args, named)).await;
+        let claim = Held::Claim(address_of(&claim));
+        let (otto, other) = (as_bot(&jojobot, "otto"), as_bot(&jojobot, "gamma"));
+        let me = jojobot.call_context(Some(&otto), "recall", false);
+        let me = me.caller().expect("a run").sid.as_str().to_string();
+        let around = Around {
+            jojobot,
+            claim,
+            otto,
+            other,
+            me,
+        };
+        around
+            .reads(json!({"subject": "thing:alpha", "facts": true}))
+            .await;
+        around
+    }
+
+    async fn reads(&self, asked: Value) -> Value {
+        self.asks("recall", asked).await
+    }
+
+    async fn asks(&self, verb: &str, asked: Value) -> Value {
+        let asked = crate::harness::with_args(asked, json!({ "sid": self.otto }));
+        let answer = self.jojobot.call(verb, asked).await.expect("an answer");
+        crate::harness::delivered(&self.jojobot, answer, Some(&self.otto), verb).await
+    }
+
+    /// Hold messages, newer than all the session holds, until it holds `most`.
+    fn fills_the_ledger_to(&self, most: usize) {
+        let held = self.jojobot.registry.seen().session(&self.me).held.len();
+        let filler = (0..most - held).map(|at| {
+            let served = Served {
+                version: Version::Message("read".into(), 0),
+                parts: None,
+                shown_on: None,
+                at,
+            };
+            (Held::Message(format!("filler-{at}")), served)
+        });
+        let filler = filler.collect();
+        let mut ledger = self.jojobot.registry.seen();
+        ledger.hold(&self.me, filler, |_, _| false);
+    }
+
+    /// The versions held of the thing and of its claim.
+    fn holds(&self) -> [Version; 2] {
+        let session = self.jojobot.registry.seen().session(&self.me);
+        [&Held::Entity("thing:alpha".into()), &self.claim]
+            .map(|what| session.held[what].version.clone())
+    }
+
+    async fn rename_theta(&self) {
+        self.rename("thing:theta", "Theta Two").await;
+    }
+
+    async fn rename(&self, handle: &str, name: &str) {
+        let renamed = json!({"sid": self.other, "handle": handle, "name": name});
+        let renamed = self.jojobot.call("update_entity", renamed).await;
+        renamed.expect("the rename lands");
+    }
 }

@@ -121,11 +121,41 @@ impl Ledger {
     }
 
     /// Remember how things stood when a session was served them.
-    pub(crate) fn hold(&mut self, sid: &str, served: HashMap<Held, Served>) {
+    ///
+    /// **A full ledger drops the oldest thing that nothing moved.** One that `moved` counts as
+    /// touched and takes a new place, so a change is not missed. When all moved, the oldest go.
+    pub(crate) fn hold(
+        &mut self,
+        sid: &str,
+        served: HashMap<Held, Served>,
+        moved: impl Fn(&Held, &Served) -> bool,
+    ) {
         if served.is_empty() {
             return;
         }
         let session = self.sessions.entry(sid.to_string()).or_default();
+        let new = served.keys();
+        let new = new.filter(|what| !session.held.contains_key(*what));
+        let mut over = (session.held.len() + new.count()).saturating_sub(MAX_HELD_PER_SESSION);
+        if over > 0 {
+            let old = session.held.iter();
+            let old = old.filter(|(what, _)| !served.contains_key(*what));
+            let mut old: Vec<_> = old.map(|(what, held)| (held.at, what.clone())).collect();
+            old.sort_unstable_by_key(|(at, _)| *at);
+            for (_, what) in old {
+                if over == 0 {
+                    break;
+                }
+                let held = session.held.get_mut(&what).expect("a held thing");
+                if moved(&what, held) {
+                    held.at = self.clock;
+                    self.clock += 1;
+                } else {
+                    session.held.remove(&what);
+                    over -= 1;
+                }
+            }
+        }
         let count = served.len();
         let placed = served.into_iter().map(|(what, served)| {
             let at = self.clock + served.at;
@@ -237,7 +267,8 @@ mod tests {
             };
             (Held::Entity(thing.id.to_string()), served)
         };
-        ledger.hold(sid, things.iter().enumerate().map(shown).collect());
+        let holds = things.iter().enumerate().map(shown).collect();
+        ledger.hold(sid, holds, |_, _| false);
     }
 
     /// What the session is asked about when it makes a thing: the handle and the shared words.

@@ -234,6 +234,11 @@ impl Shelf {
         looked.or_insert_with(|| stands(&self.now, what)).clone()
     }
 
+    /// Whether a thing stands other than at `was`, in what is around it too.
+    pub(crate) fn moved_since(&self, what: &Held, was: &Version) -> bool {
+        self.stands(what).is_some_and(|stands| stands != *was)
+    }
+
     /// How long a thing is once the session is handed it.
     pub(crate) fn handed_len(&self, thing: &Value) -> usize {
         let mut thing = thing.clone();

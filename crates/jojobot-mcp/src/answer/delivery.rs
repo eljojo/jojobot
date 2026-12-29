@@ -90,7 +90,9 @@ impl Jojobot {
             }
             self.registry
                 .seen()
-                .hold(caller.sid.as_str(), delivery.holds);
+                .hold(caller.sid.as_str(), delivery.holds, |what, served| {
+                    shelf.moved_since(what, &served.version)
+                });
         }
         composed.served
     }
