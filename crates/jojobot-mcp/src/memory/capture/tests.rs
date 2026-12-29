@@ -1533,7 +1533,6 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
     let body = blocked(&near);
     assert_eq!(body["candidates"][0]["handle"], "person:zenith");
     let advice = body["how_to_proceed"].as_str().expect("advice");
-    let with_match = advice.replace(body["attempted"].as_str().unwrap(), "<handle>");
     assert!(advice.contains("add_entity"), "{advice}");
     assert!(
         !advice.contains("override_token"),
@@ -1556,10 +1555,9 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
         advice.contains("add_entity"),
         "must name the way through: {advice}"
     );
-    assert_eq!(
-        advice.replace("work:first-mix", "<handle>"),
-        with_match,
-        "the same instructions apply with an empty candidate list"
+    assert!(
+        !advice.contains("listed"),
+        "an empty list has no match to use: {advice}"
     );
 
     // Two deliberate steps, and it lands.
