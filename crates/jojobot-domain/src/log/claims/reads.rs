@@ -301,14 +301,9 @@ impl State {
 
     /// **A claim as a read serves it**: the handle it is homed on, the handles
     /// its edge, refs and sources point at, the fields this record wrote with
-    /// the marks composed to handles, the bags those keys were written under, and
-    /// whether a bot other than the thing's own first wrote it. `None` for a
-    /// record the State does not hold. The one projection of a claim: a capture
-    /// returns it after its batch is applied.
-    ///
-    /// **`written_by_another` reads the actor on the claim's first write.** A
-    /// write whose bot only a run names, through the sessions, reads `false`
-    /// here, which is "not known to be another bot's".
+    /// the marks composed to handles, and the bags those keys were written under.
+    /// `None` for a record the State does not hold. The one projection of a claim:
+    /// a capture returns it after its batch is applied.
     pub fn fact(&self, record: &RecordId) -> Option<memory::Fact> {
         #[cfg(test)]
         State::note_fact();
@@ -340,11 +335,6 @@ impl State {
                 .unwrap_or_else(|| value.clone());
             fields.insert(key.0, served);
         }
-        let edge = self.edge_of(claim);
-        let connection =
-            edge.as_ref().map(|edge| edge.shape) == Some(memory::EdgeShape::Connection);
-        let written_by_another =
-            connection && self.is_another_bots(&claim.home, held, &Default::default());
         Some(memory::Fact {
             id: FactId(claim.label.clone()),
             home: home.clone(),
@@ -359,8 +349,7 @@ impl State {
             inserted_at: claim.inserted_at,
             receipt: claim.receipt.clone(),
             app_stamp: claim.app.clone(),
-            written_by_another,
-            edge,
+            edge: self.edge_of(claim),
             fields,
             refs: claim.refs.iter().map(called).collect(),
             derived_from: (claim.derived_from.as_ref()).and_then(|source| self.address_of(source)),

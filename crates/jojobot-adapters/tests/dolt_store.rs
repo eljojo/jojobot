@@ -3461,9 +3461,9 @@ async fn another_sessions_seam_lands_on_a_testimony_section_in_the_real_store() 
 
 /// **A write keeps the writing bot as the id the bot is filed under**, not the
 /// handle it wore at the time (work: q-writer-identity-stable, rule 268). After
-/// two renames of the bot the claim still reads as the bot's own and its history
-/// names the bot under today's handle: a write that kept the handle it was made
-/// under would read as another's. The spelling of the stored column is not pinned
+/// two renames of the bot the claim's history names the bot under today's handle:
+/// a write that kept the handle it was made under would name one nobody wears.
+/// Paired with another bot's claim, which still names that bot. The spelling of the stored column is not pinned
 /// here: the claim rows stop (step 5c), and what the column held is what these
 /// reads prove (rule 289). The two older shapes this case once planted by SQL (a
 /// row that kept a handle the bot wore, a row that kept no bot) are rows only a
@@ -3531,34 +3531,15 @@ async fn a_write_keeps_the_writing_bot_as_the_id_it_is_filed_under() {
             .expect("not blocked");
     }
     let renamed = EntityId("bot:psi".into());
-    let read_back = |home: EntityId, id: jojobot_domain::memory::FactId| {
-        let memory = &reads;
-        async move {
-            memory
-                .recall(&home)
-                .expect("recall ok")
-                .into_iter()
-                .find(|fact| fact.id == id)
-                .expect("the claim is read")
-                .written_by_another
-        }
-    };
-    assert!(
-        !read_back(renamed.clone(), own.id.clone()).await,
-        "a bot's own claim reads as its own after two renames"
-    );
-    assert!(
-        read_back(renamed.clone(), others.id.clone()).await,
-        "another bot's claim still reads as another's"
-    );
-    let history = reads
-        .claim_history(&own.address())
-        .expect("the history reads");
-    assert_eq!(
-        history[0].bot,
-        Some(renamed.clone()),
-        "the history names the bot under the handle it wears now"
-    );
+    for (claim, writer) in [(&own, "bot:psi"), (&others, "bot:lisa")] {
+        let address = FactAddress::new(renamed.clone(), claim.id.clone());
+        let history = reads.claim_history(&address).expect("the history reads");
+        assert_eq!(
+            history[0].bot,
+            Some(EntityId(writer.into())),
+            "the history names the bot under the handle it wears now"
+        );
+    }
 }
 
 /// **A restart serves the lease it served.** A role is renewed several times, the server
@@ -4012,17 +3993,11 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         .expect("a claim another bot writes is not refused for a full room")
         .written()
         .expect("not blocked");
-    let read = memory.reads.recall(&milhouse).expect("recall ok");
-    let find = |id: &jojobot_domain::memory::FactId| {
-        read.iter()
-            .find(|f| &f.id == id)
-            .expect("the claim is read")
-            .clone()
+    let first_writer = || {
+        let history = memory.reads.claim_history(&foreign.address());
+        history.expect("the history reads")[0].bot.clone()
     };
-    assert!(
-        find(&foreign.id).written_by_another,
-        "read back as another bot's"
-    );
+    assert_eq!(first_writer().as_ref(), Some(&lisa));
     let own_two = || {
         let view = memory.reads.now();
         let thing = view.claims.resolve(milhouse.as_str()).expect("a thing");
@@ -4076,12 +4051,9 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("the owner may edit the claim");
-    let read = memory.reads.recall(&milhouse).expect("recall ok");
-    assert!(
-        read.iter()
-            .find(|f| f.id == foreign.id)
-            .expect("still there")
-            .written_by_another,
+    assert_eq!(
+        first_writer().as_ref(),
+        Some(&lisa),
         "an edit does not change who first wrote the claim"
     );
     assert!(own_two());

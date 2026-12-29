@@ -17,8 +17,8 @@ use crate::testing::*;
 /// **A bot renamed twice still reads its own thought as its own.** The thought
 /// is written under the handle the bot wore at the time and read after the bot
 /// has been renamed again. Paired with another bot's claim on the same home, which
-/// still reads as another's, so a store that called every claim its own would not
-/// pass.
+/// still names that bot, so a store that called every claim the home's own would
+/// not pass.
 pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &LogMemory) {
     let first = EntityId("bot:contract-identity-first".into());
     let second = EntityId("bot:contract-identity-second".into());
@@ -66,33 +66,21 @@ pub async fn a_bot_renamed_twice_still_reads_its_own_thought_as_its_own(store: &
             .with_written_by_bot(Some(other.clone())),
     )
     .await;
-    // **The capture returns the flag it computed**, so a receipt built from it
-    // cannot tell one bot it spent another's reserve.
-    assert!(
-        others.written_by_another && !own.written_by_another,
-        "the claims captured say whose they are: {own:?} {others:?}"
-    );
     rename(&second, &third).await;
 
     let read = store.recall(&third).await.expect("recall should succeed");
-    let find = |id: &FactId| read.iter().find(|f| &f.id == id).expect("read back");
-    assert!(
-        !find(&own.id).written_by_another,
-        "a bot's own thought reads as another's after the bot is renamed twice"
-    );
-    assert!(
-        find(&others.id).written_by_another,
-        "another bot's claim still reads as another's"
-    );
-    let history = store
-        .claim_history(&own.address())
-        .await
-        .expect("the history reads");
-    assert_eq!(
-        history[0].bot,
-        Some(third.clone()),
-        "the first write names its bot as the handle the bot wears now"
-    );
+    for (id, writer) in [(own.id, &third), (others.id, &other)] {
+        let claim = read.iter().find(|f| f.id == id).expect("read back");
+        let history = store
+            .claim_history(&claim.address())
+            .await
+            .expect("the history reads");
+        assert_eq!(
+            history[0].bot.as_ref(),
+            Some(writer),
+            "the first write names its bot as the handle the bot wears now"
+        );
+    }
     // The thought still faces the cap the bot set on itself.
     let refused = store
         .capture(

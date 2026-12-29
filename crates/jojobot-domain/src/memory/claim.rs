@@ -1322,19 +1322,6 @@ pub struct Fact {
     /// app-stamped claim in place.
     #[serde(default)]
     pub app_stamp: Option<crate::app::AppStamp>,
-    /// **Whether the store knows this claim was first written by a run of a
-    /// different bot than the thing it is filed on.**
-    ///
-    /// A claim that draws a `connection` edge on a bot's own handle is a thought
-    /// of that bot only if the bot wrote it, so a store that
-    /// reads such a claim says whether another bot did. It is worked out at the
-    /// read from the session of the claim's first write and the bot that run
-    /// belongs to, against the thing the read puts the claim on, and it is stored
-    /// nowhere. **`false` is "not known to be another bot's"**: a claim with no
-    /// recorded session, a session no run answers to, and every claim a store did
-    /// not look up all read `false` and count as the bot's own.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub written_by_another: bool,
     /// The typed edge this fact draws, if any. Read tolerantly: a cell the reader
     /// can't parse costs the edge, never the fact.
     pub edge: Option<Edge>,
@@ -1432,7 +1419,6 @@ impl Fact {
             inserted_at: None,
             receipt: None,
             app_stamp: None,
-            written_by_another: false,
             edge: None,
             fields: BTreeMap::new(),
             refs: Vec::new(),

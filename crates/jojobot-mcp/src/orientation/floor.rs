@@ -37,7 +37,6 @@ pub(crate) fn prospective_fact(
     let provenance = new.provenance.unwrap_or_default();
     Fact {
         app_stamp: None,
-        written_by_another: false,
         sets: Default::default(),
         reaching: Default::default(),
         field_links: Default::default(),

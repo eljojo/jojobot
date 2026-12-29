@@ -257,7 +257,6 @@ setters!(FactSetters for Fact {
     with_inserted_at => inserted_at: Option<Timestamp>,
     with_receipt => receipt: Option<Receipt>,
     with_app_stamp => app_stamp: Option<AppStamp>,
-    with_written_by_another => written_by_another: bool,
     with_edge => edge: Option<Edge>,
     with_fields => fields: BTreeMap<String, String>,
     with_refs => refs: Vec<EntityId>,

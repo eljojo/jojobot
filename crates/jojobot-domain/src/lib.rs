@@ -22,6 +22,5 @@ pub mod teaching;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod text;
-pub mod trust;
 pub mod usage;
 pub mod voucher;

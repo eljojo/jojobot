@@ -742,9 +742,8 @@ pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anythi
 
 /// **A claim carries the bot that wrote it, recorded at the write**, so a read
 /// of the claim finds the author where the run behind it has no row. The claim
-/// below names a run no row answers to: it reads as another bot's all the same,
-/// and its first write names the bot. Paired with the home's own claim, which
-/// reads as its own.
+/// below names a run no row answers to, and its first write names the bot all the
+/// same. Paired with the home's own claim, whose first write names the home.
 pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_row(
     store: &LogMemory,
 ) {
@@ -763,21 +762,13 @@ pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_ro
     let others = capture(store, claim(&beta, "the battery is flat")).await;
     let own = capture(store, claim(&alpha, "the fern needs water")).await;
 
-    let read = store.recall(&alpha).await.expect("recall should succeed");
-    let find = |id: &FactId| read.iter().find(|f| &f.id == id).expect("read back");
-    assert!(
-        find(&others.id).written_by_another,
-        "another bot's claim reads as another's with no row behind its run"
-    );
-    assert!(
-        !find(&own.id).written_by_another,
-        "the home's own claim reads as its own"
-    );
-    let first = store
-        .claim_history(&others.address())
-        .await
-        .expect("the history reads");
-    assert_eq!(first[0].bot, Some(beta), "the first write names its bot");
+    for (claim, writer) in [(others, beta), (own, alpha)] {
+        let first = store
+            .claim_history(&claim.address())
+            .await
+            .expect("the history reads");
+        assert_eq!(first[0].bot, Some(writer), "the first write names its bot");
+    }
 }
 
 /// **The names of the cases the memory contract lists**, in the order it runs them, each as
