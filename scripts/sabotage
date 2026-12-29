@@ -355,6 +355,25 @@ class Stop:
         self.code = 128 + number
         self.kill_child()
 
+    def listen(self, *numbers):
+        # Python runs a handler on the main thread alone, between its steps. A
+        # signal that another thread takes, or that lands as the main thread
+        # enters a blocking read or wait, is not acted on until that call returns.
+        # The byte written for each signal wakes a thread that acts on it now.
+        reading, writing = os.pipe()
+        os.set_blocking(writing, False)
+        signal.set_wakeup_fd(writing, warn_on_full_buffer=False)
+        for number in numbers:
+            signal.signal(number, self.request)
+
+        def relay():
+            while True:
+                for number in os.read(reading, 64):
+                    if number in numbers:
+                        self.request(number, None)
+
+        threading.Thread(target=relay, daemon=True).start()
+
     def kill_child(self):
         if self.child is not None:
             self.kill_tree(self.child)
@@ -465,8 +484,7 @@ def owned_runner(command, parent=0):
     # This fresh subreaper has no caller-owned children. Finish its cleanup
     # before exiting, so the outer tool restores only after owned writers stop.
     stop = Stop(runner_owner=True)
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(number, stop.request)
+    stop.listen(signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     finished = threading.Event()
     try:
         if parent:
@@ -688,8 +706,7 @@ def main(argv):
     # A timeout can forward the same signal more than once. Raising in the
     # handler lets the second one interrupt copyfile in the finally below.
     stop = Stop()
-    for asked in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(asked, stop.request)
+    stop.listen(signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
     finished = threading.Event()
 

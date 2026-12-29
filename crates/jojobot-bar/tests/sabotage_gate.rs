@@ -484,6 +484,8 @@ elif case in ('parent', 'timeout'):
     rows = [(phase, signal.SIGTERM, False) for phase in ('waiting', 'running', 'probe')]
 elif case == 'repeat':
     rows = [('running', signal.SIGTERM, False)]
+elif case == 'off_main':
+    rows = [('running', number, False) for number in (signal.SIGTERM, signal.SIGINT)]
 elif case == 'pipes':
     rows = [('pipe', number, group) for number in (signal.SIGTERM, signal.SIGINT)
             for group in (False, True)]
@@ -505,6 +507,8 @@ elif case == 'exited_runner':
 elif case == 'exited_probe_runner':
     rows = [('probe_exits', None, False)]
 victims = ('command', 'nearest', 'outermost') if case in ('escaped_runner', 'escaped_probe_runner') else ('command',)
+if case == 'off_main':
+    victims = ('tool', 'owner')
 for attempt, (phase, number, group, victim) in enumerate(
         (phase, number, group, victim) for phase, number, group in rows for victim in victims):
     with tempfile.TemporaryDirectory() as folder:
@@ -585,6 +589,20 @@ for attempt, (phase, number, group, victim) in enumerate(
                     assert victim == 'command' or killed != command_pid
                     print(f'kill {victim}: command={command_pid}, owners={owners}, target={killed}', flush=True)
                     os.kill(killed, number)
+                elif case == 'off_main':
+                    # The kernel may give a signal to any thread of a process, and a
+                    # main thread blocked in a read or a wait is not woken by it.
+                    signalled = child.pid
+                    if victim == 'owner':
+                        signalled = int(pathlib.Path(f'/proc/{child.pid}/task/{child.pid}/children')
+                            .read_text().split()[0])
+                        groups.add(signalled)
+                    def others():
+                        return [int(t) for t in os.listdir(f'/proc/{signalled}/task') if int(t) != signalled]
+                    wait_for(others)
+                    # Let the main thread return to its blocking call.
+                    time.sleep(0.5)
+                    os.kill(max(others()), number)
                 elif case not in ('timeout', 'escaped_timeout'):
                     (os.killpg if group else os.kill)(child.pid, number)
                 if case == 'repeat':
@@ -592,7 +610,11 @@ for attempt, (phase, number, group, victim) in enumerate(
                     os.kill(child.pid, signal.SIGINT)
                     wait_for(lambda: (root/'repeat-handled').exists() or child.poll() is not None)
                     (root/'continue-restore').touch()
-                out, err = child.communicate(timeout=8)
+                try:
+                    out, err = child.communicate(timeout=8)
+                except subprocess.TimeoutExpired:
+                    raise AssertionError(f'the tool did not end: {case} {phase} signal {number} '
+                                         f'group {group} to {victim}')
                 expected = (1 if number is None else
                             124 if case in ('timeout', 'escaped_timeout') else 128 + number)
                 if case == 'exited_probe_runner':
@@ -604,6 +626,9 @@ for attempt, (phase, number, group, victim) in enumerate(
                 elif case == 'escaped_probe_runner':
                     # The green run's own exit stands; the probe only reports.
                     expected = 0
+                elif case == 'off_main' and victim == 'owner':
+                    # Only the runner stopped, with no test count, so the tool refuses a verdict.
+                    expected = 2
             assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
             assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
             assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
@@ -653,6 +678,12 @@ fn a_stopped_sabotage_restores_after_its_timeout_group_is_terminated() {
 #[test]
 fn a_stopped_sabotage_restores_after_each_direct_signal() {
     stopped_sabotage("signals");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_stopped_sabotage_restores_when_a_signal_lands_off_its_main_thread() {
+    stopped_sabotage("off_main");
 }
 
 #[test]
