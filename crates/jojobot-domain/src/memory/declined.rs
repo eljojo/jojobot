@@ -63,6 +63,7 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("ReceiptWithoutSettling", Change),
     ("RefusalForFoldMoves", Change),
     ("RemapsShippedWord", Change),
+    ("RenameWouldMoveTheSettings", Change),
     ("RenameWouldUnseatTheOperator", Change),
     ("RepeatsShipped", Change),
     ("RoleFieldGuarded", Change),

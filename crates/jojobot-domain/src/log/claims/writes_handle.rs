@@ -440,12 +440,11 @@ impl Writes {
                 .now
                 .handle(&plan.survivor)
                 .unwrap_or_else(|| request.survivor.clone());
-            let settings = turn.now.resolve(memory::INSTANCE_RECORD);
-            if settings.is_some() && turn.now.resolve(request.folded.as_str()) == settings {
+            let settings = turn.now.settings_record();
+            if settings.is_some() && turn.now.resolved_object(&request.folded) == settings {
                 let say = format!(
-                    "'{}' holds the instance's settings, so folding it into another thing would \
-                     leave them where nobody can write who the operator is. Fold the other thing \
-                     into it instead",
+                    "'{}' holds the instance's settings, so it cannot be folded into another \
+                     thing. Fold the other thing into it instead",
                     request.folded
                 );
                 let code = "MergeWouldMoveTheSettings";

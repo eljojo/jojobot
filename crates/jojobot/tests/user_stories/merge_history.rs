@@ -271,3 +271,52 @@ async fn a_merge_that_would_move_the_settings_is_refused() {
     s.merge_entities("topic:theta", "topic:instance", "entered twice", None)
         .await;
 }
+
+/// **The settings record keeps its handle.** Who may write the operator is read
+/// from the record that holds the settings, so no rename or retype moves it.
+#[tokio::test]
+async fn a_rename_of_the_settings_record_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    for to in ["topic:kappa", "thing:kappa"] {
+        let rename = json!({"handle": "topic:instance", "to": to});
+        let refused = s.refused("rename_entity", rename).await;
+        let said = refused.json();
+        assert_eq!(said["refusal_code"], "RenameWouldMoveTheSettings", "{said}");
+    }
+}
+
+/// **A log that already holds a rename of the settings record keeps its guards.**
+#[tokio::test]
+async fn a_renamed_settings_record_stays_guarded() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("topic:omega", "Omega").await;
+    story
+        .rename_past_the_guard("topic:instance", "topic:kappa")
+        .await;
+
+    let write = json!({"subject": "topic:kappa", "content": "who posts",
+                       "sets": {"operator_posters": "bot:otto"}});
+    let said = s.refused("capture", write).await.json();
+    assert_eq!(said["refusal_code"], "KeyNotYours", "{said}");
+
+    let merge =
+        json!({"duplicate": "topic:kappa", "survivor": "topic:omega", "reason": "entered twice"});
+    let said = s.refused("merge_entities", merge).await.json();
+    assert_eq!(said["refusal_code"], "MergeWouldMoveTheSettings", "{said}");
+}
+
+/// **A log that already holds a merge of the settings record guards the survivor.**
+#[tokio::test]
+async fn a_merged_settings_record_stays_guarded() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("topic:theta", "Theta").await;
+    story
+        .merge_listing_no_claims("topic:instance", "topic:theta")
+        .await;
+
+    let write = json!({"subject": "topic:theta", "content": "who posts",
+                       "sets": {"operator_posters": "bot:otto"}});
+    let said = s.refused("capture", write).await.json();
+    assert_eq!(said["refusal_code"], "KeyNotYours", "{said}");
+}

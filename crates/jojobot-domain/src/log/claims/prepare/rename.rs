@@ -80,6 +80,17 @@ impl RenameRequest {
         if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
             return Err(refused);
         }
+        let settings = state.settings_record();
+        if settings.is_some() && state.resolved_object(from) == settings {
+            let now = state.canonical_handle(from.as_str());
+            if to != now.as_ref().unwrap_or(from) {
+                let say = format!(
+                    "'{from}' holds the instance's settings, which are found by its handle, so \
+                     it cannot be renamed or retyped"
+                );
+                return Err(memory::decline("RenameWouldMoveTheSettings", to, say).into());
+            }
+        }
         if to.kind() != Some(EntityKind::PERSON) && state.is_the_operator(from, declared) {
             let say = format!(
                 "'{from}' is the instance's operator, and the operator is a person, so moving it out \
@@ -100,7 +111,7 @@ impl State {
         who: &EntityId,
         declared: &[DeclaredType],
     ) -> bool {
-        let Some(instance) = self.resolve(crate::memory::INSTANCE_RECORD) else {
+        let Some(instance) = self.settings_record() else {
             return false;
         };
         let held = self.fields_served(instance, declared);

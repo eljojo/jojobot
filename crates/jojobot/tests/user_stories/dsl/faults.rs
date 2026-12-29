@@ -149,6 +149,40 @@ impl Story {
             .await;
     }
 
+    /// **A new handle within a kind**, planted past the verbs: the old handle is
+    /// retired and the new one bound, whatever the verb would answer.
+    pub async fn rename_past_the_guard(&self, from: &str, to: &str) {
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::claims::import::live;
+
+        let harness = &self
+            .stack
+            .as_ref()
+            .expect("a story over the log stages its claims")
+            .harness;
+        let object = harness.read_claims(|state| {
+            state
+                .resolve(from)
+                .unwrap_or_else(|| panic!("the thing to rename is there: {from}"))
+                .clone()
+        });
+        let retired = ClaimEvent::AddressRetired {
+            object: object.clone(),
+            address: from.to_string(),
+            day: jiff::Timestamp::now()
+                .to_zoned(jiff::tz::TimeZone::UTC)
+                .date(),
+        };
+        let bound = ClaimEvent::AddressBound {
+            object,
+            address: to.to_string(),
+        };
+        let at = jiff::Timestamp::now();
+        harness
+            .submit_events(vec![live(retired, at, None), live(bound, at, None)])
+            .await;
+    }
+
     /// **A merge that lists none of the claims of the thing it folds**: `folded`
     /// now leads to `survivor`, and no event says where its claims went.
     pub async fn merge_listing_no_claims(&self, folded: &str, survivor: &str) {

@@ -34,6 +34,11 @@ impl<'a> Chart<'a> {
         }
     }
 
+    /// Whether `object` holds the instance's settings.
+    pub(in crate::log::claims) fn holds_the_settings(&self, object: &ObjectId) -> bool {
+        self.state.settings_record() == Some(object)
+    }
+
     /// **The one handle an identity answers to**: whichever spelling it was
     /// reached by, a thing and the thing it was merged into give one answer. A
     /// spelling nothing holds is its own.

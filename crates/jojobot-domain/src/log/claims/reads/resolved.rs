@@ -39,6 +39,12 @@ impl State {
         Some(object)
     }
 
+    /// **The thing that holds the instance's settings.** It is found through a handle the record
+    /// wore and through a merge, so a log that renamed or folded it still answers.
+    pub(in crate::log::claims) fn settings_record(&self) -> Option<&ObjectId> {
+        self.resolved_object(&EntityId(crate::memory::INSTANCE_RECORD.into()))
+    }
+
     /// **The member a number under a collection names**, the collection read by the
     /// same walk, so a nested address and a collection that was renamed both name
     /// it. `None` for a spelling that is no number, a collection that numbers no

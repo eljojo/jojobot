@@ -63,6 +63,11 @@ impl Asked<'_> {
         held.get(key).is_some_and(|value| !value.trim().is_empty())
     }
 
+    /// By the handle too, for the write that makes the record.
+    fn on_the_settings(&self) -> bool {
+        self.thing.as_str() == INSTANCE_RECORD || self.chart.holds_the_settings(self.home)
+    }
+
     fn may(&self, key: &str) -> (Who, String) {
         let thing = self.thing;
         let anyone = || (Who::Anyone, String::new());
@@ -78,7 +83,7 @@ impl Asked<'_> {
                 let (bots, say) = memory::who_may_place(thing, &self.lineage());
                 (Who::Only(bots), say)
             }
-            OPERATOR | OPERATOR_POSTERS if thing.as_str() != INSTANCE_RECORD => anyone(),
+            OPERATOR | OPERATOR_POSTERS if !self.on_the_settings() => anyone(),
             // Any bot names the operator while nobody does.
             OPERATOR if !self.holds(OPERATOR) => anyone(),
             OPERATOR | OPERATOR_POSTERS => only(
