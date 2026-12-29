@@ -28,7 +28,9 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     let report = EntityId("bot:contract-operator-report".into());
     let other = EntityId("bot:contract-operator-other".into());
     let leaf = EntityId("bot:contract-operator-underling".into());
+    let assistant = EntityId(crate::memory::ASSISTANT.into());
     ensure(store, &record).await;
+    ensure(store, &assistant).await;
     for (id, name) in [
         (&spare, "Spare Carrier"),
         (&second, "Second Courier"),
@@ -105,10 +107,27 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
         .expect("nothing blocks it");
     assert_eq!(held_on(record.clone()).await, Some(one.to_string()));
 
-    // ── a head appears: report reports to head, and head reports to none ────
+    // ── a head appears: the top of the assistant's chain ────────────────────
     //
+    // The assistant and report both report to head, and head reports to none.
     // Leaf reports to report, so report has a report of its own and still has a
     // manager above it: it is not the head.
+    let placed = capture(
+        store,
+        state(
+            build_new_fact(
+                assistant.clone(),
+                "the assistant reports to head",
+                date(2026, 10, 3),
+            )
+            .with_fields(
+                [(crate::memory::REPORTS_TO.to_string(), head.to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
+    )
+    .await;
     for (who, to, said) in [
         (&report, &head, "report reports to head"),
         (&leaf, &report, "leaf reports to report"),
@@ -270,4 +289,15 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
             .any(|entity| entity.id == second && entity.merged_into.is_none()),
         "the duplicate is still its own thing"
     );
+
+    // The cases after this one share the store, so the assistant reports to
+    // nobody again.
+    let unplaced =
+        build_fact_patch().with_clear_fields(vec![crate::memory::REPORTS_TO.to_string()]);
+    store
+        .update_fact(&placed.address(), unplaced, &head)
+        .await
+        .expect("the head takes the assistant's manager off")
+        .written()
+        .expect("nothing blocks the head");
 }
