@@ -740,6 +740,28 @@ mod tests {
     use crate::memory::testing::*;
     use serde_json::json;
 
+    /// **The floor counts the lines that hold nothing**: a run fills them, so
+    /// their keys are in the answer before it does.
+    #[test]
+    fn a_floor_counts_the_keys_that_hold_nothing() {
+        let null = serde_json::Value::Null;
+        let instance = crate::orientation::instance_zone::instance_zone_from(&Default::default());
+        let handler = handler();
+        let lines = [null.clone(), null.clone(), null];
+        let mut boot = boot_of(handler.clock(), &[], None, lines, instance);
+
+        for key in ["identity", "session", "carried_session", "clock"] {
+            let before = boot.floor();
+            let held = boot.core.as_object_mut().and_then(|core| core.remove(key));
+            assert_eq!(held, Some(serde_json::Value::Null), "{key}");
+            assert_eq!(
+                before - boot.floor(),
+                format!(",\"{key}\":null").len(),
+                "{key} is counted"
+            );
+        }
+    }
+
     /// **Only a named boot is told it is over the ceiling.** One unscoped skill
     /// heavier than the ceiling lifts both floors past it.
     #[tokio::test]
