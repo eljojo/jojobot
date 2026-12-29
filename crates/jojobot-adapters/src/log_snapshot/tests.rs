@@ -517,6 +517,34 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
     );
 }
 
+/// **A snapshot says what it cost**: the bytes it encoded to and how long the encode took. The
+/// memory report reads both from the server's own log.
+#[tokio::test]
+async fn a_snapshot_says_its_size_and_the_time_its_encode_took() {
+    use tracing::instrument::WithSubscriber;
+    // With the scoped subscriber as the only one, a case on another thread that reaches the
+    // line first caches it as disabled.
+    crate::log_capture::log_sink();
+    let captured = crate::log_capture::Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(captured.clone())
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let log = InMemoryLog::default();
+    take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    let said = captured.text();
+    let stored = log.load_snapshot().await.unwrap().unwrap();
+    let size = format!("encoded_bytes={} ", stored.serialized_length);
+    assert!(
+        said.contains(&size) && said.contains("encode_ms="),
+        "{said}"
+    );
+}
+
 /// The same snapshot path stores and restores through the real writer/log port.
 #[tokio::test]
 async fn snapshot_boot_restores_both_families_from_the_real_store() {

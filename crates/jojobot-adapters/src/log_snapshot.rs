@@ -25,6 +25,13 @@ pub(crate) fn encode(memory: &Memory) -> Result<Vec<u8>, LogError> {
         .map_err(unreadable)
 }
 
+/// The blob, and the milliseconds that its encode took.
+fn encode_timed(memory: &Memory) -> Result<(Vec<u8>, u64), LogError> {
+    let began = std::time::Instant::now();
+    let blob = encode(memory)?;
+    Ok((blob, began.elapsed().as_millis() as u64))
+}
+
 /// The process-wide count tests and foreign-shape boot tests share this lock.
 #[cfg(test)]
 pub(crate) static FINGERPRINT_SKIPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -257,8 +264,8 @@ pub async fn boot(log: &dyn LogStore) -> Result<(Memory, Position), LogError> {
     let mut covered = restored_at;
     if skip.is_some() && memory.position != Position(0) {
         let now = jiff::Timestamp::now();
-        let published = match encode(&memory) {
-            Ok(blob) => publish(log, validity, blob, memory.position, checksum, now).await,
+        let published = match encode_timed(&memory) {
+            Ok(encoded) => publish(log, validity, encoded, memory.position, checksum, now).await,
             Err(error) => Err(error),
         };
         match published {
@@ -289,10 +296,10 @@ pub(crate) async fn take(
             .ok_or_else(|| LogError::Store(format!("no batch of the log ends at {}", covered.0)))?,
     };
     // Off the executor: the memory of a served log takes a long time to encode.
-    let blob = tokio::task::spawn_blocking(move || encode(&memory))
+    let encoded = tokio::task::spawn_blocking(move || encode_timed(&memory))
         .await
         .map_err(unreadable)??;
-    publish(log, validity, blob, covered, checksum, at).await
+    publish(log, validity, encoded, covered, checksum, at).await
 }
 
 /// Leave a snapshot on a log no process serves, for a case.
@@ -307,7 +314,7 @@ pub async fn take_snapshot(log: &dyn LogStore, at: jiff::Timestamp) -> Result<Po
 async fn publish(
     log: &dyn LogStore,
     validity: Validity,
-    blob: Vec<u8>,
+    (blob, encode_ms): (Vec<u8>, u64),
     covered_position: Position,
     batch_checksum: [u8; 32],
     at: jiff::Timestamp,
@@ -325,6 +332,13 @@ async fn publish(
         serialized_length: blob.len() as u64,
         blob,
     };
+    // The memory report reads these two keys from the server's log. Said here, on the
+    // caller's task: the encode can run on a blocking thread.
+    tracing::info!(
+        encoded_bytes = snapshot.blob.len(),
+        encode_ms,
+        "served State encoded"
+    );
     log.store_snapshot(&snapshot).await
 }
 

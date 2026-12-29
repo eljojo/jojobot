@@ -1055,9 +1055,8 @@ fn second_boot(state: Scratch) -> Scratch {
     state
 }
 
-/// **How long each snapshot held the State**, which is how long a write waits, read from
-/// everything the server said up to its stop: the served State is encoded while it serves or
-/// as it stops, never before the ready line. Answers how many there were.
+/// **How long each snapshot took to encode**, and its size, read from everything the server
+/// said up to its stop. Answers how many there were.
 fn record_encodes(when: &str, seen: &[String]) -> usize {
     let encodes: Vec<&str> = seen
         .iter()
@@ -1512,7 +1511,7 @@ async fn the_servers_memory_after_a_replayed_day() {
     let (state, seen) = served.stopped();
     assert!(
         record_encodes("day", &seen) > 0,
-        "the day ended with no line that says how long a snapshot held the State"
+        "the day ended with no line that says how long a snapshot took to encode"
     );
     let shape_after = shape_of(&state).await;
     record(&shape_line("after the day", &shape_after));
