@@ -472,15 +472,14 @@ mod tests {
         );
 
         // **Changing the operator once one is named is the head of the chart's**,
-        // so otto is given a report and nothing above it.
+        // so the assistant is put under otto.
         let head = as_bot(&jojobot, "otto");
         make_bot(&jojobot, "assistant").await;
-        ensure(&jojobot, "bot:omega").await;
         capture_as(
             &jojobot,
             &as_bot(&jojobot, "assistant"),
             with_args(
-                capture_args("bot:omega", "omega reports to otto"),
+                capture_args("bot:assistant", "who heads the chart"),
                 json!({"sets": {"reports_to": "bot:otto"}}),
             ),
         )

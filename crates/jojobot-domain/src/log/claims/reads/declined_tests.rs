@@ -147,8 +147,16 @@ fn a_child_of_a_thing_in_a_loop_is_under_its_own_parent_alone() {
 #[test]
 fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
     let (alpha, beta, gamma, delta) = ("bot:alpha", "bot:beta", "bot:gamma", "bot:delta");
-    let mut state = state_of(&[alpha, beta, gamma, delta].map(|bot| ("bot", bot)), &[]);
-    for (bot, manager) in [(beta, alpha), (gamma, alpha), (delta, beta)] {
+    let mut state = state_of(
+        &[alpha, beta, gamma, delta, "bot:assistant"].map(|bot| ("bot", bot)),
+        &[],
+    );
+    for (bot, manager) in [
+        (beta, alpha),
+        (gamma, alpha),
+        (delta, beta),
+        ("bot:assistant", alpha),
+    ] {
         let placed = format!("{bot}/f1");
         for event in [
             created(&placed, claim("f1", bot, "placed", 1)),
@@ -157,8 +165,8 @@ fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
             state.apply(&stamped(None, None, event));
         }
     }
-    let head = [EntityId(alpha.into())];
-    assert_eq!(state.chart_heads(false), head);
+    let head = EntityId(alpha.into());
+    assert_eq!(state.chart_head(), head);
     for (folded, survivor) in [(beta, gamma), (gamma, beta)] {
         let merge = ClaimEvent::ObjectsMerged {
             folded: object(folded),
@@ -169,10 +177,7 @@ fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
         state.apply(&stamped(None, None, merge));
     }
     assert_eq!(state.merge_loops().len(), 2);
-    assert_eq!(
-        [true, false].map(|live| state.chart_heads(live)),
-        [head.clone(), head]
-    );
+    assert_eq!(state.chart_head(), head);
 }
 
 /// **A role merged twice into one thing is no loop.**

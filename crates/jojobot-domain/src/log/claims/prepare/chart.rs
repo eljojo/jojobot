@@ -7,7 +7,7 @@
 //! writers are the bots that first wrote one of its records, as the state
 //! records them; a run no bot is known for names nobody.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::super::{ObjectId, Record, RunId, State};
 use crate::memory::{
@@ -95,34 +95,21 @@ impl<'a> Chart<'a> {
         })
     }
 
-    /// **The bots that head the chart**: each manager something reports to that
-    /// has no manager of its own; the `live` reading leaves archived things out.
-    /// One whose merges lead back to where they began heads nothing: a merge took
-    /// its manager along.
-    pub(in crate::log::claims) fn heads(&self, live: bool) -> Vec<EntityId> {
-        let counts = |o: &ObjectId| !live || self.state.object(o).is_some_and(|b| !b.archived);
-        let managers: BTreeSet<EntityId> = self
-            .state
-            .standing_objects()
-            .filter(|object| counts(object))
-            .filter_map(|object| {
-                self.held_by(object)
-                    .get(REPORTS_TO)
-                    .and_then(|value| memory::manager_in(value))
-            })
-            .collect();
-        managers
-            .into_iter()
-            .filter(|manager| !live || self.state.resolve(manager.as_str()).is_some_and(counts))
-            .filter(|manager| {
-                let bot = self.state.resolve(manager.as_str());
-                bot.is_none_or(|bot| self.state.writable(bot).is_ok())
-            })
-            .filter(|manager| self.chain_above(manager).is_empty())
-            .collect()
+    /// **The head of the instance**: the topmost bot on the assistant's own
+    /// `reports_to` chain that is not archived, and the assistant with no such
+    /// bot above it. No bot climbs above it by its own act (rule 535).
+    pub(in crate::log::claims) fn head(&self) -> EntityId {
+        let assistant = self.canonical(&EntityId(memory::ASSISTANT.to_string()));
+        let stands = |bot: &EntityId| {
+            let object = self.state.resolve(bot.as_str());
+            let body = object.and_then(|object| self.state.object(object));
+            body.is_some_and(|body| !body.archived)
+        };
+        let above = self.chain_above(&assistant);
+        above.into_iter().filter(stands).last().unwrap_or(assistant)
     }
 
-    /// **Who archives or restores, and who merges a bot.** A bot: itself, a bot above it or a
+    /// **Who archives or restores, and who merges a bot.** A bot: itself, a bot above it or the
     /// head of the chart, and the assistant where nobody is above it. Anything else answers to
     /// the role rule. `act` is what the refusal says was tried.
     pub(in crate::log::claims) fn refuses_archive_or_restore(
@@ -132,7 +119,7 @@ impl<'a> Chart<'a> {
         act: &str,
     ) -> Option<memory::MemoryError> {
         if handle.kind() != Some(memory::EntityKind::BOT) {
-            return self.refuses_role_change(handle, caller, act, true);
+            return self.refuses_role_change(handle, caller, act);
         }
         let bot = self.canonical(handle);
         let above = self.chain_above(&bot);
@@ -141,7 +128,7 @@ impl<'a> Chart<'a> {
             allowed.push(EntityId(memory::ASSISTANT.to_string()));
         }
         allowed.extend(above);
-        allowed.extend(self.heads(true));
+        allowed.push(self.head());
         allowed.sort();
         allowed.dedup();
         (!allowed.contains(&self.canonical(caller))).then(|| {
@@ -151,47 +138,29 @@ impl<'a> Chart<'a> {
         })
     }
 
-    /// **A role object is changed only by its owner or a head of the chart.**
+    /// **A role object is changed only by its owner or the head of the chart.**
     pub(in crate::log::claims) fn refuses_role_change(
         &self,
         handle: &EntityId,
         caller: &EntityId,
         act: &str,
-        live: bool,
     ) -> Option<memory::MemoryError> {
         if handle.kind() != Some(memory::EntityKind::ROLE) {
             return None;
         }
         let role = self.state.entity(handle)?;
-        let heads = self.heads(live);
-        if role.parent.as_ref() == Some(caller) || heads.contains(caller) {
+        let head = self.head();
+        if role.parent.as_ref() == Some(caller) || head == *caller {
             return None;
         }
-        let mut allowed: Vec<_> = role.parent.into_iter().collect();
-        allowed.extend(heads);
+        let mut allowed: Vec<_> = role.parent.into_iter().chain([head]).collect();
+        allowed.dedup();
         let names: Vec<_> = allowed.iter().map(EntityId::as_str).collect();
-        let (say, fix_by) = match names.is_empty() {
-            true => (
-                format!(
-                    "this role object has no parent and the chart has no head, so no bot may \
-                     {act}. A person has to decide"
-                ),
-                memory::FixBy::Person,
-            ),
-            false => (
-                format!(
-                    "only the bot this role object belongs to or a bot heading the chart may \
-                     {act}: {}",
-                    names.join(", ")
-                ),
-                memory::FixBy::Change,
-            ),
-        };
-        Some(
-            memory::decline("HandleDeclined", handle, say)
-                .fixed_by(fix_by)
-                .into(),
-        )
+        let say = format!(
+            "only the bot this role object belongs to or the bot heading the chart may {act}: {}",
+            names.join(", ")
+        );
+        Some(memory::decline("HandleDeclined", handle, say).into())
     }
 
     /// **The bots a ceiling of `subject` binds**: on a thread, those that kept a thought in it, one
@@ -267,8 +236,8 @@ impl<'a> Chart<'a> {
 }
 
 impl State {
-    /// **The bots that head the chart**, for whoever asks outside a write ([`Chart::heads`]).
-    pub fn chart_heads(&self, live: bool) -> Vec<EntityId> {
-        Chart::new(self, &self.declared_types(), &Default::default()).heads(live)
+    /// **The head of the instance**, for whoever asks outside a write ([`Chart::head`]).
+    pub fn chart_head(&self) -> EntityId {
+        Chart::new(self, &self.declared_types(), &Default::default()).head()
     }
 }

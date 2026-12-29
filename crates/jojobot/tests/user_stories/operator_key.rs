@@ -7,10 +7,9 @@
 //! closed: an instance needs one somehow, and a wrong first write needs a fix.
 //!
 //! **While nobody is named, any bot may name the operator. Once somebody is,
-//! only the bot that heads the chart may change it or take it off.** A bot heads
-//! the chart when nothing is above it and something reports to it. With nobody
-//! at the head, a held value is changed by nobody, and the refusal says what
-//! makes a head.
+//! only the bot that heads the chart may change it or take it off.** The head is
+//! the topmost bot on the assistant's own `reports_to` chain that is not
+//! archived, and the assistant itself with no such bot above it.
 //!
 //! **Every refusal here sits beside the positive it depends on**, in the same
 //! story: the same call from the head lands, so a build that refused every write
@@ -20,6 +19,7 @@
 
 use serde_json::json;
 
+use super::chart::reporting_to;
 use super::dsl::Story;
 
 fn naming(operator: &str) -> serde_json::Value {
@@ -52,20 +52,18 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
         .await
         .says("\"operator\":\"person:lisa\"");
 
-    // ── named, and nobody heads the chart: nobody changes it ────────────────
-    //
-    // The refusal says what makes a head, so the way forward is in it.
+    // ── named: the assistant heads the chart, so only it changes it ──────────
     nelson
         .refused("capture", naming("person:milhouse"))
         .await
         .says("\"wrote\":false")
         .says("operator")
-        .says("chart");
+        .says("bot:assistant");
     s.call("recall", json!({"subject": "topic:instance"}))
         .await
         .says("\"operator\":\"person:lisa\"");
 
-    // ── a head appears: marge, the coordinator, has a report and no manager ─
+    // ── marge takes the head: the assistant reports to marge ────────────────
     let assistant = story.as_bot("bot:assistant").await;
     assistant
         .call(
@@ -89,6 +87,9 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
                 "provenance": "testimony", "sets": {"reports_to": "bot:patty"},
             }),
         )
+        .await;
+    assistant
+        .call("capture", reporting_to("bot:assistant", "bot:marge"))
         .await;
     patty
         .refused("capture", naming("person:milhouse"))
@@ -252,54 +253,6 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
         )
         .await;
     s.call("recall", json!({"subject": "thing:handcart"}))
-        .await
-        .says("\"operator\":\"person:milhouse\"");
-}
-
-/// "I retired one of the helpers. Is its manager still the coordinator?"
-///
-/// **A report held by an archived bot still makes its manager the head.** The
-/// guard in the write and the guard the stores run read the chart the same way:
-/// archiving a bot takes it out of the lists, not out of the chart. Nelson's only
-/// report is archived, and nelson still changes the operator; a bot with no report
-/// does not, beside it.
-#[tokio::test]
-async fn a_report_held_by_an_archived_bot_still_makes_its_manager_the_head() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:lisa", "Lisa").await;
-    s.add("person:milhouse", "Milhouse").await;
-    for bot in ["nelson", "bart", "ralph"] {
-        s.add(&format!("bot:{bot}"), bot).await;
-    }
-    let nelson = story.as_bot("bot:nelson").await;
-    let ralph = story.as_bot("bot:ralph").await;
-    s.call("capture", naming("person:lisa")).await;
-
-    let assistant = story.as_bot("bot:assistant").await;
-    assistant
-        .call(
-            "capture",
-            json!({
-                "subject": "bot:bart", "content": "bart reports to nelson",
-                "provenance": "testimony", "sets": {"reports_to": "bot:nelson"},
-            }),
-        )
-        .await;
-    assistant
-        .call(
-            "archive_entity",
-            json!({"handle": "bot:bart", "reason": "retired"}),
-        )
-        .await;
-
-    // The bot without a report is refused, and the one whose only report is
-    // archived changes the operator.
-    ralph
-        .refused("capture", naming("person:milhouse"))
-        .await
-        .says("\"wrote\":false");
-    nelson.call("capture", naming("person:milhouse")).await;
-    s.call("recall", json!({"subject": "topic:instance"}))
         .await
         .says("\"operator\":\"person:milhouse\"");
 }

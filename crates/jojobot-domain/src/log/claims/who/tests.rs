@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::*;
 use crate::actor::Actor;
 use crate::log::claims::State;
-use crate::log::claims::tests::{Thing, apply, claim, created, object, state_of, write};
+use crate::log::claims::tests::{Thing, apply, body, claim, created, object, state_of, write};
+use crate::log::claims::{ClaimEvent, ObjectBody};
 use crate::memory::{
     CLAIMS_ROLE, MAX_CHAIN, RULE_SEATS, THOUGHT_BODY_CAP, marked_stored_handle, named_in,
 };
@@ -140,20 +141,20 @@ fn each_key_says_who_may_write_it() {
         // Nobody puts a bot under itself or under one of its reports.
         (ALPHA, REPORTS_TO, GAMMA, false, nobody.clone()),
         (GAMMA, REPORTS_TO, GAMMA, false, nobody.clone()),
-        // The operator is moved by the heads.
+        // The operator is moved by the head, at the top of the assistant's chain.
         (
             INSTANCE_RECORD,
             OPERATOR,
             "person:milhouse",
             false,
-            vec![ALPHA, OMEGA],
+            vec![ASSISTANT],
         ),
         (
             INSTANCE_RECORD,
             OPERATOR_POSTERS,
             BETA,
             false,
-            vec![ALPHA, OMEGA],
+            vec![ASSISTANT],
         ),
         (
             "topic:scrapbook",
@@ -188,6 +189,31 @@ fn each_key_says_who_may_write_it() {
         let may = takers(&state, thing, key, named, creating);
         assert_eq!(may, expected, "{key} on {thing}");
     }
+}
+
+/// **The head is the top of the assistant's own chain**, and an archived bot there is not it.
+#[test]
+fn the_head_is_the_top_of_the_assistants_chain() {
+    let mut state = world();
+    apply(
+        &mut state,
+        &created("r-top", claim("f1", ASSISTANT, "a claim", 1)),
+    );
+    let over = marked_stored_handle(OMEGA);
+    apply(&mut state, &write("r-top", ASSISTANT, REPORTS_TO, 1, &over));
+    let posters = |state: &State| takers(state, INSTANCE_RECORD, OPERATOR_POSTERS, BETA, false);
+    assert_eq!(posters(&state), [OMEGA]);
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectRevised {
+            object: object(OMEGA),
+            body: ObjectBody {
+                archived: true,
+                ..body("bot", "Omega")
+            },
+        },
+    );
+    assert_eq!(posters(&state), [ASSISTANT]);
 }
 
 /// **A ceiling binds the bots that write into the thing.** `gamma` wrote a claim of the thread, so
@@ -281,7 +307,7 @@ fn a_walk_up_the_chart_ends_at_the_top_and_where_it_loops() {
 }
 
 /// **The way on fits the act.** A head that stands is asked, and one that is being made is made bare
-/// first. With no head, the way to one is said.
+/// first.
 #[test]
 fn a_refusal_of_a_place_in_the_chart_fits_the_act() {
     let state = world();
@@ -312,15 +338,5 @@ fn a_refusal_of_a_place_in_the_chart_fits_the_act() {
     assert!(
         adopted.contains(ASSISTANT) && !adopted.contains("operator"),
         "{adopted}"
-    );
-    let alone = state_of(&[Thing {
-        handle: INSTANCE_RECORD,
-        ..Thing::default()
-    }]);
-    let nobody = Chart::new(&alone, &[], &runs);
-    let headless = said(&nobody, INSTANCE_RECORD, OPERATOR_POSTERS, BETA, false);
-    assert!(
-        headless.contains("place a bot at the top of it"),
-        "{headless}"
     );
 }

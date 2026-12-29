@@ -10,12 +10,13 @@ use serde_json::Value;
 use super::dsl::{Session, Story};
 
 /// Which session makes a call: the first run of `bot:otto`, a second run of the
-/// same bot, or `bot:marge`, another bot.
+/// same bot, `bot:marge`, another bot, or the assistant.
 #[derive(Clone, Copy)]
 pub enum By {
     First,
     Second,
     Marge,
+    Assistant,
 }
 
 /// One call of the store a row needs, or the call that is refused.
@@ -36,6 +37,14 @@ pub fn first(tool: &'static str, args: Value) -> Call {
 pub fn marge(tool: &'static str, args: Value) -> Call {
     Call {
         by: By::Marge,
+        tool,
+        args,
+    }
+}
+
+pub fn assistant(tool: &'static str, args: Value) -> Call {
+    Call {
+        by: By::Assistant,
         tool,
         args,
     }
@@ -91,11 +100,13 @@ async fn check_row(row: Row) -> Result<(), String> {
     // The id of the newest message the row posted, which `$id` stands for.
     let mut posted = String::new();
     let mut marge_added = false;
+    let chief = story.as_bot("bot:assistant").await;
     for need in row.needs {
         let session = match need.by {
             By::First => &one,
             By::Second => &two,
             By::Marge => boot_marge(&story, &one, &mut other, marge_added).await,
+            By::Assistant => &chief,
         };
         marge_added |= need.tool == "add_entity" && need.args["handle"] == "marge";
         let answer = session
@@ -118,6 +129,7 @@ async fn check_row(row: Row) -> Result<(), String> {
         By::First => &one,
         By::Second => &two,
         By::Marge => boot_marge(&story, &one, &mut other, marge_added).await,
+        By::Assistant => &chief,
     };
     let before = story.log_events().await;
     let answer = session

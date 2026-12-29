@@ -1534,16 +1534,15 @@ mod tests {
         );
 
         // **Changing the operator once one is named is the head of the chart's**,
-        // so the sender is given a report and nothing above it.
+        // so the assistant is put under the sender.
         let head = as_bot(&jojobot, "epsilon");
         owning(&jojobot, "assistant").await;
         let assistant = as_bot(&jojobot, "assistant");
-        crate::memory::testing::ensure(&jojobot, "bot:omega").await;
         crate::memory::testing::capture_as(
             &jojobot,
             &assistant,
             with_args(
-                crate::memory::testing::capture_args("bot:omega", "omega reports to epsilon"),
+                crate::memory::testing::capture_args("bot:assistant", "who heads the chart"),
                 json!({"sets": {"reports_to": "bot:epsilon"}}),
             ),
         )

@@ -122,7 +122,7 @@ impl Jojobot {
         let fields = self.reads.instance_fields();
         let allowed = match fields.get(OPERATOR_POSTERS) {
             Some(list) => types::list_holds(list, bot.as_str()),
-            None => self.reads.lent(|now| now.chart_heads(false).contains(bot)),
+            None => self.reads.lent(|now| now.chart_head() == *bot),
         };
         if allowed || fields.get(OPERATOR).map(|held| held.trim()) != Some(operator.as_str()) {
             return Ok(());

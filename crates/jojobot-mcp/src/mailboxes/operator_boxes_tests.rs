@@ -28,6 +28,15 @@ async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_lat
         with_args(crate::memory::testing::capture_args("bot:gamma", "who manages this bot"), json!({"sid": crate::harness::as_bot(&jojobot, "assistant"),"sets": {"reports_to": "bot:em"}})),
     )
     .await;
+    // The assistant reports to em, so em heads the chart.
+    crate::memory::testing::capture_ok(
+        &jojobot,
+        with_args(
+            crate::memory::testing::capture_args("bot:assistant", "who heads the chart"),
+            json!({"sid": crate::harness::as_bot(&jojobot, "assistant"),"sets": {"reports_to": "bot:em"}}),
+        ),
+    )
+    .await;
     for value in ["bot:gamma", ""] {
         let refused = json_of(
             &jojobot

@@ -72,7 +72,6 @@ impl RenameRequest {
                         Some(_) => "move it to another bot",
                         None => "rename or retype it",
                     },
-                    false,
                 )
         {
             return Err(refused);

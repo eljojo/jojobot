@@ -87,11 +87,9 @@ impl Asked<'_> {
             // Any bot names the operator while nobody does.
             OPERATOR if !self.holds(OPERATOR) => anyone(),
             OPERATOR | OPERATOR_POSTERS => only(
-                self.chart.heads(false),
+                vec![self.chart.head()],
                 "only the bot that heads the chart may write it".to_string(),
-                "only the bot that heads the chart may write it, and no bot heads it yet: place a \
-                 bot at the top of it, a bot with reports and nothing above it, and that bot can"
-                    .to_string(),
+                String::new(),
             ),
             _ if CEILINGS.contains(&key) => {
                 let (record, thread) = (

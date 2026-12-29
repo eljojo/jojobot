@@ -71,6 +71,24 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
         },
     );
     let mut request = rename("role:alpha", "voucher:beta");
+    // The assistant reports to alpha, so the head is the top of alpha's chain.
+    for event in thing("k-assistant", "bot:assistant", "Assistant") {
+        apply(&mut state, &event);
+    }
+    apply(
+        &mut state,
+        &created("r-top", claim("f1", "k-assistant", "reports to alpha", 1)),
+    );
+    apply(
+        &mut state,
+        &write(
+            "r-top",
+            "k-assistant",
+            crate::memory::REPORTS_TO,
+            1,
+            "k-alpha",
+        ),
+    );
     request.caller = Some(id("bot:beta"));
     assert!(
         refused(&state, &request).says_no("HandleDeclined", &["rename or retype it: bot:alpha"])

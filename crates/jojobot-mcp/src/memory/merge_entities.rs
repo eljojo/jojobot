@@ -897,7 +897,13 @@ mod tests {
         use crate::memory::testing::ensure;
         for racing in [false, true] {
             let (jojobot, world) = crate::harness::handler_staged();
-            for handle in ["bot:otto", "bot:marge", "bot:lisa", "thing:beta"] {
+            for handle in [
+                "bot:otto",
+                "bot:marge",
+                "bot:lisa",
+                "bot:assistant",
+                "thing:beta",
+            ] {
                 ensure(&jojobot, handle).await;
             }
             let mut role = jojobot_domain::memory::NewEntity::new(
@@ -917,7 +923,7 @@ mod tests {
                 .writes
                 .capture(
                     build_new_fact(
-                        EntityId("bot:marge".into()),
+                        EntityId("bot:assistant".into()),
                         "manager",
                         jiff::civil::date(2026, 10, 1),
                     )
@@ -929,7 +935,10 @@ mod tests {
                 .written()
                 .unwrap();
             let served = if racing {
-                world.racing_a_write_ahead_in_the_queue("bot:marge", &[("reports_to", "bot:lisa")])
+                world.racing_a_write_ahead_in_the_queue(
+                    "bot:assistant",
+                    &[("reports_to", "bot:lisa")],
+                )
             } else {
                 world.clone()
             };
@@ -943,80 +952,14 @@ mod tests {
             if racing {
                 assert_eq!(answer["wrote"], false, "{answer}");
                 assert_eq!(
-                    world.reads.fields(&EntityId("bot:marge".into())).unwrap()["reports_to"],
+                    world
+                        .reads
+                        .fields(&EntityId("bot:assistant".into()))
+                        .unwrap()["reports_to"],
                     "bot:lisa"
                 );
             } else {
                 assert_eq!(answer["merged"], "role:alpha", "{answer}");
-            }
-        }
-    }
-    #[tokio::test]
-    async fn an_archived_report_gives_no_role_merge_permission() {
-        use crate::memory::testing::ensure;
-        for (archived, owner, allowed) in [
-            (false, false, true),
-            (true, false, false),
-            (true, true, true),
-        ] {
-            let (jojobot, world) = crate::harness::handler_staged();
-            for handle in ["bot:otto", "bot:marge", "bot:lisa", "thing:beta"] {
-                ensure(&jojobot, handle).await;
-            }
-            let mut role = jojobot_domain::memory::NewEntity::new(
-                EntityId("role:alpha".into()),
-                "Alpha",
-                "contract-fixture",
-            );
-            role.parent = Some(EntityId("bot:marge".into()));
-            jojobot
-                .writes
-                .add_entity(role)
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
-            jojobot
-                .writes
-                .capture(
-                    build_new_fact(
-                        EntityId("bot:marge".into()),
-                        "manager",
-                        jiff::civil::date(2026, 10, 1),
-                    )
-                    .with_fields([("reports_to".into(), "bot:otto".into())].into())
-                    .with_sets(["reports_to".into()].into()),
-                )
-                .await
-                .unwrap()
-                .written()
-                .unwrap();
-            if archived {
-                jojobot
-                    .writes
-                    .archive_entity(&EntityId("bot:marge".into()), "retired", None)
-                    .await
-                    .unwrap();
-            }
-            let caller = crate::harness::handler_on(&world);
-            let sid = if owner {
-                writing_as_bot(&caller, "bot:marge")
-            } else {
-                writing_as(&caller)
-            };
-            let answer = json_of(
-                &caller
-                    .call(
-                        "merge_entities",
-                        json!({"duplicate": "role:alpha","survivor": "thing:beta","sid": sid}),
-                    )
-                    .await
-                    .unwrap(),
-            );
-            if allowed {
-                assert_eq!(answer["merged"], "role:alpha", "{answer}");
-            } else {
-                assert_eq!(answer["wrote"], false, "{answer}");
             }
         }
     }

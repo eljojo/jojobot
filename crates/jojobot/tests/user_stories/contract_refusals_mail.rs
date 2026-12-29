@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, marge};
+use super::contract_refusal_table::{Call, Row, assistant, check, first, marge};
 use super::dsl::{Session, Story};
 
 /// `bot:marge` exists, and so has a box.
@@ -15,11 +15,20 @@ fn a_colleague() -> Call {
     )
 }
 
-/// `bot:marge` reports to `bot:otto`, which makes `bot:otto` head the chart.
+/// `bot:marge` reports to `bot:otto`.
 fn a_report() -> Call {
     first(
         "add_entity",
         json!({"kind": "bot", "handle": "marge", "name": "Marge", "source": "user-named",
+               "sets": {"reports_to": "bot:otto"}}),
+    )
+}
+
+/// The assistant reports to `bot:otto`, which makes `bot:otto` head the chart.
+fn otto_heads() -> Call {
+    assistant(
+        "capture",
+        json!({"subject": "bot:assistant", "content": "the assistant reports to otto",
                "sets": {"reports_to": "bot:otto"}}),
     )
 }
@@ -149,7 +158,13 @@ fn posting_rows() -> Vec<Row> {
         // first was a bot's and the second is the operator's…
         row(
             "CannotSupersede",
-            vec![a_report(), a_person(), names_the_operator(), post("marge")],
+            vec![
+                a_report(),
+                otto_heads(),
+                a_person(),
+                names_the_operator(),
+                post("marge"),
+            ],
             first(
                 "post_message",
                 json!({"to": "person:milhouse", "body": "the kiln is hot",
@@ -162,6 +177,7 @@ fn posting_rows() -> Vec<Row> {
             "CannotSupersede",
             vec![
                 a_report(),
+                otto_heads(),
                 a_person(),
                 names_the_operator(),
                 post("person:milhouse"),
@@ -193,6 +209,7 @@ fn operator_rows() -> Vec<Row> {
             "PrivateBox",
             vec![
                 a_report(),
+                otto_heads(),
                 a_person(),
                 names_the_operator(),
                 post("person:milhouse"),
@@ -206,6 +223,7 @@ fn operator_rows() -> Vec<Row> {
             "MailboxRenameWouldChangeWhoMayRead",
             vec![
                 a_report(),
+                otto_heads(),
                 a_person(),
                 names_the_operator(),
                 post("person:milhouse"),

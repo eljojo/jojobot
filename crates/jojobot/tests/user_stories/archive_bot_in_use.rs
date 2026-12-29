@@ -4,7 +4,8 @@
 //! head of the chart. Anybody else is told who may.
 //!
 //! The roster names are the cast: Otto and bots named by greek letters. Omega
-//! reports to lambda, lambda and kappa report to otto. Sigma is in no line.
+//! reports to lambda, lambda and kappa report to otto. The assistant reports to
+//! otto too, so otto heads the chart. Sigma is in no line.
 
 use serde_json::{Value, json};
 
@@ -23,6 +24,7 @@ async fn cast() -> (Story, Session) {
         ("bot:lambda", "bot:otto"),
         ("bot:kappa", "bot:otto"),
         ("bot:omega", "bot:lambda"),
+        ("bot:assistant", "bot:otto"),
     ] {
         assistant.call("capture", reporting_to(bot, manager)).await;
     }

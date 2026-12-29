@@ -526,11 +526,10 @@ mod tests {
 
     /// **A refusal wears the word of whoever can fix it.** A role object with
     /// an owner is refused to a stranger who changes the call by asking the
-    /// owner, so it says `change`. One with no parent, in a store with no chart
-    /// head, has nobody to ask: the list of bots that may act is empty, so no
-    /// change of the call helps and a person has to decide.
+    /// owner, so it says `change`. One with no parent is asked of the head of
+    /// the chart, which there always is.
     #[tokio::test]
-    async fn a_role_object_nobody_may_act_on_is_refused_to_a_person() {
+    async fn a_role_object_with_no_parent_is_asked_of_the_head() {
         let jojobot = handler();
         make_bot(&jojobot, "alpha").await;
         make_bot(&jojobot, "beta").await;
@@ -554,13 +553,10 @@ mod tests {
             .add_entity(NewEntity::new(orphan.clone(), "sigma", "jojobot"))
             .await
             .expect("the parentless object is made");
-        let refused = archived("role:sigma").await.expect("nobody may act on it");
-        assert_fix_by("a role object nobody may act on", &refused, "person");
+        let refused = archived("role:sigma").await.expect("only the head may");
+        assert_fix_by("a role object with no parent", &refused, "change");
         let body = json_of(&refused);
         let advice = body["how_to_proceed"].as_str().expect("a way forward");
-        assert!(
-            !advice.contains(": ."),
-            "the refusal names nobody to ask: {body}"
-        );
+        assert!(advice.contains("bot:assistant"), "{body}");
     }
 }

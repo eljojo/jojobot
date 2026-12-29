@@ -305,3 +305,63 @@ async fn a_write_that_names_no_manager_is_told_to_name_one_and_sends_nobody_look
 
     s.wrap("looked at a write that names no manager").await;
 }
+
+/// "I hired somebody to report to me. Does that put me in charge of the whole
+/// instance?" No. The instance has one head, at the top of the assistant's
+/// chain.
+#[tokio::test]
+async fn a_bot_that_makes_its_own_report_does_not_head_the_instance() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:omega", "Omega").await;
+    let omega = story.as_bot("bot:omega").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("person:lisa", "Lisa").await;
+    assistant
+        .call(
+            "capture",
+            json!({"subject": "topic:instance", "content": "who the operator is",
+                   "provenance": "testimony", "sets": {"operator": "person:lisa"}}),
+        )
+        .await;
+    story
+        .call(
+            "start_here",
+            json!({"bot": "marge", "brief": true, "claim": "dinners", "resume": "new"}),
+        )
+        .await;
+    omega
+        .call(
+            "add_entity",
+            json!({"kind": "bot", "handle": "delta", "name": "Delta",
+                   "source": "user-named", "sets": {"reports_to": "bot:omega"}}),
+        )
+        .await;
+    let posting = || {
+        json!({"subject": "topic:instance", "content": "who may page the operator",
+               "provenance": "testimony", "sets": {"operator_posters": "bot:omega"}})
+    };
+
+    omega
+        .refused("capture", posting())
+        .await
+        .says("\"wrote\":false")
+        .says("bot:assistant");
+    omega
+        .refused(
+            "post_message",
+            json!({"to": "person:lisa", "body": "the kiln is hot"}),
+        )
+        .await
+        .says("\"wrote\":false");
+    omega
+        .refused(
+            "archive_entity",
+            json!({"handle": "role:dinners", "reason": "i want it"}),
+        )
+        .await
+        .says("bot:assistant");
+    assistant.call("capture", posting()).await;
+
+    s.wrap("tried to head the instance").await;
+}
