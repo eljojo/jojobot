@@ -14,7 +14,7 @@ use super::dsl::Story;
 /// server holds it, because the log did.
 #[tokio::test]
 async fn a_write_that_was_lost_halfway_is_found_after_the_restart() {
-    use jojobot_domain::log::testing::{Fault, FaultLog};
+    use jojobot_domain::log::testing::Fault;
 
     let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
@@ -23,7 +23,7 @@ async fn a_write_that_was_lost_halfway_is_found_after_the_restart() {
 
     // ── the log takes the write, and its answer is lost ─────────────────────
     let lost = |words: &str| json!({"subject": "person:milhouse", "content": words, "provenance": "testimony"});
-    story.log().inject(Fault::LandedWithNoFence).await;
+    story.next_save_meets(Fault::LandedWithNoFence).await;
     s.refused("capture", lost("collects marbles"))
         .await
         .holds_at("/refusal_code", "Indeterminate");

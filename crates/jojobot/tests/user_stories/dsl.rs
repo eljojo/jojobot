@@ -453,6 +453,14 @@ impl Story {
         log
     }
 
+    /// **The next save meets `fault`.** The lessons of an answer are saved after it, so a fault
+    /// set at once can meet them and not the call that the story makes next.
+    pub async fn next_save_meets(&self, fault: jojobot_domain::log::testing::Fault) {
+        use jojobot_domain::log::testing::FaultLog;
+        self.writer.drain().await;
+        self.log().inject(fault).await;
+    }
+
     /// Every commit from now on fails as `how`, with or without a request id.
     pub fn stops_the_log(&self, how: Stopped) {
         self.faults.stop(how);

@@ -270,8 +270,8 @@ async fn a_put_with_an_unknown_outcome_sent_again_writes_the_manual_once() {
     let manual = "# Fryer\n\nSwitch it on.\n\n## Closing\n\nDrain the oil.\n";
     let args = json!({"document": "document:homer", "markdown": manual, "request_id": "put-9"});
 
-    use jojobot_domain::log::testing::{Fault, FaultLog};
-    story.log().inject(Fault::LandedWithNoFence).await;
+    let fault = jojobot_domain::log::testing::Fault::LandedWithNoFence;
+    story.next_save_meets(fault).await;
     let lost = s.refused("put_document", args.clone()).await;
     lost.holds_at("/refusal_code", "Indeterminate");
     let next = story.restarted().await;
