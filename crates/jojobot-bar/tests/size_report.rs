@@ -59,8 +59,9 @@ fn repo(tag: &str) -> PathBuf {
     dir
 }
 
+/// Lines of valid Rust, because `bar check` reads every product source file.
 fn lines_of(count: usize) -> String {
-    "x\n".repeat(count)
+    "use x;\n".repeat(count)
 }
 
 /// The file `size-ratchet.toml`: the cap, and whatever else the case adds.
