@@ -9,7 +9,7 @@
 
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use jiff::Timestamp;
@@ -24,6 +24,7 @@ use jojobot_domain::teaching::events::TeachingEvent as Taught;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use sqlx::MySqlPool;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 use crate::log_snapshot;
@@ -238,6 +239,14 @@ impl Writer {
     /// The last event the newest snapshot holds.
     pub fn covered(&self) -> Position {
         *self.0.covered.lock().expect("the coverage")
+    }
+
+    /// Keep the snapshot while the server runs: look `every` so often, until `stop`.
+    pub async fn keep_snapshots(&self, every: Duration, behind: u64, stop: CancellationToken) {
+        while !stop.is_cancelled() {
+            self.keep_snapshot(behind, "").await;
+            stop.run_until_cancelled(tokio::time::sleep(every)).await;
+        }
     }
 
     /// **Take a snapshot when the newest one is `behind` events old**, and say so with the

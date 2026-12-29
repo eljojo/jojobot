@@ -1,10 +1,15 @@
 //! What the one owner of the memory promises, over a log that fails on demand.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
+use jojobot_domain::actor::Actor;
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+use jojobot_domain::mailbox::TakenBy;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 
@@ -275,6 +280,56 @@ async fn a_snapshot_is_taken_when_it_is_due_and_the_next_start_reads_it() {
     assert!(holds(&next, "person:homer"));
 }
 
+/// The loop that keeps the snapshot, looking each minute for one that is `behind` events old.
+fn kept(writer: &Writer, behind: u64, stop: &CancellationToken) -> tokio::task::JoinHandle<()> {
+    let (writer, stop) = (writer.clone(), stop.clone());
+    let every = Duration::from_secs(60);
+    tokio::spawn(async move { writer.keep_snapshots(every, behind, stop).await })
+}
+
+/// **A snapshot that becomes due is taken on the next tick.**
+#[tokio::test(start_paused = true)]
+async fn a_due_snapshot_is_taken_on_a_tick() {
+    let (writer, writes) = over(&started().await).await;
+    let covered = writer.covered();
+    let behind = writer.now().position.0 - covered.0 + 1;
+    let stop = CancellationToken::new();
+    let keeping = kept(&writer, behind, &stop);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(writer.covered(), covered, "it is not due");
+
+    add(&writes, "person:homer").await.expect("it lands");
+    let head = writer.now().position;
+    assert_eq!(writer.covered(), covered, "no write takes it");
+    tokio::time::sleep(Duration::from_secs(60)).await;
+
+    assert_eq!(writer.covered(), head);
+    stop.cancel();
+    keeping.await.expect("the loop ends");
+}
+
+/// **A stop takes no snapshot.** The loop ends, and the last one is the final job's.
+#[tokio::test(start_paused = true)]
+async fn a_stop_leaves_the_last_snapshot_to_the_final_job() {
+    let (writer, writes) = over(&started().await).await;
+    let covered = writer.covered();
+    let behind = writer.now().position.0 - covered.0 + 1;
+    let stop = CancellationToken::new();
+    let keeping = kept(&writer, behind, &stop);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    add(&writes, "person:homer").await.expect("it lands");
+    let head = writer.now().position;
+
+    stop.cancel();
+    keeping.await.expect("the loop ends");
+    assert_eq!(writer.covered(), covered, "the stop took none");
+
+    let last = writer.clone();
+    let job = Box::pin(async move { last.keep_snapshot(1, "").await });
+    writer.finish(job).await;
+    assert_eq!(writer.covered(), head);
+}
+
 /// **The last job runs after every accepted write, and the queue takes no other.**
 #[tokio::test]
 async fn the_last_job_runs_after_every_accepted_write_and_no_job_follows_it() {
@@ -353,4 +408,145 @@ async fn a_lesson_that_was_not_saved_is_known_until_the_next_start() {
     let (next, _) = over(&log).await;
     assert!(!knows(&next, "alpha"));
     assert!(holds(&next, "person:homer"));
+}
+
+/// **The writer runs one job at a time**: the second does not start while the first holds.
+#[tokio::test]
+async fn two_jobs_never_run_at_the_same_time() {
+    let (writer, _) = over(&started().await).await;
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let ran = Arc::new(AtomicUsize::new(0));
+    let first = writer.queued(Box::pin({
+        let (entered, release) = (entered.clone(), release.clone());
+        async move {
+            entered.notify_one();
+            release.notified().await;
+        }
+    }));
+    let second = writer.queued(Box::pin({
+        let ran = ran.clone();
+        async move {
+            ran.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    entered.notified().await;
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "the second job started");
+    release.notify_one();
+    first.await;
+    second.await;
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+}
+
+/// **A read waits for no write.** While the log still takes one write, a read of a thing, of
+/// what a run was told and of a mailbox with nothing new answers from the memory.
+#[tokio::test]
+async fn a_read_waits_for_no_write() {
+    let log = started().await;
+    let (writer, writes) = over(&log).await;
+    add(&writes, "bot:marge").await.expect("the bot lands");
+    teach(&writer, "alpha").await.expect("told");
+    add(&writes, "person:homer").await.expect("it lands");
+
+    log.inject(Fault::CancelledAcknowledgement).await;
+    let held = writes.clone();
+    let pending = tokio::spawn(async move { add(&held, "person:lisa").await });
+    log.acknowledgement_pending().await;
+
+    assert!(holds(&writer, "person:homer"));
+    assert!(!holds(&writer, "person:lisa"), "it is not served yet");
+    assert!(knows(&writer, "alpha"));
+    let bot = EntityId("bot:marge".into());
+    let empty = writes.mail(Actor::Bot(bot.clone()), None, move |post, at| {
+        post.read_all(&bot, TakenBy::Reading, at)
+    });
+    let delivered = tokio::time::timeout(Duration::from_secs(5), empty)
+        .await
+        .expect("a mailbox read with nothing new does not queue");
+    delivered.expect("the box is read");
+    assert!(!pending.is_finished());
+    pending.abort();
+}
+
+/// **A memory that the newest snapshot covers is not saved again**, by this process or by the
+/// next one, which starts from that snapshot.
+#[tokio::test]
+async fn a_covered_memory_is_not_saved_again() {
+    let log = started().await;
+    let (writer, writes) = over(&log).await;
+    add(&writes, "person:homer").await.expect("it lands");
+    writer.keep_snapshot(1, "").await;
+    let taken = log.load_snapshot().await.expect("the log reads");
+    assert!(taken.is_some(), "one uncovered event is enough");
+
+    writer.keep_snapshot(1, "").await;
+    assert_eq!(log.load_snapshot().await.expect("the log reads"), taken);
+    let (next, _) = over(&log).await;
+    next.keep_snapshot(1, "").await;
+    assert_eq!(log.load_snapshot().await.expect("the log reads"), taken);
+}
+
+/// **The memory that a process serves is the memory that a start builds from its log**, after
+/// writes of each family: things and claims with what a bot works on, a request's id, mail, a
+/// run and a lesson.
+#[tokio::test]
+async fn the_served_memory_is_what_a_start_builds_from_the_log() {
+    use jojobot_domain::log::sessions::testing::Begin;
+    use jojobot_domain::request;
+    use jojobot_domain::testing::{build_new_fact, build_new_message};
+
+    let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let writes = &harness.writes;
+    for handle in ["bot:marge", "person:homer", "work:alpha"] {
+        add(writes, handle).await.expect("it lands");
+    }
+    let bot = EntityId("bot:marge".into());
+    let at = Timestamp::now();
+    let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let mut working = build_new_fact(bot.clone(), "works on alpha", day);
+    working
+        .fields
+        .insert("working_on".into(), "work:alpha".into());
+    working.sets.insert("working_on".into());
+    writes.capture(working).await.expect("captured");
+    let call = request::Scope::new(request::Request {
+        bot: bot.clone(),
+        id: request::RequestId::parse("alpha").expect("an id"),
+        verb: "set_prose".into(),
+        digest: "beta".into(),
+    });
+    let person = EntityId("person:homer".into());
+    request::within(call, writes.set_prose(&person, "Homer keeps bees.", None))
+        .await
+        .expect("the page lands");
+    harness
+        .mail
+        .leave(build_new_message(bot.clone(), "alpha", "bot:marge", at))
+        .await;
+    harness
+        .sessions
+        .begin(Begin {
+            run: RunId("ab12".into()),
+            bot: bot.clone(),
+            focus: "alpha".into(),
+            started_at: at,
+            timezone: None,
+            started_on: None,
+            charter_told: None,
+        })
+        .await;
+    harness
+        .lessons
+        .tell("ab12", &["claims"])
+        .await
+        .expect("told");
+
+    let serving = harness.writer();
+    serving.drain().await;
+    harness.log().replace_snapshot(None);
+    let (started, _) = over(harness.log()).await;
+    let held = |writer: &Writer| serde_json::to_value(&*writer.now()).expect("it serialises");
+    assert_eq!(held(&started), held(&serving));
 }

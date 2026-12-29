@@ -311,23 +311,13 @@ async fn main() -> anyhow::Result<()> {
             .await;
     });
 
-    // **The event log's snapshots are kept while this serves**, and the last one
-    // is taken by the writer after the shutdown tasks and its queue drain. A
-    // snapshot is disposable: a miss costs the next boot some replay and nothing else.
-    let snapshots = {
-        let (writer, stop) = (writer.clone(), ct.clone());
-        tokio::spawn(async move {
-            while !stop.is_cancelled() {
-                writer
-                    .keep_snapshot(jojobot_adapters::writer::SNAPSHOT_EVERY, "")
-                    .await;
-                tokio::select! {
-                    () = tokio::time::sleep(SNAPSHOT_CHECK) => {}
-                    () = stop.cancelled() => {}
-                }
-            }
-        })
-    };
+    // **Snapshots are kept while this serves**; the writer takes the last one after
+    // the queue drains. A miss costs the next boot some replay and nothing else.
+    let (keeper, stop) = (writer.clone(), ct.clone());
+    let snapshots = tokio::spawn(async move {
+        let behind = jojobot_adapters::writer::SNAPSHOT_EVERY;
+        keeper.keep_snapshots(SNAPSHOT_CHECK, behind, stop).await;
+    });
 
     // **A stop drains before it cuts.** The signal closes the listener, so no new
     // call is taken, and the calls already running get up to

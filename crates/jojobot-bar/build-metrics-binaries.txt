@@ -225,5 +225,6 @@ test-wharf_lock
 test-windowed_lock
 test-write_cost_per_claim
 test-writer_log_contract
+test-writer_queue_wait
 test-writes_handle_over_dolt
 test-year_room

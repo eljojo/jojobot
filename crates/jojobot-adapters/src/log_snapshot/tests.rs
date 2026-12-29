@@ -68,9 +68,11 @@ async fn an_unknown_mail_meaning_refuses_boot() {
     )
     .await;
 
+    let refused = boot(&log).await.err();
+    let refused = refused.expect("an unknown mail meaning was skipped");
     assert!(
-        boot(&log).await.is_err(),
-        "an unknown mail meaning was skipped"
+        matches!(&refused, LogError::Store(why) if why.contains("position 1")),
+        "the refusal names where it stands: {refused:?}"
     );
 }
 

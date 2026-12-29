@@ -24,6 +24,7 @@ prometheus-client = "0.25"
 tracing = { workspace = true }
 # The async runtime the store's pool and its supervised child process run on.
 tokio = { workspace = true }
+tokio-util.workspace = true
 # The store. jojobot spawns `dolt sql-server` and talks to it over loopback TCP;
 # sqlx is the wire client.
 sqlx = { workspace = true }

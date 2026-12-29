@@ -79,3 +79,16 @@ mod serial_tests;
 
 #[cfg(test)]
 mod serial_verbs_tests;
+
+#[cfg(test)]
+mod writer_answers_tests;
+#[cfg(test)]
+mod writer_links_tests;
+#[cfg(test)]
+mod writer_mail_tests;
+#[cfg(test)]
+mod writer_retained_tests;
+#[cfg(test)]
+mod writer_state_tests;
+#[cfg(test)]
+mod writer_verbs_tests;

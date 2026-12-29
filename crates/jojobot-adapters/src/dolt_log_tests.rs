@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 async fn fixture() -> (Scratch, Dolt, MySqlPool, DoltLog) {
     let scratch = Scratch::new("log-fence");
@@ -460,4 +461,411 @@ async fn replay_page_uses_the_tail_index_without_topn() {
         .join("\n");
     assert!(!plan.contains("TopN") && !plan.contains("Sort"), "{plan}");
     server.stop().await;
+}
+
+/// **Appends made at once land whole, and each one once.** A task that loses the race for the
+/// head asks again at the new head.
+#[tokio::test]
+async fn appends_made_at_once_land_whole_and_in_one_row_each() {
+    let (_scratch, mut server, _pool, log) = fixture().await;
+    let log = Arc::new(log);
+    let mut tasks = tokio::task::JoinSet::new();
+    for n in 0..12 {
+        let log = log.clone();
+        tasks.spawn(async move {
+            let id = format!("alpha-{n}");
+            loop {
+                let held = log.read_from(Position(0), 100).await.unwrap();
+                let head = held.last().map_or(0, |b| b.range().last.0);
+                let sent = batch(&id, head, &[id.as_bytes(), b"beta"]);
+                match log.append(Position(head), &sent).await {
+                    Ok(Append::Committed(_)) => return sent,
+                    Err(LogError::Conflict) => {}
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        });
+    }
+    let mut sent = Vec::new();
+    while let Some(done) = tasks.join_next().await {
+        sent.push(done.unwrap());
+    }
+    let read = log.read_from(Position(0), 100).await.unwrap();
+    assert_eq!(read.len(), sent.len());
+    let mut next = 1;
+    for stored in &read {
+        assert_eq!(stored.range().first.0, next, "positions are contiguous");
+        assert!(sent.contains(stored), "a batch reads back whole");
+        next = stored.range().last.0 + 1;
+    }
+    server.stop().await;
+}
+
+/// **The database of `pool` behind a door that closes the next connection** once `closing` is
+/// set, and only that one.
+async fn closing_one(pool: &MySqlPool, closing: &Arc<AtomicBool>) -> MySqlPool {
+    let options = pool.connect_options();
+    let upstream = options.get_port();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let closing = closing.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            if closing.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            tokio::spawn(async move {
+                let mut onward = TcpStream::connect(("127.0.0.1", upstream)).await?;
+                tokio::io::copy_bidirectional(&mut client, &mut onward).await
+            });
+        }
+    });
+    MySqlPool::connect_lazy_with((*options).clone().port(port))
+}
+
+/// **An append whose answer was lost is asked for again when the asking fails too.** The
+/// database ran the append, and the first connection that asks is closed.
+#[tokio::test]
+async fn an_append_whose_first_question_fails_is_asked_again() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    drop(log);
+    let armed = Arc::new(AtomicBool::new(false));
+    let closing = Arc::new(AtomicBool::new(false));
+    let lossy = losing(&pool, &armed, true).await;
+    let log = DoltLog::open(closing_one(&lossy, &closing).await)
+        .await
+        .expect("the log opens");
+    let (one, two) = (batch("one", 0, &[b"a"]), batch("two", 1, &[b"b"]));
+    appended(&log, Position(0), &one).await;
+    armed.store(true, Ordering::SeqCst);
+    closing.store(true, Ordering::SeqCst);
+    appended(&log, Position(1), &two).await;
+    assert!(!armed.load(Ordering::SeqCst), "the answer was lost");
+    assert!(!closing.load(Ordering::SeqCst), "a question was closed");
+    assert_eq!(log.read_from(Position(0), 10).await.unwrap(), [one, two]);
+    server.stop().await;
+}
+
+/// **A statement that the store refuses is a store error**, for a read and for an append, never
+/// an unknown outcome. The next append after it lands. The table is moved away, so the store
+/// answers each statement with its own error.
+#[tokio::test]
+async fn a_statement_that_the_store_refuses_is_a_store_error_and_the_next_one_lands() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    let (one, two) = (batch("one", 0, &[b"a"]), batch("two", 1, &[b"b"]));
+    appended(&log, Position(0), &one).await;
+    sqlx::query("RENAME TABLE event_log TO event_log_away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let validity = log.validity().await.err();
+    let read = log.read_from(Position(0), 10).await.err();
+    let write = log.append(Position(1), &two).await;
+    sqlx::query("RENAME TABLE event_log_away TO event_log")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(validity, Some(LogError::Store(_))), "{validity:?}");
+    assert!(matches!(read, Some(LogError::Store(_))), "{read:?}");
+    assert!(matches!(write, Err(LogError::Store(_))), "{write:?}");
+    appended(&log, Position(1), &two).await;
+    // A new pool reads: a connection that had a statement refused reads the store as it was then.
+    drop(log);
+    let fresh = MySqlPool::connect_lazy_with((*pool.connect_options()).clone());
+    let log = DoltLog::open(fresh).await.expect("the lock is free");
+    assert_eq!(log.read_from(Position(0), 10).await.unwrap(), [one, two]);
+    server.stop().await;
+}
+
+/// **A proxy that keeps the first append after `armed` is set away from the database**, loses
+/// the caller's connection, and keeps the database's one open. The database gets the append when
+/// `release` is told, and the connection ends then.
+async fn holding_back(
+    pool: &MySqlPool,
+    armed: &Arc<AtomicBool>,
+    release: &Arc<Notify>,
+) -> MySqlPool {
+    let options = pool.connect_options();
+    let upstream = options.get_port();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (armed, release) = (armed.clone(), release.clone());
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let (armed, release) = (armed.clone(), release.clone());
+            tokio::spawn(async move {
+                let upstream = TcpStream::connect(("127.0.0.1", upstream)).await?;
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = upstream.into_split();
+                let preparing = AtomicBool::new(false);
+                let append = AtomicU32::new(u32::MAX);
+                let number = |bytes: &[u8]| u32::from_le_bytes(bytes[5..9].try_into().unwrap());
+                let held = {
+                    let requests = async {
+                        loop {
+                            let bytes = packet(&mut from_client).await?;
+                            let text = String::from_utf8_lossy(&bytes[5..]);
+                            if bytes[4] == 0x16 && text.contains("INSERT INTO event_log") {
+                                preparing.store(true, Ordering::SeqCst);
+                            }
+                            if bytes[4] == 0x17
+                                && number(&bytes) == append.load(Ordering::SeqCst)
+                                && armed.swap(false, Ordering::SeqCst)
+                            {
+                                return Ok::<_, std::io::Error>(bytes);
+                            }
+                            to_server.write_all(&bytes).await?;
+                        }
+                    };
+                    let replies = async {
+                        loop {
+                            let bytes = packet(&mut from_server).await?;
+                            if preparing.swap(false, Ordering::SeqCst) {
+                                append.store(number(&bytes), Ordering::SeqCst);
+                            }
+                            to_client.write_all(&bytes).await?;
+                        }
+                        #[allow(unreachable_code)]
+                        Ok::<Vec<u8>, std::io::Error>(Vec::new())
+                    };
+                    tokio::select! {
+                        held = requests => held?,
+                        ended = replies => ended?,
+                    }
+                };
+                drop((from_client, to_client));
+                release.notified().await;
+                to_server.write_all(&held).await?;
+                packet(&mut from_server).await?;
+                Ok::<_, std::io::Error>(())
+            });
+        }
+    });
+    MySqlPool::connect_lazy_with((*options).clone().port(port))
+}
+
+/// **An append that the database may still run is never answered as absent.** The caller's
+/// connection is lost while the database has not run the append, and its own connection still
+/// holds the lock. The log waits for that connection to end. When the database then runs the
+/// append, the answer is committed. When it does not end in time, the answer is that nobody
+/// knows.
+#[tokio::test]
+async fn an_append_the_database_may_still_run_is_never_answered_as_absent() {
+    for ends in [true, false] {
+        let (_scratch, mut server, pool, log) = fixture().await;
+        drop(log);
+        let armed = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(Notify::new());
+        let log = DoltLog::open(holding_back(&pool, &armed, &release).await).await;
+        let log = Arc::new(log.expect("the log opens"));
+        let (one, two) = (batch("one", 0, &[b"a"]), batch("two", 1, &[b"b"]));
+        appended(&log, Position(0), &one).await;
+        armed.store(true, Ordering::SeqCst);
+        let asking = tokio::spawn({
+            let (log, two) = (log.clone(), two.clone());
+            async move { log.append(Position(1), &two).await }
+        });
+        if ends {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(!asking.is_finished(), "answered while the append could run");
+            release.notify_one();
+            let answer = asking.await.unwrap();
+            assert_eq!(answer, Ok(Append::Committed(two.range())));
+        } else {
+            assert_eq!(asking.await.unwrap(), Ok(Append::Indeterminate));
+            release.notify_one();
+        }
+        assert!(!armed.load(Ordering::SeqCst), "the append was held back");
+        // The next append takes the lock again and lands behind both.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while log.read_from(Position(0), 10).await.unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the database ran the held append");
+        appended(&log, Position(2), &batch("three", 2, &[b"c"])).await;
+        server.stop().await;
+    }
+}
+
+/// **A read of the log whose connection does not come in time waits again**, so one slow answer
+/// does not end a start.
+#[tokio::test]
+async fn a_read_whose_connection_is_slow_once_is_asked_again() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    let one = batch("one", 0, &[b"a"]);
+    appended(&log, Position(0), &one).await;
+    let options = pool.connect_options();
+    let upstream = options.get_port();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connections = Arc::new(AtomicU32::new(0));
+    let counted = connections.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+            tokio::spawn(async move {
+                if first {
+                    tokio::time::sleep(ANSWERS_WITHIN + Duration::from_secs(2)).await;
+                }
+                let mut onward = TcpStream::connect(("127.0.0.1", upstream)).await?;
+                tokio::io::copy_bidirectional(&mut client, &mut onward).await
+            });
+        }
+    });
+    let slow = DoltLog {
+        pool: MySqlPool::connect_lazy_with((*options).clone().port(port)),
+        appends: Mutex::new(None),
+    };
+    assert_eq!(slow.read_from(Position(0), 10).await.unwrap(), [one]);
+    assert!(
+        connections.load(Ordering::SeqCst) > 1,
+        "the read did not ask again"
+    );
+    server.stop().await;
+}
+
+/// **A snapshot that is being stored holds back no append.** Its statement is held at the
+/// database's door, so its transaction is open while the append lands.
+#[tokio::test]
+async fn an_append_lands_while_a_snapshot_is_being_stored() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    drop(log);
+    let held = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let gated = gating(&pool, "REPLACE INTO log_snapshot", &held, &release).await;
+    let log = Arc::new(DoltLog::open(gated).await.expect("the log opens"));
+    let (one, two) = (batch("one", 0, &[b"a"]), batch("two", 1, &[b"b"]));
+    appended(&log, Position(0), &one).await;
+    let snapshot = snapshot_for(
+        1,
+        &log.validity().await.unwrap(),
+        one.range().last,
+        one.header().checksum,
+    );
+    let storing = tokio::spawn({
+        let (log, snapshot) = (log.clone(), snapshot.clone());
+        async move { log.store_snapshot(&snapshot).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), held.notified())
+        .await
+        .expect("the snapshot reached the database");
+    let landed = tokio::time::timeout(Duration::from_secs(10), log.append(Position(1), &two)).await;
+    release.notify_one();
+    assert_eq!(
+        landed.expect("the append waited for the snapshot"),
+        Ok(Append::Committed(two.range()))
+    );
+    storing.await.unwrap().unwrap();
+    assert_eq!(log.load_snapshot().await.unwrap(), Some(snapshot));
+    server.stop().await;
+}
+
+/// **A proxy that holds the first statement holding `words`** until `release` is told, and says
+/// when it holds it.
+async fn gating(
+    pool: &MySqlPool,
+    words: &'static str,
+    held: &Arc<Notify>,
+    release: &Arc<Notify>,
+) -> MySqlPool {
+    let release = release.clone();
+    let held = held.clone();
+    let once = Arc::new(AtomicBool::new(true));
+    rewriting(pool, move |bytes| {
+        let (held, release, once) = (held.clone(), release.clone(), once.clone());
+        async move {
+            if String::from_utf8_lossy(&bytes[5..]).contains(words)
+                && once.swap(false, Ordering::SeqCst)
+            {
+                held.notify_one();
+                release.notified().await;
+            }
+            bytes
+        }
+    })
+    .await
+}
+
+/// **The database of `pool` behind a proxy that passes each packet of a caller through
+/// `change`.**
+async fn rewriting<F, Fut>(pool: &MySqlPool, change: F) -> MySqlPool
+where
+    F: Fn(Vec<u8>) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Vec<u8>> + Send,
+{
+    let options = pool.connect_options();
+    let upstream = options.get_port();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let change = change.clone();
+            tokio::spawn(async move {
+                let upstream = TcpStream::connect(("127.0.0.1", upstream)).await?;
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = upstream.into_split();
+                let requests = async {
+                    loop {
+                        let bytes = packet(&mut from_client).await?;
+                        let bytes = change(bytes).await;
+                        to_server.write_all(&bytes).await?;
+                    }
+                    #[allow(unreachable_code)]
+                    Ok::<_, std::io::Error>(())
+                };
+                let replies = tokio::io::copy(&mut from_server, &mut to_client);
+                tokio::try_join!(requests, replies).map(|_| ())
+            });
+        }
+    });
+    MySqlPool::connect_lazy_with((*options).clone().port(port))
+}
+
+/// **A lock that the store cannot give is not another writer.** The database answers NULL for a
+/// call that failed, and the opener is refused without the words for a lock that is held.
+#[tokio::test]
+async fn a_lock_that_answers_null_is_refused_and_names_no_other_writer() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    drop(log);
+    let asked = Arc::new(AtomicBool::new(false));
+    let seen = asked.clone();
+    let null = rewriting(&pool, move |bytes| {
+        let seen = seen.clone();
+        async move {
+            let text = String::from_utf8_lossy(&bytes[5..]);
+            if bytes[4] != 0x16 || !text.contains("GET_LOCK") {
+                return bytes;
+            }
+            seen.store(true, Ordering::SeqCst);
+            let mut payload = vec![0x16];
+            payload.extend(b"SELECT IF(LENGTH(?) > ?, NULL, NULL)");
+            let mut changed = (payload.len() as u32).to_le_bytes()[..3].to_vec();
+            changed.push(bytes[3]);
+            changed.extend(payload);
+            changed
+        }
+    })
+    .await;
+    let refused = DoltLog::open(null).await.err();
+    assert!(asked.load(Ordering::SeqCst), "no lock was asked for");
+    assert!(matches!(refused, Some(LogError::Store(_))), "{refused:?}");
+    assert_ne!(refused, Some(LogError::Store(LOCK_HELD.into())));
+    server.stop().await;
+}
+
+/// **The name of the lock is short whatever the database is called**, because the server refuses
+/// a longer one. Two builds that serve one database have to ask for the same name, so the
+/// spelling is held here.
+#[test]
+fn the_name_of_the_lock_is_short_and_is_one_for_each_database() {
+    let of = |database: &str| lock_name(&MySqlConnectOptions::new().database(database));
+    let long = "alpha".repeat(40);
+    assert!(of(&long).len() <= 64, "{}", of(&long));
+    assert_ne!(of(&long), of("alpha"));
+    assert_eq!(
+        lock_name(&MySqlConnectOptions::new()),
+        jojobot_domain::request::digest_of("jojobot-owned-writer:")
+    );
 }
