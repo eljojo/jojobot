@@ -131,8 +131,7 @@ impl Ran {
             .calls
             .iter()
             .filter(|c| c.starts_with("test "))
-            .filter_map(|c| c.strip_prefix("test -p "))
-            .filter_map(|c| c.split_whitespace().next())
+            .filter_map(|c| c.split_once(" -p ")?.1.split_whitespace().next())
             .map(str::to_string)
             .collect();
         found.sort();
@@ -170,7 +169,7 @@ impl Ran {
     fn tested(&self, args: &str) -> bool {
         self.calls
             .iter()
-            .any(|c| c.starts_with(&format!("test {args} ")))
+            .any(|c| c.starts_with("test ") && c.contains(&format!(" {args} ")))
     }
 }
 
@@ -635,6 +634,40 @@ fn an_own_crates_run_builds_the_selected_packages_and_not_the_workspace() {
         builds(&plain).iter().any(|c| c.contains("--workspace")),
         "{:?}",
         plain.calls
+    );
+    let _ = fs::remove_dir_all(&repo);
+}
+
+/// **The tests of a package run with the test feature of that package**, because a
+/// test may call what the package keeps behind it. A package that has no such
+/// feature is given none: cargo refuses a feature that a package lacks.
+#[test]
+fn an_own_crates_run_turns_on_the_test_feature_of_the_package_it_tests() {
+    let repo = repository();
+    git(&repo, &["switch", "-q", "-c", "work"]);
+    commit_change(&repo, "jojobot", "server");
+    commit_change(&repo, "jojobot-adapters", "store");
+    let own = dev_run(&repo, &[], &[("BAR_OWN_CRATES", "1")]);
+    assert_eq!(own.exit, Some(0), "{}", own.stdout);
+    let features = |package: &str| -> Vec<bool> {
+        let named = format!(" -p {package} ");
+        let tests = own
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("test ") && c.contains(&named));
+        let on = format!("--features={package}/room-harness");
+        tests.map(|c| c.contains(&on)).collect()
+    };
+    let (server, store) = (features("jojobot"), features("jojobot-adapters"));
+    assert!(
+        !server.is_empty() && server.iter().all(|on| *on),
+        "{:?}",
+        own.calls
+    );
+    assert!(
+        !store.is_empty() && store.iter().all(|on| !on),
+        "{:?}",
+        own.calls
     );
     let _ = fs::remove_dir_all(&repo);
 }

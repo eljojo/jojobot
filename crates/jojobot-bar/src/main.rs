@@ -1439,10 +1439,11 @@ fn run_dev(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     // does, so the red is on the forge when that test ends.
     let first_red = jojobot_bar::changes::own_crates();
     let started = std::time::Instant::now();
+    // A test of a package may call what that package keeps behind its test features.
     let (ok, text, _, _) = run_test_jobs(
         &log_path,
         &cargo,
-        &[],
+        &jojobot_bar::HARNESS_SCOPE,
         &plan.run,
         limit,
         None,
