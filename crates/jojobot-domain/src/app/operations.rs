@@ -17,7 +17,11 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use super::{AppError, AppPrincipal, granted_keys, key_never_granted};
-use crate::memory::{EntityId, EntityKind, Writer, bot_request::same_value, writer_of};
+use crate::memory::{
+    EntityId, EntityKind, Writer,
+    bot_request::{is_request_kind, same_value},
+    writer_of,
+};
 
 /// **Every operation an app can call at the unstable route.** The list is closed:
 /// the server's start and the route both read it.
@@ -285,9 +289,7 @@ pub fn permit(app: &AppPrincipal, call: &Operation) -> Result<(), AppError> {
                 ));
             }
         }
-        let on_a_request = call
-            .kind
-            .is_some_and(|kind| kind.as_token() == crate::memory::bot_request::KIND);
+        let on_a_request = (call.kind).is_some_and(|kind| is_request_kind(kind.as_token()));
         for key in &call.keys {
             // **A bot request's keys are judged by who the request binds.** The
             // status is the bound app's and the spec is a manager's, so no grant

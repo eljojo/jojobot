@@ -534,67 +534,18 @@ pub(crate) fn candidate_json(candidate: &EntityMatch) -> serde_json::Value {
     body
 }
 
-/// The schema.org-flavored type name for an entity kind — **names only**, no
-/// `@context`, no CURIEs, no JSON-LD: the recognition benefit is the word, which
-/// models know from pretraining, not the machinery.
+/// The schema.org-flavored type name for an entity kind: the word of its row
+/// ([`Kind::served_as`](jojobot_domain::memory::kinds::Kind::served_as)).
 ///
-/// `Project` is jojobot's own personal-goal sense (trips, big rocks, builds),
-/// deliberately NOT schema.org's Organization-subtype meaning.
+/// **A kind the software never heard of has no word waiting for it.** The set of kinds is
+/// data, so a store may hold one this build has no opinion about, and the honest answer is
+/// the caller's own token rather than a schema.org word picked for being valid. Title case
+/// because every word of the rows is title case. Only the first letter is touched — a rule
+/// for every shape a token might take would be a guess about tokens nobody has written.
 pub(crate) fn type_name(kind: EntityKind) -> &'static str {
-    match kind.as_token() {
-        "person" => "Person",
-        "place" => "Place",
-        "event" => "Event",
-        "work" => "CreativeWork",
-        "thing" => "Product",
-        "org" => "Organization",
-        "topic" => "Topic",
-        "project" => "Project",
-        // schema.org has no bot; `SoftwareApplication` is its nearest word for
-        // a non-human actor, and it is the one a model already knows.
-        "bot" => "SoftwareApplication",
-        // schema.org has no animal either, and its nearest available word is
-        // `Product` — which states the one thing this kind exists to deny. So
-        // the word here is the plain one every model already knows.
-        "pet" => "Pet",
-        // schema.org has nothing for an ongoing situation either — its own
-        // `Thread` sense is a conversation, not a line in somebody's life —
-        // and the same choice already made for `rhythm`/`machine` applies
-        // here: the plain word over a nearest-fit that would state something
-        // false.
-        "thread" => "Thread",
-        // schema.org's `Decision` is no kind of thing, so the plain word stands
-        // here as it does for `thread`.
-        "decision" => "Decision",
-        // A seat held by one session at a time has no schema.org word, and the
-        // plain one is the same choice as for `thread` and `rhythm`.
-        "role" => "Role",
-        // A grant to do one gated act has no schema.org word either; the plain
-        // one, as for `role`.
-        "voucher" => "Voucher",
-        // A code waiting to be presented has no schema.org word either.
-        "challenge" => "Challenge",
-        // schema.org's word for a file a person reads, held whole or in parts.
-        "document" => "DigitalDocument",
-        "list" => "ItemList",
-        // schema.org's own word for a journey with two ends.
-        "trip" => "Trip",
-        // A request for a bot to run has no schema.org word, so the plain one.
-        "bot-request" => "BotRequest",
-        // **A kind the software never heard of has no word waiting for it.**
-        // The set of kinds is data, so a store may hold one this build has no
-        // opinion about, and the honest answer is the caller's own token
-        // rather than a schema.org word picked for being valid: the comments
-        // above already choose the plain word twice over a nearest-fit that
-        // would state something false, and this is the same choice for a case
-        // that could not arise before.
-        //
-        // Title case because every word in this map is title case, and a
-        // lowercase token beside `Person` reads as an accident rather than as
-        // a name. Only the first letter is touched — a rule for every shape a
-        // token might take would be a guess about tokens nobody has written.
-        other => title_cased(other),
-    }
+    let token = kind.as_token();
+    jojobot_domain::memory::kinds::shipped(token)
+        .map_or_else(|| title_cased(token), |row| row.served_as)
 }
 
 /// The token with its first character upper-cased, held for the life of the

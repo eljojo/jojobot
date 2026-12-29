@@ -295,7 +295,7 @@ impl Turn<'_> {
         let requests = self.now.keys_holding(
             bot_request::TARGET_BOT,
             &Test::Equals(start.bot.to_string()),
-            EntityKind::from_token(bot_request::KIND),
+            Some(EntityKind::BOT_REQUEST),
         );
         let fields = |thing: EntityId| Ok((thing.clone(), self.now.fields_of(&thing)?));
         let requests = requests

@@ -7,20 +7,22 @@
 
 use super::keys::RUNTIME_REF;
 pub use super::keys::{BOUND_APP, DESIRED, GENERATION, MACHINE, MODEL, OBSERVED_STATE, TARGET_BOT};
-
-/// **The kind of a request**, as it spells in a handle. A handle is stored and
-/// nothing outside this process declares the spelling, so a case pins the
-/// literal.
-pub const KIND: &str = "bot-request";
+use super::kinds::{Sort, shipped};
 
 /// **Whether a subject is a bot request**, read off its handle. The handle is
 /// what the stores hand the check, and a case without the loaded kind set can
 /// build one.
 pub fn is_request(subject: &super::EntityId) -> bool {
-    subject
-        .as_str()
-        .strip_prefix(KIND)
-        .is_some_and(|rest| rest.starts_with(':'))
+    let kind = subject.as_str().split_once(':');
+    kind.is_some_and(|(token, _)| is_request_kind(token))
+}
+
+/// Whether the row of a kind says that its things are requests.
+pub fn is_request_kind(token: &str) -> bool {
+    shipped(token).is_some_and(|kind| match kind.sort {
+        Sort::Request => true,
+        Sort::Plain => false,
+    })
 }
 
 /// **Where the walk up the chart starts for `subject`.** A request has no
