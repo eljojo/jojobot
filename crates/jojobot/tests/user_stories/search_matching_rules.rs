@@ -106,7 +106,8 @@ async fn a_question_without_a_word_beside_a_filter_answers_by_the_filter() {
 
 #[tokio::test]
 async fn a_filter_on_claims_brings_no_record_that_the_build_ships() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    // The instance holds no claim but the one this story writes.
+    let (_story, s) = Story::begin_without_posting_permission("bot:otto").await;
     let s = s.asking_whole();
     s.add("person:maude", "Maude").await;
     let written = s.fact("person:maude", "feeds the cat").await;
