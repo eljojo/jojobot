@@ -82,30 +82,36 @@ impl Jojobot {
         let found = self.reads.mail(|post| {
             let reader = self.mail_reader(post.claims, Some(&caller.bot));
             let letter = post.mail.letter(&id)?;
-            let seen = post.seen_by(&reader, letter);
-            Some((post.message(letter)?, seen, post.history(letter), reader))
+            let (to, seen) = (post.box_of(letter), post.seen_by(&reader, letter));
+            let whole = reader.reads_all_of(&to);
+            let above = reader.answers_to(&to);
+            let message = post.asked_for(letter, whole);
+            Some((to, seen, whole, above, message, post.history(letter)))
         });
         // An id no message answers to goes on, and the read words its refusal.
-        if let Some((message, seen, events, reader)) = &found {
-            if *seen != MessageVisibility::Readable {
-                return Ok(not_yours(&id, &message.to, reader.answers_to(&message.to)));
+        if let Some((to, seen, whole, above, message, events)) = found {
+            if seen != MessageVisibility::Readable {
+                return Ok(not_yours(&id, &to, above));
             }
-            let upward = !reader.reads_all_of(&message.to);
+            let message = match message {
+                Ok(message) => message,
+                Err(refused) => return memory_declined("read_message", refused),
+            };
             if args.history.unwrap_or(false) {
                 return Ok(Answer::new(
-                    history_json(message, events, upward),
+                    history_json(&message, &events, !whole),
                     Vec::new(),
                 ));
             }
             // **A look at another's mail takes nothing**: the message stays its owner's to handle.
-            if message.to != caller.bot {
-                let mut rendered = message_json(message);
-                if upward {
+            if to != caller.bot {
+                let mut rendered = message_json(&message);
+                if !whole {
                     withhold_notes(&mut rendered);
                 }
                 rendered["seen_before"] = (message.state != mailbox::MessageState::New).into();
                 rendered["taken"] = false.into();
-                self.mark_other_run(&mut rendered, message, caller.card.as_ref())
+                self.mark_other_run(&mut rendered, &message, caller.card.as_ref())
                     .await;
                 return Ok(Answer::new(rendered, Vec::new()));
             }

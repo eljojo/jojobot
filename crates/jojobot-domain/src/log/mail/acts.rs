@@ -145,8 +145,15 @@ impl<'a> Post<'a> {
 
     /// What a reader may see of a letter, by whose mail it is and who has its sender.
     pub fn seen_by(&self, reader: &MailReader, letter: &Letter) -> MessageVisibility {
-        let owner = self.worn(self.owner_of(letter));
-        reader.sees(&owner, &self.sender_name(&self.author(letter)))
+        reader.sees(
+            &self.box_of(letter),
+            &self.sender_name(&self.author(letter)),
+        )
+    }
+
+    /// Whose box a letter is in now.
+    pub fn box_of(&self, letter: &Letter) -> EntityId {
+        self.worn(self.owner_of(letter))
     }
 
     /// The one a name stands for as a sender, which no fold follows.
@@ -258,9 +265,16 @@ impl<'a> Post<'a> {
         self.mail.oldest_new(self.all_of(owner))
     }
 
-    /// **The message a caller names**, or the refusal it is owed: one set aside or never readable
-    /// is there and cannot be acted on, which is not "no such message".
+    /// **The message a caller names, for one who reads the whole box it is in.**
     pub fn named(&self, id: &MessageId) -> Result<&'a Letter, MemoryError> {
+        let letter = self.kept(id)?;
+        self.not_set_aside(letter, true)?;
+        Ok(letter)
+    }
+
+    /// **The message a caller names**, set aside or not, or the refusal it is owed: one never
+    /// readable is there and cannot be acted on, which is not "no such message".
+    fn kept(&self, id: &MessageId) -> Result<&'a Letter, MemoryError> {
         validate_message_id(id)?;
         if let Some(row) = self.mail.unreadable(id) {
             let say = format!(
@@ -274,20 +288,35 @@ impl<'a> Post<'a> {
                 .showing("why", Shown::Logged(row.why.clone()))
                 .into());
         }
-        let letter = self.mail.letter(id).ok_or_else(|| no_such_message(id))?;
+        self.mail.letter(id).ok_or_else(|| no_such_message(id))
+    }
+
+    /// **Refuse a message that was set aside.** Who decided it, and why, stay inside the box: only
+    /// a caller who reads the whole of it is told.
+    fn not_set_aside(&self, letter: &Letter, reads_the_box: bool) -> Result<(), MemoryError> {
         let Some(reason) = &letter.aside else {
-            return Ok(letter);
+            return Ok(());
         };
+        let id = &letter.posted.message;
+        let last = "That is a decision and not damage: sending this again will not help, and no \
+                    call lifts it";
+        if !reads_the_box {
+            let say = format!("'{id}' was quarantined on purpose. {last}");
+            return Err(decline("QuarantinedOnPurpose", id, say).into());
+        }
         let (by, reason) = (self.name_of(self.owner_of(letter)), self.shown(reason));
-        let say = format!(
-            "'{by}' quarantined '{id}' on purpose, saying \"{reason}\". That is a decision and \
-             not damage: sending this again will not help, and no call lifts it"
-        );
+        let say = format!("'{by}' quarantined '{id}' on purpose, saying \"{reason}\". {last}");
         let refused = decline("QuarantinedOnPurpose", id, say);
         let refused = refused.showing("quarantined_by", Shown::Word(by));
         Err(refused
             .showing("quarantine_reason", Shown::Word(reason))
             .into())
+    }
+
+    /// A message as it is served, or the refusal that one set aside is owed.
+    pub fn asked_for(&self, letter: &Letter, reads_the_box: bool) -> Result<Message, MemoryError> {
+        self.not_set_aside(letter, reads_the_box)?;
+        Ok(self.served(letter))
     }
 
     fn served(&self, letter: &Letter) -> Message {
@@ -466,10 +495,13 @@ impl<'a> Post<'a> {
 
     /// Whether a sender may replace this message with one to the same reader.
     fn replaces(&self, old: &MessageId, to: &ObjectId, sender: &Sender) -> Result<(), MemoryError> {
-        let held = self.named(old)?;
+        let held = self.kept(old)?;
         // A merged bot's message is replaced by the bot that stays only while nobody has read it.
         let unread = self.mail.state_of(held) == Some(MessageState::New);
         let own = held.posted.sender == *sender || self.author(held) == *sender && unread;
+        if own {
+            self.not_set_aside(held, false)?;
+        }
         let say = if !own {
             format!(
                 "message '{old}' was sent by somebody else, and only a sender replaces their own \
@@ -624,7 +656,7 @@ impl<'a> Post<'a> {
         if self.is_private(id) && !self.is(owner, EntityKind::PERSON) {
             return Err(private_mail(id));
         }
-        let letter = self.named(id)?;
+        let letter = self.kept(id)?;
         let sits_in = self.owner_of(letter);
         if sits_in != owner {
             let (mailbox, by) = (self.name_of(sits_in), self.name_of(owner));
@@ -636,6 +668,7 @@ impl<'a> Post<'a> {
             let refused = decline("NotYourMessage", id, say);
             return Err(refused.showing("mailbox", Shown::Word(mailbox)).into());
         }
+        self.not_set_aside(letter, true)?;
         Ok(letter)
     }
 

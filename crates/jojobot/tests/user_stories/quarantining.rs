@@ -201,3 +201,106 @@ async fn a_processed_message_is_refused_a_quarantine_and_stays_readable() {
 
     second.wrap("left the archive alone").await;
 }
+
+/// **"Set that one aside, and keep why between us."** Why a message was set aside, and who
+/// decided it, stay inside its box. The bot that owns the box and a bot above it read both. The
+/// author learns that its message was set aside and no more, and a bot outside the box learns what
+/// it learns about any message there. Each verb that takes a message id is asked.
+#[tokio::test]
+async fn why_a_message_was_set_aside_stays_inside_its_box() {
+    const WHY: &str = "the turnips are a cover story";
+    let (story, marge) = Story::begin_with_session("bot:marge").await;
+    for (bot, name, manager) in [
+        ("homer", "Homer", "bot:marge"),
+        ("lisa", "Lisa", "bot:homer"),
+        ("otto", "Otto", "bot:marge"),
+    ] {
+        marge
+            .call(
+                "add_entity",
+                json!({"kind": "bot", "handle": bot, "name": name,
+                       "source": "user-named", "sets": {"reports_to": manager}}),
+            )
+            .await;
+    }
+    let lisa = story.as_bot("bot:lisa").await;
+    let id = lisa.post("homer", "Turnips", "The turnips came in.").await;
+    let homer = story.as_bot("bot:homer").await;
+    homer
+        .call(
+            "mark_processed",
+            json!({"message_id": &id, "quarantine": WHY}),
+        )
+        .await
+        .says(WHY);
+    let otto = story.as_bot("bot:otto").await;
+
+    // ── the box and the bot above it are told who and why ───────────────────
+    for (who, session) in [("the owner", &homer), ("the bot above", &marge)] {
+        for history in [false, true] {
+            let told = session
+                .refused(
+                    "read_message",
+                    json!({"message_id": &id, "history": history}),
+                )
+                .await
+                .json();
+            assert_eq!(
+                told["refusal_code"], "QuarantinedOnPurpose",
+                "{who}: {told}"
+            );
+            assert_eq!(told["quarantine_reason"], WHY, "{who}: {told}");
+            assert_eq!(told["quarantined_by"], "homer", "{who}: {told}");
+        }
+    }
+
+    // ── nobody else is, by any verb ─────────────────────────────────────────
+    let read = |history: bool| {
+        (
+            "read_message",
+            json!({"message_id": &id, "history": history}),
+        )
+    };
+    let close = ("mark_processed", json!({"message_id": &id}));
+    let set_aside = (
+        "mark_processed",
+        json!({"message_id": &id, "quarantine": "mine"}),
+    );
+    let replace = (
+        "post_message",
+        json!({"to": "homer", "body": "The turnips came in late.", "supersedes": &id}),
+    );
+    let mut told = Vec::new();
+    for (who, session, read_code, replace_code) in [
+        (
+            "the author",
+            &lisa,
+            "QuarantinedOnPurpose",
+            "QuarantinedOnPurpose",
+        ),
+        ("a bot outside", &otto, "NotYours", "CannotSupersede"),
+    ] {
+        for ((verb, args), code) in [
+            (read(false), read_code),
+            (read(true), read_code),
+            (close.clone(), "NotYourMessage"),
+            (set_aside.clone(), "NotYourMessage"),
+            (replace.clone(), replace_code),
+        ] {
+            let answer = session.refused(verb, args.clone()).await.json();
+            let leaks = answer.to_string().contains(WHY)
+                || !answer["quarantine_reason"].is_null()
+                || !answer["quarantined_by"].is_null();
+            if leaks || answer["refusal_code"] != code {
+                told.push(format!("{who}, {verb} {args}: {}", answer["refusal_code"]));
+            }
+        }
+    }
+    for (verb, args) in [read(false), read(true), close, set_aside, replace] {
+        let answer = story.refused_at_the_door(verb, args).await;
+        if answer.raw().contains(WHY) || !answer.json()["quarantined_by"].is_null() {
+            told.push(format!("a call with no session, {verb}"));
+        }
+    }
+    assert!(told.is_empty(), "told why, or by whom: {told:#?}");
+}
