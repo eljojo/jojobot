@@ -800,3 +800,33 @@ async fn recall_reads_a_quiet_active_run_in_the_callers_stated_day() {
         );
     }
 }
+
+/// **A read of runs or of weeks of usage lists no thing of the memory.** A run and a week are
+/// handles that name no stored thing. To look one up as a thing that is missing builds the
+/// list of every thing, and the answer then costs a multiple of the size of the store.
+#[tokio::test]
+async fn a_read_of_runs_or_of_usage_lists_no_thing_of_the_memory() {
+    let jojobot = crate::harness::handler();
+    let sid = writing_as(&jojobot);
+    seeded_journal_entry(&jojobot, &sid, "sorted the lamps").await;
+    for kind in ["session", "usage"] {
+        jojobot_domain::log::claims::State::reset_listings_examined();
+        let call = with_args(
+            recall_args("unused"),
+            json!({"kind": kind, "subject": null, "sid": sid}),
+        );
+        let answer = jojobot.call("recall", call).await.expect("recall ok");
+        // Delivery is where an answer is read against what the session holds.
+        let read = crate::harness::delivered(&jojobot, answer, Some(&sid), "recall").await;
+        assert_eq!(
+            read["objects"].as_array().map(Vec::len),
+            Some(1),
+            "the read of {kind} serves a row: {read}"
+        );
+        assert_eq!(
+            jojobot_domain::log::claims::State::listings_examined(),
+            0,
+            "the read of {kind} listed the whole memory"
+        );
+    }
+}

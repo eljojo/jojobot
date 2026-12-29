@@ -93,7 +93,11 @@ fn notices_to_send(told: &[(&Held, &Value)]) -> Vec<Value> {
 fn stands(now: &Moment, what: &Held) -> Option<Version> {
     match what {
         Held::Entity(handle) => {
-            let held = now.entity_held(&EntityId(handle.clone())).ok()?;
+            let handle = EntityId(handle.clone());
+            // A run and a week of usage name no stored thing. Asked first, because the refusal
+            // for a name that names nothing lists the whole memory to offer the nearest names.
+            now.found(&handle)?;
+            let held = now.entity_held(&handle).ok()?;
             Some(Version::Entity(held))
         }
         Held::Claim(address) => {
