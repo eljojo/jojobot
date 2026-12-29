@@ -41,6 +41,7 @@ pub const DECLINED_CODES: &[(&str, FixBy)] = &[
     ("MergeOverfillsRoom", Change),
     ("MergeThoughtTooLong", Change),
     ("MergeWouldChangeWhoMayReadMail", Change),
+    ("MergeWouldMoveTheSettings", Change),
     ("MergeWouldUnseatTheOperator", Change),
     ("MoveUnderDescendant", Change),
     ("NoEntries", Change),

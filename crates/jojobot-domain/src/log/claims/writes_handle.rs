@@ -480,6 +480,17 @@ impl Writes {
                 .now
                 .handle(&plan.survivor)
                 .unwrap_or_else(|| request.survivor.clone());
+            let settings = turn.now.resolve(memory::INSTANCE_RECORD);
+            if settings.is_some() && turn.now.resolve(request.folded.as_str()) == settings {
+                let say = format!(
+                    "'{}' holds the instance's settings, so folding it into another thing would \
+                     leave them where nobody can write who the operator is. Fold the other thing \
+                     into it instead",
+                    request.folded
+                );
+                let code = "MergeWouldMoveTheSettings";
+                return Err(memory::decline(code, request.survivor, say).into());
+            }
             if turn
                 .now
                 .is_the_operator(&request.folded, &turn.now.declared_types())

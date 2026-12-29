@@ -248,3 +248,26 @@ async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
     s.merge_entities("person:lisa", "person:milhouse", "entered twice", None)
         .await;
 }
+
+/// **The record that holds the instance's settings is never folded into another thing**: nobody
+/// could write the operator on what it was folded into. Another thing folds into it.
+#[tokio::test]
+async fn a_merge_that_would_move_the_settings_is_refused() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+    s.add("topic:theta", "Theta").await;
+    s.call(
+        "capture",
+        json!({"subject": "topic:instance", "content": "who runs this",
+               "sets": {"operator": "person:milhouse"}}),
+    )
+    .await;
+
+    let merge = json!({"duplicate": "topic:instance", "survivor": "topic:theta", "reason": "entered twice"});
+    let refused = s.refused("merge_entities", merge).await;
+    let said = refused.json();
+    assert_eq!(said["refusal_code"], "MergeWouldMoveTheSettings", "{said}");
+
+    s.merge_entities("topic:theta", "topic:instance", "entered twice", None)
+        .await;
+}
