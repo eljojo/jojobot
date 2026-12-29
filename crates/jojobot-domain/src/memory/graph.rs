@@ -202,19 +202,6 @@ pub const VIEW_NARROWS_BY: [&str; 7] = [
     "where",
 ];
 
-/// **Does a view's own fields narrow its question?** A view's key filters are
-/// records on the view and are not in its fields; a view that holds only those
-/// is judged when it is asked, on the whole question.
-pub fn view_narrows(fields: &BTreeMap<String, String>) -> bool {
-    let held = |key: &str| fields.get(key).map_or("", |value| value.trim());
-    let asks = held("asks");
-    ["overdue", "unreviewed"].contains(&asks)
-        || readiness::Ask::named(asks).is_some()
-        || ["selects", "parent", "answers_type", "where"]
-            .iter()
-            .any(|key| !held(key).is_empty())
-}
-
 impl Selection {
     /// What it asks of the values a thing holds: every filter of that scope, and any key of the
     /// type it names.

@@ -24,7 +24,7 @@ use ask::*;
 use fixtures::*;
 
 // ---------------------------------------------------------------------------
-// A. A view is a question: `Asked::of_view`, `Asked::question`, `narrows`, `view_narrows`
+// A. A view is a question: `Asked::of_view`, `Asked::question`, `narrows`
 // ---------------------------------------------------------------------------
 
 /// 🚨 **A filter is a record on the view, its own fields carrying the
@@ -267,30 +267,9 @@ fn a_question_narrowed_in_any_one_way_says_what_it_is_about() {
     assert!(!GraphQuery::default().narrows());
 }
 
-/// **What narrows a view is the same list, spelled as the view holds it.** Each
-/// key is built by hand, and a key that is not one of them narrows nothing. The
-/// refusals name exactly these keys.
+/// The refusal names the keys as the view holds them.
 #[test]
-fn a_view_narrows_by_the_keys_the_one_list_spells() {
-    for held in [
-        &[("selects", "work")][..],
-        &[("parent", "project:atlas")],
-        &[("asks", "overdue")],
-        &[("asks", "ready")],
-        &[("asks", "plan")],
-        &[("answers_type", "bike")],
-        &[("where", "status = now")],
-    ] {
-        assert!(view_narrows(&kv(held)), "{held:?} narrows a view");
-    }
-    for held in [
-        &[][..],
-        &[("shows", "facts")],
-        &[("selects", "  ")],
-        &[("order", "name ascending"), ("scope", "record")],
-    ] {
-        assert!(!view_narrows(&kv(held)), "{held:?} narrows nothing");
-    }
+fn the_refusal_names_the_saved_view_keys() {
     assert_eq!(
         VIEW_NARROWS_BY,
         [

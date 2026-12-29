@@ -202,24 +202,25 @@ impl Landed<'_> {
         Ok(layers)
     }
 
-    /// **Says on the receipt that a view narrows nothing on its own.** A write
-    /// that leaves a view holding none of the keys that narrow it still lands: a
-    /// caller's own kind, subject or fields win beside a view, so a view that only
-    /// shows or orders is a call a caller can make. Asked as it stands it is
-    /// refused, and this tells the writer so while the keys can still be added.
-    /// The keys are the ones the refusal reads (`graph::VIEW_NARROWS_BY`).
+    /// Warn when recall refuses the saved question as too broad. A caller can
+    /// still narrow it by sending a selection beside the view.
     pub(super) fn view_narrows_nothing(&self, subject: &EntityId) -> Option<Layer> {
-        use jojobot_domain::memory::graph::{VIEW_NARROWS_BY, view_narrows};
-        let view = subject.kind() == Some(EntityKind::VIEW);
-        let held = view.then(|| self.now.fields_of(subject).ok());
-        held.flatten().filter(|held| !view_narrows(held))?;
-        let note = format!(
-            "{subject} holds none of the keys that narrow a view ({}), so asked as it is, it is \
-             refused. A kind, subject, parent, answers_type or fields sent beside it narrow it for \
-             that call.",
-            VIEW_NARROWS_BY.join(", ")
-        );
-        Some(Layer::core("narrows_nothing_note", note))
+        if subject.kind() != Some(EntityKind::VIEW) {
+            return None;
+        }
+        let asked = super::recall::RecallArgs {
+            view: Some(subject.to_string()),
+            ..Default::default()
+        };
+        match asked
+            .question(&self.now, self.today)
+            .and_then(|query| query.sound(&self.now))
+        {
+            Err(MemoryError::Declined(why)) if why.code == "ViewNarrowsNothing" => {
+                Some(Layer::core("narrows_nothing_note", why.say))
+            }
+            _ => None,
+        }
     }
 }
 
