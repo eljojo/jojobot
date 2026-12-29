@@ -185,8 +185,7 @@ impl BootView<'_> {
         let entity = bot.and_then(|bot| index.iter().find(|entity| entity.id == *bot));
         let identity = entity.map(|entity| self.identity(entity, charter_elided, as_of));
         let snapshot = Jojobot::snapshot_from(
-            bot,
-            entity_summary(index),
+            entity_summary(bot, index),
             state.declared_kinds().len(),
             &state.declared_types_shared(),
         );
@@ -395,47 +394,56 @@ const OFFER_ANSWER_LEFT_OUT: [&str; 5] = [
     "handover",
 ];
 
-/// **The entity half of the snapshot**, summarised from the one index read a
-/// whole answer shares. A free function so the boot and a write that measures
-/// the boot's floor summarise the same way.
-pub(super) fn entity_summary(entities: &[Entity]) -> serde_json::Value {
-    // **The snapshot is a BROWSE, and a browse excludes an
-    // archived entity** — the same broad-door/direct-door split
-    // a claim's own archived state already has (`list_entities`
-    // holds it too). Offering an archived bot as one to boot as
-    // is the harm the operator's ruling is about; booting AS it
-    // by name is the direct door and is untouched by this — see
-    // `identity`, which reads `index` rather than this filtered
-    // view.
+/// **The entity half of the snapshot**, from the one index read a whole answer shares.
+fn entity_summary(bot: Option<&EntityId>, entities: &[Entity]) -> serde_json::Value {
+    // **The snapshot is a BROWSE, and a browse excludes an archived entity** — the same
+    // broad-door/direct-door split a claim's own archived state already has (`list_entities`
+    // holds it too). Offering an archived bot as one to boot as is the harm the operator's
+    // ruling is about; booting AS it by name is the direct door and is untouched by this — see
+    // `identity`, which reads `index` rather than this filtered view.
     let browsable = || entities.iter().filter(|e| e.browsable());
     let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
     for e in browsable() {
         let kind = e.id.as_str().split(':').next().unwrap_or("unknown");
         *by_kind.entry(kind).or_default() += 1;
     }
-    // **The one kind that is NAMED and not merely counted**, because
-    // it is the only one this door asks you to pick from. An
-    // anonymous boot could see that five identities exist and could
-    // not learn one to boot as — while the refusal for an unknown
-    // bot lists every real one, so the only route to a usable name
-    // was to guess a wrong one and read it off the complaint. The
-    // door's own suggested next step was unreachable from the door.
+    // **The one kind that is NAMED and not merely counted**, because it is the only one this
+    // door asks you to pick from. An anonymous boot could see that five identities exist and
+    // could not learn one to boot as — while the refusal for an unknown bot lists every real
+    // one, so the only route to a usable name was to guess a wrong one and read it off the
+    // complaint. The door's own suggested next step was unreachable from the door.
     //
-    // **Names only, and the refusal's own spelling.** Counts and
-    // charters belong to a caller weighing its own work; this one
-    // owns nothing and is choosing an identity. `bots`, full
+    // **Names only, and the refusal's own spelling.** Counts and charters belong to a caller
+    // weighing its own work; this one owns nothing and is choosing an identity. `bots`, full
     // handles, so one record has one shape wherever it appears.
-    let mut bots: Vec<&str> = browsable()
+    let bots: Vec<&str> = browsable()
         .filter(|e| e.kind == EntityKind::BOT)
         .map(|e| e.id.as_str())
         .collect();
-    bots.sort_unstable();
-    serde_json::json!({
+    // **A named boot lists the bot that booted and counts the rest**: only its own box is ever
+    // counted, so it is the only bot a boot can name as having mail waiting. An anonymous boot
+    // is choosing an identity, and names up to the cap.
+    let (listed, left_out) = match bot {
+        Some(booted) => super::identity::roster_of_one(bots, booted.as_str()),
+        None => super::identity::capped_roster(bots, None),
+    };
+    let listed: Vec<serde_json::Value> = listed
+        .into_iter()
+        .map(|handle| match bot {
+            Some(_) => serde_json::json!({"handle": handle}),
+            None => serde_json::json!({"handle": handle, "yours": false, "mail": {}}),
+        })
+        .collect();
+    let mut summary = serde_json::json!({
         "available": true,
         "count": entities.len(),
         "by_kind": by_kind,
-        "bots": bots,
-    })
+        "bots": listed,
+    });
+    if let Some(left_out) = super::identity::bots_left_out(left_out) {
+        summary["bots_left_out"] = left_out;
+    }
+    summary
 }
 
 /// The door's own arguments, already validated — bundled so `orient` takes
@@ -680,8 +688,7 @@ impl Jojobot {
 }
 
 impl Jojobot {
-    pub(crate) fn snapshot_from(
-        bot: Option<&EntityId>,
+    fn snapshot_from(
         entities: serde_json::Value,
         kinds: usize,
         types: &[jojobot_domain::memory::types::DeclaredType],
@@ -691,40 +698,6 @@ impl Jojobot {
             "note": "another bot's mail counts are never shown here — only its own boot or \
                      its own poll can see them",
         });
-        let mut entities = entities;
-        // **The roster is capped before mail is hung on it**, so the same
-        // bounded list serves a boot whose mailbox world is unreachable.
-        if let Some(object) = entities.as_object_mut()
-            && let Some(serde_json::Value::Array(bots)) = object.get("bots")
-        {
-            let handles: Vec<&str> = bots.iter().filter_map(|b| b.as_str()).collect();
-            // **A named boot lists the bot that booted and counts the rest**: only
-            // its own box is ever counted, so it is the only bot a boot can name as
-            // having mail waiting. An anonymous boot is choosing an identity, and
-            // names up to the cap.
-            let (kept, left_out) = match bot {
-                Some(booted) => super::identity::roster_of_one(handles, booted.as_str()),
-                None => super::identity::capped_roster(handles, None),
-            };
-            let kept: Vec<serde_json::Value> = kept.into_iter().map(Into::into).collect();
-            object.insert("bots".into(), kept.into());
-            if let Some(left_out) = super::identity::bots_left_out(left_out) {
-                object.insert("bots_left_out".into(), left_out);
-            }
-        }
-        if let Some(bots) = entities
-            .get_mut("bots")
-            .and_then(|bots| bots.as_array_mut())
-        {
-            for entry in bots {
-                *entry = match bot {
-                    Some(_) => serde_json::json!({"handle": entry.as_str()}),
-                    None => {
-                        serde_json::json!({"handle": entry.as_str(), "yours": false, "mail": {}})
-                    }
-                };
-            }
-        }
         // **The vocabulary the software arrived holding, counted at the door.**
         //
         // A session that has just booted has to write something, and which kinds
