@@ -1517,9 +1517,7 @@ async fn a_fact_can_be_about_any_kind() {
 
 /// Capture's subject must exist, near miss or complete stranger, and the
 /// way through is `add_entity` — never an override. The advice must say
-/// `add_entity`: `override_token` is not a parameter on this verb, and
-/// telling the caller to send one would offer a way out that does not
-/// exist.
+/// `add_entity`: an override for a different guard cannot supply the subject.
 #[tokio::test]
 async fn a_blocked_capture_says_to_add_the_entity_first() {
     let jojobot = handler();
@@ -1534,25 +1532,12 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
         .expect("call ok");
     let body = blocked(&near);
     assert_eq!(body["candidates"][0]["handle"], "person:zenith");
-    // The near-miss branch has its own copy, and it has to earn its keep: the
-    // candidate list is the whole reason this case differs from a stranger,
-    // so the advice must point at it rather than repeat the stranger's text.
     let advice = body["how_to_proceed"].as_str().expect("advice");
-    assert!(
-        advice.contains("above"),
-        "with candidates in hand, the advice must point at them: {advice}"
-    );
-    assert!(
-        advice.contains("add_entity"),
-        "…and still name the way through: {advice}"
-    );
-    assert!(
-        !advice.contains("nothing resembles it"),
-        "something does resemble it — that is what the candidates are: {advice}"
-    );
+    let with_match = advice.replace(body["attempted"].as_str().unwrap(), "<handle>");
+    assert!(advice.contains("add_entity"), "{advice}");
     assert!(
         !advice.contains("override_token"),
-        "capture has no override_token, near miss or not: {advice}"
+        "the subject needs an existing handle: {advice}"
     );
 
     // A handle nothing resembles blocks too, with nothing to suggest.
@@ -1571,14 +1556,10 @@ async fn a_blocked_capture_says_to_add_the_entity_first() {
         advice.contains("add_entity"),
         "must name the way through: {advice}"
     );
-    assert!(
-        !advice.contains("override_token"),
-        "capture has no override_token; advising one offers a way out that does \
-             not exist: {advice}"
-    );
-    assert!(
-        !advice.contains("above"),
-        "there are no candidates above to point at: {advice}"
+    assert_eq!(
+        advice.replace("work:first-mix", "<handle>"),
+        with_match,
+        "the same instructions apply with an empty candidate list"
     );
 
     // Two deliberate steps, and it lands.

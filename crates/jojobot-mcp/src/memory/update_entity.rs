@@ -98,9 +98,6 @@ impl AcceptsOverride for UpdateEntityArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }
 
 /// Edit an entity's metadata in place. The handle itself never changes, and

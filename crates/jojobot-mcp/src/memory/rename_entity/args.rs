@@ -68,7 +68,4 @@ impl AcceptsOverride for RenameEntityArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }

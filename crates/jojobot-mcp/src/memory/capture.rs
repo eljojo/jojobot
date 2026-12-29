@@ -384,9 +384,6 @@ impl super::declined::AcceptsOverride for CaptureArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }
 
 /// Remember a fact about an entity. Returns the stored fact including the

@@ -348,9 +348,6 @@ impl super::declined::AcceptsOverride for UpdateFactArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }
 
 /// Edit one addressed fact in place — fix the source, never an addendum.

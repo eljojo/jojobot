@@ -6,7 +6,6 @@
 //! a loop is found by the keys that make it one. A record without it is an
 //! ordinary claim about the document and is not part of its text.
 
-use super::declined::TokenSlot;
 use super::put_document::{document_named, words_resolve};
 use super::writing::{Halt, Writing};
 use super::written::{Refused, bad, scan};
@@ -619,7 +618,7 @@ impl Jojobot {
             ),
         )
         .await
-        .map_err(|refused: Refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        .map_err(|refused: Refused| refused.halt(call.verb, None))?;
         call.beat(restored.subject.as_str()).await;
         let changed_count =
             restored.rewritten.len() + restored.recreated.len() + restored.archived.len();

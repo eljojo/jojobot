@@ -4,7 +4,6 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::claim_room::RecordRoom;
-use super::declined::TokenSlot;
 use super::documents::{document_receipt, keys_behind, live_sections, run_of};
 use super::writing::{Halt, Writing};
 use super::written::{Refused, scan};
@@ -188,7 +187,7 @@ impl Jojobot {
         let put = self
             .in_a_turn(call, move |turn| me.sections_put(turn, asked))
             .await;
-        let put = put.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        let put = put.map_err(|refused| refused.halt(call.verb, None))?;
         call.beat(put.subject.as_str()).await;
         let mut body = serde_json::json!({
             "document": put.subject.as_str(),

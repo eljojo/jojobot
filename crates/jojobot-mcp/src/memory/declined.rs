@@ -48,73 +48,20 @@ pub(crate) use role_ways::{
     role_needs_agent_way_forward, role_owned_way_forward,
 };
 
-/// **A verb whose own `Args` genuinely carries an `override_token` field.**
-/// The only way to implement this is to write `fn override_token` naming a
-/// real field, in a visible `impl` beside that struct's own definition — so
-/// the three verbs that accept one implement it and nothing else does, on
-/// purpose, in a place a reader finds. [`TokenSlot::from`] is the only
-/// thing that reads this trait, and it is the only way to build a
-/// [`TokenSlot`].
+/// A verb whose arguments carry an `override_token` field. Each implementation names
+/// that field beside the arguments, so adding an override to a verb is visible in review.
 pub(crate) trait AcceptsOverride {
     fn override_token(&self) -> Option<&str>;
-    /// The reason sent beside the token. It is what a refusal that rests on
-    /// the name alone asks for (rule 498).
-    fn override_reason(&self) -> Option<&str> {
-        None
-    }
 }
 
-/// **Evidence that a promising arm is being built from a verb that actually
-/// accepts an override.** Its field is private to this module, so nothing
-/// outside `TokenSlot::from` can construct one — not `None`, not
-/// `Default::default()`, not a bare literal. The only door in is a
-/// reference to something implementing [`AcceptsOverride`], and the only
-/// things that implement it are the three `Args` structs with a real
-/// `override_token` field.
-///
-/// Owns its value rather than borrowing it: a call site builds this once,
-/// from `args`, and then goes on to move `args`' other fields into the
-/// write it is about to make — a borrow would still be alive for that and
-/// refuse to compile for an unrelated reason, which would make the error a
-/// caller sees here about lifetimes rather than about the guard.
-///
-/// The value inside plays no role in [`blocked_result`] — the token it
-/// mints is a pure function of `attempted` and `candidates`, unchanged by
-/// what rides here. The slot's only job is existing: a verb with no
-/// `override_token` field has no `AcceptsOverride` impl to read through, so
-/// it has no way to build one at all.
-///
-/// **This is not unforgeable, and does not claim to be.** Nothing stops a
-/// hurried author from writing a fresh `impl AcceptsOverride for
-/// SomeArgs { fn override_token(&self) -> Option<&str> { None } }` beside
-/// the call and wiring a promising arm to a verb that still has no real
-/// slot — the type system cannot see that the `None` is invented. What it
-/// buys is that doing so is never silent: it is a whole new `impl` block,
-/// naming the trait, in a place a diff shows and a reader can ask "why does
-/// this verb suddenly accept overrides?" — never a one-line change to an
-/// existing call, which is what the gap before this looked like.
-#[derive(Default)]
-pub(crate) struct TokenSlot {
-    /// Whether the call already sent the token this refusal could mint. The
-    /// advice reads only this, never the token: a refusal for a reason still owed
-    /// says so rather than repeating the first advice.
-    token_sent: bool,
-    reason_sent: bool,
-}
+/// Evidence that a verb can accept the token its refusal offers. Only an argument
+/// type that implements [`AcceptsOverride`] can supply it. The witness is owned so
+/// the call can still move the actual token and reason into the write.
+pub(crate) struct TokenSlot(());
 
 impl TokenSlot {
-    /// Whether the call sent a token and no reason beside it.
-    pub(crate) fn reason_owed(&self) -> bool {
-        self.token_sent && !self.reason_sent
-    }
-
-    pub(crate) fn from(args: &impl AcceptsOverride) -> Self {
-        TokenSlot {
-            token_sent: args.override_token().is_some(),
-            reason_sent: args
-                .override_reason()
-                .is_some_and(|reason| !reason.trim().is_empty()),
-        }
+    pub(crate) fn from(_args: &impl AcceptsOverride) -> Self {
+        Self(())
     }
 }
 
@@ -133,12 +80,6 @@ pub(crate) fn told_apart(
     candidates
 }
 
-/// **Whether a handle names a week of usage**, the one question every refusal
-/// that words a week differently from a thing asks (rule 498).
-fn is_a_week_of_usage(handle: &EntityId) -> bool {
-    handle.kind() == Some(EntityKind::USAGE)
-}
-
 /// **Whether a candidate is a near slug that differs from the attempt only by a
 /// number or a date**, the pair the screen lets stand when both sit under one
 /// parent. The screen's own test answers (rule 498).
@@ -155,15 +96,12 @@ fn rests_on_the_name_alone(candidates: &[EntityMatch]) -> bool {
     candidates.iter().any(|c| c.reason.needs_a_reason())
 }
 
-/// **The advice for a refusal that rests on the name alone.** It names the
-/// candidates the reason is about. A call that already sent the token is told
-/// the token was not enough, rather than handed the first advice again.
+/// Names the matches the caller must distinguish and where the written reason appears.
 fn reason_advice(
     verb: &str,
     nothing: &str,
     attempted: &EntityId,
     candidates: &[EntityMatch],
-    slot: &TokenSlot,
     token: &str,
 ) -> String {
     let by_name = candidates
@@ -172,23 +110,13 @@ fn reason_advice(
         .map(|c| c.handle.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    if slot.token_sent && !slot.reason_sent {
-        format!(
-            "{nothing} The override_token was not enough: '{attempted}' resembles {by_name} by \
-             name alone, and lifting that takes a reason. Re-call {verb} with override_token: \
-             \"{token}\" and override_reason: \"<why these are different things>\". The reason \
-             is kept as told_apart_by on the thing, and shown beside its name."
-        )
-    } else {
-        format!(
-            "{nothing} If '{attempted}' IS one of the entities above, use that one instead. \
-             '{attempted}' resembles {by_name} by name alone. If it is genuinely a different \
-             thing, re-call {verb} with override_token: \"{token}\" and override_reason: \
-             \"<why these are different things>\". The reason is kept as told_apart_by, shown beside the \
-             name. That token \
-             belongs to THIS refusal and lifts no other."
-        )
-    }
+    format!(
+        "{nothing} If '{attempted}' IS one of the entities above, use that one instead. \
+         '{attempted}' resembles {by_name} by name alone. The token alone cannot lift this refusal. \
+         If it is a different thing, re-call {verb} with override_token: \"{token}\" and \
+         override_reason: \"<why these are different things>\". The reason is kept as told_apart_by \
+         and shown beside the name. This token lifts only this refusal."
+    )
 }
 
 /// Which gate stopped a write — because the way out of each one is different,
@@ -206,7 +134,7 @@ pub(crate) enum Blocked {
     /// unforgivable and the token covers only a shared *name*. The
     /// [`TokenSlot`] is never read — see its own doc for why holding one at
     /// all is the point.
-    Creating(TokenSlot),
+    Creating(#[allow(dead_code)] TokenSlot),
     /// A relabel — a change to a name or an alias. No handle is moving, so
     /// nothing here is unforgivable.
     Relabelling(#[allow(dead_code)] TokenSlot),
@@ -274,12 +202,11 @@ fn blocked_advice(
              handle and carry on), or it is a different one and needs a more qualified slug.",
         ),
         // **A resemblance of the name alone is lifted with a reason** (rule 498).
-        Blocked::Creating(slot) if rests_on_the_name_alone(candidates) => reason_advice(
+        Blocked::Creating(_) if rests_on_the_name_alone(candidates) => reason_advice(
             "add_entity",
             "Nothing was written.",
             attempted,
             candidates,
-            &slot,
             &token,
         ),
         // **Two roots numbered apart are the entries of one series**, which lands
@@ -299,13 +226,6 @@ fn blocked_advice(
                  \"{token}\". That token belongs to THIS refusal and lifts no other.",
             )
         }
-        Blocked::Creating(_) => format!(
-            "Nothing was written. If '{attempted}' IS one of the entities above, use that handle \
-             instead. If it is genuinely a different one that happens to share a name, re-call \
-             add_entity with override_token: \"{token}\". That token belongs to THIS refusal and \
-             lifts no other. Display names are not unique and never have to be; the handle is \
-             what has to be.",
-        ),
         // **The record the call edits is the build's own.** Its name, aliases,
         // source and crm come from the build, and no token lifts that, so none is
         // offered. The way that works is a write on top of it: `capture`, or
@@ -319,12 +239,11 @@ fn blocked_advice(
         // Says "name" rather than "rename": this gate fires on an alias write
         // too, and telling a caller nothing was renamed when they renamed
         // nothing sends them looking for a rename they never made.
-        Blocked::Relabelling(slot) if rests_on_the_name_alone(candidates) => reason_advice(
+        Blocked::Relabelling(_) if rests_on_the_name_alone(candidates) => reason_advice(
             "update_entity",
             "Nothing was written.",
             attempted,
             candidates,
-            &slot,
             &token,
         ),
         Blocked::Relabelling(_) => format!(
@@ -333,87 +252,60 @@ fn blocked_advice(
              worn, or re-call update_entity with override_token: \"{token}\" if this entity really \
              does share a name with one above: names are not unique, handles are.",
         ),
-        // **A run is never created by hand, and its handle is not the sid a
-        // caller holds.** A caller that names `session:<sid>` is sent to the
-        // read that does find a run by its sid, not to a verb that would make
-        // an entity of the wrong kind.
-        Blocked::MustExist(verb) if attempted.kind() == Some(EntityKind::SESSION) => format!(
-            "{}. '{attempted}' is not a run jojobot knows, and the handle of a run is not its \
-             sid. {}To find a run by the sid you hold, call recall with kind: session and \
-             fields: [{{\"key\": \"sid\", \"value\": \"<the sid>\"}}]; a run is made by \
-             booting, never by hand.",
-            nothing_for(verb),
-            if candidates.is_empty() {
-                ""
-            } else {
-                "If one of the handles above is the run you meant, use that. "
-            },
-        ),
-        // **A week of usage is never made by hand, and a week the bot did nothing
-        // in has no record.** A caller that named one is sent to the read that
-        // lists a bot's weeks, never to a verb that would make an entity of a kind
-        // that is computed at the read.
-        Blocked::MustExist(verb) if is_a_week_of_usage(attempted) => format!(
-            "{}. '{attempted}' is not a week jojobot has a record of: a week in which the bot \
-             had no run, compaction or call has no record, and no week is made by hand. {}To \
-             list a bot's weeks, call recall with view: \"usage\" (inputs: {{\"bot\": \
-             \"bot:<slug>\"}}), or with kind: usage and parent: \"bot:<slug>\".",
-            nothing_for(verb),
-            if candidates.is_empty() {
-                ""
-            } else {
-                "If one of the handles above is the week you meant, use that. "
-            },
-        ),
-        // **A read of a thing that is not there creates nothing, so it is not
-        // sent to the verb that creates it.** Reading a missing document runs
-        // nothing; the handle is what to check.
-        Blocked::MustExist(verb) if nothing_for(verb) == NOTHING_RAN => format!(
-            "{}. '{attempted}' is not an entity jojobot knows. {}{verb} only reads what is \
-             there: check the handle with search or list_entities.",
-            nothing_for(verb),
-            if candidates.is_empty() {
-                ""
-            } else {
-                "If one of the handles above is what you meant, use that. "
-            },
-        ),
-        // The candidate list is often empty here — this gate fires on any
-        // unrecognized handle, not only a near miss — so the advice must not
-        // point at "the handles above" when there are none.
-        Blocked::MustExist(verb) if candidates.is_empty() => format!(
-            "{}. '{attempted}' is not an entity jojobot knows, and nothing \
-             resembles it. {verb} cannot create an entity: call add_entity to create \
-             '{attempted}' first, then re-call {verb}.",
-            nothing_for(verb),
-        ),
-        Blocked::MustExist(verb) => format!(
-            "{}. '{attempted}' is not an entity jojobot knows. If one of the \
-             handles above is what you meant, use that. Otherwise {verb} cannot create it for \
-             you — call add_entity to create '{attempted}' first, then re-call {verb}.",
-            nothing_for(verb),
-        ),
+        Blocked::MustExist(verb) => {
+            let nothing = nothing_for(verb);
+            let next = match attempted.kind() {
+                // A run is made by booting and its handle differs from the sid.
+                Some(EntityKind::SESSION) => format!(
+                    "'{attempted}' is not a run jojobot knows, and a run's handle differs from its sid. \
+                     To find a run by its sid, call recall with kind: session and fields: \
+                     [{{\"key\": \"sid\", \"value\": \"<the sid>\"}}]. A run starts at boot."
+                ),
+                // Weeks are computed at the read. A week with no activity has no record.
+                Some(EntityKind::USAGE) => format!(
+                    "'{attempted}' is not a week jojobot has a record of. A week with no run, \
+                     compaction or call has no record. To list a bot's weeks, call recall with \
+                     view: \"usage\" (inputs: {{\"bot\": \"bot:<slug>\"}}), or with kind: usage and \
+                     parent: \"bot:<slug>\"."
+                ),
+                // A read can only find what the store already holds.
+                _ if nothing == NOTHING_RAN => format!(
+                    "'{attempted}' is not an entity jojobot knows. Check the handle with search \
+                     or list_entities, then call {verb} again."
+                ),
+                _ => format!(
+                    "'{attempted}' is not an entity jojobot knows. To create it, call add_entity \
+                     first, then re-call {verb}."
+                ),
+            };
+            format!("{nothing}. Use a listed match if there is one. {next}")
+        }
         Blocked::Renaming(_) if exact => format!(
             "Nothing was renamed. The handle '{attempted}' is already taken, and that cannot be \
              forced — a handle has exactly one owner. Either this IS the entity above (nothing \
              to do — it already has this name), or it is a different thing and the destination \
              needs a more qualified slug.",
         ),
-        Blocked::Renaming(slot) if rests_on_the_name_alone(candidates) => reason_advice(
+        Blocked::Renaming(_) if rests_on_the_name_alone(candidates) => reason_advice(
             "rename_entity",
             "Nothing was renamed.",
             attempted,
             candidates,
-            &slot,
             &token,
         ),
-        Blocked::Renaming(_) => format!(
-            "Nothing was renamed. If '{attempted}' IS one of the entities above, renaming onto \
-             it would collide with a thing that already exists there. If it is genuinely a \
-             different thing that happens to share a name, re-call rename_entity with \
-             override_token: \"{token}\". That token belongs to THIS refusal and lifts no other. \
-             Display names are not unique and never have to be; the handle is what has to be.",
-        ),
+        Blocked::Creating(_) | Blocked::Renaming(_) => {
+            let verb = if matches!(gate, Blocked::Creating(_)) {
+                "add_entity"
+            } else {
+                "rename_entity"
+            };
+            format!(
+                "Nothing was written. If you meant a listed entity, use its existing handle. \
+                 If you mean a different entity with a similar name, re-call {verb} with \
+                 override_token: \"{token}\". This token lifts only this refusal. Display names \
+                 can be shared. Each handle has one owner."
+            )
+        }
     };
     how_to_proceed.push_str(&guard::card_number_advice(attempted, candidates));
     (code, how_to_proceed.into())
@@ -581,8 +473,7 @@ pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answ
             &EntityId(String::new()),
             format!(
                 "Nothing was written: {e}. Finish each need, then set the thing done again. To \
-                 finish it anyway, write it with `capture`, or edit it with `update_fact`: the \
-                 refusal there carries an override_token that a written override_reason lifts."
+                 finish it anyway, write it with `capture` or edit it with `update_fact`."
             ),
         )),
         MemoryError::NotANumber { ref collection, .. } => Ok(says.blocked(

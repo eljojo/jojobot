@@ -182,8 +182,7 @@ impl Jojobot {
         let left = self.landed(&call, &sent, today, move |turn| {
             me.changed_thing(turn, asked)
         });
-        let (mut left, landed) =
-            (left.await).map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
+        let (mut left, landed) = (left.await).map_err(|refused| refused.halt(call.verb, None))?;
         call.beat(left.entity.id.as_str()).await;
         if let Some(floors) = floors {
             left.body.extend(landed.pushes_over(floors));
@@ -223,8 +222,7 @@ impl Jojobot {
         let left = self.landed(&call, &sent, today, move |turn| {
             me.changed_thing(turn, asked)
         });
-        let (left, landed) =
-            (left.await).map_err(|refused| halted(refused, call.verb, &TokenSlot::default()))?;
+        let (left, landed) = (left.await).map_err(|refused| refused.halt(call.verb, None))?;
         call.beat(left.entity.id.as_str()).await;
         Ok(landed.receipt_of_a_thing(left, Vec::new()))
     }
@@ -252,7 +250,7 @@ impl Jojobot {
         let made = self
             .in_a_turn_by(by.actor.clone(), None, reads, decide)
             .await;
-        made.map_err(|refused| halted(refused, "add_entity", &TokenSlot::default()))
+        made.map_err(|refused| refused.halt("add_entity", None))
     }
 
     /// **The whole decision**, over one State.
@@ -565,8 +563,7 @@ impl Jojobot {
             Ok(((handles, changed), landed))
         };
         let done = self.in_a_turn(call, decide).await;
-        let (handles, changed) =
-            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        let (handles, changed) = done.map_err(|refused| refused.halt(call.verb, None))?;
         call.beat(EntityId::person(&handles[0]).as_str()).await;
         let count = handles.len();
         let body = json!({ "reviewed": { "count": count, "handles": handles } });
@@ -642,14 +639,6 @@ impl Landed<'_> {
             body.insert("pushes_over_note".into(), PUSHES_OVER.into());
         }
         body
-    }
-}
-
-/// Neither verb takes the override of unmet needs, so the refusal names the verbs that do.
-fn halted(refused: Refused, verb: &'static str, slot: &TokenSlot) -> Halt {
-    match refused {
-        Refused::By(needs @ MemoryError::UnmetNeeds { .. }) => Halt::declined(verb, needs),
-        refused => refused.halt(verb, slot),
     }
 }
 

@@ -99,22 +99,23 @@ impl claims::Refuses for Refused {
 
 impl Refused {
     /// The answer of a refused `verb`.
-    pub(super) fn halt(self, verb: &'static str, slot: &TokenSlot) -> Halt {
+    pub(super) fn halt(self, verb: &'static str, slot: Option<TokenSlot>) -> Halt {
         match self {
             Self::Said(answer) | Self::Blocked(answer) => answer.into(),
             Self::By(MemoryError::Blocked {
                 attempted,
                 candidates,
             }) => blocked_result(&attempted, &candidates, Blocked::MustExist(verb)).into(),
-            Self::By(refused) => {
-                super::needs_override::declined_or_lifted(verb, refused, slot).into()
-            }
+            Self::By(refused) => match slot {
+                Some(slot) => super::needs_override::declined_or_lifted(verb, refused, slot).into(),
+                None => Halt::declined(verb, refused),
+            },
         }
     }
 
     /// The reason alone, for a call that tells which of its items was refused.
     pub(super) fn why(self, verb: &'static str) -> String {
-        let said = match self.halt(verb, &TokenSlot::default()) {
+        let said = match self.halt(verb, None) {
             Halt::Refused(said) => said.core(),
             Halt::Failed(failed) => return failed.message.to_string(),
         };

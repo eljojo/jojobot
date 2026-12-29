@@ -26,30 +26,30 @@ fn with(mut call: serde_json::Value, extra: serde_json::Value) -> serde_json::Va
 
 #[tokio::test]
 async fn the_same_name_under_another_kind_lands_only_with_a_reason_and_the_reason_is_kept() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:moes-tavern", "Moe's Tavern").await;
 
-    let refusal = s
-        .refused(
-            "add_entity",
-            creation("place", "moes-tavern", "Moe's Tavern"),
-        )
-        .await;
-    refusal.says("org:moes-tavern");
+    let before = story.log_events().await;
+    let call = creation("place", "moes-tavern", "Moe's Tavern");
+    let refusal = s.refused("add_entity", call.clone()).await;
+    refusal
+        .says("org:moes-tavern")
+        .says("override_reason")
+        .says("told_apart_by");
     let token = refusal.advised("override_token");
+    let advice = refusal.json()["how_to_proceed"].clone();
 
-    // The token alone is refused again, and the refusal asks for a reason by
-    // the argument's name and says what it resembled.
-    let again = s
-        .refused(
-            "add_entity",
-            with(
-                creation("place", "moes-tavern", "Moe's Tavern"),
-                json!({"override_token": &token}),
-            ),
-        )
-        .await;
-    again.says("override_reason").says("org:moes-tavern");
+    // Each refusal gives the same remedy. A reason only works with the token
+    // for these candidates, and a token by itself leaves the name unclaimed.
+    for fields in [
+        json!({"override_token": &token}),
+        json!({"override_token": "wrong", "override_reason": "the building"}),
+        json!({"override_token": &token, "override_reason": "   "}),
+    ] {
+        let again = s.refused("add_entity", with(call.clone(), fields)).await;
+        assert_eq!(again.json()["how_to_proceed"], advice);
+    }
+    assert_eq!(story.log_events().await, before);
     s.recall("place:moes-tavern")
         .await
         .never_says("Moe's Tavern");
@@ -58,7 +58,7 @@ async fn the_same_name_under_another_kind_lands_only_with_a_reason_and_the_reaso
     s.call(
         "add_entity",
         with(
-            creation("place", "moes-tavern", "Moe's Tavern"),
+            call,
             json!({
                 "override_token": &token,
                 "override_reason": "the building on the corner, not the business inside it",

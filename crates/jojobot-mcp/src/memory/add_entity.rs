@@ -128,9 +128,6 @@ impl AcceptsOverride for AddEntityArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }
 
 /// Create an entity of any kind. Screened by the write guard, so a handle

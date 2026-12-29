@@ -208,7 +208,8 @@ impl Jojobot {
         let asked = Asked::of(&mut args, today)?;
         let (me, form) = (self.clone(), asked.form);
         let said = self.landed(&call, &sent, today, move |turn| me.said(turn, asked));
-        let (mut said, landed) = (said.await).map_err(|refused| refused.halt(call.verb, &slot))?;
+        let (mut said, landed) =
+            (said.await).map_err(|refused| refused.halt(call.verb, Some(slot)))?;
         call.beat(said.items[0].fact.subject.as_str()).await;
         Ok(match form {
             None => landed.receipt(said.items.remove(0), said.changed),
@@ -235,7 +236,7 @@ impl Jojobot {
         let said = self
             .in_a_turn_by(by.actor.clone(), None, Default::default(), decide)
             .await;
-        let said = said.map_err(|refused| refused.halt("capture", &slot))?;
+        let said = said.map_err(|refused| refused.halt("capture", Some(slot)))?;
         Ok(said.items.into_iter().map(|one| one.fact).collect())
     }
 

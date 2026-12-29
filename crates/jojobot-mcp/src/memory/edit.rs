@@ -101,7 +101,7 @@ impl Jojobot {
         let me = self.clone();
         let done = self.landed(&call, &sent, today, move |turn| me.edited(turn, asked));
         let ((done, changed), landed) =
-            (done.await).map_err(|refused| refused.halt(call.verb, &slot))?;
+            (done.await).map_err(|refused| refused.halt(call.verb, Some(slot)))?;
         call.beat(&done.fact.address().to_string()).await;
         Ok(landed.receipt(done, changed))
     }

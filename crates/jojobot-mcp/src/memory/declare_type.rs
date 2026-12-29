@@ -194,9 +194,6 @@ impl AcceptsOverride for DeclareTypeArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
     }
-    fn override_reason(&self) -> Option<&str> {
-        self.override_reason.as_deref()
-    }
 }
 
 /// Declare a type: a name and the keys a thing of it carries.
@@ -327,7 +324,7 @@ impl Jojobot {
                 DeclaredType::new(&args.name, fields),
                 by_session,
                 args.override_token().map(str::to_string),
-                args.override_reason().map(str::to_string),
+                args.override_reason.clone(),
             )
             .await
             .map_err(|e| Halt::declined("declare_type", e))?;
@@ -339,7 +336,7 @@ impl Jojobot {
         // whose fold moved and how many things hold each, and the reason as one
         // capped line.
         if !moved.is_empty()
-            && let Some(reason) = args.override_reason().map(str::trim)
+            && let Some(reason) = args.override_reason.as_deref().map(str::trim)
         {
             let keys = moved
                 .iter()
@@ -391,7 +388,7 @@ impl Jojobot {
             .collect();
         layers.extend(crate::answer::delta_layers(trimmed));
         if !moved.is_empty()
-            && let Some(reason) = args.override_reason().map(str::trim)
+            && let Some(reason) = args.override_reason.as_deref().map(str::trim)
         {
             // **The override and its reason are kept twice** (rule 545): in the
             // receipt, and in the server log written above.

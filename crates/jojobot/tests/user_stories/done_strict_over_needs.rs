@@ -34,7 +34,7 @@ async fn status_of(s: &super::dsl::Session, handle: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn done_is_refused_over_an_open_need_and_lands_with_the_token_and_a_reason() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.add("work:sigma", "Sigma").await;
     s.add("work:phi", "Phi").await;
     s.call(
@@ -60,22 +60,51 @@ async fn done_is_refused_over_an_open_need_and_lands_with_the_token_and_a_reason
             .extend(extra.as_object().expect("an object").clone());
         args
     };
+    let before = story.log_events().await;
+    let no_override = s
+        .refused(
+            "update_entity",
+            json!({"handle": "work:phi", "sets": {"status": "done"}}),
+        )
+        .await;
+    assert_eq!(no_override.json()["refusal_code"], "UnmetNeeds");
+    no_override
+        .says("work:sigma")
+        .says("capture")
+        .says("update_fact")
+        .never_says("override_token")
+        .never_says("override_reason");
     let refused = s.refused("capture", finish(json!({}))).await;
     refused.says("work:sigma").says("override_token");
     let token = token_in(&refused.json());
+    let advice = refused.json()["how_to_proceed"].clone();
+    for (sent, reason) in [
+        (token.as_str(), json!(null)),
+        ("wrong", json!("sigma is covered by the vendor")),
+        (token.as_str(), json!("   ")),
+    ] {
+        let again = s
+            .refused(
+                "capture",
+                finish(json!({"override_token": sent, "override_reason": reason})),
+            )
+            .await;
+        assert_eq!(again.json()["how_to_proceed"], advice);
+    }
     assert_eq!(
         status_of(&s, "work:phi").await,
         "now",
         "a refused write changed nothing"
     );
+    assert_eq!(story.log_events().await, before);
 
     // ── the token and a reason land it, and the reason reads back ───────────
-    s.call(
-        "capture",
-        finish(json!({"override_token": token,
-                      "override_reason": "sigma is covered by the vendor"})),
-    )
-    .await;
+    let retry = finish(json!({"override_token": token, "request_id": "finish-phi",
+                             "override_reason": "sigma is covered by the vendor"}));
+    s.call("capture", retry.clone()).await;
+    let written = story.log_events().await;
+    s.call("capture", retry).await.says("repeat");
+    assert_eq!(story.log_events().await, written);
     assert_eq!(status_of(&s, "work:phi").await, "done");
     let held = s
         .call(

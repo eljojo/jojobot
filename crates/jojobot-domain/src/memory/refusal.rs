@@ -72,13 +72,10 @@ pub enum MemoryError {
     InvalidType(String),
     /// **The write would finish a thing while something it needs is not met.**
     ///
-    /// The write is well formed, and the thing stays as it is. A caller who
-    /// finishes it anyway sends the same write again with the token this refusal
-    /// minted and a reason, and the reason is kept (rule 769).
+    /// The write is well formed, and the thing stays as it is. The verb names
+    /// the retry it accepts and where it keeps any reason (rule 769).
     #[error(
-        "this cannot be finished while what it needs is unmet: {}. Finish each need, or send \
-         the same write again with the override_token this refusal carries and an \
-         override_reason",
+        "this cannot be finished while what it needs is unmet: {}",
         needs.join(", ")
     )]
     UnmetNeeds {

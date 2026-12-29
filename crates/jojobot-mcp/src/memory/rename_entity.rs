@@ -64,7 +64,7 @@ impl Jojobot {
         let renamed = self
             .in_a_turn(&call, move |turn| renamed_thing(turn, request, slot))
             .await;
-        let renamed = renamed.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        let renamed = renamed.map_err(|refused| refused.halt(call.verb, None))?;
         Ok(self.receipt_of_a_rename(renamed, &call).await)
     }
 

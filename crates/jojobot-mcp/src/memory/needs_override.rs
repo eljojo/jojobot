@@ -54,7 +54,7 @@ pub(super) fn lifting(
 pub(crate) fn declined_or_lifted(
     verb: &'static str,
     refused: MemoryError,
-    slot: &TokenSlot,
+    _slot: TokenSlot,
 ) -> Result<Answer, McpError> {
     let MemoryError::UnmetNeeds {
         ref subject,
@@ -64,20 +64,13 @@ pub(crate) fn declined_or_lifted(
         return memory_declined(verb, refused);
     };
     let token = unmet_needs_token(subject, needs);
-    let how_to = if slot.reason_owed() {
-        format!(
-            "Nothing was written. The override_token was not enough: finishing this takes a \
-             reason. Re-call {verb} with override_token: \"{token}\" and override_reason: \
-             \"<why it is done with these needs open>\"."
-        )
-    } else {
-        format!(
-            "Nothing was written: {refused}. To finish it anyway, re-call {verb} with \
-             override_token: \"{token}\" and override_reason: \"<why it is done with these \
-             needs open>\"; the claim then keeps the reason under `{NEEDS_OVERRIDDEN}`. That \
-             token belongs to THIS thing and THESE needs: it lifts no other refusal."
-        )
-    };
+    let how_to = format!(
+        "Nothing was written: {refused}. Finish each need, then set '{subject}' done again. \
+         The token alone cannot lift this refusal. To finish it anyway, re-call {verb} with \
+         override_token: \"{token}\" and override_reason: \
+         \"<why it is done with these needs open>\". The claim keeps the reason under \
+         `{NEEDS_OVERRIDDEN}`. This token lifts only this refusal."
+    );
     Ok(blocked_body(
         super::declined::kind_of(&refused).0,
         &EntityId(String::new()),

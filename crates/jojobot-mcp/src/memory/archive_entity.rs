@@ -6,7 +6,6 @@
 
 pub(crate) mod descriptions;
 
-use super::declined::TokenSlot;
 use super::thing::{Unread, changing};
 use super::*;
 use jojobot_domain::log::claims::turn::Turn;
@@ -104,8 +103,7 @@ impl Jojobot {
             Ok(((entity, fact, change.changed), landed.to_string()))
         };
         let done = self.in_a_turn(&call, decide).await;
-        let (entity, fact, changed) =
-            done.map_err(|refused| refused.halt(call.verb, &TokenSlot::default()))?;
+        let (entity, fact, changed) = done.map_err(|refused| refused.halt(call.verb, None))?;
         call.beat(entity.id.as_str()).await;
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence

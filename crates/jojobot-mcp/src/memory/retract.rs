@@ -107,9 +107,8 @@ impl Jojobot {
             let landed = json!({"address": change.done[0].address().to_string()}).to_string();
             Ok(((change, built_on), landed))
         };
-        let slot = super::declined::TokenSlot::default();
         let done = self.in_a_turn(&call, decide).await;
-        let (change, built_on) = done.map_err(|refused| refused.halt(call.verb, &slot))?;
+        let (change, built_on) = done.map_err(|refused| refused.halt(call.verb, None))?;
         let ([retracted, record], before, after) = (change.done, change.before, change.after);
         let address = retracted.address();
         call.beat(&address.to_string()).await;
