@@ -622,11 +622,9 @@ impl<'s> Show<'s> {
         })));
     }
 
-    /// How far along each list under a named piece of work is. A walk from the work is about what
-    /// it reaches, and carries none.
+    /// How far along each list under a named piece of work is.
     fn bundle(&self, known: &Known<'_>, row: &mut Row) -> Read {
-        let alone = self.is_named(known) && self.query.follow.is_none();
-        if alone && known.thing.is(EntityKind::WORK) && self.wants("progress") {
+        if self.is_named(known) && known.thing.is(EntityKind::WORK) && self.wants("progress") {
             let rows = progress_under(&known.thing)?;
             row.put("progress", (!rows.is_empty()).then_some(rows));
         }

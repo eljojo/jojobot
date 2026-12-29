@@ -350,13 +350,13 @@ async fn the_read_of_a_bundle_says_how_far_along_each_list_under_it_is() {
     );
 }
 
-/// **Only a one-subject read of a piece of work carries the rows.** A list keeps
-/// its own block, a project or anything else that is not work gets none even with a
-/// list of its own that links work, a browse and a walk get none, a read that names
-/// other keys works none out, a list that links no work has no row, and an archived
-/// list is no part of the bundle.
+/// **Only a read that names a piece of work carries the rows**, with a walk from
+/// it or without one. A list keeps its own block, a project or anything else that
+/// is not work gets none even with a list of its own that links work, a browse
+/// gets none, a read that names other keys works none out, a list that links no
+/// work has no row, and an archived list is no part of the bundle.
 #[tokio::test]
-async fn only_the_one_subject_read_of_a_piece_of_work_carries_the_rows() {
+async fn only_a_read_that_names_a_piece_of_work_carries_the_rows() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_shed_with_five_parts(&s).await;
     s.call(
@@ -392,20 +392,17 @@ async fn only_the_one_subject_read_of_a_piece_of_work_carries_the_rows() {
         .clone();
     assert!(project.get("progress").is_none(), "{project}");
 
-    // A walk from the bundle is not the one-subject read.
+    // A walk from the bundle still names the bundle, so it carries the rows.
     let walked = s
         .call(
             "recall",
-            json!({"subject": "work:the-utilities", "follow": {"direction": "out"}}),
+            json!({"subject": "work:the-utilities", "follow": {"direction": "out"},
+                   "reship": true}),
         )
         .await
         .json();
-    assert!(
-        walked["objects"]
-            .as_array()
-            .expect("objects")
-            .iter()
-            .all(|object| object.get("progress").is_none() || object["id"] != "work:the-utilities"),
+    assert_eq!(
+        walked["objects"][0]["progress"], bundle["progress"],
         "{walked}"
     );
 
