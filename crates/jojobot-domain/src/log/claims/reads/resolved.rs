@@ -66,7 +66,12 @@ impl State {
                     moved.map(|(_, now)| (&merge.survivor, now.as_str()))
                 })
         };
-        while let Some(next) = moved(home, label) {
+        // Damage can make two merges name each other's labels, so a walk takes no more steps
+        // than there are merges.
+        for _ in &self.merge_log {
+            let Some(next) = moved(home, label) else {
+                break;
+            };
             (home, label) = next;
         }
         Some((home, label))

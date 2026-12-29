@@ -537,3 +537,52 @@ async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
         "a live thing with no such claim is a claim miss"
     );
 }
+
+/// **An address is followed through every merge once at most.** An old log can fold a thing a second
+/// time and leave a claim out, and a later merge can hand that claim its first label back. The two
+/// labels then name each other, and a read of the address still ends.
+#[test]
+fn a_read_of_an_address_ends_where_two_merges_name_each_other() {
+    let merge = |folded: &str, survivor: &str, moved: &[&str]| {
+        plain(ClaimEvent::ObjectsMerged {
+            folded: object(folded),
+            survivor: object(survivor),
+            records: moved
+                .iter()
+                .map(|label| MovedRecord {
+                    record: record("k1/f9"),
+                    label: label.to_string(),
+                })
+                .collect(),
+            writes: Vec::new(),
+        })
+    };
+    let state = state_of(
+        made("k1", "person:alpha")
+            .into_iter()
+            .chain(made("k2", "person:beta"))
+            .chain(made("k3", "person:gamma"))
+            .map(plain)
+            .chain([
+                plain(super::super::tests::created(
+                    "k1/f9",
+                    claim("f9", "k1", "goes round", 1),
+                )),
+                merge("k1", "k2", &["f6"]),
+                merge("k1", "k3", &[]),
+                merge("k2", "k1", &["f9"]),
+            ]),
+    );
+    assert_eq!(state.merge_loops(), Vec::<String>::new());
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let named = |home: &str| crate::memory::FactAddress::new(handle(home), FactId("f9".into()));
+        let found =
+            ["person:alpha", "person:gamma"].map(|home| state.record_named(&named(home)).cloned());
+        let _ = tell.send(found);
+    });
+    let found = told
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the read ends");
+    assert_eq!(found[1], Some(record("k1/f9")));
+}
