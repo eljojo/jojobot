@@ -63,9 +63,11 @@ pub enum MatchReason {
     /// Same kind, names within a typo of each other (edit distance ≤ 2).
     NearName,
     /// A member of a numbered collection holding a number, offered when the
-    /// number asked for is held by nobody: `<collection>/<N>` for each N that
-    /// is.
-    HeldNumber,
+    /// number asked for is held by nobody: `<collection>/<N>` for the
+    /// [`NEAREST_NUMBERS`] held numbers nearest to it. It carries the next free
+    /// number for the refusal's sentence, and the answer serves the reason
+    /// alone.
+    HeldNumber(#[serde(skip)] u64),
     /// Same kind, and one name is a known short form of the other's: `Bart`
     /// beside `Bartholomew`, word for word ([`likeness::same_through_nicknames`]).
     /// It rests on the name alone, so lifting it takes a reason beside the token.
@@ -84,6 +86,19 @@ pub fn card_number(attempted: &EntityId) -> Option<&str> {
         .strip_prefix("work:q-")
         .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
+
+/// The sentence that names the next free number after a miss on a number.
+pub fn next_number_advice(candidates: &[EntityMatch]) -> String {
+    let next = candidates.iter().find_map(|c| match c.reason {
+        MatchReason::HeldNumber(next) => Some(next),
+        _ => None,
+    });
+    next.map(|next| format!(" The next free number there is {next}."))
+        .unwrap_or_default()
+}
+
+/// How many held numbers a miss on a number offers.
+pub const NEAREST_NUMBERS: usize = 5;
 
 /// The holders of a missing card number, from the refusal's own candidates.
 pub fn card_number_advice(attempted: &EntityId, candidates: &[EntityMatch]) -> String {
@@ -115,7 +130,7 @@ impl MatchReason {
             | MatchReason::SameName
             | MatchReason::NearSlug
             | MatchReason::NearName
-            | MatchReason::HeldNumber => false,
+            | MatchReason::HeldNumber(_) => false,
         }
     }
 }

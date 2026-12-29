@@ -120,7 +120,7 @@ fn a_member_under_a_thing_the_listing_leaves_out_is_offered() {
         };
         let held = nearest
             .into_iter()
-            .filter(|offer| offer.reason == MatchReason::HeldNumber);
+            .filter(|offer| matches!(offer.reason, MatchReason::HeldNumber(_)));
         held.map(|offer| offer.handle.0).collect::<Vec<_>>()
     };
     assert_eq!(held(&state), ["topic:alpha/7"]);

@@ -358,7 +358,7 @@ fn override_reason_names_every_reason_the_guard_asks_one_for() {
         R::NearSlug,
         R::Contains,
         R::NearName,
-        R::HeldNumber,
+        R::HeldNumber(0),
         R::Nickname,
         R::SharedWord,
     ];
@@ -375,7 +375,7 @@ fn override_reason_names_every_reason_the_guard_asks_one_for() {
         | R::SameName
         | R::NearSlug
         | R::NearName
-        | R::HeldNumber => None,
+        | R::HeldNumber(_) => None,
     };
     let mut asked = 0;
     for reason in every {

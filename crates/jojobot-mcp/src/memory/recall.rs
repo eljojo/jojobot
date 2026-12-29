@@ -179,7 +179,7 @@ pub struct RecallArgs {
     /// **A member of a numbered collection answers to `<collection>/<N>`**, as
     /// `topic:contract-ordinances/32`: the descendant holding the number N under the key the
     /// collection numbers by. A number nobody holds comes back blocked with the
-    /// numbers that exist. A collection says `next_number`, the number its next
+    /// nearest numbers held and the next free one. A collection says `next_number`, the number its next
     /// member takes.
     ///
     /// **A list answers `entries`**: its entries in order, each with its

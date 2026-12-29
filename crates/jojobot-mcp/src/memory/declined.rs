@@ -312,6 +312,7 @@ fn blocked_advice(
         }
     };
     how_to_proceed.push_str(&guard::card_number_advice(attempted, candidates));
+    how_to_proceed.push_str(&guard::next_number_advice(candidates));
     (code, how_to_proceed.into())
 }
 

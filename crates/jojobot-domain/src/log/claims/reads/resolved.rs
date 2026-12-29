@@ -1,8 +1,6 @@
 //! **What a spelling answers to**, read from the State alone: a thing by the handle it wears now,
 //! one it wore, or its number under a collection; a claim by such a name and a label.
 
-use std::collections::BTreeSet;
-
 use super::super::State;
 use super::super::prepare::numbering;
 use crate::log::{ObjectId, RecordId};
@@ -113,7 +111,7 @@ impl State {
     }
 
     /// What a handle nothing answers to nearly was. A number under a collection that numbers its
-    /// members offers the numbers it holds; any other offers the near-miss screen over every thing
+    /// members offers the held numbers nearest to it; any other offers the near-miss screen over every thing
     /// listed.
     pub(super) fn nearest_in(
         &self,
@@ -121,11 +119,15 @@ impl State {
         entities: &[Entity],
     ) -> Vec<guard::EntityMatch> {
         let numbers = || {
-            let (collection, _) = numbered_handle(asked)?;
+            let (collection, asked_number) = numbered_handle(asked)?;
             let root = self.resolved_object(&collection)?;
             let scope = numbering::collection(self, root, &self.numbers_by(root)?);
             let current = self.own_handle_of(root)?;
-            let held: BTreeSet<u64> = scope.held().collect();
+            let next = scope.next();
+            let mut held: Vec<u64> = scope.held().collect();
+            held.sort_by_key(|held| (held.abs_diff(asked_number), *held));
+            held.truncate(guard::NEAREST_NUMBERS);
+            held.sort_unstable();
             let offer = |number| {
                 let handle = self.own_handle_of(&scope.holder_of(number)?.thing)?;
                 let member = entities.iter().find(|entity| entity.id == handle)?;
@@ -134,7 +136,7 @@ impl State {
                     kind: member.kind,
                     name: member.name.clone(),
                     source: member.source.clone(),
-                    reason: guard::MatchReason::HeldNumber,
+                    reason: guard::MatchReason::HeldNumber(next),
                     told_apart_by: None,
                 })
             };

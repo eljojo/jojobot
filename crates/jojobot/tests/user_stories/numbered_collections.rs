@@ -848,3 +848,49 @@ async fn withdrawn_members_can_leave_by_move_and_merge_without_releasing_the_num
     .await;
     s.recall(&format!("{COLLECTION}/3")).await.says(SIGNS);
 }
+
+/// "I asked for ordinance 999 and there is none." The answer names the five
+/// numbers nearest to it and the next free one, and lists no other, however many
+/// the collection holds. A read and a write that mentions the number say the
+/// same.
+#[tokio::test]
+async fn a_number_nobody_holds_is_answered_with_the_nearest_five_and_the_next() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    a_numbering_collection(&s).await;
+    for number in 1..=40 {
+        let handle = format!("{CURFEW}-{number}");
+        let name = format!("Ordinance {number}");
+        numbered_members(&s, &[(&handle, &name, &number.to_string())]).await;
+    }
+    let offered = |body: &Value| {
+        let candidates = body["candidates"].as_array().expect("candidates");
+        candidates
+            .iter()
+            .map(|candidate| candidate["handle"].as_str().expect("a handle").to_string())
+            .collect::<Vec<_>>()
+    };
+    let numbers = |held: [u32; 5]| held.map(|number| format!("{COLLECTION}/{number}"));
+    let missing = format!("{COLLECTION}/999");
+
+    let read = s
+        .refused("recall", json!({"subject": missing}))
+        .await
+        .says("next free number there is 41")
+        .json();
+    assert_eq!(offered(&read), numbers([36, 37, 38, 39, 40]), "{read}");
+
+    let written = s
+        .refused(
+            "capture",
+            json!({"subject": COLLECTION, "content": format!("see @{missing}"),
+                   "provenance": "testimony"}),
+        )
+        .await
+        .says("next free number there is 41")
+        .json();
+    assert_eq!(
+        offered(&written),
+        numbers([36, 37, 38, 39, 40]),
+        "{written}"
+    );
+}
