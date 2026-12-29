@@ -2,7 +2,7 @@
 
 use crate::memory::document::refuses_a_merge_of_a_document_and_a_thing;
 use crate::memory::licensing::key_not_yours;
-use crate::memory::room::{CAP_IS_DELIBERATE, refuses_thought_over_cap, room_is_full};
+use crate::memory::room::{CAP_IS_DELIBERATE, room_is_full, thought_too_long};
 use crate::memory::{
     EntityId, FactId, MemoryError, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
 };
@@ -45,8 +45,7 @@ fn a_document_merged_with_a_thing_is_told_the_way_by_hand() {
 /// points at. The cap is said to be there on purpose.
 #[test]
 fn a_thought_over_its_cap_is_told_to_move_its_substance() {
-    let refused = refuses_thought_over_cap(&handle("bot:gamma"), "abcdef", None, Some(5), None);
-    let said = refused.expect("over the cap").to_string();
+    let said = thought_too_long(&handle("bot:gamma"), 6, 5).to_string();
     for word in ["onto the thing it points at", "archive", CAP_IS_DELIBERATE] {
         assert!(said.contains(word), "{word}: {said}");
     }

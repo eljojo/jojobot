@@ -1,19 +1,19 @@
 //! **Every rule about a thing with a claim's write on it**, asked once, of the State before the
 //! write and the State with it. A new claim and an edit answer to the same rules.
 
-use std::collections::BTreeMap;
+use jiff::Timestamp;
 
 use super::super::job::SizeMeasure;
-use super::super::prepare::{self, chart::Chart, limits, limits::ClaimSize};
+use super::super::prepare::{self, chart::Chart, limits::ClaimSize};
 use super::super::who::{self, Asked};
-use super::super::{ClaimBody, ClaimEvent, HeldRecord, KeyId, State};
+use super::super::{ClaimBody, ClaimEvent, KeyId, RunBots, State};
 use super::Fields;
 use super::laid::{Laid, told};
 use crate::actor::Actor;
-use crate::log::{RecordId, RunId};
+use crate::log::RecordId;
 use crate::memory::{
-    self, EntityId, EntityKind, Fact, FactStatus, MemoryError, Shown, authorship, bot_request,
-    capacity, readiness, seats, types::DeclaredType,
+    self, EntityId, Fact, FactStatus, MemoryError, Shown, bot_request, capacity, readiness, seats,
+    types::DeclaredType,
 };
 
 /// One write, and what it is judged by.
@@ -21,7 +21,9 @@ pub(in crate::log::claims) struct Rules<'a> {
     pub was: &'a State,
     pub now: &'a State,
     pub declared: &'a [DeclaredType],
-    pub runs: &'a BTreeMap<RunId, EntityId>,
+    pub runs: &'a RunBots,
+    /// A thought last touched before this moment is outside its room's count.
+    pub quiet_before: Option<Timestamp>,
     pub by: &'a Actor,
     pub laid: &'a Laid,
     pub size: &'a SizeMeasure,
@@ -55,7 +57,7 @@ impl Rules<'_> {
         told(self.no_callers(&fact))?;
         told(self.licence(&before, &after))?;
         told(laid.refused.clone())?;
-        self.has_a_seat(&fact, &before)?;
+        self.has_a_seat()?;
         if !self.engine {
             fits_an_answer(self.size, was, &fact, laid.before.as_ref())?;
             // A value the kind does not know is refused in either bag, as it was sent.
@@ -79,8 +81,8 @@ impl Rules<'_> {
             ))?;
             told(prepare::numbering::refuses(was, now, home, &patch.fields))?;
         }
-        let given_up = self.fits_the_room(&fact, &after)?;
-        told(self.over_the_ceiling(&before, given_up.as_ref()))?;
+        let given_up = self.fits_the_room()?;
+        told(self.over_the_ceiling(given_up.as_ref()))?;
         told(self.closes_a_loop())?;
         Ok(given_up)
     }
@@ -161,85 +163,66 @@ impl Rules<'_> {
         Some(asked.refuses(barred))
     }
 
-    /// **A rule of a bot takes a seat.** One that is seated keeps it, and a thought is no rule.
-    fn has_a_seat(&self, fact: &Fact, before: &Fields) -> Result<(), MemoryError> {
-        let (was, laid) = (self.was, self.laid);
-        if !limits::is_a_bot(was, &laid.home) {
+    /// **A rule of a bot takes a seat.** One that is seated keeps it, and there is no reserve.
+    fn has_a_seat(&self) -> Result<(), MemoryError> {
+        let laid = self.laid;
+        let rooms = (self.was.star_room(&laid.home)).zip(self.now.star_room(&laid.home));
+        let Some((mut room, now)) = rooms else {
             return Ok(());
-        }
+        };
         let count = laid.patch.fields.get(memory::RULE_SEATS);
         seats::seat_count_written(count.map(String::as_str))?;
-        let (held, seats) = (was.starred_rules(&laid.home), memory::rule_seats_of(before));
-        if !seats::is_starred(&fact.fields)
-            || authorship::is_connection(fact.edge.as_ref())
-            || held.contains(&laid.record)
-            || !seats::star_has_no_seat(seats, held.len())
-        {
-            return Ok(());
-        }
-        let seated = held.iter().filter_map(|record| was.shown(record));
-        Err(seats::seats_are_full(&laid.handle, seats, seated.collect()).into())
+        let stood = std::mem::replace(&mut room.live, now.live);
+        told(room.full_for(&stood, &laid.record).map(|room| {
+            let seated = self.was.all_shown(&room.live);
+            seats::seats_are_full(&laid.handle, room.limit, seated)
+        }))
     }
 
     /// **A thought fits its room**: by its length, and by the live ones beside it. In a full room
-    /// it takes the place of the one the write gives up, or the one kept in reserve.
-    fn fits_the_room(
-        &self,
-        fact: &Fact,
-        after: &Fields,
-    ) -> Result<Option<ClaimEvent>, MemoryError> {
+    /// it takes the place of the one the write gives up, or the one kept in reserve. An edit is
+    /// asked when it makes a thought, or wakes one that went quiet. **The number is the one the
+    /// write leaves**, so a write may make its own room or close it.
+    fn fits_the_room(&self) -> Result<Option<ClaimEvent>, MemoryError> {
         let Self { was, now, laid, .. } = *self;
-        let (home, patch) = (&laid.home, &laid.patch);
-        let written = now.record(&laid.record).expect("the claim stands");
-        let another = limits::record_by_another(now, home, written, self.runs);
-        let was_a_thought = (laid.before.as_ref())
-            .is_some_and(|before| authorship::is_thought_of(before.edge.as_ref(), another));
-        if fact.status != FactStatus::Active
-            || !authorship::is_thought_of(fact.edge.as_ref(), another)
-        {
+        let thought = |state: &State| {
+            let held = state.record(&laid.record);
+            held.is_some_and(|held| state.is_thought(&laid.home, held, self.runs))
+        };
+        let written = &now.record(&laid.record).expect("the claim stands").claim;
+        if written.status != FactStatus::Active || !thought(now) {
             return Ok(None);
         }
-        let capacity = limits::whole(after, memory::THOUGHT_CAPACITY);
-        if patch.content.is_some() || patch.details.is_some() || !was_a_thought {
-            told(memory::refuses_thought_over_cap(
-                &laid.handle,
-                &fact.content,
-                fact.details.as_deref(),
-                limits::whole(after, memory::THOUGHT_BODY_CAP),
-                capacity,
-            ))?;
+        if laid.patch.content.is_some() || laid.patch.details.is_some() || !thought(was) {
+            let over = now.over_its_cap(&laid.home, written);
+            told(over.map(|(len, cap)| memory::thought_too_long(&laid.handle, len, cap)))?;
         }
-        let quiet =
-            |record: &RecordId| memory::is_quiet(was.last_touched(record), patch.aged_before);
-        let Some(capacity) = capacity.filter(|_| !was_a_thought || quiet(&laid.record)) else {
+        let (_, stood) = was.thoughts(&laid.home, self.runs, self.quiet_before);
+        let room = now.thought_room(&laid.home, self.runs, self.quiet_before);
+        let Some(room) = room.and_then(|room| room.full_for(&stood, &laid.record)) else {
             return Ok(None);
         };
-        let mut room = limits::thoughts(was, home, &was.live_records(home), self.runs);
-        room.retain(|held| held.record != laid.record);
-        let (aged, room): (Vec<_>, Vec<_>) = room.into_iter().partition(|held| quiet(&held.record));
-        if room.len() < capacity {
-            return Ok(None);
-        }
         match &laid.give_up {
             Some((address, why)) => {
-                if let Some(archive) = self.given_up(&address.to_string(), why, &room) {
+                if let Some(archive) = self.given_up(&address.to_string(), why, &room.live) {
                     return Ok(Some(archive));
                 }
             }
-            None if laid.borrow && room.len() == capacity => return Ok(None),
+            None if laid.borrow && room.live.len() == room.limit => return Ok(None),
             None => {}
         }
-        let (room, edit) = (self.facts(room), laid.before.is_some());
-        Err(memory::room_is_full(&laid.handle, room, capacity, aged.len(), edit).into())
+        let (held, quiet) = (was.all_shown(&room.live), room.quiet.len());
+        let edit = laid.before.is_some();
+        Err(memory::room_is_full(&laid.handle, held, room.limit, quiet, edit).into())
     }
 
     /// The archive of the thought at `address`, when the room holds it and it holds no key that
     /// binds a ceiling or the chart: nothing here says who may move that key.
-    fn given_up(&self, address: &str, why: &str, room: &[HeldRecord]) -> Option<ClaimEvent> {
+    fn given_up(&self, address: &str, why: &str, room: &[RecordId]) -> Option<ClaimEvent> {
         let record = self.was.claim_at(address)?.record;
         let binds =
             (self.was.streams_written_by(&record).iter()).any(|(_, key)| memory::binds(&key.0));
-        if binds || !room.iter().any(|held| held.record == record) {
+        if binds || !room.contains(&record) {
             return None;
         }
         let claim = ClaimBody {
@@ -250,39 +233,24 @@ impl Rules<'_> {
         Some(ClaimEvent::RecordRevised { record, claim })
     }
 
-    fn facts(&self, records: Vec<HeldRecord>) -> Vec<Fact> {
-        records
-            .iter()
-            .filter_map(|held| self.was.shown(&held.record))
-            .collect()
-    }
-
-    /// **The most live claims a thing takes.** A record of jojobot's own acts is not counted, and
-    /// a thing already over takes nothing more.
-    fn over_the_ceiling(
-        &self,
-        before: &Fields,
-        given_up: Option<&ClaimEvent>,
-    ) -> Option<MemoryError> {
+    /// **The most live claims a thing takes.** One given up for this one frees its place, and an
+    /// exactly full thing takes one more, once. **The number is the one from before the write**, so
+    /// a claim does not buy its own place.
+    fn over_the_ceiling(&self, given_up: Option<&ClaimEvent>) -> Option<MemoryError> {
         let (was, laid) = (self.was, self.laid);
-        let adding = capacity::slots_taken(&laid.patch.fields);
         // The number of a request comes with the caller's write, and must not stop it.
-        let its_number = bot_request::sets_only_the_generation(&laid.patch.fields);
-        if laid.before.is_some() || adding == 0 || self.engine && its_number {
+        if self.engine && bot_request::sets_only_the_generation(&laid.patch.fields) {
             return None;
         }
-        let kind = EntityKind::from_token(&was.object(&laid.home)?.kind.0);
-        let ceiling = capacity::ceiling_of(kind, before)?;
-        let mut live = was.live_records(&laid.home);
-        live.retain(|held| {
-            !matches!(given_up, Some(ClaimEvent::RecordRevised { record, .. }) if *record == held.record)
-        });
-        let fits = capacity::fits(ceiling.limit, live.len(), adding, laid.borrow);
-        let refused = || {
-            let held = self.facts(live);
-            capacity::past_its_ceiling(&laid.handle, ceiling, held, adding, false).into()
-        };
-        matches!(fits, capacity::Fits::No).then(refused)
+        let mut room = was.claim_room(&laid.home)?;
+        let stood = std::mem::replace(&mut room.live, self.now.live_claims(&laid.home));
+        if let Some(ClaimEvent::RecordRevised { record, .. }) = given_up {
+            room.live.retain(|held| held != record);
+        }
+        let room = room.full_for(&stood, &laid.record)?;
+        let spends = laid.borrow && room.live.len() == room.limit;
+        let held = || was.all_shown(&room.live);
+        (!spends).then(|| capacity::past_its_ceiling(&laid.handle, &room, held(), 1, false).into())
     }
 
     /// **A need may not close a loop** (rule 768): the things it names, followed through what each

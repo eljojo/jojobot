@@ -555,7 +555,6 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
     let aged = |address: &str, patch: FactPatch, aged_before| {
         let mut asked = request(address, patch);
         asked.door.aged_before = aged_before;
-        asked.patch.aged_before = aged_before;
         asked
     };
     let since = Some(cutoff);

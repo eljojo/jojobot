@@ -161,13 +161,9 @@ fn decided(
     size: Option<Arc<SizeMeasure>>,
     engine: bool,
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
-    let now = with(
-        state,
-        &laid.events,
-        &door.actor,
-        &door.run,
-        Timestamp::UNIX_EPOCH,
-    );
+    // The write is no older than the moment the case calls a thought quiet by.
+    let at = door.aged_before.unwrap_or(Timestamp::UNIX_EPOCH);
+    let now = with(state, &laid.events, &door.actor, &door.run, at);
     let fits: Arc<SizeMeasure> = Arc::new(|_, _, _| {
         Some(ClaimSize {
             size: 0,
@@ -180,6 +176,7 @@ fn decided(
         now: &now,
         declared,
         runs: &door.runs,
+        quiet_before: door.aged_before,
         by: &door.actor,
         laid: &laid,
         size: size.unwrap_or(fits).as_ref(),
@@ -227,7 +224,6 @@ pub fn prepare(
     fact.drop = drop;
     fact.drop_because = drop_because;
     fact.needs_override = sent.needs_override;
-    fact.aged_before = sent.door.aged_before;
     let by_caller = sent.route == Route::Verb;
     memory::validate_new_fact_in(&state.kind_set(), &fact)?;
     let mut laid = Laid::new(state, declared, sent.record, fact, by_caller)?;
@@ -254,8 +250,7 @@ pub fn prepare_patch_sized(
     size: Option<Arc<SizeMeasure>>,
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
     let door = &request.door;
-    let mut patch = request.patch.clone();
-    patch.aged_before = patch.aged_before.or(door.aged_before);
+    let patch = request.patch.clone();
     let by_caller = !matches!(door.actor, Actor::System(_));
     let (home, label) = request.address.rsplit_once('#').expect("an address");
     let address = FactAddress::new(EntityId(home.into()), FactId(label.into()));

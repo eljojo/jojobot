@@ -251,12 +251,6 @@ pub struct FactPatch {
     /// testimony. Settling one that is open takes a [`FactPatch::receipt`]
     /// instead. jojobot infers freely; it never blesses on its own.
     pub confirmed_by_user: bool,
-    /// **The moment before which a thought already in the room this edit
-    /// joins counts as aged out** — [`NewFact::aged_before`], for an edit.
-    /// Computed by the caller from the bot's own run-start moments and set
-    /// only when the edit could make the record a thought; it names no
-    /// change, so it never makes a patch a change.
-    pub aged_before: Option<jiff::Timestamp>,
     /// **This edit releases a role's lease, and says which run's.** It applies only
     /// while that run still holds the role. Set only by this crate's own code, never by
     /// a caller of a verb. A patch with none is an ordinary edit or a claim.
@@ -1268,14 +1262,6 @@ pub struct NewFact {
     /// capacity to begin with: a borrow is only ever spent, never merely
     /// offered.
     pub borrow: bool,
-    /// **The moment before which a thought in the room this write joins
-    /// counts as aged out** — [`aging_cutoff`]'s own answer, computed by the
-    /// caller from the bot's own run-start moments, since a session's own
-    /// clock is a different bounded context this record never reaches into
-    /// itself. `None` when the bot has not run enough times to ask the
-    /// question, or when this write is not a thought at all: ageing never
-    /// applies to anything else this record could be.
-    pub aged_before: Option<jiff::Timestamp>,
     /// **The bot whose run is writing this claim**, when the caller knows it. A
     /// run's session record begins with its first write, so a store cannot always
     /// read the writer of the claim it is admitting from its own session table;
@@ -1329,7 +1315,6 @@ impl NewFact {
             drop: None,
             drop_because: None,
             borrow: false,
-            aged_before: None,
             written_by_bot: None,
             session: None,
             sets: std::collections::BTreeSet::new(),
@@ -1455,7 +1440,7 @@ pub struct Fact {
     /// different bot than the thing it is filed on.**
     ///
     /// A claim that draws a `connection` edge on a bot's own handle is a thought
-    /// of that bot only if the bot wrote it ([`thought_room`]), so a store that
+    /// of that bot only if the bot wrote it, so a store that
     /// reads such a claim says whether another bot did. It is worked out at the
     /// read from the session of the claim's first write and the bot that run
     /// belongs to, against the thing the read puts the claim on, and it is stored

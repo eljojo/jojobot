@@ -20,11 +20,11 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::attention;
 use jojobot_domain::log::RecordId;
 use jojobot_domain::log::RunId;
-use jojobot_domain::log::claims::{self, Moment, State, turn::Mark, turn::Turn};
+use jojobot_domain::log::claims::{self, Moment, Room, State, turn::Mark, turn::Turn};
 use jojobot_domain::log::watch::End;
 use jojobot_domain::memory::done_gate::Override;
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{FactId, authorship, capacity, kinds, review};
+use jojobot_domain::memory::{self, FactId, kinds, review};
 
 pub(super) type Fields = BTreeMap<String, String>;
 
@@ -656,21 +656,19 @@ impl Landed<'_> {
     /// **A room the claim filled or took past its ceiling**: the thoughts of a bot, and the
     /// records of a thing.
     fn full_rooms(&self, fact: &Fact) -> Option<Value> {
-        let (thing, writer) = (&fact.subject, &self.call.caller.bot);
-        let held = self.now.found(thing)?;
-        let (fields, claims) = (held.fields(), held.claims());
-        let mut rooms = Vec::new();
-        if authorship::is_connection(fact.edge.as_ref())
-            && !authorship::another_bots_claim(thing, Some(writer), |_| false)
-            && let Some(view) = super::room::room_of(&self.now, thing, &claims, &fields)
-        {
-            rooms.push(("thought", view.count.live.len(), view.count.capacity));
-        }
-        if let Some(ceiling) = capacity::ceiling_of(thing.kind(), &fields) {
-            let live = capacity::live_records(&claims).len();
-            rooms.push(("record", live, ceiling.limit));
-        }
-        let told = rooms.into_iter().filter(|(_, live, room)| live >= room);
+        let (thing, writer, view) = (&fact.subject, &self.call.caller.bot, self.now.view());
+        let object = &self.now.found(thing)?.object;
+        let another = thing.kind() == Some(EntityKind::BOT) && writer != thing;
+        let own_thought = memory::is_connection(fact.edge.as_ref()) && !another;
+        let thoughts = own_thought.then(|| view.thought_room(object)).flatten();
+        let rooms = [
+            ("thought", thoughts),
+            ("record", self.now.claim_room(object)),
+        ];
+        let told = rooms.into_iter().filter_map(|(one, room)| {
+            let Room { live, limit, .. } = room?;
+            (live.len() >= limit).then_some((one, live.len(), limit))
+        });
         let told = told.map(|(one, live, room)| match live == room {
             true => format!("{thing} is at its {one} ceiling: {live} of {room} live {one}s."),
             false => format!(

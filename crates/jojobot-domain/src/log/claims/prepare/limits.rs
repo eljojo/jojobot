@@ -8,8 +8,7 @@
 //! is refused**, as a failure the same call can be sent again after, because
 //! admitting a write whose size nobody read admits a claim no answer may carry.
 
-use super::super::{ClaimEvent, HeldRecord, ObjectId, State};
-use crate::actor::Actor;
+use super::super::ClaimEvent;
 use crate::memory::{self, EntityKind, MemoryError, RULE_SEATS, Shown, seats};
 
 /// **The claim as a read would serve it, and the room one answer has for it.**
@@ -274,66 +273,4 @@ pub fn refuses_boot(
         }
     }
     None
-}
-
-pub(in crate::log::claims) fn is_a_bot(state: &State, home: &ObjectId) -> bool {
-    state.object(home).is_some_and(|body| body.kind.0 == "bot")
-}
-
-pub(in crate::log::claims) fn whole(
-    held: &std::collections::BTreeMap<String, String>,
-    key: &str,
-) -> Option<usize> {
-    held.get(key).and_then(|value| value.trim().parse().ok())
-}
-
-/// **Whether another bot wrote a claim already in the state**: the bot its first
-/// write names, else the bot its run belongs to, when that bot is not the thing.
-pub(in crate::log::claims) fn record_by_another(
-    state: &State,
-    home: &ObjectId,
-    record: &super::super::Record,
-    runs: &std::collections::BTreeMap<super::super::RunId, memory::EntityId>,
-) -> bool {
-    let writer = match &record.first_writer {
-        Some(Actor::Bot(bot)) => Some(bot),
-        _ => record.first_run.as_ref().and_then(|run| runs.get(run)),
-    };
-    is_a_bot(state, state.survivor(home))
-        && writer
-            .and_then(|bot| writer_object(state, bot))
-            .is_some_and(|bot| state.survivor(&bot) != state.survivor(home))
-}
-
-/// **The object a writer is**: a writer is kept as the id its bot is filed under or
-/// as a handle.
-pub(super) fn writer_object(state: &State, named: &memory::EntityId) -> Option<ObjectId> {
-    let filed = ObjectId(named.0.clone());
-    match state.object(&filed) {
-        Some(_) => Some(filed),
-        None => state.resolve(named.as_str()).cloned(),
-    }
-}
-
-/// **The thoughts of `home` among live records**: each draws a `connection` edge and
-/// no other bot wrote it.
-pub(in crate::log::claims) fn thoughts(
-    state: &State,
-    home: &ObjectId,
-    live: &[HeldRecord],
-    runs: &std::collections::BTreeMap<super::super::RunId, memory::EntityId>,
-) -> Vec<HeldRecord> {
-    live.iter()
-        .filter(|held| {
-            state.record(&held.record).is_some_and(|record| {
-                record
-                    .claim
-                    .edge
-                    .as_ref()
-                    .is_some_and(|(shape, _)| *shape == memory::EdgeShape::Connection.to_string())
-                    && !record_by_another(state, home, record, runs)
-            })
-        })
-        .cloned()
-        .collect()
 }

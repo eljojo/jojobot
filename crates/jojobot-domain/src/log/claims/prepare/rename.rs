@@ -15,7 +15,7 @@
 
 use jiff::civil::Date;
 
-use super::super::{ClaimEvent, ObjectId, State};
+use super::super::{ClaimEvent, ObjectId, Room, State};
 use super::{candidates, numbering};
 use crate::memory::guard::{self, Decision};
 use crate::memory::types::DeclaredType;
@@ -208,7 +208,7 @@ pub fn prepare_rename(
         )));
     }
     if renamed.kind != entity.kind {
-        retype_fits(state, declared, &object, to, &renamed)?;
+        retype_fits(state, &object, to, &renamed)?;
     }
     let events = events(state, &object, request, &renamed);
     if let Some(parent) = &parent {
@@ -300,30 +300,17 @@ fn moved(from: &EntityId, now: &EntityId) -> MemoryError {
 /// **A retype faces the ceiling of the kind it becomes.**
 fn retype_fits(
     state: &State,
-    declared: &[DeclaredType],
     object: &ObjectId,
     to: &EntityId,
     renamed: &Entity,
 ) -> Result<(), MemoryError> {
-    let held = state.fields(object, declared);
-    let filed: Vec<memory::Fact> = state
-        .active_records(object)
-        .into_iter()
-        .filter_map(|record| state.fact(record))
-        .collect();
-    let live = capacity::live_records(&filed);
-    match capacity::admit(
-        capacity::Container {
-            handle: to,
-            kind: Some(renamed.kind),
-            held: &held,
-        },
-        &live,
-        0,
-        false,
-    ) {
-        capacity::Admission::Refused(refused) => Err(refused),
-        _ => Ok(()),
+    let room = state.claim_room_as(object, Some(renamed.kind));
+    match room.filter(Room::over) {
+        Some(room) => {
+            let held = state.all_shown(&room.live);
+            Err(capacity::past_its_ceiling(to, &room, held, 0, false).into())
+        }
+        None => Ok(()),
     }
 }
 

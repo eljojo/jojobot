@@ -3,7 +3,6 @@ use crate::testing::*;
 mod clear_fold;
 mod kind_admission;
 mod refusal_words;
-mod thought_cap_rule;
 
 use super::*;
 
@@ -122,195 +121,6 @@ fn a_folded_or_archived_entity_is_not_browsable_and_a_live_one_is() {
         "a folded thing is not a thing any more"
     );
     assert!(!entity(None, true).browsable(), "an archived thing is out");
-}
-
-/// **The cutoff counts back the number of runs it is given**, not a fixed
-/// twenty: three runs age on a setting of three and answer the oldest of them,
-/// and the same three runs answer nothing on the default.
-/// 🚨 **Fewer runs than the threshold asks no question at all** — a
-/// true absence looks exactly like this: `None`, not a cutoff computed
-/// from whatever runs do exist. A cutoff answered from too few runs
-/// would age a thought no bot has had the chance to even reach.
-/// **Exactly the threshold answers the oldest of them** — the run that,
-/// counting back from today, is the [`AGES_AFTER_RUNS`]th.
-/// 🚨 **More than the threshold answers the Nth-newest, never the
-/// oldest of all of them** — extra runs beyond the window do not push
-/// the cutoff back further, or a bot that has run for years would never
-/// age anything.
-#[test]
-fn aging_cutoff_counts_threshold_runs_and_answers_the_nth_newest() {
-    for (count, threshold, month, repeated, expected) in [
-        (3, 3, 4, false, Some(0)),
-        (3, 2, 4, false, Some(1)),
-        (3, AGES_AFTER_RUNS, 4, false, None),
-        (AGES_AFTER_RUNS - 1, AGES_AFTER_RUNS, 1, true, None),
-        (AGES_AFTER_RUNS, AGES_AFTER_RUNS, 1, false, Some(0)),
-        (AGES_AFTER_RUNS + 5, AGES_AFTER_RUNS, 2, false, Some(5)),
-    ] {
-        let stamp = |day| at(&format!("2026-{month:02}-{day:02}T00:00:00Z"));
-        let starts: Vec<jiff::Timestamp> = (0..count)
-            .map(|i| stamp(if repeated { 1 } else { i + 1 }))
-            .collect();
-        let cutoff = aging_cutoff(&starts, threshold);
-        assert_eq!(cutoff, expected.map(|i| starts[i]), "{starts:?}");
-        if count > AGES_AFTER_RUNS {
-            assert_ne!(cutoff, Some(starts[0]), "{starts:?}");
-        }
-    }
-}
-
-/// **A setting that is not a whole number above zero reads as no setting**,
-/// so a mistyped value never ages every thought at once. A good one is read as
-/// written, trimmed.
-#[test]
-fn the_ageing_setting_reads_a_good_value_and_falls_back_on_a_bad_one() {
-    let fold = |value: Option<&str>| -> BTreeMap<String, String> {
-        value
-            .map(|v| ("thought_ages_after_runs".to_string(), v.to_string()))
-            .into_iter()
-            .collect()
-    };
-    assert_eq!(ages_after_runs_of(&fold(Some("3"))), 3);
-    assert_eq!(ages_after_runs_of(&fold(Some(" 7 "))), 7);
-    assert_eq!(ages_after_runs_of(&fold(None)), AGES_AFTER_RUNS);
-    for bad in ["0", "", "soon", "-2", "2.5"] {
-        assert_eq!(
-            ages_after_runs_of(&fold(Some(bad))),
-            AGES_AFTER_RUNS,
-            "{bad:?} is not a setting"
-        );
-    }
-}
-
-fn thought(id: &str, pointer: &str) -> Fact {
-    build_fact(
-        FactId(id.into()),
-        EntityId("bot:contract-thought-capacity".into()),
-        format!("a thought pointing at {pointer}"),
-        Date::constant(2026, 1, 1),
-    )
-    .with_edge(Some(Edge::new(
-        EdgeShape::Connection,
-        EntityId(pointer.into()),
-    )))
-}
-
-/// 🚨 **A room is counted once, and "over" means over the ceiling, not at it.**
-/// A room that holds exactly its capacity is full and within it. A quiet thought
-/// is outside the count whatever else is true of the room. Paired: the same room
-/// counted with and without a cutoff gives different live counts, so a counter
-/// that ignored ageing would fail the first half.
-#[test]
-fn a_room_is_over_only_past_its_capacity_and_a_quiet_thought_is_outside_the_count() {
-    let cutoff = at("2026-03-10T00:00:00Z");
-    let old = thought("f1", "thing:contract-thought-pointer-v1");
-    let live_a = thought("f2", "thing:contract-thought-pointer-v2");
-    let live_b = thought("f3", "thing:contract-thought-pointer-v3");
-    let touched = std::collections::HashMap::from([
-        (old.id.clone(), at("2026-03-09T00:00:00Z")),
-        (live_a.id.clone(), at("2026-03-11T00:00:00Z")),
-        (live_b.id.clone(), at("2026-03-11T00:00:00Z")),
-    ]);
-    let room = vec![old.clone(), live_a.clone(), live_b.clone()];
-
-    // Two live of two: full, not over; the old one is outside the count.
-    let counted = count_room(room.clone(), &touched, Some(cutoff), 2);
-    assert_eq!(counted.live.len(), 2);
-    assert_eq!(counted.aged_out.len(), 1);
-    assert!(!counted.over(), "a room at its ceiling is not over it");
-    assert!(counted.worth_a_block(), "a quiet thought is worth saying");
-
-    // With no cutoff nothing is quiet, and the same three thoughts are over two.
-    let nothing_quiet = count_room(room.clone(), &touched, None, 2);
-    assert_eq!(nothing_quiet.live.len(), 3);
-    assert!(nothing_quiet.over());
-    assert!(
-        nothing_quiet.worth_a_block(),
-        "an over room is worth saying"
-    );
-
-    // A room that is neither has nothing to say.
-    let plain = count_room(vec![live_a, live_b], &touched, Some(cutoff), 3);
-    assert!(!plain.over());
-    assert!(!plain.worth_a_block());
-}
-
-/// **One predicate says a thought is quiet**, and the boundary is part of it:
-/// touched before the cutoff is quiet, touched at the cutoff is not. A thought
-/// with no recorded touch, or a room with no cutoff, is never quiet.
-#[test]
-fn is_quiet_is_true_only_for_a_touch_before_a_cutoff() {
-    let cutoff = at("2026-03-10T00:00:00Z");
-    assert!(is_quiet(Some(at("2026-03-09T23:59:59Z")), Some(cutoff)));
-    assert!(!is_quiet(Some(cutoff), Some(cutoff)));
-    assert!(!is_quiet(None, Some(cutoff)));
-    assert!(!is_quiet(Some(at("2020-01-01T00:00:00Z")), None));
-}
-
-/// **A room is full for a thought that joins it when its live count reaches the
-/// ceiling, and over its ceiling only when it passes it.** The two differ by one,
-/// and a quiet thought counts toward neither.
-#[test]
-fn a_room_is_full_at_its_ceiling_and_over_only_past_it() {
-    let cutoff = at("2026-03-10T00:00:00Z");
-    let live = thought("f1", "thing:contract-thought-pointer-v1");
-    let quiet = thought("f2", "thing:contract-thought-pointer-v2");
-    let touched = std::collections::HashMap::from([(quiet.id.clone(), at("2026-03-01T00:00:00Z"))]);
-    let room = vec![live, quiet];
-    let one_of_two = count_room(room.clone(), &touched, Some(cutoff), 2);
-    assert!(
-        !one_of_two.full(),
-        "a quiet thought fills no slot: {one_of_two:?}"
-    );
-    let at_ceiling = count_room(room.clone(), &touched, Some(cutoff), 1);
-    assert!(at_ceiling.full() && !at_ceiling.over(), "{at_ceiling:?}");
-    let over = count_room(room, &std::collections::HashMap::new(), None, 1);
-    assert!(over.full() && over.over(), "{over:?}");
-}
-
-/// 🚨 **A thought touched before the cutoff is aged out, and one touched
-/// at or after it stays live** — the boundary itself counts as live, so
-/// a run that touches something in its own window never ages it.
-#[test]
-fn split_by_age_separates_on_the_cutoff_boundary() {
-    let cutoff = at("2026-03-10T00:00:00Z");
-    let old = thought("f1", "thing:contract-thought-pointer-v1");
-    let boundary = thought("f2", "thing:contract-thought-pointer-v2");
-    let touched = std::collections::HashMap::from([
-        (old.id.clone(), at("2026-03-09T23:59:59Z")),
-        (boundary.id.clone(), cutoff),
-    ]);
-    let split = split_by_age(vec![old.clone(), boundary.clone()], &touched, Some(cutoff));
-    assert_eq!(split.aged_out, vec![old], "{split:?}");
-    assert_eq!(split.live, vec![boundary], "{split:?}");
-}
-
-/// 🚨 **A thought nobody ever recorded a touch for is never aged** —
-/// absence in `touched` is not evidence of age, and treating it as one
-/// would age exactly the rows a write predating this feature left
-/// behind.
-#[test]
-fn a_thought_with_no_recorded_touch_stays_live() {
-    let cutoff = at("2026-03-10T00:00:00Z");
-    let untouched = thought("f1", "thing:contract-thought-pointer-v1");
-    let split = split_by_age(
-        vec![untouched.clone()],
-        &std::collections::HashMap::new(),
-        Some(cutoff),
-    );
-    assert_eq!(split.live, vec![untouched], "{split:?}");
-    assert!(split.aged_out.is_empty(), "{split:?}");
-}
-
-/// **No cutoff ages nothing at all** — the shape every caller gets
-/// before a bot has run enough times to ask the question.
-#[test]
-fn no_cutoff_ages_nothing() {
-    let f = thought("f1", "thing:contract-thought-pointer-v1");
-    let touched = std::collections::HashMap::from([(f.id.clone(), at("2020-01-01T00:00:00Z"))]);
-    let split = split_by_age(vec![f.clone()], &touched, None);
-    assert_eq!(split.live, vec![f]);
-    assert!(split.aged_out.is_empty());
 }
 
 /// 🚨 **A refusal names the way forward.** `validate_field` backs a
@@ -1334,25 +1144,6 @@ fn provenance_tokens_round_trip_and_degrade_to_inference() {
     assert_eq!(Provenance::from_token("garbled"), Provenance::Inference);
 }
 
-/// **A bot's seats are the number it carries, and anything that is not a whole
-/// number above zero reads as no key at all.** Each non-number is paired with
-/// the number that is read, or a reader that ignored the key would pass them.
-#[test]
-fn a_bots_seats_read_a_whole_number_and_nothing_else() {
-    let held = |value: &str| -> BTreeMap<String, String> {
-        [(RULE_SEATS.to_string(), value.to_string())]
-            .into_iter()
-            .collect()
-    };
-    assert_eq!(rule_seats_of(&held("8")), 8);
-    assert_eq!(rule_seats_of(&held(" 12 ")), 12);
-    let default = crate::text::CARRIED_RULES;
-    assert_eq!(rule_seats_of(&BTreeMap::new()), default);
-    assert_eq!(rule_seats_of(&held("0")), default);
-    assert_eq!(rule_seats_of(&held("many")), default);
-    assert_eq!(rule_seats_of(&held("-3")), default);
-}
-
 /// **A seat count a write names is a whole number above zero, trimmed, or a
 /// refusal that quotes what was written.** No count is no refusal. Zero, a
 /// negative, text, an empty or blank string and a number past `usize` are all
@@ -1389,73 +1180,14 @@ fn a_seat_count_a_write_names_is_a_whole_number_above_zero() {
 /// there is nothing to say; at the count and past it there is.
 #[test]
 fn the_seat_status_counts_against_the_bots_own_seats() {
-    let rules = |n: u64| -> Vec<Fact> { (1..=n).map(|i| starred_rule(i, None)).collect() };
-    assert!(carried_seats_status(&rules(7), 8).is_none());
-    let full = carried_seats_status(&rules(8), 8).expect("every seat taken says so");
-    assert_eq!(full.starred, 8);
+    assert_eq!(seats::seats_are_taken(7, 8), None);
+    let full = seats::seats_are_taken(8, 8).expect("every seat taken says so");
     assert!(
-        full.sentence.contains("update_fact") && full.sentence.contains("starred:"),
-        "the sentence names the route that changes a star: {}",
-        full.sentence
+        full.contains("update_fact") && full.contains("starred:"),
+        "the sentence names the route that changes a star: {full}"
     );
-    assert_eq!(
-        carried_seats_status(&rules(9), 8)
-            .expect("one over says so")
-            .starred,
-        9
-    );
-}
-
-/// A starred rule on `bot:sigma` with local id `f{n}`, taken in at `at`.
-fn starred_rule(n: u64, at: Option<&str>) -> Fact {
-    build_fact(
-        FactId(format!("f{n}")),
-        EntityId("bot:sigma".into()),
-        format!("rule {n}"),
-        jiff::civil::date(2026, 8, 1),
-    )
-    .with_provenance(Provenance::Testimony)
-    .with_standing(Standing::Settled)
-    .with_fields(
-        [("starred".to_string(), "true".to_string())]
-            .into_iter()
-            .collect(),
-    )
-    .with_inserted_at(at.map(|at| at.parse().expect("a moment")))
-}
-
-fn addresses_of(rules: &[&Fact]) -> Vec<String> {
-    rules
-        .iter()
-        .map(|rule| rule.address().to_string())
-        .collect()
-}
-
-/// **A bot over its seats keeps the newest rules by age, whatever order the
-/// store serves them in.** The real store serves a bot's records by local id
-/// as text, so `f10`, `f11`, `f9`; the seats still go to the tenth and the
-/// eleventh. A record with no moment of its own is older than every stamped one,
-/// and the moment decides before the number does.
-#[test]
-fn a_bot_over_its_seats_keeps_the_newest_rules_by_age_not_by_the_text_of_their_ids() {
-    let text_order: Vec<Fact> = [10, 11, 9].map(|n| starred_rule(n, None)).into();
-    assert_eq!(
-        addresses_of(&seats::seated(&text_order, 2)),
-        ["bot:sigma#f10", "bot:sigma#f11"]
-    );
-    assert_eq!(seats::unstar_to_fit(&text_order, 2), 1);
-    let stamped = vec![
-        starred_rule(10, Some("2026-10-01T00:00:00Z")),
-        starred_rule(9, Some("2026-10-02T00:00:00Z")),
-        starred_rule(11, None),
-    ];
-    assert_eq!(
-        addresses_of(&seats::seated(&stamped, 2)),
-        ["bot:sigma#f10", "bot:sigma#f9"]
-    );
-    // Within its seats, every starred rule is seated.
-    assert_eq!(seats::seated(&text_order, 3).len(), 3);
-    assert_eq!(seats::unstar_to_fit(&text_order, 3), 0);
+    let over = seats::seats_are_taken(9, 8).expect("one over says so");
+    assert!(over.contains('9'), "{over}");
 }
 
 /// **A field value is served as the thing each link in it became.** A list that comes to name a

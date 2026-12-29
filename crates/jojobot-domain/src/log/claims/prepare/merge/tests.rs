@@ -1272,6 +1272,87 @@ fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
     merged("thought_body_cap", "5", false, "abcde").expect("at the cap it lands");
 }
 
+/// **A quiet thought counts in a merge.** A capture on the same bot finds room, because that count
+/// leaves the quiet one out.
+#[test]
+fn a_quiet_thought_of_the_survivor_counts_in_a_merge() {
+    let thought = |home: &str| {
+        claim("f1", home, "held", 1).with_edge(Some(("connection".into(), object("thing:kettle"))))
+    };
+    let mut state = replay(&[bot("beta"), bot("eta")].concat());
+    let long_ago: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+    for payload in [
+        created("r-own", thought("bot:beta")),
+        write("r-own", "bot:beta", "thought_capacity", 1, "1"),
+    ] {
+        let mut event = under(None, None, payload);
+        event.written_at = Some(long_ago);
+        state.apply(&event);
+    }
+    apply(&mut state, &created("r-new", thought("bot:eta")));
+    let now = "2026-04-01T00:00:00Z".parse().unwrap();
+    let room = state.thought_room(&object("bot:beta"), &Default::default(), Some(now));
+    assert!(
+        room.expect("a room").live.is_empty(),
+        "the thought is quiet"
+    );
+    let refused = refused(folding(&state, "bot:eta", "bot:beta"));
+    let words = ["holds 1 of", "brings 1 more"];
+    assert!(refused.says_no("MergeOverfillsRoom", &words), "{refused:?}");
+}
+
+/// **A merge is held to the lower of the two numbers of claims**, so the merged thing never ends
+/// over a number it folds to. At the number it lands, and one past it is refused.
+#[test]
+fn a_merge_is_held_to_the_lower_of_the_two_numbers_of_claims() {
+    //   (the kind, the survivor's number, the duplicate's, the number the merge is held to)
+    for (kind, own, brought, held_to) in [
+        ("thread", Some("4"), Some("3"), Some(3)),
+        ("thread", Some("4"), Some("9"), Some(4)),
+        ("thread", Some("4"), None, Some(4)),
+        ("thread", None, Some("9"), Some(3)),
+        ("thread", None, Some("2"), Some(2)),
+        ("thread", Some("4"), Some("many"), Some(4)),
+        ("topic", None, Some("4"), Some(4)),
+        ("topic", None, None, None),
+    ] {
+        for over in [0, 1] {
+            let mut events = Vec::new();
+            let claims = held_to.unwrap_or(9) + over - 1;
+            for (name, number, count) in [("beta", own, claims), ("eta", brought, 1)] {
+                let home = format!("{kind}:{name}");
+                events.push(ClaimEvent::ObjectCreated {
+                    object: object(&home),
+                    body: body(kind, &home),
+                });
+                events.push(ClaimEvent::AddressBound {
+                    object: object(&home),
+                    address: home.clone(),
+                });
+                for n in 1..=count {
+                    let id = format!("{name}{n}");
+                    events.push(created(&id, claim(&format!("f{n}"), &home, "held", 1)));
+                }
+                if let Some(number) = number {
+                    let id = format!("{name}1");
+                    events.push(write(&id, &home, "record_capacity", 1, number));
+                }
+            }
+            let (folded, survivor) = (format!("{kind}:eta"), format!("{kind}:beta"));
+            let answer = folding(&replay(&events), &folded, &survivor);
+            let row = format!("{kind} {own:?} {brought:?} +{over}: {answer:?}");
+            match held_to.filter(|_| over == 1) {
+                Some(number) => {
+                    let ceiling = format!("ceiling is {number} ");
+                    let refused = refused(answer);
+                    assert!(refused.says_no("OverCapacity", &[&ceiling]), "{row}");
+                }
+                None => assert!(answer.is_ok(), "{row}"),
+            }
+        }
+    }
+}
+
 /// **A chained merge gives no two writes of a key one place on the survivor.** The
 /// account of an earlier merge into the duplicate moves to the survivor, and the new
 /// merge's own account is written beside it: the two hold different places for each key

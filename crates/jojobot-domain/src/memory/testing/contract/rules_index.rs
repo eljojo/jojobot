@@ -62,8 +62,11 @@ pub async fn rules_index_counts_only_rules(store: &LogMemory) {
     let mut words: Vec<_> = rules.iter().map(|f| f.content.as_str()).collect();
     words.sort_unstable();
     assert_eq!(words, ["A carried rule", "An unseated rule"]);
-    let seats = crate::memory::seats::carried_seats_status(&rules, 1).unwrap();
-    assert_eq!(seats.starred, 1);
+    let seated = |state: &crate::log::claims::State| {
+        let bot = state.resolve(records[0].home.as_str())?;
+        Some(state.star_room(bot)?.live.len())
+    };
+    assert_eq!(store.reads().lent(seated), Some(1));
 }
 
 pub async fn rules_index_preserves_authored_settings(store: &LogMemory) {

@@ -345,24 +345,10 @@ impl State {
             fields.insert(key.0, served);
         }
         let edge = self.edge_of(claim);
-        let written_by_another = edge
-            .as_ref()
-            .is_some_and(|edge| edge.shape == memory::EdgeShape::Connection)
-            && match &held.first_writer {
-                Some(Actor::Bot(bot)) => {
-                    memory::authorship::another_bots_claim(&home, Some(bot), |bot| {
-                        // **The writer is kept as the id its bot is filed under**,
-                        // which a rename never changes, so the id is compared
-                        // first; a writer kept as a handle is resolved.
-                        let home_object = self.survivor(&claim.home);
-                        self.survivor(&ObjectId(bot.0.clone())) == home_object
-                            || self
-                                .resolve(&bot.0)
-                                .is_some_and(|object| self.survivor(object) == home_object)
-                    })
-                }
-                _ => false,
-            };
+        let connection =
+            edge.as_ref().map(|edge| edge.shape) == Some(memory::EdgeShape::Connection);
+        let written_by_another =
+            connection && self.is_another_bots(&claim.home, held, &Default::default());
         Some(memory::Fact {
             id: FactId(claim.label.clone()),
             home: home.clone(),

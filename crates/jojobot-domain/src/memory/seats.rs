@@ -5,8 +5,6 @@
 //! thought entering a full room. When the seats are full, the star is refused:
 //! the refusal names the rules that hold the seats, and the writer unstars one
 //! before the new rule can take its place. There is no borrow past full seats.
-//! The admission is [`capacity::fits`](super::capacity::fits), the one every
-//! bounded container asks.
 //!
 //! **A bot is never over its seats once this holds**, so its boot carries every
 //! starred rule. A store written before it may hold a bot over its seats; that
@@ -17,17 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::capacity::{Fits, fits};
 use super::{Declined, EntityId, Fact, MemoryError, STAR_ROUTE, Shown, decline};
-
-/// **How many of a bot's in-force rules are marked to ride the boot, and the
-/// one sentence about it**, shown by the boot once the seats are full.
-pub struct CarriedSeats {
-    /// How many in-force rules carry `fields.starred == "true"`.
-    pub starred: usize,
-    /// The sentence to show — present once `starred` reaches the bot's seats.
-    pub sentence: String,
-}
 
 /// **Whether a claim's own fields mark it to ride the boot.**
 pub fn is_starred(fields: &BTreeMap<String, String>) -> bool {
@@ -59,38 +47,6 @@ pub fn by_age(a: &Fact, b: &Fact) -> std::cmp::Ordering {
         b.id.ordinal(),
         b.id.as_str(),
     ))
-}
-
-/// **Every starred rule**, oldest first. `in_force` is
-/// [`super::rules_in_force`]'s answer, in any order.
-pub fn starred_by_age(in_force: &[Fact]) -> Vec<&Fact> {
-    let mut starred: Vec<&Fact> = in_force
-        .iter()
-        .filter(|rule| is_starred(&rule.fields))
-        .collect();
-    starred.sort_by(|a, b| by_age(a, b));
-    starred
-}
-
-/// **The starred rules that hold a seat**, oldest first: every one of them when
-/// they fit, the newest `seats` of them by age when a bot is over.
-pub fn seated(in_force: &[Fact], seats: usize) -> Vec<&Fact> {
-    let mut starred = starred_by_age(in_force);
-    let from = starred.len().saturating_sub(seats);
-    starred.split_off(from)
-}
-
-/// **How many rules a bot over its seats has to unstar to fit**, 0 for a bot
-/// within them.
-pub fn unstar_to_fit(in_force: &[Fact], seats: usize) -> usize {
-    starred_by_age(in_force).len().saturating_sub(seats)
-}
-
-/// **Whether one more star finds no seat**, given how many are in use. The
-/// decision over a count, so a caller that holds the rules in any shape asks the
-/// one admission.
-pub fn star_has_no_seat(seats: usize, starred: usize) -> bool {
-    matches!(fits(seats, starred, 1, false), Fits::No)
 }
 
 /// **A seat count a write names, as a number or as the refusal it earns.** A count
@@ -145,24 +101,15 @@ pub fn ways_down(subject: &str) -> String {
     )
 }
 
-/// `in_force` is [`super::rules_in_force`]'s own answer, in any order.
-///
-/// `None` short of `seats` starred rules: there is
-/// nothing to say yet, and a caller under the cap gets no sentence at all.
-pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSeats> {
-    let count = starred_by_age(in_force).len();
-    if count < seats {
-        return None;
-    }
-    Some(CarriedSeats {
-        starred: count,
-        sentence: format!(
-            "This identity has {count} rules starred to ride the boot, and only {} seats \
+/// **What a boot says once its seats are taken**, and none short of that.
+pub fn seats_are_taken(starred: usize, seats: usize) -> Option<String> {
+    (starred >= seats).then(|| {
+        format!(
+            "This identity has {starred} rules starred to ride the boot, and only {seats} seats \
              exist. The seats are for rules that bind on every turn; a rule that binds at one \
              moment is better carried by what is read at that moment, such as a skill fetched \
-             for that job. {}",
-            seats, STAR_ROUTE,
-        ),
+             for that job. {STAR_ROUTE}"
+        )
     })
 }
 

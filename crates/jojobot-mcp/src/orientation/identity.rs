@@ -6,6 +6,8 @@
 //! of what a bot is, so its absence is damage rather than a setup step, and
 //! boot is the only moment where repairing it needs no judgement.
 
+use std::collections::BTreeSet;
+
 use super::*;
 use jojobot_domain::memory::seats::unfiled_rules;
 
@@ -145,23 +147,6 @@ pub(crate) fn bots_left_out(count: usize) -> Option<serde_json::Value> {
     })
 }
 
-/// **The rules a boot carries: every marked one, and for a bot over its seats
-/// the newest of them by age** ([`jojobot_domain::memory::seats::seated`]).
-/// Served in the store's own order — the seats decide WHICH records ride
-/// along; they do not reorder the ones that do. A boot and a write that
-/// measures the boot's floor both read it here, so they cannot disagree about
-/// which rules ride.
-pub(crate) fn carried_rules(in_force: &[Fact], seats: usize) -> Vec<&Fact> {
-    let keep: std::collections::HashSet<_> = jojobot_domain::memory::seats::seated(in_force, seats)
-        .into_iter()
-        .map(|rule| rule.address())
-        .collect();
-    in_force
-        .iter()
-        .filter(|rule| keep.contains(&rule.address()))
-        .collect()
-}
-
 /// **The warning for rules in force that name no purpose**, or `None` when every
 /// rule names one. The condition and the count are the domain's
 /// ([`unfiled_rules`]); this words them for a booting bot.
@@ -203,12 +188,8 @@ pub(crate) const UNSEATED_NEEDS_LABEL: &str =
 pub(crate) fn unseated_rules(
     bot: &EntityId,
     in_force: &[Fact],
-    seats: usize,
+    seated: &BTreeSet<FactAddress>,
 ) -> Option<serde_json::Value> {
-    let seated: std::collections::HashSet<_> = carried_rules(in_force, seats)
-        .into_iter()
-        .map(|rule| rule.address())
-        .collect();
     // Newest first, by the age the seats use, so the line a boot shows first
     // is the rule most recently written.
     let mut unseated: Vec<&Fact> = in_force
@@ -349,7 +330,12 @@ pub(crate) struct IdentityParts<'a> {
     pub(crate) charter: Option<String>,
     pub(crate) charter_elided: bool,
     pub(crate) in_force: &'a [Fact],
-    pub(crate) seat_count: usize,
+    pub(crate) seats: usize,
+    pub(crate) starred: usize,
+    /// **The rules the boot carries: every starred one, and for a bot over its seats the newest
+    /// of them.** They are served in the store's own order: the seats decide which rules ride
+    /// along, and do not reorder the ones that do.
+    pub(crate) seated: BTreeSet<FactAddress>,
     pub(crate) as_of: jiff::civil::Date,
     pub(crate) owned_mailbox: crate::answer::compose::Layer,
 }
@@ -428,13 +414,16 @@ impl Jojobot {
             charter,
             charter_elided,
             in_force,
-            seat_count,
+            seats,
+            starred,
+            seated,
             as_of,
             owned_mailbox,
         } = parts;
         let bot = &entity.id;
         let total_in_force = in_force.len();
-        let carried = carried_rules(in_force, seat_count);
+        let seated_rule = |rule: &&Fact| seated.contains(&rule.address());
+        let carried: Vec<_> = in_force.iter().filter(seated_rule).collect();
         let carried_count = carried.len();
         // **Unranked here, deliberately.** Ranking this identity's own prose
         // against the essay's needs the essay's own size, and that lives in
@@ -467,41 +456,38 @@ impl Jojobot {
         // **Seats can be full with nothing elided at all** — exactly
         // `CARRIED_RULES` starred and nothing else in force — so this is
         // asked independently of the elision above rather than folded into
-        // its condition. [`jojobot_domain::memory::carried_seats_status`] is
-        // the same call a write that stars a rule makes, so the two say the
-        // same thing about the same count.
-        let seats = jojobot_domain::memory::carried_seats_status(in_force, seat_count);
+        // its condition. The count is the one a write that stars a rule asks.
+        let taken = jojobot_domain::memory::seats::seats_are_taken(starred, seats);
         if carried_count < total_in_force {
             layers.push(identity_layer("rules_elided", true.into()));
-            let starred = jojobot_domain::memory::seats::starred_by_age(in_force).len();
             let mut note = format!(
                 "{carried_count} of {total_in_force} rules in force are carried here — the \
                      ones marked to carry. The rest are at home, not lost, and some of them may \
                      still bind this bot: recall {} with facts: true to read them all. To mark a \
                      rule so a future boot carries it, write it with fields: {{\"starred\": \
-                     \"true\"}} — that is the only thing a boot checks. This bot has {seat_count} \
+                     \"true\"}} — that is the only thing a boot checks. This bot has {seats} \
                      seats and {starred} rules are starred. A star into full seats is refused \
                      until a seated rule is unstarred. `unseated_rules` lists the first {listed} \
                      unseated and counts the rest.",
                 bot.as_str(),
                 listed = text::UNSEATED_LISTED
             );
-            if let Some(seats) = &seats {
+            if let Some(taken) = &taken {
                 note.push(' ');
-                note.push_str(&seats.sentence);
+                note.push_str(taken);
             }
             layers.push(identity_layer("rules_note", note.into()));
-        } else if let Some(seats) = &seats {
-            layers.push(identity_layer("rules_note", seats.sentence.clone().into()));
+        } else if let Some(taken) = taken {
+            layers.push(identity_layer("rules_note", taken.into()));
         }
 
         // **A bot over its seats, as a store written before rule 591 holds,
         // says how many to unstar**: no new star lands until it fits again.
-        let unstar = jojobot_domain::memory::seats::unstar_to_fit(in_force, seat_count);
+        let unstar = starred.saturating_sub(seats);
         if unstar > 0 {
             layers.push(identity_layer("unstar_to_fit", unstar.into()));
         }
-        if let Some(map) = unseated_rules(bot, in_force, seat_count) {
+        if let Some(map) = unseated_rules(bot, in_force, &seated) {
             layers.push(identity_layer("unseated_rules", map));
         }
         // **The key name puts the warning first.** The answer serves its keys in
@@ -812,7 +798,7 @@ mod tests {
 
         let booted = boot(&jojobot, "gamma").await;
         let identity = &booted["identity"];
-        let seats = jojobot_domain::memory::rule_seats_of(&Default::default()).to_string();
+        let seats = jojobot_domain::text::CARRIED_RULES.to_string();
         assert!(
             !["2", "7"].contains(&seats.as_str()),
             "the case needs a seat count that no other number in the note can be: {seats}"

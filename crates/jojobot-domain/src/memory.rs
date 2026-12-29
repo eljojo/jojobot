@@ -25,7 +25,6 @@ pub use validation::*;
 mod typed_guard;
 pub use typed_guard::{guard_fit, validate_edge, validate_edge_in, validate_resolved_edge};
 
-pub mod authorship;
 pub(crate) mod bookkeeping;
 pub mod bot_request;
 pub mod capacity;
@@ -73,7 +72,6 @@ pub mod write_origin;
 pub use links::*;
 
 pub use receipt::Receipt;
-pub use seats::{CarriedSeats, carried_seats_status};
 
 pub use prose_rules::{RESERVED_PROSE_LINES, normalize_prose, validate_prose};
 

@@ -127,7 +127,6 @@ impl Laid {
                 sets: fact.sets,
                 derived: fact.derived,
                 needs_override: fact.needs_override,
-                aged_before: fact.aged_before,
                 ..Default::default()
             },
             targets: BTreeMap::new(),

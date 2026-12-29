@@ -15,17 +15,17 @@ use jiff::civil::Date;
 use super::super::entity_write::is_supplied_handle;
 use super::super::import::record_id;
 use super::super::{
-    ClaimBody, ClaimEvent, FieldValue, HeldRecord, KeyId, MovedRecord, MovedWrite, ObjectId, State,
-    emit,
+    ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, ObjectId, Room, RunBots,
+    State, emit,
 };
+use super::candidates;
 use super::chart::Chart;
-use super::{candidates, limits};
 use crate::log::RecordId;
 use crate::log::claims::who::{self, Asked, Barred};
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
 use crate::memory::{
-    self, ClaimAttributes, EntityId, Fact, FactId, MemoryError, Shown, WriteClass, capacity,
+    self, ClaimAttributes, EntityId, FactId, MemoryError, Shown, WriteClass, capacity,
 };
 
 #[cfg(test)]
@@ -48,7 +48,7 @@ pub struct MergeRequest {
     /// **The bot each run that first wrote a claim of the duplicate belongs to**,
     /// for the claims that name a run and no bot: a thought the survivor's bot
     /// did not write takes no seat in its room. A run absent here names nobody.
-    pub runs: BTreeMap<super::super::RunId, EntityId>,
+    pub runs: RunBots,
 }
 
 /// **What a merge was admitted as**: the two objects it folds, the id each claim of
@@ -687,42 +687,18 @@ fn refuses_what_the_duplicate_brings(
     if let Some(refused) = memory::refuses_merge_below_the_duplicate(survivor, folded, &above) {
         return Err(refused);
     }
-    // **A claim an earlier merge left unmapped is homed on another object**: neither
-    // side serves it, so it is not counted.
-    let live = |object: &ObjectId| {
-        let mut live = state.live_records(object);
-        live.retain(|held| {
-            state
-                .record(&held.record)
-                .is_some_and(|record| record.claim.home == *object)
-        });
-        live
-    };
-    let incoming = live(folded_object);
+    let incoming = state.live_claims(folded_object);
     if incoming.is_empty() {
         return Ok(());
     }
-    let held = state.fields_served(survivor_object, chart.declared);
-    let standing = live(survivor_object);
-    let facts = |records: &[HeldRecord]| -> Vec<Fact> {
-        records
-            .iter()
-            .filter_map(|held| state.shown(&held.record))
-            .collect()
-    };
     // **Read against the survivor**: the duplicate's claims are thoughts of the
     // survivor's only if the survivor's bot wrote them, whoever wrote them on the
     // duplicate.
-    let arriving = limits::thoughts(state, survivor_object, &incoming, &request.runs);
-    let (capacity, cap) = (
-        limits::whole(&held, memory::THOUGHT_CAPACITY),
-        limits::whole(&held, memory::THOUGHT_BODY_CAP),
-    );
+    let claims = incoming.iter().filter_map(|record| state.record(record));
+    let claims = claims.filter(|held| state.is_thought(survivor_object, held, &request.runs));
+    let arriving: Vec<_> = claims.map(|held| &held.claim).collect();
     for thought in &arriving {
-        let details = state
-            .record(&thought.record)
-            .and_then(|record| record.claim.details.as_deref());
-        if let Some((len, cap)) = memory::over_its_cap(&thought.content, details, cap, capacity) {
+        if let Some((len, cap)) = state.over_its_cap(survivor_object, thought) {
             let (thought, deliberate) = (
                 format!("{folded}#{}", thought.label),
                 memory::CAP_IS_DELIBERATE,
@@ -737,38 +713,42 @@ fn refuses_what_the_duplicate_brings(
             return Err(memory::decline("MergeThoughtTooLong", survivor, say).into());
         }
     }
-    // The request names the runs of the duplicate's claims only.
-    let room = limits::thoughts(state, survivor_object, &standing, &BTreeMap::new());
-    if let Some(capacity) = capacity
+    // The request names the runs of the duplicate's claims only. A quiet thought counts in a merge.
+    let room = state.thought_room(survivor_object, &RunBots::new(), None);
+    if let Some(Room { limit, live, .. }) = room
         && !arriving.is_empty()
-        && room.len() + arriving.len() > capacity
+        && live.len() + arriving.len() > limit
     {
-        let (live, incoming) = (room.len(), arriving.len());
-        let archive = live + incoming - capacity;
-        let way = memory::make_room(survivor, capacity, archive);
+        let (held, incoming) = (live.len(), arriving.len());
+        let archive = held + incoming - limit;
+        let way = memory::make_room(survivor, limit, archive);
         let say = format!(
-            "'{survivor}'s room holds {live} of {capacity}, and this merge brings {incoming} more \
+            "'{survivor}'s room holds {held} of {limit}, and this merge brings {incoming} more \
              thoughts. {way}"
         );
         let mut refused = memory::decline("MergeOverfillsRoom", survivor, say)
-            .showing("room", Shown::Claims(facts(&room)))
+            .showing("room", Shown::Claims(state.all_shown(&live)))
             .showing("incoming", Shown::Count(incoming));
-        if capacity > 0 {
+        if limit > 0 {
             refused = refused.showing("archive_needed", Shown::Count(archive));
         }
         return Err(refused.into());
     }
-    // **Against the ceiling the merged thing will hold**: it folds to the
-    // survivor's number or the duplicate's, so the lower of the two counts.
-    let kind = survivor.kind();
-    let held = capacity::held_after_a_merge(kind, &held, &carried);
-    match capacity::ceiling_of(kind, &held) {
-        Some(ceiling)
-            if capacity::fits(ceiling.limit, standing.len(), incoming.len(), false)
-                == capacity::Fits::No =>
-        {
-            let (held, adding) = (facts(&standing), incoming.len());
-            Err(capacity::past_its_ceiling(survivor, ceiling, held, adding, true).into())
+    // **Against the lower of the two numbers.** The merged thing folds to whichever was
+    // written last, and a merge that fits one and not the other would leave it over its
+    // number with no way to write to it.
+    let brought = state.limit(folded_object, capacity::RECORD_CAPACITY, 1);
+    let brought = brought.map(|limit| Room {
+        limit,
+        set: true,
+        live: state.live_claims(survivor_object),
+        quiet: Vec::new(),
+    });
+    let rooms = state.claim_room(survivor_object).into_iter().chain(brought);
+    match rooms.min_by_key(|room| room.limit) {
+        Some(room) if room.live.len() + incoming.len() > room.limit => {
+            let (held, adding) = (state.all_shown(&room.live), incoming.len());
+            Err(capacity::past_its_ceiling(survivor, &room, held, adding, true).into())
         }
         _ => Ok(()),
     }

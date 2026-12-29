@@ -29,17 +29,6 @@ pub const DEFAULT_THOUGHT_BODY_CAP: usize = 200;
 /// one boot carries. A bot with none carries [`crate::text::CARRIED_RULES`].
 pub const RULE_SEATS: &str = "rule_seats";
 
-/// **How many seats a bot's boot has**, from the fields it folds to. A value
-/// that is not a whole number above zero reads as no key at all, so a bot
-/// never boots with nothing because of a mistyped number.
-pub fn rule_seats_of(fields: &BTreeMap<String, String>) -> usize {
-    fields
-        .get(RULE_SEATS)
-        .and_then(|held| held.trim().parse::<usize>().ok())
-        .filter(|seats| *seats > 0)
-        .unwrap_or(crate::text::CARRIED_RULES)
-}
-
 /// **The key naming the role a bot claims at every boot.** An ordinary field,
 /// folded like [`RULE_SEATS`]. A boot that names no `claim` claims this role
 /// as if it had; a bot with none boots as it always did. A bot cannot give
@@ -53,23 +42,6 @@ pub const CLAIMS_ROLE: &str = "claims_role";
 /// the reason it cannot raise its own capacity: a ceiling that its holder can
 /// move is no ceiling.
 pub const THOUGHT_AGES_AFTER_RUNS: &str = "thought_ages_after_runs";
-
-/// **How many runs a thought may go untouched on this bot's room**, from the
-/// fields it folds to. A value that is not a whole number above zero reads as
-/// no key at all, so a mistyped setting never ages every thought at once.
-pub fn ages_after_runs_of(fields: &BTreeMap<String, String>) -> usize {
-    ages_after_runs_setting(fields).unwrap_or(AGES_AFTER_RUNS)
-}
-
-/// **The bot's own setting, when it holds a usable one.** `None` is "ages on
-/// the default", and a caller that must say where the number came from asks
-/// this instead of [`ages_after_runs_of`].
-pub fn ages_after_runs_setting(fields: &BTreeMap<String, String>) -> Option<usize> {
-    fields
-        .get(THOUGHT_AGES_AFTER_RUNS)
-        .and_then(|held| held.trim().parse::<usize>().ok())
-        .filter(|runs| *runs > 0)
-}
 
 /// **The key a bot's manager is written under.** The chart is a chain of these.
 pub const REPORTS_TO: &str = "reports_to";

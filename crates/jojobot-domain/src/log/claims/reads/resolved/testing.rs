@@ -49,22 +49,7 @@ impl State {
                     });
                 // A thought another bot filed on this bot's record is not this
                 // bot's own: the first writer says whose it is.
-                draws_at_the_thread
-                    && !match &held.first_writer {
-                        Some(crate::actor::Actor::Bot(writer)) => {
-                            crate::memory::authorship::another_bots_claim(
-                                &home,
-                                Some(writer),
-                                |named| {
-                                    self.survivor(&ObjectId(named.0.clone())) == bot
-                                        || self
-                                            .resolve(&named.0)
-                                            .is_some_and(|object| self.survivor(object) == bot)
-                                },
-                            )
-                        }
-                        _ => false,
-                    }
+                draws_at_the_thread && !self.is_another_bots(bot, held, &Default::default())
             });
             if wrote && !writers.contains(&home) {
                 writers.push(home);

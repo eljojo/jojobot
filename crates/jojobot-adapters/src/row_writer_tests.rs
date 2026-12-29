@@ -197,7 +197,8 @@ async fn a_rewrite_unstars_a_claim_the_job_route_starred() {
             seam.read_claims(|state| {
                 state
                     .resolve("bot:lisa")
-                    .map(|bot| state.starred_rules(bot).len())
+                    .and_then(|bot| state.star_room(bot))
+                    .map(|room| room.live.len())
             })
         }
     };

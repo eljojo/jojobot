@@ -10,10 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::{ObjectId, Record, RunId, State};
-use crate::actor::Actor;
 use crate::memory::{
     self, ChainWalk, EdgeShape, EntityId, EntityKind, FactStatus, Lineage, REPORTS_TO, capacity,
-    review, types::DeclaredType,
+    types::DeclaredType,
 };
 
 pub(in crate::log::claims) struct Chart<'a> {
@@ -49,11 +48,7 @@ impl<'a> Chart<'a> {
     /// bot its run belongs to. A bot merged into another is the survivor, and an
     /// archived bot writes nobody's thread.
     fn writer_of(&self, record: &Record) -> Option<EntityId> {
-        let named = match &record.first_writer {
-            Some(Actor::Bot(bot)) => Some(bot),
-            _ => record.first_run.as_ref().and_then(|run| self.runs.get(run)),
-        }?;
-        let object = super::limits::writer_object(self.state, named)?;
+        let object = self.state.writer_of(record, self.runs)?;
         let body = self.state.object(&object)?;
         (!body.archived)
             .then(|| self.state.handle(&object))
@@ -217,7 +212,7 @@ impl<'a> Chart<'a> {
             let writes = drawn
                 && bot.kind() == Some(EntityKind::BOT)
                 && stands(state.survivor(&claim.home))
-                && !super::limits::record_by_another(state, &claim.home, held, self.runs);
+                && !state.is_another_bots(&claim.home, held, self.runs);
             writes.then_some(bot)
         });
         let fills = state.active_records(home).into_iter().filter_map(|record| {
@@ -225,7 +220,7 @@ impl<'a> Chart<'a> {
             let counts = |(object, key): &(ObjectId, _)| {
                 let key: &crate::log::claims::KeyId = key;
                 let sets = state.survivor(object) == home && memory::binds(&key.0);
-                !sets && ![capacity::ENGINE_RECORD, review::REVIEW_MARK].contains(&key.0.as_str())
+                !sets && !capacity::takes_no_slot(&key.0)
             };
             let fills = held.claim.status == FactStatus::Active
                 && state.streams_written_by(record).iter().all(counts);

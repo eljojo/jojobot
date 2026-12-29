@@ -3933,7 +3933,6 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
 /// with no session does. The runs are in the served store's sessions log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
-    use jojobot_domain::memory::thought_room;
     let pool = shared_database("thoughtwriters")
         .await
         .expect("a database of its own");
@@ -4024,15 +4023,16 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         find(&foreign.id).written_by_another,
         "read back as another bot's"
     );
-    assert_eq!(
-        thought_room(&read).len(),
-        2,
-        "the room holds the bot's own two"
-    );
-    assert!(
-        thought_room(&read).iter().all(|f| !f.written_by_another),
-        "and none of them is another bot's"
-    );
+    let own_two = || {
+        let view = memory.reads.now();
+        let thing = view.claims.resolve(milhouse.as_str()).expect("a thing");
+        let room = view.thought_room(thing).expect("a room");
+        let held = room.live.iter().map(|record| view.claims.record(record));
+        let labels = held.map(|held| held.expect("held").claim.label.clone());
+        let room: Vec<_> = labels.collect();
+        room.len() == 2 && !room.contains(&foreign.id.0)
+    };
+    assert!(own_two(), "the room holds the bot's own two");
 
     // ── the bot's own third thought is still refused ─────────────────────────
     let refused = memory
@@ -4084,7 +4084,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
             .written_by_another,
         "an edit does not change who first wrote the claim"
     );
-    assert_eq!(thought_room(&read).len(), 2);
+    assert!(own_two());
 
     // ── a merge counts a claim as the survivor's only if its bot wrote it ────
     memory
@@ -4136,12 +4136,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
         )
         .await
         .expect("another bot's claim on the duplicate takes no seat");
-    let read = memory.reads.recall(&milhouse).expect("recall ok");
-    assert_eq!(
-        thought_room(&read).len(),
-        2,
-        "the room still holds the bot's own two"
-    );
+    assert!(own_two(), "the room still holds the bot's own two");
 }
 
 /// **A bot is a writer of a thread only for a thought it wrote itself.** Another

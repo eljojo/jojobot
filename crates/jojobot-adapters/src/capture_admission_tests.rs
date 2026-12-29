@@ -159,7 +159,7 @@ async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Writer) {
 async fn capture_once(writer: &Writer, saw: Arc<Mutex<Vec<(usize, bool)>>>) -> Fact {
     let memory = Arc::new(writer.writes(Clock::Real));
     let size = move |state: &State, _: &EntityId, claim: Option<&Fact>| {
-        let held = state.live_records(&homer()).len();
+        let held = state.live_claims(&homer()).len();
         let stamped = claim.is_some_and(|claim| claim.inserted_at.is_some());
         saw.lock().unwrap().push((held, stamped));
         Some(ClaimSize {
@@ -451,7 +451,8 @@ fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJo
             let after = view
                 .claims
                 .resolve(bot.as_str())
-                .is_some_and(|home| !view.claims.starred_rules(home).is_empty());
+                .and_then(|home| view.claims.star_room(home))
+                .is_some_and(|room| !room.live.is_empty());
             floor
                 .as_ref()
                 .map(|floor| jojobot_domain::log::claims::BootSize {
@@ -517,10 +518,14 @@ fn fact_record(seam: &Writer, label: &str) -> String {
     seam.read_claims(|state| {
         let home = state.resolve("person:homer").cloned().expect("homer");
         state
-            .live_records(&home)
+            .live_claims(&home)
             .into_iter()
-            .find(|held| held.label == label)
-            .map(|held| held.record.0)
+            .find(|held| {
+                state
+                    .record(held)
+                    .is_some_and(|held| held.claim.label == label)
+            })
+            .map(|held| held.0)
             .expect("the record is held")
     })
 }

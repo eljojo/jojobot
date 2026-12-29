@@ -19,7 +19,12 @@ async fn unseated_rule() -> Fact {
 }
 
 fn line(rule: &Fact) -> String {
-    let index = unseated_rules(&rule.subject, std::slice::from_ref(rule), 1).unwrap();
+    let index = unseated_rules(
+        &rule.subject,
+        std::slice::from_ref(rule),
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(index["listed"][0]["address"], rule.address().to_string());
     index["listed"][0]["line"].as_str().unwrap().into()
 }

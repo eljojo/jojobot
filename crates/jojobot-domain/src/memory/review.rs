@@ -30,8 +30,8 @@ pub const WORKING_ON_RECORD: &str = "What this bot is working on now";
 /// the label existed. A setting bag on authored words is still a rule.
 pub fn is_rule(fact: &Fact) -> bool {
     fact.status == FactStatus::Active
-        && !super::authorship::is_connection(fact.edge.as_ref())
-        && !super::capacity::takes_no_slot(&fact.fields)
+        && !super::is_connection(fact.edge.as_ref())
+        && !(fact.fields.keys()).any(|key| super::capacity::takes_no_slot(key))
         && !is_settings_record(fact)
         && !is_working_on_record(fact)
 }
@@ -86,7 +86,7 @@ pub const SERVER_WRITTEN_KEYS: [&str; 6] = [
 
 /// **Whether a record is a thing's review mark**, by its fields. The mark holds
 /// no content a reader chose to keep, so it takes no slot under a record ceiling
-/// (see `capacity::live_records`).
+/// (see `State::live_claims`).
 pub fn is_review_mark(fields: &std::collections::BTreeMap<String, String>) -> bool {
     fields.contains_key(REVIEW_MARK)
 }

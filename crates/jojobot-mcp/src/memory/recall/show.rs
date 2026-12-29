@@ -395,9 +395,10 @@ impl<'s> Show<'s> {
         );
 
         let whole = self.args.details == Some(true) || self.args.record_keys.is_some();
-        let room = super::room::room_of(self.now, &known.thing.row.id, &known.claims, &known.holds);
-        let room = room.filter(|room| room.count.worth_a_block());
-        let aged: Vec<_> = room.iter().flat_map(|room| &room.count.aged_out).collect();
+        let room = self.now.view().thought_room(&known.thing.object);
+        let quiet = room.iter().flat_map(|room| &room.quiet);
+        let quiet = quiet.filter_map(|record| Some(self.now.fact(record)?.id));
+        let quiet: BTreeSet<_> = quiet.collect();
         let stale = known.thing.hides_working_on();
         let mut facts = Vec::with_capacity(listed.len());
         for claim in listed {
@@ -409,16 +410,13 @@ impl<'s> Show<'s> {
                 row.left.account.records([claim].into_iter(), whole);
             }
             let says_what_it_did = stale && claim.sets.contains(kinds::WORKING_ON);
-            fact["aged_out"] = aged
-                .iter()
-                .any(|aged| aged.id == claim.id)
-                .then_some(true)
-                .into();
+            fact["aged_out"] = quiet.contains(&claim.id).then_some(true).into();
             fact["working_on_stale"] = says_what_it_did.then_some(true).into();
             facts.push(fact);
         }
         row.put("facts", facts);
-        row.put("room", room.as_ref().map(|room| room.block()));
+        let block = room.and_then(|room| super::room::block(self.now, &known.thing.object, &room));
+        row.put("room", block);
         row.put("facts_status", status.map(|status| status.as_token()));
         let unserved = self.now.unmapped_claims_of(&known.thing.object);
         let claims = unserved

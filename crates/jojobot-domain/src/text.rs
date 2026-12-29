@@ -432,7 +432,7 @@ impl Capped {
 /// of its own** — the default of the backpack's other axis, counted in things
 /// rather than characters. A bot's own number is the key `rule_seats` on the
 /// bot, written by a different identity and read the way a room's capacity is
-/// (see [`crate::memory::rule_seats_of`]); this is what a bot with no key, or
+/// (see [`crate::log::claims::State::limit`]); this is what a bot with no key, or
 /// a value that is not a whole number above zero, gets.
 ///
 /// Which records fill the seats is not this constant's question and not

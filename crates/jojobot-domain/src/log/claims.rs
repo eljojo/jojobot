@@ -1173,14 +1173,10 @@ impl State {
         Some((entity, fields, self.records_homed_on(object).len()))
     }
 
-    /// **The runs that first wrote the claims homed on a thing**, by any spelling
-    /// it answers to. A claim's bot is told through its run, so the door asks
-    /// which bot each of these belongs to.
-    pub fn first_runs_on(&self, name: &str) -> BTreeSet<RunId> {
-        let Some(object) = self.resolve(name) else {
-            return BTreeSet::new();
-        };
-        self.records_homed_on(object)
+    /// **The runs that first wrote the claims homed on a thing.** A claim's bot is told
+    /// through its run, so the door asks which bot each of these belongs to.
+    pub fn first_runs_on(&self, thing: &ObjectId) -> BTreeSet<RunId> {
+        self.records_homed_on(thing)
             .into_iter()
             .filter_map(|id| self.records.get(id)?.first_run.clone())
             .collect()
@@ -2046,18 +2042,18 @@ pub use reads_handle::{ClaimHeld, EntityHeld, Reads};
 #[cfg(any(test, feature = "testing"))]
 pub use writes_handle::tried;
 pub use writes_handle::{Refuses, Writes};
-mod rules;
+mod limits;
 mod stored;
 pub mod supply;
 pub mod turn;
 pub mod type_change;
 pub use indexes::Located;
+pub use limits::{Room, RunBots};
 pub use prepare::{
     Admitted, BootFloor, BootSize, ClaimSize, MergePlan, MergeRequest, PURPOSE_FILING_MAX,
     RenameRequest, merge_staged_events, prepare_merge, prepare_rename, refuses_boot,
     server_written_error, server_written_key, widest_stamp,
 };
-pub use rules::HeldRecord;
 
 #[cfg(test)]
 mod restore_tests;

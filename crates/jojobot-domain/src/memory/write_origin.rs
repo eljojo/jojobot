@@ -6,7 +6,7 @@
 //! writer, the run and the app mark cannot disagree about which write they
 //! describe (rule 598).
 
-use super::{EntityId, authorship};
+use super::EntityId;
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
 
@@ -52,7 +52,7 @@ pub fn written_by(origin: Option<WriteOrigin>, claim_mark: Option<&AppStamp>) ->
     };
     let writer = match &origin.app_stamp {
         Some(stamp) => AppId::parse(&stamp.app).ok().map(Actor::App),
-        None => authorship::first_writer(origin.bot, || origin.run_bot).map(Actor::Bot),
+        None => origin.bot.or(origin.run_bot).map(Actor::Bot),
     };
     WrittenBy {
         writer,

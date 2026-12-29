@@ -39,11 +39,18 @@ impl BootView<'_> {
         let page = (!charter_elided).then(|| state.page_of(bot, false));
         let charter = page.flatten().map(|page| page.prose);
         // A bot folded into another keeps its charter and works by the rules of its survivor.
-        let (Ok(claims), Ok(fields)) = (state.claims_of(bot), state.fields_of(bot)) else {
+        let Ok(claims) = state.claims_of(bot) else {
             return Vec::new();
         };
         let in_force = jojobot_domain::memory::rules_in_force(&claims);
-        let seat_count = jojobot_domain::memory::rule_seats_of(&fields);
+        let stars = state
+            .resolve(bot.as_str())
+            .and_then(|bot| state.star_room(bot));
+        let (seats, starred) = stars.map_or((text::CARRIED_RULES, Vec::new()), |stars| {
+            (stars.limit, stars.live)
+        });
+        let seated = starred.iter().rev().take(seats);
+        let seated = seated.filter_map(|rule| Some(state.fact(rule)?.address()));
         let post = Post::from(self.view);
         let owned_mailbox =
             Jojobot::owned_mailbox(entity, post.owner(bot).map(|owner| post.count(owner)));
@@ -65,7 +72,9 @@ impl BootView<'_> {
                 charter: charter.filter(|p| !p.trim().is_empty()),
                 charter_elided,
                 in_force: &in_force,
-                seat_count,
+                seats,
+                starred: starred.len(),
+                seated: seated.collect(),
                 as_of,
                 owned_mailbox,
             },

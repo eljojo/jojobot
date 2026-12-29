@@ -1,7 +1,9 @@
 use super::base::{read_back, thing_fields};
 use super::support::{add, capture, edit, ensure, other_caller, state, state_patch};
 use super::*;
-use crate::memory::{CLAIMS_ROLE, RULE_SEATS, THOUGHT_CAPACITY, thought_room};
+use crate::log::RunId;
+use crate::log::sessions::testing::{Begin, Runs};
+use crate::memory::{CLAIMS_ROLE, RULE_SEATS, THOUGHT_AGES_AFTER_RUNS, THOUGHT_CAPACITY};
 use crate::testing::*;
 
 // --- structured edges at capture -----------------------------------------
@@ -365,12 +367,9 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
 }
 
 /// 🚨 **An aged thought frees a room's slot without archiving anything.**
-/// `aged_before` is an ordinary [`NewFact`] field — the caller's own
-/// arithmetic, supplied directly here, since this test asks whether the
-/// STORE'S OWN wiring (the touched-moment lookup and `split_by_age`) reads
-/// it correctly, not whether `Sessions` computes it. A thought written
-/// before the cutoff is excluded from the live count; one written after it
-/// is not, and neither is ever archived by ageing alone.
+/// The bot's thoughts age after one run, so one untouched since the run began is
+/// excluded from the live count; one written after it is not, and neither is ever
+/// archived by ageing alone.
 pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-aging".into());
     let a = EntityId("thing:the-couch".into());
@@ -381,9 +380,9 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
         store,
         state(
             build_new_fact(bot.clone(), "capacity is one", date(2026, 7, 1)).with_fields(
-                [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
-                    .into_iter()
-                    .collect(),
+                [(THOUGHT_CAPACITY, "1"), (THOUGHT_AGES_AFTER_RUNS, "1")]
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .into(),
             ),
         ),
     )
@@ -396,17 +395,29 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     )
     .await;
 
-    let cutoff = jiff::Timestamp::now();
+    let runs = Runs {
+        reads: store.reads().clone(),
+        writes: store.writes().clone(),
+    };
+    runs.begin(Begin {
+        run: RunId("ag01".into()),
+        bot: bot.clone(),
+        focus: "working".into(),
+        started_at: jiff::Timestamp::now(),
+        timezone: None,
+        started_on: None,
+        charter_told: None,
+    })
+    .await;
 
     // The room holds one, capacity is one — a plain count would refuse
-    // this. The old thought was written before the cutoff, so it ages out
+    // this. The old thought was written before the run began, so it ages out
     // and the write lands with nothing dropped.
     ensure(store, &b).await;
     let fresh = store
         .capture(
             build_new_fact(bot.clone(), "the fern needs water", date(2026, 7, 3))
-                .with_edge(Some(Edge::new(EdgeShape::Connection, b.clone())))
-                .with_aged_before(Some(cutoff)),
+                .with_edge(Some(Edge::new(EdgeShape::Connection, b.clone()))),
         )
         .await
         .expect("capture should succeed")
@@ -435,8 +446,7 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     let refused = store
         .capture(
             build_new_fact(bot.clone(), "the furnace needs a filter", date(2026, 7, 4))
-                .with_edge(Some(Edge::new(EdgeShape::Connection, c.clone())))
-                .with_aged_before(Some(cutoff)),
+                .with_edge(Some(Edge::new(EdgeShape::Connection, c.clone()))),
         )
         .await
         .expect_err("capacity one, with the fresh thought still live, must refuse a third");
@@ -446,11 +456,8 @@ pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
         "the refusal must say the aged thought is not counted against the room: {refused:?}"
     );
     let kept = store.recall(&bot).await.expect("recall ok");
-    assert_eq!(
-        thought_room(&kept).len(),
-        2,
-        "a refused write lands nothing"
-    );
+    let edges = kept.iter().filter(|fact| fact.edge.is_some());
+    assert_eq!(edges.count(), 2, "a refused write lands nothing");
 }
 
 /// 🚨 **A dropped thought's edge survives the drop under the pointer's

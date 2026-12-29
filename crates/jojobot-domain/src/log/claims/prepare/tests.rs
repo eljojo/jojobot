@@ -2214,6 +2214,86 @@ fn late_refusals_tell_the_room_before_the_record_ceiling() {
     assert!(prepare(&state, &[], &sent).is_ok());
 }
 
+/// **A thought given up for a new one frees its place among the claims too**, on a thing that is
+/// full of both.
+#[test]
+fn a_thought_given_up_frees_its_place_under_the_ceiling_too() {
+    let now = "2026-04-03T10:00:00Z".parse().unwrap();
+    let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
+    let mut state = roomy(2, own, now);
+    let full = write("r0", "bot:alpha", "record_capacity", 1, "3");
+    apply(&mut state, &full);
+    let mut sent = thinking();
+    sent.drop = Some(("bot:alpha#f2".into(), "no longer earns it".into()));
+    prepare(&state, &[], &sent).expect("the place of the dropped thought is free");
+    apply(
+        &mut state,
+        &write("r0", "bot:alpha", "record_capacity", 2, "2"),
+    );
+    assert!(prepare(&state, &[], &sent).says_no("OverCapacity", &["ceiling is 2 "]));
+}
+
+/// **A drop that names no thought of the room is refused**, and does not spend the reserve.
+#[test]
+fn a_drop_that_fails_does_not_become_a_borrow() {
+    let now = "2026-04-03T10:00:00Z".parse().unwrap();
+    let own = Actor::Bot(crate::memory::EntityId("bot:alpha".into()));
+    let state = roomy(2, own, now);
+    let mut sent = thinking();
+    sent.borrow = true;
+    prepare(&state, &[], &sent).expect("the reserve is there");
+    sent.drop = Some(("bot:alpha#f1".into(), "no longer earns it".into()));
+    assert!(prepare(&state, &[], &sent).says_no("RoomFull", &["already holds 2 of"]));
+}
+
+/// **A write knows the writer of a thought by its run, and a read only by the bot its first write
+/// names.** So another bot's thought known by its run alone is outside the room of a write and in
+/// the room of a read.
+#[test]
+fn a_writer_known_by_the_run_alone_is_another_bot_to_a_write_and_not_to_a_read() {
+    let mut state = super::super::tests::shipped_state();
+    for event in [
+        held("bot", "bot:alpha", &[("r0", "f1", "thought_capacity", "1")]),
+        held("bot", "bot:beta", &[]),
+    ]
+    .concat()
+    {
+        apply(&mut state, &event);
+    }
+    let edge = Some((EdgeShape::Connection.to_string(), object("bot:beta")));
+    let theirs = created(
+        "t1",
+        claim("f2", "bot:alpha", "a thought", 1).with_edge(edge),
+    );
+    state.apply(&under(None, Some("run-beta"), theirs));
+    let mut sent = thinking();
+    let beta = crate::memory::EntityId("bot:beta".into());
+    sent.door.runs = BTreeMap::from([(crate::log::RunId("run-beta".into()), beta)]);
+    prepare(&state, &[], &sent).expect("the room of the write is empty");
+    let mut sessions = crate::log::sessions::State::default();
+    let started = crate::log::sessions::Started {
+        run: crate::log::RunId("run-beta".into()),
+        card: crate::log::SessionCardId("run-beta".into()),
+        bot: object("bot:beta"),
+        focus: String::new(),
+        started_at: "2026-04-01T10:00:00Z".parse().unwrap(),
+        timezone: None,
+        started_on: None,
+    };
+    let begun = sessions.apply(&crate::log::sessions::SessionEvent::SessionStarted(started));
+    begun.expect("the run begins");
+    let view = crate::log::projection::Memory {
+        claims: state,
+        sessions,
+        ..Default::default()
+    };
+    let live = view
+        .thought_room(&object("bot:alpha"))
+        .expect("a room")
+        .live;
+    assert_eq!(live, [record("t1")]);
+}
+
 /// A kind fault is told before the record is asked for a slot.
 #[test]
 fn late_refusals_tell_the_kind_before_the_record_ceiling() {

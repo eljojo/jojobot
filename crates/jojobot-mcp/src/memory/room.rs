@@ -1,81 +1,32 @@
-//! **A bot's room, counted the one way.**
-//!
-//! The receipt of a write, the room read and the check that admits a thought
-//! all say how full a room is. They take the answer from here, which takes it
-//! from [`count_room`], so none of them can count a quiet thought as live while
-//! another leaves it out.
+//! **What a read says of a bot's room.** What counts in it is the memory's to say
+//! ([`Room`]), so a read, a receipt and the check that admits a thought cannot count it two ways.
 
-use super::*;
-use jojobot_domain::log::claims::Moment;
-use jojobot_domain::memory::{RoomCount, THOUGHT_CAPACITY, count_room, thought_room};
+use jojobot_domain::log::{ObjectId, claims::Moment, claims::Room};
+use jojobot_domain::memory::{AGES_AFTER_RUNS, THOUGHT_AGES_AFTER_RUNS};
 
-/// A counted room, and the threshold that decided what is quiet.
-pub(crate) struct RoomView {
-    pub(crate) count: RoomCount,
-    /// The runs a thought may go untouched, and whether the bot's own setting
-    /// said so (else the default did).
-    pub(crate) ages_after: usize,
-    pub(crate) from_setting: bool,
-}
-
-impl RoomView {
-    /// **The block a room read carries.** Sent when a thought has gone quiet or
-    /// the room is over its ceiling, so a session reads either from the answer it
-    /// already has. When one is quiet, it also says the call that brings it back.
-    pub(crate) fn block(&self) -> serde_json::Value {
-        let mut block = serde_json::json!({
-            "capacity": self.count.capacity,
-            "live": self.count.live.len(),
-            "aged_out": self.count.aged_out.len(),
-            "ages_after_runs": self.ages_after,
-            "ages_after_from": if self.from_setting {
-                jojobot_domain::memory::THOUGHT_AGES_AFTER_RUNS
-            } else {
-                "default"
-            },
-        });
-        if self.count.over() {
-            block["over"] = true.into();
-        }
-        if !self.count.aged_out.is_empty() {
-            block["bring_back"] = "update_fact with keep: true on the address of a quiet thought \
-                                   brings it back. A room already at its ceiling refuses it \
-                                   until a live thought is archived."
-                .into();
-        }
-        block
-    }
-}
-
-/// **Count the room `bot` holds**, from its claims and its fields. `None` for a bot with no
-/// capacity or no thought in it.
-pub(crate) fn room_of(
-    now: &Moment,
-    bot: &EntityId,
-    facts: &[Fact],
-    fields: &std::collections::BTreeMap<String, String>,
-) -> Option<RoomView> {
-    let capacity = fields.get(THOUGHT_CAPACITY)?.trim().parse::<usize>().ok()?;
-    let nominal = thought_room(facts);
-    if nominal.is_empty() {
+/// **The block a room read carries.** Sent when a thought has gone quiet or
+/// the room is over its ceiling, so a session reads either from the answer it
+/// already has. When one is quiet, it also says the call that brings it back.
+pub(crate) fn block(now: &Moment, bot: &ObjectId, room: &Room) -> Option<serde_json::Value> {
+    if room.quiet.is_empty() && !room.over() {
         return None;
     }
-    // A thought whose history cannot be read counts as untouched, so it may age out.
-    let touched = nominal.iter().filter_map(|fact| {
-        let chain = now.wordings_at(&fact.address()).ok()?;
-        Some((fact.id.clone(), chain.last()?.written_at?))
+    let own = now.limit(bot, THOUGHT_AGES_AFTER_RUNS, 1);
+    let mut block = serde_json::json!({
+        "capacity": room.limit,
+        "live": room.live.len(),
+        "aged_out": room.quiet.len(),
+        "ages_after_runs": own.unwrap_or(AGES_AFTER_RUNS),
+        "ages_after_from": own.map_or("default", |_| THOUGHT_AGES_AFTER_RUNS),
     });
-    let touched = touched.collect();
-    let setting = jojobot_domain::memory::ages_after_runs_setting(fields);
-    let ages_after = setting.unwrap_or(jojobot_domain::memory::AGES_AFTER_RUNS);
-    let starts = now
-        .resolve(bot.as_str())
-        .map(|bot| now.view().sessions.starts(bot))
-        .unwrap_or_default();
-    let cutoff = jojobot_domain::memory::aging_cutoff(&starts, ages_after);
-    Some(RoomView {
-        count: count_room(nominal, &touched, cutoff, capacity),
-        ages_after,
-        from_setting: setting.is_some(),
-    })
+    if room.over() {
+        block["over"] = true.into();
+    }
+    if !room.quiet.is_empty() {
+        block["bring_back"] = "update_fact with keep: true on the address of a quiet thought \
+                               brings it back. A room already at its ceiling refuses it \
+                               until a live thought is archived."
+            .into();
+    }
+    Some(block)
 }

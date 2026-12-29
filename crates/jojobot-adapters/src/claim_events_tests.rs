@@ -81,7 +81,7 @@ async fn as_request<T: Send + 'static>(
 
 /// **A claim's own label, changed by a rewrite, is changed in the State**: a
 /// starred claim that is rewritten with `starred: false` is no longer starred
-/// there, so the seats it held are free to a capture decided over the State.
+/// there.
 #[tokio::test]
 async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
     let (_scratch, mut server, memory, writer, _pool) = store_world("claim-events-label").await;
@@ -106,13 +106,14 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
         )
         .await
     };
-    // The thing was filed by the log, so the State names its object.
-    let key = writer
-        .read_claims(|state| state.resolve(homer.as_str()).cloned())
-        .expect("the State holds the thing");
     let seam = writer.clone();
-    let seats = |seam: &Writer| seam.read_claims(|state| state.starred_rules(&key).len());
-    assert_eq!(seats(&seam), 1, "the captured claim is starred");
+    let starred = |seam: &Writer| {
+        seam.read_claims(|state| {
+            let claims = state.claims_of(&homer).expect("the State holds the thing");
+            claims[0].fields.get("starred").cloned()
+        })
+    };
+    assert_eq!(starred(&seam).as_deref(), Some("true"));
     {
         let (memory, made) = (memory.clone(), made.clone());
         as_request(
@@ -134,7 +135,7 @@ async fn a_label_changed_by_a_rewrite_is_changed_in_the_state() {
         )
         .await;
     }
-    assert_eq!(seats(&seam), 0, "the rewritten claim is no longer starred");
+    assert_eq!(starred(&seam).as_deref(), Some("false"));
     writer.drain().await;
     server.stop().await;
 }

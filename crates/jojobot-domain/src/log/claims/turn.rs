@@ -15,7 +15,7 @@ use super::capture_write::BOTLESS_ACTOR;
 use super::import::live;
 use super::job::{self, BootMeasure, CaptureJob};
 use super::prepare::{self, limits};
-use super::{ClaimEvent, FieldValue, KeyId, State};
+use super::{ClaimEvent, FieldValue, KeyId, RunBots, State};
 use crate::actor::Actor;
 use crate::attention::DUE_ON;
 use crate::log::projection::{Member, Memory};
@@ -214,18 +214,10 @@ impl<'a> Turn<'a> {
         self.change = change.clone();
     }
 
-    /// **The moment before which a thought on `bot` has gone quiet**, by the runs it began since.
-    /// None for a thing with no room.
-    fn quiet_before(&self, bot: &EntityId) -> Option<Timestamp> {
-        let fields = self.now.fields_of(bot).ok()?;
-        limits::whole(&fields, memory::THOUGHT_CAPACITY)?;
-        let starts = self.before.sessions.starts(self.now.resolve(bot.as_str())?);
-        memory::aging_cutoff(&starts, memory::ages_after_runs_of(&fields))
-    }
-
     /// The bot of each run that first wrote a claim on `home`, and of this one.
-    pub(super) fn runs(&self, home: &EntityId) -> BTreeMap<RunId, EntityId> {
-        let mut runs = self.now.first_runs_on(home.as_str());
+    pub(super) fn runs(&self, home: &EntityId) -> RunBots {
+        let home = self.now.resolve(home.as_str());
+        let mut runs = home.map_or_else(Default::default, |home| self.now.first_runs_on(home));
         runs.extend(self.run.clone());
         job::run_bots(self.before, runs)
     }
@@ -374,9 +366,6 @@ impl<'a> Turn<'a> {
     ) -> Result<RecordId, MemoryError> {
         memory::owned::refuse_overlay_keys_in_patch(&patch)?;
         let mut patch = unblocked(mention::prepare_edit(&self.now, address, patch)?)?;
-        patch.aged_before = patch
-            .aged_before
-            .or_else(|| self.quiet_before(&address.home));
         patch.session = self.run.as_ref().map(|run| run.0.clone());
         let declared = self.now.declared_types();
         let laid = Laid::over(&self.now, &declared, address, patch, self.by_caller())?;
@@ -396,12 +385,14 @@ impl<'a> Turn<'a> {
         creating: bool,
     ) -> Result<RecordId, MemoryError> {
         let was = self.now.clone();
+        let quiet_before = was.quiet_before(&laid.home, &self.before.sessions);
         self.admit(laid.events.clone());
         let given_up = Rules {
             was: &was,
             now: &self.now,
             declared,
             runs: &self.runs(&laid.handle),
+            quiet_before,
             by: &self.by,
             laid: &laid,
             size: self.job.size.as_ref(),
@@ -479,14 +470,11 @@ impl<'a> Turn<'a> {
         self.lay_new(fact, engine, creating)
     }
 
-    /// A claim under the handle its subject wears, with the age it starts from, judged as sent.
+    /// A claim under the handle its subject wears, judged as sent.
     fn admitted(&self, mut fact: NewFact) -> Result<NewFact, MemoryError> {
         if let Some(subject) = self.now.canonical_handle(fact.subject.as_str()) {
             fact.subject = subject;
         }
-        fact.aged_before = fact
-            .aged_before
-            .or_else(|| self.quiet_before(&fact.subject));
         memory::validate_new_fact_in(&self.now.kind_set(), &fact)?;
         Ok(fact)
     }
