@@ -104,48 +104,35 @@ fn descendants_of(pid: u32) -> Vec<u32> {
 /// process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Projection {
-    /// Everything the boot does before the fold's fill ends: the start-up, the store coming up and the claims State built from the log.
+    /// Everything the boot does until the memory is built from the log: the start-up and the
+    /// store coming up with it.
     StartUpAndState,
     /// The index of words over claims, mail and runs.
     Search,
-    /// The teaching ledger, opened over the event log.
-    Teaching,
 }
 
 impl Projection {
-    const ALL: [Projection; 3] = [
-        Projection::StartUpAndState,
-        Projection::Search,
-        Projection::Teaching,
-    ];
+    const ALL: [Projection; 2] = [Projection::StartUpAndState, Projection::Search];
 
     fn label(self) -> &'static str {
         match self {
             // The first reading is the process at its spawn, so this step holds all
-            // that the boot does before the fold's fill ends: the start-up, the store
-            // coming up and the repairs of stored rows, with the fill itself.
+            // that the boot does before the memory is built: the start-up and the store
+            // coming up, with the build itself.
             Projection::StartUpAndState => "the start-up and the claims State",
             Projection::Search => "the search index",
-            Projection::Teaching => "the teaching ledger",
         }
     }
 }
 
 /// **The words each ending line holds**, as the server logs them
-/// (`crates/jojobot/src/wiring.rs` and the snapshot keeper). A changed line stops the
+/// (`crates/jojobot/src/wiring.rs` and the replay of the log). A changed line stops the
 /// report here, because the case asserts every projection was seen.
-const ENDINGS: [(&str, Projection); 3] = [
-    (
-        "fold: the claims State answers every memory read",
-        Projection::StartUpAndState,
-    ),
+const ENDINGS: [(&str, Projection); 2] = [
+    ("claims replay complete", Projection::StartUpAndState),
     (
         "search: every word of the memory is read",
         Projection::Search,
-    ),
-    (
-        "teaching ledger: open over the event log",
-        Projection::Teaching,
     ),
 ];
 
@@ -1596,21 +1583,16 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// The lines the real server logs when each fill ends, as its own source words
     /// them (crates/jojobot/src/wiring.rs), behind the prefix the log writes.
-    const LINES: [(&str, Option<Projection>); 5] = [
+    const LINES: [(&str, Option<Projection>); 4] = [
         (
-            "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
-             memory read things=3208 elapsed_ms=900",
+            "2026-12-29T02:15:34.140892Z  INFO jojobot_adapters::claims_log: claims replay complete \
+             duplicate_handle_bindings=0 last_duplicate_handle_binding_at=None",
             Some(Projection::StartUpAndState),
         ),
         (
             "2026-12-28T14:32:22.292612Z  INFO jojobot::wiring: search: every word of the memory \
              is read texts=54998",
             Some(Projection::Search),
-        ),
-        (
-            "2026-11-10T20:00:07.100Z  INFO jojobot::wiring: teaching ledger: open over the event \
-             log",
-            Some(Projection::Teaching),
         ),
         // A line that names a step and is no fill.
         (
@@ -2034,8 +2016,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             at(2, 400, Some(Projection::StartUpAndState)),
             at(3, 380, None),
             // A projection after a step that gave memory back reads as a loss.
-            at(4, 350, Some(Projection::Teaching)),
-            at(5, 900, Some(Projection::Search)),
+            at(4, 350, Some(Projection::Search)),
+            at(5, 900, None),
         ];
         assert_eq!(
             growth(&readings),
@@ -2047,16 +2029,10 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                     at: Duration::from_secs(2),
                 },
                 Growth {
-                    projection: Projection::Teaching,
+                    projection: Projection::Search,
                     kib: -50,
                     resident_after: 350,
                     at: Duration::from_secs(4),
-                },
-                Growth {
-                    projection: Projection::Search,
-                    kib: 550,
-                    resident_after: 900,
-                    at: Duration::from_secs(5),
                 },
             ]
         );
