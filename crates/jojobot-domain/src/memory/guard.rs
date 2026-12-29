@@ -11,7 +11,7 @@
 //! re-calls with the token that refusal minted. **Detection without inference:
 //! jojobot notices, the AI decides.** No I/O, no clock, no randomness — every
 //! decision here is a pure function of (handle, name, index), which is why it can
-//! live on the write path of *both* adapters and cannot be skipped.
+//! live on every write path and cannot be skipped.
 
 mod existence;
 pub use existence::{decide_named, decide_parent};

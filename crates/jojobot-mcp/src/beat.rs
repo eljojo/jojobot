@@ -18,8 +18,8 @@ impl Jojobot {
     /// session**, its count and examples corrected in place as the class repeats.
     ///
     /// One case leaves two lines of a class, and does so deliberately: a beat
-    /// somebody rewrote by hand no longer parses as a tally, so [`beats_of`]
-    /// does not find it and the class opens a fresh one beside it. Their words
+    /// somebody rewrote by hand no longer parses as a tally, so it
+    /// is not found and the class opens a fresh one beside it. Their words
     /// stay theirs — overwriting what a person wrote on the card to keep a count
     /// tidy is the worse trade.
     ///

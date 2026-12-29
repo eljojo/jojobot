@@ -2,8 +2,7 @@
 //! only while that session is live.**
 //!
 //! `journal` declares or clears it, and `capture` or `update_fact` fill it when
-//! the acting bot moves work it owns to `now`. All three come through
-//! [`Jojobot::set_working_on`]. The value lives on one record of the bot,
+//! the acting bot moves work it owns to `now`. The value lives on one record of the bot,
 //! rewritten in place, so every declaration is a write of that record and
 //! carries the session that made it.
 //!

@@ -65,8 +65,8 @@ impl std::fmt::Display for SessionId {
 /// Distinct from [`SessionId`], which is the store's card id, and the two must
 /// not be mixed: the card id is the store's key and the trace's anchor; the sid
 /// is what an agent holds. This type is here rather than in the MCP layer
-/// because a session's handle is part of what a session IS — the store persists
-/// it on the card, so the vocabulary has to reach the port.
+/// because a session's handle is part of what a session IS: the log keeps it
+/// with the run.
 ///
 /// **What one looks like is a domain rule; DRAWING one is not.** The charset and
 /// the length live here, next to the other validators; the entropy that produces
@@ -245,11 +245,7 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    /// Every state, in funnel order — which is also the column order on the
-    /// board. What reads a board's columns walks this, so a column title that is
-    /// no state is never mistaken for one; **an adapter names its own columns**
-    /// rather than deriving them here, because the board is that adapter's to
-    /// provision and this is the domain.
+    /// Every state, in funnel order.
     pub const ALL: [SessionState; 3] = [
         SessionState::Active,
         SessionState::Wrapped,
@@ -550,7 +546,7 @@ pub struct LeaseRenewal {
 /// moment, whatever thing it landed on. **A tie goes to the write in the log.**
 /// `ages` is each key's holding write's moment (see
 /// [`crate::memory::folded_ages`]), and a write that was never stamped is older
-/// than any renewal. The one rule the store, the fake and the State share.
+/// than any renewal.
 pub fn with_the_renewal_laid_over(
     mut fields: std::collections::BTreeMap<String, String>,
     ages: &std::collections::BTreeMap<String, Timestamp>,
@@ -1012,7 +1008,7 @@ mod tests {
     /// and parse are inverses. It proves nothing about the VALUE.
     ///
     /// ⚠️ **And the value is stored text.** A tally is written into a chronology
-    /// entry and read back out of one by [`beats_of`] on every reconnect. Rename
+    /// entry and read back out of one on every reconnect. Rename
     /// a phrase and every line already written under the old one stops parsing:
     /// the class opens a fresh tally, the count restarts at one, and the session
     /// carries two tally lines for one class. **Nothing inside the process can
@@ -1075,9 +1071,7 @@ mod tests {
                 "{unknown:?} is no state"
             );
         }
-        // The funnel order is the column order a board carries, in the order it
-        // carries them — each adapter names its own, so this is what they are
-        // named after rather than what walks them.
+        // The funnel order, in the words the log keeps.
         assert_eq!(
             SessionState::ALL.map(|s| s.as_token()),
             ["active", "wrapped", "abandoned"]

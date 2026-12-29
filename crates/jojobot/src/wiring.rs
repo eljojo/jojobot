@@ -211,26 +211,8 @@ fn report_stored_records_over_the_ceiling(scan: &[jojobot_domain::memory::search
 /// be a worse outcome than serving on what the store already has.
 #[cfg(any(test, feature = "testing"))]
 pub async fn boot_store(dir: &Path, port: u16, clock: Clock) -> anyhow::Result<Booted> {
-    Box::pin(boot_store_pushing(dir, port, clock, false)).await
-}
-
-/// **The boot of the store, with the mail store told whether a post to a person's box
-/// writes a push.** An instance with no push service set up passes `false`, and
-/// then writes no outbox row nobody would send.
-pub async fn boot_store_pushing(
-    dir: &Path,
-    port: u16,
-    clock: Clock,
-    pushing: bool,
-) -> anyhow::Result<Booted> {
-    Box::pin(boot_store_observed(
-        dir,
-        port,
-        clock,
-        pushing,
-        jojobot_domain::log::watch::Watched::default(),
-    ))
-    .await
+    let watched = jojobot_domain::log::watch::Watched::default();
+    Box::pin(boot_store_observed(dir, port, clock, false, watched)).await
 }
 
 /// The production boot with each operation on the store rails observed.

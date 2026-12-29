@@ -2,7 +2,7 @@
 //!
 //! The view says whom each bot reports to and nothing inward, so the chain up
 //! and the reports down are folded here from its answer. The view is run where a
-//! view's page runs it ([`pages::answer_view`]), so the chart means what the
+//! view's page runs it, so the chart means what the
 //! view means and a bot is shown where `recall` of the view would put it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};

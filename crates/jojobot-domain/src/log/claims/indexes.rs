@@ -9,8 +9,6 @@
 //!   admission's.
 //! - [`State::highest_merge_number`]: the number of merges applied.
 //! - [`State::numbered_member`]: the member a container's number belongs to.
-//! - [`State::number_issued`]: whether a claim ever held a number, taken back
-//!   or not.
 //! - [`State::claim_at`]: the claim an address names.
 //!
 //! **Each index equals a recomputation from the final state.** The tests hold

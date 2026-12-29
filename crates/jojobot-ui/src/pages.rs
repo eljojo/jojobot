@@ -390,7 +390,7 @@ pub(crate) async fn node(
 /// of work or a project. A bot is on it when its live `working_on` points at it or
 /// at anything under it; the runs that declared it and have ended are listed
 /// below, dated, each linking to its row on the bot's page. Whether a
-/// declaration is live is the one gate's answer ([`working_on_of`]); a bot that
+/// declaration is live is the moment's own answer; a bot that
 /// only wrote to the work is not here, because only a declaration counts.
 fn working_on_section(
     state: &PageState,
@@ -1171,7 +1171,7 @@ fn inputs_form(
 /// nearly every time: this is the one-in-a-hundred read, and it is one click
 /// from the value it explains.
 ///
-/// **Nothing here writes.** It is a read of the same substrate the fold comes
+/// **Nothing here writes.** It is a read of the same writes the fold comes
 /// from, so looking at the operator's own page cannot move a message, mark
 /// anything read, or start a session.
 fn history_section(thing: &Thing<'_>, key: Option<&str>) -> String {

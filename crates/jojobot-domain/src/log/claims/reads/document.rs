@@ -1,4 +1,4 @@
-//! **What was written of a thing, put into the shapes the port serves**: every wording of a claim,
+//! **What was written of a thing, put into the shapes a reader is served**: every wording of a claim,
 //! every version of the thing's own row, and when each of its keys was last set. Pure: the State is
 //! all it reads.
 

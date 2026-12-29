@@ -515,8 +515,7 @@ pub struct Entity {
     ///
     /// ⛔️ **Never accepted from a caller and never served outward.** The
     /// handle stays the only public name: a caller sends handles, reads
-    /// handles, and has no word for this. It is on the port because the two
-    /// stores both have to answer for it and because resolving a mention needs
+    /// handles, and has no word for this. It is here because resolving a mention needs
     /// to travel both ways — handle to badge on the way in, badge to handle on
     /// the way out.
     ///

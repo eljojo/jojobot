@@ -3,8 +3,8 @@
 //! Position is not readiness: a list never skips a blocked entry or promotes a
 //! ready one, and ticking an entry says the list item is done and not that the
 //! work is. So the entry shows the work's own state next to it, read from the
-//! work each time and stored nowhere. The verdict is [`ready::verdict_of`], the
-//! one question the ready view asks, so the two cannot part.
+//! work each time and stored nowhere. The verdict is the one
+//! question the ready view asks, so the two cannot part.
 
 use std::collections::{BTreeMap, BTreeSet};
 

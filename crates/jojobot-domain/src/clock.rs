@@ -14,7 +14,7 @@
 //! ⚠️ **The domain stays clock-free where it decides anything.** Every policy
 //! here still takes the instant or the day it is deciding against — the sweep,
 //! the due read, the guards. This is the value the EDGES stamp from, and it
-//! lives in this crate because the MCP layer and the store adapters both need
+//! lives in this crate because the MCP layer and the writer both need
 //! one word for it.
 
 use jiff::Timestamp;

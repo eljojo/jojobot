@@ -142,7 +142,7 @@ pub enum Fold {
     #[default]
     Newest,
     /// **A counter: the writes add up.** Three writes of one read back as
-    /// three, and how many times the key was written is still the substrate's
+    /// three, and how many times the key was written is still the log's
     /// own answer — the projection changes, what is stored does not.
     Sum,
     /// **A label on one record, which never folds onto the thing.** The key
@@ -1369,10 +1369,7 @@ fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
 /// closed, and a caller can neither extend one, shrink one nor replace one.
 /// Changing a shipped type is a code change.
 ///
-/// **It reads the origin rather than a list of names** (rule 106), and it is
-/// one function both stores call: a rule each of them re-implemented would be
-/// a rule they eventually disagree about, and the disagreement would show up
-/// as the real store losing a shipped type the fake kept.
+/// **It reads the origin rather than a list of names** (rule 106).
 ///
 /// `held` is what the store has under this name now, or nothing when the name
 /// is free.

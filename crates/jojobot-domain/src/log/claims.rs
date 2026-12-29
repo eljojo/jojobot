@@ -490,7 +490,7 @@ struct MergeEntry {
     relabelled: Vec<(String, String)>,
 }
 
-/// A replay repair the adapter must report, without giving the interpreter I/O.
+/// A replay repair the writer must report, without giving the interpreter I/O.
 #[derive(Debug, Default)]
 pub struct Applied {
     pub replaced_handle: Option<String>,
@@ -1255,8 +1255,8 @@ impl State {
     }
 
     fn rebuild_declared_snapshot(&mut self) {
-        // A declaration that names no key is no type the port lists, as the store lists
-        // none: a kind that holds no key has no row of a type.
+        // A declaration that names no key is no type a reader is listed: it is a kind that
+        // holds no key.
         self.declared_snapshot = std::sync::Arc::new(
             self.declared_types()
                 .into_iter()

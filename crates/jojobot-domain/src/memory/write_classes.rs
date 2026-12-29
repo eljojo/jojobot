@@ -58,8 +58,7 @@ impl WriteClass {
     }
 }
 /// **Whether a write of this class reaches its thing.** The one reading the fold,
-/// the history of a key and the backing of a value all go through, in every store
-/// and in the fake. A key written as an own field after own fields stopped
+/// the history of a key and the backing of a value all go through. A key written as an own field after own fields stopped
 /// reaching ([`WriteClass::Stays`]) stays on its record; every other class
 /// reaches, so a row written before that change reads as it always did.
 pub fn reaches_the_thing(class: WriteClass) -> bool {
@@ -176,9 +175,9 @@ pub fn classes_for_write(
 /// [`apply_fact_patch`] applies them: a cleared key carries no value, and a set
 /// key carries what it puts there.
 ///
-/// It exists so that what the substrate records and what the record reads back
+/// It exists so that what the log records and what the record reads back
 /// are derived from one place. The keys are trimmed here because the patch
-/// trims them there, and a substrate holding `" cost"` under a record reading
+/// trims them there, and a log holding `" cost"` under a record reading
 /// back `cost` is a history nobody can ask for.
 ///
 /// A patch that names no key makes no write. An edit to a claim's content is not

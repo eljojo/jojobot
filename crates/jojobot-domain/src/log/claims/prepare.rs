@@ -138,7 +138,7 @@ pub(super) fn field_links(
 /// **The key a verb's capture sends that jojobot writes itself**, if it sends one:
 /// the stored due moment or a bookkeeping key. A key the verb computed rides as
 /// `derived` and is the verb's, not the caller's. The one place that says which
-/// keys these are and who may send them (rule 498): the fake store asks it too.
+/// keys these are and who may send them (rule 498).
 pub fn server_written_key<'a>(
     fields: impl IntoIterator<Item = &'a String>,
     derived: &BTreeSet<String>,

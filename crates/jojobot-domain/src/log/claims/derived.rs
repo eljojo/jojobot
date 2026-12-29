@@ -2,7 +2,7 @@
 //! the State's own maps; these are worked out from them again when a snapshot is loaded
 //! ([`State::restored`]), so a build that changes them needs no snapshot format change.
 //!
-//! - [`State::things_of_kind`]: the things a browse offers, by the kind their handle names.
+//! - the things by kind: the things a browse offers, by the kind their handle names.
 //! - [`State::things_holding`]: the things whose folded fields hold a value under a key.
 //!
 //! **Each equals a recomputation from the State's own maps.** The generated run in

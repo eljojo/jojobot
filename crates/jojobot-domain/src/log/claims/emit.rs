@@ -1,9 +1,7 @@
 //! **The claims events a claim write makes**, built from the claim as it was
-//! written. A store resolves the names it holds into keys and stored identities,
-//! reads who wrote and when, and calls these; none of them reads a store. The
-//! dolt writers and the fake write their events through the same functions, so a
-//! claim the State holds is the claim the import would have made of the same row
-//! (rule 9.3.3-d (a)).
+//! written. The caller resolves the names into keys and stored identities and
+//! says who wrote and when; none of these reads anything. A claim the State holds
+//! is the claim the import would have made of the same row (rule 9.3.3-d (a)).
 
 use std::collections::{BTreeMap, HashMap};
 

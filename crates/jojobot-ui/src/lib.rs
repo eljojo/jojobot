@@ -8,7 +8,7 @@
 //!
 //! **The pages read through the query API and nothing else.** This crate depends
 //! on no store adapter and no MCP crate, and its lint config forbids naming the
-//! store port, so a page that reaches for the store does not pass the lint. The
+//! log and what keeps it, so a page that reaches for the store does not pass the lint. The
 //! composition root builds every handle, owns the login gate, and mounts the
 //! two routers below behind it.
 

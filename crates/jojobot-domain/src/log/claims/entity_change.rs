@@ -1,7 +1,6 @@
-//! **The claims events one change of an entity's row makes.** The Dolt adapter
-//! reads the row back inside its transaction and the fake reads its own record;
-//! both hand the row here, so the choice of events is made in one place and the
-//! log cannot hold two readings of one change.
+//! **The claims events one change of an entity's row makes.** The choice
+//! of events is made in one place, so the log cannot hold two readings of one
+//! change.
 
 use jiff::{Timestamp, civil::Date};
 

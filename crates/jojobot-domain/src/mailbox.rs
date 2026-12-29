@@ -87,11 +87,7 @@ pub enum MessageState {
 }
 
 impl MessageState {
-    /// Every STORED state, in funnel order — which is also the column order on
-    /// the board. What reads a board's columns walks this, so a column title that is
-    /// no state is never mistaken for one; **an adapter names its own columns**
-    /// rather than deriving them here, because the board is that adapter's to
-    /// provision and this is the domain. [`MessageState::Superseded`] is read
+    /// Every STORED state, in funnel order. [`MessageState::Superseded`] is read
     /// off a replacement and is not among them.
     pub const ALL: [MessageState; 3] = [
         MessageState::New,
@@ -183,9 +179,8 @@ pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), M
 /// name: an id is used to select a card to rewrite, so it never carries free
 /// text.
 ///
-/// **Length is checked apart from the charset**, for the same reason
-/// [`validate_mailbox_name`] does: a caller past the cap gets told the cap and
-/// the length it sent, not the charset rule alone.
+/// **Length is checked apart from the charset**: a caller past the cap gets told
+/// the cap and the length it sent, not the charset rule alone.
 pub fn validate_message_id(id: &MessageId) -> Result<(), MemoryError> {
     let i = id.as_str();
     if i.chars().count() > 64 {
@@ -724,9 +719,7 @@ mod tests {
                 "{unknown:?} is not a state"
             );
         }
-        // The funnel order is the column order a board carries, in the order it
-        // carries them — each adapter names its own, so this is what they are
-        // named after rather than what walks them.
+        // The funnel order, in the words the log keeps.
         assert_eq!(
             MessageState::ALL.map(|s| s.as_token()),
             ["new", "read", "processed"]

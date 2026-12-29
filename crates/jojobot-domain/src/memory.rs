@@ -5,13 +5,11 @@
 //! Making this an enum means every place that consumes a fact must decide how
 //! it treats the two — the compiler lists the sites.
 //!
-//! This module carries the [`Memory`] port and the records it moves — the
-//! [`Entity`] (a noun, one of ten [`EntityKind`]s) and the [`Fact`] (an
-//! assertion about one). Six verbs, bound by one invariant: a write succeeds
-//! only if the read path returns it. There is no privileged owner entity — the
-//! user is a person like any other. The port is pure (no rmcp, no reqwest);
-//! adapters behind it (the in-memory fake, the real store) live outside this
-//! crate, and the write guard ([`guard`]) sits on their write paths.
+//! This module carries the records of the memory and the rules about them: the
+//! [`Entity`] (a noun of one [`EntityKind`]) and the [`Fact`] (an assertion about
+//! one). There is no privileged owner entity: the user is a person like any
+//! other. The State that holds the records, and the turn that writes them, live
+//! in [`crate::log::claims`]; the write guard ([`guard`]) sits on every write.
 //!
 //! **This is user-agnostic software: no user PII, fixtures included.** Records
 //! name roles and synthetic placeholders; every real specific is data, read from

@@ -307,8 +307,7 @@ impl Jojobot {
         let incoming = DeclaredType::new(&args.name, fields.clone());
         // **Validated before the fold guard**, so a declaration the domain would
         // refuse is refused as invalid and is never handed an override token.
-        // **Judged against the kinds this store declares**, so a reference to a kind only
-        // another store declared is refused here as the adapter refuses it.
+        // **Judged against the kinds this store declares.**
         if let Err(invalid) = jojobot_domain::memory::types::validate_type_in(&kinds, &incoming) {
             return Err(Halt::declined("declare_type", invalid));
         }

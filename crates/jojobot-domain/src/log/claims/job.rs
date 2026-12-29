@@ -1,10 +1,9 @@
 //! **What a capture hands the writer's job.** Functions called inside the writer's
 //! job against the State it holds: one fills the door (the writer's grants, runs
 //! and ageing, and the owned keys of the subject's kind), one renders the sizes of
-//! the request, one weighs a bot's boot. The
-//! port's `capture` still takes only the claim; these travel beside it on the
-//! call's context, as the request does, so the claim's path through every wrapper
-//! of the port is unchanged.
+//! the request, one weighs a bot's boot. A
+//! capture takes only the claim; these travel beside it on the call's context, as
+//! the request does.
 //!
 //! **One constructor builds every job** ([`CaptureJob::new`]), and it builds the
 //! door: the door is pure (the actor, the run, the ageing), so it exists once.

@@ -1,5 +1,5 @@
-//! Where an adapter's words stop and a caller's words begin: jojobot's
-//! storage is never an agent's business. The adapter's text is logged,
+//! Where the store's words stop and a caller's words begin: jojobot's
+//! storage is never an agent's business. The store's text is logged,
 //! never returned; what crosses is written for the caller only.
 
 /// A store failure. `detail` is logged, never returned; the sentence is

@@ -98,7 +98,7 @@ mod switch;
 use jojobot_domain::log::sessions::Run;
 #[cfg(test)]
 use jojobot_domain::memory::Guarded;
-// The cases that still build state on the port name these through the crate root.
+// The cases name these through the crate root too.
 use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, Message, MessageId, MessageState, NewMessage, box_name,
 };
@@ -152,17 +152,12 @@ pub struct Jojobot {
     /// The verb table this handler dispatches through, and the source the
     /// argument gate reads a verb's published arguments from.
     tool_router: ToolRouter<Jojobot>,
-    /// **The reads of memory, answered from the claims State.** A read verb asks this
-    /// and not the port. [`Jojobot::carrying`] holds the State the port lends, which
-    /// is every case's State; the binary hands in the one its writer keeps, behind
-    /// the gate that says when the fold may answer, through [`Jojobot::with_reads`].
+    /// **The reads of memory, answered from the State.** Every read verb asks
+    /// this.
     reads: jojobot_domain::log::claims::Reads,
-    /// **The writes of memory, through one handle.** A write verb asks this and not the
-    /// port. [`Jojobot::carrying`] holds the handle over the port, which is every case's write
-    /// path; the binary hands in the one it built, through [`Jojobot::with_writes`].
+    /// **The writes of memory, through one handle.** Every write verb asks
+    /// this.
     writes: jojobot_domain::log::claims::Writes,
-    /// Mail has its own vocabulary and borrows its family from the same writer
-    /// State as claims.
     /// Where a call's count is queued.
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// **Told of every call the store counts**, when the process keeps numbers
@@ -417,16 +412,14 @@ impl Jojobot {
         Self { skills, ..self }
     }
 
-    /// **The same handler, reading memory through `reads`.** The binary hands in the
-    /// handle its writer's State and the fold's gate make.
+    /// **The same handler, reading memory through `reads`.** For tests.
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_reads(self, reads: jojobot_domain::log::claims::Reads) -> Self {
         Self { reads, ..self }
     }
 
-    /// **The same handler, writing memory through `writes`.** The binary hands in the
-    /// handle it built where it builds the reads.
+    /// **The same handler, writing memory through `writes`.** For tests.
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_writes(self, writes: jojobot_domain::log::claims::Writes) -> Self {

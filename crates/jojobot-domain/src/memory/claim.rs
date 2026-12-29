@@ -364,8 +364,7 @@ pub fn refuses_role_write(
 /// The promotion gate: a claim may only become testimony on the user's explicit
 /// confirmation. Everything else — demotion, a no-op restatement, a status flip
 /// — is free. This is one face of the cross-kind invariant (the other being
-/// draft → confirmed for rules), so it lives in the domain where both adapters
-/// call it and neither can forget it.
+/// draft → confirmed for rules).
 pub fn check_promotion(
     current: Provenance,
     requested: Provenance,
@@ -553,8 +552,7 @@ pub fn check_standing(
     Ok(())
 }
 
-/// **The standing a fresh capture lands on.** One function so the fake and the
-/// real store cannot come to disagree about what a silent `standing` means.
+/// **The standing a fresh capture lands on**: what a silent `standing` means.
 ///
 /// A capture declares its standing on honour, exactly as it declares its
 /// provenance on honour: the gate is on promotion, never on assertion.
@@ -988,7 +986,7 @@ pub fn settled_rewrite(
 }
 
 /// Apply an in-place edit to a fact — **the** definition of what an update
-/// means, called by every adapter so none can drift. Enforces the promotion gate
+/// means. Enforces the promotion gate
 /// before touching anything, so a rejected promotion leaves the fact untouched.
 /// Passing `details: Some("")` clears the details; omitting it leaves them.
 pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), MemoryError> {
@@ -1149,9 +1147,8 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     Ok(())
 }
 
-/// The write guard's verdict on a metadata edit — the gate every adapter runs
-/// before [`apply_entity_patch`], so neither can drift into its own idea of when
-/// a patch is suspicious.
+/// The write guard's verdict on a metadata edit: the gate that is run before
+/// [`apply_entity_patch`].
 ///
 /// Screened against **the labels the entity will wear once the patch lands**,
 /// which is the only set that can collide with anything. A patch supplying
@@ -1222,10 +1219,8 @@ pub fn normalize_details(details: Option<&str>) -> Option<String> {
 /// Normalize a fact's content to the form that survives a table round-trip.
 ///
 /// A markdown table cell cannot preserve leading/trailing whitespace, so edge
-/// whitespace is not significant and is trimmed here. Both adapters call this on
-/// capture, which is what makes the returned fact **byte-identical** to what a
-/// later recall reads back — the fake can't preserve whitespace the real store
-/// would drop.
+/// whitespace is not significant and is trimmed here. So the returned fact is
+/// **byte-identical** to what a later recall reads back.
 pub fn normalize_content(content: &str) -> String {
     content.trim().to_string()
 }

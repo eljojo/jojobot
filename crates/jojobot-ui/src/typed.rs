@@ -3,7 +3,7 @@
 //! thread with its standing decisions first.
 //!
 //! Each reads the answer of a view the build ships, run where a view's page runs
-//! it ([`pages::answer_named_view_with`]), so the board shows the work the
+//! it, so the board shows the work the
 //! board view shows. The page around a rendering is the page of any thing.
 
 use std::collections::{BTreeMap, HashMap};

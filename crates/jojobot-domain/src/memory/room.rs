@@ -120,7 +120,7 @@ pub fn room_is_full(
 /// watcher's marks on a role object are plain keys and are not caught.
 ///
 /// The claim path (`orientation::orient::decide_role_claim`) and the
-/// renewal path write these fields directly through the `Memory` trait,
+/// renewal path write these fields in the turn a call decides,
 /// never through this call — it guards the ordinary, caller-facing surface
 /// only.
 pub fn refuses_role_fields<'a>(
@@ -290,7 +290,7 @@ pub struct ThoughtRoom {
 /// `touched` is each candidate's own last-write moment (`ClaimWrite`'s
 /// `written_at`, keyed by the fact's local id) — **never the claim's own
 /// `recorded_at`**, which answers a different question. A thought `touched`
-/// carries no entry for (a write kept before the substrate recorded one) is
+/// carries no entry for (a write kept before the store recorded one) is
 /// never aged: absence is not evidence of age. `aged_before` is
 /// [`aging_cutoff`]'s own answer; `None` ages nothing.
 pub fn split_by_age(

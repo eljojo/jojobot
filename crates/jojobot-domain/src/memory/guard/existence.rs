@@ -36,13 +36,9 @@ pub fn decide_named(handle: &EntityId, resolved: Option<&EntityId>, index: &[Ent
 /// branches on the way past would be exactly the auto-provisioning that rule
 /// exists to forbid.
 ///
-/// **A cycle deeper than this cannot be reached**, so nothing here looks for
-/// one. Parentage is fixed at creation ([`super::NewEntity::parent`], with no
-/// counterpart on [`super::EntityPatch`]), and an entity being created has no
-/// children yet — so there is no descendant for it to be filed under. If
-/// reparenting ever lands it brings the ancestor walk with it; writing that
-/// walk now would be machinery guarding a case no caller can produce, and the
-/// test for it could only be written by reaching past the port.
+/// **A deeper circle is not looked for here.** A new entity has no children yet, but a
+/// move can name a parent that sits under the thing itself, so every walk over parents
+/// stops at a thing it has met.
 ///
 /// Kinds are not consulted. The tree sorts by specificity, not taxonomy: a
 /// detail under a project is the whole point of it.

@@ -1,9 +1,8 @@
 //! jojobot's domain — pure, deterministic, no I/O and no MCP.
 //!
 //! The bounded contexts below are the assistant's method expressed as a
-//! ubiquitous language. Each module is one context: its types, its invariants
-//! and the ports its adapters implement, so the compiler and the tests hold
-//! the method that used to live in prose.
+//! ubiquitous language. Each module is one context: its types and its
+//! invariants, so the compiler and the tests hold the method.
 
 pub mod actor;
 pub mod app;

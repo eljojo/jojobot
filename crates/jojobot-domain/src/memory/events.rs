@@ -62,7 +62,7 @@ pub struct EntityVersion {
     pub snapshot: Option<EntitySnapshot>,
 }
 
-/// **One write of one claim — the substrate a claim read projects from.**
+/// **One write of one claim: what a claim read projects from.**
 ///
 /// A claim's own row is a projection: every write of it is kept, and the claim
 /// is its newest write. This is one of those writes, and a chain of them is
@@ -79,8 +79,8 @@ pub struct EntityVersion {
 /// [`Fact::inserted_at`] for the claim, [`ClaimWrite::written_at`] for the
 /// write.
 ///
-/// ⚠️ **It does not carry the record's fields.** Those are versioned by their
-/// own substrate and by nothing here, so a claim's write reporting them would
+/// ⚠️ **It does not carry the record's fields.** Those are versioned as
+/// writes of their keys and by nothing here, so a claim's write reporting them would
 /// report today's keys against words from a year ago.
 ///
 /// **It carries [`Fact::refs`] and [`Fact::stands_for`] as each write had
@@ -94,7 +94,7 @@ pub struct ClaimWrite {
     pub ordinal: usize,
     /// **When this write happened.**
     ///
-    /// `None` for a write kept before the substrate recorded one — which is
+    /// `None` for a write kept before the store recorded one — which is
     /// every write an older build appended. **It is left empty rather than
     /// filled from the claim**: a moment copied off the claim would report a
     /// year of corrections as one instant, and a wrong field is worse than an
@@ -186,7 +186,7 @@ impl ClaimWrite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Retraction {
     /// The row that was taken back: same id, same content, same place, now
-    /// carrying [`FactStatus::Retracted`].
+    /// marked as retracted.
     pub retracted: Fact,
     /// The retraction itself — a dated event naming what it takes back.
     pub record: Fact,

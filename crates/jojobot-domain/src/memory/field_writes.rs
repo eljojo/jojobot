@@ -1,6 +1,6 @@
 use super::*;
 
-/// **One write of one key on one thing — the substrate a field read projects
+/// **One write of one key on one thing — what a field read projects
 /// from.**
 ///
 /// A key is written a piece at a time: every capture carrying it and every edit
@@ -20,7 +20,7 @@ pub struct FieldWrite {
     /// **What this write put there, and `None` says it took the key off.**
     ///
     /// A clear is a write like any other: nothing is removed from the
-    /// substrate, so the key stops being current while the writes that put it
+    /// log, so the key stops being current while the writes that put it
     /// there stay readable.
     pub value: Option<String>,
     /// The record that carried the write — its address, so a reader can go and

@@ -9,15 +9,13 @@
 //!
 //! **Only the engine writes one**, the way [`crate::session`] writes a role's
 //! holder: the caller-facing verbs call [`refuses_engine_only_write`] and turn the
-//! write back, and the engine path writes through the `Memory` trait directly.
+//! write back, and the engine writes in the turn a call decides.
 //! A well-shaped record that a caller captures is never a grant, because a
 //! hand-written grant is a right taken without being given.
 //!
 //! **The behaviour of a right lives in the build, never in a record.** The
-//! rights are a shipped named set, [`SHIPPED_RIGHTS`]. An instance cannot add
-//! a right yet, so only the shipped five issue.
-//!
-//! Nothing here gates an act. A gate reads these types in a later slice.
+//! engine issues two: `boot-as`, to start as one bot, and [`ROOT`]. An instance
+//! cannot add a right.
 
 use std::collections::BTreeMap;
 
@@ -90,17 +88,6 @@ impl VoucherState {
 /// turns the gate on.
 pub const ROOT: &str = "root";
 
-/// **The rights the software ships**: one per gated act (booting a session as a
-/// bot, claiming a role, changing a subordinate's charter and creating a bot)
-/// and the root, which the operator's code alone grants.
-pub const SHIPPED_RIGHTS: [&str; 5] = [
-    "boot-as",
-    "claim-role",
-    "change-charter",
-    "create-bot",
-    ROOT,
-];
-
 /// **One voucher, whole.** The engine builds it and writes all of it in one
 /// claim, so a stored voucher never lacks a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +125,7 @@ impl Voucher {
 
 /// **A caller's write to a voucher or a challenge is refused**, whatever the
 /// key: the handle names the kind, so the answer does not depend on what the
-/// write carries. The engine path writes through the `Memory` trait and never
+/// write carries. The engine writes in the turn a call decides and never
 /// reaches this.
 pub fn refuses_engine_only_write(subject: &EntityId) -> Option<MemoryError> {
     // The prefix is read off the handle rather than through `kind()`, which

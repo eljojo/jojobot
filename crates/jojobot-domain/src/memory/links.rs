@@ -50,7 +50,7 @@ pub fn lone_reference_names<'a>(
 }
 
 /// **Every reference-typed key on a fields map, with the items its value
-/// holds, kept apart by key**, so an adapter can resolve each item and put the
+/// holds, kept apart by key**, so a caller can resolve each item and put the
 /// key back together.
 ///
 /// A key any declaration calls a reference counts. **An item is kept whichever
@@ -58,7 +58,7 @@ pub fn lone_reference_names<'a>(
 /// handle. A caller lowering a value writes handles and a caller composing
 /// one reads permanent ids, and neither shape passes a filter built for the
 /// other: an id has no `kind:` prefix to find, and filtering it out would
-/// silently compose an empty value rather than the id an adapter's own
+/// silently compose an empty value rather than the id the caller's own
 /// resolver already knows what to do with. Malformed input is exactly what
 /// that resolver's own fallback — leave it as written — exists to answer.
 pub fn reference_field_values(

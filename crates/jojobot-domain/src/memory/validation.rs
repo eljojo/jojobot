@@ -156,15 +156,11 @@ pub fn validate_crm(crm: &str) -> Result<(), MemoryError> {
 /// block, a prose half, a fact table under this header — is this domain's, and
 /// it has been all along: a fact's content is one line here because a table
 /// cell is, and a field carries no backtick because it sits inside a fenced
-/// block. Naming the header here makes that ownership explicit, and it is what
-/// lets [`validate_prose`] bind every adapter equally instead of one of them
-/// keeping a private copy the others could not enforce.
+/// block. Naming the header here makes that ownership explicit.
 pub const FACTS_HEADER: &str = "### ⚙ facts";
 
 /// Validate everything an entity write carries: the handle's grammar, its
 /// required labels, and the `crm` and `parent` pointers if present.
-/// Both adapters call this, so neither can accept a record the other would
-/// refuse.
 ///
 /// A `parent` is an entity handle, so it is held to the handle grammar — the
 /// same defence [`validate_subject_in`] gives every other id that reaches the
@@ -376,10 +372,6 @@ pub fn validate_provenance_source(
 
 /// **A record's fields may not use the key jojobot writes itself, and a key
 /// has a length.**
-///
-/// Checked on the write path in the domain, so both adapters answer for it — a
-/// rule enforced in one store and not the other is a rule that holds until
-/// somebody switches stores.
 pub fn validate_fields(fields: &BTreeMap<String, String>) -> Result<(), MemoryError> {
     if let Some(key) = fields.keys().find(|k| reserved_key(k)) {
         return Err(MemoryError::InvalidFact(format!(
@@ -438,12 +430,11 @@ pub fn validate_fields(fields: &BTreeMap<String, String>) -> Result<(), MemoryEr
 /// overstate the count of distinct sources, which is the one thing a mark's
 /// count must never do.
 ///
-/// **Self-reference is checked separately, by the adapter, not here.** This
+/// **Self-reference is checked separately, not here.** This
 /// runs on the addresses exactly as the patch named them — the caller's own
 /// spelling, not yet resolved to a storage key — and the record being
-/// edited is not visible from a pure function over the patch alone. A store
-/// checks self-reference itself, once both sides are resolved to the same
-/// key space; comparing an unresolved name against a resolved one here would
+/// edited is not visible from a pure function over the patch alone. The edit
+/// checks it once both sides are resolved to the same key space; comparing an unresolved name against a resolved one here would
 /// silently pass a self-reference through whenever a badge is in play.
 pub fn validate_stands_for(stands_for: &[FactAddress]) -> Result<(), MemoryError> {
     if stands_for.is_empty() {

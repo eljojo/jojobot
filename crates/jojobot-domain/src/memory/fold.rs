@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// **One write of one key on one thing, as the fold reads the substrate.**
+/// **One write of one key on one thing, as the fold reads it.**
 ///
 /// [`FieldWrite`] is the same row served to a caller who asked for ONE key's
 /// history, so it carries the key implicitly and carries the record's address
@@ -24,7 +24,7 @@ pub struct KeyWrite {
     /// and on a view declaration key. `value` is `None` when this is true.
     pub removed: bool,
     /// The record that carried it, local to the thing — what lets a write about
-    /// to change that record's standing be found ([`stood_after`]).
+    /// to change that record's standing be found.
     pub fact: FactId,
     /// The status of the record that carried it.
     pub status: FactStatus,
@@ -218,8 +218,8 @@ pub(super) fn key_effect(write: &KeyWrite) -> KeyEffect {
 /// another record's and the fact that a key was ever taken off. So a key living
 /// on two records, whose OLDER record is edited afterwards, folds to the value
 /// the edit replaced — and a key cleared on the newest record comes back from
-/// an older one. The substrate resolves the same key by its own per-(thing,
-/// key) order; there is one right answer and this is where it is read.
+/// an older one. The writes of a key have an order of their own on each thing,
+/// and this is where it is read.
 ///
 /// **A clear is a write.** `None` takes the key off the thing when it is the
 /// newest write of that key, and it stops doing so the moment somebody writes
@@ -417,9 +417,7 @@ impl Total {
 /// **Whether this row can be taken back, and why not when it cannot.**
 ///
 /// Two different mistakes with two different ways out, which is why they are
-/// two sentences rather than one refusal. It lives in the domain because both
-/// adapters call it: a rule enforced in one store and not the other is a rule
-/// that holds until somebody switches stores.
+/// two sentences rather than one refusal.
 ///
 /// **One-way is enforced here rather than intended elsewhere.** Nothing takes
 /// a row out of [`FactStatus::Archived`] — not this verb, which refuses a
@@ -455,7 +453,7 @@ pub fn check_retractable(fact: &Fact) -> Result<(), MemoryError> {
 /// The record a retraction leaves behind: **a dated record of its own**, homed
 /// with the record it takes back and naming it by address.
 ///
-/// **Two rows rather than one, and this is what an append-only substrate looks
+/// **Two rows rather than one, and this is what an append-only log looks
 /// like in miniature.** The reason is not written into the row being retracted,
 /// because that row is what somebody wrote and a later act does not get to
 /// rewrite it. Taking something back is itself a thing that happened, on a day,

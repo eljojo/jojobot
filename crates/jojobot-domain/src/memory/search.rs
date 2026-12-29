@@ -1,4 +1,4 @@
-//! Retrieval — the vocabulary of the `search` verb, and the port behind it.
+//! Retrieval — the vocabulary of the `search` verb.
 //!
 //! Ask-across ("which friends are in Shelbyville?", "what's connected to Duff Fest?") is
 //! the retrieval jojobot exists to serve, and it is served by **one ranked list**

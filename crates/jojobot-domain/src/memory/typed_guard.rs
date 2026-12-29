@@ -12,8 +12,7 @@ pub fn guard_fit(
 }
 
 /// Validate an edge before it is written: the object's id grammar, then the
-/// shape's kind rule. Both adapters call this, so neither can store an edge the
-/// other would refuse.
+/// shape's kind rule.
 ///
 /// **The object is judged by form**, for a caller with no store to ask: a parse
 /// of a request, a filter of a read. A write asks the kinds of its own store

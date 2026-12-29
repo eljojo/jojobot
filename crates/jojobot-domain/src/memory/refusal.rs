@@ -122,8 +122,7 @@ pub enum MemoryError {
     /// caller changes in the call helps.
     ///
     /// `what` names the damage and the things in it, as handles, for the person
-    /// who repairs it. An adapter that keys things by an id names them by the
-    /// handle they answer to before it answers.
+    /// who repairs it.
     #[error("the store holds damage a person must repair: {what}")]
     StoredDamage {
         /// What is damaged and which things are in it.

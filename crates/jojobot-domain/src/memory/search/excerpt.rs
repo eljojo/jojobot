@@ -1,4 +1,4 @@
-//! Passage selection over word locations; indexing and stemming stay at the port.
+//! Passage selection over word locations; indexing and stemming stay with the index.
 
 use std::collections::BTreeMap;
 

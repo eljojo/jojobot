@@ -40,7 +40,7 @@ const POST_MESSAGE_ARGS: [&str; 3] = ["to", "body", "subject"];
 /// **One operation an app is granted.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationGrant {
-    /// The operation's name, one of [`OPERATIONS`].
+    /// The operation's name.
     pub operation: String,
     /// The kinds a write may be made on. Empty for an operation that writes none.
     pub kinds: BTreeSet<EntityKind>,

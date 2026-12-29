@@ -1,7 +1,6 @@
-//! **The claims events one declaration of a type makes.** The Dolt adapter reads
-//! the declaration the State holds, and the fake reads its own State; both hand
-//! it here with the new declaration, so the choice of events is made in one
-//! place and the log cannot hold two readings of one declaration.
+//! **The claims events one declaration of a type makes.** The caller
+//! hands the declaration the State holds and the new one, so the choice of events
+//! is made in one place and the log cannot hold two readings of one declaration.
 
 use jiff::Timestamp;
 
