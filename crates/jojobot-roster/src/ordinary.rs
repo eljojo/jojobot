@@ -1071,6 +1071,7 @@ pub const ORDINANCES: &[&str] = &[
     "thing:contract-where-anise",
     "topic:contract-where-ivy",
     "topic:contract-ordinances-empty",
+    "topic:contract-ordinances-empty-7",
     "bot:contract-drop-session",
     "thing:contract-drop-session-object",
     "bot:contract-folded-boss",

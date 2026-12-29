@@ -78,6 +78,9 @@ mod row_writer_tests;
 mod serial_tests;
 
 #[cfg(test)]
+mod store_cases;
+
+#[cfg(test)]
 mod serial_verbs_tests;
 
 #[cfg(test)]
