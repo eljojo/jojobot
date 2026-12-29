@@ -590,8 +590,8 @@ impl Jojobot {
             return BTreeSet::new();
         }
         let (run, sent) = (caller.run.clone(), lessons.clone());
-        let before = self.keep(caller, move |turn| Ok(Some(turn.tell(&run, &sent))));
-        before.await.unwrap_or_else(|| lessons.clone())
+        let before = self.keep(caller, move |turn| Ok(turn.tell(&run, &sent)));
+        before.await.unwrap_or_else(|_| lessons.clone())
     }
 }
 

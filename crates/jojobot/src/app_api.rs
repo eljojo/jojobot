@@ -202,7 +202,8 @@ pub async fn deploy_event(
     let frame = jojobot_mcp::orientation::instance_zone::unzoned_frame(&state.reads).await;
     let today = state.clock.today_in(&frame);
     let event = write.into_event(RECORD_DEPLOY_EVENT, received_at, today);
-    match state.writes.record_app_event(event).await {
+    let done = jojobot_mcp::in_time(state.writes.record_app_event(event)).await;
+    match done.and_then(|done| done) {
         Ok(AppOutcome::Landed(landed)) => match *landed {
             Guarded::Written((entity, fact)) => {
                 tracing::info!(app = %app.id, outcome = "recorded", "app write landed");
@@ -299,14 +300,14 @@ pub async fn unstable_operation(
     };
     let app_id = app.id.clone();
     let started = std::time::Instant::now();
-    let answered = entry
-        .run(Call {
-            handler: ops.handler.clone(),
-            app,
-            stamp,
-            body,
-        })
-        .await;
+    let run = entry.run(Call {
+        handler: ops.handler.clone(),
+        app,
+        stamp,
+        body,
+    });
+    let answered = jojobot_mcp::in_time(run).await;
+    let answered = answered.unwrap_or_else(|unknown| Answer::Unavailable(unknown.to_string()));
     if let Some(metrics) = &state.metrics {
         use jojobot_mcp::observe::{CallEnd, CallObserver};
         metrics.call_answered(

@@ -165,6 +165,7 @@ async fn call(served: &Served, token: &str, operation: &str, body: Value) -> (u1
         .post(format!("http://{}/app/unstable/{operation}", served.addr))
         .header("authorization", format!("Bearer {token}"))
         .json(&body)
+        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .expect("the server answers");
@@ -789,17 +790,23 @@ async fn unstable_backing_names_the_instant_of_the_claim_that_set_the_key() {
 /// advice.
 #[tokio::test]
 async fn unstable_a_write_the_store_could_not_take_says_it_may_have_landed() {
-    let (app, token) = enrolled("springfield-writer", vec![op("flaky_write", &[], &[])]);
-    let registry = Registry::shipped().with(Entry::new("flaky_write", |_| async move {
+    let writes = ["flaky_write", "silent_write"];
+    let granted = writes.map(|write| op(write, &[], &[]));
+    let (app, token) = enrolled("springfield-writer", granted.into());
+    let flaky = Entry::new("flaky_write", |_| async move {
         Answer::Unavailable("the store dropped the commit".to_string())
-    }));
+    });
+    let silent = Entry::new("silent_write", |_| std::future::pending());
+    let registry = Registry::shipped().with(flaky).with(silent);
     let served = serve(vec![app], registry).await;
 
-    let (status, down) = call(&served, &token, "flaky_write", json!({})).await;
-    assert_eq!(status, 503, "{down}");
-    let said = down["error"].as_str().expect("an error text");
-    assert!(said.contains("landed"), "{said}");
-    assert!(!said.contains("same call again"), "{said}");
+    for write in writes {
+        let (status, down) = call(&served, &token, write, json!({})).await;
+        assert_eq!(status, 503, "{down}");
+        let said = down["error"].as_str().expect("an error text");
+        assert!(said.contains("landed"), "{said}");
+        assert!(!said.contains("same call again"), "{said}");
+    }
 }
 
 /// **A page cut is served and counted, and a key narrowing keeps only the keys

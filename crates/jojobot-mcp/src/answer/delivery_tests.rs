@@ -41,7 +41,18 @@ pub(super) async fn served(handler: &crate::Jojobot, verb: &str, args: Value) ->
     body
 }
 
-pub(super) async fn served_either(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
+pub(super) async fn served_either(handler: &crate::Jojobot, verb: &str, args: Value) -> Value {
+    let reply = replied(handler, verb, args).await;
+    serde_json::from_str(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("an answer: {reply}")),
+    )
+    .expect("an answer body")
+}
+
+/// The reply to a call as it goes out, a protocol error included.
+async fn replied(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
     args.as_object_mut()
         .expect("tool arguments")
         .entry("sid")
@@ -65,13 +76,89 @@ pub(super) async fn served_either(handler: &crate::Jojobot, verb: &str, mut args
         .expect("SERVED-REPLY-TIMEOUT: the tool reply did not arrive within 10 seconds")
         .expect("a tool response");
     server.waiting().await.expect("the request ends");
-    let reply = serde_json::to_value(reply).expect("a JSON response");
-    serde_json::from_str(
-        reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("an answer: {reply}")),
-    )
-    .expect("an answer body")
+    serde_json::to_value(reply).expect("a JSON response")
+}
+
+/// A write under the id `alpha`, on a store that does not answer: the caller is told that nobody
+/// knows whether it landed.
+async fn an_unknown_end(handler: &crate::Jojobot) {
+    let reply = replied(handler, "capture", under_alpha()).await;
+    assert_eq!(
+        reply["error"]["data"]["refusal_code"], "Indeterminate",
+        "{reply}"
+    );
+}
+
+fn under_alpha() -> Value {
+    json!({"subject":"person:alpha", "content":"plays chess", "request_id":"alpha"})
+}
+
+/// The write under `alpha` is on the thing that `read` serves, once.
+fn written_once(read: &Value) {
+    let written = read.to_string().matches("plays chess").count();
+    assert_eq!(written, 1, "{read}");
+}
+
+/// **A store that says nothing holds up no answer.** A read is answered from the memory, with its
+/// lesson. A write is answered that its end is unknown, and once the store speaks the same request
+/// id leaves it written once. What the read told is noted by then, and is not told again.
+#[tokio::test]
+async fn a_store_that_says_nothing_holds_up_no_answer() {
+    use jojobot_domain::log::projection::Keeper;
+    let world = crate::harness::Served::plain();
+    let handler = crate::harness::handler_on(&world);
+    crate::harness::make_bot(&handler, "otto").await;
+    ensure(&handler, "person:alpha").await;
+    capture_ok(&handler, capture_args("person:alpha", "rides a bike")).await;
+    let lessons = &world.beneath().lessons;
+    lessons
+        .forget(crate::harness::TEST_RUN)
+        .await
+        .expect("forgotten");
+    let (release, waits) = tokio::sync::oneshot::channel::<()>();
+    let stuck = world.writer().queued(Box::pin(async move {
+        let _ = waits.await;
+    }));
+
+    let recall = json!({"handle":"person:alpha", "facts":true});
+    let asked = std::time::Instant::now();
+    let read = served(&handler, "recall", recall.clone()).await;
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(1),
+        "{read}"
+    );
+    assert_eq!(read["objects"][0]["id"], "person:alpha", "{read}");
+    assert!(read["teaching"].is_array(), "{read}");
+    an_unknown_end(&handler).await;
+
+    release.send(()).expect("the write waits");
+    stuck.await;
+    served(&handler, "capture", under_alpha()).await;
+    let next = served(&handler, "recall", recall).await;
+    assert!(next.get("teaching").is_none(), "{next}");
+    written_once(&next);
+}
+
+/// **A store that dies with a write in it holds up no answer.** The write is in the log and nobody
+/// was told so: the caller is told that its end is unknown, and after the next start the same
+/// request id says that it landed.
+#[tokio::test]
+async fn a_store_that_dies_with_a_write_holds_up_no_answer() {
+    use jojobot_domain::log::testing::{Fault, FaultLog};
+    let world = crate::harness::Served::plain();
+    let handler = crate::harness::handler_on(&world);
+    crate::harness::make_bot(&handler, "otto").await;
+    ensure(&handler, "person:alpha").await;
+    let log = world.beneath().log();
+    log.inject(Fault::CancelledAcknowledgement).await;
+    an_unknown_end(&handler).await;
+
+    let started = crate::request::old_build_tests::booted_over(log).await;
+    let handler = crate::harness::handler_on(&crate::harness::Served::of(started));
+    let landed = served(&handler, "capture", under_alpha()).await;
+    assert_eq!(landed["repeat"], true, "{landed}");
+    let recall = json!({"handle":"person:alpha", "facts":true});
+    written_once(&served(&handler, "recall", recall).await);
 }
 
 /// **The answer to a run's first write is charged to the run.** The write opens

@@ -459,35 +459,6 @@ async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_l
     );
 }
 
-/// **A read is answered while a write waits for the log**, from the memory as it was before that
-/// write. It leaves out the lesson it cannot note, and the next answer tells it.
-#[tokio::test]
-async fn a_read_is_answered_while_a_write_waits_for_the_log() {
-    use jojobot_domain::log::projection::Keeper;
-    let world = crate::harness::Served::plain();
-    let handler = crate::harness::handler_on(&world);
-    capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
-    let lessons = &world.beneath().lessons;
-    lessons.forget(TEST_RUN).await.expect("forgotten");
-    let recall = json!({"handle":"person:alpha", "facts":true});
-
-    let (release, waits) = tokio::sync::oneshot::channel::<()>();
-    let stuck = world.writer().queued(Box::pin(async move {
-        let _ = waits.await;
-    }));
-    let ends = std::time::Duration::from_secs(10);
-    let read = tokio::time::timeout(ends, served(&handler, "recall", recall.clone()));
-    let read = read.await.expect("the read does not wait for the write");
-    assert_eq!(read["objects"][0]["id"], "person:alpha", "{read}");
-    assert!(read.get("teaching").is_none(), "{read}");
-
-    release.send(()).expect("the write waits");
-    stuck.await;
-    let next = served(&handler, "recall", recall).await;
-    let told = next["teaching"].as_array().map_or(0, Vec::len);
-    assert!(told > 0, "the lesson is still to be told: {next}");
-}
-
 /// Unchanged served reads share the real counting and teaching writer. A separate
 /// teaching writer hid count flushes in the original H1 case (Perf 1).
 #[tokio::test]

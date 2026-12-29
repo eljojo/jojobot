@@ -199,6 +199,18 @@ pub struct Jojobot {
 /// well inside that cut.
 const LISTEN_BUDGET: std::time::Duration = std::time::Duration::from_secs(180);
 
+/// **How long a caller waits for its answer when the store says nothing.** The log refuses a write
+/// after five seconds of that, so a call that takes longer waits behind another write, or for one
+/// that was sent: its caller is told that nobody knows yet, and the same request id finds out.
+const ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// **What `call` answers, or that its end is unknown** once its caller has waited long enough. The
+/// writer goes on with a write whose caller has gone.
+pub async fn in_time<T>(call: impl Future<Output = T>) -> Result<T, MemoryError> {
+    let answered = tokio::time::timeout(ANSWERED_WITHIN, call).await;
+    answered.map_err(|_| MemoryError::Indeterminate)
+}
+
 /// **How far the drawn budget may sit either side of [`LISTEN_BUDGET`]**, in
 /// percent. Clients that reconnect together after a restart would otherwise
 /// all end their listens on the same second.
@@ -567,9 +579,11 @@ impl ServerHandler for Jojobot {
         let setting = self.token_saving(call.caller());
         #[cfg(test)]
         let setting = setting.with_composition_counter(self.compositions);
-        let (result, counted) = settings::CALL_BUDGET
-            .scope(setting, self.serve_call(request, context, &call))
-            .await;
+        let serving =
+            settings::CALL_BUDGET.scope(setting, self.serve_call(request, context, &call));
+        let (result, counted) = in_time(serving)
+            .await
+            .unwrap_or_else(|unknown| (Err(answer::lane_error(unknown)), true));
         if counted {
             let caller = call.resolved.ok().flatten();
             self.count_call(verb.clone(), caller, named_bot, &result)

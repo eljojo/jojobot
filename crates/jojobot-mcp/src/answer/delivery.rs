@@ -1,6 +1,5 @@
 //! The call owns selection, teaching writes and the delivered held version.
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 use jojobot_domain::actor::Actor;
@@ -15,8 +14,8 @@ use crate::{
     caller::{CallContext, Caller},
 };
 
-/// How long an answer waits to note what it told.
-const KEPT_WITHIN: Duration = Duration::from_secs(1);
+/// How long an answer waits until what it told is noted, so that the next one does not tell it again.
+const NOTED_WITHIN: Duration = Duration::from_millis(50);
 
 impl Jojobot {
     /// A whole answer, on the wire.
@@ -86,8 +85,8 @@ impl Jojobot {
             if let Some(at) = delivery.charter {
                 // A charter change is told against the moment the run was handed its charter.
                 let run = caller.run.clone();
-                self.keep(caller, move |turn| turn.charter_told(&run, at))
-                    .await;
+                let noted = self.keep(caller, move |turn| turn.charter_told(&run, at));
+                noted.await.ok();
             }
             self.registry
                 .seen()
@@ -97,24 +96,15 @@ impl Jojobot {
     }
 
     /// **Keep something of an answer that nobody asked to write.** An answer never fails for it, and
-    /// does not wait long for the writes before it: what is not kept by then is not kept at all.
+    /// does not wait for the store: behind a write that waits, it is kept after the answer has left.
     pub(crate) async fn keep<T: Default + Send + 'static>(
         &self,
         caller: &Caller,
         keep: impl FnOnce(&mut Turn<'_>) -> Result<T, MemoryError> + Send + 'static,
-    ) -> T {
+    ) -> Result<T, MemoryError> {
         let (by, run) = (Actor::Bot(caller.bot.clone()), caller.run.0.clone());
-        let answer = Arc::new(());
-        let waits = Arc::downgrade(&answer);
-        let kept = self.writes.keep(by, Some(run), move |turn| {
-            waits.upgrade().map_or(Ok(T::default()), |_| keep(turn))
-        });
-        let error = match tokio::time::timeout(KEPT_WITHIN, kept).await {
-            Ok(Ok(kept)) => return kept,
-            Ok(Err(error)) => error.to_string(),
-            Err(_) => "the writes before it are not done".to_string(),
-        };
-        tracing::warn!(%error, "what an answer told could not be kept");
-        T::default()
+        let kept = tokio::time::timeout(NOTED_WITHIN, self.writes.keep(by, Some(run), keep));
+        let kept = kept.await.unwrap_or_else(|_| Ok(T::default()));
+        kept.inspect_err(|error| tracing::warn!(%error, "what an answer told could not be kept"))
     }
 }

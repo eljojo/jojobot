@@ -162,6 +162,7 @@ async fn post_event(
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
         .body(body.to_string())
+        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .expect("the server answers");
@@ -278,33 +279,35 @@ async fn a_retry_answers_the_first_receipt_and_another_body_is_a_conflict() {
 #[tokio::test]
 async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event() {
     let (app, token) = enrolled("springfield-ci", false);
-    let served = serve(vec![app.clone()], false).await;
-    served.log.inject(Fault::LandedWithNoFence).await;
+    let mut served = serve(vec![app.clone()], false).await;
     // No other case in this binary may reach the warning: one that reaches it first
     // on a thread with no subscriber can leave it disabled for this one.
     let (logged, _guard) = capture_logs();
 
-    let (status, lost) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
-    assert_eq!(status, 503, "{lost}");
-    // An app may record this text, so it must not say the event was not saved.
-    assert!(
-        lost["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("unknown")),
-        "{lost}"
-    );
+    // The log says that it does not know, and the log says nothing.
+    let faults = [Fault::LandedWithNoFence, Fault::CancelledAcknowledgement];
+    for (held, fault) in faults.into_iter().enumerate() {
+        served.log.inject(fault).await;
+        let event = deploy(&format!("run-{held}"), "host-alpha");
+        let (status, lost) = post_event(&served, &token, event.clone()).await;
+        assert_eq!(status, 503, "{lost}");
+        // An app may record this text, so it must not say the event was not saved.
+        assert!(
+            lost["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("unknown")),
+            "{lost}"
+        );
 
-    let served = serve_over(served.log.clone(), vec![app], false, false, false).await;
-    let (status, again) = post_event(&served, &token, deploy("run-1", "host-alpha")).await;
-    assert_eq!(status, 200, "{again}");
-    assert_eq!(again["repeat"], true, "{again}");
-    assert_eq!(events(&served).await.len(), 1);
+        served = serve_over(served.log.clone(), vec![app.clone()], false, false, false).await;
+        let (status, again) = post_event(&served, &token, event).await;
+        assert_eq!(status, 200, "{again}");
+        assert_eq!(again["repeat"], true, "{again}");
+        assert_eq!(events(&served).await.len(), held + 1);
+    }
     let text = logged.text();
-    assert!(
-        text.lines()
-            .any(|line| line.contains("WARN") && line.contains("outcome=\"unknown\"")),
-        "{text}"
-    );
+    let warned = |line: &&str| line.contains("WARN") && line.contains("outcome=\"unknown\"");
+    assert_eq!(text.lines().filter(warned).count(), 2, "{text}");
 }
 
 /// A buffer a subscriber writes into, read back by the case that installed it.
