@@ -71,6 +71,17 @@ impl State {
         })
     }
 
+    /// **A claim's own part of [`State::claim_held`]**: how many writes it has and its status.
+    pub fn claim_own(&self, address: &FactAddress) -> Result<(usize, &str), MemoryError> {
+        let held = &self.records[self.claim_named(address)?];
+        Ok((held.history.len(), held.claim.status.as_token()))
+    }
+
+    /// **A thing's own part of [`State::entity_held`]**: the newest write about it.
+    pub fn entity_own(&self, handle: &EntityId) -> Result<Option<Timestamp>, MemoryError> {
+        Ok(self.newest_change(self.known(handle)?))
+    }
+
     /// **What a thing's served text is worked out from**, by identity, with no claim built: what
     /// its page, its claims and its keys name, the things that point at it, and for a list the
     /// things that hold what was worked out from its claims. A claim counts whatever its status,

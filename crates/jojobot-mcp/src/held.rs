@@ -112,6 +112,21 @@ fn stands(now: &Moment, what: &Held) -> Option<Version> {
     }
 }
 
+/// **Whether a held thing's own part moved since the version `was`.** Only such a thing can be
+/// news. One that moved only around keeps its version, so it is served whole the next time.
+fn own_part_moved(now: &Moment, what: &Held, was: &Version) -> Option<bool> {
+    Some(match (what, was) {
+        (Held::Entity(handle), Version::Entity(was)) => {
+            now.entity_own(&EntityId(handle.clone())).ok()? != was.own
+        }
+        (Held::Claim(address), Version::Claim(was)) => {
+            now.claim_own(&FactAddress::parse(address).ok()?).ok()?
+                != (was.writes, was.status.as_str())
+        }
+        _ => true,
+    })
+}
+
 /// **What another session did to a held thing since the version `was`**, or None when every
 /// write since was `me`'s.
 fn news_of(now: &Moment, what: &Held, was: &Version, stands: &Version, me: &str) -> Option<Value> {
@@ -354,6 +369,7 @@ impl Jojobot {
         let mut held: Vec<_> = shelf.session.held.iter().collect();
         held.sort_by_key(|(_, served)| served.at);
         let news = held.into_iter().filter_map(|(what, served)| {
+            own_part_moved(&shelf.now, what, &served.version)?.then_some(())?;
             let stands = shelf
                 .stands(what)
                 .filter(|stands| *stands != served.version)?;

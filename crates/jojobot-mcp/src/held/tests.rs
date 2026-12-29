@@ -357,3 +357,54 @@ async fn a_held_thing_that_cannot_be_read_stays_held_as_it_was() {
     assert_eq!(next.get(HELD_CHANGED), None, "{next}");
     assert_eq!(holds(), was);
 }
+
+/// **A thing that moved only around is no news and keeps the version it was served at**: an
+/// answer about another thing does not move what the session holds of it, and the next read of
+/// it comes whole.
+#[tokio::test]
+async fn a_thing_that_moved_only_around_keeps_the_version_it_was_served_at() {
+    use crate::harness::{as_bot, handler_staged, make_bot, with_args};
+    use crate::memory::testing::{capture_args, capture_ok, ensure};
+
+    let (jojobot, _served) = handler_staged();
+    for bot in ["otto", "gamma"] {
+        make_bot(&jojobot, bot).await;
+    }
+    for thing in ["thing:alpha", "thing:theta", "thing:kettle"] {
+        ensure(&jojobot, thing).await;
+    }
+    let named = json!({"sets": {"holder": "thing:theta"}});
+    capture_ok(
+        &jojobot,
+        with_args(capture_args("thing:alpha", "is held"), named),
+    )
+    .await;
+    let (otto, other) = (as_bot(&jojobot, "otto"), as_bot(&jojobot, "gamma"));
+    let reads = async |asked: Value| {
+        let asked = with_args(asked, json!({ "sid": otto }));
+        let answer = jojobot.call("recall", asked).await.expect("an answer");
+        crate::harness::delivered(&jojobot, answer, Some(&otto), "recall").await
+    };
+    let me = jojobot.call_context(Some(&otto), "recall", false);
+    let me = me.caller().expect("a run").sid.clone();
+    let holds = || {
+        let session = jojobot.registry.seen().session(me.as_str());
+        session.held[&Held::Entity("thing:alpha".into())]
+            .version
+            .clone()
+    };
+    reads(json!({"subject": "thing:alpha"})).await;
+    let was = holds();
+    let renamed = json!({"sid": other, "handle": "thing:theta", "name": "Theta Two"});
+    jojobot
+        .call("update_entity", renamed)
+        .await
+        .expect("the rename lands");
+
+    let next = reads(json!({"subject": "thing:kettle"})).await;
+    assert_eq!(next.get(HELD_CHANGED), None, "{next}");
+    assert_eq!(holds(), was);
+    let again = reads(json!({"subject": "thing:alpha"})).await;
+    assert_eq!(again.get(HELD_CHANGED), None, "{again}");
+    assert_eq!(again.get(collapse::COLLAPSED), None, "{again}");
+}
