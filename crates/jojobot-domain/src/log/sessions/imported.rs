@@ -165,7 +165,9 @@ impl ImportedEntry {
             }
             None => (self.entry.at, 1, &[][..]),
         };
+        let worded = self.wordings.last().map(|newest| &newest.text);
         Entry {
+            worded: worded.filter(|text| **text != said.text).cloned(),
             said,
             number: self.ordinal,
             wording,

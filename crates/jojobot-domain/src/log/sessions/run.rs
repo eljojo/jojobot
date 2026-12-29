@@ -25,6 +25,9 @@ pub struct Entry {
     pub number: u64,
     pub wording: u64,
     pub worded_at: Timestamp,
+    /// The text of the newest wording, where an imported entry kept one that differs from its own
+    /// text. The entry reads its own.
+    pub worded: Option<String>,
     pub before: Vec<Wording>,
 }
 
@@ -40,7 +43,7 @@ impl Entry {
     pub fn wordings(&self) -> impl Iterator<Item = Wording> {
         let now = Wording {
             revision: self.wording,
-            text: self.text.clone(),
+            text: self.worded.as_ref().unwrap_or(&self.said.text).clone(),
             touched: self.touched,
             written_at: self.worded_at,
         };

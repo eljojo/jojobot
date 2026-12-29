@@ -256,6 +256,69 @@ fn an_imported_entry_with_no_wording_takes_one() {
     assert_eq!(said, ["the choir meets", "the choir met"]);
 }
 
+/// **An entry whose newest wording differs from its own text keeps both.** The entry reads its own
+/// text, the wordings end with the newest one, and a later rewrite keeps it.
+#[test]
+fn an_imported_entry_whose_newest_wording_differs_keeps_it() {
+    let worded = |ordinal, text: &str| ImportedWording {
+        ordinal,
+        text: text.into(),
+        touched: None,
+        at: at(ordinal as i64),
+    };
+    let mut old = image("k7p3m9");
+    old.entries = vec![ImportedEntry {
+        ordinal: 1,
+        entry: entry(at(1), None),
+        wordings: vec![
+            worded(1, "the choir met"),
+            worded(2, "the choir met at noon"),
+        ],
+    }];
+    let imported = SessionEvent::SessionImported(Box::new(old));
+    let read = |events: &[SessionEvent]| {
+        let state = held(events);
+        let entry = &state.run("k7p3m9").expect("the run").entries[0];
+        let said: Vec<_> = entry
+            .wordings()
+            .map(|wording| (wording.revision, wording.text))
+            .collect();
+        (entry.text.clone(), said)
+    };
+    let worded_as = |revision, text: &str| (revision, text.to_string());
+
+    let (text, said) = read(std::slice::from_ref(&imported));
+    assert_eq!(text, "the choir meets");
+    assert_eq!(
+        said,
+        [
+            worded_as(1, "the choir met"),
+            worded_as(2, "the choir met at noon")
+        ]
+    );
+
+    let (text, said) = read(&[
+        imported,
+        SessionEvent::JournalEntryRevised {
+            run: run(),
+            entry: EntryId("e1".into()),
+            wording_ordinal: 3,
+            text: "the choir sang".into(),
+            touched: None,
+            at: at(3),
+        },
+    ]);
+    assert_eq!(text, "the choir sang");
+    assert_eq!(
+        said,
+        [
+            worded_as(1, "the choir met"),
+            worded_as(2, "the choir met at noon"),
+            worded_as(3, "the choir sang")
+        ]
+    );
+}
+
 /// **An imported total and its days count on through a compaction.**
 #[test]
 fn an_imported_total_and_its_days_count_on_through_a_reset() {

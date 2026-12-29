@@ -211,6 +211,7 @@ impl State {
                     number: *ordinal,
                     wording: 1,
                     worded_at: *at,
+                    worded: None,
                     before: Vec::new(),
                 });
                 held.record(ChangeKind::Entry, Some(entry.to_string()), *at);
@@ -227,9 +228,10 @@ impl State {
                 let held = self.held(run)?;
                 let found = held.entries.iter_mut().find(|held| held.id == *entry);
                 let entry = found.ok_or_else(|| ApplyError::UnknownEntry(run.clone()))?;
+                let own = std::mem::replace(&mut entry.said.text, text.clone());
                 entry.before.push(Wording {
                     revision: std::mem::replace(&mut entry.wording, *wording_ordinal),
-                    text: std::mem::replace(&mut entry.said.text, text.clone()),
+                    text: entry.worded.take().unwrap_or(own),
                     touched: std::mem::replace(&mut entry.said.touched, *touched),
                     written_at: std::mem::replace(&mut entry.worded_at, *at),
                 });
