@@ -17,13 +17,6 @@ pub enum Rail {
 }
 
 impl Rail {
-    pub const ALL: [Rail; 4] = [
-        Rail::Memory,
-        Rail::Mailboxes,
-        Rail::Requests,
-        Rail::Bookkeeping,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Rail::Memory => "memory",

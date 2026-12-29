@@ -13,7 +13,7 @@ use crate::log::mail::Post;
 use crate::log::projection::{Keeper, Memory};
 use crate::log::words::Index;
 use crate::memory::filter::Test;
-use crate::memory::search::{DocScan, RankedPage, SearchQuery};
+use crate::memory::search::DocScan;
 use crate::memory::{
     self, ClaimWrite, Entity, EntityId, EntityKind, Fact, FactAddress, MemoryError, kinds,
     types::{DeclaredType, Origin},
@@ -55,13 +55,6 @@ impl Reads {
     /// Read mail and the things it names at one moment.
     pub fn mail<T>(&self, read: impl FnOnce(Post<'_>) -> T) -> T {
         read((&*self.now()).into())
-    }
-
-    /// **What a question finds in the words of the memory**, the best first, and how much of it
-    /// there is.
-    pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
-        let view = self.now();
-        self.words.at(&view).0.page(&view, query)
     }
 
     /// Read every word that was not read yet, so that the next question finds them read, and say

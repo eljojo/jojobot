@@ -16,7 +16,7 @@ use super::import::live;
 use super::lease_home::{LeaseHome, storage_key_in};
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
-use super::{ClaimEvent, MergeRequest, RenameRequest, State, job, prepare_merge};
+use super::{ClaimEvent, MergeRequest, State, job, prepare_merge};
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
@@ -26,8 +26,7 @@ use crate::log::projection::{Keeper, Member, Memory};
 use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::log::{Event, RunId};
 use crate::memory::{
-    self as memory, Entity, EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, Merge,
-    NewEntity, Retraction, mention, types,
+    self as memory, Entity, EntityId, Fact, Guarded, MemoryError, Merge, NewEntity, mention, types,
 };
 use crate::request::events::{AppAttempt, AppKey, Commit, LedgerEvent, RequestKey};
 use crate::request::{Request, RequestId, json_text};
@@ -195,12 +194,6 @@ impl Writes {
             pushes: true,
             ..self
         }
-    }
-
-    /// This handle with another source of keys for new things.
-    pub fn drawing(mut self, draw: Draw) -> Writes {
-        self.draw = draw;
-        self
     }
 
     /// **Run `before` ahead of every verb of this handle**, after the verb has made its reads
@@ -413,39 +406,6 @@ impl Writes {
         answered(made.await)
     }
 
-    /// **A handle renamed**, in one append with the claim that keeps the reason for a name that
-    /// resembles another.
-    pub async fn rename_entity(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-        parent: Option<EntityId>,
-        date: Date,
-        resemblance: memory::Override<'_>,
-        session: Option<&str>,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        let request = RenameRequest {
-            caller: None,
-            from: from.clone(),
-            to: to.clone(),
-            parent,
-            day: date,
-            token: resemblance.token.map(str::to_string),
-            reason: resemblance.reason.map(str::to_string),
-        };
-        let run = session.map(str::to_string);
-        let renamed = self.decide(job::current_actor(), run, move |turn| {
-            let request = RenameRequest {
-                caller: turn.bot().cloned(),
-                ..request
-            };
-            let entity = turn.rename(&request)?;
-            let landed = landed(Some(&request.to), None);
-            Ok((entity, landed))
-        });
-        answered(renamed.await)
-    }
-
     /// **A duplicate folded into the thing it duplicates.**
     pub async fn merge(
         &self,
@@ -567,26 +527,6 @@ impl Writes {
 
 /// The verbs on claims.
 impl Writes {
-    /// **A claim edited.**
-    pub async fn update_fact(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        let (me, address) = (self.clone(), address.clone());
-        let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
-        let edited = self.run(Rail::Memory, Operation::Write, async move {
-            me.decided(by, patch.session.clone(), |turn| {
-                let record = turn.edit(&address, patch)?;
-                let landed = crate::request::claim_landed(&address.to_string(), None);
-                Ok::<_, MemoryError>((turn.fact(&record)?, landed))
-            })
-            .await
-        });
-        answered(edited.await)
-    }
-
     /// **Renew the lease on every role `run` holds**, where the last renewal is old enough to
     /// spend a write on. A renewal is a heartbeat and stays off the log (rule 743): the memory
     /// holds it, and its row keeps it for the next start.
@@ -608,31 +548,6 @@ impl Writes {
             Ok(())
         });
         renewed.await
-    }
-
-    /// **A retraction**: the claim archived and a dated account written beside it, as one append.
-    pub async fn retract(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Retraction, MemoryError> {
-        let (address, reason) = (address.clone(), reason.map(str::to_string));
-        let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
-        self.decide(by, session.map(str::to_string), move |turn| {
-            let (retracted, record) = turn.retract(&address, reason.as_deref(), date)?;
-            let retraction = Retraction {
-                retracted: turn.fact(&retracted)?,
-                record: turn.fact(&record)?,
-            };
-            Ok((
-                retraction,
-                crate::request::claim_landed(&address.to_string(), None),
-            ))
-        })
-        .await
     }
 }
 
@@ -660,15 +575,6 @@ impl Writes {
             };
         }
         Err(MemoryError::Conflict)
-    }
-
-    pub async fn declare_type(
-        &self,
-        declared: types::DeclaredType,
-        by_session: Option<&str>,
-    ) -> Result<types::DeclaredType, MemoryError> {
-        let declared = self.declare(declared, by_session, None).await;
-        declared.map(|change| change.declared)
     }
 
     /// A caller's declaration judges fold changes inside the writer's queued job.

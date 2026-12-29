@@ -81,20 +81,11 @@ pub enum MessageState {
     /// is. **It is read off the replacement, not stored**: a message is
     /// superseded exactly while a replacement that has not been set aside names
     /// it and it is still `new`, so setting the replacement aside gives the
-    /// original back, and no stored row has to move at an upgrade. Never a
-    /// column and never in [`MessageState::ALL`].
+    /// original back, and no stored row has to move at an upgrade.
     Superseded,
 }
 
 impl MessageState {
-    /// Every STORED state, in funnel order. [`MessageState::Superseded`] is read
-    /// off a replacement and is not among them.
-    pub const ALL: [MessageState; 3] = [
-        MessageState::New,
-        MessageState::Read,
-        MessageState::Processed,
-    ];
-
     /// The wire token — and the column's title on the board.
     pub fn as_token(self) -> &'static str {
         match self {
@@ -105,40 +96,13 @@ impl MessageState {
         }
     }
 
-    /// Parse a state token. Strict: a column title jojobot doesn't recognize is
-    /// not a state, and guessing one would file a message in a lifecycle stage
-    /// nobody chose.
-    pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.as_token() == token.trim())
-    }
-
     /// Whether this state means "still owed work" — the set `read_mailbox`
     /// delivers. `processed` and `superseded` are final, so they are the states
     /// that aren't.
     pub fn is_unprocessed(self) -> bool {
         !matches!(self, MessageState::Processed | MessageState::Superseded)
     }
-
-    /// **The state a stored message is served in**: a `new` message that a
-    /// replacement names is `superseded`, whatever else it is. The one rule every
-    /// store applies where it builds a [`Message`], so the real store and the
-    /// double answer alike (rule 498).
-    pub fn served(stored: MessageState, superseded_by: Option<&MessageId>) -> MessageState {
-        match (stored, superseded_by) {
-            (MessageState::New, Some(_)) => MessageState::Superseded,
-            (stored, _) => stored,
-        }
-    }
 }
-
-/// **The state token a deliberate quarantine writes into the column
-/// `MessageState` reads.** Deliberately never one of [`MessageState::ALL`]:
-/// [`MessageState::from_token`] answers `None` for it, on any build, so a
-/// binary that predates this reads the row exactly as it already reads any
-/// other token it does not recognize — unreadable, never crashed, never
-/// served. That absence is the whole upgrade story; nothing else makes it
-/// true.
-pub const QUARANTINE_STATE_TOKEN: &str = "quarantined";
 
 impl std::fmt::Display for MessageState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -311,13 +275,8 @@ pub fn normalize_body(body: &str) -> String {
     body.trim().to_string()
 }
 
-/// How much of an outcome record a message card carries, in characters.
-///
-/// **Generous, and a cut rather than a refusal** — see [`normalize_notes`].
-pub const NOTES_BUDGET: usize = text::OUTCOME_NOTES.budget;
-
 /// Normalize optional notes — blank notes are no notes, not empty ones, and a
-/// record longer than [`NOTES_BUDGET`] is **cut to fit rather than refused**.
+/// record longer than [`text::OUTCOME_NOTES`] allows is **cut to fit rather than refused**.
 ///
 /// The crash contract asks a consumer to write down what happened, including a
 /// failure. A cap that rejects the whole call makes the ask and the answer
@@ -383,16 +342,6 @@ pub struct StateCounts {
 }
 
 impl StateCounts {
-    /// Count one message into its state's tally.
-    pub fn add(&mut self, state: MessageState) {
-        match state {
-            MessageState::New => self.new += 1,
-            MessageState::Read => self.read += 1,
-            MessageState::Processed => self.processed += 1,
-            MessageState::Superseded => self.superseded += 1,
-        }
-    }
-
     /// Every message in the box, whatever its state, replaced or not.
     pub fn total(&self) -> usize {
         self.new + self.superseded + self.read + self.processed
@@ -533,20 +482,6 @@ impl TakenBy {
             TakenBy::Posting => "posting",
         }
     }
-
-    /// The way a token names, or nothing when it names none.
-    ///
-    /// **A token this build does not know reads as nothing rather than as
-    /// reading.** Claiming somebody looked is the one answer that cannot be
-    /// walked back by a later reader, so an unreadable record says nothing
-    /// instead.
-    pub fn of_token(token: &str) -> Option<TakenBy> {
-        match token.trim() {
-            "reading" => Some(TakenBy::Reading),
-            "posting" => Some(TakenBy::Posting),
-            _ => None,
-        }
-    }
 }
 
 /// One message as `read_mailbox` delivers it.
@@ -571,14 +506,6 @@ pub struct Delivery {
     pub to: EntityId,
     /// Everything unprocessed, oldest first.
     pub messages: Vec<Delivered>,
-}
-
-impl Delivery {
-    /// The messages a previous read had already delivered — the crashed
-    /// consumer's leftovers.
-    pub fn leftovers(&self) -> impl Iterator<Item = &Delivered> {
-        self.messages.iter().filter(|d| d.seen_before)
-    }
 }
 
 /// A message that cannot be kept as it was sent.
@@ -634,16 +561,6 @@ impl MessageEventKind {
             MessageEventKind::Read => "read",
             MessageEventKind::Processed => "processed",
             MessageEventKind::Quarantined => "quarantined",
-        }
-    }
-
-    /// Parse a stored token; `None` for one this build does not know.
-    pub fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "read" => Some(MessageEventKind::Read),
-            "processed" => Some(MessageEventKind::Processed),
-            "quarantined" => Some(MessageEventKind::Quarantined),
-            _ => None,
         }
     }
 }
@@ -706,50 +623,13 @@ mod tests {
         assert_eq!(named("person:milhouse"), "person-milhouse");
     }
 
+    /// The states a box counts, in the words a reader is served.
     #[test]
-    fn the_three_states_round_trip_and_the_set_is_closed() {
-        for state in MessageState::ALL {
-            assert_eq!(MessageState::from_token(state.as_token()), Some(state));
-        }
-        assert_eq!(MessageState::ALL.len(), 3, "three columns, no more");
-        for unknown in ["done", "New", "", "backlog", "unread"] {
-            assert_eq!(
-                MessageState::from_token(unknown),
-                None,
-                "{unknown:?} is not a state"
-            );
-        }
-        // The funnel order, in the words the log keeps.
-        assert_eq!(
-            MessageState::ALL.map(|s| s.as_token()),
-            ["new", "read", "processed"]
-        );
-    }
-
-    /// **The upgrade hazard, made a case rather than left a comment.** A
-    /// binary that predates the deliberate-quarantine feature has never heard
-    /// of [`QUARANTINE_STATE_TOKEN`], and this is exactly what it does with a
-    /// column value it does not recognize: [`MessageState::from_token`]
-    /// answers `None`, the same as for any other unknown token, and the
-    /// caller's existing unreadable-card branch takes it — never a crash,
-    /// never a state it silently mis-files as `new` or `read`. Deliberately
-    /// pinned against the SAME set the closed-set test above pins, so a
-    /// future variant added to `ALL` that happened to collide would fail
-    /// here first.
-    #[test]
-    fn the_quarantine_token_is_deliberately_outside_the_closed_set() {
-        assert!(
-            !MessageState::ALL
-                .map(|s| s.as_token())
-                .contains(&QUARANTINE_STATE_TOKEN),
-            "a real state and the quarantine marker must never share a token"
-        );
-        assert_eq!(
-            MessageState::from_token(QUARANTINE_STATE_TOKEN),
-            None,
-            "an older binary reading this token must land on the same 'unrecognized' \
-             answer it already gives any other value it does not know"
-        );
+    fn a_message_is_new_then_read_then_processed() {
+        assert_eq!(MessageState::New.as_token(), "new");
+        assert_eq!(MessageState::Read.as_token(), "read");
+        assert_eq!(MessageState::Processed.as_token(), "processed");
+        assert_eq!(MessageEventKind::Quarantined.as_token(), "quarantined");
     }
 
     /// `processed` is the one terminal state, so it is the one a read does not
@@ -833,6 +713,17 @@ mod tests {
     }
 
     #[test]
+    fn the_total_of_a_box_counts_every_state() {
+        let counts = StateCounts {
+            new: 1,
+            superseded: 10,
+            read: 100,
+            processed: 1000,
+        };
+        assert_eq!(counts.total(), 1111);
+    }
+
+    #[test]
     fn a_message_id_past_the_limit_is_told_the_limit_and_the_length_it_sent() {
         assert!(validate_message_id(&MessageId("a".repeat(64))).is_ok());
         let refused =
@@ -857,18 +748,5 @@ mod tests {
                 "must reject {bad:?}"
             );
         }
-    }
-
-    #[test]
-    fn counts_tally_per_state() {
-        let mut counts = StateCounts::default();
-        counts.add(MessageState::New);
-        counts.add(MessageState::New);
-        counts.add(MessageState::Read);
-        counts.add(MessageState::Processed);
-        assert_eq!(counts.new, 2);
-        assert_eq!(counts.read, 1);
-        assert_eq!(counts.processed, 1);
-        assert_eq!(counts.total(), 4);
     }
 }

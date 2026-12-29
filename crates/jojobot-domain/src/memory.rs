@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 mod validation;
 pub use validation::*;
 mod typed_guard;
-pub use typed_guard::{guard_fit, validate_edge, validate_edge_in, validate_resolved_edge};
+pub use typed_guard::{validate_edge, validate_edge_in, validate_resolved_edge};
 
 pub(crate) mod bookkeeping;
 pub mod bot_request;
@@ -67,7 +67,6 @@ pub mod types;
 pub mod unmapped;
 pub mod view_inputs;
 pub mod words;
-pub mod write_origin;
 
 pub use links::*;
 

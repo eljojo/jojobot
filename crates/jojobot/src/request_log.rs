@@ -84,12 +84,6 @@ impl RequestLog {
         self.cut = Some(cut);
         self
     }
-
-    /// A shorter warning threshold, so a case need not wait a minute.
-    pub fn slow_after(mut self, after: Duration) -> Self {
-        self.slow_after = after;
-        self
-    }
 }
 
 /// **What a request names**, kept as plain words that are safe to print: the
@@ -331,6 +325,14 @@ mod tests {
     use axum::{Router, middleware};
     use std::sync::Mutex;
     use tower::ServiceExt;
+
+    impl RequestLog {
+        /// A shorter warning threshold, so a case need not wait a minute.
+        fn slow_after(mut self, after: Duration) -> Self {
+            self.slow_after = after;
+            self
+        }
+    }
 
     #[derive(Clone, Default)]
     struct Kept(Arc<Mutex<Vec<u8>>>);

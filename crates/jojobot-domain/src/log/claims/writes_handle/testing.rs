@@ -1,9 +1,10 @@
 //! Two acts in one save, as the cases that hold a rule across both ask for them.
 
+use super::super::RenameRequest;
 use super::super::capture_write::BOTLESS_ACTOR;
 use super::super::turn::Voice;
 use super::*;
-use crate::memory::{EntityPatch, NewFact};
+use crate::memory::{EntityPatch, FactAddress, FactPatch, NewFact, Retraction};
 
 /// Who a claim of a case is written by: the job's actor, else the app that stamped it, else the
 /// bot the claim names as its writer, else the engine.
@@ -20,6 +21,110 @@ fn by(claim: &NewFact) -> Actor {
 }
 
 impl Writes {
+    /// This handle with another source of keys for new things.
+    pub fn drawing(mut self, draw: Draw) -> Writes {
+        self.draw = draw;
+        self
+    }
+
+    /// **A handle renamed**, in one append with the claim that keeps the reason for a name that
+    /// resembles another.
+    pub async fn rename_entity(
+        &self,
+        from: &EntityId,
+        to: &EntityId,
+        parent: Option<EntityId>,
+        date: Date,
+        resemblance: memory::Override<'_>,
+        session: Option<&str>,
+    ) -> Result<Guarded<Entity>, MemoryError> {
+        let request = RenameRequest {
+            caller: None,
+            from: from.clone(),
+            to: to.clone(),
+            parent,
+            day: date,
+            token: resemblance.token.map(str::to_string),
+            reason: resemblance.reason.map(str::to_string),
+        };
+        let run = session.map(str::to_string);
+        let renamed = self.decide(job::current_actor(), run, move |turn| {
+            let request = RenameRequest {
+                caller: turn.bot().cloned(),
+                ..request
+            };
+            let entity = turn.rename(&request)?;
+            let landed = landed(Some(&request.to), None);
+            Ok((entity, landed))
+        });
+        answered(renamed.await)
+    }
+
+    /// **A claim edited.**
+    pub async fn update_fact(
+        &self,
+        address: &FactAddress,
+        patch: FactPatch,
+        caller: &EntityId,
+    ) -> Result<Guarded<Fact>, MemoryError> {
+        let (me, address) = (self.clone(), address.clone());
+        let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
+        let edited = self.run(Rail::Memory, Operation::Write, async move {
+            me.decided(by, patch.session.clone(), |turn| {
+                let record = turn.edit(&address, patch)?;
+                let landed = crate::request::claim_landed(&address.to_string(), None);
+                Ok::<_, MemoryError>((turn.fact(&record)?, landed))
+            })
+            .await
+        });
+        answered(edited.await)
+    }
+
+    /// **A retraction**: the claim archived and a dated account written beside it, as one append.
+    pub async fn retract(
+        &self,
+        address: &FactAddress,
+        reason: Option<&str>,
+        date: Date,
+        caller: &EntityId,
+        session: Option<&str>,
+    ) -> Result<Retraction, MemoryError> {
+        let (address, reason) = (address.clone(), reason.map(str::to_string));
+        let by = job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor);
+        self.decide(by, session.map(str::to_string), move |turn| {
+            let (retracted, record) = turn.retract(&address, reason.as_deref(), date)?;
+            let retraction = Retraction {
+                retracted: turn.fact(&retracted)?,
+                record: turn.fact(&record)?,
+            };
+            Ok((
+                retraction,
+                crate::request::claim_landed(&address.to_string(), None),
+            ))
+        })
+        .await
+    }
+
+    pub async fn declare_type(
+        &self,
+        declared: types::DeclaredType,
+        by_session: Option<&str>,
+    ) -> Result<types::DeclaredType, MemoryError> {
+        let declared = self.declare(declared, by_session, None).await;
+        declared.map(|change| change.declared)
+    }
+
+    /// **Many types declared**, as a boot declares the ones its build ships.
+    pub async fn declare_types(
+        &self,
+        declared: Vec<types::DeclaredType>,
+    ) -> Result<(), MemoryError> {
+        for declared in declared {
+            self.declare_type(declared, None).await?;
+        }
+        Ok(())
+    }
+
     /// **A claim captured.**
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let (by, (thing, said)) = (by(&fact), fact.split());

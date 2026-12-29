@@ -255,11 +255,6 @@ impl Recurrence {
         self.anchor
     }
 
-    /// The rule as held.
-    pub fn rule(&self) -> &str {
-        &self.rule
-    }
-
     fn start_of(&self, day: Date) -> chrono::DateTime<rrule::Tz> {
         use chrono::TimeZone;
         rrule::Tz::UTC

@@ -106,10 +106,13 @@ impl Harness {
                 }
             };
             let day = self.handler.clock.today_in(&jiff::tz::TimeZone::UTC);
+            let by = Attribution {
+                actor: &actor,
+                app_stamp: None,
+            };
             match verb.as_str() {
                 "add_entity" => {
                     let near = args["declared_near"].as_str().map(str::to_string);
-                    let by = Attribution::bot(&actor);
                     let made = self
                         .handler
                         .made_by(by, decode(args)?, day, near.as_deref())
@@ -117,9 +120,7 @@ impl Harness {
                     accepted(crate::memory::Halt::split(made).map_err(err)?)?;
                 }
                 "capture" => {
-                    let said = self
-                        .handler
-                        .said_by(Attribution::bot(&actor), decode(args)?, day);
+                    let said = self.handler.said_by(by, decode(args)?, day);
                     accepted(crate::memory::Halt::split(said.await).map_err(err)?)?;
                 }
                 "declare_type" => {

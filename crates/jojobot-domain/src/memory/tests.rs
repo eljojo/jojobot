@@ -522,25 +522,12 @@ fn the_four_write_classes_are_stored_as_legacy_own_sets_and_stays() {
     assert_eq!(WriteClass::Own.as_token(), "own");
     assert_eq!(WriteClass::Sets.as_token(), "sets");
     assert_eq!(WriteClass::Stays.as_token(), "stays");
-    for class in [
-        WriteClass::Legacy,
-        WriteClass::Own,
-        WriteClass::Sets,
-        WriteClass::Stays,
-    ] {
-        assert_eq!(WriteClass::from_token(class.as_token()), class);
-    }
     // **Only `stays` stays.** A row written before the change, as an own field,
     // reaches its thing as it always did.
     for reaches in [WriteClass::Legacy, WriteClass::Own, WriteClass::Sets] {
         assert!(crate::memory::reaches_the_thing(reaches), "{reaches:?}");
     }
     assert!(!crate::memory::reaches_the_thing(WriteClass::Stays));
-    assert_eq!(
-        WriteClass::from_token("something-newer"),
-        WriteClass::Legacy,
-        "a token this build does not know reads as the class every write once had",
-    );
 }
 
 /// **The class a key is written under, case by case.** A new own field is `own`
@@ -829,31 +816,11 @@ fn a_fact_address_round_trips_through_its_wire_form() {
     }
 }
 
-/// Both lifecycle states have tokens; an unknown or blank cell degrades to
-/// active (the tolerant-read rule: never drop a fact over a bad cell).
-///
-/// And every **legacy token reads as archived**. `superseded` and
-/// `retracted` were once two variants and are now one; `negated` is
-/// older still, from before negation was a status at all. Rows written
-/// under any of the three are on disk, and a schema removal must never
-/// hard-fail a read any more than a schema addition may. Archived is the
-/// honest landing spot for all three: the behaviour that mattered,
-/// excluded-by-default, is identical.
+/// The words of the two lifecycle states, as a reader is served them.
 #[test]
-fn fact_status_tokens_round_trip_and_every_legacy_token_reads_as_archived() {
-    for status in [FactStatus::Active, FactStatus::Archived] {
-        assert_eq!(FactStatus::from_token(status.as_token()), status);
-    }
-    for legacy in ["superseded", "retracted", "negated"] {
-        assert_eq!(
-            FactStatus::from_token(legacy),
-            FactStatus::Archived,
-            "a row from before the two statuses merged still reads, and stays out of a \
-                 default search: {legacy}"
-        );
-    }
-    assert_eq!(FactStatus::from_token(""), FactStatus::Active);
-    assert_eq!(FactStatus::from_token("garbled"), FactStatus::Active);
+fn a_claim_stands_as_active_or_archived() {
+    assert_eq!(FactStatus::Active.as_token(), "active");
+    assert_eq!(FactStatus::Archived.as_token(), "archived");
 }
 
 /// Four shapes, no more — and each has two spellings on purpose: the token a
@@ -1136,14 +1103,6 @@ fn an_entitys_labels_are_its_name_and_its_aliases() {
         "an entity with nothing written on it has no labels, not blank ones"
     );
 }
-#[test]
-fn provenance_tokens_round_trip_and_degrade_to_inference() {
-    assert_eq!(Provenance::from_token("testimony"), Provenance::Testimony);
-    assert_eq!(Provenance::from_token("inference"), Provenance::Inference);
-    assert_eq!(Provenance::from_token(""), Provenance::Inference);
-    assert_eq!(Provenance::from_token("garbled"), Provenance::Inference);
-}
-
 /// **A seat count a write names is a whole number above zero, trimmed, or a
 /// refusal that quotes what was written.** No count is no refusal. Zero, a
 /// negative, text, an empty or blank string and a number past `usize` are all

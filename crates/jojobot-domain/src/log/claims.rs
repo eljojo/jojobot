@@ -1573,15 +1573,6 @@ impl State {
         self.recompute_newest(survivor);
     }
 
-    /// The state after `events`, from nothing.
-    pub fn replay<'a>(events: impl IntoIterator<Item = &'a Event<ClaimEvent>>) -> Self {
-        let mut state = Self::default();
-        for event in events {
-            state.apply(event);
-        }
-        state
-    }
-
     /// **The object a spelling was bound to**, before any merge is followed.
     pub fn address_object(&self, address: &str) -> Option<&ObjectId> {
         self.addresses.get(address)

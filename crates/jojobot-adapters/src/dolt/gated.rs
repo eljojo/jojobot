@@ -22,3 +22,42 @@ impl Drop for Dolt {
         }
     }
 }
+
+impl Dolt {
+    /// A pool onto a database of its own on this server, created if needed.
+    ///
+    /// **For tests that need isolation from each other**, which is a real need
+    /// rather than a convenience: two contract cases sharing one database
+    /// would let one case's rows satisfy another's assertions. Production uses
+    /// [`pool`](Self::pool) and the one database.
+    pub async fn database(&self, name: &str) -> Result<MySqlPool, StartError> {
+        self.database_with(name, 4).await
+    }
+
+    /// [`database`](Self::database) with a pool of this many connections, for a
+    /// case about what a caller does when it holds all of them.
+    pub async fn database_with(
+        &self,
+        name: &str,
+        max_connections: u32,
+    ) -> Result<MySqlPool, StartError> {
+        sqlx::query(AssertSqlSafe(format!(
+            "CREATE DATABASE IF NOT EXISTS `{name}`"
+        )))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| StartError::Spawn(e.to_string()))?;
+        MySqlPoolOptions::new()
+            .max_connections(max_connections)
+            .connect_with((*self.pool.connect_options()).clone().database(name))
+            .await
+            .map_err(|e| StartError::Spawn(e.to_string()))
+    }
+
+    /// **The port this store serves on.** A test's start replaces a port another
+    /// server took, so a caller that hands the port to a second consumer reads it
+    /// here and not from the number it asked for.
+    pub fn port(&self) -> u16 {
+        self.pool.connect_options().get_port()
+    }
+}

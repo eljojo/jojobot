@@ -258,11 +258,6 @@ impl StderrTail {
 pub struct Dolt {
     child: tokio::process::Child,
     pool: MySqlPool,
-    /// The server's address without a database on the end, so another
-    /// database on the same server can be opened.
-    server: String,
-    /// The port the server took, which a test's start may have replaced.
-    port: u16,
     /// What the server wrote to its own stderr, the last lines of it, kept for
     /// as long as the store is up. A refused statement is answered with the
     /// store's words kept out (rule 53), and this is where a test reads them.
@@ -387,9 +382,8 @@ impl Dolt {
         // exposed by it — the listener is loopback and the account has no
         // password to leak — and inventing a second account would be
         // ceremony over a socket only this process reaches.
-        let server = server_url(port);
         let pool = Self::once_answering(
-            &format!("{server}/{DATABASE}"),
+            &format!("{}/{DATABASE}", server_url(port)),
             &mut child,
             &stderr,
             acquire_within,
@@ -400,8 +394,6 @@ impl Dolt {
         Ok(Dolt {
             child,
             pool,
-            server,
-            port,
             stderr,
         })
     }
@@ -910,46 +902,9 @@ impl Dolt {
         Ok((store, applied))
     }
 
-    /// A pool onto a database of its own on this server, created if needed.
-    ///
-    /// **For tests that need isolation from each other**, which is a real need
-    /// rather than a convenience: two contract cases sharing one database
-    /// would let one case's rows satisfy another's assertions. Production uses
-    /// [`pool`](Self::pool) and the one database.
-    pub async fn database(&self, name: &str) -> Result<MySqlPool, StartError> {
-        self.database_with(name, 4).await
-    }
-
-    /// [`database`](Self::database) with a pool of this many connections, for a
-    /// case about what a caller does when it holds all of them.
-    pub async fn database_with(
-        &self,
-        name: &str,
-        max_connections: u32,
-    ) -> Result<MySqlPool, StartError> {
-        sqlx::query(AssertSqlSafe(format!(
-            "CREATE DATABASE IF NOT EXISTS `{name}`"
-        )))
-        .execute(&self.pool)
-        .await
-        .map_err(|e| StartError::Spawn(e.to_string()))?;
-        MySqlPoolOptions::new()
-            .max_connections(max_connections)
-            .connect(&format!("{}/{name}", self.server))
-            .await
-            .map_err(|e| StartError::Spawn(e.to_string()))
-    }
-
     /// The connection pool, for the two adapters that speak to this store.
     pub fn pool(&self) -> &MySqlPool {
         &self.pool
-    }
-
-    /// **The port this store serves on.** A test's start replaces a port another
-    /// server took, so a caller that hands the port to a second consumer reads it
-    /// here and not from the number it asked for.
-    pub fn port(&self) -> u16 {
-        self.port
     }
 
     /// **Wait for the server's process to end**, however it ends. Nothing starts

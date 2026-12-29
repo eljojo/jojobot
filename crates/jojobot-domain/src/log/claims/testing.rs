@@ -3,6 +3,15 @@
 use super::*;
 
 impl State {
+    /// The state after `events`, from nothing.
+    pub fn replay<'a>(events: impl IntoIterator<Item = &'a Event<ClaimEvent>>) -> Self {
+        let mut state = Self::default();
+        for event in events {
+            state.apply(event);
+        }
+        state
+    }
+
     /// **Where in the log each write of one key of a thing sits**, oldest first.
     pub fn write_positions(&self, subject: &ObjectId, key: &KeyId) -> Vec<Position> {
         self.streams

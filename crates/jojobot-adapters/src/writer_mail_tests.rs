@@ -214,7 +214,7 @@ async fn a_delivery_is_oldest_first_inside_one_second() {
 async fn notes_at_the_budget_are_kept_whole() {
     let world = world().await;
     let posted = world.mail.leave(message("bot:beta", "bot:alpha")).await;
-    let notes = "x".repeat(jojobot_domain::mailbox::NOTES_BUDGET);
+    let notes = "x".repeat(jojobot_domain::text::OUTCOME_NOTES.budget);
 
     world.mail.finish(&posted.id, Some(&notes)).await;
 

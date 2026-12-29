@@ -2,6 +2,8 @@
 
 mod build;
 pub use build::*;
+mod short;
+pub use short::guard_fit;
 
 /// **Whether an answer refuses under the word `code`** and says each of `words`.
 pub trait SaysNo {

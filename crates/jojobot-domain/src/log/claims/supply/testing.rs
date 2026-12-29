@@ -52,3 +52,13 @@ pub fn reconcile_shipped_declarations(
     events.retain(|event| matches!(event.payload, ClaimEvent::TypeDeclared { .. }));
     events
 }
+
+impl Build {
+    /// These records with the kinds this build ships and no type.
+    pub fn of(supplied: Provisions) -> Self {
+        Build {
+            supplied,
+            declarations: kinds::shipped_declarations(),
+        }
+    }
+}

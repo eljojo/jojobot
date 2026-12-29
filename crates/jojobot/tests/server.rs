@@ -70,7 +70,8 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
     // …and with the vocabulary it ships, for the same reason: a caller asking
     // for a shipped type on a real instance finds one there.
-    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
+    let shipped = jojobot_mcp::seed::shipped_types();
+    let _ = state.writes.declare_types(shipped).await;
     let ct = CancellationToken::new();
     let app = build(state, ct.child_token());
     let shutdown = ct.clone();

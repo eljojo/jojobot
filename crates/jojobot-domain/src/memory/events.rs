@@ -147,36 +147,6 @@ pub struct ClaimWrite {
     pub stands_for: Option<Vec<FactAddress>>,
 }
 
-impl ClaimWrite {
-    /// **This write, read off a claim as it stands.** The whole claim is what a
-    /// write carries, so a store appending one has nothing to choose.
-    ///
-    /// **The moment is handed in rather than read here**, because this stays a
-    /// function of its arguments: a store stamps the write it is appending, and
-    /// a store reading one back hands over what it kept.
-    pub fn of(fact: &Fact, ordinal: usize, written_at: Option<jiff::Timestamp>) -> Self {
-        ClaimWrite {
-            ordinal,
-            written_at,
-            session: None,
-            bot: None,
-            content: fact.content.clone(),
-            details: fact.details.clone(),
-            provenance: fact.provenance,
-            standing: fact.standing,
-            status: fact.status,
-            recorded_at: fact.recorded_at,
-            attributes: fact.attributes.clone(),
-            edge: fact.edge.clone(),
-            derived_from: fact.derived_from.clone(),
-            receipt: fact.receipt.clone(),
-            app_stamp: fact.app_stamp.clone(),
-            refs: Some(fact.refs.clone()),
-            stands_for: Some(fact.stands_for.clone()),
-        }
-    }
-}
-
 /// **What a retraction leaves behind: two rows, and both come back.**
 ///
 /// The marked record and the account of why it was marked are one answer,
@@ -233,14 +203,4 @@ pub enum Guarded<T> {
         /// What the guard found, strongest first.
         candidates: Vec<guard::EntityMatch>,
     },
-}
-
-impl<T> Guarded<T> {
-    /// The written record, or `None` if the guard blocked the write.
-    pub fn written(self) -> Option<T> {
-        match self {
-            Guarded::Written(v) => Some(v),
-            Guarded::Blocked { .. } => None,
-        }
-    }
 }

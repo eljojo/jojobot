@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::super::prepare::numbering;
 use super::*;
 use crate::memory::numbered::{Member, Numbered, Numbering};
+use crate::memory::search::{RankedPage, SearchQuery};
 use crate::memory::{
     EntityVersion, FactId, FieldAges, FieldBacking, FieldWrite, FormerHandle, KeyTrails,
 };
@@ -39,6 +40,13 @@ fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
 }
 
 impl Reads {
+    /// **What a question finds in the words of the memory**, the best first, and how much of it
+    /// there is.
+    pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
+        let view = self.now();
+        self.words.at(&view).0.page(&view, query)
+    }
+
     /// The claims of a thing that nothing maps yet.
     pub fn unmapped_claims(&self, entity: &EntityId) -> Vec<memory::unmapped::UnmappedClaim> {
         self.lent(|state| {

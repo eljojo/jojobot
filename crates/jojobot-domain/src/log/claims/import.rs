@@ -125,5 +125,8 @@ mod importer;
 #[cfg(any(test, feature = "testing"))]
 pub use importer::*;
 
+#[cfg(any(test, feature = "testing"))]
+mod write_origin;
+
 #[cfg(test)]
 mod tests;

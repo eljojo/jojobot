@@ -186,17 +186,6 @@ pub fn shipped_types() -> Vec<DeclaredType> {
     ]
 }
 
-/// Declare the types this build ships into a case's memory. A boot declares them in
-/// the comparison of the log with what the build ships.
-#[cfg(any(test, feature = "testing"))]
-pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError> {
-    let types = shipped_types();
-    for declared in &types {
-        writes.declare_type(declared.clone(), None).await?;
-    }
-    Ok(types.len())
-}
-
 /// **The types a store holds a `must` for.** No write is refused by a type's rule
 /// (rules 634 and 636). A store written before that, or an upgraded one, can still
 /// hold some, and the boot says so once.
@@ -422,12 +411,9 @@ mod tests {
     #[tokio::test]
     async fn a_fresh_instance_arrives_with_the_types_the_software_ships() {
         let (memory, _) = ports();
-        assert_eq!(
-            ensure_shipped_types(&writes_for(&memory))
-                .await
-                .expect("the store takes"),
-            5
-        );
+        assert_eq!(shipped_types().len(), 5);
+        let declared = writes_for(&memory).declare_types(shipped_types()).await;
+        declared.expect("the store takes");
 
         // **`admits` holds a reference and names no kind**, so what a pass gets
         // somebody into is not fixed to one kind of thing. The two dates are
@@ -548,9 +534,8 @@ mod tests {
             .await
             .expect("the software declares its own types");
 
-        ensure_shipped_types(&writes_for(&memory))
-            .await
-            .expect("the store takes");
+        let declared = writes_for(&memory).declare_types(shipped_types()).await;
+        declared.expect("the store takes");
 
         assert_eq!(
             spelled(&stored(&memory, "entitlement").await),

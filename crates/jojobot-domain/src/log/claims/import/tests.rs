@@ -11,7 +11,6 @@ use crate::log::claims::{ClaimBody, FieldValue, MovedRecord, ObjectSnapshot, Rev
 use crate::memory::merge;
 use crate::memory::owned::{Provision, Provisions};
 use crate::memory::types::DeclaredType;
-use crate::memory::write_origin;
 use crate::memory::{Entity, EntityId, EntityKind, WriteClass};
 use crate::memory::{FactId, FactStatus, KeyWrite, RETRACTS};
 

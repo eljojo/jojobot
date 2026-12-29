@@ -597,7 +597,8 @@ fn a_test_is_licensed_by_the_declaration_of_the_kind() {
         ("status != done", "person", true),
         ("status = now", "person", true),
     ] {
-        let read = expression::parse(text, jiff::civil::date(2026, 2, 1)).expect("it reads");
+        let read =
+            expression::testing::parse(text, jiff::civil::date(2026, 2, 1)).expect("it reads");
         let judged = read.validate(&KindSet::shipped(), &declared, Some(kind));
         assert_eq!(judged.is_ok(), licensed, "{text} on a {kind}");
     }

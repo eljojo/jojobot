@@ -58,16 +58,6 @@ pub struct Build {
     pub declarations: Vec<DeclaredType>,
 }
 
-impl Build {
-    /// These records with the kinds this build ships and no type.
-    pub fn of(supplied: Provisions) -> Self {
-        Build {
-            supplied,
-            declarations: kinds::shipped_declarations(),
-        }
-    }
-}
-
 /// **What a start has to write**, and what it leaves alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Differences {

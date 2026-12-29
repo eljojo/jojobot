@@ -6,9 +6,9 @@
 //! writer, the run and the app mark cannot disagree about which write they
 //! describe (rule 598).
 
-use super::EntityId;
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
+use crate::memory::EntityId;
 
 /// **What the claim write that carried a key write kept**, as a store reads it
 /// off that one row.

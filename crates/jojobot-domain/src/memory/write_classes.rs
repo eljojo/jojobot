@@ -44,18 +44,6 @@ impl WriteClass {
             WriteClass::Stays => "stays",
         }
     }
-
-    /// The class a stored token names. An unknown token reads as `Legacy`, the
-    /// class every write had before one was kept, so a row this build cannot
-    /// read still reaches its thing as it always did.
-    pub fn from_token(token: &str) -> WriteClass {
-        match token {
-            "own" => WriteClass::Own,
-            "sets" => WriteClass::Sets,
-            "stays" => WriteClass::Stays,
-            _ => WriteClass::Legacy,
-        }
-    }
 }
 /// **Whether a write of this class reaches its thing.** The one reading the fold,
 /// the history of a key and the backing of a value all go through. A key written as an own field after own fields stopped

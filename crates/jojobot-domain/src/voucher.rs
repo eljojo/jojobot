@@ -74,13 +74,6 @@ impl VoucherState {
             VoucherState::Void => "void",
         }
     }
-
-    /// The state a stored word names, exactly. A word that is none is no state.
-    pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|state| state.as_token() == token)
-    }
 }
 
 /// The right of the root voucher: the one the operator's code grants to a
@@ -176,18 +169,11 @@ mod tests {
         }
     }
 
-    /// **Each state is a word that reads back as itself, and nothing else is a
-    /// state.** Five states, no more: a sixth is a decision.
+    /// Five states, no more: a sixth is a decision.
     #[test]
-    fn every_state_reads_back_and_a_stray_word_is_none() {
-        assert_eq!(VoucherState::ALL.len(), 5);
-        for state in VoucherState::ALL {
-            assert_eq!(VoucherState::from_token(state.as_token()), Some(state));
-        }
-        let words: Vec<&str> = VoucherState::ALL.map(VoucherState::as_token).to_vec();
+    fn a_voucher_stands_in_one_of_five_states() {
+        let words = VoucherState::ALL.map(VoucherState::as_token);
         assert_eq!(words, ["issued", "held", "escrow", "spent", "void"]);
-        assert_eq!(VoucherState::from_token("Held"), None);
-        assert_eq!(VoucherState::from_token("expired"), None);
     }
 
     /// **A voucher is written whole, under the six keys, and the root has no

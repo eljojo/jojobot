@@ -25,21 +25,6 @@ fn refuse_forged(text: &[&str]) -> Result<(), MemoryError> {
     mention::forged_refusal(text).map_or(Ok(()), |told| Err(no_entry_to_keep(told)))
 }
 
-/// **The text as the chronology reads it back once it is stored.** A mention in
-/// it is resolved on the way in and rendered on the way out, so a handle that
-/// names nothing reads back as `@handle (no such handle)` and a handle renamed
-/// since reads back as the new one: the words come back different from the words
-/// sent. A caller that must recognise an entry it wrote compares with this, made
-/// of the two steps the session verbs take on a write and on a read.
-pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, MemoryError> {
-    reads.lent(|claims| {
-        let kinds = claims.kind_set();
-        let stored = mention::resolved(&kinds, text, &Written(claims))
-            .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })?;
-        Ok(mention::rendered(&kinds, &stored, claims))
-    })
-}
-
 /// **The text as it is stored**: each mention resolved to the badge its row wears.
 pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, MemoryError> {
     refuse_forged(&[text])?;

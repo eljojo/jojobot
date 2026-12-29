@@ -161,11 +161,6 @@ impl Writer {
         self.queue(work, true)
     }
 
-    /// Wait for the writes accepted so far.
-    pub async fn drain(&self) {
-        self.queued(Box::pin(async {})).await;
-    }
-
     /// **Why the server has to end**, when it has to.
     pub async fn ended(&self) -> String {
         let mut ended = self.0.ended.subscribe();

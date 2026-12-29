@@ -449,13 +449,13 @@ async fn a_batch_receipt_holds_the_notes_as_stored_and_says_when_they_were_cut()
     let third = post(&jojobot, "otto", "gamma", None).await;
     read_everything(&jojobot, "otto").await;
 
-    let over = "n".repeat(jojobot_domain::mailbox::NOTES_BUDGET + 1);
+    let over = "n".repeat(jojobot_domain::text::OUTCOME_NOTES.budget + 1);
     let cut = close_many(&jojobot, "otto", &[&first, &second], Some(&over)).await;
     for id in [&first, &second] {
         let stored = held(&jojobot, id).await.notes.expect("the note is kept");
         assert_eq!(
             stored.chars().count(),
-            jojobot_domain::mailbox::NOTES_BUDGET,
+            jojobot_domain::text::OUTCOME_NOTES.budget,
             "cut to the budget"
         );
         assert_eq!(

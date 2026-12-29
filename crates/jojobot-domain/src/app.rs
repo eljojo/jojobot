@@ -407,16 +407,6 @@ pub enum AppOutcome {
     Conflict,
 }
 
-impl AppOutcome {
-    /// The event and its first claim, when this call wrote them.
-    pub fn landed(self) -> Option<(crate::memory::Entity, crate::memory::Fact)> {
-        match self {
-            AppOutcome::Landed(landed) => landed.written(),
-            AppOutcome::Repeat(_) | AppOutcome::Conflict => None,
-        }
-    }
-}
-
 /// **What an app sends to record a deploy event.** Every value has a fixed
 /// shape and none is free text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,26 +429,6 @@ pub struct AuthorizedWrite {
 }
 
 impl AuthorizedWrite {
-    /// The app that sends it.
-    pub fn app(&self) -> &AppId {
-        &self.app
-    }
-
-    /// The thread the event goes under.
-    pub fn thread(&self) -> &EntityId {
-        &self.thread
-    }
-
-    /// The attempt id.
-    pub fn attempt_id(&self) -> &RequestId {
-        &self.attempt_id
-    }
-
-    /// The keys and values, all judged.
-    pub fn fields(&self) -> &BTreeMap<String, String> {
-        &self.fields
-    }
-
     /// **A digest of what the app sent**, the keys and their values in key
     /// order. The attempt id is left out: it is the key of the attempt, and the
     /// digest answers whether a repeat of the attempt sent the same body.
@@ -651,8 +621,8 @@ mod tests {
             &event(&[("commit", "abc1234"), ("host", "host-alpha")]),
         )
         .expect("inside the grant");
-        assert_eq!(write.thread().as_str(), "thread:deploys-alpha");
-        assert_eq!(write.app().as_str(), "springfield-ci");
+        assert_eq!(write.thread.as_str(), "thread:deploys-alpha");
+        assert_eq!(write.app.as_str(), "springfield-ci");
         assert_eq!(
             write.content(),
             "Deploy event: commit abc1234, host host-alpha"

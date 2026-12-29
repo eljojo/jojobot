@@ -190,11 +190,6 @@ pub struct Override<'a> {
 }
 
 impl<'a> Override<'a> {
-    /// No override: the call is the first one, or a call that expects no refusal.
-    pub fn none() -> Self {
-        Self::default()
-    }
-
     /// A token and a reason, either of them absent.
     pub fn new(token: Option<&'a str>, reason: Option<&'a str>) -> Self {
         Self { token, reason }
@@ -730,28 +725,6 @@ fn collision(handle: &EntityId, matches: &[EntityMatch]) -> Collision {
     }
 }
 
-/// The guard's decision on a write that names an entity.
-///
-/// **`override_token` is the token THIS refusal minted, handed back** (rule
-/// 75). It clears fuzzy suspicion and **never an exact handle collision**: two
-/// entities cannot share a handle, so that case is re-slug-or-confirm, always
-/// (rule 61).
-///
-/// A boolean asserts nothing here: a caller can send one on a first call,
-/// having seen no refusal at all, which puts the override in the hands of
-/// exactly the callers it is meant to slow down. A token is unguessable and
-/// specific to one collision, so passing it back is evidence the caller read
-/// what it is overriding.
-pub fn decide(
-    handle: &EntityId,
-    labels: &[&str],
-    index: &[Entity],
-    override_token: Option<&str>,
-    override_reason: Option<&str>,
-) -> Decision {
-    decide_under(handle, labels, None, index, override_token, override_reason)
-}
-
 /// **Whether a token and a reason lift this refusal** (rule 498). The token
 /// must be the one THIS refusal minted. A refusal that rests on the name alone
 /// ([`MatchReason::needs_a_reason`]) also takes a reason, and a reason that is
@@ -773,7 +746,20 @@ fn lifted(
     !owed || override_reason.is_some_and(|reason| !reason.trim().is_empty())
 }
 
-/// [`decide`] for a write that also says what it sits under: a creation, or a
+/// The guard's decision on a write that names an entity.
+///
+/// **`override_token` is the token THIS refusal minted, handed back** (rule
+/// 75). It clears fuzzy suspicion and **never an exact handle collision**: two
+/// entities cannot share a handle, so that case is re-slug-or-confirm, always
+/// (rule 61).
+///
+/// A boolean asserts nothing here: a caller can send one on a first call,
+/// having seen no refusal at all, which puts the override in the hands of
+/// exactly the callers it is meant to slow down. A token is unguessable and
+/// specific to one collision, so passing it back is evidence the caller read
+/// what it is overriding.
+///
+/// The write also says what it sits under: a creation, or a
 /// rename that keeps or changes the parent. Entries of a dated series under one
 /// parent are not near-misses of each other (see [`screen_under`]).
 pub fn decide_under(
@@ -889,6 +875,17 @@ pub fn override_token(handle: &EntityId, matches: &[EntityMatch]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`decide_under`] for a thing under nothing.
+    fn decide(
+        handle: &EntityId,
+        labels: &[&str],
+        index: &[Entity],
+        override_token: Option<&str>,
+        override_reason: Option<&str>,
+    ) -> Decision {
+        decide_under(handle, labels, None, index, override_token, override_reason)
+    }
 
     /// Levenshtein edit distance, iterative two-row — no allocation per cell, no
     /// recursion. Compares by `char`, so a multi-byte name doesn't score by bytes.

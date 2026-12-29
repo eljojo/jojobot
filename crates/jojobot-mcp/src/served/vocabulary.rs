@@ -321,7 +321,7 @@ async fn no_agent_facing_text_says_a_kind_holds_a_thing_to_nothing() {
         for key in required {
             let mut after = before.clone();
             after.remove(key);
-            let refusal = jojobot_domain::memory::guard_fit(token, &before, &after, &declared)
+            let refusal = jojobot_domain::testing::guard_fit(token, &before, &after, &declared)
                 .expect_err(&format!("dropping `{key}` off a {token} is refused"))
                 .to_string();
             assert!(
@@ -1009,8 +1009,8 @@ async fn no_served_description_repeats_a_paragraph() {
 /// only asserted a refusal would pass on a build where a type still governs.
 #[test]
 fn the_orientation_says_a_kind_holds_a_thing_and_a_type_does_not() {
-    use jojobot_domain::memory::guard_fit;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+    use jojobot_domain::testing::guard_fit;
     use std::collections::BTreeMap;
 
     let pet = DeclaredType::new("pet", vec![Field::required("species", ValueType::Text)]);

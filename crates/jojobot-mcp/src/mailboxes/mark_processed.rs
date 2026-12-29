@@ -9,6 +9,7 @@ use super::read_mailbox::{nobody_asks, not_a_bot};
 use super::*;
 use crate::answer::compose::Answer;
 use jojobot_domain::log::mail::Transition;
+use jojobot_domain::mailbox::MessageEventKind;
 
 /// The most messages one call closes.
 const MOST_IDS: usize = 200;
@@ -169,7 +170,7 @@ impl Jojobot {
                         aside.id.as_str(),
                         crate::changed::STATE,
                         Some(from.as_token()),
-                        Some(mailbox::QUARANTINE_STATE_TOKEN),
+                        Some(MessageEventKind::Quarantined.as_token()),
                     );
                     Ok(Answer::new(
                         quarantine_receipt_json(&aside),
@@ -313,7 +314,7 @@ fn quarantine_receipt_json(quarantined: &mailbox::Quarantined) -> serde_json::Va
     serde_json::json!({
         "id": quarantined.id.as_str(),
         "mailbox": box_name(&quarantined.owner),
-        "state": mailbox::QUARANTINE_STATE_TOKEN,
+        "state": MessageEventKind::Quarantined.as_token(),
         "quarantined_by": box_name(&quarantined.owner),
         "quarantine_reason": quarantined.reason,
         "quarantined_at": quarantined.at.to_string(),

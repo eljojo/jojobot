@@ -195,21 +195,6 @@ pub fn decode(bytes: &[u8]) -> Result<Member, CodecError> {
     }
 }
 
-/// **One family's event, out of a log that holds every family's.** Another family's kind is
-/// left to its own reader and gives `None`.
-pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<Event<P>>, CodecError> {
-    #[derive(Deserialize)]
-    struct Named {
-        event_kind: String,
-    }
-    let named: Named =
-        serde_json::from_slice(bytes).map_err(|error| unreadable(P::FAMILY, "unnamed", error))?;
-    if !named.event_kind.starts_with(P::FAMILY) {
-        return Ok(None);
-    }
-    Ok(P::of(decode(bytes)?))
-}
-
 fn unreadable(family: &'static str, kind: &str, why: impl std::fmt::Display) -> CodecError {
     CodecError::Unreadable {
         family,
@@ -386,6 +371,11 @@ fn before(kind: &str, value: Value) -> Result<(&str, Value), serde_json::Error> 
     };
     Ok(("LedgerRequestCommitted", commit))
 }
+
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub use testing::decode_own;
 
 #[cfg(test)]
 pub(crate) mod tests;

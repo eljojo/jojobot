@@ -8,14 +8,35 @@ use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{Letter, MailEvent, Post, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
-use jojobot_domain::mailbox::{MessageState, StateCounts, box_name};
+use jojobot_domain::mailbox::{MessageEventKind, MessageState, StateCounts, box_name};
 use jojobot_domain::memory::testing::resolve_handle;
 use jojobot_domain::memory::{EntityId, mention};
+use jojobot_domain::session::RetiredBy;
 use jojobot_domain::testing::SaysNo;
 use sqlx::{Column, Row};
 use std::collections::BTreeMap;
 
 type RawRow = BTreeMap<String, Option<String>>;
+
+/// The state an old row names.
+fn state_named(word: &str) -> Option<MessageState> {
+    let states = [
+        MessageState::New,
+        MessageState::Read,
+        MessageState::Processed,
+    ];
+    states.into_iter().find(|state| state.as_token() == word)
+}
+
+/// The change an old history row names.
+fn change_named(word: &str) -> Option<MessageEventKind> {
+    let changes = [
+        MessageEventKind::Read,
+        MessageEventKind::Processed,
+        MessageEventKind::Quarantined,
+    ];
+    changes.into_iter().find(|change| change.as_token() == word)
+}
 
 /// The mail tables as the store holds them.
 #[derive(Debug, PartialEq)]
@@ -218,7 +239,12 @@ fn recorded_answers_hold(live: Post<'_>, state: &State, fixture: &str) {
             .into_iter()
             .filter_map(|letter| state.state_of(letter))
         {
-            counts.add(held);
+            match held {
+                MessageState::New => counts.new += 1,
+                MessageState::Read => counts.read += 1,
+                MessageState::Processed => counts.processed += 1,
+                MessageState::Superseded => counts.superseded += 1,
+            }
         }
         for (key, actual) in [
             ("new", counts.new),
@@ -493,20 +519,18 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
         for row in messages {
             let card = row["id"].as_deref().unwrap();
             let readable = row["sender"].as_deref().and_then(&sender_of).is_some();
-            let stored_state = row["state"]
-                .as_deref()
-                .and_then(jojobot_domain::mailbox::MessageState::from_token);
-            let replaced = stored_state == Some(jojobot_domain::mailbox::MessageState::New)
+            let stored_state = row["state"].as_deref().and_then(state_named);
+            let replaced = stored_state == Some(MessageState::New)
                 && before.messages.iter().any(|other| {
                     other["supersedes"].as_deref() == Some(card)
                         && other["state"].as_deref() != Some("quarantined")
                         && other["sender"].as_deref().and_then(&sender_of).is_some()
                 });
             let class = match (readable, stored_state, replaced) {
-                (true, Some(jojobot_domain::mailbox::MessageState::New), false) => 0,
-                (true, Some(jojobot_domain::mailbox::MessageState::Read), _) => 1,
-                (true, Some(jojobot_domain::mailbox::MessageState::Processed), _) => 2,
-                (true, Some(jojobot_domain::mailbox::MessageState::New), true) => 3,
+                (true, Some(MessageState::New), false) => 0,
+                (true, Some(MessageState::Read), _) => 1,
+                (true, Some(MessageState::Processed), _) => 2,
+                (true, Some(MessageState::New), true) => 3,
                 _ => 4,
             };
             counts[class] += 1;
@@ -666,19 +690,15 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                 .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
                 .map(|event| jojobot_domain::mailbox::MessageEvent {
                     ordinal: event["ordinal"].as_ref().unwrap().parse().unwrap(),
-                    kind: jojobot_domain::mailbox::MessageEventKind::from_token(
-                        event["kind"].as_deref().unwrap(),
-                    )
-                    .expect("the recorded history kind is known"),
+                    kind: change_named(event["kind"].as_deref().unwrap())
+                        .expect("the recorded history kind is known"),
                     at: event["at"].as_ref().unwrap().parse().unwrap(),
                     by_session: event["by_session"].clone(),
                     by_box: event["by_box"]
                         .clone()
                         .expect("the recorded change names its box"),
-                    prior_state: jojobot_domain::mailbox::MessageState::from_token(
-                        event["prior_state"].as_deref().unwrap_or("new"),
-                    )
-                    .expect("the recorded prior state is known"),
+                    prior_state: state_named(event["prior_state"].as_deref().unwrap_or("new"))
+                        .expect("the recorded prior state is known"),
                     notes: event["notes"].clone(),
                     reason: event["reason"].clone(),
                 })
@@ -1108,7 +1128,13 @@ async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
         let expected_window = if closed { None } else { stored_window };
         assert_eq!(window(&new.window), expected_window, "{}", old.card);
         assert_eq!(
-            new.ended.map(|(by, at)| (by.as_token().to_string(), at)),
+            new.ended.map(|(by, at)| {
+                let word = match by {
+                    RetiredBy::Resumed => "resumed",
+                    RetiredBy::Wrapped => "wrapped",
+                };
+                (word.to_string(), at)
+            }),
             old.retired.clone().map(|(_, by, at)| (by, at)),
             "{}",
             old.card

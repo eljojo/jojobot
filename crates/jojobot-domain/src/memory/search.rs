@@ -247,13 +247,6 @@ pub enum Found {
 }
 
 impl Hit {
-    pub fn thing(&self) -> Option<&Entity> {
-        match &self.found {
-            Found::Thing(thing) => Some(thing),
-            _ => None,
-        }
-    }
-
     pub fn claim(&self) -> Option<&Fact> {
         match &self.found {
             Found::Claim(claim) => Some(claim),

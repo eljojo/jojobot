@@ -2,15 +2,6 @@
 
 use super::*;
 
-pub fn guard_fit(
-    kind: &str,
-    before: &BTreeMap<String, String>,
-    after: &BTreeMap<String, String>,
-    declared: &[types::DeclaredType],
-) -> Result<(), MemoryError> {
-    guard_fit_resolved(kind, before, after, declared, &BTreeMap::new(), &[])
-}
-
 /// Validate an edge before it is written: the object's id grammar, then the
 /// shape's kind rule.
 ///

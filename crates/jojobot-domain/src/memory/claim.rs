@@ -459,19 +459,6 @@ impl Provenance {
             Provenance::Inference => "inference",
         }
     }
-
-    /// Parse a `provenance` cell. Only the exact `testimony` token yields
-    /// testimony; everything else — the default, a blank cell, an unknown
-    /// value — is inference. This is deliberately lenient and one-directional:
-    /// a garbled cell degrades to the *less*-trusted class, never up to
-    /// testimony, and no fact is ever dropped.
-    pub fn from_token(cell: &str) -> Self {
-        match cell.trim() {
-            "testimony" => Provenance::Testimony,
-            "observation" => Provenance::Observation,
-            _ => Provenance::Inference,
-        }
-    }
 }
 
 /// **How sure anyone is of a claim.** [`Provenance`] answers who backs it;
@@ -512,19 +499,6 @@ impl Standing {
         match self {
             Standing::Settled => "settled",
             Standing::Open => "open",
-        }
-    }
-
-    /// Read a standing back **in the light of the claim's provenance**: an
-    /// absent cell means what that claim meant before the column existed, so
-    /// a record from an earlier era keeps saying what it always said without
-    /// being rewritten. A garbled value degrades to `open`, never toward a
-    /// claim being more settled than the record can vouch for.
-    pub fn parse(cell: &str, provenance: Provenance) -> Self {
-        match cell.trim() {
-            "" => Standing::default_for(provenance),
-            "settled" => Standing::Settled,
-            _ => Standing::Open,
         }
     }
 
@@ -794,26 +768,6 @@ impl FactStatus {
         match self {
             FactStatus::Active => "active",
             FactStatus::Archived => "archived",
-        }
-    }
-
-    /// Parse a `status` cell. Lenient in one direction only: a blank or garbled
-    /// cell reads as active rather than dropping the fact — but a fact is never
-    /// *promoted* out of archived by a bad cell, because that token is matched
-    /// exactly.
-    ///
-    /// The retired **`superseded`**, **`retracted`** and **`negated`** tokens
-    /// all map to archived. Rows carrying any of them are on disk — a real
-    /// store's own migration backfills them too, but a read must not depend
-    /// on a backfill having run — and removing a variant must not hard-fail a
-    /// read any more than adding one may: the behaviour that mattered —
-    /// excluded from a default search — is the same, and the row is
-    /// rewritten in the current spelling on its next touch (lazy migration,
-    /// no sweep).
-    pub fn from_token(cell: &str) -> Self {
-        match cell.trim() {
-            "archived" | "superseded" | "retracted" | "negated" => FactStatus::Archived,
-            _ => FactStatus::Active,
         }
     }
 }

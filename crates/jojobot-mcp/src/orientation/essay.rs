@@ -684,7 +684,12 @@ mod tests {
         ]
         .map(Provenance::as_token);
         let edge_tokens = EdgeShape::ALL.map(EdgeShape::as_token);
-        let mailbox_state_tokens = MessageState::ALL.map(MessageState::as_token);
+        let mailbox_state_tokens = [
+            MessageState::New,
+            MessageState::Read,
+            MessageState::Processed,
+        ]
+        .map(MessageState::as_token);
 
         let guarded = provenance_tokens
             .iter()

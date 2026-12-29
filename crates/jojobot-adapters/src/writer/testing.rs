@@ -3,6 +3,11 @@
 use super::*;
 
 impl Writer {
+    /// Wait for the writes accepted so far.
+    pub async fn drain(&self) {
+        self.queued(Box::pin(async {})).await;
+    }
+
     /// How many jobs the queue took so far.
     pub fn submitted_jobs(&self) -> usize {
         self.0.queued.load(std::sync::atomic::Ordering::SeqCst)

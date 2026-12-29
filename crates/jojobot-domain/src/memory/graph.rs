@@ -636,18 +636,6 @@ pub struct GraphQuery {
 }
 
 impl GraphQuery {
-    /// The query for one entity's facts — what this verb answered before it
-    /// could walk, and still the commonest thing asked of it.
-    pub fn subject(subject: EntityId) -> Self {
-        GraphQuery {
-            select: Selection {
-                subject: Some(subject),
-                ..Selection::default()
-            },
-            ..GraphQuery::default()
-        }
-    }
-
     /// **Whether the question says what it is about.** One that does not asks for the whole
     /// store, and it is also what a caller who named only a claim to trace has sent.
     pub fn narrows(&self) -> bool {

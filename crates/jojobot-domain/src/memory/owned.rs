@@ -216,10 +216,6 @@ impl Provisions {
     pub fn extend(&mut self, more: Vec<Provision>) {
         self.0.extend(more);
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 // ── the operator's name and aliases, laid over a record the build supplies ─────

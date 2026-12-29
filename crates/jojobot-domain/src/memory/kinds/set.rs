@@ -16,17 +16,6 @@ impl KindSet {
         KindSet(std::sync::Arc::new(held))
     }
 
-    /// **The kinds this build ships and nothing else**, for a case that judges a
-    /// handle against a store that was seeded and declared no kind of its own.
-    pub fn shipped() -> Self {
-        KindSet(std::sync::Arc::new(
-            super::SHIPPED
-                .iter()
-                .map(|token| (token.to_string(), Origin::Shipped))
-                .collect(),
-        ))
-    }
-
     /// **The declarations this set holds**, each kind with its origin.
     pub fn declared(&self) -> Vec<(String, Origin)> {
         self.0.as_ref().clone()

@@ -248,9 +248,6 @@ impl<T: Clone> SharedList<T> {
     pub fn get(&self, at: usize) -> Option<&T> {
         self.0.get(at).map(|value| &**value)
     }
-    pub fn first(&self) -> Option<&T> {
-        self.get(0)
-    }
     pub fn last(&self) -> Option<&T> {
         self.0.last().map(|value| &**value)
     }

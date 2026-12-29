@@ -167,26 +167,6 @@ pub enum RetiredBy {
     Wrapped,
 }
 
-impl RetiredBy {
-    /// The word the store keeps for this reason.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            RetiredBy::Resumed => "resumed",
-            RetiredBy::Wrapped => "wrapped",
-        }
-    }
-
-    /// The reason a stored word names, or nothing for a word this build did not
-    /// write.
-    pub fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "resumed" => Some(RetiredBy::Resumed),
-            "wrapped" => Some(RetiredBy::Wrapped),
-            _ => None,
-        }
-    }
-}
-
 /// **How long a note of a minted run is kept when the run never writes.** Seven
 /// days is the window in which a run that stopped is still offered back at a
 /// boot; a run that never wrote has nothing to offer past it, and a caller that
@@ -245,13 +225,6 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    /// Every state, in funnel order.
-    pub const ALL: [SessionState; 3] = [
-        SessionState::Active,
-        SessionState::Wrapped,
-        SessionState::Abandoned,
-    ];
-
     /// The wire token — and the column's title on the board.
     pub fn as_token(self) -> &'static str {
         match self {
@@ -259,13 +232,6 @@ impl SessionState {
             SessionState::Wrapped => "wrapped",
             SessionState::Abandoned => "abandoned",
         }
-    }
-
-    /// Parse a state token. Strict, for the reason a message state is: a column
-    /// title jojobot doesn't recognize is not a state, and guessing one would
-    /// file a session in a lifecycle stage nobody chose.
-    pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.as_token() == token.trim())
     }
 
     /// Whether this state is an end. **A closed session takes no more entries**,
@@ -992,24 +958,12 @@ mod tests {
         );
     }
 
+    /// The states of a run, in the words a reader is served.
     #[test]
-    fn the_three_states_round_trip_and_the_set_is_closed() {
-        for state in SessionState::ALL {
-            assert_eq!(SessionState::from_token(state.as_token()), Some(state));
-        }
-        assert_eq!(SessionState::ALL.len(), 3, "three columns, no more");
-        for unknown in ["done", "Active", "", "open", "closed"] {
-            assert_eq!(
-                SessionState::from_token(unknown),
-                None,
-                "{unknown:?} is no state"
-            );
-        }
-        // The funnel order, in the words the log keeps.
-        assert_eq!(
-            SessionState::ALL.map(|s| s.as_token()),
-            ["active", "wrapped", "abandoned"]
-        );
+    fn a_run_is_active_wrapped_or_abandoned() {
+        assert_eq!(SessionState::Active.as_token(), "active");
+        assert_eq!(SessionState::Wrapped.as_token(), "wrapped");
+        assert_eq!(SessionState::Abandoned.as_token(), "abandoned");
     }
 
     /// Both ends are ends. `wrapped` and `abandoned` differ in what they say

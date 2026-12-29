@@ -50,13 +50,6 @@ pub const MAX_DEPTH: usize = 32;
 
 const NO_INPUTS: &Bound = &BTreeMap::new();
 
-/// Read an expression into a filter tree. `today` is the asker's day, which a
-/// relative date is resolved against.
-pub fn parse(text: &str, today: Date) -> Result<Filter, MemoryError> {
-    let read = read(text, &Values::on(today))?;
-    Ok(read.filter.expect("a line with no inputs drops no term"))
-}
-
 /// **What the words of a line stand for** when it is read.
 pub struct Values<'a> {
     pub today: Date,

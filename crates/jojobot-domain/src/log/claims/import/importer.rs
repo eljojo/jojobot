@@ -9,12 +9,12 @@ use jiff::Timestamp;
 use super::super::{
     ClaimBody, ClaimEvent, FieldValue, KeyId, KindId, MovedRecord, ObjectBody, ObjectSnapshot,
 };
+use super::write_origin::{self, WriteOrigin};
 use super::{envelope, plain, record_id, supply_identity};
 use crate::log::claims::supply::bare_body;
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::merge::{self, ServedWrite};
 use crate::memory::types::DeclaredType;
-use crate::memory::write_origin::{self, WriteOrigin};
 use crate::memory::{EntityId, WriteClass};
 
 /// **A record the build supplies**, as the import is handed it. It is no row of

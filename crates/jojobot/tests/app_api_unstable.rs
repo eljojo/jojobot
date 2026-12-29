@@ -105,7 +105,8 @@ async fn serve_over(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         metrics: Some(metrics.clone()),
     };
     jojobot_mcp::seed::ensure_default_identity(&state.writes, &state.reads).await;
-    let _ = jojobot_mcp::seed::ensure_shipped_types(&state.writes).await;
+    let shipped = jojobot_mcp::seed::shipped_types();
+    let _ = state.writes.declare_types(shipped).await;
     for (handle, name) in [
         ("role:alpha", "Alpha"),
         ("work:beta", "Beta"),

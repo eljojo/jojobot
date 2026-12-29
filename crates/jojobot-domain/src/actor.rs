@@ -36,29 +36,11 @@ pub struct Attribution<'a> {
     pub app_stamp: Option<&'a AppStamp>,
 }
 
-impl<'a> Attribution<'a> {
-    /// A write by a bot, which carries no app mark.
-    pub fn bot(actor: &'a Actor) -> Self {
-        Self {
-            actor,
-            app_stamp: None,
-        }
-    }
-}
-
 impl Actor {
     /// The bot, when the actor is one.
     pub fn bot(&self) -> Option<&EntityId> {
         match self {
             Actor::Bot(bot) => Some(bot),
-            _ => None,
-        }
-    }
-
-    /// The app, when the actor is one.
-    pub fn app(&self) -> Option<&AppId> {
-        match self {
-            Actor::App(app) => Some(app),
             _ => None,
         }
     }
@@ -89,14 +71,12 @@ mod tests {
         let bot = Actor::Bot(EntityId("bot:alpha".into()));
         assert_eq!(bot.sender().as_deref(), Some("bot:alpha"));
         assert_eq!(bot.bot().map(|b| b.as_str()), Some("bot:alpha"));
-        assert!(bot.app().is_none());
 
         let app = Actor::App(app_id());
         let sender = app.sender().expect("an app sends");
         assert_eq!(sender, "app/springfield-ci");
         assert!(crate::memory::validate_shape(&EntityId(sender)).is_err());
         assert!(app.bot().is_none());
-        assert_eq!(app.app(), Some(&app_id()));
         assert_eq!(
             app,
             Actor::App(app_id()),

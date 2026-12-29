@@ -639,7 +639,7 @@ pub struct Field {
     ///
     /// ⚠️ **Which of the two a declaration ENFORCES is its owner's question.**
     /// A kind's key is checked whenever it is set and its required set is a
-    /// floor a write may not break ([`super::guard_fit`]); a type a caller
+    /// floor a write may not break ([`super::guard_fit_resolved`]); a type a caller
     /// declared governs no write at all, and both properties are read by
     /// whoever asks how a thing answers it.
     pub required: bool,
@@ -998,7 +998,7 @@ impl Match {
     ///
     /// The required set is the minimum that makes a thing that thing, so this
     /// is what a write may not take away: once a thing meets the floor, a write
-    /// that would drop it below is refused. See [`super::guard_fit`].
+    /// that would drop it below is refused. See [`super::guard_fit_resolved`].
     ///
     /// **An optional key decides nothing here, held, absent or wrong.** That is
     /// the whole of what optional means: it is welcome, it is never demanded,
@@ -1224,7 +1224,7 @@ pub const DESCRIBING_KEYS: [&str; 6] = [
 /// Everything refused here is about the DECLARATION rather than about anything
 /// answering it. No record is checked on this path, and nothing here stops a
 /// record being found. The write-time check on what a record holds lives at
-/// [`super::guard_fit`], where the thing's own fields are in hand.
+/// [`super::guard_fit_resolved`], where the thing's own fields are in hand.
 pub fn validate_type(declared: &DeclaredType) -> Result<(), MemoryError> {
     validate_type_shape(declared)
 }
