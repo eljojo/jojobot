@@ -225,6 +225,21 @@ mod tests {
         );
     }
 
+    /// Make `bot:otto` head the chart, so it holds the archive right a merge of bots takes.
+    async fn heading_the_chart(jojobot: &Jojobot) {
+        use crate::memory::testing::{capture_args, capture_ok, ensure};
+        for handle in ["bot:otto", "bot:gamma"] {
+            ensure(jojobot, handle).await;
+        }
+        let under = json!({
+            "sid": as_bot(jojobot, "assistant"),
+            "sets": {"reports_to": "bot:otto"},
+        });
+        let answer = with_args(capture_args("bot:gamma", "answers to otto"), under);
+        let landed = capture_ok(jojobot, answer).await;
+        assert_ne!(landed["status"], "blocked", "{landed}");
+    }
+
     /// **A bot cannot raise its own ceiling by merging a thing that carries
     /// one into itself.** Writing a ceiling on ANOTHER thing is allowed, and a
     /// merge folds everything the duplicate held onto the survivor. Paired
@@ -241,6 +256,7 @@ mod tests {
         for handle in ["bot:otto", "bot:milhouse", "bot:sigma", "bot:delta"] {
             ensure(&jojobot, handle).await;
         }
+        heading_the_chart(&jojobot).await;
         let landed = capture_ok(
             &jojobot,
             with_args(
@@ -661,6 +677,7 @@ mod tests {
         for handle in ["bot:otto", "bot:milhouse"] {
             ensure(&jojobot, handle).await;
         }
+        heading_the_chart(&jojobot).await;
         async fn merge(jojobot: &Jojobot, sid: &str, duplicate: &str) -> Result<Answer, McpError> {
             jojobot
                 .call(

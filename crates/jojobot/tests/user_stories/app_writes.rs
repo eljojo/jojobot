@@ -178,3 +178,43 @@ async fn an_app_makes_only_the_kinds_its_grant_names() {
     assert_eq!(status, 403, "{refused}");
     assert_eq!(thing(&s, "bot:marge").await, before);
 }
+
+/// **No call of a connected app moves the settings record.** An app has no verb that renames,
+/// merges or archives, and a creation under its handle makes nothing.
+#[tokio::test]
+async fn an_app_has_no_call_that_moves_the_settings_record() {
+    let grant = serde_json::from_value(json!({
+        "operation": "add_entity", "kinds": ["topic"], "keys": []
+    }))
+    .expect("a grant the server can hold");
+    let (story, token) = Story::begin_serving_an_app("bot:marge", APP, vec![grant]).await;
+    let s = story.session().await;
+    let before = thing(&s, "topic:instance").await;
+
+    for (operation, body) in [
+        (
+            "rename_entity",
+            json!({"handle": "topic:instance", "to": "topic:kappa"}),
+        ),
+        (
+            "merge_entities",
+            json!({"duplicate": "topic:instance", "survivor": "topic:theta"}),
+        ),
+        (
+            "archive_entity",
+            json!({"handle": "topic:instance", "reason": "a mistaken write"}),
+        ),
+    ] {
+        let (status, said) = story.app_calls(&token, operation, body).await;
+        assert_ne!(status, 200, "{operation}: {said}");
+    }
+    let (status, said) = story
+        .app_calls(
+            &token,
+            "add_entity",
+            json!({"kind": "topic", "handle": "instance", "name": "Kappa", "source": "the maker"}),
+        )
+        .await;
+    assert_ne!(status, 200, "{said}");
+    assert_eq!(thing(&s, "topic:instance").await, before);
+}

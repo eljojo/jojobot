@@ -386,7 +386,10 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_list() {
         run.journal("working").await;
         marge.push(run);
     }
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     let going = &lisa[1];
     going.journal("still going").await;
@@ -437,7 +440,10 @@ async fn a_run_of_a_folded_bot_answers_as_the_survivor_at_once() {
     s.add("bot:delta", "Delta").await;
     let run = story.as_bot("bot:lisa").await;
     run.journal("working").await;
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     let post = json!({"to": "bot:delta", "body": "from the folded run"});
 
@@ -653,7 +659,10 @@ async fn a_folded_bots_runs_stay_in_the_survivors_list_after_a_restart() {
     let marge = story.as_bot("bot:marge").await;
     marge.journal("working").await;
     story.settle_counts().await;
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
 
     let again = story.restarted_pretending_it_is("2026-10-07").await;

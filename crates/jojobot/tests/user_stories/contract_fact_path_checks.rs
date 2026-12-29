@@ -103,11 +103,14 @@ async fn a_record_of_a_folded_bots_run_names_the_survivor() {
         .await
         .says("record_capacity");
 
-    root.call(
-        "merge_entities",
-        json!({"duplicate": "bot:gamma", "survivor": "bot:omega"}),
-    )
-    .await;
+    story
+        .as_bot("bot:assistant")
+        .await
+        .call(
+            "merge_entities",
+            json!({"duplicate": "bot:gamma", "survivor": "bot:omega"}),
+        )
+        .await;
 
     kappa.call("capture", a_record_ceiling()).await;
 }

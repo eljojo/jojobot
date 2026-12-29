@@ -305,6 +305,24 @@ pub fn prepare_merge(
     Ok(plan)
 }
 
+/// **A merge of a bot takes the right to archive it, and the same right over the survivor.** It
+/// ends the folded bot and hands its mail to the survivor. It is asked of a merge that would
+/// otherwise land, so one refused for another reason keeps that reason.
+pub fn refuses_a_merge_of_bots_without_the_right(
+    state: &State,
+    declared: &[DeclaredType],
+    request: &MergeRequest,
+) -> Result<(), MemoryError> {
+    if request.folded.kind() != Some(memory::EntityKind::BOT) {
+        return Ok(());
+    }
+    let chart = Chart::new(state, declared, &request.runs);
+    let mut sides = [&request.folded, &request.survivor].into_iter();
+    let refused =
+        sides.find_map(|side| chart.refuses_archive_or_restore(side, &request.caller, "merge it"));
+    refused.map_or(Ok(()), Err)
+}
+
 /// **The events a merge appends before its own event**, in the order they are
 /// appended: the account of the fold, created on the survivor under the id the
 /// plan gave it; each tick of a folded list, written on the entry it names; each

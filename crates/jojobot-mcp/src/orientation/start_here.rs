@@ -1040,7 +1040,7 @@ mod tests {
             &jojobot
                 .call(
                     "merge_entities",
-                    json!({"duplicate": "bot:sigma","survivor": "bot:gamma","sid": writing_as(&jojobot)}),
+                    json!({"duplicate": "bot:sigma","survivor": "bot:gamma","sid": crate::harness::as_bot(&jojobot, "assistant")}),
                 )
                 .await
                 .expect("merge answers"),

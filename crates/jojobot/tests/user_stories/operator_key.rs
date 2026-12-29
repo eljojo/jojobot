@@ -218,12 +218,15 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
         )
         .await
         .says("operator");
-    marge
-        .call(
+    // The settings record takes no merge, from the head either.
+    let said = marge
+        .refused(
             "merge_entities",
             json!({"duplicate": "topic:widgets", "survivor": "topic:instance"}),
         )
-        .await;
+        .await
+        .json();
+    assert_eq!(said["refusal_code"], "SettingsRecordStays", "{said}");
 
     // ── on an ordinary record the key is nobody's business ──────────────────
     //

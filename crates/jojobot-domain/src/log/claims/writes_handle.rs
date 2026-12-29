@@ -14,6 +14,7 @@ use super::capture_write::jobless_job;
 use super::entity_write::{ProseRequest, prepare_set_prose};
 use super::import::live;
 use super::lease_home::{LeaseHome, storage_key_in};
+use super::prepare::refuses_a_merge_of_bots_without_the_right;
 use super::turn::{Change, Draw, Turn, fits_an_answer};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{ClaimEvent, MergeRequest, State, job, prepare_merge};
@@ -301,6 +302,7 @@ impl Writes {
             let mut turn = Turn::new(&now, by, run.map(RunId), at, job, draw, self.pushes);
             let (answer, landed) = decide(&mut turn)?;
             turn.starts_still_fit()?;
+            turn.settings_record_stays()?;
             (answer, landed, turn.change)
         };
         self.save(change, landed, at).await?;
@@ -440,16 +442,6 @@ impl Writes {
                 .now
                 .handle(&plan.survivor)
                 .unwrap_or_else(|| request.survivor.clone());
-            let settings = turn.now.settings_record();
-            if settings.is_some() && turn.now.resolved_object(&request.folded) == settings {
-                let say = format!(
-                    "'{}' holds the instance's settings, so it cannot be folded into another \
-                     thing. Fold the other thing into it instead",
-                    request.folded
-                );
-                let code = "MergeWouldMoveTheSettings";
-                return Err(memory::decline(code, request.survivor, say).into());
-            }
             if turn
                 .now
                 .is_the_operator(&request.folded, &turn.now.declared_types())
@@ -470,6 +462,8 @@ impl Writes {
                 let code = "MergeWouldChangeWhoMayReadMail";
                 return Err(memory::decline(code, request.survivor, say).into());
             }
+            let declared = turn.now.declared_types();
+            refuses_a_merge_of_bots_without_the_right(&turn.now, &declared, &request)?;
             let was = turn.now.clone();
             turn.numbered(|turn| {
                 turn.push(events);

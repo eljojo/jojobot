@@ -74,8 +74,7 @@ async fn a_merge_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     }
     let merge = |duplicate: &str, survivor: &str| {
         let jojobot = &jojobot;
-        let args =
-            json!({"duplicate": duplicate,"survivor": survivor,"sid": as_bot(jojobot, "sigma")});
+        let args = json!({"duplicate": duplicate,"survivor": survivor,"sid": as_bot(jojobot, "assistant")});
         async move {
             json_of(
                 &jojobot

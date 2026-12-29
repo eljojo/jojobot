@@ -1794,7 +1794,7 @@ mod tests {
         make_bot(&jojobot, "delta").await;
         let landed = json_of(
             &jojobot
-                .call("merge_entities", json!({"duplicate": "bot:delta","survivor": "bot:gamma","sid": writing_as(&jojobot)}))
+                .call("merge_entities", json!({"duplicate": "bot:delta","survivor": "bot:gamma","sid": crate::harness::as_bot(&jojobot, "assistant")}))
                 .await
                 .expect("merge ok"),
         );

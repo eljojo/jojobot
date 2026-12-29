@@ -12,6 +12,12 @@ pub(super) fn other_caller() -> EntityId {
     EntityId("bot:sigma".into())
 }
 
+/// **The caller of a merge of two bots.** That merge takes the right to archive
+/// both, and the assistant holds it over every bot.
+pub(super) fn assistant() -> EntityId {
+    EntityId(crate::memory::ASSISTANT.into())
+}
+
 /// **A fact whose fields are the state it sets on its thing**: every key is also
 /// named in the setting bag, which reaches the thing whether or not own fields
 /// do. For a case that is about what a thing holds, not about which bag a key

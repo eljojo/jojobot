@@ -127,7 +127,7 @@ async fn after_a_merge_the_name_that_stays_finds_what_linked_either_one() {
 
 #[tokio::test]
 async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_into() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     let s = s.asking_whole();
     s.add("bot:gamma", "Gamma").await;
     s.add("bot:omega", "Omega").await;
@@ -144,12 +144,15 @@ async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_
                "provenance": "testimony"}),
     )
     .await;
-    s.call(
-        "merge_entities",
-        json!({"duplicate": "bot:gamma", "survivor": "bot:omega",
+    story
+        .as_bot("bot:assistant")
+        .await
+        .call(
+            "merge_entities",
+            json!({"duplicate": "bot:gamma", "survivor": "bot:omega",
                "reason": "entered twice"}),
-    )
-    .await;
+        )
+        .await;
 
     let found = s
         .call("search", json!({"query": "gasket", "include_links": true}))

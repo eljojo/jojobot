@@ -61,7 +61,10 @@ async fn a_folded_bot_boots_with_its_own_charter_and_the_survivors_rules_seats_a
             json!({"entry": "the work", "focus": "the damper"}),
         )
         .await;
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
 
     let (folded, _) = story
@@ -91,7 +94,10 @@ async fn mail_to_a_folded_bot_reaches_the_survivor_and_the_receipt_names_the_fol
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     without_a_box(&story, "bot:lisa", "Lisa").await;
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     assert_eq!(box_as::counts_as(&story, "bot:marge").await, (0, 0, 0));
 
@@ -137,7 +143,10 @@ async fn a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors() {
             .json();
         sent.push(posted["id"].clone());
     }
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
 
     let listed = |answer: Value| -> Vec<(Value, Value)> {
@@ -176,7 +185,10 @@ async fn the_bot_that_stays_reads_the_mail_left_for_the_folded_bot() {
         )
         .await
         .json();
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     let later = s
         .call(
@@ -219,7 +231,10 @@ async fn the_bot_that_stays_finds_by_search_the_mail_the_folded_bot_sent() {
         )
         .await
         .json();
-    s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
 
     let found = story

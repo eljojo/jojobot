@@ -136,9 +136,9 @@ fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), MemoryErr
 fn licensed_to_archive(state: &State, found: &Found<'_>, by: &Actor) -> Result<(), MemoryError> {
     let (declared, runs) = (state.declared_types(), Default::default());
     let chart = super::prepare::chart::Chart::new(state, &declared, &runs);
-    let refused = by
-        .bot()
-        .and_then(|caller| chart.refuses_archive_or_restore(&found.handle, caller));
+    let refused = by.bot().and_then(|caller| {
+        chart.refuses_archive_or_restore(&found.handle, caller, "archive or restore it")
+    });
     refused.map_or(Ok(()), Err)
 }
 

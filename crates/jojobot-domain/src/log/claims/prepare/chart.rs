@@ -122,15 +122,15 @@ impl<'a> Chart<'a> {
             .collect()
     }
 
-    /// **Who archives or restores.** A bot: itself, a bot above it or a head of
-    /// the chart, and the assistant where nobody is above it. Anything else
-    /// answers to the role rule.
+    /// **Who archives or restores, and who merges a bot.** A bot: itself, a bot above it or a
+    /// head of the chart, and the assistant where nobody is above it. Anything else answers to
+    /// the role rule. `act` is what the refusal says was tried.
     pub(in crate::log::claims) fn refuses_archive_or_restore(
         &self,
         handle: &EntityId,
         caller: &EntityId,
+        act: &str,
     ) -> Option<memory::MemoryError> {
-        let act = "archive or restore it";
         if handle.kind() != Some(memory::EntityKind::BOT) {
             return self.refuses_role_change(handle, caller, act, true);
         }

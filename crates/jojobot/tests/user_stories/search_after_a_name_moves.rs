@@ -134,7 +134,10 @@ async fn the_page_of_a_merged_thing_is_found_by_its_words() {
     s.add("bot:delta", "Delta").await;
     let charter = json!({"bot": "bot:gamma", "prose": "Tends the marmalade tree."});
     s.call("set_charter", charter).await;
-    s.merge_entities("bot:gamma", "bot:delta", "the same bot", None)
+    story
+        .as_bot("bot:assistant")
+        .await
+        .merge_entities("bot:gamma", "bot:delta", "the same bot", None)
         .await;
     let restarted = story.restarted().await;
     for s in [&s, &restarted.session_carried_from(&s).await] {

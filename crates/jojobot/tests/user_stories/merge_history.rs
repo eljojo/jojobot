@@ -241,7 +241,8 @@ async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
     let read = theta.call("read_mailbox", json!({})).await;
     assert_eq!(read.json()["count"], 0, "{}", read.raw());
 
-    s.merge_entities("bot:marge", "bot:theta", "the same bot entered twice", None)
+    let head = story.as_bot("bot:assistant").await;
+    head.merge_entities("bot:marge", "bot:theta", "the same bot entered twice", None)
         .await;
     let read = theta.call("read_mailbox", json!({})).await;
     assert!(read.raw().contains("the flue is cold"), "{}", read.raw());
@@ -249,41 +250,70 @@ async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
         .await;
 }
 
-/// **The record that holds the instance's settings is never folded into another thing**: nobody
-/// could write the operator on what it was folded into. Another thing folds into it.
-#[tokio::test]
-async fn a_merge_that_would_move_the_settings_is_refused() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:milhouse", "Milhouse").await;
+/// **The settings record stays where it is.** Who may write the operator is read from it, so no
+/// bot, the assistant included, gets one of these through.
+async fn the_settings_record_refuses(calls: &[(&str, Value)]) {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("topic:theta", "Theta").await;
-    s.call(
-        "capture",
-        json!({"subject": "topic:instance", "content": "who runs this",
-               "sets": {"operator": "person:milhouse"}}),
-    )
-    .await;
+    let head = story.as_bot("bot:assistant").await;
 
-    let merge = json!({"duplicate": "topic:instance", "survivor": "topic:theta", "reason": "entered twice"});
-    let refused = s.refused("merge_entities", merge).await;
-    let said = refused.json();
-    assert_eq!(said["refusal_code"], "MergeWouldMoveTheSettings", "{said}");
-
-    s.merge_entities("topic:theta", "topic:instance", "entered twice", None)
-        .await;
+    for caller in [&s, &head] {
+        for (tool, args) in calls {
+            let said = caller.refused(tool, args.clone()).await.json();
+            assert_eq!(said["refusal_code"], "SettingsRecordStays", "{said}");
+        }
+    }
 }
 
-/// **The settings record keeps its handle.** Who may write the operator is read
-/// from the record that holds the settings, so no rename or retype moves it.
 #[tokio::test]
-async fn a_rename_of_the_settings_record_is_refused() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
+async fn the_settings_record_is_not_renamed() {
+    the_settings_record_refuses(&[
+        (
+            "rename_entity",
+            json!({"handle": "topic:instance", "to": "topic:kappa"}),
+        ),
+        (
+            "rename_entity",
+            json!({"handle": "topic:instance", "to": "thing:kappa"}),
+        ),
+    ])
+    .await;
+}
 
-    for to in ["topic:kappa", "thing:kappa"] {
-        let rename = json!({"handle": "topic:instance", "to": to});
-        let refused = s.refused("rename_entity", rename).await;
-        let said = refused.json();
-        assert_eq!(said["refusal_code"], "RenameWouldMoveTheSettings", "{said}");
-    }
+#[tokio::test]
+async fn the_settings_record_is_not_moved_under_a_thing() {
+    the_settings_record_refuses(&[(
+        "rename_entity",
+        json!({"handle": "topic:instance", "to": "topic:instance", "parent": "topic:theta"}),
+    )])
+    .await;
+}
+
+#[tokio::test]
+async fn the_settings_record_is_not_merged_away() {
+    the_settings_record_refuses(&[(
+        "merge_entities",
+        json!({"duplicate": "topic:instance", "survivor": "topic:theta", "reason": "entered twice"}),
+    )])
+    .await;
+}
+
+#[tokio::test]
+async fn nothing_is_merged_into_the_settings_record() {
+    the_settings_record_refuses(&[(
+        "merge_entities",
+        json!({"duplicate": "topic:theta", "survivor": "topic:instance", "reason": "entered twice"}),
+    )])
+    .await;
+}
+
+#[tokio::test]
+async fn the_settings_record_is_not_archived() {
+    the_settings_record_refuses(&[(
+        "archive_entity",
+        json!({"handle": "topic:instance", "reason": "a mistaken write"}),
+    )])
+    .await;
 }
 
 /// **A log that already holds a rename of the settings record keeps its guards.**
@@ -303,7 +333,7 @@ async fn a_renamed_settings_record_stays_guarded() {
     let merge =
         json!({"duplicate": "topic:kappa", "survivor": "topic:omega", "reason": "entered twice"});
     let said = s.refused("merge_entities", merge).await.json();
-    assert_eq!(said["refusal_code"], "MergeWouldMoveTheSettings", "{said}");
+    assert_eq!(said["refusal_code"], "SettingsRecordStays", "{said}");
 }
 
 /// **A log that already holds a merge of the settings record guards the survivor.**
@@ -319,4 +349,32 @@ async fn a_merged_settings_record_stays_guarded() {
                        "sets": {"operator_posters": "bot:otto"}});
     let said = s.refused("capture", write).await.json();
     assert_eq!(said["refusal_code"], "KeyNotYours", "{said}");
+}
+
+/// **Folding a bot away takes the right to archive it**, and the same right over the bot that
+/// stays. A colleague beside it has neither, so it gets no mail that way.
+#[tokio::test]
+async fn a_merge_of_bots_takes_the_right_to_archive_both() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:sigma", "Sigma").await;
+    let head = story.as_bot("bot:assistant").await;
+    s.post("bot:sigma", "the figure", "kilnreport").await;
+    let marge = story.as_bot("bot:marge").await;
+
+    let before = story.log_events().await;
+    for (duplicate, survivor) in [("bot:sigma", "bot:marge"), ("bot:marge", "bot:sigma")] {
+        let merge =
+            json!({"duplicate": duplicate, "survivor": survivor, "reason": "entered twice"});
+        let said = marge.refused("merge_entities", merge).await.json();
+        assert_eq!(said["refusal_code"], "HandleDeclined", "{said}");
+    }
+    assert_eq!(story.log_events().await, before, "a refused merge wrote");
+    marge
+        .call("read_mailbox", json!({"new_only": false}))
+        .await
+        .never_says("kilnreport");
+
+    head.merge_entities("bot:sigma", "bot:marge", "entered twice", None)
+        .await;
 }

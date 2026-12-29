@@ -3,8 +3,9 @@
 //! On the instance's own record, anybody names the operator while nobody is
 //! named. Once somebody is, only the bot that heads the chart changes it or
 //! takes it off, and a refusal names that bot, or says what makes one. On any
-//! other record the key is nobody's business. The edit, the retraction and the
-//! merge each read the chart inside their own transaction, so each is held here,
+//! other record the key is nobody's business. Nobody merges into the record, so
+//! no merge puts the key on it. The edit, the retraction and the merge each
+//! read the chart inside their own transaction, so each is held here,
 //! by the fake and by the real store alike. Every refusal sits beside the same
 //! write made where it is allowed, so a store that refused every write of the key
 //! would not pass.
@@ -13,7 +14,7 @@ use super::support::{add, capture, ensure, state, state_patch};
 use super::*;
 use crate::testing::*;
 
-/// **The edit, the retraction and the merge answer the same way.**
+/// **The edit and the retraction answer to the chart, and a merge is refused.**
 pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_chart(
     store: &LogMemory,
 ) {
@@ -86,11 +87,22 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
         .await;
     }
 
-    // ── nobody is named: any bot names the operator, by a merge too ─────────
-    store
+    // ── nobody is named: no merge names the operator, and any bot's edit does ─
+    let err = store
         .merge(&spare, &record, None, date(2026, 10, 2), &other, None)
         .await
-        .expect("a merge that names the operator lands while nobody is named");
+        .expect_err("nothing is merged into the settings record");
+    assert!(
+        err.says_no("SettingsRecordStays", &[crate::memory::INSTANCE_RECORD]),
+        "expected SettingsRecordStays, got {err:?}"
+    );
+    assert_eq!(held_on(record.clone()).await, None);
+    store
+        .update_fact(&claim.address(), edit(&one), &other)
+        .await
+        .expect("a bot names the operator while nobody is named")
+        .written()
+        .expect("nothing blocks it");
     assert_eq!(held_on(record.clone()).await, Some(one.to_string()));
 
     // ── a head appears: report reports to head, and head reports to none ────
@@ -224,12 +236,10 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
         .expect("nothing blocks it");
     assert_eq!(held_on(plain).await, Some(two.to_string()));
 
-    // ── the head's own merge onto a record that holds the key ───────────────
+    // ── the head's own merge onto the record is refused too ─────────────────
     //
-    // Both records hold the key, and the bot that heads the chart folds one into
-    // the other. The refusal above is for a bot that does not head it; the same
-    // merge from the head lands, so a store that refused every merge carrying the
-    // key would not pass.
+    // Both records hold the key. The refusal above is for a bot that does not
+    // head the chart; the head has that right, and the record still stays.
     capture(
         store,
         state(
@@ -242,21 +252,22 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
         held_on(record.clone()).await.is_some() && held_on(second.clone()).await.is_some(),
         "both records hold the key before the merge"
     );
-    store
+    let err = store
         .merge(&second, &record, None, date(2026, 10, 8), &head, None)
         .await
-        .expect("the head merges a record that holds the operator onto one that holds it");
+        .expect_err("the head merges nothing into the settings record");
     assert!(
-        held_on(record).await.is_some(),
-        "the survivor still names an operator after the head's merge"
+        err.says_no("SettingsRecordStays", &[crate::memory::INSTANCE_RECORD]),
+        "expected SettingsRecordStays, got {err:?}"
     );
+    assert_eq!(held_on(record).await, Some(one.to_string()));
     assert!(
         store
             .list_entities(None)
             .await
             .expect("listable")
             .iter()
-            .any(|entity| entity.id == second && entity.merged_into.is_some()),
-        "the duplicate was folded into the survivor"
+            .any(|entity| entity.id == second && entity.merged_into.is_none()),
+        "the duplicate is still its own thing"
     );
 }

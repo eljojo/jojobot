@@ -34,8 +34,10 @@ async fn update(jojobot: &crate::Jojobot, args: serde_json::Value) -> serde_json
     json_of(&answer.expect("update answers"))
 }
 
+/// The assistant merges, as it holds the archive right a merge of bots takes.
 async fn merged(jojobot: &crate::Jojobot, duplicate: &str, survivor: &str) -> serde_json::Value {
-    let args = json!({"duplicate": duplicate,"survivor": survivor,"sid": writing_as(jojobot)});
+    let sid = crate::harness::as_bot(jojobot, "assistant");
+    let args = json!({"duplicate": duplicate,"survivor": survivor,"sid": sid});
     json_of(
         &jojobot
             .call("merge_entities", args)
