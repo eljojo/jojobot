@@ -122,6 +122,24 @@ async fn a_key_filter_counts_as_left_out_only_what_the_question_was_about() {
     assert_eq!(ids(&all), ["thing:gamma"], "{all}");
     assert_eq!(all["archived_excluded"], 1, "{all}");
     assert_eq!(all["merged_excluded"], 1, "{all}");
+
+    // The listing under the same parent counts the same.
+    let listed = s
+        .call(
+            "list_entities",
+            json!({"kind": "thing", "parent": "place:alpha", "reship": true}),
+        )
+        .await
+        .json();
+    let named: Vec<&Value> = listed["entities"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of things: {listed}"))
+        .iter()
+        .map(|thing| &thing["id"])
+        .collect();
+    assert_eq!(named, ["thing:gamma"], "{listed}");
+    assert_eq!(listed["archived_excluded"], 1, "{listed}");
+    assert_eq!(listed["merged_excluded"], 1, "{listed}");
 }
 
 #[tokio::test]
