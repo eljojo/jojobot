@@ -2,9 +2,9 @@
 
 > **jojobot** · kind: feature-brief · boot: on-demand
 
-**A bot is an entity, and bots are colleagues in an organisation.** A public directory, mail readable down the org chart and never up or sideways, work status carried on a board, and no impersonation ever.
+**A bot is an entity, and bots are colleagues in an organisation.** A public directory, mail visible down the org chart and to its sender, and work status carried on a board. Enforcing who may act as a bot is a later step.
 
-The metaphor does real work: it says which things about a colleague you may look up and which you may not, without anybody having to enumerate them. It also says where a bot's own work sits: a thing a bot makes without naming a parent sits under that bot, and the receipt says so; `root: true` puts it at the top on purpose.
+The metaphor does real work: it says which things about a colleague you may look up and which you may not, without anybody having to enumerate them. It also says where a bot's own work sits. A parentless creation normally sits under its maker, and the receipt says so. `root: true` puts it at the top on purpose. The assistant creates at the root by default. A rhythm or promise has no default parent.
 
 ## What ships and what is data
 
@@ -18,15 +18,15 @@ The metaphor does real work: it says which things about a colleague you may look
 
 **A colleague can read another bot's charter whole**, without booting as it and without a session being created. It is the one thing a directory exists to be looked up.
 
-**Private state stays private**: sessions and journal are not what that opens, and mail opens only down the chart, because a manager answers for its reports' work (*Mailboxes — how one bot reaches another*).
+**The directory opens the charter.** Direct reads of sessions and journals belong to the bot that owns them. A bot can read the boxes below it, and a sender can read its own messages to other bots. A manager answers for its reports' work (*Mailboxes — how one bot reaches another*).
 
-**Booting as another bot is forbidden outright, and the engine enforces it:** booting as a bot needs a voucher for that bot, or for the assistant at the root the operator's own code, by the chain of trust. A session that needs something it cannot reach says so and stops.
+**The operator can give a session a code for its bot.** Redeeming it on boot issues a voucher. A code redeemed for the assistant gives the root voucher. The full boot and handover belong to that identity. Enforcing that boundary is part of the later trust gate.
 
 ## One surface, aligned rather than policed — except identity
 
 **The surface does not vary by bot.** A charter shapes what a bot considers *appropriate*; it never decides what a bot is *allowed* to call.
 
-**jojobot aligns, it does not police, everywhere but identity.** A per-bot surface would put the judgement in the wrong place and make the software responsible for something only a mind can weigh. **The acts that decide who a session is and what another bot becomes are the exception:** booting, claiming a role, and changing a subordinate's charter need a voucher, because a rule against impersonation holds only as well as each session's attention. **A bot is created by chart position (rules 139, 417) and, once the trust gate is on, from a session holding its voucher.**
+**Enforcing the voucher gate is a later step.** Starting a bot, claiming a role and writing another bot's charter will require a voucher. All three checks will switch on together when the operator first redeems a code for the assistant. Before that redemption, every boot is ungated by design. The server can issue vouchers and report that a root voucher exists today. **A new bot can be created without a manager.** If the creation names one, that chart position determines who may give it that manager (rules 139, 417). Requiring a voucher for creation is also a later step.
 
 ## Two layers, and nothing above knows
 
@@ -34,7 +34,7 @@ The metaphor does real work: it says which things about a colleague you may look
 
 **No verb composes them.** The build supplies its text at an address and the store resolves it underneath every read, so the verbs above hold no word for it. A read returns one charter: the build's text, then a line that says where this instance's own part begins, then that part. A write that sends the build's own words back is refused. **That is the point rather than an implementation detail:** shipping data with the software must not fork the feature that data belongs to, or every later capability pays the same bill again.
 
-**The build's half is never stored.** That is what makes upgrading it a matter of shipping a new build — nothing to migrate, no record to reconcile, and no way for an instance to be frozen on the version that created it. A default written into the store once, at creation, would pass every other test and fail that one.
+**Boot reconciles the build's half into the store as a supplied default.** When a build changes the charter it supplies, boot brings that default up to date. The instance's own prose remains in its own layer.
 
 **An instance's adjustment is the bot's own prose**, the human half of its page, which the charter write replaces. There is no second mechanism for customisation, and nothing is edited in place in the shipped text.
 

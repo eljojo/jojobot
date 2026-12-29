@@ -8,13 +8,13 @@
 
 **Two grains, one idea.** **A single answer has to fit the reader that receives it**, so it is built against a declared ceiling, ranked, and says what it held back and which call returns it. **And a whole session accumulates**, because every answer can be individually reasonable while the session drowns — only a running total sees pressure build.
 
-**Onboarding spends the same capacity as everything else.** The door is the answer that knows least about what a session needs and offers the most, so it is where an unbounded answer shows up first — and it is bounded by the same ceiling as everything else, never by a rule of its own. **A bound per remembered place cannot see the answer it lives inside.**
+**Onboarding uses the shared answer ceiling.** A boot budgets for the charter, the core orientation and the rest of the required material first. It spends the space left on rule details and, on an anonymous boot, the rest of the orientation. Write guards measure what a charter or a rule will add to the boot that serves it.
 
-**Storage stays infinite**, because storage is not the scarce thing. The scarce thing is the room of the one model reading.
+**Live records and thoughts have their own write-side capacities.** A cap on live records still leaves earlier wordings and archived records available to read.
 
 ## The session is the honest unit
 
-**A session that compacts says so, or its runtime says so for it when the session is managed, and its room starts again.** When a reader's memory is rebuilt by summarising, the run keeps its name and its chronology, but jojobot's belief about what it was taught and shown is cleared and its running total restarts, so the next answers teach again instead of eliding what the reader no longer holds. **A live session and one reader's room are the same thing until the room is rebuilt.**
+**A session reports a compaction with `start_here` and `compacted: true`.** The local hook prompts it to make that call. A managed runtime reporting on its behalf is a later step. After the report, the run keeps its name and chronology, jojobot forgets what it taught and showed, and the total since compaction starts again. The lifetime total remains available.
 
 ## The unit, and why it is honest about being rough
 
@@ -34,16 +34,16 @@
 
 **The budget is the pressure; folding is the relief; neither works alone.** A ceiling with nothing to give back is a wall, and folding with nothing pressing on it is a chore nobody runs.
 
-**The same pressure appears wherever something live has room that runs out.** What a bot carries between runs is this idea pointed inward — a capped room where being forced to drop something is the feature. **It is one mechanism seen from two sides, not two systems that happen to rhyme**, and what is counted differs while the shape does not: one counts a session, one counts a room, one counts how big a single thing has grown.
+**The same pressure appears in what a bot carries between runs.** A thought capacity counts live thoughts. A thought body cap checks how long an individual thought can be. The answer ceiling, the session total, and these write-side checks each measure their own unit.
 
 ## Where the figures live
 
-**In the store, where they are queryable.** *Which sessions were expensive* and *is this getting worse* are then answerable from the store itself, and a later session can see what an earlier one cost — which is the raw material for any judgement about a trend.
+**In the store, where they are queryable.** Serving is counted once the run has a session record. Replaying a saved receipt does not add to the total. A later session can read what an earlier one cost once the counts have been saved.
 
-## What it is not
+## How limits apply
 
 * **Not a limit that refuses.** A running total that starts refusing reads is a much larger decision and a different feature.
 * **Not a bound per place.** One ceiling ranks a whole answer; a constant per field leaves the answer around it unwatched.
-* **Not a background job.** Nothing accumulates in the dark: the count belongs to the session and moves with it.
+* **Counts are saved in background batches.** The batch can wait for its timer, its size limit or an explicit flush. A compaction report waits for earlier counts to be saved before it resets the current total.
 * **Not dependent on an external metrics box.** Emitting figures outward is a convenience for a human looking at weeks; if it is unreachable, jojobot still works and still budgets.
-* **Not a configuration surface.** Sane defaults that fit most cases — flexible rather than configured.
+* **The ceiling is shared.** A bot can set `setting_token_saving` to reduce the space its answers give to optional material. The ceiling stays the same.
