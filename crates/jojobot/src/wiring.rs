@@ -400,11 +400,9 @@ pub async fn boot_store_observed(
         run_startup_passes(&writes, &reads, &clock),
     )
     .await;
-    // **A log this start began holds no bot when it is compared**, so the links of the
-    // bots the seeds made are written now.
-    if began_a_log {
-        write_what_ships(&writer, &reads, &ships, &clock).await?;
-    }
+    // **A bot that the seeds made was not there to compare**, so its links are written now and not
+    // by the next start.
+    write_what_ships(&writer, &reads, &ships, &clock).await?;
 
     // The words are read once the comparison above has bound what this build supplies, so every
     // supplied record is among them.
@@ -837,6 +835,37 @@ mod tests {
             instances_day,
             "the instance holds {zone}: its day"
         );
+    }
+
+    /// **A start writes the links of the bots that it seeds itself**, over a log that an earlier
+    /// start began: the comparison after it finds nothing left to write.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_start_links_the_bots_it_seeds_over_a_log_that_was_there() {
+        use jojobot_adapters::testing::{Scratch, free_port};
+        let scratch = Scratch::new("seeded-later");
+        let ships = what_ships(jojobot_mcp::provisions());
+        let (mut store, _) = Dolt::ready(&scratch.0, free_port())
+            .await
+            .expect("the store comes up");
+        let writer = Writer::over(store.pool()).await.expect("the log opens");
+        claims_import::begin_a_fresh_log(&writer, store.pool(), &ships, Clock::Real.now())
+            .await
+            .expect("the log begins");
+        writer.drain().await;
+        drop(writer);
+        store.stop().await;
+
+        let mut booted = boot_store(&scratch.0, free_port(), Clock::Real)
+            .await
+            .expect("the start stands");
+        let bot = booted
+            .writer
+            .read_claims(|claims| claims.resolve("bot:assistant").is_some());
+        assert!(bot, "this start seeds the bot");
+        let day = date(2026, 11, 5);
+        let left = claims_import::compare_once(&booted.writer, &ships, Clock::Real.now(), day);
+        assert_eq!(left.await.expect("compared"), 0);
+        booted.store.stop().await;
     }
 
     /// **The boot's reconcile retires a renamed address on the instance's day**, not
