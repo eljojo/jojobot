@@ -340,7 +340,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         session,
     } = restore;
     let subject = document_named(&turn.now, &document)?;
-    let then = facts_as_of_in(&turn.now, &subject, moment)?;
+    let then = facts_as_of(&turn.now, &subject, moment)?;
     let now_facts = turn.now.claims_of(&subject)?;
     let then_live = live_sections(&then.facts);
     if then_live.is_empty() {
@@ -493,7 +493,7 @@ const SECTION_KEYS: [&str; 4] = [
 ///
 /// **`subject` is the handle the document wears now**: the merge events name a
 /// survivor by it, so both callers resolve what a caller sent first.
-fn facts_as_of_in(
+pub(super) fn facts_as_of(
     state: &State,
     subject: &EntityId,
     moment: jiff::Timestamp,
@@ -640,16 +640,6 @@ impl Jojobot {
             crate::answer::counted(changed_count, "write", "writes")
         );
         Ok(document_receipt(call, body, restored.changed, holds))
-    }
-
-    /// [`facts_as_of_in`], over the State as it stands.
-    pub(crate) async fn facts_as_of(
-        &self,
-        subject: &EntityId,
-        moment: jiff::Timestamp,
-    ) -> Result<AsOf, MemoryError> {
-        self.reads
-            .lent(|state| facts_as_of_in(state, subject, moment))
     }
 }
 

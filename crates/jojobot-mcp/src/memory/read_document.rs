@@ -3,7 +3,7 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
-use super::documents::{live_sections, section_text};
+use super::documents::{facts_as_of, live_sections, section_text};
 use super::*;
 use crate::answer::compose::{Answer, Rows};
 use jojobot_domain::memory::document;
@@ -72,34 +72,30 @@ impl Jojobot {
                 )),
             );
         }
-        let as_of = match args.as_of.as_deref() {
+        let asked_of = match args.as_of.as_deref() {
             None => None,
-            Some(asked) => {
-                let moment = match self.moment_of(asked, caller.as_ref()).await {
-                    Ok(moment) => moment,
-                    Err(e) => return memory_declined("read_document", e),
-                };
-                match self.facts_as_of(&subject, moment).await {
-                    Ok(then) => Some((asked.trim().to_string(), then)),
-                    Err(e) => return memory_declined("read_document", e),
-                }
-            }
-        };
-        let facts = match &as_of {
-            Some((_, then)) => then.facts.clone(),
-            None => match self.reads.recall(&subject) {
-                Ok(facts) => facts,
+            Some(asked) => match self.moment_of(asked, caller.as_ref()).await {
+                Ok(moment) => Some((asked.trim(), moment)),
                 Err(e) => return memory_declined("read_document", e),
             },
         };
-        let Some(thing) = self.reads.scan_entity(&subject) else {
-            return memory_declined(
-                "read_document",
-                MemoryError::UnknownEntity {
-                    attempted: subject.to_string(),
-                    nearest: Vec::new(),
-                },
-            );
+        // The page and its sections come from one moment of the memory.
+        let read = self.reads.lent(|state| {
+            let as_of = match asked_of {
+                Some((asked, moment)) => Some((asked, facts_as_of(state, &subject, moment)?)),
+                None => None,
+            };
+            let facts = match &as_of {
+                Some((_, then)) => then.facts.clone(),
+                None => state.claims_of(&subject)?,
+            };
+            let page = state.page_of(&subject, false);
+            let page = page.ok_or_else(|| state.unknown_entity(&subject))?;
+            Ok::<_, MemoryError>((as_of, facts, page))
+        });
+        let (as_of, facts, thing) = match read {
+            Ok(read) => read,
+            Err(e) => return memory_declined("read_document", e),
         };
         let live = live_sections(&facts);
         // Every record that is a section and is not live: archived on its own, or

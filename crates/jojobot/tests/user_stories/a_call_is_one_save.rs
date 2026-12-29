@@ -762,3 +762,40 @@ async fn a_call_whose_save_failed_wrote_nothing_and_lands_whole_when_sent_again(
         assert_eq!(story.log_events().await, held, "{verb}: and it landed once");
     }
 }
+
+/// **"We both corrected it at once. Which words did mine get?"** Two bots edit one claim in the
+/// same moment. Each receipt names the revision that its own save made, and the history holds
+/// the words of each bot under that revision.
+#[tokio::test]
+async fn a_receipt_tells_of_its_own_save_when_two_edits_land_together() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("bot:marge", "Marge").await;
+    otto.add("person:milhouse", "Milhouse").await;
+    let guess = json!({"subject": "person:milhouse", "content": "Owns a radio."});
+    let claim = otto.call("capture", guess).await.field("address");
+    let marge = story.as_bot("bot:marge").await;
+    let edit = async |bot: &super::dsl::Session, words: String| {
+        let args = json!({"address": claim, "content": words});
+        let receipt = bot.call("update_fact", args).await.json();
+        let revision = receipt["revision"].as_u64().expect("a revision");
+        (revision as usize, words)
+    };
+    let mut told = Vec::new();
+    for round in 0..20 {
+        let (mine, hers) = tokio::join!(
+            edit(&otto, format!("Owns {round} radios.")),
+            edit(&marge, format!("Sold {round} radios.")),
+        );
+        told.extend([mine, hers]);
+    }
+    let history = json!({"history_record": claim, "history_most": 50});
+    let history = otto.call("recall", history).await.json();
+    let writes = &history["objects"][0]["record_history"]["writes"];
+    for (revision, words) in told {
+        assert_eq!(
+            writes[revision - 1]["content"],
+            words,
+            "{revision}: {writes}"
+        );
+    }
+}
