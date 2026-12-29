@@ -1148,7 +1148,12 @@ mod tests {
         let entity = index.iter().find(|e| e.id == bot).unwrap();
         let layers = jojobot.seen(|view| {
             let clock = *jojobot.clock();
-            super::super::orient::BootView { view, clock }.identity(entity, false, day)
+            super::super::orient::BootView {
+                view,
+                clock,
+                skills: jojobot.skills,
+            }
+            .identity(entity, false, day)
         });
         let names: Vec<_> = layers.iter().map(|l| l.name).collect();
         assert!(

@@ -100,7 +100,7 @@ async fn merging_the_only_other_bot_can_shrink_a_full_boot() {
             .await
             .unwrap()
             .unwrap();
-        (floor, parts.snapshot)
+        (floor, parts.core["snapshot"].clone())
     };
     let (before, snapshot) = floor().await;
     assert_eq!(snapshot["entities"]["bots_left_out"]["count"], 1);

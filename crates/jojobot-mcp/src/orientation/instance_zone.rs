@@ -537,18 +537,18 @@ mod tests {
             assert!(body.get("over_budget").is_some(), "{body}");
         }
         let jojobot = handler();
-        let layers = vec![
-            jojobot
-                .boot_parts(
-                    None,
-                    super::super::Answering::Nothing,
-                    jiff::civil::date(2026, 6, 1),
-                )
-                .await
-                .unwrap()
-                .unwrap()
-                .operator,
-        ];
+        let operator = jojobot
+            .boot_parts(
+                None,
+                super::super::Answering::Nothing,
+                jiff::civil::date(2026, 6, 1),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .core["operator"]
+            .take();
+        let layers = vec![crate::answer::compose::Layer::core("operator", operator)];
         assert_eq!(layers.len(), 1);
         assert_eq!(
             (layers[0].name, layers[0].weight),

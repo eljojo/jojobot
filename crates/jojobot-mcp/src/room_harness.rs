@@ -77,7 +77,7 @@ impl Harness {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|_| "the observed bot does not exist")?;
-        view["identity"] = parts.identity;
+        view["identity"] = parts.core["identity"].clone();
         let board = self
             .handler
             .board_of(&bot, self.handler.clock.now(), today)

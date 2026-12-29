@@ -12,8 +12,6 @@
 //! will exist once the creation commits.
 
 use super::*;
-use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
-use crate::orientation::orient::{InstanceLines, elided_rules, floor_len};
 use jojobot_domain::log::claims::Moment;
 pub(crate) use jojobot_domain::log::claims::{PURPOSE_FILING_MAX, widest_stamp};
 use jojobot_domain::memory::{ClaimAttributes, FactStatus, Standing};
@@ -136,41 +134,15 @@ impl BootMeasure<'_> {
         let boot = super::orient::BootView {
             view: self.view,
             clock: self.clock,
+            skills: self.skills,
         };
         let index = boot.index();
         index.iter().find(|entity| &entity.id == bot)?;
-        let parts = boot.assemble(Some(bot), &index, false, None);
-        let instance = parts.instance;
-        let identity = elided_rules(parts.identity);
-        let snapshot = parts.snapshot;
-        let skills_listed = crate::orientation::skills::index(self.skills, Some(bot));
-        let total = floor_len(
-            false,
-            &snapshot,
-            &identity,
-            &serde_json::Value::Null,
-            &serde_json::Value::Null,
-            Jojobot::stated_clock_from(&self.clock).map(|layer| layer.body),
-            InstanceLines {
-                timezone: &{
-                    match instance.name() {
-                        Some(name) => {
-                            zone_layers(Some(name), ZoneFrom::Instance, &instance)
-                                .remove(0)
-                                .body
-                        }
-                        None => {
-                            zone_layers(None, ZoneFrom::Default, &instance)
-                                .remove(0)
-                                .body
-                        }
-                    }
-                },
-                operator: &parts.operator.body,
-                skills: &skills_listed,
-            },
-        );
-        let parts = floor_parts(total, &snapshot, &identity);
+        let mut smallest = boot.assemble(Some(bot), &index, false, None);
+        smallest.strip();
+        let total = smallest.floor();
+        let core = &smallest.core;
+        let parts = floor_parts(total, &core["snapshot"], &core["identity"]);
         Some(Floor { total, parts })
     }
 }
@@ -692,28 +664,6 @@ pub(super) mod tests {
             rules.to_string().chars().count(),
             "{parts:?}"
         );
-    }
-
-    /// **A key that holds nothing is still counted.** The expected text is
-    /// written out, so a key that leaves the sum changes the number.
-    #[test]
-    fn a_floor_counts_the_keys_that_hold_nothing() {
-        let null = serde_json::Value::Null;
-        let total = floor_len(
-            true,
-            &null,
-            &null,
-            &null,
-            &null,
-            None,
-            InstanceLines {
-                timezone: &null,
-                operator: &null,
-                skills: &null,
-            },
-        );
-        let expected = r#"{"carried_session":null,"clock":null,"identity":null,"operator":null,"orientation":null,"orientation_elided":true,"session":null,"skills":null,"snapshot":null,"timezone":null}"#;
-        assert_eq!(total, expected.chars().count());
     }
 
     /// **The floor a boot states is the sum of the parts it states**, and the parts a

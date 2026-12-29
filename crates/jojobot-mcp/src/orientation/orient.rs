@@ -14,13 +14,100 @@ use jojobot_domain::log::mail::Post;
 pub(crate) struct BootView<'a> {
     pub view: &'a jojobot_domain::log::projection::Memory,
     pub clock: jojobot_domain::clock::Clock,
+    pub skills: &'static [skills::Skill],
 }
 
-pub(crate) struct BootParts {
-    pub identity: serde_json::Value,
-    pub snapshot: serde_json::Value,
+/// **A boot at its smallest**: the answer that ships, before the parts that can be left out are
+/// put back. The boot fills in its run. A write that would grow the boot measures it as it stands.
+pub(crate) struct Boot {
+    pub core: serde_json::Value,
     pub instance: InstanceZone,
-    pub operator: Layer,
+}
+
+/// Every line of a boot that no run changes. The zone is the instance's own until a run names
+/// another.
+fn boot_of(
+    clock: &jojobot_domain::clock::Clock,
+    skills: &'static [skills::Skill],
+    bot: Option<&EntityId>,
+    [identity, snapshot, operator]: [serde_json::Value; 3],
+    instance: InstanceZone,
+) -> Boot {
+    let from = match instance.name() {
+        Some(_) => ZoneFrom::Instance,
+        None => ZoneFrom::Default,
+    };
+    let core = serde_json::json!({
+        // **The essay's core rides in the floor for every boot, named or anonymous, like the
+        // charter**: it always ships and is never ranked, so its cost is counted once, here.
+        "orientation": essay::ORIENTATION_CORE.as_str(),
+        // **The elision is marked, and that is all it is.** Less came back, and the caller is
+        // told so rather than left to infer withheld from empty. **False only when an anonymous
+        // boot got the whole essay**; `essay_for_boot` is where that is decided.
+        "orientation_elided": true,
+        // **Names and when-to-use lines, never bodies.** A session that needs a procedure
+        // fetches it by name. `brief` does not narrow this: the index is what CHANGES between
+        // builds, so it is exactly what a returning caller still needs.
+        "skills": skills::index(skills, bot),
+        "snapshot": snapshot,
+        "identity": identity,
+        "session": null,
+        // **The handle you arrived with, and the one this call hands you, are two different
+        // things**, so they are two fields.
+        "carried_session": null,
+        // **A server acting out a day says so at the door.** Absent is the ordinary answer and
+        // means the real clock.
+        "clock": Jojobot::stated_clock_from(clock).map(|layer| layer.body),
+        "timezone": zone_layers(instance.name(), from, &instance).remove(0).body,
+        // **The operator, by the handle a `waiting_on` holds**, or one sentence saying there is
+        // no entity yet and how to make one.
+        "operator": operator,
+    });
+    Boot { core, instance }
+}
+
+impl Boot {
+    /// **Take the reasoning out of every carried rule**, and hand it back with each rule's place.
+    /// What stays is what a boot cannot cut.
+    pub(crate) fn strip(&mut self) -> Vec<(usize, serde_json::Value)> {
+        let identity = self.core.get_mut("identity");
+        let rules = identity
+            .and_then(|identity| identity.get_mut("rules"))
+            .and_then(serde_json::Value::as_array_mut);
+        rules
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(at, rule)| elide_rule_details(rule).map(|details| (at, details)))
+            .collect()
+    }
+
+    /// The size of the answer as it stands, in characters.
+    pub(crate) fn floor(&self) -> usize {
+        self.core.to_string().chars().count()
+    }
+
+    /// **Put back the rules' reasoning, newest first, as far as `budget` goes**: what the ceiling
+    /// has left over the floor. `content` is never cut, and neither is `charter`, which the floor
+    /// already counts (rule 138). `head_or_none` is right for this collection: a rules-heavy
+    /// identity returning no reasoning at all is worse than one oversized entry. The essay is not
+    /// ranked here; see `essay_for_boot`.
+    fn put_back(&mut self, details: Vec<(usize, serde_json::Value)>, budget: usize) {
+        let newest: Vec<_> = details.into_iter().rev().collect();
+        // **Sized serialized**: the ceiling bounds what a caller receives, where a quote or a
+        // newline costs two characters.
+        let kept = (text::Capped { budget }).head_or_none(&newest, |(_, details)| {
+            serialized_len(details.as_str().unwrap_or_default())
+        });
+        for (at, details) in kept.kept() {
+            if let Some(rule) = self.core["identity"]["rules"][*at].as_object_mut() {
+                rule.remove("details_elided");
+                rule.remove("details_bytes");
+                rule.remove("details_note");
+                rule.insert("details".into(), details.clone());
+            }
+        }
+    }
 }
 
 impl BootView<'_> {
@@ -88,7 +175,7 @@ impl BootView<'_> {
         index: &[Entity],
         charter_elided: bool,
         as_of: Option<jiff::civil::Date>,
-    ) -> BootParts {
+    ) -> Boot {
         let state = &self.view.claims;
         let record = EntityId(jojobot_domain::memory::INSTANCE_RECORD.into());
         // An instance whose record was never made says nothing of itself.
@@ -105,17 +192,15 @@ impl BootView<'_> {
             let named = layers.into_iter().map(|l| (l.name.into(), l.body));
             serde_json::Value::Object(named.collect())
         });
-        BootParts {
-            identity: identity.unwrap_or_default(),
-            snapshot: Jojobot::snapshot_from(
-                bot,
-                entity_summary(index),
-                state.declared_kinds().len(),
-                &state.declared_types_shared(),
-            ),
-            instance,
-            operator: Layer::core("operator", Jojobot::operator_value_from(&fields)),
-        }
+        let snapshot = Jojobot::snapshot_from(
+            bot,
+            entity_summary(index),
+            state.declared_kinds().len(),
+            &state.declared_types_shared(),
+        );
+        let operator = Jojobot::operator_value_from(&fields);
+        let lines = [identity.unwrap_or_default(), snapshot, operator.into()];
+        boot_of(&self.clock, self.skills, bot, lines, instance)
     }
 }
 
@@ -130,26 +215,11 @@ fn serialized_len(text: &str) -> usize {
         .unwrap_or_else(|_| text.chars().count())
 }
 
-/// **An identity with every rule's `details` elided**, as the floor counts it.
-/// `get_mut`, not an index: an identity with no `rules` key adds none.
-pub(super) fn elided_rules(mut identity: serde_json::Value) -> serde_json::Value {
-    if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
-        rules.iter_mut().for_each(elide_rule_details);
-    }
-    identity
-}
-
-/// **Null out one rule's `details`, marked** — the same shape whichever
-/// caller reaches for it: a ranked cut, or the floor measurement below that
-/// has to know the answer's size with every rule's reasoning already gone.
-pub(super) fn elide_rule_details(rule: &mut serde_json::Value) {
-    let Some(details_bytes) = rule["details"].as_str().map(str::len) else {
-        return;
-    };
-    let Some(fields) = rule.as_object_mut() else {
-        return;
-    };
-    fields.insert("details".into(), serde_json::Value::Null);
+/// **Null out one rule's `details`, marked**, and hand back what was there.
+fn elide_rule_details(rule: &mut serde_json::Value) -> Option<serde_json::Value> {
+    let details_bytes = rule["details"].as_str().map(str::len)?;
+    let fields = rule.as_object_mut()?;
+    let details = fields.insert("details".into(), serde_json::Value::Null);
     fields.insert("details_elided".into(), true.into());
     fields.insert("details_bytes".into(), details_bytes.into());
     let subject = fields
@@ -165,54 +235,7 @@ pub(super) fn elide_rule_details(rule: &mut serde_json::Value) {
         )
         .into(),
     );
-}
-
-/// **Rank the rules' `details`, newest first, against a budget already
-/// computed to be what is left of the ceiling** — see `orient` for where
-/// that number comes from. `content` and `charter` are never here:
-/// `content` is never cut at all, and `charter` is always served whole
-/// regardless of size (rule 138's own dispatch: "the interesting case...
-/// cutting it silently is worse than shipping it"), so it costs nothing to
-/// rank and is counted in the floor instead, once, rather than a second time
-/// here.
-///
-/// **The essay is not ranked here at all, for either shape of boot** — see
-/// `orient` for what each gets and why. `head`'s always-take-the-first
-/// guarantee is right for this COLLECTION: a rules-heavy identity returning
-/// no reasoning at all is worse than one oversized entry.
-///
-/// `identity`'s own `rules` are mutated in place for whichever `details` the
-/// budget reached. A `Value::Null` identity (anonymous) carries no rules and
-/// this is a no-op.
-fn rank_rule_details(identity: &mut serde_json::Value, budget: usize) {
-    let mut rule_slots: Vec<(usize, usize)> = Vec::new();
-    if let Some(rules) = identity["rules"].as_array() {
-        for i in (0..rules.len()).rev() {
-            if let Some(details) = rules[i]["details"].as_str() {
-                // **Sized serialized**, for the reason `essay_for_boot` sizes
-                // its units that way: the ceiling bounds what a caller
-                // receives, where a quote or a newline costs two characters.
-                rule_slots.push((i, serialized_len(details)));
-            }
-        }
-    }
-    let kept_rules: std::collections::HashSet<usize> = (text::Capped { budget })
-        .head_or_none(&rule_slots, |(_, len)| *len)
-        .kept()
-        .iter()
-        .map(|(i, _)| *i)
-        .collect();
-
-    // **`get_mut`, not an index.** An identity with no `rules` key is the answer
-    // to the offer, and an anonymous boot's identity is `null`. Indexing either one
-    // mutably would add the key.
-    if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
-        for (i, rule) in rules.iter_mut().enumerate() {
-            if !kept_rules.contains(&i) {
-                elide_rule_details(rule);
-            }
-        }
-    }
+    details
 }
 
 /// **What the essay's own text is for this boot, and whether the ceiling had
@@ -423,49 +446,6 @@ pub(super) fn entity_summary(entities: &[Entity]) -> serde_json::Value {
     })
 }
 
-/// **The lines a boot reads off the instance's own record, and the skill index
-/// the booting bot is shown**, bundled so the floor measures them all and one
-/// more line is one field rather than one more argument.
-pub(super) struct InstanceLines<'a> {
-    pub(super) timezone: &'a serde_json::Value,
-    pub(super) operator: &'a serde_json::Value,
-    /// [`skills::index`] for the booting bot, taken once so the floor and the
-    /// answer carry the same list.
-    pub(super) skills: &'a serde_json::Value,
-}
-
-/// **What a boot cannot cut, in characters** — the sum `orient` measures and a
-/// write that would grow it measures too, so the two cannot disagree about it.
-/// The essay's core rides in it for every boot that is not `brief`, exactly
-/// like the charter: it always ships and is never ranked, so its true cost is
-/// counted here, once.
-pub(super) fn floor_len(
-    brief: bool,
-    snapshot: &serde_json::Value,
-    identity_floor: &serde_json::Value,
-    session: &serde_json::Value,
-    carried: &serde_json::Value,
-    clock: Option<serde_json::Value>,
-    instance: InstanceLines<'_>,
-) -> usize {
-    let core = (!brief).then_some(essay::ORIENTATION_CORE.as_str());
-    serde_json::json!({
-        "orientation": core,
-        "orientation_elided": true,
-        "skills": instance.skills,
-        "snapshot": snapshot,
-        "identity": identity_floor,
-        "session": session,
-        "carried_session": carried,
-        "clock": clock,
-        "timezone": instance.timezone,
-        "operator": instance.operator,
-    })
-    .to_string()
-    .chars()
-    .count()
-}
-
 /// The door's own arguments, already validated — bundled so `orient` takes
 /// one argument rather than growing a new parameter every time the door
 /// learns a new one.
@@ -507,11 +487,12 @@ impl Jojobot {
         bot: Option<&EntityId>,
         answering: Answering,
         as_of: jiff::civil::Date,
-    ) -> Result<Result<BootParts, Vec<EntityMatch>>, McpError> {
+    ) -> Result<Result<Boot, Vec<EntityMatch>>, McpError> {
         let assembled = self.seen(|view| {
             let boot = BootView {
                 view,
                 clock: *self.clock(),
+                skills: self.skills,
             };
             let index = boot.index();
             if let Some(bot) = bot
@@ -526,7 +507,8 @@ impl Jojobot {
             Err(candidates) => return Ok(Err(candidates)),
         };
         if let Some(bot) = bot {
-            parts.identity = self.identity_value_since(parts.identity, bot, answering, as_of)?;
+            let identity = parts.core["identity"].take();
+            parts.core["identity"] = self.identity_value_since(identity, bot, answering, as_of)?;
         }
         Ok(Ok(parts))
     }
@@ -572,7 +554,7 @@ impl Jojobot {
         // read so a rule written between the two is said twice rather than
         // missed: the answer to the offer carries what was written from here on.
         let asked_at = self.clock().now();
-        let parts = match self.boot_parts(bot, answering, day).await? {
+        let mut parts = match self.boot_parts(bot, answering, day).await? {
             Ok(parts) => parts,
             Err(candidates) => {
                 let index = self.reads.list_entities(None);
@@ -585,12 +567,13 @@ impl Jojobot {
                 ));
             }
         };
-        let mut identity = parts.identity;
-        let instance_zone = parts.instance;
-        let snapshot = match answering.is_offer() {
-            true => serde_json::Value::Null,
-            false => parts.snapshot,
-        };
+        if answering.is_offer() {
+            parts.core["snapshot"] = serde_json::Value::Null;
+        }
+        if brief {
+            parts.core["orientation"] = serde_json::Value::Null;
+        }
+        let instance_zone = &parts.instance;
         let mut session = serde_json::Value::Null;
         if let Some(bot) = bot {
             let start = Start {
@@ -621,27 +604,24 @@ impl Jojobot {
                 Err(refused) => return Ok(refused),
             };
         }
-        let timezone_layers = {
-            let resumed = session
-                .get("resumed")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let run = session.get("run").and_then(|v| v.as_str());
-            let run_zone = run
-                .and_then(|name| self.run_called(name))
-                .and_then(|run| run.zone);
-            match (timezone, resumed, run_zone.as_deref()) {
-                (Some(sent), _, _) => zone_layers(Some(sent), ZoneFrom::Session, &instance_zone),
-                (None, true, Some(own)) => zone_layers(Some(own), ZoneFrom::Run, &instance_zone),
-                (None, _, _) => match instance_zone.name() {
-                    Some(name) => zone_layers(Some(name), ZoneFrom::Instance, &instance_zone),
-                    None => zone_layers(None, ZoneFrom::Default, &instance_zone),
-                },
-            }
+        // **The zone this boot answered days in, and who named it**: the session, the run it
+        // resumed, or what the boot already holds from the instance.
+        let resumed = session.get("resumed").and_then(|v| v.as_bool());
+        let run = session.get("run").and_then(|v| v.as_str());
+        let run_zone = run
+            .and_then(|name| self.run_called(name))
+            .and_then(|run| run.zone);
+        let named_by_run = match (timezone, resumed, run_zone.as_deref()) {
+            (Some(sent), _, _) => Some((sent, ZoneFrom::Session)),
+            (None, Some(true), Some(own)) => Some((own, ZoneFrom::Run)),
+            _ => None,
         };
-        // **Who the operator is, in one line**, read from the instance's record
-        // beside the zone. It is measured in the floor below like the zone is.
-        let operator_layers = vec![parts.operator];
+        if let Some((zone, from)) = named_by_run {
+            let line = zone_layers(Some(zone), from, instance_zone).remove(0);
+            parts.core["timezone"] = line.body;
+        }
+        parts.core["session"] = session;
+        parts.core["carried_session"] = carried;
         // **ONE declared ceiling for the WHOLE answer** — [`text::BOOT_ANSWER`]
         // — not for its prose alone (rule 138's own bar: a payload the client
         // cannot read, not a field inside it). Measure the FLOOR first:
@@ -654,32 +634,15 @@ impl Jojobot {
         // after that floor is what the rules' `details` compete for, and —
         // for an anonymous boot only — what the remainder's own units are
         // ranked against; see `essay_for_boot`.
-        let floor_identity = elided_rules(identity.clone());
-        // **The essay's core rides in the floor for every boot, named or
-        // anonymous, exactly like the charter — it always ships and is
-        // never ranked, so its true cost is counted here, once, rather than
-        // competing with the rules' `details` or the remainder's own units.**
+        let details = parts.strip();
         // **The block naming what the answer left out is part of what ships**, so
         // it is counted with the floor, under its key.
         let left_out = bot
             .filter(|_| answering.is_offer())
             .map(offer_answer_left_out);
-        let skills_listed = skills::index(self.skills, bot);
         let floor_len = left_out.as_ref().map_or(0, |block| {
             answer::served_len(&serde_json::json!({"left_out": [block]}))
-        }) + floor_len(
-            brief,
-            &snapshot,
-            &floor_identity,
-            &session,
-            &carried,
-            self.stated_clock().map(|layer| layer.body),
-            InstanceLines {
-                timezone: &timezone_layers[0].body,
-                operator: &operator_layers[0].body,
-                skills: &skills_listed,
-            },
-        );
+        }) + parts.floor();
         let remaining_for_prose = text::BOOT_ANSWER.budget.saturating_sub(floor_len);
         // **A floor over the ceiling is said, not refused.** The boot never
         // declines, and any entity grows the snapshot every bot's boot carries,
@@ -691,62 +654,27 @@ impl Jojobot {
                 super::floor::over_the_ceiling(
                     bot,
                     floor_len,
-                    &super::floor::floor_parts(floor_len, &snapshot, &floor_identity),
+                    &super::floor::floor_parts(
+                        floor_len,
+                        &parts.core["snapshot"],
+                        &parts.core["identity"],
+                    ),
                 )
             });
 
-        rank_rule_details(&mut identity, remaining_for_prose);
-        let essay = essay_for_boot(brief, &identity, remaining_for_prose);
-        let mut core = serde_json::json!({
-            "orientation": essay.text,
-            // **The elision is marked, and that is all it is.** The essay used
-            // to arrive stamped with a version so a returning session could ask
-            // whether the copy it held was current; the stamp is gone, and no
-            // staleness check replaces it. What is left is the marker every
-            // elision on this surface owes — less came back, and the caller is
-            // told so rather than left to infer withheld from empty.
-            //
-            // **False only when an anonymous boot got the whole essay** — the
-            // only shape that is ever NOT missing something; every other
-            // shape — `brief`, a named boot's core-only, or an anonymous
-            // boot the ceiling cut — is elided, and `essay_for_boot` is
-            // where that is decided.
-            "orientation_elided": essay.elided,
-            // **Names and when-to-use lines, never bodies.** A session that
-            // needs a procedure fetches it by name; a boot that shipped every
-            // one would spend a session's attention on the jobs it is not
-            // doing, and get worse with each skill added. `brief` does not
-            // narrow this — the index is what CHANGES between builds, so it is
-            // exactly what a returning caller still needs.
-            "skills": skills_listed,
-            "snapshot": snapshot,
-            "identity": identity,
-            // **The handle you arrived with, and the one this call hands you,
-            // are two different things** — so they are two fields. `session` is
-            // the run this door just started or picked up; this says what the
-            // handle you were already carrying is worth, which is what a caller
-            // that came back to a server it does not recognise is really asking.
-            "carried_session": carried,
-            // **A server acting out a day says so at the door.** Absent is the
-            // ordinary answer and means the real clock; present is the
-            // exception, and a session reads it before it writes anything.
-            "clock": self.stated_clock().map(|layer| layer.body),
-        });
+        parts.put_back(details, remaining_for_prose);
+        let essay = essay_for_boot(brief, &parts.core["identity"], remaining_for_prose);
+        let mut core = parts.core;
+        core["orientation"] = serde_json::json!(essay.text);
+        core["orientation_elided"] = essay.elided.into();
         // **`brief` needs no note — the caller set that flag and already
         // knows why.** Every other reason an answer carries less than the
         // whole essay is `essay_for_boot`'s own note, already built there:
         // a named boot's core-only is a rule, and an anonymous boot's cut
         // names exactly which units were left out.
-        let layer = |name, body| Layer::core(name, body);
-        let mut layers = vec![layer("session", session)];
-        // **The zone this boot answered days in, and who named it** — the
-        // session, the instance, the run it resumed, or neither.
-        layers.extend(timezone_layers);
-        // **The operator, by the handle a `waiting_on` holds**, or one
-        // sentence saying there is no entity yet and how to make one.
-        layers.extend(operator_layers);
+        let mut layers = Vec::new();
         if !brief && let Some(note) = essay.note {
-            layers.push(layer("orientation_note", note.into()));
+            layers.push(Layer::core("orientation_note", note));
         }
         if let Some(notice) = over_the_ceiling {
             layers.push(notice);
