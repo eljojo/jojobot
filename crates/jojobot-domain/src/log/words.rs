@@ -63,8 +63,8 @@ pub struct Words {
     /// The moment the index is level with.
     level: Memory,
     numbers: HashMap<Key, u32>,
-    texts: HashMap<u32, (Key, Text)>,
-    next: u32,
+    /// The texts, each at its number. One that was taken out leaves its place unused.
+    texts: Vec<(Key, Text)>,
     words: HashMap<String, Word>,
     /// The word of each spelling met so far.
     spelled: HashMap<String, Word>,
@@ -166,7 +166,7 @@ impl Words {
             // Whatever was merged into it before is read with the survivor's name too.
             let survivor = view.claims.survivor(object);
             let naming = self.naming(&view.claims, survivor).into_iter();
-            stale.extend(naming.map(|number| self.texts[&number].0.clone()));
+            stale.extend(naming.map(|number| self.key(number).clone()));
             let homed = view.claims.records_homed_on(survivor);
             stale.extend(homed.into_iter().cloned().map(Key::Claim));
             stale.extend([Key::Thing(object.clone()), Key::Page(object.clone())]);
@@ -206,7 +206,7 @@ impl Words {
     /// The claims that name a thing, by their words, their edge, their refs or a key.
     pub(crate) fn claims_naming(&self, view: &Memory, object: &ObjectId) -> BTreeSet<RecordId> {
         let naming = self.naming(&view.claims, object).into_iter();
-        let claims = naming.filter_map(|number| match &self.texts[&number].0 {
+        let claims = naming.filter_map(|number| match self.key(number) {
             Key::Claim(record) => Some(record.clone()),
             _ => None,
         });
@@ -238,11 +238,15 @@ impl Words {
         self.words.get(word).map_or(&[], |word| &self.places[*word])
     }
 
+    fn key(&self, number: u32) -> &Key {
+        &self.texts[number as usize].0
+    }
+
     fn take_out(&mut self, key: &Key) {
         let Some(number) = self.numbers.remove(key) else {
             return;
         };
-        let (_, text) = self.texts.remove(&number).expect("a numbered text is held");
+        let text = std::mem::take(&mut self.texts[number as usize].1);
         self.length -= u64::from(text.length);
         for word in text.words {
             let places = &mut self.places[word as usize];
@@ -254,8 +258,7 @@ impl Words {
 
     fn put_in(&mut self, key: Key, read: Read) {
         // The newest text has the highest number, so its places go at the end.
-        let number = self.next;
-        self.next += 1;
+        let number = self.texts.len() as u32;
         let mut held = Vec::new();
         let mut length = 0;
         for (text, first) in [(&read.now, 0), (&read.former, FORMER)] {
@@ -280,7 +283,7 @@ impl Words {
             bookkeeping: read.bookkeeping,
         };
         self.numbers.insert(key.clone(), number);
-        self.texts.insert(number, (key, text));
+        self.texts.push((key, text));
     }
 
     fn word(&mut self, word: String) -> Word {

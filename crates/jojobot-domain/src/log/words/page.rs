@@ -57,17 +57,13 @@ impl Words {
         let terms = terms_of(query.terms().unwrap_or_default());
         let found = self.found(&asked, &terms);
         let pins = self.named_outright(&asked);
-        let outside = |pin: &&Key| {
-            !found
-                .iter()
-                .any(|(_, number)| &self.texts[number].0 == *pin)
-        };
+        let outside = |pin: &&Key| !found.iter().any(|(_, number)| self.key(*number) == *pin);
         let total = found.len() + pins.iter().filter(outside).count();
 
         // A thing its name leads with stands in the ranking too.
         let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
         let found = self.best(view, found, limit + pins.len());
-        let ranked = found.iter().map(|number| &self.texts[number].0);
+        let ranked = found.iter().map(|number| self.key(*number));
         let mut hits = Vec::new();
         for key in pins.iter().chain(ranked.filter(|key| !pins.contains(key))) {
             if hits.len() == limit {
@@ -82,7 +78,7 @@ impl Words {
     /// then a thing. The score ranks before the day, so a claim's day does not put it ahead of
     /// a page.
     fn without_words(&self, number: u32) -> f32 {
-        match self.texts[&number].0 {
+        match self.key(number) {
             Key::Page(_) => 3.0,
             Key::Claim(_) => 2.0,
             Key::Thing(_) => 1.0,
@@ -102,7 +98,7 @@ impl Words {
         }
         let mut placed: Vec<_> = found
             .into_iter()
-            .map(|(rank, number)| (rank, hits::place(view, &self.texts[&number].0), number))
+            .map(|(rank, number)| (rank, hits::place(view, self.key(number)), number))
             .collect();
         placed.sort_unstable_by(|a, b| relevance::compare(&b.0, &a.0).then_with(|| a.1.cmp(&b.1)));
         let best = placed.into_iter().take(most);
@@ -122,7 +118,7 @@ impl Words {
             {
                 return;
             }
-            let (key, text) = &self.texts[&number];
+            let (key, text) = &self.texts[number as usize];
             let Some((priority, day)) = self.lets_in(asked, key, text) else {
                 return;
             };
@@ -156,8 +152,8 @@ impl Words {
                     .iter()
                     .for_each(|number| let_in(*number, &[], self.without_words(*number))),
                 None => self
-                    .texts
-                    .keys()
+                    .numbers
+                    .values()
                     .for_each(|number| let_in(*number, &[], self.without_words(*number))),
             }
         } else {
@@ -182,7 +178,7 @@ impl Words {
         former: bool,
         mut hand: impl FnMut(u32, &[(usize, u64)], f32),
     ) {
-        let mean = self.length as f32 / self.texts.len().max(1) as f32;
+        let mean = self.length as f32 / self.numbers.len().max(1) as f32;
         let mut lists: Vec<_> = terms
             .iter()
             .map(|(term, weight)| {
@@ -199,7 +195,7 @@ impl Words {
         {
             places.clear();
             let (mut held, mut score) = (0, 0.0);
-            let long = self.texts[&number].1.length as f32 / mean;
+            let long = self.texts[number as usize].1.length as f32 / mean;
             for (at, (list, rarity)) in lists.iter_mut().enumerate() {
                 let here = list.iter().take_while(|place| place.0 == number).count();
                 let (here, rest) = list.split_at(here);
@@ -230,7 +226,7 @@ impl Words {
     }
 
     pub(super) fn rarity(&self, held: usize) -> f32 {
-        let (texts, held) = (self.texts.len() as f32, held as f32);
+        let (texts, held) = (self.numbers.len() as f32, held as f32);
         (1.0 + (texts - held + 0.5) / (held + 0.5)).ln()
     }
 
@@ -263,7 +259,7 @@ impl Words {
             }
             Key::Claim(record) => {
                 let claim = &claims.record(record)?.claim;
-                let home = claims.survivor(&claim.home);
+                let home = || claims.survivor(&claim.home);
                 let ok = query.typed.is_none()
                     && match query.status {
                         Some(status) => claim.status == status,
@@ -274,8 +270,8 @@ impl Words {
                         .provenance
                         .is_none_or(|asked| claim.provenance == asked)
                     && query.standing.is_none_or(|asked| claim.standing == asked)
-                    && asked.subject.is_none_or(|subject| subject == Some(home))
-                    && of_kind(home)
+                    && asked.subject.is_none_or(|subject| subject == Some(home()))
+                    && (query.kind.is_none() || of_kind(home()))
                     && (query.edge.is_none() || hits::draws(claims, record, query));
                 let day =
                     relevance::day(claim.recorded_at, claim.attributes.happened_at, query.clock);
@@ -295,7 +291,7 @@ impl Words {
         };
         let holders =
             name_forms(text).flat_map(|form| self.places_of(&format!("{NAME}{form}")).iter());
-        let wearers: BTreeSet<_> = holders.map(|(number, _)| &self.texts[number].0).collect();
+        let wearers: BTreeSet<_> = holders.map(|(number, _)| self.key(*number)).collect();
         let rows: Vec<Entity> = wearers
             .into_iter()
             .filter_map(|key| match key {

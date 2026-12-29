@@ -43,8 +43,8 @@ impl Words {
             .iter()
             .filter_map(|name| claims.resolve(name.as_str()));
         let mut joined: BTreeSet<ObjectId> = linked.cloned().collect();
-        joined.extend(self.naming(claims, own).iter().filter_map(|number| {
-            match &self.texts[number].0 {
+        joined.extend(self.naming(claims, own).iter().filter_map(
+            |number| match self.key(*number) {
                 Key::Claim(record) => {
                     let claim = &claims.record(record)?.claim;
                     self.stands(record, claim.status)
@@ -52,8 +52,8 @@ impl Words {
                 }
                 Key::Page(object) => Some(object.clone()),
                 _ => None,
-            }
-        }));
+            },
+        ));
         joined.extend(claims.object(own).and_then(|body| body.parent.clone()));
         joined.extend(claims.children_filed_under(own));
         joined.insert(own.clone());
@@ -74,9 +74,7 @@ impl Words {
                 let most = HOLDERS.end() + 1;
                 let held = self
                     .holders(&word, false)
-                    .filter(|holder| {
-                        !matches!(self.texts[holder].0, Key::Letter(_) | Key::Beat(..))
-                    })
+                    .filter(|holder| !matches!(self.key(*holder), Key::Letter(_) | Key::Beat(..)))
                     .take(most)
                     .count();
                 HOLDERS
@@ -93,7 +91,7 @@ impl Words {
         let is_rare = |word: &String| rare.iter().any(|(_, rare)| rare == word);
         let mut alike = Vec::new();
         self.holding(&asked, 1, false, |number, _, score| {
-            let claim = match &self.texts[&number].0 {
+            let claim = match self.key(number) {
                 Key::Claim(record) => claims.record(record).map(|held| &held.claim),
                 _ => None,
             };
@@ -110,7 +108,7 @@ impl Words {
         let mut offered = Vec::new();
         let all = alike.len();
         for number in self.best(view, alike, all) {
-            let home = match &self.texts[&number].0 {
+            let home = match self.key(number) {
                 Key::Claim(record) => claims
                     .record(record)
                     .filter(|held| held.claim.status == FactStatus::Active)
