@@ -14,14 +14,15 @@ use tokio::sync::Mutex;
 
 /// What the lock is called, for a database.
 const LOCK: &str = "jojobot-owned-writer";
-/// How long one wait for the lock lasts, in seconds.
-const LOCK_WAIT: u32 = 5;
+/// How long one wait for the lock lasts, in seconds: less than [`ANSWERS_WITHIN`], so that a lock
+/// another writer holds is told from a store that says nothing.
+const LOCK_WAIT: u32 = 4;
 /// **What a wait for the lock that ran out says.**
 pub(crate) const LOCK_HELD: &str = "another writer holds the log";
 /// How often an append whose answer was lost asks for the lock before it answers that nobody knows.
 const ASKS: usize = 6;
 
-/// How long one wait for a connection lasts.
+/// How long one wait for the store lasts: for a connection, and for what an append asks and sends.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// What a wait that ran out says.
 const NO_ANSWER: &str = "the store did not answer within 5 seconds";
@@ -52,7 +53,7 @@ fn failed(error: impl std::fmt::Display) -> LogError {
     LogError::Store(error.to_string())
 }
 
-/// Wait for a connection. No statement is sent yet, so one that does not come writes nothing.
+/// Wait for a connection, or for the answer of a statement that writes nothing.
 async fn within<T>(
     work: impl std::future::Future<Output = Result<T, sqlx::Error>>,
 ) -> Result<T, LogError> {
@@ -214,12 +215,10 @@ impl DoltLog {
     async fn locked(pool: &MySqlPool) -> Result<(MySqlConnection, Position), LogError> {
         let options = pool.connect_options();
         let mut connection = within(MySqlConnection::connect_with(&options)).await?;
-        let held: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK(?, ?)")
+        let lock = sqlx::query_scalar("SELECT GET_LOCK(?, ?)")
             .bind(lock_name(&options))
-            .bind(LOCK_WAIT)
-            .fetch_one(&mut connection)
-            .await
-            .map_err(failed)?;
+            .bind(LOCK_WAIT);
+        let held: Option<i64> = within(lock.fetch_one(&mut connection)).await?;
         match held {
             Some(1) => {}
             Some(_) => return Err(failed(LOCK_HELD)),
@@ -239,12 +238,9 @@ impl DoltLog {
         connection: &mut MySqlConnection,
         batch: &SealedBatch,
     ) -> Result<bool, LogError> {
-        let stored: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT payload FROM event_log WHERE slot = ?")
-                .bind(Self::slot_of(batch))
-                .fetch_optional(connection)
-                .await
-                .map_err(failed)?;
+        let stored = sqlx::query_scalar("SELECT payload FROM event_log WHERE slot = ?")
+            .bind(Self::slot_of(batch));
+        let stored: Option<Vec<u8>> = within(stored.fetch_optional(connection)).await?;
         match stored {
             None => Ok(false),
             Some(bytes) if StoredBatch::decode(&bytes)? == *batch => Ok(true),
@@ -329,12 +325,16 @@ impl LogStore for DoltLog {
         }
         let payload = StoredBatch::encode(batch)?;
         let mut appends = self.appends.lock().await;
-        // The database closes a connection that was quiet for long, and the lock goes with it.
         let mut open = appends.take();
-        if let Some((connection, _)) = &mut open
-            && connection.ping().await.is_err()
-        {
-            open = None;
+        if let Some((connection, _)) = &mut open {
+            match within(connection.ping()).await {
+                // A store that says nothing now is not asked to take a write.
+                Err(LogError::Store(why)) if why == NO_ANSWER => return Err(failed(why)),
+                // The database closes a connection that was quiet for long, and the lock goes
+                // with it.
+                Err(_) => open = None,
+                Ok(()) => {}
+            }
         }
         let (mut connection, end) = match open {
             Some(open) => open,
@@ -348,7 +348,10 @@ impl LogStore for DoltLog {
                 false => Err(LogError::Conflict),
             };
         }
-        let Err(why) = Self::insert(&mut connection, batch, &payload).await else {
+        let sent = Self::insert(&mut connection, batch, &payload);
+        let sent = tokio::time::timeout(ANSWERS_WITHIN, sent).await;
+        let quiet = || Err(sqlx::Error::Io(std::io::ErrorKind::TimedOut.into()));
+        let Err(why) = sent.unwrap_or_else(|_| quiet()) else {
             *appends = Some((connection, batch.range().last));
             return Ok(Append::Committed(batch.range()));
         };

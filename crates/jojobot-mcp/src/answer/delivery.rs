@@ -1,5 +1,7 @@
 //! The call owns selection, teaching writes and the delivered held version.
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::turn::Turn;
@@ -12,6 +14,9 @@ use crate::{
     Jojobot,
     caller::{CallContext, Caller},
 };
+
+/// How long an answer waits to note what it told.
+const KEPT_WITHIN: Duration = Duration::from_secs(1);
 
 impl Jojobot {
     /// A whole answer, on the wire.
@@ -91,17 +96,25 @@ impl Jojobot {
         composed.served
     }
 
-    /// **Keep something of an answer that nobody asked to write.** An answer never fails for it.
+    /// **Keep something of an answer that nobody asked to write.** An answer never fails for it, and
+    /// does not wait long for the writes before it: what is not kept by then is not kept at all.
     pub(crate) async fn keep<T: Default + Send + 'static>(
         &self,
         caller: &Caller,
         keep: impl FnOnce(&mut Turn<'_>) -> Result<T, MemoryError> + Send + 'static,
     ) -> T {
         let (by, run) = (Actor::Bot(caller.bot.clone()), caller.run.0.clone());
-        let kept = self.writes.keep(by, Some(run), keep).await;
-        kept.unwrap_or_else(|error| {
-            tracing::warn!(%error, "what an answer told could not be kept");
-            T::default()
-        })
+        let answer = Arc::new(());
+        let waits = Arc::downgrade(&answer);
+        let kept = self.writes.keep(by, Some(run), move |turn| {
+            waits.upgrade().map_or(Ok(T::default()), |_| keep(turn))
+        });
+        let error = match tokio::time::timeout(KEPT_WITHIN, kept).await {
+            Ok(Ok(kept)) => return kept,
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "the writes before it are not done".to_string(),
+        };
+        tracing::warn!(%error, "what an answer told could not be kept");
+        T::default()
     }
 }
