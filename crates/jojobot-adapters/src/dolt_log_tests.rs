@@ -878,7 +878,11 @@ where
                     #[allow(unreachable_code)]
                     Ok::<_, std::io::Error>(())
                 };
-                let replies = tokio::io::copy(&mut from_server, &mut to_client);
+                // A database that closes the connection closes it for the caller too.
+                let replies = async {
+                    tokio::io::copy(&mut from_server, &mut to_client).await?;
+                    to_client.shutdown().await
+                };
                 tokio::try_join!(requests, replies).map(|_| ())
             });
         }
@@ -968,5 +972,55 @@ async fn the_end_of_the_log_is_read_at_open_and_not_before_an_append() {
     }
     .with_subscriber(subscriber)
     .await;
+    server.stop().await;
+}
+
+/// **A page of the log that the store does not answer is asked again**, so one slow page does not
+/// end a start. The first statement that reads a page is held and never passed on.
+#[tokio::test]
+async fn a_page_that_is_slow_once_is_read_again() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    let one = batch("one", 0, &[b"a"]);
+    appended(&log, Position(0), &one).await;
+    let held = Arc::new(Notify::new());
+    let never = Arc::new(Notify::new());
+    let slow = DoltLog {
+        pool: gating(&pool, "last_position > ", &held, &never).await,
+        appends: Mutex::new(None),
+    };
+    let read = tokio::time::timeout(ANSWERS_WITHIN * 4, slow.read_from(Position(0), 10)).await;
+    assert_eq!(read, Ok(Ok(vec![one])));
+    server.stop().await;
+}
+
+/// **A page that no try reads ends the read and names the page.** Each statement that reads a page
+/// is replaced by a quit, so the store closes the connection.
+#[tokio::test]
+async fn a_page_that_is_never_read_ends_the_read_and_names_it() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    appended(&log, Position(0), &batch("one", 0, &[b"a"])).await;
+    let asked = Arc::new(AtomicU32::new(0));
+    let counted = asked.clone();
+    let closing = rewriting(&pool, move |bytes| {
+        let counted = counted.clone();
+        async move {
+            if String::from_utf8_lossy(&bytes[5..]).contains("last_position > ") {
+                counted.fetch_add(1, Ordering::SeqCst);
+                return vec![1, 0, 0, 0, 1];
+            }
+            bytes
+        }
+    })
+    .await;
+    let lost = DoltLog {
+        pool: closing,
+        appends: Mutex::new(None),
+    };
+    let read = lost.read_from(Position(0), 10).await;
+    let Err(LogError::Store(why)) = read else {
+        panic!("the page was read: {read:?}");
+    };
+    assert!(why.contains("after position 0"), "{why}");
+    assert_eq!(asked.load(Ordering::SeqCst), PAGE_TRIES);
     server.stop().await;
 }

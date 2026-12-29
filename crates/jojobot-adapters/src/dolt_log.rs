@@ -30,8 +30,14 @@ const NO_ANSWER: &str = "the store did not answer in time";
 /// pages, and one slow answer must not end it.
 const READ_TRIES: u32 = 12;
 
+/// How often the store is asked for one page of the log.
+const PAGE_TRIES: u32 = 4;
+
 /// One page of the log, oldest first.
 const PAGE_READ: &str = "SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY last_position LIMIT ?";
+
+/// A row of one page: the first and the last position of a batch, and its payload.
+type PageRow = (u64, u64, Vec<u8>);
 
 /// **The columns of a stored snapshot**, in the order [`decode_snapshot`] reads them by name.
 /// A macro, because the store takes only SQL that is a literal.
@@ -220,6 +226,39 @@ impl DoltLog {
         within(self.pool.acquire()).await
     }
 
+    /// **The rows of one page.** A page that is slow or whose connection is lost is asked again, on
+    /// another connection, with twice the wait and after a pause that grows. A start reads the
+    /// whole log once, so one bad page must not end it. A refusal of the database is not asked
+    /// again.
+    async fn page(&self, from: Position, bound: usize) -> Result<Vec<PageRow>, LogError> {
+        let mut tries = 1;
+        loop {
+            let mut connection = self.reader().await?;
+            let read = sqlx::query_as(PAGE_READ)
+                .bind(from.0)
+                .bind(bound as u64)
+                .fetch_all(&mut *connection);
+            let answered = tokio::time::timeout(ANSWERS_WITHIN * (1 << (tries - 1)), read).await;
+            let why = match answered {
+                Ok(Ok(rows)) => return Ok(rows),
+                Ok(Err(why @ sqlx::Error::Io(_))) => why.to_string(),
+                Ok(Err(why)) => return Err(failed(why)),
+                Err(_) => NO_ANSWER.into(),
+            };
+            // The answer of this statement may still come, so the connection is not used again.
+            connection.close_on_drop();
+            if tries == PAGE_TRIES {
+                return Err(failed(format!(
+                    "the page of the log after position {} was not read: {why}",
+                    from.0
+                )));
+            }
+            tracing::warn!(tries, after = from.0, "{why}; the page is read again");
+            tokio::time::sleep(Duration::from_secs(tries.into())).await;
+            tries += 1;
+        }
+    }
+
     /// A new connection that holds the lock of the log, and where the log ends, which it waits
     /// `waits` times as long for.
     async fn locked(pool: &MySqlPool, waits: u32) -> Result<(MySqlConnection, Position), LogError> {
@@ -402,12 +441,7 @@ impl LogStore for DoltLog {
         position: Position,
         bound: usize,
     ) -> Result<Vec<SealedBatch>, LogError> {
-        let rows: Vec<(u64, u64, Vec<u8>)> = sqlx::query_as(PAGE_READ)
-            .bind(position.0)
-            .bind(bound as u64)
-            .fetch_all(&mut *self.reader().await?)
-            .await
-            .map_err(failed)?;
+        let rows = self.page(position, bound).await?;
         let batches = rows.into_iter().map(|(first, last, payload)| {
             let batch = StoredBatch::decode(&payload)?;
             match (batch.range().first.0, batch.range().last.0) == (first, last) {
