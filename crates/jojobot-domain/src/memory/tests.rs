@@ -359,12 +359,6 @@ fn resolve_handle_follows_a_rename_and_a_never_existed_handle_still_misses() {
 fn wrote(key: &str, ordinal: u64, value: Option<&str>) -> KeyWrite {
     KeyWrite {
         removed: false,
-        recorded_by: None,
-        writer: None,
-        run: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        note: None,
         key: key.to_string(),
         ordinal,
         value: value.map(str::to_string),
@@ -562,53 +556,6 @@ fn a_key_that_describes_its_record_never_folds_and_every_other_key_still_does() 
         "with nothing declared the same writes fold, which is what the declaration \
          changes: {undeclared:?}",
     );
-
-    // Nothing wins a key that never folds, so there is no backing to name.
-    let backing = folded_backing(&writes, std::slice::from_ref(&labels));
-    assert!(!backing.contains_key("starred"), "{backing:?}");
-    assert!(backing.contains_key("mood"), "{backing:?}");
-}
-
-/// **A folded value's backing names the app that wrote the record it came from**,
-/// and a value a bot wrote has none.
-#[test]
-fn a_folded_backing_carries_the_app_that_recorded_the_value() {
-    let stamp = crate::app::AppStamp {
-        app: "springfield-ci".into(),
-        grant: "record_deploy_event".into(),
-        received_at: "2026-10-18T12:00:00Z".into(),
-    };
-    let by_app = KeyWrite {
-        removed: false,
-        recorded_by: Some(stamp.clone()),
-        writer: None,
-        run: None,
-        ..wrote("host", 1, Some("host-alpha"))
-    };
-    let by_bot = wrote("unit", 1, Some("web"));
-    let backing = folded_backing(&[by_app, by_bot], &[]);
-    assert_eq!(backing["host"].recorded_by, Some(stamp));
-    assert_eq!(backing["unit"].recorded_by, None);
-}
-
-/// **A blank write takes the key off, and its backing goes with the value.** The
-/// fold holds no value for a blank, so the backing names no source for it: one
-/// rule, asked of the same function. A view's declaration key is the exception
-/// and keeps the blank it was given, so it keeps its backing.
-#[test]
-fn a_blank_write_takes_the_backing_off_with_the_key() {
-    let backing = folded_backing(
-        &[
-            wrote("mood", 1, Some("calm")),
-            wrote("mood", 2, Some("  ")),
-            wrote("tone", 1, Some("flat")),
-            wrote("selects", 1, Some("")),
-        ],
-        &[],
-    );
-    assert!(!backing.contains_key("mood"), "{backing:?}");
-    assert!(backing.contains_key("tone"), "{backing:?}");
-    assert!(backing.contains_key("selects"), "{backing:?}");
 }
 
 /// **A key a declared type holds as a list keeps its key when it is emptied**
@@ -632,11 +579,7 @@ fn a_blank_write_keeps_a_list_key_and_takes_a_single_valued_key_off() {
         wrote("mood", 1, Some("calm")),
         wrote("mood", 2, Some("")),
     ];
-    let backing = folded_backing(&writes, &declared);
-    assert!(backing.contains_key("guests"), "{backing:?}");
-    assert!(!backing.contains_key("venue"), "{backing:?}");
-    assert!(!backing.contains_key("mood"), "{backing:?}");
-    let (folded, _) = fold(&writes, &declared);
+    let folded = folded_fields(&writes, &declared);
     assert_eq!(
         folded.get("guests").map(String::as_str),
         Some(""),
@@ -1976,4 +1919,64 @@ pub(crate) fn validate_subject(subject: &EntityId) -> Result<(), MemoryError> {
 /// [`validate_subject`], for a write.
 pub(crate) fn validate_write_subject(subject: &EntityId) -> Result<(), MemoryError> {
     validate_write_subject_in(&kinds::KindSet::shipped(), subject)
+}
+
+pub(crate) use fold_fixtures::{KeyWrite, folded_fields};
+use fold_fixtures::{folded, folded_ages};
+
+mod fold_fixtures {
+    use crate::memory::*;
+
+    /// A substrate row for fold tests that supply unsorted writes or imported rows.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct KeyWrite {
+        pub key: String,
+        pub ordinal: u64,
+        pub value: Option<String>,
+        pub removed: bool,
+        pub fact: FactId,
+        pub status: FactStatus,
+        pub written_at: Option<jiff::Timestamp>,
+    }
+
+    pub(super) fn folded<'a>(
+        writes: &'a [KeyWrite],
+        declared: &[types::DeclaredType],
+    ) -> BTreeMap<String, (String, &'a KeyWrite)> {
+        let mut active: Vec<_> = writes
+            .iter()
+            .filter(|w| w.status == FactStatus::Active)
+            .collect();
+        active.sort_by(|a, b| a.key.cmp(&b.key).then(a.ordinal.cmp(&b.ordinal)));
+        active
+            .chunk_by(|a, b| a.key == b.key)
+            .filter_map(|stream| {
+                let key = &stream[0].key;
+                let rows = stream
+                    .iter()
+                    .map(|&w| (w, &w.fact, w.value.as_deref(), w.removed));
+                Some((key.clone(), fold_key(key, declared, rows).0?))
+            })
+            .collect()
+    }
+
+    pub fn folded_fields(
+        writes: &[KeyWrite],
+        declared: &[types::DeclaredType],
+    ) -> BTreeMap<String, String> {
+        folded(writes, declared)
+            .into_iter()
+            .map(|(key, (value, _))| (key, value))
+            .collect()
+    }
+
+    pub fn folded_ages(
+        writes: &[KeyWrite],
+        declared: &[types::DeclaredType],
+    ) -> BTreeMap<String, jiff::Timestamp> {
+        folded(writes, declared)
+            .into_iter()
+            .filter_map(|(key, (_, write))| Some((key, write.written_at?)))
+            .collect()
+    }
 }

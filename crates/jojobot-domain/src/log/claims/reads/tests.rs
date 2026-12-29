@@ -83,7 +83,18 @@ fn the_backing_of_a_key_is_the_claim_whose_write_holds_it() {
 /// one whose only claim was taken back, one that is summed, and written again
 /// the key is backed by the write that put it back.
 #[test]
-fn a_key_that_is_not_held_has_no_backing() {
+fn a_folded_key_that_is_not_held_has_no_backing() {
+    let target = object("beta");
+    let mut link = write(
+        "r4",
+        "work:alpha",
+        "visits",
+        2,
+        &crate::memory::marked_stored_handle("beta"),
+    );
+    if let ClaimEvent::FieldWritten { targets, .. } = &mut link {
+        targets.push(target.clone());
+    }
     let counted = counter("visits");
     let events = [
         thing(),
@@ -101,7 +112,8 @@ fn a_key_that_is_not_held_has_no_backing() {
         ],
     ]
     .concat();
-    let state = plain(&events);
+    let mut state = plain(&events);
+    state.apply(&stamped(Some(moment("2026-09-01T12:00:00Z")), None, link));
     let home = object("work:alpha");
     assert_eq!(
         state.backing(&home, &[]).into_keys().collect::<Vec<_>>(),
@@ -109,9 +121,23 @@ fn a_key_that_is_not_held_has_no_backing() {
         "the cleared key and the taken back key are not here, and the counter is a newest key until a type counts it"
     );
     assert!(
-        state.backing(&home, &[counted]).is_empty(),
+        state
+            .backing(&home, std::slice::from_ref(&counted))
+            .is_empty(),
         "a summed key has no single winning write"
     );
+    state.apply(&stamped(
+        None,
+        None,
+        ClaimEvent::TypeDeclared {
+            kind: object("tally"),
+            declaration: counted,
+        },
+    ));
+    let declared = state.declared_types_shared();
+    assert_eq!(state.fields(&home, &declared)["visits"], "2");
+    assert!(!state.held_since(&home, &declared).contains_key("visits"));
+    assert_eq!(state.held_targets(&home)["visits"], vec![target]);
     let again = [
         events,
         vec![write("r1", "work:alpha", "owner", 3, "bot:gamma")],

@@ -45,7 +45,7 @@ pub struct DocScan {
     /// Every fact the doc's table holds.
     pub facts: Vec<Fact>,
     /// **What the thing this doc IS holds now** — one value per key, folded
-    /// from its writes ([`super::folded_fields`]).
+    /// from its writes ([`super::fold_key`]).
     ///
     /// **It travels with the scan because it cannot be worked out from
     /// [`DocScan::facts`].** A record projects its own fields from its own

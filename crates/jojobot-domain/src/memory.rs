@@ -105,3 +105,5 @@ mod owner_table_tests;
 mod stored_describing_keys;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{KeyWrite, folded_fields};

@@ -170,7 +170,7 @@ pub struct Selection {
     ///
     /// Asked of the THING: the newest write of each key on it, so an object
     /// described over several records answers a type that no one of them
-    /// answers alone. See [`super::folded_fields`].
+    /// answers alone. See [`super::fold_key`].
     ///
     /// A partial answer is an answer. An object carrying some of the keys comes
     /// back saying which it lacks, because a filter that kept only whole ones

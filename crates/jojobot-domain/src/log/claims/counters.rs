@@ -92,7 +92,7 @@ impl State {
                     "{subject:?} holds {held:?} and a fold makes {made:?}"
                 ));
             }
-            let ages = memory::folded_ages(&self.key_writes(&subject), &declared);
+            let ages = self.fold_ages(&subject, &declared);
             let held_ages = self.held_since(&subject, &declared);
             if ages != held_ages {
                 return Err(format!(

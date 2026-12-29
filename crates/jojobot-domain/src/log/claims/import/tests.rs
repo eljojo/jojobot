@@ -1419,12 +1419,6 @@ fn stored_writes(rows: &Rows, thing: &str) -> Vec<KeyWrite> {
         if !crate::memory::reaches_the_thing(write.class) {
             continue;
         }
-        let origin = fact
-            .writes
-            .iter()
-            .find(|held| Some(held.ordinal) == write.fact_write_ordinal)
-            .map(origin_of);
-        let by = write_origin::written_by(origin, fact.head.app.as_ref());
         writes.push(KeyWrite {
             removed: false,
             key: write.key.0.clone(),
@@ -1435,12 +1429,6 @@ fn stored_writes(rows: &Rows, thing: &str) -> Vec<KeyWrite> {
             },
             fact: FactId(write.fact_local.clone()),
             status: fact.head.status,
-            provenance: fact.head.provenance,
-            standing: fact.head.standing,
-            note: fact.head.details.clone(),
-            recorded_by: by.recorded_by,
-            writer: by.writer,
-            run: by.run,
             written_at: write.written_at,
         });
     }

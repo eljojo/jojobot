@@ -545,7 +545,7 @@ pub struct LeaseRenewal {
 /// kept, and the newest wins: a claim or a release made after the renewal is the
 /// moment, whatever thing it landed on. **A tie goes to the write in the log.**
 /// `ages` is each key's holding write's moment (see
-/// [`crate::memory::folded_ages`]), and a write that was never stamped is older
+/// [`crate::log::claims::State::held_since`]), and a write that was never stamped is older
 /// than any renewal.
 pub fn with_the_renewal_laid_over(
     mut fields: std::collections::BTreeMap<String, String>,

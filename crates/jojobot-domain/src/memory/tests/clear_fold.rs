@@ -22,16 +22,19 @@ fn mood(value: &str) -> BTreeMap<String, String> {
 /// claim's write**: the thing keeps the newer value another claim wrote.
 #[test]
 fn a_clear_by_a_claim_the_thing_does_not_hold_leaves_the_value_alone() {
-    let writes = [
+    let mut writes = [
         by("f1", "mood", 1, Some("content")),
         by("f2", "mood", 2, Some("queasy")),
         by("f1", "mood", 3, None),
     ];
-    assert_eq!(folded_fields(&writes, &[]), mood("queasy"));
-    assert_eq!(
-        folded_backing(&writes, &[])["mood"].fact,
-        FactId("f2".into())
-    );
+    for (write, day) in writes.iter_mut().zip([1, 2, 3]) {
+        write.written_at = Some(at(&format!("2026-09-0{day}T00:00:00Z")));
+    }
+    let held = folded(&writes, &[]);
+    assert_eq!(held["mood"].0, "queasy");
+    assert_eq!(held["mood"].1.fact, FactId("f2".into()));
+    // A clear of an older claim also leaves the held write's moment in place.
+    assert_eq!(held["mood"].1.written_at, writes[1].written_at);
 }
 
 /// **A clear by the claim the thing holds takes the key off the thing, and an
@@ -44,7 +47,6 @@ fn a_clear_by_the_holding_claim_takes_the_key_off_and_nothing_older_returns() {
         by("f2", "mood", 3, None),
     ];
     assert!(folded_fields(&writes, &[]).is_empty());
-    assert!(folded_backing(&writes, &[]).is_empty());
 }
 
 /// **A claim withdrawn once and then the holder cleared leaves nothing.**
@@ -72,33 +74,6 @@ fn a_withdrawn_claim_that_writes_the_key_again_holds_it() {
     assert_eq!(folded_fields(&writes, &[]), mood("calm"));
 }
 
-/// **The moment of a key is the moment of the write that holds it**, which a
-/// withdrawn older write does not change.
-#[test]
-fn a_withdrawn_write_leaves_the_age_of_the_held_key_alone() {
-    let writes = [
-        KeyWrite {
-            removed: false,
-            fact: FactId("f1".into()),
-            ..wrote_at("mood", 1, Some("content"), "2026-09-01T00:00:00Z")
-        },
-        KeyWrite {
-            removed: false,
-            fact: FactId("f2".into()),
-            ..wrote_at("mood", 2, Some("queasy"), "2026-09-02T00:00:00Z")
-        },
-        KeyWrite {
-            removed: false,
-            fact: FactId("f1".into()),
-            ..wrote_at("mood", 3, None, "2026-09-03T00:00:00Z")
-        },
-    ];
-    assert_eq!(
-        folded_ages(&writes, &[])["mood"],
-        "2026-09-02T00:00:00Z".parse::<jiff::Timestamp>().unwrap()
-    );
-}
-
 /// **A blank value is a write, not a clear**: the claim that sends it wrote the
 /// newest word on the key, so the key leaves the thing even though that claim
 /// did not hold it before.
@@ -109,5 +84,4 @@ fn a_blank_written_by_a_new_claim_takes_the_key_off_the_thing() {
         by("f2", "mood", 2, Some("")),
     ];
     assert!(folded_fields(&writes, &[]).is_empty());
-    assert!(folded_backing(&writes, &[]).is_empty());
 }

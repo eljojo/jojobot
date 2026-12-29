@@ -212,12 +212,10 @@ fn holds_a_list(key: &str, declared: &[DeclaredType]) -> bool {
 /// **The value a write gives its key, or none when it takes the key off.** A
 /// blank gives none, except on a view's declaration key, where it stays a stored
 /// blank, and on a key a declared type holds as a list, where it is an empty list.
-pub fn held_value<'a>(write: &'a super::KeyWrite, declared: &[DeclaredType]) -> Option<&'a String> {
-    write.value.as_ref().filter(|v| {
-        holds_a_value(v)
-            || VIEW_DECLARATION_KEYS.contains(&write.key.trim())
-            || holds_a_list(&write.key, declared)
-    })
+pub(super) fn held_value(key: &str, value: &str, declared: &[DeclaredType]) -> bool {
+    holds_a_value(value)
+        || VIEW_DECLARATION_KEYS.contains(&key.trim())
+        || holds_a_list(key, declared)
 }
 
 /// **How a key folds, over everything that has been declared.**
@@ -950,7 +948,7 @@ pub fn period_span(value: &str) -> Option<(jiff::civil::Date, jiff::civil::Date)
 /// every type and an answer means nothing.
 ///
 /// **What gets asked is usually a THING's fields**, folded from its writes by
-/// [`super::folded_fields`], rather than one record's. The matcher takes a flat
+/// [`super::fold_key`], rather than one record's. The matcher takes a flat
 /// map and does not know which it was handed, which is what let the unit change
 /// without the algorithm changing.
 #[derive(Debug, Clone, PartialEq, Eq)]

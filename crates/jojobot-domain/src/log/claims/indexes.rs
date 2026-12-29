@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::super::shared_map::{SharedList, SharedMap, SharedSet};
 use super::{ClaimBody, FieldValue, KeyId, MovedRecord, ObjectId, RecordId, State};
 use crate::memory::{
-    self, EntityId, FactStatus,
+    self, EntityId,
     graph::ChildCounts,
     numbered::{NUMBERS_BY, whole_number},
 };
@@ -211,13 +211,11 @@ impl State {
             .get(*self.indexes.written_by.get(record)?.get(&stream)?)
     }
 
-    pub(super) fn refresh_holding(&mut self, subject: &ObjectId, key: &KeyId) {
-        let stream = (subject.clone(), key.clone());
-        match self
-            .streams
-            .get(&stream)
-            .and_then(|writes| self.holding_index(writes))
-        {
+    pub(super) fn set_holding(&mut self, stream: (ObjectId, KeyId), holder: Option<usize>) {
+        if self.indexes.holding.get(&stream).copied() == holder {
+            return;
+        }
+        match holder {
             Some(at) => self.indexes.holding.insert(stream, at),
             None => self.indexes.holding.remove(&stream),
         };
@@ -235,9 +233,13 @@ impl State {
                     .insert(stream.clone(), at);
             }
         }
-        let streams: Vec<_> = self.streams.keys().cloned().collect();
-        for (subject, key) in streams {
-            self.refresh_holding(&subject, &key);
+        for (stream, writes) in &self.streams {
+            if let Some(at) = self
+                .fold_stream(&stream.1, writes, &self.declared_snapshot)
+                .1
+            {
+                self.indexes.holding.insert(stream.clone(), at);
+            }
         }
     }
 
@@ -822,48 +824,6 @@ impl State {
         out
     }
 
-    /// **The write that holds a key now**, decided as the fold of the fields
-    /// decides it: the writes that reach the thing from an active claim, in
-    /// ordinal order. A write takes the key; a clear takes it off only when the
-    /// clearing claim is the one holding it (a stored clear, `Removed`, takes it off
-    /// whichever claim held it), and otherwise withdraws nothing the
-    /// thing holds. A key a clear holds points at none, so no clear is returned,
-    /// and an older write does not return. The one owner of that choice, for the
-    /// link maps and for the scan.
-    fn holding_index(&self, stream: &SharedList<super::Write>) -> Option<usize> {
-        // A write joins the end of its stream, and a merge sorts the streams it joins
-        // by ordinal; the ordinal says which write is newest.
-        let mut reaching: Vec<_> = stream
-            .iter()
-            .enumerate()
-            .filter(|(_, write)| {
-                #[cfg(test)]
-                super::reads::apply_cost_tests::note(1);
-                memory::reaches_the_thing(write.class)
-                    && self
-                        .records
-                        .get(&write.record)
-                        .is_some_and(|record| record.claim.status == FactStatus::Active)
-            })
-            .collect();
-        reaching.sort_by_key(|(_, write)| write.ordinal);
-        let mut holder: Option<usize> = None;
-        for (at, write) in reaching {
-            let effect = match write.write {
-                FieldValue::Set(_) => memory::KeyEffect::Sets,
-                FieldValue::Clear => memory::KeyEffect::Clears,
-                FieldValue::Removed => memory::KeyEffect::Removes,
-            };
-            let held = holder.map(|held| &stream[held].record);
-            holder = match memory::holder_after(held, &write.record, effect) {
-                Some(_) if effect == memory::KeyEffect::Sets => Some(at),
-                Some(_) => holder,
-                None => None,
-            };
-        }
-        holder
-    }
-
     pub(super) fn holding_write(&self, subject: &ObjectId, key: &KeyId) -> Option<&super::Write> {
         let stream = (subject.clone(), key.clone());
         self.streams
@@ -1122,7 +1082,6 @@ impl State {
     /// nothing: a number is issued by the write that makes it and by no later
     /// revision ([`Self::issue_written`]).
     fn refresh_written(&mut self, subject: &ObjectId, key: &KeyId) {
-        self.refresh_holding(subject, key);
         // What the thing holds is folded again, so a read takes the held fold.
         self.refold(subject);
         self.refresh_numbering(subject, key.0 == NUMBERS_BY);

@@ -14,7 +14,7 @@
 //! reading of an old one.
 //!
 //! **The projection shares the fold.** [`State::fields`] hands the writes it
-//! holds to [`memory::folded_fields`], the one fold; nothing in this module
+//! holds to [`memory::fold_key`], the one fold; nothing in this module
 //! restates which writes count or how a key resolves.
 //!
 //! **No renewal kind.** A role renewal is a heartbeat kept off the log.
@@ -29,8 +29,7 @@ use super::{Event, ObjectId, Position, RecordId, RunId};
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
 use crate::memory::{
-    self, ClaimAttributes, FactId, FactStatus, KeyWrite, Provenance, Standing, WriteClass,
-    types::DeclaredType,
+    self, ClaimAttributes, FactStatus, Provenance, Standing, WriteClass, types::DeclaredType,
 };
 
 #[cfg(any(test, feature = "testing"))]
@@ -462,6 +461,21 @@ struct Write {
     written_at: Option<Timestamp>,
     /// Where in the log the event that made this write sits.
     position: Position,
+}
+
+type FoldedValue<'a> = Option<(String, &'a Write)>;
+
+struct KeyValue {
+    value: Option<String>,
+}
+
+impl Write {
+    fn value(&self) -> Option<&str> {
+        match &self.write {
+            FieldValue::Set(value) => Some(value),
+            FieldValue::Clear | FieldValue::Removed => None,
+        }
+    }
 }
 
 /// **One spelling retired from an object**, and the day it stopped being current.
@@ -1546,7 +1560,6 @@ impl State {
             self.payload.bytes = self.payload.bytes - before + stream_bytes(&key, target);
             self.indexes
                 .moved_stream(&folded_key, &survivor_key, target);
-            self.refresh_holding(survivor, &key);
             moved_writers.extend(writers);
         }
         // Interleaving the writes can change which write of a key is a record's
@@ -1684,17 +1697,6 @@ impl State {
             .collect()
     }
 
-    /// **The writes of a subject, as the fold reads them**: every write that
-    /// reaches the thing, with its claim's standing.
-    fn key_writes(&self, subject: &ObjectId) -> Vec<KeyWrite> {
-        let subject = self.survivor(subject);
-        let mut out = Vec::new();
-        for (key, stream) in self.streams_of(subject) {
-            self.push_key_writes(key, stream, &mut out);
-        }
-        out
-    }
-
     /// **The streams of one subject**, found by range: they sit together in the
     /// map, ordered by subject and then key, so a read never scans the streams
     /// of other things. The subject is already the survivor of any merge.
@@ -1714,49 +1716,59 @@ impl State {
             .map(|((_, key), stream)| (key, stream))
     }
 
-    /// The writes of one key of a subject, as [`Self::key_writes`] reads them.
-    fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyWrite> {
-        let mut out = Vec::new();
-        if let Some(stream) = self
-            .streams
+    fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyValue> {
+        self.streams
             .get(&(self.survivor(subject).clone(), key.clone()))
-        {
-            self.push_key_writes(key, stream, &mut out);
-        }
-        out
+            .into_iter()
+            .flatten()
+            .filter(|write| {
+                memory::reaches_the_thing(write.class) && self.records.contains_key(&write.record)
+            })
+            .map(|write| KeyValue {
+                value: write.value().map(str::to_owned),
+            })
+            .collect()
     }
 
-    fn push_key_writes(&self, key: &KeyId, stream: &SharedList<Write>, out: &mut Vec<KeyWrite>) {
-        out.extend(stream.iter().filter_map(|write| self.key_write(key, write)));
-    }
-
-    /// **One write as the fold reads it**, or none when it does not reach the thing
-    /// or its claim is not held.
-    fn key_write(&self, key: &KeyId, write: &Write) -> Option<KeyWrite> {
-        if !memory::reaches_the_thing(write.class) {
-            return None;
-        }
-        let record = self.records.get(&write.record)?;
-        Some(KeyWrite {
-            removed: matches!(write.write, FieldValue::Removed),
-            key: key.0.clone(),
-            ordinal: write.ordinal,
-            value: match &write.write {
-                FieldValue::Set(value) => Some(value.clone()),
-                // A stored removal holds no value and is no blank: a blank is a
-                // value on a list and on a view declaration key.
-                FieldValue::Clear | FieldValue::Removed => None,
-            },
-            fact: FactId(record.claim.label.clone()),
-            status: record.claim.status,
-            provenance: record.claim.provenance,
-            standing: record.claim.standing,
-            note: record.claim.details.clone(),
-            recorded_by: record.claim.app.clone(),
-            writer: write.writer.clone(),
-            run: write.run.as_ref().map(|run| run.0.clone()),
-            written_at: write.written_at,
-        })
+    /// Use the order of writes for this key. A later edit to an older claim
+    /// must win, and a claim's final value alone would hide an intervening clear.
+    fn fold_stream<'a>(
+        &self,
+        key: &KeyId,
+        stream: &'a SharedList<Write>,
+        declared: &[DeclaredType],
+    ) -> (FoldedValue<'a>, Option<usize>) {
+        let mut active: Vec<_> = stream
+            .iter()
+            .enumerate()
+            .filter(|(_, write)| {
+                #[cfg(test)]
+                reads::apply_cost_tests::note(1);
+                // A retracted or superseded claim cannot supply a field, even
+                // when its value would make the thing conform to a type.
+                memory::reaches_the_thing(write.class)
+                    && self
+                        .records
+                        .get(&write.record)
+                        .is_some_and(|record| record.claim.status == FactStatus::Active)
+            })
+            .collect();
+        // Appends extend the stream and merges order the writes they join.
+        // The ordinal governs the result even if stored rows arrive out of order.
+        active.sort_by_key(|(_, write)| write.ordinal);
+        let (value, holder) = memory::fold_key(
+            &key.0,
+            declared,
+            active.into_iter().map(|(at, write)| {
+                (
+                    at,
+                    &write.record,
+                    write.value(),
+                    matches!(write.write, FieldValue::Removed),
+                )
+            }),
+        );
+        (value.map(|(text, at)| (text, &stream[at])), holder)
     }
 
     /// **What the thing holds**: the one fold over the writes of its active
@@ -1836,7 +1848,7 @@ impl State {
                 })
                 .unwrap_or_default()
         } else {
-            memory::folded_ages(&self.key_writes(subject), declared)
+            self.fold_ages(subject, declared)
         };
         // The age of a key is the age of the write holding it: the renewal's.
         if let Some((_, kept_at)) = self.lease_of(subject) {
@@ -1922,7 +1934,31 @@ impl State {
     ) -> BTreeMap<String, String> {
         #[cfg(test)]
         State::note_fold();
-        memory::folded_fields(&self.key_writes(subject), declared)
+        self.fold_streams(subject, declared)
+            .filter_map(|(key, value, _)| Some((key.0.clone(), value?.0)))
+            .collect()
+    }
+
+    fn fold_streams<'a>(
+        &'a self,
+        subject: &'a ObjectId,
+        declared: &'a [DeclaredType],
+    ) -> impl Iterator<Item = (&'a KeyId, FoldedValue<'a>, Option<usize>)> {
+        self.streams_of(self.survivor(subject))
+            .map(move |(key, stream)| {
+                let (value, holder) = self.fold_stream(key, stream, declared);
+                (key, value, holder)
+            })
+    }
+
+    fn fold_ages(
+        &self,
+        subject: &ObjectId,
+        declared: &[DeclaredType],
+    ) -> BTreeMap<String, Timestamp> {
+        self.fold_streams(subject, declared)
+            .filter_map(|(key, value, _)| Some((key.0.clone(), value?.1.written_at?)))
+            .collect()
     }
 
     /// **Fold a thing again and hold it**, after a write or a revision that reaches
@@ -1931,17 +1967,25 @@ impl State {
         let subject = self.survivor(subject).clone();
         #[cfg(test)]
         State::note_fold();
-        let (values, ages) = memory::folded_fields_with_ages(
-            &self.key_writes(&subject),
-            &self.declared_snapshot.clone(),
-        );
-        let keys: BTreeMap<String, HeldKey> = values
-            .into_iter()
-            .map(|(key, value)| {
-                let age = ages.get(&key).copied().flatten();
-                (key, HeldKey { value, age })
+        let mut keys = BTreeMap::new();
+        let holders: Vec<_> = self
+            .fold_streams(&subject, &self.declared_snapshot)
+            .map(|(key, value, holder)| {
+                if let Some((value, source)) = value {
+                    keys.insert(
+                        key.0.clone(),
+                        HeldKey {
+                            value,
+                            age: source.written_at,
+                        },
+                    );
+                }
+                (key.clone(), holder)
             })
             .collect();
+        for (key, holder) in holders {
+            self.set_holding((subject.clone(), key), holder);
+        }
         let newest = self
             .held_fields
             .things

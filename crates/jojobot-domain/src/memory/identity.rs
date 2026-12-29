@@ -379,7 +379,7 @@ impl FactId {
     /// it: an ordinal stored twice is an ordinal that can disagree.
     ///
     /// **It orders the records, and it does not order the writes.** Which value
-    /// a thing holds under a key is decided by [`KeyWrite::ordinal`] — an edit
+    /// a thing holds under a key is decided by the per-key write ordinal — an edit
     /// to an old record is a new write on an old row, so ranking records here
     /// would answer with the value that edit replaced.
     ///

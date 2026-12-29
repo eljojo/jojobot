@@ -1,7 +1,7 @@
 //! **What the fold re-reads after every write, answered from the State.** Each
 //! read is one function of the writes the State already holds for one thing, so
 //! it never scans the claims of any other thing. A read here is the same fold
-//! the store's read runs ([`memory::folded_backing`], [`memory::folded_ages`]):
+//! the store's read runs:
 //! the value and what stands behind it cannot come from two passes that disagree.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -197,14 +197,33 @@ impl State {
     /// **Who backs the value each key of a thing holds**, as the store's
     /// `backing` answers it. A key whose writes are summed, and a key a later
     /// write cleared, are absent.
+    /// The source claim's note travels with the value so a reader sees any
+    /// qualification on the same read, including what a number counts.
     pub fn backing(
         &self,
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, FieldBacking> {
-        let mut backing = memory::folded_backing(&self.key_writes(subject), declared);
-        backing.retain(|key, _| !memory::owned::is_overlay_key(key));
-        backing
+        self.fold_streams(subject, declared)
+            .filter_map(|(key, value, _)| {
+                if memory::owned::is_overlay_key(&key.0)
+                    || memory::types::fold_of(&key.0, declared) != memory::types::Fold::Newest
+                {
+                    return None;
+                }
+                let claim = &self.records.get(&value?.1.record)?.claim;
+                Some((
+                    key.0.clone(),
+                    FieldBacking {
+                        fact: FactId(claim.label.clone()),
+                        provenance: claim.provenance,
+                        standing: claim.standing,
+                        note: claim.details.clone(),
+                        recorded_by: claim.app.clone(),
+                    },
+                ))
+            })
+            .collect()
     }
 }
 

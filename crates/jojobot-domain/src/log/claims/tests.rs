@@ -828,11 +828,14 @@ fn the_envelope_names_the_writer_and_the_run_of_each_write() {
     ));
     state.apply(&under(None, None, write("r1", "alpha", "mood", 3, "flat")));
 
-    let mut writes = state.key_writes(&object("alpha"));
-    writes.sort_by_key(|write| write.ordinal);
-    let seen: Vec<_> = writes
+    let seen: Vec<_> = state.streams[&(object("alpha"), key("mood"))]
         .iter()
-        .map(|write| (write.writer.clone(), write.run.clone()))
+        .map(|write| {
+            (
+                write.writer.clone(),
+                write.run.as_ref().map(|run| run.0.clone()),
+            )
+        })
         .collect();
     assert_eq!(
         seen,
@@ -894,9 +897,10 @@ fn each_key_write_keeps_the_moment_of_its_own_event() {
         ));
     }
 
-    let mut writes = state.key_writes(&object("alpha"));
-    writes.sort_by_key(|write| write.ordinal);
-    let seen: Vec<_> = writes.iter().map(|write| write.written_at).collect();
+    let seen: Vec<_> = state.streams[&(object("alpha"), key("mood"))]
+        .iter()
+        .map(|write| write.written_at)
+        .collect();
     assert_eq!(seen, [Some(t1), Some(t2), Some(t1), None]);
 }
 
