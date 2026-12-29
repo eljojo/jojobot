@@ -42,9 +42,8 @@ fn only_a_callers_declaration_over_a_shipped_type_is_refused() {
     let taken_over = guard_replacement(
         &declared("snacking", Origin::Declared),
         Some(Origin::Shipped),
-        |name| {
+        |_| {
             Some(Displaced {
-                name: name.into(),
                 fields: vec![Field::new("donuts", ValueType::Number)],
                 replaced_on: jiff::civil::date(2026, 4, 10),
             })

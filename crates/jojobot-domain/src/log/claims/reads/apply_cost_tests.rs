@@ -200,29 +200,9 @@ fn fields_from_apply_current_holder_does_not_walk_its_history() {
         events.push(event);
     }
     let state = replay(&events);
-    let reference = state
-        .document_scan(&object("work:alpha"), &state.declared_types_shared())
-        .unwrap()
-        .field_links;
     reset();
     let links = state.held_targets(&object("work:alpha"));
-    let rendered: std::collections::BTreeMap<_, _> = links
-        .into_iter()
-        .map(|(key, targets)| {
-            (
-                key,
-                targets
-                    .iter()
-                    .map(|id| state.handle_of(id).unwrap())
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        serde_json::to_vec(&rendered).unwrap(),
-        serde_json::to_vec(&reference).unwrap()
-    );
-    assert_eq!(rendered["owner"], vec![EntityId("work:alpha".into())]);
+    assert_eq!(links["owner"], vec![object("work:alpha")]);
     assert_eq!(costs()[1], 0, "holding stream entries: {:?}", costs());
 }
 

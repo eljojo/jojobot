@@ -2,6 +2,13 @@
 
 use super::*;
 
+impl Record {
+    /// How many times the claim was revised after it was made.
+    pub fn revisions(&self) -> usize {
+        self.history.len() - 1
+    }
+}
+
 impl State {
     /// The state after `events`, from nothing.
     pub fn replay<'a>(events: impl IntoIterator<Item = &'a Event<ClaimEvent>>) -> Self {

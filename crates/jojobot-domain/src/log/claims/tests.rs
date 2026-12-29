@@ -216,10 +216,9 @@ pub(crate) fn state_from(
             );
         }
         for (k, value) in unshown {
-            apply(
-                &mut state,
-                &wrote(&id, home, k, value, doc.field_links.get(k), true),
-            );
+            let shipped = crate::memory::kinds::KindSet::shipped();
+            let named = crate::memory::handles_in_value(&shipped, value);
+            apply(&mut state, &wrote(&id, home, k, value, Some(&named), true));
         }
     }
     state
@@ -365,7 +364,7 @@ fn each_kind_changes_what_it_says() {
     );
     let held_record = state.record(&record("r1")).unwrap();
     assert_eq!(held_record.claim.content, "second wording");
-    assert_eq!(held_record.revisions, 1);
+    assert_eq!(held_record.revisions(), 1);
 
     apply(&mut state, &write("r1", "alpha", "laps", 1, "3"));
     assert_eq!(held(&state, "alpha"), map(&[("laps", "3")]));

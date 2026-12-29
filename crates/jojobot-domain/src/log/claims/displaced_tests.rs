@@ -66,7 +66,6 @@ fn a_shipped_declaration_over_a_callers_keeps_the_callers_type_and_the_landing_d
     assert_eq!(
         state.displaced_type("sloth"),
         Some(Displaced {
-            name: "sloth".into(),
             fields: theirs.fields,
             replaced_on: day("2026-06-02"),
         })

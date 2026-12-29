@@ -147,21 +147,6 @@ pub struct ClaimWrite {
     pub stands_for: Option<Vec<FactAddress>>,
 }
 
-/// **What a retraction leaves behind: two rows, and both come back.**
-///
-/// The marked record and the account of why it was marked are one answer,
-/// because they are one story — handing back only the mark would leave the
-/// caller holding a record it could not explain, and handing back only the
-/// account would not prove the mark landed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Retraction {
-    /// The row that was taken back: same id, same content, same place, now
-    /// marked as retracted.
-    pub retracted: Fact,
-    /// The retraction itself — a dated event naming what it takes back.
-    pub record: Fact,
-}
-
 /// **What a merge did** — the survivor as it now stands, the handle that was
 /// folded into it, and the dated account of the act.
 ///

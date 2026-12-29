@@ -27,6 +27,18 @@ pub struct ThingScan<'a> {
 }
 
 impl State {
+    /// **The targets of the write holding each key of a thing**, from the
+    /// streams of that thing alone: the newest write that reaches the thing from
+    /// an active claim, a cleared key pointing at none.
+    pub(super) fn held_targets(&self, subject: &ObjectId) -> BTreeMap<String, Vec<ObjectId>> {
+        let held = self.streams_of(subject).filter_map(|(key, _)| {
+            let write = self.holding_write(subject, key)?;
+            let named = (!write.targets.is_empty()).then(|| self.targets_in_value_order(write))?;
+            Some((key.0.clone(), named))
+        });
+        held.collect()
+    }
+
     /// A thing as its scan serves it. A thing the State does not hold has none.
     pub fn scan(&self, subject: &ObjectId, declared: &[DeclaredType]) -> Option<ThingScan<'_>> {
         #[cfg(test)]

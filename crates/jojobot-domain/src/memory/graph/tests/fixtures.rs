@@ -31,7 +31,6 @@ pub(super) fn doc_holding(
     for fact in &mut facts {
         fact.field_links = links_of(&fact.fields);
     }
-    let field_links = links_of(&fields);
     DocScan {
         doc_id: entity.id.to_string(),
         title: entity.name.clone(),
@@ -40,8 +39,6 @@ pub(super) fn doc_holding(
         facts,
         fields,
         owner: None,
-        field_links,
-        unmapped: Vec::new(),
     }
 }
 

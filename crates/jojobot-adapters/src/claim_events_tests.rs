@@ -198,7 +198,7 @@ async fn a_claim_rewritten_is_one_record_revised_in_the_state() {
         let held = state
             .record(&located.record)
             .expect("the State holds the record");
-        (held.claim.content.clone(), held.revisions)
+        (held.claim.content.clone(), held.revisions())
     });
     assert_eq!(content, "eats donuts daily");
     assert_eq!(revisions, 1, "the second write revised the record");

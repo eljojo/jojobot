@@ -30,27 +30,17 @@ impl State {
             entity: Some(entity),
             facts: Vec::new(),
             fields: Default::default(),
-            field_links: Default::default(),
             owner: None,
-            unmapped: Vec::new(),
         };
         if self.redirects.contains_key(object) {
             return Some(document);
         }
         document.prose = self.layered_prose(object, own);
         document.fields = self.fields_served(object, &self.declared_types_shared());
-        let links = self.held_targets(object).into_iter();
-        document.field_links = links
-            .map(|(key, held)| (key, held.iter().map(|to| self.called(to)).collect()))
-            .collect();
-        let (own, unmapped) = self.claims_on(object);
         if claims {
+            let (own, _) = self.claims_on(object);
             document.facts = own.iter().filter_map(|(id, _)| self.fact(id)).collect();
         }
-        let unmapped = unmapped.iter();
-        document.unmapped = unmapped
-            .map(|(_, held)| self.left_unmapped(&held.claim))
-            .collect();
         Some(document)
     }
 

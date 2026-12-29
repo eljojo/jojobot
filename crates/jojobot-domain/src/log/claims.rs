@@ -136,18 +136,14 @@ pub struct ObjectSnapshot {
     pub prose: String,
 }
 
-/// **One write of an object's own row that an import observed**: where it was
-/// filed, which write of that stream it was, and what it left. A write an older
-/// build recorded with no snapshot has none: the snapshot is unknown, and nothing
-/// stands in for it. The moment and the run are the envelope's, as for any other
-/// imported write.
+/// **One write of an object's own row that an import observed**: what it left. A
+/// write an older build recorded with no snapshot has none: the snapshot is
+/// unknown, and nothing stands in for it. The moment and the run are the
+/// envelope's, as for any other imported write.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct ObservedWrite {
-    /// The handle the row was filed under when it was written.
-    pub filed_under: String,
-    pub ordinal: u64,
     pub snapshot: Option<ObjectSnapshot>,
     pub run: Option<RunId>,
     pub source_time: Option<Timestamp>,
@@ -394,7 +390,6 @@ pub struct Record {
     /// The run on the envelope of the event that created the claim, for a
     /// writer no bot is named for: the run says which bot wrote it.
     pub first_run: Option<RunId>,
-    pub revisions: u32,
     /// **Every write of the claim, oldest first**: the claim as the creating
     /// event and each revising event left it. The last is the claim now.
     pub history: SharedList<Revision>,
@@ -488,8 +483,8 @@ struct Retirement {
     day: Date,
 }
 
-/// **One numbered merge**: the two objects, when the store took it in, the run
-/// that made it and each claim's label before and after.
+/// **One numbered merge**: the two objects, when the store took it in and each
+/// claim's label before and after.
 #[derive(
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
@@ -500,7 +495,6 @@ struct MergeEntry {
     folded: ObjectId,
     survivor: ObjectId,
     at: Option<Timestamp>,
-    run: Option<RunId>,
     relabelled: Vec<(String, String)>,
 }
 
@@ -612,16 +606,6 @@ impl PartialEq for HeldFields {
 
 impl Eq for HeldFields {}
 
-/// **What a shipped declaration took from a caller's**: the keys the caller's type named
-/// and the day the shipped one landed.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-struct DisplacedNote {
-    fields: Vec<crate::memory::types::Field>,
-    replaced_on: Date,
-}
-
 /// **What the events so far say.**
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
@@ -654,7 +638,7 @@ pub struct State {
     /// a State read back from a snapshot keeps it. A snapshot from before it existed
     /// holds none.
     #[serde(default)]
-    displaced: SharedMap<ObjectId, DisplacedNote>,
+    displaced: SharedMap<ObjectId, crate::memory::types::Displaced>,
     /// **What each thing holds, folded** under the declarations in force: a write
     /// folds the thing it lands on, a declaration folds the things that hold a key
     /// it names, and a read takes this and folds nothing. Keyed by the survivor of a
@@ -856,17 +840,12 @@ impl State {
                 }
             }
             ClaimEvent::ObjectWriteObserved {
-                object,
-                filed_under,
-                ordinal,
-                snapshot,
+                object, snapshot, ..
             } => {
                 self.observed
                     .entry(object.clone())
                     .or_default()
                     .push(ObservedWrite {
-                        filed_under: filed_under.clone(),
-                        ordinal: *ordinal,
                         snapshot: snapshot.clone(),
                         run: event.run.clone(),
                         source_time: event.imported_source_time,
@@ -911,10 +890,7 @@ impl State {
                     survivor,
                     records,
                     writes,
-                    Some((
-                        event.imported_source_time.or(event.written_at),
-                        event.run.clone(),
-                    )),
+                    Some(event.imported_source_time.or(event.written_at)),
                 );
             }
             ClaimEvent::ObjectRedirected { folded, survivor } => {
@@ -933,7 +909,6 @@ impl State {
                         claim: claim.clone(),
                         first_writer: event.actor.clone(),
                         first_run: event.run.clone(),
-                        revisions: 0,
                         history: [Revision {
                             claim: None,
                             actor: event.actor.clone(),
@@ -960,7 +935,6 @@ impl State {
                     let before = std::mem::replace(&mut held.claim, claim.clone());
                     self.payload.bytes =
                         self.payload.bytes - claim_bytes(&before) + claim_bytes(claim);
-                    held.revisions += 1;
                     held.written_at = event.imported_source_time.or(event.written_at);
                     held.history.push(Revision {
                         claim: None,
@@ -1069,7 +1043,7 @@ impl State {
                     && declaration.origin == crate::memory::types::Origin::Shipped
                     && let Some(at) = event.imported_source_time.or(event.written_at)
                 {
-                    let note = DisplacedNote {
+                    let note = crate::memory::types::Displaced {
                         fields: held.fields.clone(),
                         replaced_on: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
                     };
@@ -1232,13 +1206,7 @@ impl State {
     /// name**, and the UTC day it did. `None` for a name nothing was taken from, and for
     /// one whose declaration was withdrawn.
     pub fn displaced_type(&self, name: &str) -> Option<crate::memory::types::Displaced> {
-        self.displaced.get(&ObjectId(name.to_string())).map(|note| {
-            crate::memory::types::Displaced {
-                name: name.to_string(),
-                fields: note.fields.clone(),
-                replaced_on: note.replaced_on,
-            }
-        })
+        self.displaced.get(&ObjectId(name.to_string())).cloned()
     }
 
     /// **Every declaration in force now**, the newest of each kind: what the
@@ -1419,7 +1387,7 @@ impl State {
         survivor: &ObjectId,
         records: &[MovedRecord],
         writes: &[MovedWrite],
-        counted: Option<(Option<Timestamp>, Option<RunId>)>,
+        counted: Option<Option<Timestamp>>,
     ) {
         let numbered = counted.is_some();
         // A repeated assignment can relabel a claim without closing a cycle.
@@ -1490,7 +1458,7 @@ impl State {
                 held.claim.label = moved.label.clone();
             }
         }
-        if let Some((at, run)) = counted {
+        if let Some(at) = counted {
             // The counter advances after this entry is logged, so the merge holds
             // the number after the latest.
             self.merge_log.push(MergeEntry {
@@ -1498,7 +1466,6 @@ impl State {
                 folded: folded.clone(),
                 survivor: named.clone(),
                 at,
-                run,
                 relabelled,
             });
         }

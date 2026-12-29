@@ -28,8 +28,6 @@ pub(super) struct Derived {
     /// The kind a thing is offered under, for each thing a browse offers.
     kind_of: SharedMap<ObjectId, String>,
     by_kind: SharedMap<String, Members>,
-    /// Archived and folded rows still contribute to recall's exclusion counts.
-    pub(super) excluded: Members,
     /// The key and value pairs each thing holds.
     posted: SharedMap<ObjectId, Vec<(String, String)>>,
     postings: SharedMap<(String, String), Members>,
@@ -102,15 +100,6 @@ impl State {
     /// **Enter a thing again under its kind**, after its row, its handle or a merge
     /// changed it.
     pub(super) fn relist(&mut self, object: &ObjectId) {
-        if self
-            .objects
-            .get(object)
-            .is_some_and(|body| body.archived || self.redirects.contains_key(object))
-        {
-            self.derived.excluded.insert(object.clone());
-        } else {
-            self.derived.excluded.remove(object);
-        }
         let kind = self.offered_kind(object);
         if self.derived.kind_of.get(object) != kind.as_ref() {
             if let Some(old) = self.derived.kind_of.remove(object) {

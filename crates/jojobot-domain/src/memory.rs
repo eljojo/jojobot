@@ -36,7 +36,7 @@ mod field_writes;
 pub mod filter;
 pub use field_writes::FieldWrite;
 #[cfg(any(test, feature = "testing"))]
-pub use field_writes::{KeyTrails, RecordFieldWrite};
+pub use testing::{FormerHandle, KeyTrails, RecordFieldWrite, Retraction};
 pub mod completion;
 pub mod dependencies;
 pub mod graph;

@@ -853,9 +853,10 @@ pub struct DeclaredType {
 /// not a refusal, so nothing else remembers what it took. This is read beside
 /// the refusal a caller meets trying to touch the name again, so the loss is
 /// never silent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct Displaced {
-    pub name: String,
     /// The keys the caller's own declaration named, exactly as declared.
     pub fields: Vec<Field>,
     /// The day the build's write took the name over.
@@ -1391,7 +1392,6 @@ pub fn guard_replacement(
     if let Some(Displaced {
         fields,
         replaced_on,
-        ..
     }) = displaced(name)
     {
         let keys: Vec<_> = fields.iter().map(|field| field.key.as_str()).collect();

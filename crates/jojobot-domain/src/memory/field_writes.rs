@@ -49,28 +49,3 @@ pub struct FieldWrite {
     /// the claim was edited. `None` as `writer` is.
     pub run: Option<String>,
 }
-
-/// **Every write on a thing, at once**: what the cases compare two memories by.
-#[cfg(any(test, feature = "testing"))]
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KeyTrails {
-    /// The history of every key any write on the thing ever named.
-    pub history: BTreeMap<String, Vec<FieldWrite>>,
-    /// The keys each claim keeps off the thing, by its label. One that keeps none off has no entry.
-    pub kept_off: BTreeMap<FactId, std::collections::BTreeSet<String>>,
-    /// Every write of a key that stays on its claim, oldest first within a key.
-    pub record_writes: Vec<RecordFieldWrite>,
-}
-
-/// One write of a key that stays on the claim that carried it.
-#[cfg(any(test, feature = "testing"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordFieldWrite {
-    pub fact: FactId,
-    pub key: String,
-    /// Its place among the writes of this key on this thing, from one.
-    pub ordinal: u64,
-    /// What the write put there; `None` says it took the key off.
-    pub value: Option<String>,
-    pub written_at: Option<jiff::Timestamp>,
-}

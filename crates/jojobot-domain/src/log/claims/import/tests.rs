@@ -242,7 +242,7 @@ fn an_edited_claim_keeps_each_writes_own_run() {
     let record = state.record(&record_id(&object("k1"), "f1")).unwrap();
     assert_eq!(record.claim.content, "app");
     assert_eq!(record.claim.app, Some(stamp));
-    assert_eq!(record.revisions, 3);
+    assert_eq!(record.revisions(), 3);
 }
 
 /// A write with no pointer to its claim write has no writer and no run, even
@@ -310,7 +310,7 @@ fn a_claim_with_no_stored_writes_is_imported_as_one_record_holding_its_head() {
     let state = State::replay(&bare);
     let record = state.record(&record_id(&object("k1"), "f1")).unwrap();
     assert_eq!(record.claim.content, "head");
-    assert_eq!(record.revisions, 0);
+    assert_eq!(record.revisions(), 0);
     let written = imported(&Rows {
         entities: vec![entity("k1", "person:homer")],
         facts: vec![fact(
@@ -789,11 +789,8 @@ fn a_mark_fills_the_first_hole_and_a_hole_nothing_explains_stays_empty() {
     ] {
         assert_eq!(state.resolve(handle), Some(&object("k4")), "{handle}");
     }
-    let scan = state
-        .document_scan(&object("k4"), &[])
-        .expect("the last survivor");
-    let mut left: Vec<(String, u64)> = scan
-        .unmapped
+    let mut left: Vec<(String, u64)> = state
+        .unmapped_claims_of(&object("k4"))
         .iter()
         .map(|claim| (claim.address.to_string(), claim.merge_no))
         .collect();
@@ -840,11 +837,8 @@ fn an_unmapped_claim_names_the_stored_number_of_its_merge_across_a_gap() {
     };
     let state = state_of(&rows);
     assert_eq!(state.highest_merge_number(), 3);
-    let scan = state
-        .document_scan(&object("k1"), &[])
-        .expect("the survivor");
-    let left: Vec<(String, u64)> = scan
-        .unmapped
+    let left: Vec<(String, u64)> = state
+        .unmapped_claims_of(&object("k1"))
         .iter()
         .map(|claim| (claim.address.to_string(), claim.merge_no))
         .collect();
@@ -925,10 +919,7 @@ fn a_933_imported_log_replays_without_adding_merge_versions() {
                     survivor,
                     records,
                     writes,
-                    Some((
-                        event.imported_source_time.or(event.written_at),
-                        event.run.clone(),
-                    )),
+                    Some(event.imported_source_time.or(event.written_at)),
                 );
             }
             _ => {
@@ -1765,7 +1756,7 @@ fn a_claims_writes_given_in_descending_order_import_as_they_do_in_ascending_orde
     let state = State::replay(&ascending);
     let record = state.record(&record_id(&object("k1"), "f1")).unwrap();
     assert_eq!(
-        (record.claim.content.as_str(), record.revisions),
+        (record.claim.content.as_str(), record.revisions()),
         ("second", 1),
         "created by the first write and revised by the second"
     );

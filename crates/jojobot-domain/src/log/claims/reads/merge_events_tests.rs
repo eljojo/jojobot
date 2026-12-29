@@ -118,11 +118,8 @@ fn an_unmapped_claim_names_the_merge_that_left_it() {
                 }),
             ]),
     );
-    let scan = state
-        .document_scan(&object("k1"), &[])
-        .expect("the survivor");
-    let left: Vec<(String, u64)> = scan
-        .unmapped
+    let left: Vec<(String, u64)> = state
+        .unmapped_claims_of(&object("k1"))
         .iter()
         .map(|claim| (claim.address.to_string(), claim.merge_no))
         .collect();
@@ -155,11 +152,8 @@ fn an_unmapped_claim_names_its_merge_by_number_after_numbers_left_empty() {
             ]),
     );
     assert_eq!(state.highest_merge_number(), 3);
-    let scan = state
-        .document_scan(&object("k1"), &[])
-        .expect("the survivor");
-    let left: Vec<(String, u64)> = scan
-        .unmapped
+    let left: Vec<(String, u64)> = state
+        .unmapped_claims_of(&object("k1"))
         .iter()
         .map(|claim| (claim.address.to_string(), claim.merge_no))
         .collect();
@@ -424,7 +418,6 @@ fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
         named[0].reason(),
         format!("unmapped by merge event {}", named[0].merge_no)
     );
-    assert!(named[0].merge_no > 0, "the merge that left it is named");
     let chains = state.unmapped_chains_of(&object("k1"));
     let history = chains
         .get(&named[0].address)
@@ -448,13 +441,7 @@ fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
             .collect::<Vec<_>>(),
         vec![("f4", "f1 of k2")]
     );
-    assert_eq!(
-        scan.unmapped
-            .iter()
-            .map(|claim| (claim.address.to_string(), claim.merge_no))
-            .collect::<Vec<_>>(),
-        vec![("person:beta#f9".to_string(), 1)]
-    );
+    assert_eq!(named[0].merge_no, 1);
     assert!(
         state.unmapped_claims_of(&object("k3")).is_empty(),
         "a thing nobody merged into names nothing"

@@ -61,7 +61,5 @@ pub fn projected(run: &Run, focus: &str, state: SessionState, bot: &EntityId) ->
         facts: Vec::new(),
         fields: fields.map(|(key, value)| (key.to_string(), value)).into(),
         owner: Some(bot.clone()),
-        field_links: Default::default(),
-        unmapped: Vec::new(),
     }
 }

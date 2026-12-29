@@ -558,24 +558,6 @@ pub struct Archived {
     pub at: jiff::Timestamp,
 }
 
-/// **One rename event: a handle a thing used to answer to, and the badge it
-/// still answers to under whatever handle it wears now** (rule 243).
-///
-/// Kept forever, one row per event: the reference this exists to protect is
-/// one written under the FIRST handle a thing ever wore, so keeping only the
-/// newest former handle would break exactly that case — silently, since a
-/// miss on it would read no differently from a handle that never existed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FormerHandle {
-    /// The handle this thing no longer answers to.
-    pub former: EntityId,
-    /// The badge it answers to now — never the handle, which is what makes
-    /// this survive the thing being renamed again after this event.
-    pub badge: String,
-    /// The day this handle stopped being current.
-    pub changed_at: Date,
-}
-
 impl Entity {
     /// Every name this entity answers to: its display name first, then its
     /// aliases, then the names of what was folded into it, blanks dropped.

@@ -228,18 +228,6 @@ impl State {
 }
 
 impl State {
-    /// **The targets of the write holding each key of a thing**, from the
-    /// streams of that thing alone: the newest write that reaches the thing from
-    /// an active claim, a cleared key pointing at none.
-    fn held_targets(&self, subject: &ObjectId) -> BTreeMap<String, Vec<ObjectId>> {
-        let held = self.streams_of(subject).filter_map(|(key, _)| {
-            let write = self.holding_write(subject, key)?;
-            let named = (!write.targets.is_empty()).then(|| self.targets_in_value_order(write))?;
-            Some((key.0.clone(), named))
-        });
-        held.collect()
-    }
-
     /// **The things a write names, in the order its value names them**, each once
     /// and as the merge survivor it stands for. The write's own targets are the
     /// fallback for a value that marks none.
@@ -304,7 +292,7 @@ impl State {
     /// **Whether a claim has an ordinary served address.** A claim a merge left
     /// on the folded object has none: its old label can be another claim's label
     /// under the survivor, so a read that serves it there names the wrong claim.
-    /// It stays in the scan's unmapped list.
+    /// [`State::unmapped_claims_of`] names it.
     pub(super) fn has_served_address(&self, record: &RecordId) -> bool {
         self.records
             .get(record)

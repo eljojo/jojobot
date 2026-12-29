@@ -605,7 +605,6 @@ mod tests {
             type_displaced(
                 "roster-a",
                 &Displaced {
-                    name: "roster-a".into(),
                     fields: vec![Field::new("shift_lead", ValueType::Reference)],
                     replaced_on: date(2026, 4, 18),
                 },
@@ -613,7 +612,6 @@ mod tests {
             type_displaced(
                 "roster-b",
                 &Displaced {
-                    name: "roster-b".into(),
                     fields: vec![Field::new("cover", ValueType::Reference)],
                     replaced_on: date(2026, 4, 18),
                 },

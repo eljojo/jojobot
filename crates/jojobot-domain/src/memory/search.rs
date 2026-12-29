@@ -57,9 +57,6 @@ pub struct DocScan {
     /// Empty on a doc that is no entity, and on a thing nobody has written a
     /// key on.
     pub fields: std::collections::BTreeMap<String, String>,
-    /// The marked targets of the held values, resolved before their words are
-    /// served. Like `fields`, this comes from the store's one fold of the writes.
-    pub field_links: std::collections::BTreeMap<String, Vec<crate::memory::EntityId>>,
     /// **Who may read this document** — `None` for everything the whole
     /// instance can see, which is every stored row.
     ///
@@ -69,10 +66,6 @@ pub struct DocScan {
     /// This is set by whatever projects the document and a caller never
     /// constructs one.
     pub owner: Option<crate::memory::EntityId>,
-    /// **Claims stored under a key that was folded into this thing and listed in
-    /// no merge event**, so the thing cannot serve them. They are named, never
-    /// dropped without a word. Empty on every thing nobody merged into.
-    pub unmapped: Vec<crate::memory::unmapped::UnmappedClaim>,
 }
 
 /// Match facts by the edge they draw. `shape: None` means **any** shape pointing

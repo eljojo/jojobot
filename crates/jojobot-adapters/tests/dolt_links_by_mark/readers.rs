@@ -176,9 +176,6 @@ pub(super) async fn assert_log_links(
         memory.fields(holder).unwrap()["labels"],
         format!("kitchen, {marked}")
     );
-    let doc = memory.scan_entity(holder).unwrap();
-    assert_eq!(doc.field_links.get("labels"), Some(&vec![marked.clone()]));
-    assert!(!doc.field_links.contains_key("owner_of"));
     let referring = memory.referring_to(marked).unwrap();
     assert_eq!(
         referring
