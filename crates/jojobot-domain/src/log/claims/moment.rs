@@ -158,10 +158,7 @@ impl Moment {
 
     /// The operator's own status words and settings, empty when nobody wrote any.
     pub fn instance(&self) -> &BTreeMap<String, String> {
-        self.words.get_or_init(|| {
-            let record = self.found(&EntityId(memory::INSTANCE_RECORD.into()));
-            record.map_or_else(BTreeMap::new, |record| record.fields())
-        })
+        self.words.get_or_init(|| self.instance_record_fields())
     }
 
     /// The zone the operator's days are told in, UTC when their record names none.

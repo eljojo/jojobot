@@ -84,11 +84,7 @@ impl Reads {
     /// An absent instance carries no settings. Building near misses here
     /// would list every thing for suggestions no caller can see.
     pub fn instance_fields(&self) -> BTreeMap<String, String> {
-        let id = EntityId(memory::INSTANCE_RECORD.into());
-        self.lent(|state| {
-            let object = state.resolved_object(&id);
-            object.map_or_else(BTreeMap::new, |object| state.fields_read(object))
-        })
+        self.lent(State::instance_record_fields)
     }
 
     /// One key of a thing as it is stored, `None` for a thing that is not there.
@@ -155,6 +151,12 @@ impl Reads {
 }
 
 impl State {
+    /// What the instance's record holds, a merged one read as what it was folded into.
+    pub(in crate::log::claims) fn instance_record_fields(&self) -> BTreeMap<String, String> {
+        let object = self.resolved_object(&EntityId(memory::INSTANCE_RECORD.into()));
+        object.map_or_else(BTreeMap::new, |object| self.fields_read(object))
+    }
+
     /// The session that last wrote the claim behind each bot's `working_on`, read while a batch
     /// applies. Whether that session is still live is decided when the value is read, because it
     /// depends on the moment.
