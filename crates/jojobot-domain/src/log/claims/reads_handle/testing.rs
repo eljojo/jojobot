@@ -65,13 +65,6 @@ impl Reads {
             .map(Numbering::from))
     }
 
-    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<memory::MergeEvent> {
-        self.lent(|state| match entity {
-            Some(entity) => state.merge_events_of(entity),
-            None => state.merge_events(None),
-        })
-    }
-
     /// Where the claim at an address went, `None` for one no merge moved.
     pub fn moved_address(&self, address: &FactAddress) -> Result<Option<FactAddress>, MemoryError> {
         self.at(|state| {

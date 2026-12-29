@@ -335,14 +335,13 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
         )
         .await
         .expect("the fold lands");
-    let moved = harness
-        .reads
-        .merge_events(Some(&survivor))
-        .pop()
-        .expect("the merge left an event")
-        .claims;
-    let (first_was, first_now) = (moved[0].0.to_string(), moved[0].1.to_string());
-    let (second_was, second_now) = (moved[1].0.to_string(), moved[1].1.to_string());
+    let ids_of = |claim: &FactAddress| {
+        let now = harness.reads.moved_address(claim).expect("reads");
+        let now = now.expect("the merge moved the claim");
+        (claim.local.to_string(), now.local.to_string())
+    };
+    let (first_was, first_now) = ids_of(&claims[0]);
+    let (second_was, second_now) = ids_of(&claims[1]);
     // The stored event gives the same permanent record a second served label.
     harness
         .submit_events(vec![Event {

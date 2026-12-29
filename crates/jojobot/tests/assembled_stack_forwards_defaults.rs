@@ -310,8 +310,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         booted.reads.fields(&beta).expect("fields answer"),
         "the merged-away handle answers as the survivor does"
     );
-    let events = booted.reads.merge_events(Some(&beta));
-    assert_eq!(events.len(), 1, "the event the merge kept: {events:?}");
     // The companion verbs return and serve both halves through the booted ports.
     let cart = EntityId("thing:handcart".into());
     let (made, first) = booted

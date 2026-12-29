@@ -225,10 +225,6 @@ impl LogMemory {
         self.reads.claim_histories(entity)
     }
 
-    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<m::MergeEvent> {
-        self.reads.merge_events(entity)
-    }
-
     pub async fn moved_address(
         &self,
         address: &m::FactAddress,

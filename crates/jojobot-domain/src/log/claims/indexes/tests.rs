@@ -4,7 +4,7 @@ use super::super::tests::{
     apply, archived, body, claim, clear, created, key, object, record, replay, write,
 };
 use super::super::{
-    ClaimEvent, FieldValue, KindId, MovedRecord, MovedWrite, ObjectBody, ObjectId, RecordId, State,
+    ClaimEvent, FieldValue, KindId, MovedRecord, MovedWrite, ObjectBody, ObjectId, State,
 };
 use super::{Located, claim_number};
 use crate::memory::numbered::NUMBERS_BY;
@@ -1175,10 +1175,6 @@ fn an_unlisted_claim_that_lost_its_label_to_a_listed_one_is_reached_through_its_
         merged("gamma", "alpha", &[("q3", "f7")], &[]),
     ]);
     assert_eq!(state.claim_at("thing:alpha#f7"), at("q3", "alpha"));
-    assert_eq!(
-        state.record_at_origin(&object("beta"), "f7"),
-        Some(record("u"))
-    );
     assert!(
         state
             .records_homed_on(&object("alpha"))
@@ -1726,7 +1722,6 @@ fn links_from_by_scan(state: &State, subject: &ObjectId) -> BTreeSet<ObjectId> {
 fn assert_indexes_equal_a_recomputation(
     state: &State,
     bindings: &BTreeMap<String, ObjectId>,
-    origins: &BTreeMap<RecordId, (ObjectId, String)>,
     merges: u64,
     context: &str,
 ) {
@@ -1750,16 +1745,6 @@ fn assert_indexes_equal_a_recomputation(
         assert_eq!(got, want, "{context}: streams written by {record:?}");
     }
     let survivor = |name: &str| state.survivor(&object(name)).clone();
-    // The pair a claim was created under finds a claim made under that pair, however
-    // many merges have moved it since.
-    for record in state.records.keys() {
-        let first = &origins[record];
-        let found = state.record_at_origin(&first.0, &first.1);
-        assert!(
-            found.as_ref().is_some_and(|found| &origins[found] == first),
-            "{context}: {record:?} is found by the pair it was created under"
-        );
-    }
     for name in OBJECTS {
         for k in KEYS {
             let stream = state.streams.get(&(survivor(name), key(k)));
@@ -2096,7 +2081,6 @@ fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut state = State::default();
         let mut bindings = BTreeMap::new();
-        let mut origins = BTreeMap::new();
         let mut made = 0;
         let mut merges = 0;
         // Every number seen issued under a container, by the name it was asked
@@ -2105,11 +2089,6 @@ fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
         for step in 0..160 {
             let event = next_event(&mut dice, &state, &bindings, &mut made);
             match &event {
-                ClaimEvent::RecordCreated { record, claim } => {
-                    origins
-                        .entry(record.clone())
-                        .or_insert_with(|| (claim.home.clone(), claim.label.clone()));
-                }
                 ClaimEvent::AddressBound { object, address } => {
                     bindings.insert(address.clone(), object.clone());
                 }
@@ -2142,7 +2121,6 @@ fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
             assert_indexes_equal_a_recomputation(
                 &state,
                 &bindings,
-                &origins,
                 merges,
                 &format!("seed {seed} step {step} after {event:?}"),
             );

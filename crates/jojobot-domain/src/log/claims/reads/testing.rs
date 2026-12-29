@@ -3,7 +3,7 @@
 use super::*;
 use crate::log::claims::{ObjectVersion, Retirement};
 use crate::memory::search::DocScan;
-use crate::memory::{ClaimWrite, KeyTrails, MergeEvent, RecordFieldWrite};
+use crate::memory::{ClaimWrite, KeyTrails, RecordFieldWrite};
 
 /// **One thing as the store's scan serves it, in the State's own terms**: the
 /// object as it stands, the claims homed on it, what it holds, and the objects
@@ -59,12 +59,6 @@ impl State {
         damaged.map(|(_, handle)| EntityId(handle.into())).collect()
     }
 
-    /// The merges that folded a thing or folded something into it, by any name of the thing.
-    pub fn merge_events_of(&self, spelling: &EntityId) -> Vec<MergeEvent> {
-        let named = self.thing_named(spelling);
-        named.map_or_else(Vec::new, |(_, own)| self.merge_events(Some(&own)))
-    }
-
     /// The writes of every claim homed on a thing, by the claim's identity.
     pub fn claim_histories(
         &self,
@@ -118,34 +112,6 @@ impl State {
                 former: EntityId(retired.address.clone()),
                 badge: retired.object.0.clone(),
                 changed_at: retired.day,
-            })
-            .collect()
-    }
-
-    /// **The merges the State holds, as the port serves them**, in the order they
-    /// were made. With a handle, only the merges that folded that thing or folded
-    /// something into it.
-    pub fn merge_events(&self, entity: Option<&EntityId>) -> Vec<memory::MergeEvent> {
-        self.merge_log
-            .iter()
-            // The sides of a merge are the two things it joined, by the handle
-            // each wore: a thing folded in by a later merge is not a side of this.
-            .filter(|entry| {
-                entity.is_none_or(|handle| {
-                    self.handle_worn_by(&entry.folded) == *handle
-                        || self.handle_worn_by(&entry.survivor) == *handle
-                })
-            })
-            .map(|entry| memory::MergeEvent {
-                folded: self.handle_worn_by(&entry.folded),
-                survivor: self.handle_worn_by(&entry.survivor),
-                merged_at: entry.at.unwrap_or(Timestamp::UNIX_EPOCH),
-                session: entry.run.as_ref().map(|run| run.0.clone()),
-                claims: entry
-                    .relabelled
-                    .iter()
-                    .map(|(old, new)| (FactId(old.clone()), FactId(new.clone())))
-                    .collect(),
             })
             .collect()
     }

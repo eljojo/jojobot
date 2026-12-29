@@ -549,13 +549,6 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
         .merge(&things[1], &things[0], None, day(), &things[0], None)
         .await
         .expect("merges");
-    let expected = port.cold().await.merge_events(None);
-    assert!(!expected.is_empty());
-    assert_eq!(reads.merge_events(None), expected);
-    assert_eq!(
-        reads.merge_events(Some(&things[1])),
-        port.cold().await.merge_events(Some(&things[1]))
-    );
     let expected = port
         .cold()
         .await

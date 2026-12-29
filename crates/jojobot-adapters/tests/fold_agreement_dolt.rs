@@ -467,11 +467,6 @@ mod driver {
                 format!("{:?}", memory.former_handles()),
             ),
             (
-                "merge_events",
-                "everything".to_string(),
-                format!("{:?}", memory.merge_events(None)),
-            ),
-            (
                 "declared_types",
                 "everything".to_string(),
                 format!("{:?}", memory.declared_types()),

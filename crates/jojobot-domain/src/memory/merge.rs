@@ -1,19 +1,8 @@
 //! **How the key writes of a merge are placed**: each side keeps its own ordinal
 //! order, and the survivor wins when write moments are equal.
 
-use super::{FactId, KeyWrite};
-
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-
-/// **One merge, as the merge events keep it.**
-pub struct MergeStep {
-    pub merge_no: i64,
-    pub folded: String,
-    pub survivor: String,
-    /// For each claim the merge gave a new id: the id it had, to the id it was given.
-    pub claims: std::collections::HashMap<String, String>,
-}
 
 /// **A field write a read can place among another thing's writes.**
 pub trait ServedWrite: Clone {
@@ -23,19 +12,6 @@ pub trait ServedWrite: Clone {
     /// Give the write its place in the key's order and, when it came from a
     /// folded thing, the id its claim wears on the survivor.
     fn place(&mut self, ordinal: i64, fact: Option<&str>);
-}
-
-impl ServedWrite for KeyWrite {
-    fn at(&self) -> (&str, i64, Option<jiff::Timestamp>, &str) {
-        let fact = self.fact.as_str();
-        (&self.key, self.ordinal as i64, self.written_at, fact)
-    }
-    fn place(&mut self, ordinal: i64, fact: Option<&str>) {
-        self.ordinal = ordinal as u64;
-        if let Some(fact) = fact {
-            self.fact = FactId(fact.to_string());
-        }
-    }
 }
 
 /// Which thing a write came from.

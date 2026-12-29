@@ -1360,14 +1360,6 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
             }
         }
     }
-    // The object the first thing is filed under, read before any merge folds it away.
-    let first_key = world
-        .writer
-        .seam()
-        .expect("the seam opened")
-        .read_claims(|state| state.resolve(things[0].as_str()).cloned())
-        .expect("the State holds the first thing")
-        .0;
     let held = {
         let (memory, fact) = (
             memory.clone(),
@@ -1402,6 +1394,8 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
             .await
             .expect("the merge lands");
     }
+    // The address the claim was made under, before any merge.
+    let made_at = held.clone();
     let revised = {
         let memory = memory.clone();
         world
@@ -1436,7 +1430,8 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     };
     let last_key = badge_of(things[MERGES].clone());
     let held_claim = seam.read_claims(|state| {
-        let record = state.record_at_origin(&jojobot_domain::log::ObjectId(first_key), "f1")?;
+        let now = state.address_now(&made_at).ok()?;
+        let record = state.claim_at(&now.to_string())?.record;
         state
             .record(&record)
             .map(|held| (held.claim.home.clone(), held.claim.label.clone()))

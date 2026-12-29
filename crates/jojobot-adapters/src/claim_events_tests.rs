@@ -553,12 +553,10 @@ async fn a_merge_and_the_writes_after_it_are_held_by_the_state_as_the_store_hold
     // named by the id the merge gave it.
     let moved = memory
         .reads
-        .merge_events(None)
-        .into_iter()
-        .flat_map(|event| event.claims)
-        .find(|(was, _)| *was == calm.local)
-        .map(|(_, now)| now)
-        .expect("the merge mapped the claim");
+        .moved_address(&calm)
+        .expect("reads")
+        .expect("the merge mapped the claim")
+        .local;
     let rewrite = |at: jojobot_domain::memory::FactAddress, mood: &'static str| {
         let memory = memory.clone();
         Box::pin(async move {
@@ -666,12 +664,10 @@ async fn a_claim_citing_a_merged_claim_names_the_record_it_is_stored_in() {
     // The claim now wears an id on Homer; a new claim cites it by that id.
     let served = memory
         .reads
-        .merge_events(None)
-        .into_iter()
-        .flat_map(|event| event.claims)
-        .find(|(was, _)| *was == source.local)
-        .map(|(_, now)| now)
-        .expect("the merge mapped the claim");
+        .moved_address(&source)
+        .expect("reads")
+        .expect("the merge mapped the claim")
+        .local;
     let served = jojobot_domain::memory::FactAddress::new(homer.clone(), served);
     let citing = {
         let (memory, homer, served) = (memory.clone(), homer.clone(), served.clone());

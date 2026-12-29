@@ -170,12 +170,10 @@ async fn a_merge_and_the_writes_after_it_hold_the_newest_write_of_each_key() {
     // the merge gave it.
     let moved = world
         .reads
-        .merge_events(None)
-        .into_iter()
-        .flat_map(|event| event.claims)
-        .find(|(was, _)| *was == calm.local)
-        .map(|(_, now)| now)
-        .expect("the merge mapped the claim");
+        .moved_address(&calm)
+        .expect("reads")
+        .expect("the merge mapped the claim")
+        .local;
     rewritten(&world, &grumpy, "restless", &sigma).await;
     assert_eq!(
         world.reads.fields(&homer).expect("the values")["mood"],

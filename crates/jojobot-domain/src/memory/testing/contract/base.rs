@@ -299,7 +299,7 @@ macro_rules! all_cases {
         $m!(every_kind_holds_facts($store));
 
         $m!(a_claim_carries_when_it_was_taken_in($store));
-        $m!(a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map($store));
+        $m!(a_merge_maps_each_folded_claim_to_its_address_on_the_survivor($store));
         $m!(two_documents_merged_leave_one_document_holding_both_in_order($store));
         $m!(two_lists_merged_keep_each_lists_order($store));
         $m!(a_merged_lists_ticks_follow_their_entries($store));

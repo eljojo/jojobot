@@ -213,30 +213,6 @@ pub struct Merge {
     pub rehomed: usize,
 }
 
-/// **A merge as an appended event** (decision log 292, card 2248): which thing
-/// was folded into which, when, in which run, and where each of the folded
-/// thing's claims went. The event is written with the fold and never changes.
-///
-/// A claim's address is local to the thing that holds it, so both sides own an
-/// `f1`; the folded thing's claims therefore take new numbers under the
-/// survivor, and [`MergeEvent::claims`] is the map from the old number to the new
-/// one. [`Memory::moved_address`] reads it, so an address handed out before the
-/// merge still names its claim afterwards.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MergeEvent {
-    /// The handle that was folded away, as it is served today.
-    pub folded: EntityId,
-    /// The handle that survived, as it is served today.
-    pub survivor: EntityId,
-    /// When the fold landed.
-    pub merged_at: jiff::Timestamp,
-    /// The run that made the merge, when it had one.
-    pub session: Option<String>,
-    /// Each claim the folded thing held: its local id there, then its local id
-    /// under the survivor. Oldest first.
-    pub claims: Vec<(FactId, FactId)>,
-}
-
 /// The result of a write that names an entity: it either happened, or the write
 /// guard stopped it and is asking. Modelled as a value rather than an error so
 /// every caller has to face the question — a blocked write is a decision the AI

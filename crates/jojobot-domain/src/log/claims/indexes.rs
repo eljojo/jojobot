@@ -87,13 +87,6 @@ pub(super) struct Indexes {
     #[serde(with = "crate::log::shared_map::entries")]
     #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
     labels: SharedMap<(ObjectId, String), RecordId>,
-    /// (home, label) the claim was CREATED under to the claim. A merge changes the
-    /// home and the label a claim is served under and never the pair it was filed
-    /// under in the store's rows, so this is the key of a write that names the claim
-    /// by its row.
-    #[serde(with = "crate::log::shared_map::entries")]
-    #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
-    origins: SharedMap<(ObjectId, String), RecordId>,
     /// The claims homed on each object, whatever label they hold. A merge that
     /// retains two claims under one label leaves one slot in `labels` and both
     /// claims here.
@@ -429,26 +422,6 @@ impl State {
     /// ever wore.
     pub fn canonical_handle(&self, spelling: &str) -> Option<crate::memory::EntityId> {
         self.handle_of(self.survivor(self.wearer_of(spelling)?))
-    }
-
-    /// **The record created under a home and a label**, as the store's rows file it:
-    /// the home and the label of its first write, whatever a merge has since made
-    /// of the ones it is served under. The first record to have been made under
-    /// the pair answers.
-    pub fn record_at_origin(&self, home: &ObjectId, label: &str) -> Option<RecordId> {
-        self.indexes
-            .origins
-            .get(&(home.clone(), label.to_string()))
-            .cloned()
-    }
-
-    /// Note where a record was created. Called once, when the first write of the
-    /// record is applied.
-    pub(super) fn note_origin(&mut self, record: &RecordId, claim: &ClaimBody) {
-        self.indexes
-            .origins
-            .entry((claim.home.clone(), claim.label.clone()))
-            .or_insert_with(|| record.clone());
     }
 
     /// **The claim an address names**: a spelling of the object, a `#`, and the

@@ -268,7 +268,7 @@ fn a_state_carrying_the_position_zero_is_refused_on_load() {
         }
     }
     let json = serde_json::to_value(replay_stamped(&events())).expect("the State serializes");
-    // The places an entry keeps the position of its event, and the one map of positions.
+    // The places an entry keeps the position of its event.
     for field in ["observed", "versions", "records", "streams"] {
         let mut zeroed = json.clone();
         assert!(
@@ -281,21 +281,6 @@ fn a_state_carrying_the_position_zero_is_refused_on_load() {
             "{field}: a State with an entry at position zero was accepted"
         );
     }
-    let mut zeroed = json.clone();
-    let positions = zeroed["merge_positions"]
-        .as_object_mut()
-        .expect("merge_positions is a map");
-    let folded = positions
-        .keys()
-        .next()
-        .cloned()
-        .expect("the fixture merges a thing, so the map holds a position");
-    positions.insert(folded, serde_json::json!(0));
-    let loaded: State = serde_json::from_value(zeroed).expect("a zero is a number");
-    assert!(
-        loaded.restored().is_err(),
-        "merge_positions: a merge at position zero was accepted"
-    );
 }
 
 #[test]
@@ -312,11 +297,10 @@ fn a_state_with_no_event_restores_to_the_empty_state() {
 fn an_entry_that_appears_twice_is_refused_on_load() {
     let built = replay_stamped(&events());
     let json = serde_json::to_value(&built).expect("the State serializes");
-    let lists: [&[&str]; 4] = [
+    let lists: [&[&str]; 3] = [
         &["streams"],
         &["indexes", "top_ordinal"],
         &["indexes", "labels"],
-        &["indexes", "origins"],
     ];
     for path in lists {
         let mut doubled = json.clone();

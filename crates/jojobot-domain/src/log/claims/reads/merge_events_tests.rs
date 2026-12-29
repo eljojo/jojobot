@@ -1,7 +1,7 @@
-use super::super::tests::{body, claim, moment, object, record, under};
+use super::super::tests::{body, claim, object, record, under};
 use super::super::{ClaimEvent, MovedRecord, State};
 use crate::log::Event;
-use crate::memory::{EntityId, FactId, MergeEvent};
+use crate::memory::{EntityId, FactId};
 use crate::testing::*;
 
 fn made(id: &str, handle: &str) -> [ClaimEvent; 2] {
@@ -33,61 +33,6 @@ fn plain(event: ClaimEvent) -> Event<ClaimEvent> {
 
 fn handle(text: &str) -> EntityId {
     EntityId(text.to_string())
-}
-
-/// **The merges the State holds, read as the port serves them**: the handle each
-/// thing wears itself, the moment and the run of the merge, and each claim that
-/// took a new label, old then new, in the order the merges were made. A redirect
-/// the store never numbered is no merge event.
-#[test]
-fn the_merges_of_the_state_are_the_merge_events_of_the_port() {
-    let merge = Event {
-        written_at: Some(moment("2026-04-02T00:00:00Z")),
-        ..under(
-            None,
-            Some("run-m"),
-            ClaimEvent::ObjectsMerged {
-                folded: object("k2"),
-                survivor: object("k1"),
-                records: vec![MovedRecord {
-                    record: record("k2/f1"),
-                    label: "f4".into(),
-                }],
-                writes: Vec::new(),
-            },
-        )
-    };
-    let state = state_of(
-        made("k1", "person:alpha")
-            .into_iter()
-            .chain(made("k2", "person:beta"))
-            .chain(made("k3", "person:gamma"))
-            .map(plain)
-            .chain([
-                plain(ClaimEvent::RecordCreated {
-                    record: record("k2/f1"),
-                    claim: super::super::tests::claim("f1", "k2", "claims", 1),
-                }),
-                merge,
-                plain(ClaimEvent::ObjectRedirected {
-                    folded: object("k3"),
-                    survivor: object("k1"),
-                }),
-            ]),
-    );
-    let want = MergeEvent {
-        folded: handle("person:beta"),
-        survivor: handle("person:alpha"),
-        merged_at: moment("2026-04-02T00:00:00Z"),
-        session: Some("run-m".into()),
-        claims: vec![(FactId("f1".into()), FactId("f4".into()))],
-    };
-    assert_eq!(state.merge_events(None), vec![want.clone()]);
-    assert_eq!(
-        state.merge_events(Some(&handle("person:alpha"))),
-        vec![want]
-    );
-    assert!(state.merge_events(Some(&handle("person:gamma"))).is_empty());
 }
 
 /// **The listing holds every thing, folded rows too**, in the order of their
@@ -219,53 +164,6 @@ fn an_unmapped_claim_names_its_merge_by_number_after_numbers_left_empty() {
         .map(|claim| (claim.address.to_string(), claim.merge_no))
         .collect();
     assert_eq!(left, vec![("person:beta#f1".to_string(), 3)]);
-}
-
-/// **A merge event names the survivor its event named**, not the end of the chain
-/// the survivor was folded into since. The import orders marks by entity row, so
-/// the mark that folds B into C can arrive before the mark that folds A into B.
-/// The store holds A's merge under B, and the State serves it under B.
-#[test]
-fn a_merge_event_names_the_survivor_its_event_named() {
-    let merged = |folded: &str, survivor: &str| {
-        plain(ClaimEvent::ObjectsMerged {
-            folded: object(folded),
-            survivor: object(survivor),
-            records: Vec::new(),
-            writes: Vec::new(),
-        })
-    };
-    let state = state_of(
-        made("k1", "person:alpha")
-            .into_iter()
-            .chain(made("k2", "person:beta"))
-            .chain(made("k3", "person:gamma"))
-            .map(plain)
-            .chain([merged("k2", "k3"), merged("k1", "k2")]),
-    );
-    let pairs = |events: Vec<MergeEvent>| -> Vec<(String, String)> {
-        events
-            .into_iter()
-            .map(|event| (event.folded.0, event.survivor.0))
-            .collect()
-    };
-    assert_eq!(
-        pairs(state.merge_events(None)),
-        vec![
-            ("person:beta".to_string(), "person:gamma".to_string()),
-            ("person:alpha".to_string(), "person:beta".to_string()),
-        ]
-    );
-    assert_eq!(
-        pairs(state.merge_events(Some(&handle("person:beta")))),
-        pairs(state.merge_events(None)),
-        "beta is a side of both merges"
-    );
-    assert_eq!(
-        pairs(state.merge_events(Some(&handle("person:gamma")))),
-        vec![("person:beta".to_string(), "person:gamma".to_string())],
-        "gamma is a side of the merge that named it, and not of the one that named beta"
-    );
 }
 
 /// A thing called by a name and its aliases.
@@ -519,8 +417,6 @@ fn a_claim_under_the_folded_thing_that_no_merge_lists_is_named() {
                 claim_made("k2/f9", "f9", "k2"),
             ]),
     );
-    let number = state.merge_events(None).len() as u64;
-    assert_eq!(number, 1, "the one merge");
     let named = state.unmapped_claims_of(&object("k1"));
     assert_eq!(named.len(), 1, "{named:?}");
     assert_eq!(named[0].address.to_string(), "person:beta#f9");

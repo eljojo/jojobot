@@ -577,21 +577,6 @@ pub struct FormerHandle {
     pub changed_at: Date,
 }
 
-/// **A resolved home that is itself a forwarding row is `AlreadyMerged`,
-/// never a bare miss on whatever it no longer holds.** A fact address
-/// minted before a fold still resolves its handle — the row is real, and
-/// stays real, per [`Entity::merged_into`] — but every claim that was ever
-/// filed under it moved to the survivor and was renumbered getting there,
-/// so no local id under this row answers the address anymore. Checked once,
-/// wherever a resolved home's own row is what a caller is about to be told
-/// is missing, rather than repeated at each such call.
-pub fn already_merged(attempted: &EntityId, entity: &Entity) -> Option<MemoryError> {
-    entity
-        .merged_into
-        .as_ref()
-        .map(|into| super::forwards_to(attempted, into))
-}
-
 impl Entity {
     /// Every name this entity answers to: its display name first, then its
     /// aliases, then the names of what was folded into it, blanks dropped.
@@ -615,13 +600,5 @@ impl Entity {
     /// a handle filters on this; a direct read by handle never calls it.
     pub fn browsable(&self) -> bool {
         self.archived.is_none() && self.merged_into.is_none()
-    }
-
-    /// **A thing a browse leaves out because it was folded into another** and
-    /// not because it was archived: the one a browse counts apart, so a reader
-    /// can tell the two reasons from each other. An entity both folded and
-    /// archived is counted as archived.
-    pub fn left_out_as_folded(&self) -> bool {
-        self.archived.is_none() && self.merged_into.is_some()
     }
 }

@@ -142,14 +142,6 @@ impl ReplayProbe<'_> {
                 .await;
             self.check(
                 when,
-                "merge_events",
-                s,
-                || f.merge_events(Some(h)),
-                || d.merge_events(Some(h)),
-            )
-            .await;
-            self.check(
-                when,
                 "field_ages",
                 s,
                 || f.field_ages(h),

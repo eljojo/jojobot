@@ -668,11 +668,6 @@ pub struct State {
     /// things that merge named. The merge is not applied, and a read of everything
     /// under that end is the damage a person repairs.
     merge_damage: SharedMap<ObjectId, BTreeSet<ObjectId>>,
-    /// Where in the log the event that folded each object into another sits. A merge
-    /// renumbers the writes of a key and moves a folded thing's writes under its survivor,
-    /// so the entries of a thing's history cannot be rebuilt from the writes' own events
-    /// without the merges that changed them.
-    merge_positions: SharedMap<ObjectId, Position>,
     version_seq: u64,
     /// Every numbered merge, in the order they were made.
     merge_log: Vec<MergeEntry>,
@@ -778,10 +773,6 @@ impl State {
             (
                 "streams",
                 self.streams.values().flatten().any(|w| w.position == zero),
-            ),
-            (
-                "merge_positions",
-                self.merge_positions.values().any(|p| *p == zero),
             ),
         ];
         if let Some((place, _)) = places.iter().find(|(_, held)| *held) {
@@ -911,11 +902,10 @@ impl State {
                         event.imported_source_time.or(event.written_at),
                         event.run.clone(),
                     )),
-                    position,
                 );
             }
             ClaimEvent::ObjectRedirected { folded, survivor } => {
-                self.merge(folded, survivor, &[], &[], None, position)
+                self.merge(folded, survivor, &[], &[], None)
             }
             ClaimEvent::MergeNumbersLeftEmpty { count } => self.leave_merge_numbers_empty(*count),
             ClaimEvent::ImportCompleted { .. } => {
@@ -944,9 +934,6 @@ impl State {
                     },
                 );
                 self.keep_claim(before.as_ref(), claim);
-                if before.is_none() {
-                    self.note_origin(record, claim);
-                }
                 self.index_record(record, before.as_ref(), claim);
                 self.note_change(
                     &claim.home,
@@ -1398,7 +1385,6 @@ impl State {
         records: &[MovedRecord],
         writes: &[MovedWrite],
         counted: Option<(Option<Timestamp>, Option<RunId>)>,
-        position: Position,
     ) {
         let numbered = counted.is_some();
         // A repeated assignment can relabel a claim without closing a cycle.
@@ -1428,7 +1414,6 @@ impl State {
             .map(|previous| self.survivor(previous).clone());
         self.redirects.insert(folded.clone(), named.clone());
         self.relist(folded);
-        self.merge_positions.insert(folded.clone(), position);
         // A thing that an old log folds a second time leaves its first survivor, and takes with it
         // what was folded into it.
         let kept_under = before.as_ref().unwrap_or(folded);

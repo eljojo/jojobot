@@ -432,12 +432,6 @@ pub async fn disagreement(left: &Reads, right: &Reads) -> Option<String> {
         right.former_handles()
     );
     same!(
-        "merge_events",
-        "everything",
-        left.merge_events(None),
-        right.merge_events(None)
-    );
-    same!(
         "declared_types",
         "everything",
         left.declared_types(),

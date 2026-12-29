@@ -350,10 +350,12 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         .expect_err("the id is spent, so the second merge is refused");
     assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
 
-    let events = world.reads.merge_events(Some(&survivor));
-    assert_eq!(events.len(), 1, "one event: {events:?}");
-    assert_eq!(events[0].folded, first);
     let rows = world.reads.list_entities(None).expect("lists");
+    assert!(
+        rows.iter()
+            .any(|e| e.id == first && e.merged_into.as_ref() == Some(&survivor)),
+        "the merge that landed folded first"
+    );
     assert!(
         rows.iter()
             .any(|e| e.id == second && e.merged_into.is_none()),
@@ -364,7 +366,12 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         .merge(&third, &survivor, None, day(), &bot, None)
         .await
         .expect("a merge with no id lands");
-    assert_eq!(world.reads.merge_events(Some(&survivor)).len(), 2);
+    let rows = world.reads.list_entities(None).expect("lists");
+    assert!(
+        rows.iter()
+            .any(|e| e.id == third && e.merged_into.as_ref() == Some(&survivor)),
+        "the merge that landed folded third"
+    );
 }
 
 /// **An edit with a claim whose request id was spent leaves no claim, and no drop of a

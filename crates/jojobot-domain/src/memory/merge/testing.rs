@@ -1,6 +1,7 @@
 //! What only the cases call.
 
 use super::*;
+use crate::log::claims::import::MergeRow;
 
 /// **Place writes by the merge ledger once**, for one survivor or a grouped read.
 /// `held` has the stored writes of the survivor and of every key folded into it,
@@ -8,12 +9,13 @@ use super::*;
 /// after each merge into it, in the order the merges were made.
 pub fn apply_merges<T: ServedWrite>(
     held: &mut std::collections::HashMap<String, Vec<T>>,
-    steps: &[MergeStep],
+    steps: &[&MergeRow],
 ) {
     for step in steps {
-        let theirs = held.remove(&step.folded).unwrap_or_default();
-        let ours = held.remove(&step.survivor).unwrap_or_default();
-        held.insert(step.survivor.clone(), merge_in(ours, theirs, &step.claims));
+        let theirs = held.remove(&step.folded.0).unwrap_or_default();
+        let ours = held.remove(&step.survivor.0).unwrap_or_default();
+        let claims = step.claims.iter().cloned().collect();
+        held.insert(step.survivor.0.clone(), merge_in(ours, theirs, &claims));
     }
 }
 

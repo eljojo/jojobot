@@ -11,7 +11,7 @@ use super::super::{
 };
 use super::{SuppliedRow, envelope, plain, record_id, supplied_body, supply_identity};
 use crate::log::{Event, ObjectId, RecordId};
-use crate::memory::merge::{self, MergeStep, ServedWrite};
+use crate::memory::merge::{self, ServedWrite};
 use crate::memory::types::DeclaredType;
 use crate::memory::write_origin::{self, WriteOrigin};
 use crate::memory::{EntityId, WriteClass};
@@ -258,7 +258,7 @@ impl ServedWrite for Placed {
 /// **Where each stored key write sits once every merge is applied**: the thing
 /// it belongs to now, its place in the key's order, and the local id of its
 /// claim under that thing. A write the merges left out has no entry.
-fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
+pub(super) fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
     let mut held: HashMap<String, Vec<Placed>> = HashMap::new();
     for (row, write) in rows.field_writes.iter().enumerate() {
         held.entry(write.entity.0.clone())
@@ -273,15 +273,6 @@ fn placed_by_merges(rows: &Rows) -> HashMap<usize, (ObjectId, u64, String)> {
     }
     let mut steps: Vec<&MergeRow> = rows.merges.iter().collect();
     steps.sort_by_key(|step| step.no);
-    let steps: Vec<MergeStep> = steps
-        .into_iter()
-        .map(|step| MergeStep {
-            merge_no: step.no,
-            folded: step.folded.0.clone(),
-            survivor: step.survivor.0.clone(),
-            claims: step.claims.iter().cloned().collect(),
-        })
-        .collect();
     merge::testing::apply_merges(&mut held, &steps);
     let mut out = HashMap::new();
     for (owner, writes) in held {

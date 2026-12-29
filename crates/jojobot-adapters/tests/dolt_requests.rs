@@ -1134,10 +1134,12 @@ async fn two_merges_under_one_id_leave_one_event() {
         outcomes.push((landed, scope.spent().is_some()));
     }
     assert_eq!(outcomes, [(true, true), (false, false)], "{outcomes:?}");
-    let events = memory.reads.merge_events(Some(&survivor));
-    assert_eq!(events.len(), 1, "one event: {events:?}");
-    assert_eq!(events[0].folded, first);
     let rows = memory.reads.list_entities(None).expect("lists");
+    assert!(
+        rows.iter()
+            .any(|e| e.id == first && e.merged_into.as_ref() == Some(&survivor)),
+        "the merge that landed folded first"
+    );
     assert!(
         rows.iter()
             .any(|e| e.id == second && e.merged_into.is_none()),

@@ -1,10 +1,7 @@
-//! **A merge is an appended event, proven over [`LogMemory`]**
-//! (card 2248). The fold writes one event naming the folded thing, the survivor,
-//! the moment and the run, and the map from each folded claim's old address to
-//! the address it has under the survivor. An address handed out before the
-//! merge still names its claim afterwards. Each read is paired with its
-//! positive: an event for the pair beside none for a thing nobody merged, an
-//! address that moved beside one that never was a claim.
+//! **What a merge does to the addresses of claims, proven over [`LogMemory`]**
+//! (card 2248). An address handed out before the merge still names its claim
+//! afterwards. Each read is paired with its positive: an address that moved
+//! beside one that never was a claim.
 
 use super::support::{add, capture, other_caller};
 use super::*;
@@ -92,10 +89,20 @@ async fn fold_one_into_the_other(
     (survivor, folded, moved)
 }
 
-/// **The merge reads back as an event with its session, and the map says where
-/// each claim went.**
-pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map(store: &LogMemory) {
-    let (survivor, folded, moved) = fold_one_into_the_other(
+/// Where the claim that says `content` is served on `thing`.
+async fn served_at(store: &LogMemory, thing: &EntityId, content: &str) -> FactAddress {
+    let facts = store.recall(thing).await.expect("recall reads");
+    facts
+        .iter()
+        .find(|fact| fact.content == content)
+        .unwrap_or_else(|| panic!("{thing} serves no {content:?}: {facts:?}"))
+        .address()
+}
+
+/// **Each folded claim has an address on the survivor**, and the address it had
+/// before the merge leads there.
+pub async fn a_merge_maps_each_folded_claim_to_its_address_on_the_survivor(store: &LogMemory) {
+    let (survivor, _folded, moved) = fold_one_into_the_other(
         store,
         "contract-merge-event-apu",
         "contract-merge-event-moe",
@@ -103,55 +110,16 @@ pub async fn a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map(s
         Some("contract-merge-run"),
     )
     .await;
-    // A pair nobody merged, so an empty answer is not simply an empty store.
-    let loner = EntityId::person("person:contract-merge-event-homer");
-    add(
-        store,
-        NewEntity::new(loner.clone(), "Contract Loner", "contract-fixture"),
-    )
-    .await;
 
-    let events = store.merge_events(Some(&survivor));
-    assert_eq!(events.len(), 1, "one merge, one event: {events:?}");
-    let event = &events[0];
-    assert_eq!(event.folded, folded);
-    assert_eq!(event.survivor, survivor);
-    assert_eq!(
-        event.session.as_deref(),
-        Some("contract-merge-run"),
-        "the event names the run that merged"
-    );
-    assert_eq!(
-        store.merge_events(Some(&folded)),
-        events,
-        "the folded side finds the same event"
-    );
-    assert!(
-        store.merge_events(Some(&loner)).is_empty(),
-        "a thing nobody merged has no event"
-    );
-    assert!(
-        store.merge_events(None).contains(event),
-        "the whole list holds it"
-    );
-
-    // **The map is where the claims are**: each folded claim, read at its new
-    // address on the survivor, says what it said.
-    assert_eq!(event.claims.len(), moved.len(), "{event:?}");
-    let now = store.recall(&survivor).await.expect("recall reads");
     for original in &moved {
-        let (_, new_id) = event
-            .claims
-            .iter()
-            .find(|(was, _)| was == &original.id)
-            .unwrap_or_else(|| panic!("no entry for {}: {event:?}", original.id));
-        let there = now
-            .iter()
-            .find(|fact| &fact.id == new_id)
-            .unwrap_or_else(|| panic!("the survivor holds no {new_id}: {now:?}"));
+        let there = served_at(store, &survivor, &original.content).await;
         assert_eq!(
-            there.content, original.content,
-            "the map names the claim that moved"
+            store
+                .moved_address(&original.address())
+                .await
+                .expect("reads"),
+            Some(there),
+            "the address from before the merge names the claim that moved"
         );
     }
 }
@@ -168,22 +136,15 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         None,
     )
     .await;
-    let events = store.merge_events(Some(&survivor));
-    let new_of = |was: &Fact| -> FactAddress {
-        let (_, id) = events[0]
-            .claims
-            .iter()
-            .find(|(old, _)| old == &was.id)
-            .expect("the claim moved");
-        FactAddress::new(survivor.clone(), id.clone())
-    };
+    let new_first = served_at(store, &survivor, &moved[0].content).await;
+    let new_second = served_at(store, &survivor, &moved[1].content).await;
     let old_first = FactAddress::new(folded.clone(), moved[0].id.clone());
     let old_second = FactAddress::new(folded.clone(), moved[1].id.clone());
 
     // The address moves to where the claim is.
     assert_eq!(
         store.moved_address(&old_first).await.expect("reads"),
-        Some(new_of(&moved[0]))
+        Some(new_first.clone())
     );
     // And what is not a moved claim does not move: an address that was never a
     // claim, and an address on a thing nobody merged.
@@ -195,20 +156,14 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         None
     );
     assert_eq!(
-        store
-            .moved_address(&new_of(&moved[0]))
-            .await
-            .expect("reads"),
+        store.moved_address(&new_first).await.expect("reads"),
         None,
         "an address under the survivor is already where it is"
     );
 
     // What rests on the claim is found through either address, and what rests on
     // nothing is found through neither.
-    let resting_on_new = store
-        .built_on(&new_of(&moved[0]))
-        .await
-        .expect("built_on reads");
+    let resting_on_new = store.built_on(&new_first).await.expect("built_on reads");
     assert_eq!(resting_on_new.len(), 1, "{resting_on_new:?}");
     assert_eq!(
         store.built_on(&old_first).await.expect("built_on reads"),
@@ -227,10 +182,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
     // The history of the claim reads the same through either address.
     assert_eq!(
         store.claim_history(&old_first).await.expect("old reads"),
-        store
-            .claim_history(&new_of(&moved[0]))
-            .await
-            .expect("new reads"),
+        store.claim_history(&new_first).await.expect("new reads"),
         "the old address reads the claim's own history"
     );
     // An address that was never a claim is refused as it always was.
@@ -256,10 +208,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         .written()
         .expect("not blocked");
     let after = store.recall(&survivor).await.expect("recall reads");
-    let at_new: Vec<&Fact> = after
-        .iter()
-        .filter(|f| f.address() == new_of(&moved[0]))
-        .collect();
+    let at_new: Vec<&Fact> = after.iter().filter(|f| f.address() == new_first).collect();
     assert_eq!(
         at_new.len(),
         1,
@@ -270,7 +219,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         "the edit landed on the claim under the survivor: {after:?}"
     );
     let history = store
-        .claim_history(&new_of(&moved[0]))
+        .claim_history(&new_first)
         .await
         .expect("the history reads");
     assert_eq!(
@@ -292,10 +241,7 @@ pub async fn an_address_from_before_a_merge_still_names_its_claim(store: &LogMem
         .await
         .expect("the old address retracts");
     let after = store.recall(&survivor).await.expect("recall reads");
-    let at_second: Vec<&Fact> = after
-        .iter()
-        .filter(|f| f.address() == new_of(&moved[1]))
-        .collect();
+    let at_second: Vec<&Fact> = after.iter().filter(|f| f.address() == new_second).collect();
     assert_eq!(
         at_second.len(),
         1,
@@ -322,6 +268,10 @@ pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end
         None,
     )
     .await;
+    let mut after_first = Vec::new();
+    for claim in &moved {
+        after_first.push(served_at(store, &middle, &claim.content).await);
+    }
     let last = EntityId::person(format!("person:{}", "contract-merge-chain-burns"));
     add(
         store,
@@ -344,28 +294,8 @@ pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end
         .await
         .expect("the second fold lands");
 
-    let first_merge = &store.merge_events(Some(&first))[0];
-    let second_merge = &store.merge_events(Some(&last))[0];
-    let given_by_first = |was: &Fact| -> FactId {
-        first_merge
-            .claims
-            .iter()
-            .find(|(old, _)| old == &was.id)
-            .expect("the first merge moved the claim")
-            .1
-            .clone()
-    };
-    let given_by_second = |at: &FactId| -> FactId {
-        second_merge
-            .claims
-            .iter()
-            .find(|(old, _)| old == at)
-            .expect("the second merge moved the claim")
-            .1
-            .clone()
-    };
-    for claim in &moved {
-        let end = FactAddress::new(last.clone(), given_by_second(&given_by_first(claim)));
+    for (claim, by_first) in moved.iter().zip(&after_first) {
+        let end = served_at(store, &last, &claim.content).await;
         assert_eq!(
             store
                 .moved_address(&FactAddress::new(first.clone(), claim.id.clone()))
@@ -375,10 +305,7 @@ pub async fn an_address_from_before_a_chain_of_merges_names_its_claim_at_the_end
             "the address from before both merges"
         );
         assert_eq!(
-            store
-                .moved_address(&FactAddress::new(middle.clone(), given_by_first(claim)))
-                .await
-                .expect("reads"),
+            store.moved_address(by_first).await.expect("reads"),
             Some(end),
             "the address the first merge gave it"
         );
