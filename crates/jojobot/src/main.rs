@@ -218,8 +218,6 @@ async fn main() -> anyhow::Result<()> {
         .apps
         .build()
         .context("resolving the registered apps")?;
-    jojobot::app_api::check_grants_are_served(&apps, &jojobot_mcp::app_ops::Registry::shipped())
-        .map_err(|why| anyhow::anyhow!(why))?;
     let state = AppState {
         resource: config.resource.clone(),
         issuer,

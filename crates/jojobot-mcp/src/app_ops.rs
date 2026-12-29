@@ -1,28 +1,26 @@
-//! **The unstable tier's registry: the operations an app can call, as itself.**
+//! **What an app can do, as itself.**
 //!
 //! An app does not speak the tool protocol bots use (rule 732). It calls an
-//! operation by name with JSON, and the route serves whatever the registry
-//! holds: one [`Entry`] for each operation, with no handler written per
-//! operation on the route. An entry decodes its typed input, asks
-//! [`jojobot_domain::app::operations::permit`] whether the app's grant covers
-//! the call, runs the write function the tool handler also runs, with
-//! [`Actor::App`] as the actor, and answers a typed view of what the function
-//! returned. A refusal comes back as the verb gave it, with its status.
+//! operation of [`Op`] by name with JSON. An operation decodes its typed input,
+//! asks [`jojobot_domain::app::operations::permit`] whether the app's grant
+//! covers the call, runs the write function the tool handler also runs, with
+//! [`Actor::App`] as the actor, and answers with what that function returned.
+//! A deploy event is one more operation, with a route of its own.
 //!
-//! An operation not extracted yet is absent from the registry and is never
-//! written by hand (rule 676).
+//! An operation not extracted yet is not in [`Op`] and is never written by hand
+//! (rule 676).
 
 use crate::memory::Halt;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
-
 use jojobot_domain::actor::{Actor, Attribution};
-use jojobot_domain::app::operations::{Operation, permit};
-use jojobot_domain::app::{AppError, AppPrincipal, AppStamp};
-use jojobot_domain::memory::{EntityId, MemoryError};
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use jojobot_domain::app::operations::{Op, Operation, permit};
+use jojobot_domain::app::{
+    AppError, AppOutcome, AppPrincipal, AppReceipt, AppStamp, DeployEvent, RECORD_DEPLOY_EVENT,
+    authorize,
+};
+use jojobot_domain::memory::{EntityId, Guarded, MemoryError};
+use jojobot_domain::request::in_time;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 use crate::Jojobot;
 
@@ -72,18 +70,20 @@ impl Call {
     }
 }
 
-/// **How an operation answered**, which the route maps to a status.
+/// **How an operation ended**, which the route maps to a status.
 #[derive(Debug)]
 pub enum Answer {
-    /// The call ran and this is the typed view of its result.
+    /// The call ran and this is what it serves.
     Done(Value),
+    /// The call recorded a new event and this is what it serves.
+    Created(Value),
     /// The grant does not cover the call. Nothing was written.
     Outside(String),
     /// The input is not the shape the operation takes.
     Invalid(String),
-    /// The verb refused the call, in its own words. Nothing was written.
+    /// The write was refused. This is the whole body. Nothing was written.
     Refused(Value),
-    /// The store could not take the call. The same call can be sent again.
+    /// The store could not take the call, in these words.
     Unavailable(String),
 }
 
@@ -98,7 +98,7 @@ impl From<AppError> for Answer {
 
 /// The verb's native refusal, restricted to the app's grant.
 fn refusal(result: &crate::Answer) -> Answer {
-    Answer::Refused(for_an_app(result.core()))
+    Answer::Refused(json!({ "refused": for_an_app(result.core()) }))
 }
 
 /// **A refusal that names other things is rewritten for an app.** A near-name, a
@@ -147,139 +147,15 @@ fn mistaken(error: rmcp::model::ErrorData) -> Answer {
     }
 }
 
-fn done(view: &impl Serialize) -> Answer {
-    match serde_json::to_value(view) {
-        Ok(view) => Answer::Done(view),
-        Err(e) => unavailable(e),
+/// **Run one operation as the app.**
+pub async fn run(op: Op, call: Call) -> Answer {
+    match op {
+        Op::Recall => recall(call).await,
+        Op::Capture => capture(call).await,
+        Op::AddEntity => add_entity(call).await,
+        Op::PostMessage => post_message(call).await,
+        Op::MailboxCounts => mailbox_counts(call).await,
     }
-}
-
-/// What an operation's function answers.
-pub type Running = Pin<Box<dyn Future<Output = Answer> + Send>>;
-
-/// **One operation: its name and the function that runs it.**
-#[derive(Clone)]
-pub struct Entry {
-    name: String,
-    run: Arc<dyn Fn(Call) -> Running + Send + Sync>,
-}
-
-impl Entry {
-    /// An operation of this name, run by `run`.
-    pub fn new<F, Fut>(name: &str, run: F) -> Self
-    where
-        F: Fn(Call) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Answer> + Send + 'static,
-    {
-        Entry {
-            name: name.to_string(),
-            run: Arc::new(move |call| Box::pin(run(call))),
-        }
-    }
-
-    /// The operation's name, which is its path under `/app/unstable/`.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Run the operation.
-    pub fn run(&self, call: Call) -> Running {
-        (self.run)(call)
-    }
-}
-
-/// **Every operation the route serves.**
-#[derive(Clone, Default)]
-pub struct Registry {
-    entries: Vec<Entry>,
-}
-
-impl Registry {
-    /// The operations extracted so far: the four writes and the one read.
-    pub fn shipped() -> Self {
-        Registry::default()
-            .with(Entry::new("recall", recall))
-            .with(Entry::new("capture", capture))
-            .with(Entry::new("add_entity", add_entity))
-            .with(Entry::new("post_message", post_message))
-            .with(Entry::new("mailbox_counts", mailbox_counts))
-            .with(Entry::new("set_charter", set_charter))
-    }
-
-    /// This registry and one more entry. An entry of the same name replaces the
-    /// one held.
-    pub fn with(mut self, entry: Entry) -> Self {
-        self.entries.retain(|held| held.name != entry.name);
-        self.entries.push(entry);
-        self
-    }
-
-    /// The entry of this name.
-    pub fn get(&self, name: &str) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.name == name)
-    }
-
-    /// The names the registry serves.
-    pub fn names(&self) -> Vec<&str> {
-        self.entries.iter().map(|e| e.name.as_str()).collect()
-    }
-}
-
-/// **What `capture` served.**
-#[derive(Debug, Serialize)]
-pub struct CapturedView {
-    /// The claim's address.
-    pub address: String,
-    /// The handle the claim is on.
-    pub subject: String,
-    /// The day the claim is filed under.
-    pub recorded_at: String,
-}
-
-/// **What `add_entity` served.**
-#[derive(Debug, Serialize)]
-pub struct AddedView {
-    /// The handle of the new thing.
-    pub handle: String,
-    /// The address of the claim made with it, when one was.
-    pub first_claim: Option<String>,
-}
-
-/// **What `post_message` served.**
-#[derive(Debug, Serialize)]
-pub struct PostedView {
-    /// The message's id.
-    pub id: String,
-    /// The box it is in.
-    pub mailbox: String,
-    /// When it was sent.
-    pub sent_at: String,
-}
-
-/// **What `recall` takes from an app**: a subject, a kind, a `where`, key filters,
-/// the keys to keep, a page size, `backing` (which claim holds each value, and
-/// when it was written) and the view `ready` on work. Another view, a walk, a
-/// window of days, a charter or a run is not one of them, and a call that sends
-/// one is refused naming it.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RecallInput {
-    #[serde(default, rename = "subject")]
-    _subject: Option<String>,
-    #[serde(default, rename = "kind")]
-    _kind: Option<String>,
-    #[serde(default, rename = "where")]
-    _expression: Option<String>,
-    #[serde(default, rename = "fields")]
-    _fields: Option<Value>,
-    #[serde(default, rename = "keys")]
-    _keys: Option<Vec<String>>,
-    #[serde(default, rename = "limit")]
-    _limit: Option<u32>,
-    #[serde(default, rename = "view")]
-    _view: Option<String>,
-    #[serde(default, rename = "backing")]
-    _backing: Option<bool>,
 }
 
 /// The most objects one app read returns when the call names no limit, and the most it may name.
@@ -292,13 +168,16 @@ const RECALL_MOST: usize = 200;
 async fn recall(call: Call) -> Answer {
     let operation = Operation {
         name: "recall".into(),
-        args_sent: call.args_sent(),
+        // A null argument counts too: a read takes no argument it does not list.
+        args_sent: call
+            .body
+            .as_object()
+            .into_iter()
+            .flat_map(|body| body.keys().cloned())
+            .collect(),
         ..Operation::default()
     };
     if let Err(answer) = call.permit(&operation) {
-        return answer;
-    }
-    if let Err(answer) = call.input::<RecallInput>() {
         return answer;
     }
     let args: crate::memory::recall::RecallArgs = match call.input() {
@@ -345,7 +224,7 @@ async fn recall(call: Call) -> Answer {
         // **A handle the app cannot read is as good as a handle nothing wears**, and is refused
         // so, naming no near handle: that would name things the app may not read.
         Err(MemoryError::UnknownEntity { attempted, .. }) => {
-            return Answer::Refused(serde_json::json!({ "unknown_entity": attempted }));
+            return Answer::Refused(json!({ "refused": { "unknown_entity": attempted } }));
         }
         Err(declined @ MemoryError::Declined(_)) => return refused(declined),
         Err(other) => return unavailable(other),
@@ -356,7 +235,7 @@ async fn recall(call: Call) -> Answer {
             crate::memory::ready::render(served, &blockers, crate::memory::ready::BLOCKED_BY_ROOM);
         }
     }
-    let mut body = serde_json::json!({ "objects": view.objects, "left_out": view.left_out });
+    let mut body = json!({ "objects": view.objects, "left_out": view.left_out });
     if let Some(marker) = crate::memory::left_out::ready_left_out(view.ready_left_out, None) {
         body["ready_left_out"] = marker;
     }
@@ -394,11 +273,11 @@ async fn capture(call: Call) -> Answer {
     let actor = call.actor();
     let said = Box::pin(handler.said_by(call.attribution(&actor), args, day)).await;
     match Halt::split(said) {
-        Ok(Ok(said)) => done(&CapturedView {
-            address: said[0].address().to_string(),
-            subject: said[0].subject.to_string(),
-            recorded_at: said[0].recorded_at.to_string(),
-        }),
+        Ok(Ok(said)) => Answer::Done(json!({
+            "address": said[0].address().to_string(),
+            "subject": said[0].subject.to_string(),
+            "recorded_at": said[0].recorded_at.to_string(),
+        })),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),
     }
@@ -432,10 +311,10 @@ async fn add_entity(call: Call) -> Answer {
         .made_by(call.attribution(&actor), args, day, None)
         .await;
     match Halt::split(made) {
-        Ok(Ok(made)) => done(&AddedView {
-            handle: made.entity.id.to_string(),
-            first_claim: made.fact.map(|fact| fact.address().to_string()),
-        }),
+        Ok(Ok(made)) => Answer::Done(json!({
+            "handle": made.entity.id.to_string(),
+            "first_claim": made.fact.map(|fact| fact.address().to_string()),
+        })),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),
     }
@@ -470,43 +349,24 @@ async fn post_message(call: Call) -> Answer {
             .post_message_write(&call.actor(), args, &recipient, None)
             .await,
     ) {
-        Ok(Ok(posting)) => done(&PostedView {
-            id: posting.posted.id.0.clone(),
-            mailbox: jojobot_domain::mailbox::box_name(&posting.posted.to),
-            sent_at: posting.posted.sent_at.to_string(),
-        }),
+        Ok(Ok(posting)) => Answer::Done(json!({
+            "id": posting.posted.id.0,
+            "mailbox": jojobot_domain::mailbox::box_name(&posting.posted.to),
+            "sent_at": posting.posted.sent_at.to_string(),
+        })),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),
     }
 }
 
-/// **One bot's box as `mailbox_counts` serves it**: whose box, how many messages
-/// wait in `new`, and when the oldest of them was sent. No id, subject, sender or
-/// body, so counts and an age are the whole exposure (rules 91, 139).
-#[derive(Debug, Serialize)]
-pub struct BoxWaiting {
-    /// The bot the box belongs to.
-    pub bot: String,
-    /// How many messages wait in `new`.
-    pub new: usize,
-    /// How many cards of the box could not be read as messages, the number
-    /// `read_mailbox` with `counts_only` reports beside the counts.
-    pub quarantined: usize,
-    /// When the oldest of them was sent, or null for an empty `new`.
-    pub oldest_new_sent_at: Option<String>,
-}
-
-/// **What `mailbox_counts` served**: the rows under a named key, so the answer can
-/// gain a key without breaking a caller.
-#[derive(Debug, Serialize)]
-pub struct BoxesWaiting {
-    /// One row for each bot's box, by bot.
-    pub boxes: Vec<BoxWaiting>,
-}
-
 /// **`mailbox_counts`: what is waiting in each bot's box, read and nothing moved.**
 /// Counts and age read the State's envelope index without rendering messages.
 /// A person's box is not listed. It reads current state (rule 724).
+///
+/// Each row says whose box it is, how many messages wait in `new`, when the
+/// oldest of them was sent (null for an empty `new`) and how many cards could
+/// not be read, the number `read_mailbox` with `counts_only` reports as
+/// `quarantined`. No id, subject, sender or body (rules 91, 139).
 async fn mailbox_counts(call: Call) -> Answer {
     let operation = Operation {
         name: "mailbox_counts".into(),
@@ -516,37 +376,75 @@ async fn mailbox_counts(call: Call) -> Answer {
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let mut rows = call.handler.reads.mail(|post| {
+    let rows = call.handler.reads.mail(|post| {
         let row = |owner| {
             let held = post.count(owner);
-            BoxWaiting {
-                bot: held.owner.to_string(),
-                new: held.counts.new,
-                quarantined: held.quarantined.len(),
-                oldest_new_sent_at: post.oldest_new(owner).map(|at| at.to_string()),
-            }
+            let row = json!({
+                "bot": held.owner.to_string(),
+                "new": held.counts.new,
+                "quarantined": held.quarantined.len(),
+                "oldest_new_sent_at": post.oldest_new(owner).map(|at| at.to_string()),
+            });
+            (held.owner.to_string(), row)
         };
-        let theirs = post.owners().into_iter().map(row);
-        theirs
-            .filter(|row| row.bot.starts_with("bot:"))
-            .collect::<Vec<_>>()
+        let mut rows: Vec<_> = post.owners().into_iter().map(row).collect();
+        rows.retain(|(bot, _)| bot.starts_with("bot:"));
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>()
     });
-    rows.sort_by(|a, b| a.bot.cmp(&b.bot));
-    done(&BoxesWaiting { boxes: rows })
+    Answer::Done(json!({ "boxes": rows }))
 }
 
-/// **`set_charter` is in the registry and no app can be granted it**: a charter
-/// belongs to a bot. The check refuses every call, and the write function would
-/// refuse an app after it.
-async fn set_charter(call: Call) -> Answer {
-    let operation = Operation {
-        name: "set_charter".into(),
-        args_sent: call.args_sent(),
-        ..Operation::default()
+/// **Record one deploy event under the thread the app's grant names.**
+pub async fn record_deploy_event(
+    handler: &Jojobot,
+    app: &AppPrincipal,
+    event: DeployEvent,
+) -> Answer {
+    let write = match authorize(app, &event) {
+        Ok(write) => write,
+        Err(refused) => return Answer::from(refused),
     };
-    match call.permit(&operation) {
-        Err(answer) => answer,
-        Ok(()) => Answer::Outside("an app may not write a charter".into()),
+    let received_at = handler.clock().now().to_string();
+    // **The day is the instance's own**, read through the frame the operator's pages
+    // read, so an event taken in late evening there is not dated the next UTC day.
+    let today = handler.instance_today().await;
+    let event = write.into_event(RECORD_DEPLOY_EVENT, received_at, today);
+    let writes = handler.writes.clone();
+    let done = in_time(async move { writes.record_app_event(event).await }).await;
+    let down = |words: &str| Answer::Unavailable(words.to_string());
+    let store_down = || down("the store could not be reached; send the same call again");
+    let blocked = |words: &str| Answer::Refused(json!({ "error": words }));
+    match done.and_then(|done| done) {
+        Ok(AppOutcome::Landed(landed)) => match *landed {
+            Guarded::Written((entity, fact)) => Answer::Created(json!({
+                "handle": entity.id.to_string(),
+                "address": fact.address().to_string(),
+                "repeat": false,
+            })),
+            Guarded::Blocked { .. } => blocked("the write was blocked and nothing was written"),
+        },
+        Ok(AppOutcome::Repeat(landed)) => match serde_json::from_str::<AppReceipt>(&landed) {
+            Ok(receipt) => Answer::Done(json!({
+                "handle": receipt.handle,
+                "address": receipt.address,
+                "repeat": true,
+            })),
+            Err(_) => store_down(),
+        },
+        Ok(AppOutcome::Conflict) => {
+            blocked("this attempt_id already recorded an event with a different body")
+        }
+        Err(MemoryError::Conflict) => {
+            down("another write landed at the same moment; send the same call again")
+        }
+        Err(MemoryError::Store(_)) => store_down(),
+        // The event may be saved, so the text must not say that it is not. The
+        // attempt id makes a second send safe.
+        Err(MemoryError::Indeterminate) => {
+            down("the outcome of the save is unknown; send the same call again")
+        }
+        Err(other) => Answer::Invalid(other.to_string()),
     }
 }
 

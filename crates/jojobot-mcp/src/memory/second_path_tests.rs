@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use jojobot_domain::app::operations::Op;
 use jojobot_domain::app::{AppPrincipal, AppStamp};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, FactStatus, NewEntity};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::testing::*;
 use super::*;
-use crate::app_ops::{Call, Registry};
+use crate::app_ops::{Call, run};
 use crate::harness::*;
 
 /// The handler a case runs on, and what keeps its real store up.
@@ -207,22 +208,18 @@ async fn an_apps_creation_with_only_a_label_is_refused(world: World) {
     }))
     .expect("a spec");
     let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).expect("a grant");
-    let registry = Registry::shipped();
-    let answer = registry
-        .get("add_entity")
-        .expect("the operation")
-        .run(Call {
-            handler: world.jojobot.clone(),
-            app,
-            stamp: AppStamp {
-                app: "alpha".into(),
-                grant: "add_entity".into(),
-                received_at: "2026-09-01T00:00:00Z".into(),
-            },
-            body: json!({"kind": "thing", "handle": "gamma", "name": "Gamma",
-                "source": "fixture", "sets": {"settings_record": "true"}}),
-        })
-        .await;
+    let call = Call {
+        handler: world.jojobot.clone(),
+        app,
+        stamp: AppStamp {
+            app: "alpha".into(),
+            grant: "add_entity".into(),
+            received_at: "2026-09-01T00:00:00Z".into(),
+        },
+        body: json!({"kind": "thing", "handle": "gamma", "name": "Gamma",
+            "source": "fixture", "sets": {"settings_record": "true"}}),
+    };
+    let answer = run(Op::AddEntity, call).await;
     assert!(
         matches!(answer, crate::app_ops::Answer::Refused(_)),
         "{answer:?}"

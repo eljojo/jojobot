@@ -1,7 +1,7 @@
 //! **The unstable tier of the app API through the served router**: an app calls an
 //! operation of the registry by name, as itself, under its grant.
 //!
-//! Every case sends HTTP to a listening server built by `build_app_operating`, so
+//! Every case sends HTTP to a listening server built by `build_app`, so
 //! a route that was never mounted or a call that skips the grant fails here.
 //! This is the proof table of the route: a value rule is a row here, and the
 //! journey of watchbot's calls is a story.
@@ -11,11 +11,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::app_api::Apps;
-use jojobot::{AppState, build_app_operating};
-use jojobot_domain::app::operations::OperationSpec;
+use jojobot::{AppState, build_app};
+use jojobot_domain::app::operations::{Op, OperationSpec};
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
+use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
-use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -63,6 +63,7 @@ struct Served {
     writes: jojobot_domain::log::claims::Writes,
     sessions: jojobot_domain::log::sessions::testing::Runs,
     metrics: Arc<jojobot::metrics::Metrics>,
+    log: InMemoryLog,
     _stop: CancellationToken,
 }
 
@@ -75,11 +76,7 @@ impl Served {
     }
 }
 
-async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
-    serve_over(apps, registry).await
-}
-
-async fn serve_over(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
+async fn serve(apps: Vec<AppPrincipal>) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // **The views the build ships are served by the store, as in the binary**, so
@@ -143,7 +140,7 @@ async fn serve_over(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     let ct = CancellationToken::new();
     let reads = state.reads.clone();
     let writes = state.writes.clone();
-    let app = build_app_operating(state, ct.child_token(), registry);
+    let app = build_app(state, ct.child_token());
     let shutdown = ct.clone();
     tokio::spawn(async move {
         axum::serve(listener, app)
@@ -157,6 +154,7 @@ async fn serve_over(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
         writes,
         sessions: stack.harness.sessions.clone(),
         metrics,
+        log: stack.harness.log().clone(),
         _stop: ct,
     }
 }
@@ -181,7 +179,7 @@ async fn call(served: &Served, token: &str, operation: &str, body: Value) -> (u1
 #[tokio::test]
 async fn unstable_a_granted_capture_lands_with_the_apps_mark_and_no_bot_writer() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, view) = call(
         &served,
@@ -215,7 +213,7 @@ async fn unstable_a_granted_capture_lands_with_the_apps_mark_and_no_bot_writer()
 #[tokio::test]
 async fn unstable_an_operation_outside_the_grant_is_refused_naming_it_and_writes_nothing() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, refused) = call(
         &served,
@@ -242,7 +240,7 @@ async fn unstable_an_operation_outside_the_grant_is_refused_naming_it_and_writes
 #[tokio::test]
 async fn unstable_a_key_outside_the_grant_or_one_no_app_may_set_is_refused_naming_it() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     for key in ["holder", "claimed_at", "agent", "runs_out"] {
         let (status, refused) = call(
             &served,
@@ -270,7 +268,7 @@ async fn unstable_a_key_outside_the_grant_or_one_no_app_may_set_is_refused_namin
 #[tokio::test]
 async fn unstable_a_kind_outside_the_grant_and_an_argument_nobody_listed_are_refused() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, refused) = call(
         &served,
         &token,
@@ -300,7 +298,7 @@ async fn unstable_a_kind_outside_the_grant_and_an_argument_nobody_listed_are_ref
 #[tokio::test]
 async fn unstable_an_app_posts_to_the_operators_box_from_itself_and_to_no_other() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, posted) = call(
         &served,
@@ -338,9 +336,9 @@ async fn unstable_an_app_posts_to_the_operators_box_from_itself_and_to_no_other(
 }
 
 #[tokio::test]
-async fn unstable_set_charter_is_in_the_registry_and_no_grant_reaches_it() {
+async fn unstable_set_charter_is_no_operation_of_an_app() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, refused) = call(
         &served,
         &token,
@@ -348,7 +346,7 @@ async fn unstable_set_charter_is_in_the_registry_and_no_grant_reaches_it() {
         json!({"bot": "bot:alpha", "prose": "Mine."}),
     )
     .await;
-    assert_eq!(status, 403, "{refused}");
+    assert_eq!(status, 404, "{refused}");
     assert!(
         refused["error"].as_str().unwrap().contains("set_charter"),
         "{refused}"
@@ -356,31 +354,10 @@ async fn unstable_set_charter_is_in_the_registry_and_no_grant_reaches_it() {
 }
 
 #[tokio::test]
-async fn unstable_an_entry_added_to_the_registry_is_served_with_no_other_edit() {
-    let (app, token) = enrolled("springfield-watch", vec![op("echo", &[], &[])]);
-    let registry =
-        Registry::shipped().with(Entry::new(
-            "echo",
-            |call| async move { Answer::Done(call.body) },
-        ));
-    let served = serve(vec![app], registry).await;
-
-    let (status, answered) = call(&served, &token, "echo", json!({"said": "hello"})).await;
-    assert_eq!(status, 200, "{answered}");
-    assert_eq!(answered, json!({"said": "hello"}));
-
-    // The same app with the same grant, on a registry that lacks the entry.
-    let (app, token) = enrolled("springfield-watch", vec![op("echo", &[], &[])]);
-    let served = serve(vec![app], Registry::shipped()).await;
-    let (status, _) = call(&served, &token, "echo", json!({"said": "hello"})).await;
-    assert_eq!(status, 404);
-}
-
-#[tokio::test]
 async fn unstable_an_operation_nobody_has_is_a_404_naming_it_and_the_operations_the_app_was_granted()
  {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, refused) = call(&served, &token, "nonesuch", json!({})).await;
     assert_eq!(status, 404, "{refused}");
     let said = refused["error"].as_str().expect("an error text");
@@ -399,7 +376,7 @@ async fn unstable_an_operation_nobody_has_is_a_404_naming_it_and_the_operations_
 #[tokio::test]
 async fn unstable_a_token_that_names_no_app_opens_nothing() {
     let (app, _) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, _) = call(&served, &mint_token(), "capture", json!({})).await;
     assert_eq!(status, 401);
 }
@@ -415,7 +392,7 @@ fn creator() -> (AppPrincipal, String) {
 #[tokio::test]
 async fn unstable_a_creation_sets_a_granted_key_and_lands_with_the_apps_mark() {
     let (app, token) = creator();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, view) = call(
         &served,
         &token,
@@ -435,7 +412,7 @@ async fn unstable_a_creation_sets_a_granted_key_and_lands_with_the_apps_mark() {
 #[tokio::test]
 async fn unstable_a_creation_with_a_key_outside_the_grant_or_one_no_app_may_set_is_refused() {
     let (app, token) = creator();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     for (kind, handle, key) in [
         ("role", "epsilon", "holder"),
         ("role", "zeta", "agent"),
@@ -492,7 +469,7 @@ async fn work_with_status(served: &Served, handle: &str, name: &str, status: &st
 #[tokio::test]
 async fn unstable_a_granted_recall_reads_a_card_by_handle_and_by_status() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "next").await;
 
@@ -533,7 +510,7 @@ async fn unstable_a_granted_recall_reads_a_card_by_handle_and_by_status() {
 #[tokio::test]
 async fn unstable_a_recall_that_cannot_be_asked_is_refused_with_the_way_on() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     for args in [
         json!({"kind": "work", "where": "status == next"}),
@@ -551,7 +528,7 @@ async fn unstable_a_recall_that_cannot_be_asked_is_refused_with_the_way_on() {
 #[tokio::test]
 async fn unstable_a_recall_outside_the_grant_is_refused_naming_it() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, refused) = call(&served, &token, "recall", json!({"subject": "work:beta"})).await;
     assert_eq!(status, 403, "{refused}");
     assert!(
@@ -563,7 +540,7 @@ async fn unstable_a_recall_outside_the_grant_is_refused_naming_it() {
 #[tokio::test]
 async fn unstable_a_recall_argument_outside_the_input_is_refused_naming_it() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     for argument in ["follow", "charter", "history"] {
         let (status, refused) = call(
             &served,
@@ -572,7 +549,7 @@ async fn unstable_a_recall_argument_outside_the_input_is_refused_naming_it() {
             json!({"subject": "work:beta", argument: "x"}),
         )
         .await;
-        assert_eq!(status, 422, "{argument}: {refused}");
+        assert_eq!(status, 403, "{argument}: {refused}");
         assert!(
             refused.to_string().contains(argument),
             "the refusal does not name {argument}: {refused}"
@@ -583,7 +560,7 @@ async fn unstable_a_recall_argument_outside_the_input_is_refused_naming_it() {
 #[tokio::test]
 async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     let run = jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN);
     support::ui_board::seed_log_run(
@@ -642,7 +619,7 @@ async fn set_key(served: &Served, handle: &str, key: &str, value: &str) {
 #[tokio::test]
 async fn unstable_the_ready_view_lists_the_unblocked_queued_card_and_not_the_blocked_one() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "queued").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "queued").await;
     set_key(&served, "work:sigma", "depends_on", "work:omega").await;
@@ -675,7 +652,7 @@ async fn unstable_the_ready_view_lists_the_unblocked_queued_card_and_not_the_blo
 #[tokio::test]
 async fn unstable_a_named_blocked_card_comes_back_not_ready_with_its_blockers() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "queued").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "queued").await;
     set_key(&served, "work:sigma", "depends_on", "work:omega").await;
@@ -716,7 +693,7 @@ async fn unstable_a_named_blocked_card_comes_back_not_ready_with_its_blockers() 
 #[tokio::test]
 async fn unstable_a_ready_list_serves_how_many_cards_the_question_left_out() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "queued").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "queued").await;
     set_key(&served, "work:sigma", "depends_on", "work:omega").await;
@@ -741,7 +718,7 @@ async fn unstable_a_ready_list_serves_how_many_cards_the_question_left_out() {
 #[tokio::test]
 async fn unstable_a_view_other_than_ready_is_refused_naming_ready() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, refused) = call(&served, &token, "recall", json!({"view": "colleagues"})).await;
     assert_eq!(status, 422, "{refused}");
     assert!(refused.to_string().contains("ready"), "{refused}");
@@ -754,7 +731,7 @@ async fn unstable_a_view_other_than_ready_is_refused_naming_ready() {
 #[tokio::test]
 async fn unstable_backing_names_the_instant_of_the_claim_that_set_the_key() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "waiting").await;
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     set_key(&served, "work:omega", "waiting_on", "person:homer").await;
@@ -791,18 +768,12 @@ async fn unstable_backing_names_the_instant_of_the_claim_that_set_the_key() {
 /// advice.
 #[tokio::test]
 async fn unstable_a_write_the_store_could_not_take_says_it_may_have_landed() {
-    let writes = ["flaky_write", "silent_write"];
-    let granted = writes.map(|write| op(write, &[], &[]));
-    let (app, token) = enrolled("springfield-writer", granted.into());
-    let flaky = Entry::new("flaky_write", |_| async move {
-        Answer::Unavailable("the store dropped the commit".to_string())
-    });
-    let silent = Entry::new("silent_write", |_| std::future::pending());
-    let registry = Registry::shipped().with(flaky).with(silent);
-    let served = serve(vec![app], registry).await;
-
-    for write in writes {
-        let (status, down) = call(&served, &token, write, json!({})).await;
+    for fault in [Fault::LandedWithNoFence, Fault::CancelledAcknowledgement] {
+        let (app, token) = watcher();
+        let served = serve(vec![app]).await;
+        served.log.inject(fault).await;
+        let body = json!({"subject": "role:alpha", "content": "Seen at the gate."});
+        let (status, down) = call(&served, &token, "capture", body).await;
         assert_eq!(status, 503, "{down}");
         let said = down["error"].as_str().expect("an error text");
         assert!(said.contains("landed"), "{said}");
@@ -820,7 +791,7 @@ async fn unstable_a_write_the_store_could_not_take_says_it_may_have_landed() {
 #[tokio::test]
 async fn unstable_a_recall_page_cut_is_counted_and_a_key_narrowing_keeps_only_those_keys() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "now").await;
     work_with_status(&served, "work:tau", "Rake the leaves", "now").await;
@@ -873,7 +844,7 @@ async fn unstable_a_recall_page_cut_is_counted_and_a_key_narrowing_keeps_only_th
 #[tokio::test]
 async fn unstable_a_capture_is_judged_by_the_kind_the_store_holds_and_not_the_spelling_sent() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let body = json!({"subject": "role:alpha", "content": "Seen at the gate."});
 
     let (status, landed) = call(&served, &token, "capture", body.clone()).await;
@@ -924,7 +895,7 @@ async fn unstable_a_capture_is_judged_by_the_kind_the_store_holds_and_not_the_sp
 #[tokio::test]
 async fn unstable_a_creation_that_sets_nothing_is_refused_and_one_that_sets_a_key_is_marked() {
     let (app, token) = creator();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, refused) = call(
         &served,
@@ -994,7 +965,7 @@ async fn unstable_a_callers_mistake_is_unprocessable_and_names_the_mistake() {
             op("recall", &[], &[]),
         ],
     );
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, landed) = call(
         &served,
@@ -1099,7 +1070,7 @@ fn assert_a_closed_refusal(operation: &str, status: u16, refused: &Value, code: 
 #[tokio::test]
 async fn unstable_a_near_name_creation_is_refused_without_candidates_or_an_override() {
     let (app, token) = scribe();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     an_unreadable_person(&served).await;
 
     let (status, refused) = call(
@@ -1138,7 +1109,7 @@ async fn unstable_a_near_name_creation_is_refused_without_candidates_or_an_overr
 #[tokio::test]
 async fn unstable_an_exact_handle_collision_serves_no_candidates_and_no_override_token() {
     let (app, token) = scribe();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let (status, created) = call(
         &served,
         &token,
@@ -1177,7 +1148,7 @@ async fn unstable_an_exact_handle_collision_serves_no_candidates_and_no_override
 #[tokio::test]
 async fn unstable_a_capture_on_a_handle_nothing_wears_is_refused_without_candidates() {
     let (app, token) = scribe();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     an_unreadable_person(&served).await;
 
     let (status, refused) = call(
@@ -1284,7 +1255,7 @@ async fn named_owner(served: &Served, owner: &str) {
 async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_age_and_moves_nothing()
  {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     named_owner(&served, "bot:alpha").await;
     named_owner(&served, "bot:beta").await;
     named_owner(&served, "person:homer").await;
@@ -1326,7 +1297,7 @@ async fn unstable_a_granted_mailbox_counts_reads_each_bots_new_count_and_oldest_
 #[tokio::test]
 async fn unstable_mailbox_counts_outside_the_grant_is_refused_naming_what_the_app_may_call() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     named_owner(&served, "bot:alpha").await;
     leave(&served, "alpha", "2026-03-05T10:00:00Z").await;
 
@@ -1344,7 +1315,7 @@ async fn unstable_mailbox_counts_outside_the_grant_is_refused_naming_what_the_ap
 #[tokio::test]
 async fn unstable_mailbox_counts_reads_a_replacing_message_and_not_the_one_it_replaced() {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     named_owner(&served, "bot:alpha").await;
     let older = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
     leave_replacing(&served, "alpha", "2026-03-05T10:00:00Z", Some(older)).await;
@@ -1367,7 +1338,7 @@ async fn unstable_mailbox_counts_reads_a_replacing_message_and_not_the_one_it_re
 #[tokio::test]
 async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined() {
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     named_owner(&served, "bot:alpha").await;
     let only = leave_replacing(&served, "alpha", "2026-03-05T09:00:00Z", None).await;
     served.mail().set_aside(&only, "a fixture's reason").await;
@@ -1391,7 +1362,7 @@ async fn unstable_mailbox_counts_says_how_many_cards_of_a_box_were_quarantined()
 async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_and_replaced() {
     use jojobot_domain::mailbox::MessageState;
     let (app, token) = enrolled("springfield-watch", vec![op("mailbox_counts", &[], &[])]);
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     named_owner(&served, "bot:alpha").await;
     let alpha = EntityId("bot:alpha".into());
     let processed = leave_replacing(&served, "alpha", "2026-03-05T08:00:00Z", None).await;
@@ -1435,24 +1406,17 @@ async fn unstable_mailbox_counts_agrees_with_the_board_over_processed_read_new_a
 }
 
 #[tokio::test]
-async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
+async fn unstable_app_calls_reach_the_call_timer_and_it_covers_the_whole_run() {
     use tower::ServiceExt;
     let (app, token) = enrolled(
         "springfield-reader",
-        vec![op("recall", &[], &[]), op("mailbox_counts", &[], &[])],
+        vec![
+            op("recall", &[], &[]),
+            op("mailbox_counts", &[], &[]),
+            op("capture", &["role"], &[]),
+        ],
     );
-    let mut registry = Registry::shipped();
-    for name in ["recall", "mailbox_counts"] {
-        let entry = registry.get(name).unwrap().clone();
-        registry = registry.with(Entry::new(name, move |call| {
-            let entry = entry.clone();
-            async move {
-                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-                entry.run(call).await
-            }
-        }));
-    }
-    let served = serve(vec![app], registry).await;
+    let served = serve(vec![app]).await;
     for (operation, body) in [
         ("recall", json!({"subject": "work:beta"})),
         ("mailbox_counts", json!({})),
@@ -1461,15 +1425,17 @@ async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
         assert_eq!(status, 200, "{view}");
     }
     let (status, _) = call(&served, &token, "recall", json!({"unexpected": true})).await;
-    assert_eq!(status, 422);
+    assert_eq!(status, 403);
+    // A write the log never acknowledges ends at the answer limit, far past 100 ms.
+    served.log.inject(Fault::CancelledAcknowledgement).await;
     let (status, _) = call(
         &served,
         &token,
         "capture",
-        json!({"subject": "work:beta", "content": "Seen at the gate."}),
+        json!({"subject": "role:alpha", "content": "Seen at the gate."}),
     )
     .await;
-    assert_eq!(status, 403);
+    assert_eq!(status, 503);
     let (status, _) = call(&served, &token, "caller_chosen", json!({})).await;
     assert_eq!(status, 404);
     let response = jojobot::metrics::router(served.metrics.clone(), Default::default())
@@ -1496,17 +1462,15 @@ async fn unstable_app_reads_reach_the_call_timer_and_its_100_ms_bucket() {
             "{verb}: {text}"
         );
     }
-    for verb in ["app_recall", "app_mailbox_counts"] {
-        assert!(
-            text.lines().any(
-                |line| line.starts_with("jojobot_mcp_call_duration_seconds_bucket{")
-                    && line.contains(&format!("verb=\"{verb}\""))
-                    && line.contains("le=\"0.1\"")
-                    && line.ends_with(" 0")
-            ),
-            "{verb}: {text}"
-        );
-    }
+    assert!(
+        text.lines().any(
+            |line| line.starts_with("jojobot_mcp_call_duration_seconds_bucket{")
+                && line.contains("verb=\"app_capture\"")
+                && line.contains("le=\"0.1\"")
+                && line.ends_with(" 0")
+        ),
+        "{text}"
+    );
     assert!(!text.contains("caller_chosen"), "{text}");
     assert!(!text.contains("verb=\"recall\""), "{text}");
 }
@@ -1565,48 +1529,34 @@ fn narrow(operations: Vec<OperationSpec>, revoked: bool) -> (AppPrincipal, Strin
 /// revoked app is refused at the door. A refused call leaves the store as it was.
 #[tokio::test]
 async fn unstable_each_operation_runs_under_its_own_grant_and_no_other() {
-    let rows: Vec<(&str, Option<OperationSpec>, Value)> = vec![
+    let rows: Vec<(&str, OperationSpec, Value)> = vec![
         (
             "recall",
-            Some(op("recall", &[], &[])),
+            op("recall", &[], &[]),
             json!({"subject": "role:alpha"}),
         ),
         (
             "capture",
-            Some(op("capture", &["role"], &["watch_state"])),
+            op("capture", &["role"], &["watch_state"]),
             json!({"subject": "role:alpha", "content": "Seen at the gate.",
                    "sets": {"watch_state": "ok"}}),
         ),
         (
             "add_entity",
-            Some(op("add_entity", &["role"], &["watch_state"])),
+            op("add_entity", &["role"], &["watch_state"]),
             json!({"kind": "role", "handle": "delta", "name": "Delta", "source": "the watcher",
                    "sets": {"watch_state": "ok"}}),
         ),
         (
             "post_message",
-            Some(op("post_message", &[], &[])),
+            op("post_message", &[], &[]),
             json!({"to": "person:homer", "body": "The gate is open."}),
         ),
-        (
-            "mailbox_counts",
-            Some(op("mailbox_counts", &[], &[])),
-            json!({}),
-        ),
-        // No grant can name it, so it has no allowed column.
-        (
-            "set_charter",
-            None,
-            json!({"bot": "bot:assistant", "prose": "Mine."}),
-        ),
+        ("mailbox_counts", op("mailbox_counts", &[], &[]), json!({})),
     ];
-    let mut served_names: Vec<String> = Registry::shipped()
-        .names()
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
+    let mut served_names: Vec<&str> = Op::ALL.map(Op::name).to_vec();
     served_names.sort();
-    let mut row_names: Vec<String> = rows.iter().map(|(name, ..)| name.to_string()).collect();
+    let mut row_names: Vec<&str> = rows.iter().map(|(name, ..)| *name).collect();
     row_names.sort();
     assert_eq!(row_names, served_names, "one row for each operation served");
 
@@ -1614,56 +1564,39 @@ async fn unstable_each_operation_runs_under_its_own_grant_and_no_other() {
         let others: Vec<OperationSpec> = rows
             .iter()
             .filter(|(other, ..)| other != name)
-            .filter_map(|(_, grant, _)| grant.clone())
+            .map(|(_, grant, _)| grant.clone())
             .collect();
 
-        if let Some(grant) = grant {
-            let (app, token) = narrow(vec![grant.clone()], false);
-            let served = serve(vec![app], Registry::shipped()).await;
-            let before = held(&served).await;
-            let (status, answer) = call(&served, &token, name, body.clone()).await;
-            assert_eq!(status, 200, "{name} allowed: {answer}");
-            let after = held(&served).await;
-            match *name {
-                "recall" => {
-                    assert_eq!(answer["objects"][0]["handle"], "role:alpha", "{answer}");
-                    assert_eq!(after, before, "{name} is a read");
-                }
-                "mailbox_counts" => {
-                    assert!(
-                        answer["boxes"].as_array().is_some_and(|b| !b.is_empty()),
-                        "{answer}"
-                    );
-                    assert_eq!(after, before, "{name} is a read");
-                }
-                // The positive the refusals below rest on: `held` sees each write.
-                _ => assert_ne!(after, before, "{name} writes: {answer}"),
+        let (app, token) = narrow(vec![grant.clone()], false);
+        let served = serve(vec![app]).await;
+        let before = held(&served).await;
+        let (status, answer) = call(&served, &token, name, body.clone()).await;
+        assert_eq!(status, 200, "{name} allowed: {answer}");
+        let after = held(&served).await;
+        match *name {
+            "recall" => {
+                assert_eq!(answer["objects"][0]["handle"], "role:alpha", "{answer}");
+                assert_eq!(after, before, "{name} is a read");
             }
-        } else {
-            let token = mint_token();
-            let spec = AppSpec {
-                name: "springfield-narrow".into(),
-                operation: String::new(),
-                thread: String::new(),
-                kind: String::new(),
-                keys: vec![],
-                operations: vec![op(name, &[], &[])],
-                revoked: false,
-            };
-            assert!(
-                AppPrincipal::from_spec(&spec, &hash_token(&token)).is_err(),
-                "{name} cannot be granted"
-            );
+            "mailbox_counts" => {
+                assert!(
+                    answer["boxes"].as_array().is_some_and(|b| !b.is_empty()),
+                    "{answer}"
+                );
+                assert_eq!(after, before, "{name} is a read");
+            }
+            // The positive the refusals below rest on: `held` sees each write.
+            _ => assert_ne!(after, before, "{name} writes: {answer}"),
         }
 
         let mut every_grant = others.clone();
-        every_grant.extend(grant.clone());
+        every_grant.push(grant.clone());
         for (case, operations, revoked, expected) in [
             ("not allowed", others, false, 403),
             ("revoked", every_grant, true, 401),
         ] {
             let (app, token) = narrow(operations, revoked);
-            let served = serve(vec![app], Registry::shipped()).await;
+            let served = serve(vec![app]).await;
             let before = held(&served).await;
             let (status, refused) = call(&served, &token, name, body.clone()).await;
             assert_eq!(status, expected, "{name} {case}: {refused}");
@@ -1703,7 +1636,7 @@ fn served_handles(answer: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
 
     let (status, refused) = call(&served, &token, "recall", json!({"subject": "work:kappa"})).await;
@@ -1720,7 +1653,7 @@ async fn unstable_a_recall_of_an_unknown_handle_names_no_near_handle() {
 #[tokio::test]
 async fn unstable_a_recall_serves_at_most_two_hundred_objects_counts_the_rest_and_refuses_zero() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     // Names unlike each other, so the near-name screen lets each through.
     for n in 0..201_u64 {
         let mut state = 0x9e37_79b9_u64.wrapping_mul(n + 1);
@@ -1771,7 +1704,7 @@ async fn unstable_a_recall_serves_at_most_two_hundred_objects_counts_the_rest_an
 #[tokio::test]
 async fn unstable_the_ready_view_answers_to_its_prefixed_name() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "queued").await;
     work_with_status(&served, "work:sigma", "Paint the fence", "queued").await;
     set_key(&served, "work:sigma", "depends_on", "work:omega").await;
@@ -1790,7 +1723,7 @@ async fn unstable_the_ready_view_answers_to_its_prefixed_name() {
 #[tokio::test]
 async fn unstable_a_recall_takes_no_offset_no_run_key_and_no_view_inputs() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     for (argument, value) in [
         ("offset", json!(1)),
@@ -1806,9 +1739,12 @@ async fn unstable_a_recall_takes_no_offset_no_run_key_and_no_view_inputs() {
             json!({"subject": "work:omega", argument: value}),
         )
         .await;
-        assert_eq!(status, 422, "{argument}: {refused}");
+        assert_eq!(status, 403, "{argument}: {refused}");
         assert!(
-            refused.to_string().contains(&format!("`{argument}`")),
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{argument:?}")),
             "the refusal does not name {argument}: {refused}"
         );
     }
@@ -1822,7 +1758,7 @@ const PREFIXED: &str = "view:ready";
 #[tokio::test]
 async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_views() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, refused) = call(
         &served,
@@ -1842,7 +1778,7 @@ async fn unstable_a_recall_of_a_twice_prefixed_view_is_told_the_names_of_the_vie
 #[tokio::test]
 async fn unstable_an_argument_sent_as_null_passes_the_grant_and_a_blank_or_false_one_does_not() {
     let (app, token) = watcher();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, view) = call(
         &served,
@@ -1880,7 +1816,7 @@ async fn unstable_an_argument_sent_as_null_passes_the_grant_and_a_blank_or_false
 #[tokio::test]
 async fn unstable_an_ungranted_call_is_judged_on_the_grant_or_the_input_by_operation() {
     let (app, token) = narrow(vec![op("mailbox_counts", &[], &[])], false);
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let before = held(&served).await;
     for (name, body, expected) in [
         ("recall", json!({"subject": 17}), 403),
@@ -1910,7 +1846,7 @@ async fn unstable_a_revoked_app_is_refused_and_writes_nothing() {
         revoked: true,
     };
     let app = AppPrincipal::from_spec(&spec, &hash_token(&token)).expect("a grant");
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
 
     let (status, refused) = call(
         &served,
@@ -1939,7 +1875,7 @@ async fn unstable_a_creation_that_only_copies_a_key_of_a_read_is_refused() {
         "springfield-maker",
         vec![op("add_entity", &["list"], &["order"])],
     );
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     let made = json!({"kind": "list", "handle": "packing", "name": "Packing", "source": "the maker",
                       "sets": {"order": "a0"}});
     let (status, refused) = call(&served, &token, "add_entity", made).await;
@@ -1958,7 +1894,7 @@ async fn unstable_a_creation_that_only_copies_a_key_of_a_read_is_refused() {
 #[tokio::test]
 async fn unstable_a_recall_that_compares_an_undeclared_key_is_refused_naming_it() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "next").await;
     set_key(&served, "work:omega", "rank_hint", "7").await;
     let asked = json!({"kind": "work", "where": "rank_hint >= 5"});
@@ -1972,7 +1908,7 @@ async fn unstable_a_recall_that_compares_an_undeclared_key_is_refused_naming_it(
 #[tokio::test]
 async fn unstable_backing_names_no_claim_of_a_value_that_is_not_served() {
     let (app, token) = reader();
-    let served = serve(vec![app], Registry::shipped()).await;
+    let served = serve(vec![app]).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
     let patty = NewEntity::new(EntityId("bot:patty".into()), "Patty", "fixture");
     served

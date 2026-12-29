@@ -5,9 +5,9 @@
 //! charter, no mailbox, no lease and no run, and nothing it sends can start,
 //! stop, poke or message a session or write a role. The operator registers it
 //! in the server's configuration (rule 542), which gives it an opaque token and
-//! a [`Grant`]. The grant names one operation, one thread, one kind and the
-//! keys the app may write. A request is judged against it in one place,
-//! [`authorize`], and the only value that reaches a store is the
+//! a list of [grants](operations::OperationGrant), one for each operation. The
+//! grant of a deploy event also names one thread. A deploy event is judged in
+//! one place, [`authorize`], and the only value that reaches a store is the
 //! [`AuthorizedWrite`] it returns.
 //!
 //! **The app sends no free text.** It sends keys with values of a fixed shape,
@@ -49,7 +49,7 @@ pub fn hash_token(token: &str) -> String {
     crate::session::hash_key(token)
 }
 
-/// The one operation an app can be granted.
+/// The operation that records a deploy event.
 pub const RECORD_DEPLOY_EVENT: &str = "record_deploy_event";
 
 /// The longest an app's name may be.
@@ -124,19 +124,6 @@ pub enum AppError {
     Invalid(String),
 }
 
-/// **What an app may do, fixed by the operator and never widened by the app.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Grant {
-    /// The operation. Today only [`RECORD_DEPLOY_EVENT`].
-    pub operation: String,
-    /// The thread each event is recorded under.
-    pub thread: EntityId,
-    /// The kind of what is written. Today only `event`.
-    pub kind: EntityKind,
-    /// The keys the app may send.
-    pub writable_keys: BTreeSet<String>,
-}
-
 /// **An app as the server knows it.** The token is held as its hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPrincipal {
@@ -144,10 +131,8 @@ pub struct AppPrincipal {
     pub id: AppId,
     /// The hash of its token, from [`hash_token`].
     pub token_hash: String,
-    /// The one deploy event it may record, when it holds that grant.
-    pub grant: Option<Grant>,
-    /// The unstable-tier operations it may call, one grant each.
-    pub operations: Vec<operations::OperationGrant>,
+    /// What it may do, one grant for each operation.
+    pub grants: Vec<operations::OperationGrant>,
     /// Whether the operator has switched it off. A revoked app writes nothing.
     pub revoked: bool,
 }
@@ -263,6 +248,11 @@ pub fn key_never_granted(key: &str) -> Option<&'static str> {
 }
 
 impl AppPrincipal {
+    /// The grant of this operation, when the app holds it.
+    pub fn grant(&self, operation: &str) -> Option<&operations::OperationGrant> {
+        self.grants.iter().find(|g| g.operation == operation)
+    }
+
     /// **Build an app from the operator's spec and its token hash.** Every way
     /// the operator can be wrong is refused here, which is what lets the server
     /// refuse to start rather than serve a grant it cannot hold.
@@ -276,20 +266,22 @@ impl AppPrincipal {
         if !holds_deploy_event && spec.operations.is_empty() {
             return Err(named("it is granted nothing".into()));
         }
-        let grant = if holds_deploy_event {
-            Some(deploy_event_grant(spec, &named)?)
-        } else {
-            None
-        };
-        let operations = operations::grants_from_specs(&spec.operations, &named)?;
+        let mut grants = Vec::new();
+        if holds_deploy_event {
+            grants.push(deploy_event_grant(spec, &named)?);
+        }
+        grants.extend(operations::grants_from_specs(
+            &spec.operations,
+            spec.revoked,
+            &named,
+        )?);
         if token_hash.len() != 64 || !token_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(named("its token hash is not 64 hex characters".into()));
         }
         Ok(AppPrincipal {
             id,
             token_hash: token_hash.to_ascii_lowercase(),
-            grant,
-            operations,
+            grants,
             revoked: spec.revoked,
         })
     }
@@ -299,7 +291,7 @@ impl AppPrincipal {
 fn deploy_event_grant(
     spec: &AppSpec,
     named: &dyn Fn(String) -> AppError,
-) -> Result<Grant, AppError> {
+) -> Result<operations::OperationGrant, AppError> {
     if spec.operation != RECORD_DEPLOY_EVENT {
         return Err(named(format!(
             "the operation {:?} is not one an app can be granted; the only one is \
@@ -330,8 +322,22 @@ fn deploy_event_grant(
     if spec.keys.is_empty() {
         return Err(named("the grant names no keys".into()));
     }
-    let mut writable_keys = BTreeSet::new();
-    for key in &spec.keys {
+    Ok(operations::OperationGrant {
+        operation: spec.operation.clone(),
+        thread: Some(thread),
+        kinds: BTreeSet::from([EntityKind::EVENT]),
+        keys: granted_keys(&spec.keys, named)?,
+        recipients: BTreeSet::new(),
+    })
+}
+
+/// **The keys a grant names**, each a plain name that an app may set.
+fn granted_keys(
+    keys: &[String],
+    named: &dyn Fn(String) -> AppError,
+) -> Result<BTreeSet<String>, AppError> {
+    let mut granted = BTreeSet::new();
+    for key in keys {
         if !key_shape_ok(key) {
             return Err(named(format!("the key {key:?} is not a plain key name")));
         }
@@ -340,14 +346,9 @@ fn deploy_event_grant(
                 "the key {key:?} is {why} and cannot be granted"
             )));
         }
-        writable_keys.insert(key.clone());
+        granted.insert(key.clone());
     }
-    Ok(Grant {
-        operation: spec.operation.clone(),
-        thread,
-        kind: EntityKind::EVENT,
-        writable_keys,
-    })
+    Ok(granted)
 }
 
 /// **The mark an app's write carries on the claim it made.**
@@ -409,7 +410,9 @@ pub enum AppOutcome {
 
 /// **What an app sends to record a deploy event.** Every value has a fixed
 /// shape and none is free text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+// A body of another shape is refused in the words an app already reads.
+#[serde(deny_unknown_fields, expecting = "struct DeployEventBody")]
 pub struct DeployEvent {
     /// The caller's name for this attempt. The same app sending the same
     /// attempt again is a retry, not a second event.
@@ -528,11 +531,8 @@ pub fn authorize(app: &AppPrincipal, event: &DeployEvent) -> Result<AuthorizedWr
             app.id
         )));
     }
-    let Some(grant) = app
-        .grant
-        .as_ref()
-        .filter(|g| g.operation == RECORD_DEPLOY_EVENT && g.kind == EntityKind::EVENT)
-    else {
+    let grant = app.grant(RECORD_DEPLOY_EVENT);
+    let Some((grant, thread)) = grant.and_then(|g| Some((g, g.thread.as_ref()?))) else {
         return Err(AppError::OutsideGrant(
             "the grant does not cover recording a deploy event".into(),
         ));
@@ -541,7 +541,7 @@ pub fn authorize(app: &AppPrincipal, event: &DeployEvent) -> Result<AuthorizedWr
         return Err(AppError::Invalid("the event names no keys".into()));
     }
     for key in event.fields.keys() {
-        if !grant.writable_keys.contains(key) {
+        if !grant.keys.contains(key) {
             return Err(AppError::OutsideGrant(format!(
                 "the key {key:?} is not one this app may write"
             )));
@@ -558,7 +558,7 @@ pub fn authorize(app: &AppPrincipal, event: &DeployEvent) -> Result<AuthorizedWr
         .map_err(|e| AppError::Invalid(format!("attempt_id: {e}")))?;
     Ok(AuthorizedWrite {
         app: app.id.clone(),
-        thread: grant.thread.clone(),
+        thread: thread.clone(),
         attempt_id,
         fields: event.fields.clone(),
     })

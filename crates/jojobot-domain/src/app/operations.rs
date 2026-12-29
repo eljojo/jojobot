@@ -1,5 +1,5 @@
-//! **The unstable tier's grants and the one check that judges a call against
-//! them** (rule 731).
+//! **The operations an app can be granted, and the one check that judges a call
+//! against a grant** (rule 731).
 //!
 //! An app is granted operations by name. For a write, the grant also names the
 //! kinds the app may write and the keys it may set; for a read it is yes or no.
@@ -16,32 +16,74 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use super::{AppError, AppPrincipal, key_never_granted, key_shape_ok};
+use super::{AppError, AppPrincipal, granted_keys, key_never_granted};
 use crate::memory::{EntityId, EntityKind};
 
-/// The arguments an app may send to `capture`. Everything else is refused: a
-/// tick, a check-in, a drop and the claim's labels are a bot's.
-const CAPTURE_ARGS: [&str; 7] = [
-    "subject",
-    "content",
-    "details",
-    "recorded_at",
-    "happened_at",
-    "happened_through",
-    "sets",
-];
+/// **Every operation an app can call at the unstable route.** The list is closed:
+/// the server's start and the route both read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Recall,
+    Capture,
+    AddEntity,
+    PostMessage,
+    MailboxCounts,
+}
 
-/// The arguments an app may send to `add_entity`.
-const ADD_ENTITY_ARGS: [&str; 5] = ["kind", "handle", "name", "source", "sets"];
+impl Op {
+    pub const ALL: [Op; 5] = [
+        Op::Recall,
+        Op::Capture,
+        Op::AddEntity,
+        Op::PostMessage,
+        Op::MailboxCounts,
+    ];
 
-/// The arguments an app may send to `post_message`.
-const POST_MESSAGE_ARGS: [&str; 3] = ["to", "body", "subject"];
+    /// The name in a grant and in the route's path.
+    pub fn name(self) -> &'static str {
+        match self {
+            Op::Recall => "recall",
+            Op::Capture => "capture",
+            Op::AddEntity => "add_entity",
+            Op::PostMessage => "post_message",
+            Op::MailboxCounts => "mailbox_counts",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Op> {
+        Op::ALL.into_iter().find(|op| op.name() == name)
+    }
+
+    /// **The arguments an app may send.** Everything else is refused: a tick, a
+    /// check-in, a drop, a claim's labels and a walk are a bot's.
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Op::Recall => &[
+                "subject", "kind", "where", "fields", "keys", "limit", "view", "backing",
+            ],
+            Op::Capture => &[
+                "subject",
+                "content",
+                "details",
+                "recorded_at",
+                "happened_at",
+                "happened_through",
+                "sets",
+            ],
+            Op::AddEntity => &["kind", "handle", "name", "source", "sets"],
+            Op::PostMessage => &["to", "body", "subject"],
+            Op::MailboxCounts => &[],
+        }
+    }
+}
 
 /// **One operation an app is granted.**
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationGrant {
     /// The operation's name.
     pub operation: String,
+    /// The thread a deploy event is recorded under. No other grant has one.
+    pub thread: Option<EntityId>,
     /// The kinds a write may be made on. Empty for an operation that writes none.
     pub kinds: BTreeSet<EntityKind>,
     /// The keys a write may set. Empty for an operation that sets none.
@@ -71,23 +113,17 @@ pub struct OperationSpec {
 /// wrong. The server then does not start.
 pub(super) fn grants_from_specs(
     specs: &[OperationSpec],
+    revoked: bool,
     named: &dyn Fn(String) -> AppError,
 ) -> Result<Vec<OperationGrant>, AppError> {
     let mut grants: Vec<OperationGrant> = Vec::new();
     for spec in specs {
         let name = spec.operation.as_str();
-        if name == "set_charter" {
-            return Err(named(
-                "set_charter cannot be granted: a charter belongs to a bot, and an app is \
-                 granted none"
-                    .into(),
-            ));
-        }
-        // **Whether the registry serves it is the server's check at start**, which
-        // knows the registry; this one reads only that the name is a plain one.
-        if !key_shape_ok(name) {
+        // A revoked app calls nothing, so a name it still holds is no reason not to start.
+        if !revoked && Op::parse(name).is_none() {
             return Err(named(format!(
-                "the operation {name:?} is not a plain operation name"
+                "the operation {name:?} is not one the server serves; the ones are {}",
+                Op::ALL.map(Op::name).join(", ")
             )));
         }
         if grants.iter().any(|g| g.operation == name) {
@@ -127,22 +163,11 @@ pub(super) fn grants_from_specs(
             }
             kinds.insert(kind);
         }
-        let mut keys = BTreeSet::new();
-        for key in &spec.keys {
-            if !key_shape_ok(key) {
-                return Err(named(format!("the key {key:?} is not a plain key name")));
-            }
-            if let Some(why) = key_never_granted(key) {
-                return Err(named(format!(
-                    "the key {key:?} is {why} and cannot be granted"
-                )));
-            }
-            keys.insert(key.clone());
-        }
         grants.push(OperationGrant {
             operation: name.to_string(),
+            thread: None,
             kinds,
-            keys,
+            keys: granted_keys(&spec.keys, named)?,
             recipients,
         });
     }
@@ -172,10 +197,11 @@ fn listed<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     }
 }
 
-/// **The operations an app was granted, in words**, for a refusal that names
-/// what the app may call. The one reading of the grant a refusal quotes.
+/// **The operations an app can call at the route, in words**, for a refusal that
+/// names them. The one reading of the grants a refusal quotes.
 pub fn granted_operations(app: &AppPrincipal) -> String {
-    listed(app.operations.iter().map(|g| g.operation.as_str()))
+    let called = app.grants.iter().filter(|g| g.thread.is_none());
+    listed(called.map(|g| g.operation.as_str()))
 }
 
 /// **One call, as the check judges it.**
@@ -208,22 +234,17 @@ pub fn permit(app: &AppPrincipal, call: &Operation) -> Result<(), AppError> {
         return outside(format!("app {} is revoked and calls nothing", app.id));
     }
     let name = call.name.as_str();
-    let Some(grant) = app.operations.iter().find(|g| g.operation == name) else {
+    let Some(grant) = app.grant(name).filter(|g| g.thread.is_none()) else {
         return outside(format!(
             "the operation {name:?} is not one this app was granted; it may call: {}",
             granted_operations(app)
         ));
     };
-    let allowed: &[&str] = match name {
-        "capture" => &CAPTURE_ARGS,
-        "add_entity" => &ADD_ENTITY_ARGS,
-        "post_message" => &POST_MESSAGE_ARGS,
-        _ => &[],
-    };
+    let allowed = Op::parse(name).map_or(&[][..], Op::args);
     let unlisted = call
         .args_sent
         .iter()
-        .find(|a| name != "recall" && !allowed.contains(&a.as_str()));
+        .find(|a| !allowed.contains(&a.as_str()));
     if let Some(arg) = unlisted {
         return outside(format!(
             "the argument {arg:?} is not one an app may send to {name}; it may send: {}",
@@ -609,6 +630,21 @@ mod tests {
         let mut a = watcher();
         a.revoked = true;
         assert!(refusal(permit(&a, &call("recall", &[], None, &[]))).contains("revoked"));
+    }
+
+    /// The server refuses to start on an operation nobody serves, and names the
+    /// ones it does. **A revoked app's stale grant never stops the start**: it
+    /// calls nothing.
+    #[test]
+    fn a_grant_of_an_operation_nobody_serves_is_refused_unless_the_app_is_revoked() {
+        let hash = hash_token(&mint_token());
+        let mut stale = spec(vec![op("dance", &[], &[])]);
+        let refused = AppPrincipal::from_spec(&stale, &hash).expect_err("not served");
+        let why = refused.to_string();
+        assert!(why.contains("dance") && why.contains("capture"), "{why}");
+        assert!(why.contains("springfield-watch"), "{why}");
+        stale.revoked = true;
+        assert!(AppPrincipal::from_spec(&stale, &hash).is_ok());
     }
 
     #[test]

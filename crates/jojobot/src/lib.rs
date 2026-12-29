@@ -95,30 +95,7 @@ pub fn build_app_serving(
     ct: CancellationToken,
     skills: &'static [jojobot_mcp::orientation::skills::Skill],
 ) -> Router {
-    build_app_with(
-        state,
-        ct,
-        skills,
-        None,
-        jojobot_mcp::app_ops::Registry::shipped(),
-    )
-}
-
-/// [`build_app`] serving the unstable tier from `registry`, **for tests**: an entry
-/// added to it is served at `/app/unstable/NAME` with no other change.
-#[cfg(any(test, feature = "testing"))]
-pub fn build_app_operating(
-    state: AppState,
-    ct: CancellationToken,
-    registry: jojobot_mcp::app_ops::Registry,
-) -> Router {
-    build_app_with(
-        state,
-        ct,
-        jojobot_mcp::orientation::skills::SKILLS,
-        None,
-        registry,
-    )
+    build_app_with(state, ct, skills, None)
 }
 
 /// [`build_app`] ending every `subscriptions/listen` after `budget`, **for
@@ -134,7 +111,6 @@ pub fn build_app_listening(
         ct,
         jojobot_mcp::orientation::skills::SKILLS,
         Some(budget),
-        jojobot_mcp::app_ops::Registry::shipped(),
     )
 }
 
@@ -143,7 +119,6 @@ fn build_app_with(
     ct: CancellationToken,
     skills: &'static [jojobot_mcp::orientation::skills::Skill],
     listen_budget: Option<std::time::Duration>,
-    operations: jojobot_mcp::app_ops::Registry,
 ) -> Router {
     // The transport guards against DNS rebinding by only accepting loopback
     // `Host` headers by default. Behind a TLS-terminating tunnel the inbound
@@ -189,10 +164,7 @@ fn build_app_with(
             None => handler,
         }
     };
-    let app_ops = Arc::new(app_api::UnstableOps {
-        handler: make_handler(),
-        registry: operations,
-    });
+    let app_handler = make_handler();
     let mcp = StreamableHttpService::new(
         // **One handler per MCP session, and that is what makes the connection
         // binding a connection binding**: the factory runs per connect, so a
@@ -291,7 +263,7 @@ fn build_app_with(
                 app_api::UNSTABLE_PATH,
                 axum::routing::post(app_api::unstable_operation),
             )
-            .route_layer(axum::Extension(app_ops));
+            .route_layer(axum::Extension(app_handler));
         // **Inside the gate**, because the gate is what names the app.
         if let Some(metrics) = &state.metrics {
             app_router = app_router.route_layer(axum::middleware::from_fn_with_state(
