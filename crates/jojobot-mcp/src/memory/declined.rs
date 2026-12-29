@@ -278,7 +278,11 @@ fn blocked_advice(
                      first, then re-call {verb}."
                 ),
             };
-            format!("{nothing}. Use a listed match if there is one. {next}")
+            let listed = match candidates {
+                [] => "",
+                _ => " If you meant a listed entity, use its handle.",
+            };
+            format!("{nothing}.{listed} {next}")
         }
         Blocked::Renaming(_) if exact => format!(
             "Nothing was renamed. The handle '{attempted}' is already taken, and that cannot be \
@@ -1026,6 +1030,31 @@ pub(crate) mod tests {
         ];
         for (label, answered) in rows {
             assert_fix_by(label, &answered, "change");
+        }
+    }
+
+    /// **The advice speaks of a listed match only when it lists one.**
+    #[tokio::test]
+    async fn a_miss_speaks_of_a_listed_match_only_beside_one() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        jojobot
+            .call("add_entity", add_args("person", "person:alpha", "Alpha"))
+            .await
+            .expect("add ok");
+        for (missed, resembles) in [("person:alphaa", true), ("person:omega", false)] {
+            let refused = jojobot
+                .call(
+                    "capture",
+                    with_args(capture_args(missed, "a claim"), json!({"sid": sid})),
+                )
+                .await
+                .expect("a miss is an answer");
+            let refused = json_of(&refused);
+            let listed = refused["candidates"].as_array().expect("candidates");
+            assert_eq!(!listed.is_empty(), resembles, "{refused}");
+            let told = refused["how_to_proceed"].as_str().expect("a way forward");
+            assert_eq!(told.contains("listed"), resembles, "{told}");
         }
     }
 
