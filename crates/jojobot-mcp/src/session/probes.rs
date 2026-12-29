@@ -6,21 +6,17 @@ use super::*;
 /// The runs of `bot` (a handle such as `bot:gamma`), newest first. A bot no object answers to
 /// has none.
 pub(crate) fn runs_of(jojobot: &Jojobot, bot: &str) -> Vec<Run> {
-    jojobot
-        .seen(|view| {
-            let Some(owner) = view.claims.resolve(bot) else {
-                return Vec::new();
-            };
-            view.sessions.of(owner).into_iter().cloned().collect()
-        })
-        .expect("the State is lent")
+    jojobot.seen(|view| {
+        let Some(owner) = view.claims.resolve(bot) else {
+            return Vec::new();
+        };
+        view.sessions.of(owner).into_iter().cloned().collect()
+    })
 }
 
 /// Every run the log holds, whosever it is.
 pub(crate) fn all_runs(jojobot: &Jojobot) -> Vec<Run> {
-    jojobot
-        .seen(|view| view.sessions.all().into_iter().cloned().collect())
-        .expect("the State is lent")
+    jojobot.seen(|view| view.sessions.all().into_iter().cloned().collect())
 }
 
 /// **A run on the log that has reached an end**, begun `hours_ago` hours ago: what a case that

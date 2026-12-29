@@ -15,7 +15,7 @@ pub struct Mail {
 
 impl Mail {
     pub fn ask<T>(&self, ask: impl FnOnce(Post<'_>) -> T) -> T {
-        self.reads.mail(ask).expect("the mail is read")
+        self.reads.mail(ask)
     }
 
     pub async fn try_leave(&self, new: NewMessage) -> Result<Posting, MemoryError> {

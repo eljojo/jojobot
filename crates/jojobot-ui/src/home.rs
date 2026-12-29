@@ -57,8 +57,7 @@ impl Counted {
             inside: HashMap::new(),
         };
         for row in things {
-            // A damaged thing keeps its line, with neither number.
-            let Ok(Some(thing)) = now.found(&row.id) else {
+            let Some(thing) = now.found(&row.id) else {
                 continue;
             };
             counted
@@ -249,18 +248,16 @@ fn due_box(state: &PageState, now: &Moment, by_id: &HashMap<&EntityId, &Entity>)
                 true,
                 "due",
                 &answer.found.len().to_string(),
-                &match (answer.found.is_empty(), answer.unread.is_empty()) {
-                    (true, true) => "<p>Nothing is due.</p>".to_string(),
-                    (true, false) => answer.unread,
-                    (false, _) => list + &answer.unread,
+                &match answer.found.is_empty() {
+                    true => "<p>Nothing is due.</p>".to_string(),
+                    false => list,
                 },
             )
         }
     }
 }
 
-/// **Everything the homepage lists**: the roots, the kind boxes and the due box,
-/// or the page that says the store could not be read.
+/// **Everything the homepage lists**: the roots, the kind boxes and the due box.
 pub fn body(
     state: &PageState,
     now: &Moment,
@@ -303,11 +300,8 @@ pub(crate) async fn kind_page(
     Path(kind): Path<String>,
     Query(sort): Query<Sort>,
 ) -> Response {
-    let read = state.queries.moment().map(|now| (now.listed(None), now));
-    let (entities, now) = match read {
-        Ok(read) => read,
-        Err(err) => return pages::unreadable(err),
-    };
+    let now = state.queries.moment();
+    let entities = now.listed(None);
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let standing = standing(&entities);
     let members: Vec<&Entity> = standing

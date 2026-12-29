@@ -2,10 +2,13 @@
 //! delivery. The two acts are the only writes a page can reach, and each moves the operator's own
 //! mail and nobody else's.
 
+use std::collections::BTreeMap;
+
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::log::mail::Post;
 use jojobot_domain::mailbox::{Mailbox, Message, MessageId, no_reader};
-use jojobot_domain::memory::{EntityId, EntityKind, INSTANCE_RECORD, MemoryError, OPERATOR};
+use jojobot_domain::memory::{EntityId, EntityKind, MemoryError, OPERATOR};
 
 /// What the instance's record makes of its operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,23 +20,22 @@ pub enum OperatorIs {
     Person(EntityId),
 }
 
-/// **The operator, as the verbs and the window both read them.** A record that cannot be read is
-/// an error and never "nobody" (rule 130).
-pub fn operator_of(reads: &Reads) -> Result<OperatorIs, MemoryError> {
-    let fields = match reads.fields(&EntityId(INSTANCE_RECORD.into())) {
-        Err(MemoryError::UnknownEntity { .. }) => Default::default(),
-        fields => fields?,
-    };
-    let held = fields
-        .get(OPERATOR)
-        .map(|held| held.trim())
-        .filter(|held| !held.is_empty());
-    let held = held.map(|held| EntityId(held.into()));
-    Ok(match held {
-        None => OperatorIs::Nobody,
-        Some(held) if held.kind() == Some(EntityKind::PERSON) => OperatorIs::Person(held),
-        Some(held) => OperatorIs::NotAPerson(held),
-    })
+impl OperatorIs {
+    /// Who these fields of the instance's record name.
+    pub fn of(fields: &BTreeMap<String, String>) -> OperatorIs {
+        let held = fields.get(OPERATOR).map(|held| held.trim());
+        let held = held.filter(|held| !held.is_empty());
+        match held.map(|held| EntityId(held.into())) {
+            None => OperatorIs::Nobody,
+            Some(held) if held.kind() == Some(EntityKind::PERSON) => OperatorIs::Person(held),
+            Some(held) => OperatorIs::NotAPerson(held),
+        }
+    }
+}
+
+/// **The operator, as the verbs and the window both read them.**
+pub fn operator_of(reads: &Reads) -> OperatorIs {
+    OperatorIs::of(&reads.instance_fields())
 }
 
 /// Why an act changed nothing. Each is a different repair, so a page says each apart.
@@ -41,8 +43,6 @@ pub fn operator_of(reads: &Reads) -> Result<OperatorIs, MemoryError> {
 pub enum Refused {
     NoOperator,
     NotAPerson(EntityId),
-    /// The instance's record could not be read.
-    RecordUnreadable(String),
     /// The message is not the operator's.
     NotTheirs,
     /// The write itself failed.
@@ -61,7 +61,7 @@ impl MailPage {
         Self { reads, writes }
     }
 
-    pub fn operator(&self) -> Result<OperatorIs, MemoryError> {
+    pub fn operator(&self) -> OperatorIs {
         operator_of(&self.reads)
     }
 
@@ -74,7 +74,7 @@ impl MailPage {
                 .into_iter()
                 .filter_map(|letter| post.message(letter));
             Ok((post.count(owner), mail.collect()))
-        })?
+        })
     }
 
     /// Take delivery of one message of the operator's.
@@ -101,18 +101,14 @@ impl MailPage {
     /// The operator, once the message is theirs.
     fn theirs(&self, id: &MessageId) -> Result<EntityId, Refused> {
         let operator = match self.operator() {
-            Ok(OperatorIs::Person(operator)) => operator,
-            Ok(OperatorIs::Nobody) => return Err(Refused::NoOperator),
-            Ok(OperatorIs::NotAPerson(held)) => return Err(Refused::NotAPerson(held)),
-            Err(e) => return Err(Refused::RecordUnreadable(e.to_string())),
+            OperatorIs::Person(operator) => operator,
+            OperatorIs::Nobody => return Err(Refused::NoOperator),
+            OperatorIs::NotAPerson(held) => return Err(Refused::NotAPerson(held)),
         };
-        let held = self
-            .reads
-            .mail(|post| Some(post.message(post.mail.letter(id)?)?.to));
-        match held {
-            Ok(Some(to)) if to == operator => Ok(operator),
-            Ok(_) => Err(Refused::NotTheirs),
-            Err(e) => Err(Refused::Failed(e.to_string())),
+        let to = |post: Post<'_>| Some(post.message(post.mail.letter(id)?)?.to);
+        match self.reads.mail(to) {
+            Some(to) if to == operator => Ok(operator),
+            _ => Err(Refused::NotTheirs),
         }
     }
 }

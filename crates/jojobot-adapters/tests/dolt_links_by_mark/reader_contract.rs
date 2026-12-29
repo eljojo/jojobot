@@ -33,7 +33,6 @@ async fn unmarked_person_alpha_links_nowhere_in_the_fake_after_rename_and_reuse(
     let badge = world
         .reads
         .list_entities(None)
-        .unwrap()
         .into_iter()
         .find(|entity| entity.id == marked)
         .unwrap()

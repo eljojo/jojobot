@@ -407,10 +407,7 @@ async fn identity_does_not_lapse_when_a_thing_lacks_its_kinds_keys() {
     let bare = EntityId::new(barrow, "delta");
     added(&store, &bare, "the empty one").await;
 
-    let listed = store
-        .reads
-        .list_entities(Some(barrow))
-        .expect("a listing of that kind");
+    let listed = store.reads.list_entities(Some(barrow));
     assert!(
         listed.iter().any(|e| e.id == bare),
         "a thing holding none of its kind's keys is still that kind: {listed:?}",

@@ -2,7 +2,7 @@
 //! and the writes behind it.
 
 use jojobot_domain::log::claims::{Moment, Picked};
-use jojobot_domain::memory::{Damaged, FactStatus};
+use jojobot_domain::memory::FactStatus;
 use serde_json::{Map, Value, json};
 
 use super::show::{Left, Row, Show};
@@ -40,17 +40,15 @@ pub(super) fn first_records(thing: &Map<String, Value>, mut room: usize) -> Map<
     part
 }
 
-/// **What the words of the memory call near the named thing.** A hint never refuses an answer the
-/// memory can give.
+/// **What the words of the memory call near the named thing.**
 pub(super) fn put_related(now: &Moment, parts: &mut Parts) {
-    match now.related(&parts.shown[0]) {
-        Ok(related) if !related.is_empty() => {
-            let related = related.iter();
-            let related = related.map(|thing| json!({ "id": thing.id, "name": thing.name }));
-            parts.core.insert("related".into(), related.collect());
-        }
-        Ok(_) => {}
-        Err(error) => tracing::warn!(%error, "related is left out of a recall"),
+    let related = now.related(&parts.shown[0]);
+    let related = related
+        .iter()
+        .map(|thing| json!({ "id": thing.id, "name": thing.name }));
+    let related: Vec<_> = related.collect();
+    if !related.is_empty() {
+        parts.core.insert("related".into(), related.into());
     }
 }
 
@@ -79,8 +77,8 @@ impl Show<'_> {
         let lost = |claim: &&Fact| {
             claim.status == FactStatus::Active && near.is_some_and(|near| near.unplaceable(claim))
         };
-        let unplaced = thing.claims()?.iter().filter(lost).count();
-        let (mut left, mut leads, mut unreadable) = (Left::default(), Vec::new(), Damaged::new());
+        let unplaced = thing.claims().iter().filter(lost).count();
+        let (mut left, mut leads) = (Left::default(), Vec::new());
         let (standing, archived): (Vec<_>, Vec<_>) = thing
             .decisions()
             .into_iter()
@@ -102,16 +100,11 @@ impl Show<'_> {
             ..*self
         };
         for decision in standing {
-            let id = decision.row.id.clone();
-            match decision.sound().and_then(|()| whole.show(decision)) {
-                Ok(mut row) => {
-                    self.beside(&mut row);
-                    row.put(STANDING_DECISION_OF, thing.row.id.as_str());
-                    left = left.and(&row.left);
-                    leads.push(Value::Object(row.out));
-                }
-                Err(damage) => unreadable.extend(damage.named_from(id)),
-            }
+            let mut row = whole.show(decision);
+            self.beside(&mut row);
+            row.put(STANDING_DECISION_OF, thing.row.id.as_str());
+            left = left.and(&row.left);
+            leads.push(Value::Object(row.out));
         }
         let (mut replaced, mut handles) = (Map::new(), Vec::new());
         for old in archived {
@@ -120,30 +113,17 @@ impl Show<'_> {
             }
             handles.push(old.row.id.clone());
         }
-        let built_on = self.built_on(&mut left)?;
+        let built_on = self.built_on(&mut left);
         // A thing asked by an old name or a number answers under the handle it wears today.
         let mut shown = vec![thing.row.id.clone()];
-        let row = self.show(thing)?;
+        let row = self.show(thing);
         left = left.and(&row.left);
         let picture = (self.query.passes.ready)
-            .map(|_| needs::block_of(self.now, &shown[0], row.room_beside()));
-        let picture = picture.transpose().unwrap_or_else(|damage| {
-            unreadable.extend(damage.named_from(name.clone()));
-            None
-        });
-        unreadable.extend(left.damaged.clone());
+            .and_then(|_| needs::block_of(self.now, &shown[0], row.room_beside()));
         let ids = leads.iter().filter_map(|lead| lead["id"].as_str());
         shown.extend(ids.map(|id| EntityId(id.into())));
         let (mut layers, rows) = self.in_parts(leads, left, row);
-        if !unreadable.is_empty() {
-            let unreadable = unreadable_things_json(&unreadable);
-            layers.push(Layer::core("unreadable", unreadable));
-        }
-        layers.extend(
-            picture
-                .flatten()
-                .map(|picture| Layer::core("dependencies", picture)),
-        );
+        layers.extend(picture.map(|picture| Layer::core("dependencies", picture)));
         if !handles.is_empty() {
             let replaced =
                 (!replaced.is_empty()).then(|| json!({ "count": replaced.len(), "by": replaced }));

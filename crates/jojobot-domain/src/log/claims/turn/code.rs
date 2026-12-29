@@ -41,7 +41,10 @@ impl Turn<'_> {
         mut letter: NewMessage,
         body: impl FnOnce(&EntityId) -> String,
     ) -> Result<Asked, MemoryError> {
-        for held in self.holding(EntityKind::CHALLENGE, challenge::BOT, bot.as_str())? {
+        if let Some(asked) = self.now.resolve(bot.as_str()) {
+            self.now.writable(asked)?;
+        }
+        for held in self.holding(EntityKind::CHALLENGE, challenge::BOT, bot.as_str()) {
             let standing = challenge_of(&self.now, &held)?;
             let Some(issued) = standing.filter(|held| held.state == ChallengeState::Issued) else {
                 continue;

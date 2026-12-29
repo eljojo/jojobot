@@ -24,7 +24,6 @@ pub struct Picked {
     pub unplaced: usize,
     /// Things that would match, had their kind declared the key as the test needs it.
     pub unlicensed: Unlicensed,
-    pub unreadable: Damaged,
     pub ordered: Option<Ordered>,
 }
 
@@ -50,8 +49,7 @@ impl Moment {
         let tree = select.asked_of_things();
         let mut asked: Vec<_> = match self.narrowed(&tree) {
             Some(named) => {
-                let named: BTreeSet<_> =
-                    named.into_iter().chain(self.merge_damage.keys()).collect();
+                let named: BTreeSet<_> = named.into_iter().collect();
                 named
                     .into_iter()
                     .filter_map(|id| of_kind(id, self.objects.get(id)?))
@@ -66,13 +64,9 @@ impl Moment {
         let by_field = select.fields.iter().any(|f| f.scope == Scope::Record);
         let by_record = select.near.is_some() || by_field;
         let (mut picked, mut refusals) = (Picked::default(), BTreeMap::new());
-        for (handle, kind, object, body) in asked {
-            if let Err(damage) = self.answers(object) {
-                picked.unreadable.insert(EntityId(handle.into()), damage);
-                continue;
-            }
+        for (_, kind, object, body) in asked {
             let anywhere = |test: &Test| {
-                let held = self.standing(object).and_then(|thing| thing.fields().ok());
+                let held = self.standing(object).map(|thing| thing.fields());
                 held.is_some_and(|held| held.values().any(|value| test.passes(value)))
             };
             if !tree.asked_of(&|key| self.shown_value(object, key), &anywhere) {
@@ -148,19 +142,6 @@ impl Moment {
         Ok(picked)
     }
 
-    /// Whether a thing can be read, its claims included. While nothing at all is damaged no
-    /// claim is looked at.
-    fn answers(&self, object: &ObjectId) -> Result<(), MemoryError> {
-        self.readable(object)?;
-        if self.merge_damage.is_empty() {
-            return Ok(());
-        }
-        let claims = self.facts_homed_on(object);
-        claims
-            .iter()
-            .try_for_each(|claim| self.names_readable(claim))
-    }
-
     /// One thing as a question over its kind and its parent meets it, archived or not.
     fn offered_to<'m>(
         &'m self,
@@ -197,12 +178,7 @@ impl Moment {
             ROLE_AGENT,
         ];
         if hidden.contains(&key) {
-            return self
-                .standing(object)?
-                .fields()
-                .ok()?
-                .remove(key)
-                .map(Cow::Owned);
+            return self.standing(object)?.fields().remove(key).map(Cow::Owned);
         }
         self.served_value(object, key)
     }
@@ -256,7 +232,7 @@ impl Moment {
             keys: Box::new(move || {
                 let held = things
                     .iter()
-                    .filter_map(|object| self.standing(object)?.fields().ok());
+                    .filter_map(|object| Some(self.standing(object)?.fields()));
                 held.flat_map(BTreeMap::into_keys).collect()
             }),
         }
@@ -339,12 +315,6 @@ impl Moment {
             things: vec![thing.object.clone()],
             ..Picked::default()
         }
-    }
-
-    /// One of the things a question kept.
-    pub fn one_of(&self, object: &ObjectId) -> Result<Thing<'_>, MemoryError> {
-        let gone = || self.unknown_entity(&EntityId(object.0.clone()));
-        self.standing(object).ok_or_else(gone)
     }
 }
 

@@ -131,7 +131,6 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
     let badge = memory
         .reads
         .list_entities(None)
-        .unwrap()
         .into_iter()
         .find(|entity| entity.id == beta)
         .unwrap()

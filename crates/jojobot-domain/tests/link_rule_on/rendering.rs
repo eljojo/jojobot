@@ -33,7 +33,6 @@ async fn link_rule_r2_production_mentioning_keeps_unmarked_text_after_a_rename()
     let badge = memory
         .reads
         .list_entities(None)
-        .unwrap()
         .into_iter()
         .find(|entity| entity.id == alpha)
         .unwrap()

@@ -14,7 +14,7 @@ use jojobot::app_api::Apps;
 use jojobot::{AppState, build_app_operating};
 use jojobot_domain::app::operations::OperationSpec;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, Provenance};
+use jojobot_domain::memory::{EntityId, NewEntity, Provenance};
 use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -75,23 +75,11 @@ impl Served {
     }
 }
 
-/// A read that fails by the name of the read and the thing it asks about, as a damaged record's
-/// or a store's age read would.
-type ReadFault = Arc<dyn Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync>;
-
-/// A read that fails by its name alone, as the age or backing read of a store would.
-type NamedFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
-
 async fn serve(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
-    serve_over(apps, registry, None, None).await
+    serve_over(apps, registry).await
 }
 
-async fn serve_over(
-    apps: Vec<AppPrincipal>,
-    registry: Registry,
-    fault: Option<ReadFault>,
-    named: Option<NamedFault>,
-) -> Served {
+async fn serve_over(apps: Vec<AppPrincipal>, registry: Registry) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     // **The views the build ships are served by the store, as in the binary**, so
@@ -103,16 +91,7 @@ async fn serve_over(
         issuer: None,
         validator: None,
         metadata_url: format!("http://{addr}/.well-known/oauth-protected-resource"),
-        reads: {
-            let mut reads = stack.harness.reads.clone();
-            if let Some(fault) = fault {
-                reads = reads.with_subject_fault(move |read, subject| fault(read, subject));
-            }
-            if let Some(named) = named {
-                reads = reads.with_read_fault(move |read| named(read));
-            }
-            reads
-        },
+        reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         counting: Arc::new(jojobot_adapters::counting::Counting::new(
             stack.harness.writes.clone(),
@@ -964,7 +943,6 @@ async fn unstable_a_creation_that_sets_nothing_is_refused_and_one_that_sets_a_ke
         served
             .memory
             .list_entities(None)
-            .expect("the listing reads")
             .iter()
             .all(|entity| entity.id.as_str() != "role:kappa"),
         "a refused creation made nothing"
@@ -1130,7 +1108,6 @@ async fn unstable_a_near_name_creation_is_refused_without_candidates_or_an_overr
         served
             .memory
             .list_entities(None)
-            .expect("the listing reads")
             .iter()
             .all(|entity| entity.id.as_str() != "role:lambda"),
         "a refused creation made nothing"
@@ -1263,12 +1240,7 @@ async fn name_the_operator(served: &Served, person: &str) {
 
 async fn named_owner(served: &Served, owner: &str) {
     let owner = EntityId(owner.into());
-    if served
-        .memory
-        .scan_entity(&owner)
-        .expect("the owner lookup reads")
-        .is_none()
-    {
+    if served.memory.scan_entity(&owner).is_none() {
         let mut new = NewEntity::new(owner.clone(), owner.slug(), "fixture");
         match served
             .writes
@@ -1569,7 +1541,6 @@ async fn held(served: &Served) -> Held {
         prose: served
             .memory
             .scan_entity(&EntityId("bot:assistant".into()))
-            .expect("the page reads")
             .map(|page| page.prose),
     }
 }
@@ -1946,7 +1917,6 @@ async fn unstable_a_revoked_app_is_refused_and_writes_nothing() {
         served
             .memory
             .list_entities(None)
-            .expect("the listing reads")
             .iter()
             .all(|entity| entity.id.as_str() != "role:delta"),
         "a revoked app made nothing"
@@ -1966,10 +1936,7 @@ async fn unstable_a_creation_that_only_copies_a_key_of_a_read_is_refused() {
                       "sets": {"order": "a0"}});
     let (status, refused) = call(&served, &token, "add_entity", made).await;
     assert_ne!(status, 200, "{refused}");
-    let things = served
-        .memory
-        .list_entities(None)
-        .expect("the listing reads");
+    let things = served.memory.list_entities(None);
     assert!(
         things
             .iter()

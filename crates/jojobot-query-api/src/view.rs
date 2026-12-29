@@ -23,7 +23,6 @@ pub enum ViewOutcome {
     NeedsInputs,
     /// The question cannot run, and why.
     Refused(String),
-    Unreadable(MemoryError),
 }
 
 /// Runs the view with the inputs a page sent. A key the view does not take is no input.
@@ -34,7 +33,7 @@ pub fn run_view(
     clock: &Clock,
 ) -> Result<ViewAnswer, MemoryError> {
     let view = now.thing(view)?;
-    let fields = view.fields()?;
+    let fields = view.fields();
     let inputs = fields.get(view_inputs::KEY).map_or("", String::as_str);
     let inputs = view_inputs::parse(inputs).unwrap_or_default();
     let mut given = sent.clone();
@@ -47,10 +46,7 @@ pub fn run_view(
         match asked_by(now, &view, &given, clock.today_in(&now.frame())) {
             Ok((query, picked, dropped)) => ViewOutcome::Answered(Box::new(query), picked, dropped),
             Err(MemoryError::InvalidQuery(words)) => ViewOutcome::Refused(words),
-            Err(refused @ (MemoryError::UnknownEntity { .. } | MemoryError::Declined(_))) => {
-                ViewOutcome::Refused(refused.to_string())
-            }
-            Err(error) => ViewOutcome::Unreadable(error),
+            Err(refused) => ViewOutcome::Refused(refused.to_string()),
         }
     };
     Ok(ViewAnswer { inputs, outcome })
@@ -79,7 +75,7 @@ fn asked_by(
     }
     query.sound(now)?;
     let mut picked = now.pick(&query.select)?;
-    let dropped = now.pass(&mut picked, &query.passes, None)?;
+    let dropped = now.pass(&mut picked, &query.passes, None);
     Ok((query, picked, dropped))
 }
 
@@ -94,32 +90,26 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn of(
-        now: &Moment,
-        project: Option<&EntityId>,
-        things: &[ObjectId],
-    ) -> Result<Board, MemoryError> {
-        let instance = now.instance()?;
-        let project = project
-            .map(|project| now.thing(project)?.fields())
-            .transpose()?;
+    pub fn of(now: &Moment, project: Option<&EntityId>, things: &[ObjectId]) -> Board {
+        let instance = now.instance();
+        let project = project.and_then(|project| now.found(project));
+        let project = project.map(|project| project.fields());
         let mut status_words = kinds::accepted_words(instance, project.as_ref());
         let mut finished = BTreeSet::new();
-        for object in things {
-            let thing = now.one_of(object)?;
-            let holds = thing.fields()?;
+        for thing in now.things(things.iter().cloned()) {
+            let holds = thing.fields();
             let word = holds.get(kinds::STATUS).cloned().unwrap_or_default();
             if !status_words.contains(&word) {
                 status_words.push(word);
             }
             if completion::is_met(thing.row.kind.as_token(), &holds, instance) {
-                finished.insert(object.clone());
+                finished.insert(thing.object);
             }
         }
-        Ok(Board {
+        Board {
             status_words,
             done: finished.len(),
             finished,
-        })
+        }
     }
 }

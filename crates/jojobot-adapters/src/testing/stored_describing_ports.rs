@@ -47,13 +47,7 @@ fn record_labels() -> DeclaredType {
 
 async fn bake(memory: &LogHarness, handle: &str, said: &str, fields: &[(&str, &str)]) {
     let id = EntityId(handle.into());
-    if !memory
-        .reads
-        .list_entities(None)
-        .expect("listing")
-        .iter()
-        .any(|e| e.id == id)
-    {
+    if !memory.reads.list_entities(None).iter().any(|e| e.id == id) {
         memory
             .writes
             .add_entity(NewEntity::new(id.clone(), handle, "test"))

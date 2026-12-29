@@ -542,7 +542,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(
-        named(&folded.reads().list_entities(None).expect("lists")),
+        named(&folded.reads().list_entities(None)),
         wanted,
         "the control: the listing wears the operator's name before the unrelated write"
     );
@@ -572,7 +572,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         "a search by the operator's name no longer finds the record after the unrelated write"
     );
     assert_eq!(
-        named(&folded.reads().list_entities(None).expect("lists")),
+        named(&folded.reads().list_entities(None)),
         wanted,
         "the relist after the unrelated write kept the operator's name and aliases"
     );

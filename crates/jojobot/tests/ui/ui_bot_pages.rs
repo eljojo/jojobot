@@ -484,7 +484,7 @@ fn runs_asked(
     asker: &jojobot_domain::actor::Actor,
     bot: &str,
 ) -> Option<Vec<(String, usize)>> {
-    let now = queries.moment().expect("a moment of the memory");
+    let now = queries.moment();
     let runs = jojobot_query_api::runs_of(&now, asker, &EntityId(bot.into()))?;
     Some(
         runs.iter()

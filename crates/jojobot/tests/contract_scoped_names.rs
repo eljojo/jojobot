@@ -23,8 +23,7 @@ async fn scoped_names_are_served_from_the_state_a_write_landed_in() {
     let holds = |handle: &str| {
         harness
             .reads
-            .at(|state| state.holds(&EntityId(handle.into())))
-            .expect("the State answers")
+            .lent(|state| state.holds(&EntityId(handle.into())))
     };
     assert!(
         holds("thing:alpha"),

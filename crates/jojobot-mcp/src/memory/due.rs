@@ -147,7 +147,7 @@ impl Landed<'_> {
     /// The keys are read from what the store kept, never from a list of names. A
     /// key a call did not send is never hinted, and neither is one the store let
     /// reach (a record from before own fields stayed): it reached.
-    pub(super) fn reach(&self, fact: &Fact, sent: &SentKeys) -> Result<Vec<Layer>, MemoryError> {
+    pub(super) fn reach(&self, fact: &Fact, sent: &SentKeys) -> Vec<Layer> {
         use jojobot_domain::memory::entries;
         let labels = crate::seed::describing_keys();
         let off = self.now.keys_kept_by(&fact.address());
@@ -181,8 +181,7 @@ impl Landed<'_> {
             &fact.subject,
             &told,
         ));
-        let missed = self.keys_missed(fact, &sent.sets, &reached);
-        layers.extend(self.or_left(super::reads_left::KEYS_MISSED_NOTE, missed));
+        layers.extend(self.keys_missed(fact, &sent.sets, &reached));
         layers.extend(crate::answer::reach_layers(
             reached,
             [describing, kept].concat(),
@@ -199,7 +198,7 @@ impl Landed<'_> {
                 to_move.join(", "),
             )));
         }
-        Ok(layers)
+        layers
     }
 
     /// Warn when recall refuses the saved question as too broad. A caller can
@@ -250,12 +249,11 @@ impl Jojobot {
     /// refusal tells the caller to clear the key the moment came from, and a
     /// thing holding a `due_on` with no such key has none to clear: the stored
     /// moment is a leftover of a write the deployed code once allowed, and the
-    /// advice would loop. A write of it is refused either way. A store that
-    /// cannot be read answers as before, with the refusal.
+    /// advice would loop. A write of it is refused either way.
     pub(crate) fn refuses_a_hand_written_due_moment(
         &self,
         subject: &EntityId,
-        held: Option<std::collections::BTreeMap<String, String>>,
+        held: std::collections::BTreeMap<String, String>,
         sent: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
     ) -> Option<Answer> {
@@ -270,16 +268,15 @@ impl Jojobot {
         }
         let carriers = self.carriers();
         if !writes
-            && let Some(held) = &held
             && !carriers
                 .iter()
-                .any(|carrier| carrier.interface().matched_by(held).is_some())
+                .any(|carrier| carrier.interface().matched_by(&held).is_some())
         {
             return None;
         }
         // **The carrier that answers for what the thing holds once this write
         // lands**, so the way out named is the one that works for it.
-        let mut projected = held.unwrap_or_default();
+        let mut projected = held;
         projected.extend(sent.iter().map(|(k, v)| (k.clone(), v.clone())));
         let ending = carriers
             .iter()
@@ -573,7 +570,12 @@ mod tests {
             ]
             .into();
             let answer = jojobot
-                .refuses_a_hand_written_due_moment(&EntityId(subject.into()), None, &sent, &[])
+                .refuses_a_hand_written_due_moment(
+                    &EntityId(subject.into()),
+                    Default::default(),
+                    &sent,
+                    &[],
+                )
                 .unwrap();
             let text = crate::answer::compose::compose(
                 &answer,

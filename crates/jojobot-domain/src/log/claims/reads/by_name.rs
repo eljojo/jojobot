@@ -1,6 +1,6 @@
 //! **What a reader asks of a thing or of a claim by its name.** A thing's name is a handle it wears
 //! or wore, or its number under a collection; a claim's is the name of its thing and a label. Each
-//! read finds the thing by one question ([`State::sound`]) and serves every stored mark as the
+//! read finds the thing by one question ([`State::known`]) and serves every stored mark as the
 //! handle it stands for now.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -12,45 +12,43 @@ use crate::log::{ObjectId, RecordId};
 use crate::memory::mention::serve_read;
 use crate::memory::search::DocScan;
 use crate::memory::{
-    self, ClaimWrite, Damaged, Entity, EntityId, EntityKind, Fact, FactAddress, FactId,
-    FieldBacking, MemoryError,
+    self, ClaimWrite, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FieldBacking,
+    MemoryError,
 };
 
 impl State {
-    /// **The thing a name stands for, when it can be read**: a thing folded into another reads as
-    /// its survivor. A name nothing answers to is refused with what it nearly was.
-    pub fn sound(&self, name: &EntityId) -> Result<&ObjectId, MemoryError> {
-        let object = self
-            .resolved_object(name)
-            .ok_or_else(|| self.unknown_entity(name))?;
-        self.readable(object)?;
-        Ok(object)
+    /// **The thing a name stands for**: a thing folded into another reads as its survivor. A name
+    /// nothing answers to is refused with what it nearly was.
+    pub fn known(&self, name: &EntityId) -> Result<&ObjectId, MemoryError> {
+        self.resolved_object(name)
+            .ok_or_else(|| self.unknown_entity(name))
     }
 
-    /// **A thing whose chain a merge loop damaged is not served**: the damage is a person's to
-    /// repair, and the answer names the things in the loop (rule 130).
-    pub(in crate::log::claims) fn readable(&self, object: &ObjectId) -> Result<(), MemoryError> {
-        match self.merge_damage.get(self.survivor(object)) {
-            Some(looped) => Err(damage_among(
-                looped.iter().map(|thing| self.handle_worn_by(thing)),
-            )),
+    /// **The merges of a thing that lead back to where they began**, in words, with the things
+    /// they name. A read serves them beside what the thing holds, under [`MERGE_LOOP`].
+    pub(in crate::log::claims) fn merge_loop(&self, object: &ObjectId) -> Option<String> {
+        let looped = self.merge_damage.get(self.survivor(object))?;
+        let among: BTreeSet<_> = looped.iter().map(|it| self.handle_worn_by(it).0).collect();
+        let among: Vec<_> = among.into_iter().collect();
+        Some(format!(
+            "merges lead back to where they began, among {}: a person must repair this. Until then \
+             it takes no write, and mail left for one of them is read by none of the others",
+            among.join(" and ")
+        ))
+    }
+
+    /// The handles of the things whose merges lead back to where they began.
+    pub fn merge_loops(&self) -> Vec<String> {
+        let looped = self.merge_damage.keys();
+        looped.map(|it| self.handle_worn_by(it).0).collect()
+    }
+
+    /// **A thing whose merges lead back to where they began takes no write**: nobody can say which
+    /// thing the write is about.
+    pub(crate) fn writable(&self, object: &ObjectId) -> Result<(), MemoryError> {
+        match self.merge_loop(object) {
+            Some(what) => Err(MemoryError::StoredDamage { what }),
             None => Ok(()),
-        }
-    }
-
-    /// The same of everything a browse of a kind offers: a read that keeps some of them cannot
-    /// say what a damaged one holds.
-    pub(super) fn readable_kind(&self, kind: Option<EntityKind>) -> Result<(), MemoryError> {
-        if self.merge_damage.is_empty() {
-            return Ok(());
-        }
-        let damaged = self
-            .browse(kind)
-            .filter(|(object, _)| self.readable(object).is_err());
-        let damaged: Vec<_> = damaged.map(|(_, handle)| EntityId(handle.into())).collect();
-        match damaged.is_empty() {
-            true => Ok(()),
-            false => Err(damage_among(damaged)),
         }
     }
 
@@ -63,7 +61,7 @@ impl State {
 
     /// What a thing holds.
     pub fn fields_of(&self, name: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
-        Ok(self.fields_read(self.sound(name)?))
+        Ok(self.fields_read(self.known(name)?))
     }
 
     pub(in crate::log::claims) fn fields_read(
@@ -80,23 +78,19 @@ impl State {
         &self,
         name: &EntityId,
     ) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
-        let mut backing = self.backing(self.sound(name)?, &self.declared_types_shared());
+        let mut backing = self.backing(self.known(name)?, &self.declared_types_shared());
         serve_read(self, backing.values_mut());
         Ok(backing)
     }
 
     /// **A thing's document**, with its claims when they are asked for. `None` for a name that is
     /// not the thing's own handle; one folded into another answers with the page it kept.
-    pub fn page_of(&self, handle: &EntityId, claims: bool) -> Result<Option<DocScan>, MemoryError> {
-        let Some(object) = self.resolved_object(handle) else {
-            return Ok(None);
-        };
-        self.readable(object)?;
+    pub fn page_of(&self, handle: &EntityId, claims: bool) -> Option<DocScan> {
         let own = self.addresses.get(&handle.0);
         let own = own.filter(|own| self.own_handle_str(own) == Some(handle.as_str()));
         let mut page = own.and_then(|own| self.document(own, claims));
         serve_read(self, &mut page);
-        Ok(page)
+        page
     }
 
     /// **What each claim of a thing kept for itself under a key at a moment**, by the claim's
@@ -107,7 +101,7 @@ impl State {
         key: &str,
         moment: Timestamp,
     ) -> Result<HashMap<FactId, String>, MemoryError> {
-        let stream = (self.sound(name)?.clone(), KeyId(key.into()));
+        let stream = (self.known(name)?.clone(), KeyId(key.into()));
         let mut kept = HashMap::new();
         for (write, record) in
             (self.streams.get(&stream).into_iter()).flat_map(|it| self.in_order(it))
@@ -130,7 +124,7 @@ impl State {
         name: &EntityId,
         moment: Timestamp,
     ) -> Result<HashSet<FactId>, MemoryError> {
-        let thing = self.sound(name)?;
+        let thing = self.known(name)?;
         let merges = self.merge_log.iter();
         let later = merges.filter(|merge| merge.survivor == *thing && merge.at > Some(moment));
         let brought = later.flat_map(|merge| &merge.relabelled);
@@ -139,52 +133,13 @@ impl State {
 
     /// **The claims on a thing**, whatever their status, in the order of their numbers.
     pub fn claims_of(&self, name: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        self.claims_read(self.facts_homed_on(self.sound(name)?))
+        Ok(self.claims_read(self.facts_homed_on(self.known(name)?)))
     }
 
-    /// Claims as a reader is served them. One that names a thing that cannot be read refuses all.
-    pub(in crate::log::claims) fn claims_read(
-        &self,
-        mut claims: Vec<Fact>,
-    ) -> Result<Vec<Fact>, MemoryError> {
-        claims
-            .iter()
-            .try_for_each(|claim| self.names_readable(claim))?;
-        serve_read(self, &mut claims);
-        Ok(claims)
-    }
-
-    /// [`State::claims_read`], without the claims that cannot be read: the thing of each goes to
-    /// `damaged`.
-    pub(in crate::log::claims) fn claims_readable(
-        &self,
-        mut claims: Vec<Fact>,
-        damaged: &mut Damaged,
-    ) -> Vec<Fact> {
-        claims.retain(|claim| {
-            let named = self.names_readable(claim);
-            named
-                .map_err(|damage| damaged.insert(claim.subject.clone(), damage))
-                .is_ok()
-        });
+    /// Claims as a reader is served them.
+    pub(in crate::log::claims) fn claims_read(&self, mut claims: Vec<Fact>) -> Vec<Fact> {
         serve_read(self, &mut claims);
         claims
-    }
-
-    /// A claim on a sound thing cannot make sound the damaged thing it names.
-    pub(in crate::log::claims) fn names_readable(&self, claim: &Fact) -> Result<(), MemoryError> {
-        if self.merge_damage.is_empty() {
-            return Ok(());
-        }
-        let sources = claim.derived_from.iter().chain(&claim.stands_for);
-        let mut named = (claim.edge.iter().map(|edge| &edge.object))
-            .chain(&claim.refs)
-            .chain(sources.map(|address| &address.home))
-            .chain(claim.field_links.values().flatten());
-        named.try_for_each(|named| match self.resolve(named.as_str()) {
-            Some(object) => self.readable(object),
-            None => Ok(()),
-        })
     }
 
     /// Every wording of every claim of a thing, by the claim's label.
@@ -192,7 +147,7 @@ impl State {
         &self,
         name: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
-        let mut wordings = self.claim_chains_of(self.sound(name)?);
+        let mut wordings = self.claim_chains_of(self.known(name)?);
         serve_read(self, wordings.values_mut().flatten());
         Ok(wordings)
     }
@@ -219,7 +174,7 @@ impl State {
         &self,
         address: &FactAddress,
     ) -> Result<&RecordId, MemoryError> {
-        let thing = self.sound(&address.home)?;
+        let thing = self.known(&address.home)?;
         if let Some(record) = self.record_named(address) {
             return Ok(record);
         }
@@ -236,32 +191,28 @@ impl State {
 
     /// One claim, by the address it is served at now. `None` for an address that names no claim,
     /// and for one a claim gave up in a rename or a merge.
-    pub fn claim_served_at(&self, address: &FactAddress) -> Result<Option<Fact>, MemoryError> {
+    pub fn claim_served_at(&self, address: &FactAddress) -> Option<Fact> {
         let held = self.record_named(address).and_then(|at| self.fact(at));
-        let held = held.filter(|claim| claim.address() == *address);
-        Ok(self.claims_read(held.into_iter().collect())?.pop())
+        let mut held = held.filter(|claim| claim.address() == *address);
+        serve_read(self, &mut held);
+        held
     }
 
     /// The claims worked out from one, wherever they are filed.
-    pub fn claims_built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        if let Some((home, _)) = self.standing_at(source) {
-            self.readable(home)?;
-        }
+    pub fn claims_built_on(&self, source: &FactAddress) -> Vec<Fact> {
         self.claims_read(self.built_on(source))
     }
 
     /// **Where an address a caller holds reads now**: past the merges that moved its claim, under
     /// the handle its thing wears. One that no merge moved stays on its own thing, whatever claim
     /// of a survivor wears the label.
-    pub fn address_now(&self, address: &FactAddress) -> Result<FactAddress, MemoryError> {
-        let Some((home, label)) = self.standing_at(address) else {
-            return Ok(address.clone());
-        };
-        self.readable(home)?;
-        Ok(FactAddress::new(
-            self.handle_worn_by(home),
-            FactId(label.into()),
-        ))
+    pub fn address_now(&self, address: &FactAddress) -> FactAddress {
+        match self.standing_at(address) {
+            Some((home, label)) => {
+                FactAddress::new(self.handle_worn_by(home), FactId(label.into()))
+            }
+            None => address.clone(),
+        }
     }
 
     /// The keys a claim holds for itself. A claim nobody made holds none.
@@ -271,15 +222,5 @@ impl State {
     }
 }
 
-/// Damage named by the things it was found on.
-fn damage_among(things: impl IntoIterator<Item = EntityId>) -> MemoryError {
-    let things: BTreeSet<EntityId> = things.into_iter().collect();
-    let among: Vec<&str> = things.iter().map(EntityId::as_str).collect();
-    MemoryError::StoredDamage {
-        what: format!(
-            "merge events lead back to where they began, among {}",
-            among.join(", ")
-        ),
-        things: things.into_iter().collect(),
-    }
-}
+/// The key that says a thing's merges lead back to where they began. No write holds it.
+pub const MERGE_LOOP: &str = "merge_loop";

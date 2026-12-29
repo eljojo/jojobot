@@ -31,7 +31,7 @@ impl Run {
     fn is_handed(&mut self, verb: &str, reship: bool, mut answer: Value) -> Value {
         let empty = Reads::new(Arc::new(Unlogged::of(Default::default())));
         let shelf = Shelf {
-            now: empty.moment(Timestamp::now(), None).expect("a moment"),
+            now: empty.moment(Timestamp::now(), None),
             session: self.session.clone(),
             stands: Mutex::new(self.stands.clone()),
             news: self.news.clone(),

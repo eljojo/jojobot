@@ -75,9 +75,7 @@ fn ran_before_it_was_made(jojobot: &Jojobot, bot: &EntityId) -> bool {
         jojobot.clock().now(),
         jojobot_domain::log::ObjectId(bot.0.clone()),
     );
-    jojobot
-        .seen(|view| !view.sessions.open(&bot, now).is_empty())
-        .unwrap_or_default()
+    jojobot.seen(|view| !view.sessions.open(&bot, now).is_empty())
 }
 
 /// Note a run and its key, as a boot does before the run writes.
@@ -134,11 +132,11 @@ pub(crate) fn held_runs(
     bot: &EntityId,
 ) -> Vec<jojobot_domain::log::sessions::Run> {
     let now = jojobot.clock().now();
-    let runs = jojobot.seen(|view| {
-        let bot = view.claims.resolve(bot.as_str())?;
-        Some(view.sessions.open(bot, now).into_iter().cloned().collect())
-    });
-    runs.expect("the State is lent").unwrap_or_default()
+    jojobot.seen(|view| {
+        let bot = view.claims.resolve(bot.as_str());
+        let open = bot.map(|bot| view.sessions.open(bot, now));
+        open.unwrap_or_default().into_iter().cloned().collect()
+    })
 }
 
 /// **The fixture handle, in whatever handler you hand it.**
@@ -465,19 +463,22 @@ impl Served {
     }
 
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
-    /// surviving objects are one. No verb writes one, so a case that wants a thing the State
-    /// cannot serve stands it up here. A read of the thing is the store's to answer, and
-    /// the State has no store to ask.
+    /// surviving objects are one. No verb writes one, so a case stages it here.
     pub(crate) fn damage_the_merge_chain_of(&self, handle: &str) {
-        let object = self.harness.read_claims(|state| {
-            state
-                .resolve(handle)
-                .unwrap_or_else(|| panic!("the thing to damage is there: {handle}"))
-                .clone()
-        });
+        self.merge_past_the_guard(handle, handle);
+    }
+
+    /// **A merge that the guard refuses**, as an old log can hold it.
+    pub(crate) fn merge_past_the_guard(&self, folded: &str, survivor: &str) {
+        let object = |handle: &str| {
+            let wearer = |state: &jojobot_domain::log::claims::State| {
+                state.wearer_of(handle).expect("it is there").clone()
+            };
+            self.harness.read_claims(wearer)
+        };
         let event = jojobot_domain::log::claims::emit::merge(
-            object.clone(),
-            object,
+            object(folded),
+            object(survivor),
             Vec::new(),
             Vec::new(),
             &Default::default(),
@@ -1068,20 +1069,6 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
     ]);
     let served = Served::of(served(&supplied));
     handler_on(&served)
-}
-
-/// [`handler_on`] reading through `reads`, a wrapped copy of the world's reads.
-pub(crate) fn handler_reading(
-    served: &Served,
-    reads: jojobot_domain::log::claims::Reads,
-) -> Jojobot {
-    Jojobot::new(
-        crate::MemoryPorts {
-            reads,
-            ..served.ports()
-        },
-        seeded_registry(),
-    )
 }
 
 /// **A tool called by its name with JSON.** A case here names the tool and the

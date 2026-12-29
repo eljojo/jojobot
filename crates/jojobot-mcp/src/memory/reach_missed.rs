@@ -27,10 +27,10 @@ impl Landed<'_> {
         fact: &Fact,
         sent: &[String],
         reached: &[String],
-    ) -> Result<Vec<Layer>, MemoryError> {
+    ) -> Vec<Layer> {
         let landed: Vec<&String> = sent.iter().filter(|key| reached.contains(*key)).collect();
         if landed.is_empty() {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let (known, text) = (self.now.listed(None), claim_text(fact));
         let subject = known.iter().find(|entity| entity.id == fact.subject);
@@ -50,16 +50,14 @@ impl Landed<'_> {
                 && *id != fact.subject
                 && !missed.iter().any(|(seen, _)| *seen == id)
             {
-                // One that cannot be read is left out alone, and the receipt says so.
-                let held = self.now.fields_of(id).map(Some);
-                let held = self.or_left(super::reads_left::KEYS_MISSED_NOTE, held);
-                if held.is_some_and(|held| !landed.iter().any(|key| held.contains_key(*key))) {
+                let held = self.now.fields_of(id);
+                if held.is_ok_and(|held| !landed.iter().any(|key| held.contains_key(*key))) {
                     missed.push((id, how));
                 }
             }
         }
         if missed.is_empty() {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let keys: Vec<_> = landed.iter().map(|key| key.as_str()).collect();
         let handles: Vec<_> = missed.iter().map(|(id, _)| id.to_string()).collect();
@@ -73,9 +71,9 @@ impl Landed<'_> {
             things.join(" and "),
             if landed.len() == 1 { "it" } else { "them" },
         );
-        Ok(vec![
+        vec![
             Layer::core("a_named_thing_did_not_receive_them", handles),
             crate::answer::receipt_note("keys_missed_note", said),
-        ])
+        ]
     }
 }

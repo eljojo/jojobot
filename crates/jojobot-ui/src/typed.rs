@@ -51,10 +51,7 @@ pub fn board(
         .iter()
         .map(|found| found.thing.object.clone())
         .collect();
-    let board = match Board::of(now, Some(&project.id), &things) {
-        Ok(board) => board,
-        Err(error) => return pages::blind("Board", "the status words", &error.to_string()),
-    };
+    let board = Board::of(now, Some(&project.id), &things);
     let words = &board.status_words;
     let done = board.done;
     let columns: String = words
@@ -114,9 +111,8 @@ pub fn board(
         &pages::escape(&project.name),
         &format!("{} work · {done} done", answer.found.len()),
         &format!(
-            "<div class=\"board\" style=\"grid-template-columns: repeat({}, minmax(0, 1fr))\">{columns}</div>{}",
+            "<div class=\"board\" style=\"grid-template-columns: repeat({}, minmax(0, 1fr))\">{columns}</div>",
             words.len(),
-            answer.unread
         ),
     )
 }
@@ -186,10 +182,7 @@ pub fn work(
 /// question the due view asks.
 pub fn rhythm(state: &PageState, rhythm: &Thing<'_>, held: &BTreeMap<String, String>) -> String {
     let today = state.clock.today_in(&rhythm.now.frame());
-    let owes = match rhythm.owes(held) {
-        Ok(owes) => owes,
-        Err(error) => return pages::blind("Rhythm", "the status words", &error.to_string()),
-    };
+    let owes = rhythm.owes(held);
     let next = match owes {
         attention::Owes::Due(attention::Due::On(day)) => format!("next due {day}"),
         attention::Owes::Due(attention::Due::NotYetOpened) => "not checked in yet".to_string(),
@@ -235,11 +228,7 @@ pub fn decisions(decisions: &[Thing<'_>], by_id: &HashMap<&EntityId, &Entity>) -
     }
     let mut list = String::from("<ul>");
     for thing in decisions {
-        // One that cannot be read keeps its line, and says so.
-        let said = match thing.claims() {
-            Ok(claims) => latest_claim(&claims).unwrap_or_default(),
-            Err(_) => "(its words cannot be read)".into(),
-        };
+        let said = latest_claim(&thing.claims()).unwrap_or_default();
         let decision = &thing.row;
         list.push_str(&format!(
             "<li><span class=\"t\"><a href=\"{}\">{}</a> {}</span></li>",

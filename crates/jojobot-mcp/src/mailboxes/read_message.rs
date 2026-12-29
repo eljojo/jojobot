@@ -71,11 +71,7 @@ impl Jojobot {
         Parameters(args): Parameters<ReadMessageArgs>,
     ) -> Result<Answer, McpError> {
         let id = MessageId(args.message_id.trim().to_string());
-        if self
-            .reads
-            .mail(|post| post.is_private(&id))
-            .map_err(crate::answer::lane_error)?
-        {
+        if self.reads.mail(|post| post.is_private(&id)) {
             return memory_declined("read_message", mailbox::private_mail(&id));
         }
         let caller = match self.caller(args.sid.as_deref()) {
@@ -84,14 +80,11 @@ impl Jojobot {
             Err(refused) => return Ok(refused),
         };
         let found = self.reads.mail(|post| {
-            let reader = self.mail_reader(post.claims, Some(&caller.bot))?;
-            let letter = post.mail.letter(&id);
-            Ok(letter.and_then(|letter| {
-                let seen = post.seen_by(&reader, letter);
-                Some((post.message(letter)?, seen, post.history(letter), reader))
-            }))
+            let reader = self.mail_reader(post.claims, Some(&caller.bot));
+            let letter = post.mail.letter(&id)?;
+            let seen = post.seen_by(&reader, letter);
+            Some((post.message(letter)?, seen, post.history(letter), reader))
         });
-        let found = found.flatten().map_err(crate::answer::lane_error)?;
         // An id no message answers to goes on, and the read words its refusal.
         if let Some((message, seen, events, reader)) = &found {
             if *seen != MessageVisibility::Readable {

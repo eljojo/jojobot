@@ -85,7 +85,6 @@ async fn answers(booted: &Booted) -> [Vec<String>; 3] {
     let mut things: Vec<_> = booted
         .reads
         .list_entities(None)
-        .expect("the things read")
         .into_iter()
         .map(|thing| format!("{} {}", thing.id, thing.name))
         .collect();

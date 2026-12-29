@@ -480,14 +480,13 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
         async move {
             Some(
                 reads
-                    .at(|state| {
+                    .lent(|state| {
                         let object = state
                             .resolve(&handle)
                             .expect("the State holds the entity")
                             .clone();
                         jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
                     })
-                    .expect("the State is read")
                     .as_str()
                     .to_string(),
             )
@@ -652,7 +651,7 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
         .written()
         .expect("nothing collides with it");
 
-    let entities = world.reads.list_entities(None).expect("list_entities ok");
+    let entities = world.reads.list_entities(None);
     let renamed = entities
         .iter()
         .find(|e| e.id == now)
@@ -965,8 +964,7 @@ async fn logged_value(
     use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
 
     let subject = reads
-        .at(|state| state.resolve(holder.as_str()).cloned())
-        .expect("the State answers")
+        .lent(|state| state.resolve(holder.as_str()).cloned())
         .expect("the State holds the holder");
     jojobot_adapters::testing::claims_events(pool)
         .await
@@ -1047,8 +1045,7 @@ async fn a_handle_under_an_undeclared_key_is_stored_as_an_id_and_follows_a_renam
     // is the key the State files it under.
     let key_of = |handle: &EntityId| {
         reads
-            .at(|state| state.resolve(handle.as_str()).cloned())
-            .expect("the State answers")
+            .lent(|state| state.resolve(handle.as_str()).cloned())
             .expect("the State holds the thing")
             .0
     };
@@ -1895,27 +1892,24 @@ async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
         Test::Equals(t0.to_string()),
         Test::NotEquals(t0.to_string()),
     ] {
-        let asked = folded
-            .reads
-            .keys_holding(ROLE_CLAIMED_AT, &test, None)
-            .expect("who holds");
+        let asked = folded.reads.keys_holding(ROLE_CLAIMED_AT, &test, None);
         let read = holding_by_reading(log_contract(&folded).reads(), ROLE_CLAIMED_AT, &test, None)
             .await
             .expect("the full read");
         assert_eq!(asked, read, "{test:?}");
     }
-    let claim_holders = folded
-        .reads
-        .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t0.to_string()), None)
-        .expect("who holds");
+    let claim_holders =
+        folded
+            .reads
+            .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t0.to_string()), None);
     assert!(
         claim_holders.contains(&survivor),
         "the survivor holds the claim's moment: {claim_holders:?}"
     );
-    let renewed_holders = folded
-        .reads
-        .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t1.to_string()), None)
-        .expect("who holds");
+    let renewed_holders =
+        folded
+            .reads
+            .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(t1.to_string()), None);
     assert!(
         !renewed_holders.contains(&survivor),
         "the folded role's renewal is dropped: {renewed_holders:?}"
@@ -2215,16 +2209,13 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     );
     // **The row is filed under the role's storage key, which the State gives.** The role was
     // born on the log, so no entity row answers to that key.
-    let key = memory
-        .reads
-        .at(|state| {
-            let object = state
-                .resolve(role.as_str())
-                .expect("the State holds the role")
-                .clone();
-            jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
-        })
-        .expect("the State is read");
+    let key = memory.reads.lent(|state| {
+        let object = state
+            .resolve(role.as_str())
+            .expect("the State holds the role")
+            .clone();
+        jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
+    });
     let homes: Vec<(String, String)> =
         sqlx::query_as("SELECT role, moment FROM role_lease_heartbeat")
             .fetch_all(&pool)
@@ -3183,7 +3174,7 @@ async fn a_caller_cannot_write_the_overlay_keys_around_the_screen_over_the_real_
             .await,
         Err(MemoryError::InvalidFact(_))
     ));
-    let listed = served.reads.list_entities(None).expect("lists");
+    let listed = served.reads.list_entities(None);
     assert_eq!(
         listed.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view")
@@ -3249,7 +3240,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &second_build)
         .await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
-    let listed = after.reads.list_entities(None).expect("lists");
+    let listed = after.reads.list_entities(None);
     let name_of = |handle: &str| {
         listed
             .iter()
@@ -3406,7 +3397,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     };
     let wanted = Some(("Weekly rounds".to_string(), vec!["rounds".to_string()]));
     assert_eq!(
-        wears(served.reads.list_entities(None).expect("lists")),
+        wears(served.reads.list_entities(None)),
         wanted,
         "the listing does not wear the operator's name"
     );
@@ -3415,7 +3406,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
     drop(served);
     let again = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     assert_eq!(
-        wears(again.reads.list_entities(None).expect("lists")),
+        wears(again.reads.list_entities(None)),
         wanted,
         "the listing does not wear the operator's name after a restart"
     );
@@ -3931,7 +3922,6 @@ async fn a_restore_whose_history_claim_fails_leaves_the_entity_archived() {
             memory
                 .reads
                 .list_entities(None)
-                .expect("the listing reads")
                 .iter()
                 .find(|entity| entity.id == milhouse)
                 .expect("the entity is listed")
@@ -4041,7 +4031,6 @@ async fn a_rename_whose_reason_claim_fails_leaves_the_entity_at_its_old_handle()
             memory
                 .reads
                 .list_entities(None)
-                .expect("the listing reads")
                 .into_iter()
                 .map(|entity| entity.id)
                 .collect::<Vec<_>>()

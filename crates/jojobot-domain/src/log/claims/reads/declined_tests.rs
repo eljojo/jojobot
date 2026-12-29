@@ -1,6 +1,6 @@
-use super::super::tests::{body, object, stamped};
+use super::super::tests::{body, claim, created, object, stamped, write};
 use super::super::{ClaimEvent, ObjectBody, State};
-use crate::memory::EntityId;
+use crate::memory::{EntityId, MemoryError};
 
 fn state_of(things: &[(&str, &str)], merges: &[(&str, &str)]) -> State {
     let mut state = State::default();
@@ -29,15 +29,9 @@ fn state_of(things: &[(&str, &str)], merges: &[(&str, &str)]) -> State {
     state
 }
 
-fn ids(names: &[&str]) -> Vec<EntityId> {
-    names.iter().map(|name| EntityId((*name).into())).collect()
-}
-
-/// **A chain of merges declines nothing**: A
-/// folded into B and B into C, so only C is offered, and the State holds the version a merge gave it, so
-/// the merge no longer sends a read to the store.
+/// **A chain of merges is no loop**: A folded into B and B into C, so C stands for all three.
 #[test]
-fn a_chain_of_merges_declines_nothing() {
+fn a_chain_of_merges_is_no_loop() {
     let state = state_of(
         &[
             ("work", "work:alpha"),
@@ -46,14 +40,16 @@ fn a_chain_of_merges_declines_nothing() {
         ],
         &[("work:alpha", "work:beta"), ("work:beta", "work:delta")],
     );
-    assert_eq!(state.declined_among(None), ids(&[]));
+    assert_eq!(state.merge_loops(), Vec::<String>::new());
+    let end = state.known(&EntityId("work:alpha".into())).ok();
+    assert_eq!(end, Some(&object("work:delta")));
 }
 
-/// **A merge that closes a loop declines everything under the end of its chain**: a
-/// store whose merge rows loop is damage a person repairs, and only the store
-/// answers a read of it as that. A thing no loop touches is not declined.
+/// **A thing whose merges lead back to it stands for itself**: it reads with a line that says so
+/// and takes no write, and neither of the two reads as the other. A thing no loop touches does
+/// not say it and takes a write.
 #[test]
-fn a_merge_loop_sends_the_reads_it_touches_to_the_store() {
+fn a_thing_in_a_loop_of_merges_reads_as_itself_and_takes_no_write() {
     let state = state_of(
         &[
             ("person", "person:homer"),
@@ -65,14 +61,121 @@ fn a_merge_loop_sends_the_reads_it_touches_to_the_store() {
             ("person:homer", "person:apu"),
         ],
     );
-    assert!(state.readable(&object("person:homer")).is_err());
-    assert!(state.readable(&object("person:apu")).is_err());
-    assert!(state.readable(&object("person:marge")).is_ok());
+    let says = |name: &str| state.served_value(&object(name), "merge_loop");
+    for name in ["person:homer", "person:apu"] {
+        let known = state.known(&EntityId(name.into())).ok();
+        assert_eq!(known, Some(&object(name)));
+        let row = state.entity(&EntityId(name.into())).expect("it is listed");
+        assert_eq!((row.merged_into, row.folded_names.len()), (None, 0));
+        let said = says(name).expect("it says so");
+        assert!(said.contains("person:homer") && said.contains("person:apu"));
+        let refused = state.writable(&object(name));
+        assert!(matches!(refused, Err(MemoryError::StoredDamage { .. })));
+    }
+    let mut looped = state.merge_loops();
+    looped.sort();
+    assert_eq!(looped, ["person:apu", "person:homer"]);
+    assert_eq!(says("person:marge"), None);
+    assert!(state.writable(&object("person:marge")).is_ok());
 }
 
-/// **A role merged twice into one thing declines nothing**: the lease the role held is
-/// the State's own overlay, and the survivor's version carries what the roles' versions
-/// held, so the State serves the survivor.
+/// **A thing folded into one of a loop reads as that one**, and a later merge of a thing in a loop
+/// moves nothing.
+#[test]
+fn a_loop_keeps_what_was_folded_into_it_and_takes_no_later_merge() {
+    let (homer, apu, marge) = ("person:homer", "person:apu", "person:marge");
+    let state = state_of(
+        &[
+            ("person", homer),
+            ("person", apu),
+            ("person", marge),
+            ("work", "work:alpha"),
+        ],
+        &[
+            ("work:alpha", apu),
+            (apu, homer),
+            (homer, apu),
+            (homer, marge),
+        ],
+    );
+    let known = |name: &str| state.known(&EntityId(name.into())).ok();
+    let into = [("work:alpha", apu), (homer, homer), (marge, marge)];
+    for (name, stands_for) in into {
+        assert_eq!(known(name), Some(&object(stands_for)), "{name}");
+    }
+    let (apu, homer, alpha) = (object(apu), object(homer), object("work:alpha"));
+    assert_eq!(state.folded_into(&apu).collect::<Vec<_>>(), [&alpha]);
+    assert_eq!(state.folded_into(&homer).count(), 0);
+    assert!(state.writable(&alpha).is_err() && state.writable(&homer).is_err());
+    assert!(state.writable(&object(marge)).is_ok());
+}
+
+/// **A thing filed under one of a loop is under that one alone.** The first merge filed it under the
+/// survivor, and a right that reaches what is under the survivor must not keep it.
+#[test]
+fn a_child_of_a_thing_in_a_loop_is_under_its_own_parent_alone() {
+    let (apu, homer, alpha) = ("person:apu", "person:homer", "work:alpha");
+    let mut state = state_of(&[("person", apu), ("person", homer)], &[]);
+    let filed = ObjectBody {
+        parent: Some(object(apu)),
+        ..body("work", alpha)
+    };
+    let merge = |folded, survivor| ClaimEvent::ObjectsMerged {
+        folded: object(folded),
+        survivor: object(survivor),
+        records: Vec::new(),
+        writes: Vec::new(),
+    };
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object(alpha),
+            body: filed,
+        },
+        merge(apu, homer),
+    ] {
+        state.apply(&stamped(None, None, event));
+    }
+    let under = |state: &State, thing| state.children_filed_under(&object(thing));
+    assert_eq!(under(&state, homer), [object(alpha)]);
+    state.apply(&stamped(None, None, merge(homer, apu)));
+    assert_eq!(under(&state, apu), [object(alpha)]);
+    assert_eq!(under(&state, homer), []);
+}
+
+/// **A bot in a loop of merges heads no chart.** Its manager went along with the first merge, so it
+/// has reports and nothing above it, and that must give it none of the rights of a head.
+#[test]
+fn a_bot_in_a_loop_of_merges_does_not_head_the_chart() {
+    let (alpha, beta, gamma, delta) = ("bot:alpha", "bot:beta", "bot:gamma", "bot:delta");
+    let mut state = state_of(&[alpha, beta, gamma, delta].map(|bot| ("bot", bot)), &[]);
+    for (bot, manager) in [(beta, alpha), (gamma, alpha), (delta, beta)] {
+        let placed = format!("{bot}/f1");
+        for event in [
+            created(&placed, claim("f1", bot, "placed", 1)),
+            write(&placed, bot, "reports_to", 1, manager),
+        ] {
+            state.apply(&stamped(None, None, event));
+        }
+    }
+    let head = [EntityId(alpha.into())];
+    assert_eq!(state.chart_heads(false), head);
+    for (folded, survivor) in [(beta, gamma), (gamma, beta)] {
+        let merge = ClaimEvent::ObjectsMerged {
+            folded: object(folded),
+            survivor: object(survivor),
+            records: Vec::new(),
+            writes: Vec::new(),
+        };
+        state.apply(&stamped(None, None, merge));
+    }
+    assert_eq!(state.merge_loops().len(), 2);
+    assert_eq!(
+        [true, false].map(|live| state.chart_heads(live)),
+        [head.clone(), head]
+    );
+}
+
+/// **A role merged twice into one thing is no loop.**
 #[test]
 fn a_role_merged_twice_is_served_by_the_state() {
     let state = state_of(
@@ -87,11 +190,10 @@ fn a_role_merged_twice_is_served_by_the_state() {
             ("role:delta", "person:homer"),
         ],
     );
-    assert_eq!(state.declined_among(None), ids(&[]));
+    assert_eq!(state.merge_loops(), Vec::<String>::new());
 }
 
-/// **A role folded into a role declines nothing either**: the surviving role's lease is
-/// served from the State, as every other thing's is.
+/// **Nor is a role folded into a role.**
 #[test]
 fn a_role_merged_into_a_role_is_served_by_the_state() {
     let state = state_of(
@@ -103,34 +205,12 @@ fn a_role_merged_into_a_role_is_served_by_the_state() {
         ],
         &[("role:gamma", "role:delta")],
     );
-    assert_eq!(state.declined_among(None), ids(&[]));
+    assert_eq!(state.merge_loops(), Vec::<String>::new());
 }
 
+/// **A view in a loop of merges still answers its question**, and a name no view holds is no view.
 #[test]
-fn one_position_card_miss_preserves_stored_damage() {
-    let mut state = state_of(
-        &[("work", "work:alpha"), ("work", "work:beta")],
-        &[("work:alpha", "work:beta"), ("work:beta", "work:alpha")],
-    );
-    for event in
-        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
-    {
-        state.apply(&event);
-    }
-    let error = state.recall_miss(&EntityId("work:q-2742".into()));
-    assert!(
-        matches!(&error, crate::memory::MemoryError::StoredDamage { things, .. }
-        if !things.is_empty()),
-        "{error:?}"
-    );
-}
-
-/// **A view whose read meets stored damage is never answered as no view**, and a
-/// name no view holds still is.
-#[test]
-fn a_damaged_view_is_damage_and_a_missing_view_is_no_view() {
-    use crate::memory::MemoryError;
-
+fn a_view_in_a_loop_of_merges_is_found_and_a_missing_view_is_no_view() {
     let mut state = state_of(
         &[("view", "view:alpha"), ("view", "view:beta")],
         &[("view:alpha", "view:beta"), ("view:beta", "view:alpha")],
@@ -141,11 +221,7 @@ fn a_damaged_view_is_damage_and_a_missing_view_is_no_view() {
         state.apply(&event);
     }
     let now = crate::log::claims::moment::Moment::of_state(state);
-    let damaged = now.view_named("alpha").err();
-    assert!(
-        matches!(&damaged, Some(MemoryError::StoredDamage { things, .. }) if !things.is_empty()),
-        "{damaged:?}"
-    );
+    assert!(now.view_named("alpha").is_ok());
     let missing = now.view_named("omega").err();
     assert!(
         matches!(&missing, Some(MemoryError::Declined(refused)) if refused.code == "NoSuchView"),

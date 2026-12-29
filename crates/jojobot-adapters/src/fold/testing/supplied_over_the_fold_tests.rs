@@ -142,16 +142,13 @@ async fn numbered_collection(layer: &Store, collection: &EntityId, members: &[(&
 
 /// What a read of this text serves, from the State the reads lend.
 fn served(reads: &Reads, text: &str) -> String {
-    reads
-        .at(|state| rendered(&state.kind_set(), text, state))
-        .expect("the State answers")
+    reads.lent(|state| rendered(&state.kind_set(), text, state))
 }
 
 /// What a write of this text stores, from the State the reads lend.
 fn stored(reads: &Reads, text: &str) -> String {
     reads
-        .at(|state| resolved(&state.kind_set(), text, &Written(state)))
-        .expect("the State answers")
+        .lent(|state| resolved(&state.kind_set(), text, &Written(state)))
         .expect("kinds are loaded")
 }
 
@@ -358,10 +355,7 @@ async fn the_names_read_renders_and_resolves_as_the_whole_roster_does() {
         (format!("{before}/1"), &kept),
         (format!("{after}/1"), &kept),
     ] {
-        let named = provisioned
-            .reads
-            .at(|state| state.member_named(&address))
-            .expect("the State answers");
+        let named = provisioned.reads.lent(|state| state.member_named(&address));
         assert_eq!(named.as_deref(), Some(member.as_str()));
     }
 }
@@ -429,14 +423,12 @@ fn asked(reads: &Reads, handle: &EntityId) -> (bool, bool) {
     use jojobot_domain::memory::mention::{Binds, Named};
 
     State::reset_listings_examined();
-    let answer = reads
-        .at(|state| {
-            (
-                state.holds(handle),
-                Written(state).badge_of(handle).is_some(),
-            )
-        })
-        .expect("the State answers");
+    let answer = reads.lent(|state| {
+        (
+            state.holds(handle),
+            Written(state).badge_of(handle).is_some(),
+        )
+    });
     assert_eq!(State::listings_examined(), 0, "a held handle lists nothing");
     answer
 }
@@ -444,8 +436,7 @@ fn asked(reads: &Reads, handle: &EntityId) -> (bool, bool) {
 /// The name of the record that answers at this handle.
 fn answers(reads: &Reads, handle: &EntityId) -> String {
     reads
-        .at(|state| state.resolved_entity(handle).map(|found| found.name))
-        .expect("the State answers")
+        .lent(|state| state.resolved_entity(handle).map(|found| found.name))
         .expect("a record answers")
 }
 
@@ -583,7 +574,6 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
     let one = stack
         .reads
         .scan_entity(&loops())
-        .expect("scan_entity")
         .expect("the record has a document");
     assert_eq!(
         one.fields.get("selects").map(String::as_str),
@@ -591,7 +581,7 @@ async fn a_scan_of_an_edited_supplied_record_carries_the_shipped_fields_once() {
         "{one:?}"
     );
     assert!(one.facts.iter().any(|fact| fact.content == "is pinned"));
-    let all = stack.reads.scan().expect("scan");
+    let all = stack.reads.scan();
     let ours: Vec<_> = all
         .iter()
         .filter(|doc| doc.entity.as_ref().is_some_and(|e| e.id == loops()))
@@ -736,20 +726,14 @@ async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
         ("name", Test::Exists),
     ] {
         for kind in [None, Some(EntityKind::ROLE)] {
-            let forwarded = stack
-                .reads
-                .keys_holding(key, &test, kind)
-                .expect("who holds");
+            let forwarded = stack.reads.keys_holding(key, &test, kind);
             let read = holding_by_reading(stack.memory.reads(), key, &test, kind)
                 .await
                 .expect("the full read");
             assert_eq!(forwarded, read, "{key} {test:?} {kind:?}");
         }
     }
-    let rank = stack
-        .reads
-        .keys_holding("rank", &Test::Exists, None)
-        .expect("who holds");
+    let rank = stack.reads.keys_holding("rank", &Test::Exists, None);
     assert!(rank.contains(&with_default), "the default holds: {rank:?}");
     assert!(rank.contains(&with_own), "its own value holds: {rank:?}");
     assert!(
@@ -785,9 +769,9 @@ async fn a_supplied_record_the_operator_named_lists_and_scans_by_that_name_with_
         .written()
         .expect("not blocked");
     counted.reset();
-    let listed = stack.reads.list_entities(None).expect("lists");
+    let listed = stack.reads.list_entities(None);
     assert_eq!(named(&listed, &loops()), vec!["Weekly rounds".to_string()]);
-    let scanned = stack.reads.scan().expect("scans");
+    let scanned = stack.reads.scan();
     let scanned_names: Vec<String> = scanned
         .iter()
         .filter_map(|doc| doc.entity.as_ref())

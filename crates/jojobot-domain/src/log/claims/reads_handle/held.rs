@@ -47,7 +47,7 @@ impl State {
             .map(|held| (held.history.len(), held.claim.status.as_token().into()));
         let mut sources = BTreeSet::new();
         let served = self.fact(id).filter(|fact| fact.address() == *address);
-        for fact in self.claims_read(served.into_iter().collect())? {
+        for fact in self.claims_read(served.into_iter().collect()) {
             let kinds = self.kind_set();
             sources.extend(fact.field_links.values().flatten().cloned());
             sources.extend(fact.refs);
@@ -60,8 +60,7 @@ impl State {
             sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
         }
         let newest = |source| {
-            self.sound(&source)
-                .ok()
+            self.resolved_object(&source)
                 .and_then(|it| self.newest_change(it))
         };
         Ok(ClaimHeld {
@@ -134,7 +133,7 @@ impl State {
     pub fn entity_held(&self, handle: &EntityId) -> Result<EntityHeld, MemoryError> {
         #[cfg(any(test, feature = "testing"))]
         State::note_held_read();
-        let object = self.sound(handle)?;
+        let object = self.known(handle)?;
         let kinds = self.kind_set();
         let below = self.members_below(object);
         let own_sources = self.held_sources(object);
@@ -284,7 +283,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn claim_held_skips_a_source_refused_as_stored_damage() {
+    async fn a_claim_is_held_beside_a_source_in_a_loop_of_merges() {
         let (held, reads, address) = fixture();
         assert_eq!(reads.claim_held(&address).unwrap().around, Some(at(2)));
         held.change(|state| {
@@ -301,10 +300,7 @@ mod tests {
                 ));
             }
         });
-        assert!(matches!(
-            reads.field_ages(&EntityId("role:beta".into())),
-            Err(MemoryError::StoredDamage { .. })
-        ));
+        // The first merge moved what the source held, and its day with it.
         assert_eq!(reads.claim_held(&address).unwrap().around, Some(at(1)));
     }
 }

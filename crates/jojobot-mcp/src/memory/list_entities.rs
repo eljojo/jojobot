@@ -71,7 +71,7 @@ impl Jojobot {
     fn listed(&self, args: ListEntitiesArgs) -> Result<Answer, Halt> {
         let refused = |error| Halt::declined("list_entities", error);
         let caller = self.caller(args.sid.as_deref())?;
-        let now = self.moment(caller.as_ref()).map_err(refused)?;
+        let now = self.moment(caller.as_ref());
         let kind = args.kind.as_deref();
         let kind = kind.map(|kind| parse_kind(&now.kind_set(), kind));
         let parent = args.parent.as_deref().map(|parent| {
@@ -98,7 +98,7 @@ impl Jojobot {
         let (offset, total) = (args.offset.unwrap_or(0) as usize, picked.things.len());
         let (mut rows, mut room) = (Vec::new(), Room::new(shelf.as_deref()));
         for thing in picked.things.iter().skip(offset) {
-            let row = entity_json(&now.one_of(thing).map_err(refused)?.row);
+            let row = entity_json(&now.standing(thing).expect("a picked thing").row);
             let more = room.takes(&row);
             rows.push(row);
             if !more {
@@ -106,10 +106,6 @@ impl Jojobot {
             }
         }
         let mut layers = Vec::new();
-        if !picked.unreadable.is_empty() {
-            let unreadable = recall::unreadable_things_json(&picked.unreadable);
-            layers.push(Layer::core("unreadable", unreadable));
-        }
         if total == 0 {
             let of = args
                 .parent
@@ -194,7 +190,7 @@ mod tests {
             let added = jojobot.writes.add_entity(new).await.unwrap();
             added.written().unwrap();
         }
-        let mut entities = jojobot.reads.list_entities(None).unwrap();
+        let mut entities = jojobot.reads.list_entities(None);
         entities.retain(Entity::browsable);
         entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         for ceiling in [20, 400, 1500, ANSWER_CEILING] {

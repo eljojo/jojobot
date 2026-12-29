@@ -16,7 +16,7 @@ pub(in crate::log::claims) fn located(
 ) -> Result<RecordId, MemoryError> {
     let named = FactAddress::parse(address).ok();
     if let Some(thing) = (named.as_ref()).and_then(|named| state.resolved_object(&named.home)) {
-        state.readable(thing)?;
+        state.writable(thing)?;
     }
     let named = named.and_then(|address| state.record_named(&address).cloned());
     named

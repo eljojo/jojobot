@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::log::claims::{Moment, Thing};
+use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::graph::GraphQuery;
 use jojobot_domain::memory::readiness::Blocker;
-use jojobot_domain::memory::{Damaged, MemoryError};
 use serde_json::{Value, json};
 
 /// What an app's read served.
@@ -18,8 +18,6 @@ pub struct RecalledView {
     pub left_out: usize,
     /// How many pieces of work the ready question left out.
     pub ready_left_out: usize,
-    /// The things that could not be read, each with why.
-    pub unreadable: Damaged,
 }
 
 impl RecalledView {
@@ -42,25 +40,19 @@ impl RecalledView {
             None => now.pick(select)?,
         };
         let object = named.as_ref().map(|thing| &thing.object);
-        let dropped = now.pass(&mut picked, &query.passes, object)?;
+        let dropped = now.pass(&mut picked, &query.passes, object);
         let mut view = RecalledView {
             objects: Vec::new(),
             blockers: Vec::new(),
             left_out: picked.things.len().saturating_sub(limit),
             ready_left_out: dropped.not_ready,
-            unreadable: picked.unreadable,
         };
-        for object in picked.things.iter().take(limit) {
-            let thing = now.one_of(object)?;
-            let holds = thing.fields()?;
+        for thing in now.things(picked.things.into_iter().take(limit)) {
+            let holds = thing.fields();
             let stops = query.passes.ready.map(|_| thing.blockers(&holds));
-            view.blockers.push(stops.transpose()?);
-            view.objects.push(served(
-                &thing,
-                holds,
-                query.include.keys.as_deref(),
-                backed,
-            )?);
+            view.blockers.push(stops);
+            let keys = query.include.keys.as_deref();
+            view.objects.push(served(&thing, holds, keys, backed));
         }
         Ok(view)
     }
@@ -71,7 +63,7 @@ fn served(
     mut holds: BTreeMap<String, String>,
     keys: Option<&[String]>,
     backed: bool,
-) -> Result<Value, MemoryError> {
+) -> Value {
     let kept = |key: &String| keys.is_none_or(|keys| keys.contains(key));
     holds.retain(|key, _| kept(key));
     let mut served = json!({
@@ -82,7 +74,7 @@ fn served(
     });
     if backed {
         let ages = thing.ages();
-        let backing = thing.backing()?.into_iter().filter(|(key, _)| kept(key));
+        let backing = thing.backing().into_iter().filter(|(key, _)| kept(key));
         served["fields_backing"] = backing
             .map(|(key, from)| {
                 let mut entry = json!({
@@ -97,5 +89,5 @@ fn served(
             })
             .collect();
     }
-    Ok(served)
+    served
 }

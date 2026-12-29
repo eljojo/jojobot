@@ -183,30 +183,14 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
             matches!(refused, Err(MemoryError::StoredDamage { .. })),
             "variant {variant} refuses the write as stored damage: {refused:?}"
         );
-        let walked = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            if variant < 2 {
-                harness.reads.fields(&alpha).map(|_| ())
-            } else {
-                harness.reads.moved_address(&held).map(|_| ())
-            }
-        })
-        .await
-        .expect("the walk of the loop ends");
+        let itself = harness.reads.fields(&alpha);
+        assert!(itself.is_ok(), "variant {variant}: {itself:?}");
+        let said = harness.read_claims(|state| state.merge_loops().join("; "));
+        assert!(said.contains(alpha.as_str()), "variant {variant}: {said}");
+        assert_eq!(said.contains(beta.as_str()), variant % 2 == 1, "{said}");
         assert!(
             matches!(harness.reads.moved_address(&off_chain_claim), Ok(None)),
             "variant {variant}: a claim on a thing off the loop still answers"
-        );
-        let expected: std::collections::BTreeSet<_> = if variant % 2 == 0 {
-            vec![alpha.clone()]
-        } else {
-            vec![alpha.clone(), beta.clone()]
-        }
-        .into_iter()
-        .collect();
-        assert!(
-            matches!(&walked, Err(MemoryError::StoredDamage { what, things })
-                if what.contains("lead back") && things.iter().cloned().collect::<std::collections::BTreeSet<_>>() == expected),
-            "variant {variant}: the walk refuses: {walked:?}"
         );
         assert_eq!(
             harness
@@ -242,7 +226,6 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
     let held = || async {
         reads
             .list_entities(None)
-            .expect("the roster reads")
             .into_iter()
             .find(|entity| entity.id == homer)
             .expect("the thing is listed")
@@ -379,10 +362,7 @@ async fn the_entity_writers_leave_the_claims_state_agreeing_with_the_store() {
             bound_to: None,
         })
     );
-    let page = reads
-        .scan_entity(&homer)
-        .expect("the page reads")
-        .expect("the thing has a page");
+    let page = reads.scan_entity(&homer).expect("the thing has a page");
     assert_eq!(page.prose, "Lives next door.", "the prose is kept exactly");
     assert_eq!(
         held().await.name,
@@ -597,7 +577,6 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
     let reads = the_fold_over(&world).await.reads();
     let memory = reads.clone();
     let inside = world.job(async move { memory.list_entities(None) }).await;
-    let inside = inside.expect("the State's kinds read the row");
     assert_eq!(
         inside
             .iter()
@@ -606,9 +585,7 @@ async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
         [("thing:alpha", "Alpha")],
         "the State's kinds read the row"
     );
-    let outside = reads
-        .list_entities(None)
-        .expect("a shipped kind reads outside a job too");
+    let outside = reads.list_entities(None);
     assert_eq!(
         outside
             .iter()
@@ -721,8 +698,7 @@ async fn a_stored_row_of_an_archived_kind_still_reads() {
     let memory = the_fold_over(&world).await.reads();
     let read = world.job(async move { memory.list_entities(None) }).await;
     assert!(
-        read.as_ref()
-            .is_ok_and(|rows| rows.iter().any(|row| row.id.as_str() == ARCHIVED_THING)),
+        read.iter().any(|row| row.id.as_str() == ARCHIVED_THING),
         "a row of an archived kind reads: {read:?}"
     );
     world.writer.drain().await;
@@ -1411,7 +1387,7 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     };
     let last_key = badge_of(things[MERGES].clone());
     let held_claim = seam.read_claims(|state| {
-        let now = state.address_now(&made_at).ok()?;
+        let now = state.address_now(&made_at);
         let record = state.claim_at(&now.to_string())?.record;
         state
             .record(&record)

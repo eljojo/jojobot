@@ -60,9 +60,7 @@ async fn a_verb_called_outside_a_job_commits_over_the_real_store_and_reads_back(
 
     assert_eq!(stored, "Homer keeps bees.");
     assert!(
-        reads_of(&writer)
-            .has_prose(&homer)
-            .expect("the State reads"),
+        reads_of(&writer).has_prose(&homer),
         "the State serves the page the verb committed"
     );
     let batches = writer

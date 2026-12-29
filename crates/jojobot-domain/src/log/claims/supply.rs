@@ -883,13 +883,11 @@ mod tests {
                     &Test::Equals("Weekly rounds".into()),
                     None
                 )
-                .unwrap()
                 .is_empty()
         );
         assert!(
             state
                 .keys_holding(crate::memory::owned::OVERLAY_NAME, &Test::Exists, None)
-                .unwrap()
                 .is_empty()
         );
         let renamed = Provisions::new(
@@ -1036,9 +1034,7 @@ mod tests {
             "the fields read serves the default"
         );
         assert_eq!(
-            state
-                .keys_holding("description", &Test::Equals("cadence".into()), None)
-                .unwrap(),
+            state.keys_holding("description", &Test::Equals("cadence".into()), None),
             vec![handle.clone()],
             "keys_holding finds the thing by the default"
         );
@@ -1069,13 +1065,10 @@ mod tests {
         assert!(
             state
                 .keys_holding("description", &Test::Equals("cadence".into()), None)
-                .unwrap()
                 .is_empty()
         );
         assert_eq!(
-            state
-                .keys_holding("description", &Test::Equals("mine".into()), None)
-                .unwrap(),
+            state.keys_holding("description", &Test::Equals("mine".into()), None),
             vec![handle]
         );
     }
@@ -1211,7 +1204,6 @@ mod tests {
         assert!(
             state
                 .keys_holding("rank", &crate::memory::filter::Test::Exists, None)
-                .unwrap()
                 .is_empty()
         );
         // And it is an ordinary thing: it can be edited, given a page and archived.
@@ -1880,13 +1872,11 @@ mod tests {
             "the fields read serves the renewal"
         );
         assert_eq!(
-            state
-                .keys_holding(
-                    crate::session::ROLE_CLAIMED_AT,
-                    &Test::Equals("2026-04-05T10:00:00Z".into()),
-                    None
-                )
-                .unwrap(),
+            state.keys_holding(
+                crate::session::ROLE_CLAIMED_AT,
+                &Test::Equals("2026-04-05T10:00:00Z".into()),
+                None
+            ),
             vec![handle]
         );
     }
@@ -2173,14 +2163,13 @@ mod tests {
             if fields.get("rank").map(String::as_str) != rank {
                 problems.push(format!("{name}: the fields read serves {fields:?}"));
             }
-            let found = state.keys_holding("rank", &Test::Exists, None).unwrap();
+            let found = state.keys_holding("rank", &Test::Exists, None);
             if found.contains(&id(handle)) != rank.is_some() {
                 problems.push(format!("{name}: a key query finds {found:?}"));
             }
             if let Some(rank) = rank
                 && !state
                     .keys_holding("rank", &Test::Equals(rank.into()), None)
-                    .unwrap()
                     .contains(&id(handle))
             {
                 problems.push(format!("{name}: a key query by the value misses it"));

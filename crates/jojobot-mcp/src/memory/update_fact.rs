@@ -167,7 +167,6 @@ pub struct UpdateFactArgs {
     /// changes by its items with `sets_add` and `sets_remove`: its whole value
     /// sent here replaces what another session added. Setting `status` to `now`
     /// on work your bot owns also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Items to add to a list key on the thing this claim is about**, as

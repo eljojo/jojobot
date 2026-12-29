@@ -593,6 +593,7 @@ pub(super) mod apply_cost_tests;
 #[cfg(test)]
 mod built_on_tests;
 mod by_name;
+pub use by_name::MERGE_LOOP;
 #[cfg(test)]
 mod cost_tests;
 #[cfg(test)]

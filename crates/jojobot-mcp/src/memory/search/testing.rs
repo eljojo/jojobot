@@ -34,10 +34,7 @@ pub(super) fn mail_exclusions() -> [(&'static str, Value, &'static str); 4] {
 }
 
 pub(crate) async fn coverage_notes() -> Vec<(String, String)> {
-    let mut found = vec![(
-        "search's unreadable token-saving setting".into(),
-        crate::settings::SETTING_UNREADABLE.to_string(),
-    )];
+    let mut found = Vec::new();
     let healthy = handler();
     for (reason, args, _) in mail_exclusions() {
         let answered = search_body(&healthy, args).await;

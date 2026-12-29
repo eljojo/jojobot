@@ -965,25 +965,21 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     let cookie = log_in(&client, addr, "/").await;
     for damaged in [false, true] {
         if damaged {
-            // The State holds the topic under a merge chain a log damaged: its read is
-            // the store's to answer, and the State has no store to ask.
             board
                 .damage_the_merge_chain_of(&EntityId("topic:widgets".into()))
                 .await;
         }
-        let now = queries.moment().expect("a moment of the memory");
+        let now = queries.moment();
         let shared = now.thing(&EntityId("topic:widgets".into()));
-        assert_eq!(shared.is_err(), damaged);
-        if let Ok(thing) = shared {
-            assert_eq!(thing.fields().unwrap()["pitch"], "14");
-            assert_eq!(thing.prose().unwrap(), "alpha");
-            assert!(!thing.claims().unwrap().is_empty());
-            let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
-            assert_eq!(page.status().as_u16(), 200);
-            assert!(page.text().await.unwrap().contains("<pre>alpha</pre>"));
-        }
-        // **The view page is a reader too.** A thing that cannot be read is said on
-        // the page in its own section, never drawn as an empty answer.
+        let thing = shared.expect("a damaged thing reads as itself");
+        assert_eq!(thing.fields()["pitch"], "14");
+        assert_eq!(thing.fields().contains_key("merge_loop"), damaged);
+        assert_eq!(thing.prose(), "alpha");
+        assert!(!thing.claims().is_empty());
+        let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
+        assert_eq!(page.status().as_u16(), 200);
+        assert!(page.text().await.unwrap().contains("<pre>alpha</pre>"));
+        // **The view page is a reader too.**
         let listing = read(&client, addr, "/view:bare-listing/", &cookie).await;
         assert_eq!(
             listing.status().as_u16(),
@@ -991,50 +987,24 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
             "view page, damaged {damaged}"
         );
         let listing_body = listing.text().await.unwrap();
-        assert_eq!(
-            listing_body.contains("id=\"unreadable-things\""),
-            damaged,
-            "view page, damaged {damaged}: {listing_body}"
-        );
-        assert_eq!(
-            listing_body.contains("topic:widgets/\""),
-            !damaged,
-            "the view's answer links the topic only when its records read, damaged {damaged}"
-        );
         assert!(
-            listing_body.contains("topic:widgets"),
-            "a damaged thing is named: {listing_body}"
+            listing_body.contains("topic:widgets/\""),
+            "the view's answer links the topic, damaged {damaged}: {listing_body}"
         );
         for view in [None, Some("bare-listing")] {
             let recall = recall_body(addr, view).await;
-            if damaged {
-                // **The verb names the thing it cannot read and serves the rest**: the
-                // subject is the one unreadable thing, so no object comes back and the
-                // damage is named with `fix_by: person`, never an error for the call.
-                assert!(recall.get("code").is_none(), "{recall}");
-                assert_eq!(
-                    recall["objects"].as_array().map(Vec::len),
-                    Some(0),
-                    "{recall}"
-                );
-                assert_eq!(
-                    recall["unreadable"][0]["handle"], "topic:widgets",
-                    "{recall}"
-                );
-                assert_eq!(recall["unreadable"][0]["fix_by"], "person", "{recall}");
-            } else {
-                assert_eq!(recall["objects"][0]["fields"]["pitch"], "14", "{recall}");
-                assert!(recall.get("unreadable").is_none(), "{recall}");
-            }
+            let held = &recall["objects"][0]["fields"];
+            assert_eq!(held["pitch"], "14", "{recall}");
+            assert_eq!(held["merge_loop"].is_string(), damaged, "{recall}");
         }
     }
     ct.cancel();
 }
 
-/// **A thing keeps its place when the thing above it cannot be read**: the path is made of
+/// **A thing keeps its place when the thing above it is damaged**: the path is made of
 /// handles, and the handle of a damaged thing still stands.
 #[tokio::test]
-async fn a_child_of_an_unreadable_thing_is_served_at_its_full_path() {
+async fn a_child_of_a_damaged_thing_is_served_at_its_full_path() {
     let board = seeded_log_board().await;
     board
         .damage_the_merge_chain_of(&EntityId("person:alpha".into()))
@@ -1112,12 +1082,8 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
         );
     }
     let reads = board.reads();
-    let moment = || {
-        reads
-            .moment(jiff::Timestamp::now(), None)
-            .expect("a moment of the memory")
-    };
-    let backing = moment().thing(&id).unwrap().backing().unwrap();
+    let moment = || reads.moment(jiff::Timestamp::now(), None);
+    let backing = moment().thing(&id).unwrap().backing();
     assert_eq!(backing["price"].fact, addresses[1].local);
     memory
         .update_fact(
@@ -1142,11 +1108,11 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
         .unwrap();
     let now = moment();
     let thing = now.thing(&id).unwrap();
-    let backing = thing.backing().unwrap();
+    let backing = thing.backing();
     assert_eq!(backing["price"].fact, addresses[0].local);
     assert_eq!(backing["price"].provenance, Provenance::Testimony);
     assert!(!backing.contains_key("donuts") && !backing.contains_key("cleared"));
-    let holds = thing.fields().unwrap();
+    let holds = thing.fields();
     assert_eq!(
         (holds["price"].as_str(), holds["donuts"].as_str()),
         ("6", "3")

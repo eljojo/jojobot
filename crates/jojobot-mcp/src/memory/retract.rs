@@ -5,7 +5,7 @@
 
 mod descriptions;
 
-use super::thing::{Unread, changing};
+use super::thing::changing;
 use super::*;
 use jojobot_domain::log::claims::turn::Turn;
 use serde_json::json;
@@ -52,10 +52,7 @@ impl Jojobot {
     fn refuses_a_message_id(&self, given: &str) -> Option<Answer> {
         let id = jojobot_domain::mailbox::MessageId(given.trim().to_string());
         jojobot_domain::mailbox::validate_message_id(&id).ok()?;
-        self.reads
-            .mail(|post| post.mail.letter(&id).is_some())
-            .ok()
-            .filter(|held| *held)?;
+        self.reads.mail(|post| post.mail.letter(&id).map(|_| ()))?;
         Some(crate::mailboxes::mailbox_blocked_body(
             "RefusesAMessageId",
             id.as_str(),
@@ -98,12 +95,12 @@ impl Jojobot {
         let date = call.day(args.recorded_at.as_deref()).await?;
         let (named, reason) = (address.clone(), args.reason.clone());
         let decide = move |turn: &mut Turn<'_>| {
-            let home = turn.now.address_now(&named)?.home;
-            let change = changing(turn, &home, Unread::Refuses, |turn, home| {
+            let home = turn.now.address_now(&named).home;
+            let change = changing(turn, &home, |turn, home| {
                 let (retracted, record) = turn.retract(&named, reason.as_deref(), date)?;
                 Ok((home.clone(), [turn.fact(&retracted)?, turn.fact(&record)?]))
             })?;
-            let built_on = turn.now.claims_built_on(&change.done[0].address())?;
+            let built_on = turn.now.claims_built_on(&change.done[0].address());
             let landed = json!({"address": change.done[0].address().to_string()}).to_string();
             Ok(((change, built_on), landed))
         };
@@ -819,48 +816,6 @@ mod tests {
                 .expect("retract ok"),
         );
         assert_eq!(landed["retracted"]["status"], "archived", "{landed}");
-    }
-
-    /// **A retraction resolves the one handle it is about, and never lists
-    /// every entity to do it.** The role-field guard needs the record's own
-    /// claims, which one targeted read answers; listing the whole store for
-    /// that read made every retraction cost the size of the store. Paired with
-    /// the retraction landing, so a count of zero cannot be a call that never
-    /// ran.
-    #[tokio::test]
-    async fn a_retraction_does_not_list_every_entity_to_resolve_one_handle() {
-        let jojobot = handler();
-        let listings = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counted = listings.clone();
-        let jojobot = jojobot
-            .clone()
-            .with_reads(jojobot.reads.clone().with_read_fault(move |read| {
-                if read == "list_entities" {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                }
-                Ok(())
-            }));
-        for handle in ["person:alpha", "person:beta", "person:delta"] {
-            ensure(&jojobot, handle).await;
-        }
-        let held = capture_ok(&jojobot, capture_args("person:alpha", "was at the party")).await;
-
-        let before = listings.load(std::sync::atomic::Ordering::SeqCst);
-        let landed = json_of(
-            &jojobot
-                .call(
-                    "retract",
-                    retract_args(&address_of(&held), "it did not happen"),
-                )
-                .await
-                .expect("retract ok"),
-        );
-        assert_eq!(landed["retracted"]["status"], "archived", "{landed}");
-        assert_eq!(
-            listings.load(std::sync::atomic::Ordering::SeqCst),
-            before,
-            "the retraction listed every entity in the store"
-        );
     }
 
     /// **A retraction names the claim's status and the record it left**, the

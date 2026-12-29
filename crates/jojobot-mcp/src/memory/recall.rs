@@ -197,9 +197,7 @@ pub struct RecallArgs {
     /// and also answers `plan`: its `from` and `to` days, what falls `due` in
     /// them, what is `overdue` (fell due before `from` and is still owed, with
     /// `overdue_by_days` at `from`) and which of that work is `ready`, worked out
-    /// at the read by the due and ready views' own passes and stored nowhere. A
-    /// thing the plan could not read is left out of it and named under the plan's
-    /// `unreadable`, so a plan without that key is complete. To carry an entry
+    /// at the read by the due and ready views' own passes and stored nowhere. To carry an entry
     /// to another plan, `capture` it there with `derived_from` naming the old
     /// entry. When that plan does not exist, first `add_entity` with `kind: list`
     /// and `sets.covers` for its day or ISO week. The new entry reads
@@ -210,6 +208,8 @@ pub struct RecallArgs {
     /// its claims: naming a handle asks for that object, and a filter asks
     /// which objects. **`overdue` and `unreviewed` also filter a named subject**.
     /// A handle naming nothing is blocked with nearest handles, never an empty answer.
+    /// A thing whose merges name each other reads as itself and carries `merge_loop`:
+    /// tell a person, for no claim is written on it until its merges are mended.
     /// A missing `work:q-N` offers work holding number N first.
     /// A single subject read offers up to three `related` things that share its
     /// rare words and are not linked to it; link one with `capture` using an edge
@@ -449,7 +449,7 @@ pub struct RecallArgs {
     #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " A call about ONE thing counts what its answer lists, in order: the decisions in front of it, its entries, its claims (`facts: true`), then the writes of its history, newest first. A call about several, a kind or a walk, counts the things; one that does not fit beside others carries `facts_not_shown`, `entries_not_shown` or, in its history, `not_shown`, each naming the call that reads the rest. A single claim larger than the ceiling still comes back whole."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " `not_shown` names the `offset` that reads on. At least 1; omit it to serve whatever fits. It counts what `offset` counts. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " `not_shown` names the `offset` that reads on. At least 1; omit it to serve whatever fits. It counts what `offset` counts."))]
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
@@ -809,46 +809,6 @@ fn values_json(in_use: &[graph::ValueInUse], key: &str, most: usize) -> serde_js
     body
 }
 
-/// **The things a read could not read, each named with why**, in the shape
-/// `list_runs` names a run it could not read: `unreadable` holds the reason and
-/// `fix_by: person`, because stored damage is repaired by a person and no call a
-/// session makes mends it.
-pub(crate) fn unreadable_things_json(
-    unreadable: &jojobot_domain::memory::Damaged,
-) -> serde_json::Value {
-    unreadable
-        .iter()
-        .map(|(handle, why)| {
-            serde_json::json!({
-                "handle": handle.as_str(),
-                "unreadable": why.to_string(),
-                // Stored damage is a person's to repair; an outage heals itself
-                // and the same read may get past it.
-                "fix_by": crate::memory::declined::kind_of(why).1
-                    .unwrap_or(crate::answer::FixBy::Person)
-                    .as_token(),
-            })
-        })
-        .collect::<Vec<_>>()
-        .into()
-}
-
-/// **The answer for stored damage the reader could name**: the damaged things
-/// under `unreadable`, each with the error, and nothing else. `None` when the
-/// error is no damage or names no thing, so the caller answers it as it
-/// answers any other refusal.
-fn damaged_things_unreadable(error: &MemoryError) -> Option<crate::answer::compose::Answer> {
-    let MemoryError::StoredDamage { things, .. } = error else {
-        return None;
-    };
-    let named = error.clone().named_from(things.first()?.clone());
-    let named = Layer::core("unreadable", unreadable_things_json(&named));
-    Some(Answer::new(
-        serde_json::json!({ "count": 0, "objects": [] }),
-        vec![named],
-    ))
-}
-
 /// **The keys an answer is narrowed to, and where they came from.** The source
 /// decides what an object's note tells a reader to do: keys the caller named are
 /// undone by asking again without them, and keys a view supplied are not,
@@ -1036,7 +996,7 @@ impl Jojobot {
         let caller = self.caller(args.sid.as_deref())?;
         let caller = caller.as_ref();
         // **The whole answer reads this one moment.**
-        let now = self.moment(caller).map_err(refused)?;
+        let now = self.moment(caller);
         let shelf = caller
             .map(|caller| self.shelf(caller, "recall", args.reship == Some(true), now.clone()));
         if let Some(addresses) = args.records.as_deref() {
@@ -1070,14 +1030,9 @@ impl Jojobot {
                 zone: &zone,
             },
         };
-        let mut parts = match show.answered(caller.map(|caller| &caller.bot)) {
-            Ok(parts) => parts,
-            Err(damage) => {
-                let has_a_line = query.select.fields.iter().any(|asked| asked.in_words);
-                return damaged_things_unreadable(&damage)
-                    .ok_or_else(|| refused(args.whose(has_a_line, damage)));
-            }
-        };
+        let has_a_line = query.select.fields.iter().any(|asked| asked.in_words);
+        let parts = show.answered(caller.map(|caller| &caller.bot));
+        let mut parts = parts.map_err(|damage| refused(args.whose(has_a_line, damage)))?;
         // Said after the data, so the budget ranks them.
         let walked_to = query.follow.iter().flat_map(|follow| &follow.fits_type);
         let displaced = query.select.answers_type.iter().chain(walked_to);

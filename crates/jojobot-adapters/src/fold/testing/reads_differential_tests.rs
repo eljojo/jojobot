@@ -197,16 +197,16 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         let by_reads = reads.recall(thing).expect("the handle recalls");
         assert_eq!(by_reads, by_port, "recall of {thing}");
 
-        let by_port = cold.scan_entity(thing).expect("the port scans");
-        let by_reads = reads.scan_entity(thing).expect("the handle scans");
+        let by_port = cold.scan_entity(thing);
+        let by_reads = reads.scan_entity(thing);
         assert_eq!(by_reads, by_port, "scan_entity of {thing}");
 
         let by_port = cold.fields(thing).expect("the port reads fields");
         let by_reads = reads.fields(thing).expect("the handle reads fields");
         assert_eq!(by_reads, by_port, "fields of {thing}");
     }
-    let by_port = cold.list_entities(None).expect("the port lists");
-    let by_reads = reads.list_entities(None).expect("the handle lists");
+    let by_port = cold.list_entities(None);
+    let by_reads = reads.list_entities(None);
     assert_eq!(by_reads, by_port, "list_entities");
 
     let by_port = cold.declared_types();
@@ -277,7 +277,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
                 .all(|write| write.content.contains("@pet:santas-little-helper")),
         "the chain holds both wordings with the mention rendered: {by_reads:?}"
     );
-    let listed = reads.list_entities(None).expect("the handle lists");
+    let listed = reads.list_entities(None);
     assert!(
         listed.iter().any(|entity| entity
             .archived
@@ -303,7 +303,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .any(|fact| fact.content.contains("@pet:santas-little-helper")),
         "the claim keeps its mention: {homer:?}"
     );
-    let marge = reads.scan_entity(&things[1]).expect("scans");
+    let marge = reads.scan_entity(&things[1]);
     assert!(
         marge
             .as_ref()
@@ -486,7 +486,7 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
         .expect("lands");
     let expected = reads.numbering_of(root).expect("Reads numbering");
     assert_eq!(expected.as_ref().map(|scope| scope.next_number), Some(8));
-    let all = port.cold().await.list_entities(None).expect("lists");
+    let all = port.cold().await.list_entities(None);
     let scope = reads.numbered_scope(root, &all).expect("Reads scope");
     assert!(
         scope
@@ -505,9 +505,9 @@ async fn reads_numbering_matches_the_port_with_a_taken_back_number() {
 #[tokio::test]
 async fn reads_scan_matches_the_rendered_port() {
     let (port, reads, _, _) = a_graph_with_mentions().await;
-    let expected = port.cold().await.scan().expect("port corpus");
+    let expected = port.cold().await.scan();
     assert!(!expected.is_empty());
-    let actual = reads.scan().expect("Reads corpus");
+    let actual = reads.scan();
     assert_eq!(actual, expected);
     assert!(
         actual
@@ -584,14 +584,13 @@ async fn reads_missing_pages_match_the_port() {
     let missing = EntityId("person:nelson".into());
     let badge = reads
         .list_entities(None)
-        .expect("the things list")
         .into_iter()
         .find(|entity| entity.id == things[2])
         .and_then(|entity| entity.badge)
         .expect("the dog has a badge");
     for (road, reads) in [("live", reads), ("replayed", port.cold().await)] {
         assert_eq!(
-            reads.scan_entity(&missing).expect("the scan reads"),
+            reads.scan_entity(&missing),
             None,
             "{road}: a thing nobody added has no page"
         );

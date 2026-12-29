@@ -11,22 +11,17 @@ use super::*;
 impl Jojobot {
     /// The reader one caller is, by the chart of the moment the mail itself is read from. A chart
     /// of another moment could show a caller a letter to a bot that no longer answers to them.
-    pub(crate) fn mail_reader(
-        &self,
-        claims: &State,
-        caller: Option<&EntityId>,
-    ) -> Result<MailReader, MemoryError> {
+    pub(crate) fn mail_reader(&self, claims: &State, caller: Option<&EntityId>) -> MailReader {
         // A grading handler is built only by the room harness and has no caller.
         #[cfg(any(test, feature = "testing"))]
         if self.grading {
-            return Ok(MailReader::EveryBot);
+            return MailReader::EveryBot;
         }
-        let mut managers = BTreeMap::new();
-        for bot in claims.listed(Some(EntityKind::BOT)) {
-            if let Some(manager) = claims.fields_of(&bot.id)?.remove(REPORTS_TO) {
-                managers.insert(bot.id, manager);
-            }
-        }
-        Ok(MailReader::of(caller, &managers))
+        let bots = claims.listed(Some(EntityKind::BOT)).into_iter();
+        let managers = bots.filter_map(|bot| {
+            let mut held = claims.fields_of(&bot.id).ok()?;
+            Some((bot.id, held.remove(REPORTS_TO)?))
+        });
+        MailReader::of(caller, &managers.collect::<BTreeMap<_, _>>())
     }
 }

@@ -443,7 +443,7 @@ async fn rendered() -> String {
             .await
             .expect("the claim is written");
     }
-    let entities = memory.reads.list_entities(None).expect("the index reads");
+    let entities = memory.reads.list_entities(None);
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
     let children: Vec<&Entity> = entities
         .iter()

@@ -1133,7 +1133,7 @@ async fn two_merges_under_one_id_leave_one_event() {
         outcomes.push((landed, scope.spent().is_some()));
     }
     assert_eq!(outcomes, [(true, true), (false, false)], "{outcomes:?}");
-    let rows = memory.reads.list_entities(None).expect("lists");
+    let rows = memory.reads.list_entities(None);
     assert!(
         rows.iter()
             .any(|e| e.id == first && e.merged_into.as_ref() == Some(&survivor)),

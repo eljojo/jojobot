@@ -117,7 +117,7 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         "a claim that failed inside the batch left rows behind"
     );
 
-    let roster = memory.reads.list_entities(None).expect("the roster reads");
+    let roster = memory.reads.list_entities(None);
     assert!(
         roster.iter().all(|entity| entity.id != eta),
         "a claim that failed inside the batch left {eta} on the roster: {roster:?}"
@@ -146,7 +146,6 @@ async fn a_first_claim_that_fails_inside_the_write_leaves_no_thing_behind() {
         memory
             .reads
             .list_entities(None)
-            .expect("the roster reads")
             .iter()
             .any(|entity| entity.id == eta),
         "the thing is made when the claim's write lands"

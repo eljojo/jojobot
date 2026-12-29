@@ -43,7 +43,7 @@ impl QueryHandle {
     }
 
     /// **The memory as it stands now**, which a page reads every part of itself from.
-    pub fn moment(&self) -> Result<Moment, MemoryError> {
+    pub fn moment(&self) -> Moment {
         self.reads.moment(self.clock.now(), None)
     }
 }

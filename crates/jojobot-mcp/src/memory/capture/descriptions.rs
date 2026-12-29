@@ -16,7 +16,7 @@ macro_rules! description {
             $crate::memory::capture::descriptions::central_other_bot_thought!(),
             " `record_capacity` caps any thing's live claims; a THREAD holds 3 unless a bot above its writers sets it. On a `list`, `after` places an entry and `tick` marks one. `sets_add` and `sets_remove` change a list key by its items. A claim too big to read back whole is refused. ",
             $crate::memory::clauses::receipt_read_back!(),
-            ". The receipt's `changed` lists changes, or is `nothing` or `not_read`.",
+            ". The receipt's `changed` lists changes, or is `nothing`.",
         )
     };
 }

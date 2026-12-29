@@ -8,6 +8,8 @@
 //! wins. Nothing here names a zone: the software holds a handle and a key.
 
 use super::*;
+use std::collections::BTreeMap;
+
 use jojobot_domain::log::claims::Reads;
 
 /// The record the instance holds about itself. The operator creates it and
@@ -27,9 +29,6 @@ pub(crate) const INSTANCE_OPERATOR_KEY: &str = jojobot_domain::memory::OPERATOR;
 pub(crate) enum InstanceZone {
     /// The record or the key is absent.
     Unset,
-    /// The store could not read the record, so whether it holds a zone is not
-    /// known (rule 130).
-    Unreadable,
     /// The key holds a value this build cannot resolve as a zone.
     Unresolvable(String),
     /// A zone this build resolves, by its IANA name.
@@ -47,23 +46,12 @@ impl InstanceZone {
 }
 
 /// **What the instance's record holds for its zone**, asked of a Memory
-/// directly so a reader that is not a [`Jojobot`] can ask too. A store that
-/// cannot be read answers [`InstanceZone::Unreadable`], never an instance that
-/// set no zone.
+/// directly so a reader that is not a [`Jojobot`] can ask too.
 pub(crate) async fn instance_zone_of(reads: &Reads) -> InstanceZone {
-    instance_zone_from(instance_fields_of(reads).await)
+    instance_zone_from(&reads.instance_fields())
 }
 
-pub(crate) fn instance_zone_from(
-    fields: Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>,
-) -> InstanceZone {
-    let fields = match fields {
-        Ok(fields) => fields,
-        Err(e) => {
-            tracing::warn!(error = %e, "the instance's record could not be read for its zone");
-            return InstanceZone::Unreadable;
-        }
-    };
+pub(crate) fn instance_zone_from(fields: &BTreeMap<String, String>) -> InstanceZone {
     match fields.get(INSTANCE_ZONE_KEY).map(|raw| raw.trim()) {
         None | Some("") => InstanceZone::Unset,
         Some(raw) => match jiff::tz::TimeZone::get(raw) {
@@ -74,41 +62,16 @@ pub(crate) fn instance_zone_from(
 }
 
 /// **The zone a read that states none is answered in**: the instance's, and UTC
-/// when the instance holds none, holds one this build cannot resolve, or its
-/// record cannot be read. A day-grained call must still be answered, so a
-/// failed read falls back to UTC here, and the boot says so. One
-/// answer for every unzoned read, public so the operator's window reads the day
+/// when the instance holds none or one this build cannot resolve, because a
+/// day-grained call must still be answered. One answer for every unzoned read, public so the operator's window reads the day
 /// the same way the verbs do.
 pub async fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
-    frame_of_fields(&instance_fields_of(reads).await.unwrap_or_default())
+    frame_of_fields(&reads.instance_fields())
 }
 
 pub use jojobot_query_api::words::{frame_of_fields, operator_is_not_a_person};
 
-/// **The instance's own record, folded**, for the readers that need what the
-/// operator wrote on it besides a zone: the status words it maps and the columns
-/// it lists. **A record nobody wrote is an instance that mapped nothing; a store
-/// that could not be read is an error**, and the two are different answers
-/// (rule 130). Public so the operator's window reads a status the same way the
-/// verbs do.
-pub async fn instance_fields_of(
-    reads: &Reads,
-) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError> {
-    match reads.instance_fields() {
-        Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
-        read => read,
-    }
-}
-
 impl Jojobot {
-    /// **What the instance's record holds**, folded; see [`instance_fields_of`].
-    pub(crate) async fn instance_fields(
-        &self,
-    ) -> Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>
-    {
-        instance_fields_of(&self.reads).await
-    }
-
     /// **What the instance's record holds for its zone.**
     pub(crate) async fn instance_zone(&self) -> InstanceZone {
         instance_zone_of(&self.reads).await
@@ -131,35 +94,19 @@ pub(crate) fn no_operator_yet() -> String {
     )
 }
 
-/// **The sentence for an instance record that could not be read**, so who the
-/// operator is is not known. The boot and every refusal for it carry this one
-/// sentence.
-pub(crate) fn operator_unreadable() -> String {
-    format!("not known: {INSTANCE_RECORD} could not be read just now, so try again")
-}
-
 pub use jojobot_query_api::{OperatorIs, operator_of};
 
 impl Jojobot {
     /// **The boot's one line about the operator**: the handle the instance's
     /// record holds under [`INSTANCE_OPERATOR_KEY`], or a sentence saying there
     /// is no entity yet and which two writes make one. A record that is absent
-    /// and a key that is absent say the same thing. A store that cannot be read
-    /// says that, and never tells the caller to name an operator.
+    /// and a key that is absent say the same thing.
     /// One core layer under `operator`.
-    pub(crate) fn operator_value_from(
-        operator: Result<Option<EntityId>, jojobot_domain::memory::MemoryError>,
-    ) -> String {
-        match operator {
-            Ok(Some(held)) if held.kind() != Some(EntityKind::PERSON) => {
-                operator_is_not_a_person(&held)
-            }
-            Ok(Some(operator)) => operator.as_str().to_string(),
-            Ok(None) => no_operator_yet(),
-            Err(e) => {
-                tracing::warn!(error = %e, "the instance's record could not be read for its operator");
-                operator_unreadable()
-            }
+    pub(crate) fn operator_value_from(fields: &BTreeMap<String, String>) -> String {
+        match OperatorIs::of(fields) {
+            OperatorIs::Person(operator) => operator.0,
+            OperatorIs::NotAPerson(held) => operator_is_not_a_person(&held),
+            OperatorIs::Nobody => no_operator_yet(),
         }
     }
 }
@@ -225,21 +172,6 @@ pub(crate) fn zone_layers(
             "note".into(),
             format!(
                 "{INSTANCE_ZONE_KEY} on {INSTANCE_RECORD} is {raw:?}, no zone this build knows"
-            )
-            .into(),
-        );
-    }
-    // **A record that could not be read is said, beside the zone used instead**,
-    // so a run answered in UTC for a failed read is not taken for an instance
-    // that set no zone.
-    if let (ZoneFrom::Default, InstanceZone::Unreadable, Some(object)) =
-        (from, instance, answer.as_object_mut())
-    {
-        object.insert(
-            "note".into(),
-            format!(
-                "{INSTANCE_RECORD} could not be read, so this run's days are counted in UTC; \
-                 send timezone, or boot again once the store answers"
             )
             .into(),
         );
@@ -355,41 +287,6 @@ mod tests {
         assert!(
             essay.contains(INSTANCE_RECORD) && essay.contains(INSTANCE_ZONE_KEY),
             "the essay names the record and the key that set a zone"
-        );
-    }
-
-    /// **An instance record that cannot be read is said, and the run is answered
-    /// in UTC** (rule 130). Two handlers over one store, the second reading through a
-    /// handle that cannot read the instance fields: the healthy boot answers the zone the
-    /// operator set, and the other answers UTC with a note naming the record.
-    /// Neither reads as an instance that set no zone.
-    #[tokio::test]
-    async fn an_instance_record_that_cannot_be_read_is_said_and_answers_in_utc() {
-        let (healthy, blind) = healthy_and_down(Down::Nothing);
-        let blind = blind.with_reads(healthy.reads.clone().with_subject_fault(|read, subject| {
-            if read == "fields" && subject == "topic:instance" {
-                return Err(jojobot_domain::memory::MemoryError::Store(
-                    "the instance record is unavailable".into(),
-                ));
-            }
-            Ok(())
-        }));
-        make_bot(&healthy, "otto").await;
-        let zone = a_zone_whose_day_is_not_utcs();
-        the_operator_sets_the_zone(&healthy, zone).await;
-
-        let read = boot_answering_dated(&healthy, "otto", "new", None, None).await;
-        assert_eq!(read["timezone"]["zone"], zone, "{read}");
-        assert_eq!(read["timezone"]["from"], "instance", "{read}");
-        assert!(read["timezone"].get("note").is_none(), "{read}");
-
-        let unread = boot_answering_dated(&blind, "otto", "new", None, None).await;
-        assert_eq!(unread["timezone"]["zone"], "UTC", "{unread}");
-        assert_eq!(unread["timezone"]["from"], "default", "{unread}");
-        let note = unread["timezone"]["note"].as_str().unwrap_or_default();
-        assert!(
-            note.contains(INSTANCE_RECORD),
-            "the note names the record that could not be read: {unread}"
         );
     }
 
@@ -615,7 +512,6 @@ mod tests {
             (Some("Etc/GMT+12"), ZoneFrom::Instance, InstanceZone::Unset),
             (Some("Etc/GMT+12"), ZoneFrom::Run, InstanceZone::Unset),
             (None, ZoneFrom::Default, InstanceZone::Unset),
-            (None, ZoneFrom::Default, InstanceZone::Unreadable),
             (
                 None,
                 ZoneFrom::Default,

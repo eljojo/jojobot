@@ -1230,26 +1230,18 @@ pub fn prepared_reason(
 
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
 /// only when the reason holds a stored mark.
-pub fn rendered_reason_in(
-    state: &crate::log::claims::State,
-    reason: &str,
-) -> Result<String, super::MemoryError> {
+pub fn rendered_reason_in(state: &crate::log::claims::State, reason: &str) -> String {
     if !reason.contains(MARK) {
-        return Ok(reason.to_string());
+        return reason.to_string();
     }
-    let kinds = state.kind_set();
-    Ok(rendered(&kinds, reason, state))
+    rendered(&state.kind_set(), reason, state)
 }
 
 /// **One claim a write hands back, rendered with the names the State holds now.** A write
 /// that renames what its words mention (a merge folds the thing its reason names) renders
 /// after it lands, so the new handle is the one served.
-pub fn rendered_fact_after(
-    state: &crate::log::claims::State,
-    fact: &mut super::Fact,
-) -> Result<(), super::MemoryError> {
+pub fn rendered_fact_after(state: &crate::log::claims::State, fact: &mut super::Fact) {
     serve(state, &Written(state), [fact]);
-    Ok(())
 }
 
 /// **An edit of a claim's words prepared for writing, once, over the claims State.**

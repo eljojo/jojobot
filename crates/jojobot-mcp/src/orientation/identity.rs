@@ -27,7 +27,6 @@ pub(crate) fn booting_unknown(
     attempted: &EntityId,
     candidates: &[EntityMatch],
     index: &[Entity],
-    reads: &crate::memory::reads_left::ReadsLeft,
 ) -> Answer {
     // **By the `kind` column, not the handle's prefix.** They agree today only
     // because a handle's kind is parsed off its own prefix — the coincidence a
@@ -82,7 +81,6 @@ pub(crate) fn booting_unknown(
         body["bots_left_out"] = left_out;
     }
 
-    reads.note(&mut body);
     crate::answer::refuse(
         "BootingUnknown",
         how_to_proceed,
@@ -1045,7 +1043,6 @@ mod tests {
             &EntityId("bot:nobody".into()),
             &[],
             &index,
-            &crate::memory::reads_left::ReadsLeft::default(),
         );
         let body = crate::harness::json_of(&refused);
         let roster = body["bots"]
@@ -1160,21 +1157,13 @@ mod tests {
         let jojobot = handler();
         make_bot(&jojobot, "gamma").await;
         let bot = EntityId("bot:gamma".into());
-        let index = jojobot.reads.list_entities(None).expect("the index");
+        let index = jojobot.reads.list_entities(None);
         let day = jiff::civil::date(2026, 6, 1);
         let entity = index.iter().find(|e| e.id == bot).unwrap();
-        let layers = jojobot
-            .reads
-            .over(|view| {
-                super::super::orient::BootView {
-                    view,
-                    reads: Some(&jojobot.reads),
-                    clock: *jojobot.clock(),
-                }
-                .identity(entity, false, day)
-            })
-            .expect("view")
-            .expect("identity");
+        let layers = jojobot.seen(|view| {
+            let clock = *jojobot.clock();
+            super::super::orient::BootView { view, clock }.identity(entity, false, day)
+        });
         let names: Vec<_> = layers.iter().map(|l| l.name).collect();
         assert!(
             layers.iter().all(|l| l.weight == Weight::Always),

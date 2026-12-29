@@ -35,14 +35,12 @@ async fn work(memory: &Writes, handle: &str, held: &[(&str, &str)]) {
 
 /// What stops one piece of work, read the way a recall reads it.
 fn blockers(memory: &Reads, handle: &str) -> Vec<Blocker> {
-    let moment = memory
-        .moment(jiff::Timestamp::now(), None)
-        .expect("one moment");
+    let moment = memory.moment(jiff::Timestamp::now(), None);
     let work = moment
         .thing(&EntityId(handle.to_string()))
         .expect("it exists");
-    let fields = work.fields().expect("the fields read");
-    work.blockers(&fields).expect("what stops it")
+    let fields = work.fields();
+    work.blockers(&fields)
 }
 
 fn unfinished(handle: &str) -> Blocker {

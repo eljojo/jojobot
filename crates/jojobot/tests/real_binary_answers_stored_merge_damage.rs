@@ -1,12 +1,10 @@
-//! **A store holding a merge loop is answered as damage a person must repair, by
-//! every read that meets it, through the binary that serves it.**
+//! **A store holding a merge loop is served, and says so**, through the binary that serves it.
 //!
-//! Merge events that lead back to where they began cannot be made by any verb; a
-//! hand edit can. A read that meets one used to say the store could not be
-//! reached and that trying again was reasonable. It cannot help: the same call
-//! meets the same damage. This seeds a store with a loop as a previous process
-//! would have left it, starts the real binary over it, and asks each read the
-//! loop touches. **Paired**: a read the loop does not touch answers as before.
+//! Merge events that lead back to where they began cannot be made by any verb; a hand edit can.
+//! This seeds a store with a loop as a previous process would have left it and starts the real
+//! binary over it. Each thing of the loop reads as itself with what it holds and a line that says
+//! a person must repair it, takes no write, and is named in the log of the start. **Paired**: a
+//! read the loop does not touch answers as before.
 
 use jojobot_domain::testing::*;
 use std::process::Stdio;
@@ -27,7 +25,7 @@ fn person(slug: &str) -> EntityId {
 }
 
 #[tokio::test]
-async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_repairs() {
+async fn a_store_that_holds_a_merge_loop_is_served_and_says_so() {
     let state_dir = jojobot_adapters::testing::scratch_path("jojobot-merge-damage");
     std::fs::create_dir_all(&state_dir).expect("a scratch directory");
     let scratch = Scratch(state_dir.clone());
@@ -160,32 +158,24 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
         jojobot_exercise::surface::Surface::connect(&format!("http://127.0.0.1:{http_port}/mcp"))
             .await
             .expect("connecting to the real binary");
-    let reads = [
-        (
-            "recall of the survivor with its claims",
-            "recall",
-            serde_json::json!({"subject": homer.as_str(), "facts": true}),
-        ),
-        (
-            "recall of the thing that was folded in",
-            "recall",
-            serde_json::json!({"subject": apu.as_str()}),
-        ),
-        (
-            "recall of a claim by the address it had",
-            "recall",
-            serde_json::json!({"history_record": format!("{apu}#f1")}),
-        ),
-        (
-            "recall of what was built on a claim by the address it had",
-            "recall",
-            serde_json::json!({"built_on": format!("{apu}#f1")}),
-        ),
-    ];
-    let mut answers = Vec::new();
-    for (label, verb, arguments) in reads {
-        answers.push((label, surface.call(verb, arguments).await));
-    }
+    let read = |subject: &EntityId| serde_json::json!({"subject": subject.as_str(), "facts": true});
+    let moved = format!("{apu}#f1");
+    let survivor = surface.call("recall", read(&homer)).await;
+    let folded = surface.call("recall", read(&apu)).await;
+    let history = serde_json::json!({"history_record": moved});
+    let history = surface.call("recall", history).await;
+    let built_on = serde_json::json!({"built_on": moved});
+    let built_on = surface.call("recall", built_on).await;
+    let booted = surface
+        .call("start_here", serde_json::json!({"bot": "assistant"}))
+        .await;
+    let booted: serde_json::Value = serde_json::from_str(&booted).expect("the boot answers");
+    let sid = booted["session"]["sid"].as_str().expect("a session");
+    let write = serde_json::json!({
+        "subject": homer.as_str(), "content": "sells honey", "sid": sid,
+    });
+    let refused = surface.call("capture", write).await;
+    let after = surface.call("recall", read(&homer)).await;
     let untouched = surface
         .call("recall", serde_json::json!({"subject": "topic:instance"}))
         .await;
@@ -193,31 +183,37 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     let _ = child.start_kill();
     let _ = child.wait().await;
 
-    for (label, answer) in &answers {
-        // **One answer: the damaged thing named under `unreadable`**, which a person
-        // repairs (rule 130).
-        let body = serde_json::from_str::<serde_json::Value>(answer).unwrap_or_default();
-        let said = body["unreadable"][0]["unreadable"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{label}: the damage was not named as unreadable: {answer}"))
-            .to_string();
-        assert_eq!(
-            body["unreadable"][0]["fix_by"], "person",
-            "{label}: a person must repair it, and the answer says so: {said}"
-        );
-        assert!(
-            said.contains(homer.as_str()) && said.contains(apu.as_str()),
-            "{label}: the answer names the things in the loop: {said}"
-        );
+    // **What it holds, and the line.**
+    let names_the_loop = |said: &str| said.contains(homer.as_str()) && said.contains(apu.as_str());
+    for (thing, answer) in [(&homer, &survivor), (&apu, &folded)] {
+        let body: serde_json::Value = serde_json::from_str(answer).expect("an answer");
+        let object = &body["objects"][0];
+        assert_eq!(object["id"], thing.as_str(), "{answer}");
+        let said = object["fields"]["merge_loop"].as_str().unwrap_or_default();
+        assert!(names_the_loop(said), "{thing}: {answer}");
         assert!(
             !said.contains(&homer_key) && !said.contains(&apu_key),
-            "{label}: a key the store files them under reached the caller: {said}"
-        );
-        assert!(
-            !said.contains("Try once more"),
-            "{label}: damage was told the way an outage is: {said}"
+            "{thing}: a key the store files them under reached the caller: {said}"
         );
     }
+    for held in ["keeps bees", "runs the store"] {
+        assert!(survivor.contains(held), "{held}: {survivor}");
+    }
+    assert!(history.contains("runs the store"), "{history}");
+    assert!(built_on.contains("\"objects\""), "{built_on}");
+
+    // **A refused write**, told as damage a person repairs and not as an outage.
+    assert!(names_the_loop(&refused), "{refused}");
+    assert!(refused.contains("person must repair"), "{refused}");
+    assert!(!refused.contains("Try once more"), "{refused}");
+    assert!(!after.contains("sells honey"), "{after}");
+
+    // **The start names it in its log.**
+    let warned = seen
+        .iter()
+        .find(|line| line.contains("MERGES THAT NAME EACH OTHER"));
+    assert!(warned.is_some_and(|line| names_the_loop(line)), "{seen:?}");
+
     // **Paired**: a read the loop does not touch is answered as it always was.
     assert!(
         untouched.contains("\"id\":\"topic:instance\"") && !untouched.contains("transport_error"),

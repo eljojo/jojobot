@@ -41,13 +41,13 @@ impl Lessons {
             .await
     }
 
-    pub fn told(&self, run: &str, lesson: &str) -> Result<bool, MemoryError> {
+    pub fn told(&self, run: &str, lesson: &str) -> bool {
         let run = RunId(run.into());
-        self.reads.over(|view| view.teaching.told(&run, lesson))
+        self.reads.now().teaching.told(&run, lesson)
     }
 
     /// Every lesson each run was told and has not forgotten.
-    pub fn all(&self) -> Result<BTreeMap<RunId, BTreeSet<String>>, MemoryError> {
-        self.reads.over(|view| view.teaching.all().clone())
+    pub fn all(&self) -> BTreeMap<RunId, BTreeSet<String>> {
+        self.reads.now().teaching.all().clone()
     }
 }

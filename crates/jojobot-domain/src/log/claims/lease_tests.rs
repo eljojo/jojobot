@@ -113,14 +113,9 @@ async fn a_renewal_is_served_through_the_reads_handle() {
         reads.image_field(&role, ROLE_CLAIMED_AT),
         Some(Some(RENEWED.into()))
     );
-    assert!(
-        reads
-            .scan_entity(&role)
-            .expect("the role document reads")
-            .is_some()
-    );
-    assert_eq!(reads.scan().expect("the corpus reads").len(), 1);
-    assert!(!reads.has_prose(&role).expect("the role's prose reads"));
+    assert!(reads.scan_entity(&role).is_some());
+    assert_eq!(reads.scan().len(), 1);
+    assert!(!reads.has_prose(&role));
 }
 
 #[test]
@@ -147,11 +142,8 @@ fn a_renewal_is_what_every_read_of_the_lease_serves() {
         Some(&at(RENEWED)),
         "the age is the renewal's"
     );
-    let holding = |value: &str| {
-        state
-            .keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None)
-            .unwrap()
-    };
+    let holding =
+        |value: &str| state.keys_holding(ROLE_CLAIMED_AT, &Test::Equals(value.to_string()), None);
     assert_eq!(holding(RENEWED), vec![EntityId("role:alpha".to_string())]);
     assert!(
         holding(CLAIMED).is_empty(),

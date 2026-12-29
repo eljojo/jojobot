@@ -383,7 +383,7 @@ mod tests {
     #[tokio::test]
     async fn a_thing_the_build_supplies_is_never_named() {
         let jojobot = handler_shipped();
-        let listed = jojobot.reads.list_entities(None).expect("list");
+        let listed = jojobot.reads.list_entities(None);
         assert!(
             listed.iter().any(|e| e.id.as_str() == "view:ready"),
             "the build supplies view:ready: {listed:?}"

@@ -53,7 +53,7 @@ impl Jojobot {
             let hosted = agent.as_ref().filter(hosts);
             let run = own.or_else(|| runs.wrapped_by(hosted?, None))?;
             Some((run.run.0.clone(), run.wrapped_at()))
-        })??;
+        })?;
         Some(crate::caller::finished_session_declined(&run.0, run.1))
     }
 }

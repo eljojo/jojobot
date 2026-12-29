@@ -17,9 +17,7 @@ use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::testing::Mail;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, MemoryError, NewEntity, NewFact, Provenance,
-};
+use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
 use tokio_util::sync::CancellationToken;
 
 use super as support;
@@ -299,15 +297,12 @@ pub async fn seed_log_served(
 pub struct LogBoard {
     pub stack: support::log_stack::LogStack,
     pub mailboxes: Mail,
-    /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are lent
-    /// no State while this is set.
-    pub state_down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl LogBoard {
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
-    /// surviving objects are one. No verb makes one, so a case that wants a thing the State
-    /// cannot serve stands it up here, as an event the verbs would not write.
+    /// surviving objects are one. No verb makes one, so a case stages it here, as an event the
+    /// verbs would not write.
     pub async fn damage_the_merge_chain_of(&self, entity: &EntityId) {
         let key = self
             .stack
@@ -367,16 +362,9 @@ impl LogBoard {
         self
     }
 
-    /// The reads of the State, which answer nothing while `state_down` is set.
+    /// The reads of the State.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
-        let down = self.state_down.clone();
-        let reads = self.stack.harness.reads.clone();
-        reads.with_read_fault(
-            move |_| match down.load(std::sync::atomic::Ordering::SeqCst) {
-                true => Err(MemoryError::Store("the read fails".into())),
-                false => Ok(()),
-            },
-        )
+        self.stack.harness.reads.clone()
     }
 }
 
@@ -411,11 +399,7 @@ pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clo
         .add_entity(NewEntity::new(bot.clone(), "Otto", "the fixture roster"))
         .await
         .expect("the bot is written");
-    LogBoard {
-        stack,
-        mailboxes,
-        state_down: Default::default(),
-    }
+    LogBoard { stack, mailboxes }
 }
 
 /// A server over a [`LogBoard`]: the state the stack serves, behind the UI.

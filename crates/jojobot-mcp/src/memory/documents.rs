@@ -8,7 +8,7 @@
 
 use super::put_document::{document_named, words_resolve};
 use super::writing::{Halt, Writing};
-use super::written::{Refused, bad, scan};
+use super::written::{Refused, bad, moved_on};
 use super::*;
 use crate::changed::Changed;
 use jiff::civil::Date;
@@ -363,7 +363,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
         let Ok(address) = FactAddress::parse(mark) else {
             continue;
         };
-        let served = turn.now.address_now(&address)?;
+        let served = turn.now.address_now(&address);
         marks.insert(mark.clone(), served.to_string());
     }
     let plan = plan_restore(&subject, &then_live, &now_live, &marks, &session, day);
@@ -407,7 +407,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
     )?;
 
     turn.writes_back_what_was_stored();
-    let before = scan(&turn.now, &subject)?;
+    let before = turn.now.page_of(&subject, true);
     let (mut rewritten, mut recreated, mut archived) = (Vec::new(), Vec::new(), Vec::new());
     let mut heading_record: Option<String> = None;
     for step in plan.steps {
@@ -448,7 +448,7 @@ fn sections_restored(turn: &mut Turn<'_>, restore: Restore) -> Result<(Restored,
             }
         }
     }
-    let changed = Changed::of_thing(before.as_ref(), scan(&turn.now, &subject)?.as_ref());
+    let changed = moved_on(before.as_ref(), &turn.now, &subject);
     let landed = serde_json::json!({ "document": subject.as_str() }).to_string();
     Ok((
         Restored {
@@ -607,7 +607,7 @@ impl Jojobot {
         };
         let by = Actor::Bot(call.caller.bot.clone());
         let run = Some(restore.session.clone());
-        let job = self.capture_job(&by, call.reads.clone());
+        let job = self.capture_job(&by);
         // **Not armed**, so a restore takes no request id: sent twice it writes
         // nothing the second time.
         let restored = claims::job::within(
@@ -649,7 +649,7 @@ impl Jojobot {
         moment: jiff::Timestamp,
     ) -> Result<AsOf, MemoryError> {
         self.reads
-            .at(|state| facts_as_of_in(state, subject, moment))?
+            .lent(|state| facts_as_of_in(state, subject, moment))
     }
 }
 
@@ -701,8 +701,8 @@ pub(crate) fn plan_move(
     // handle the document answers to today, and past a merge. A caller holds
     // an address from before a rename or a merge, and the sections below
     // are listed under the handle they wear now.
-    let address = &state.address_now(address)?;
-    let target = state.address_now(&FactAddress::parse(after)?)?;
+    let address = &state.address_now(address);
+    let target = state.address_now(&FactAddress::parse(after)?);
     let facts = state.claims_of(&address.home)?;
     let live = live_sections(&facts);
     let is = |held: &Held<'_>, wanted: &FactAddress| {

@@ -2,7 +2,6 @@
 
 use jojobot_domain::testing::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
@@ -613,72 +612,6 @@ fn live(text: &str) -> Option<f64> {
     text.lines()
         .find(|line| line.starts_with("jojobot_sessions_live"))
         .and_then(|line| line.split_whitespace().last()?.parse().ok())
-}
-
-/// A failed first read is unknown, and a failed later read cannot keep the
-/// previous live count. Recovery serves the count again through the same route.
-#[tokio::test]
-async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
-    use jojobot_domain::log::RunId;
-    use jojobot_domain::log::sessions::testing::Begin;
-
-    let world = LogHarness::boot(&Default::default(), &[]).await;
-    world
-        .writes
-        .add_entity(NewEntity::new(
-            EntityId("bot:marge".into()),
-            "Marge",
-            "fixture",
-        ))
-        .await
-        .expect("the bot is added");
-    // A run that began long ago and never wrote reads as abandoned, so it began now.
-    let at = jiff::Timestamp::now();
-    world
-        .sessions
-        .begin(Begin {
-            run: RunId("hmr1".into()),
-            bot: EntityId("bot:marge".into()),
-            focus: "working".into(),
-            started_at: at,
-            timezone: None,
-            started_on: None,
-            charter_told: None,
-        })
-        .await;
-    let lost = Arc::new(AtomicBool::new(true));
-    let gate = lost.clone();
-    let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));
-    let reads = world.reads.clone();
-    metrics.watch_reads(
-        reads.with_read_fault(move |_| match gate.load(Ordering::SeqCst) {
-            true => Err(MemoryError::Store("the log is gone".into())),
-            false => Ok(()),
-        }),
-    );
-    let first_failed = scrape(metrics.clone()).await;
-    lost.store(false, Ordering::SeqCst);
-    let healthy = scrape(metrics.clone()).await;
-    lost.store(true, Ordering::SeqCst);
-    let later_failed = scrape(metrics.clone()).await;
-    lost.store(false, Ordering::SeqCst);
-    let recovered = scrape(metrics).await;
-    assert_eq!(
-        [
-            live(&first_failed),
-            live(&healthy),
-            live(&later_failed),
-            live(&recovered)
-        ],
-        [None, Some(1.0), None, Some(1.0)],
-        "failed refreshes must not report a default zero or the previous count"
-    );
-    assert!(
-        later_failed.lines().any(|line| {
-            line.starts_with("jojobot_scrape_read_ok{read=\"sessions\"}") && line.ends_with(" 0")
-        }),
-        "{later_failed}"
-    );
 }
 
 /// **A run stored active that went quiet is not live.** The count reads each run as every other

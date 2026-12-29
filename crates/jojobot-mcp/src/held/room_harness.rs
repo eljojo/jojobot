@@ -13,7 +13,6 @@ impl Jojobot {
             serde_json::from_value(position).map_err(|error| error.to_string())?
         };
         let now = self.moment(None);
-        let now = now.map_err(|error| error.to_string())?;
         let things = now.listed(None);
         let mut wanted: Vec<Held> = things
             .into_iter()
@@ -33,11 +32,11 @@ impl Jojobot {
         let mut current = Vec::with_capacity(wanted.len());
         let mut notices = Vec::new();
         for what in wanted {
-            let stand = readable(&what, stands(&now, &what))
+            let stand = stands(&now, &what)
                 .ok_or_else(|| format!("the observed version of {what:?} could not be read"))?;
             match previous.iter().find(|(held, _)| held == &what) {
                 Some((_, was)) if was != &stand => {
-                    let notice = readable(&what, news_of(&now, &what, was, &stand, ""));
+                    let notice = news_of(&now, &what, was, &stand, "");
                     notices.extend(notice.map(|notice| (what.clone(), notice)));
                 }
                 None if !starting => {

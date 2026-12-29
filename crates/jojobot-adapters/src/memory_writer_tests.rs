@@ -1,12 +1,10 @@
-//! **The memory verbs of the writer over the log**: damage a loop of merges leaves, the
-//! draw of a badge, and who a claim names as its writer after a merge.
+//! **The memory verbs of the writer over the log**: the draw of a badge, and who a claim names as its writer after a merge.
 
 use crate::dolt::migrate;
 use crate::testing::shared_database;
 use jiff::civil::date;
 use jojobot_domain::memory::{
-    Edge, EdgeShape, EntityId, FactAddress, FactId, FactPatch, MemoryError, NewEntity, NewFact,
-    Provenance,
+    EntityId, FactAddress, FactId, FactPatch, NewEntity, NewFact, Provenance,
 };
 use jojobot_domain::testing::SaysNo;
 use jojobot_domain::testing::*;
@@ -69,196 +67,6 @@ fn state_patch(mut patch: FactPatch) -> FactPatch {
 }
 
 mod merge_numbering;
-
-#[tokio::test]
-async fn a_pointer_into_a_loop_of_merged_things_is_an_error_and_not_an_answer() {
-    let merged = LoopWorld::make().await;
-    assert!(
-        merged.harness.reads.recall(&merged.pointing).is_ok(),
-        "the read answers while the merges end"
-    );
-
-    merged.event(&merged.survivor, &merged.folded).await;
-
-    let pointing = merged.harness.reads.recall(&merged.pointing);
-    let what = damage_of(pointing, "a pointer into a loop is damage");
-    assert!(
-        what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
-        "the loop names its things: {what}"
-    );
-}
-
-#[tokio::test]
-async fn things_folded_into_each_other_are_damage_and_not_an_empty_thing() {
-    let merged = LoopWorld::make().await;
-    let held = merged
-        .harness
-        .reads
-        .recall(&merged.survivor)
-        .expect("the survivor reads while the merges end");
-    assert!(!held.is_empty(), "the survivor holds its claims");
-
-    merged.event(&merged.survivor, &merged.folded).await;
-
-    let what = damage_of(
-        merged.harness.reads.recall(&merged.survivor),
-        "a pair folded into each other is damage",
-    );
-    assert!(
-        what.contains(merged.folded.as_str()) && what.contains(merged.survivor.as_str()),
-        "the loop names its things: {what}"
-    );
-}
-
-#[tokio::test]
-async fn a_loop_beneath_a_survivor_is_damage_naming_the_things_in_it() {
-    let merged = LoopWorld::make().await;
-    let held = merged
-        .harness
-        .reads
-        .recall(&merged.survivor)
-        .expect("the survivor reads while the merges end");
-    assert!(!held.is_empty(), "the survivor holds its claims");
-
-    merged.event(&merged.pointing, &merged.folded).await;
-    merged.event(&merged.folded, &merged.pointing).await;
-
-    let what = damage_of(
-        merged.harness.reads.recall(&merged.survivor),
-        "a loop beneath a survivor is damage",
-    );
-    assert!(
-        what.contains(merged.folded.as_str()) && what.contains(merged.pointing.as_str()),
-        "the loop names the things in it: {what}"
-    );
-    assert!(
-        !what.contains(merged.survivor.as_str()),
-        "and not the survivor, which is in none of it: {what}"
-    );
-}
-
-struct LoopWorld {
-    harness: crate::testing::log_harness::LogHarness,
-    survivor: EntityId,
-    folded: EntityId,
-    pointing: EntityId,
-}
-
-impl LoopWorld {
-    async fn make() -> Self {
-        let harness = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
-        let survivor = EntityId::person("person:homer");
-        let folded = EntityId::person("person:apu");
-        let pointing = EntityId("bot:moe".into());
-        for (handle, name) in [(&survivor, "Homer"), (&folded, "Apu"), (&pointing, "Moe")] {
-            harness
-                .writes
-                .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
-                .await
-                .expect("add")
-                .written()
-                .expect("allowed");
-        }
-        harness
-            .writes
-            .capture(build_new_fact(
-                survivor.clone(),
-                "keeps bees",
-                date(2026, 9, 1),
-            ))
-            .await
-            .expect("capture")
-            .written()
-            .expect("allowed");
-        let claim = harness
-            .writes
-            .capture(build_new_fact(
-                folded.clone(),
-                "runs the store",
-                date(2026, 9, 1),
-            ))
-            .await
-            .expect("capture")
-            .written()
-            .expect("allowed")
-            .address();
-        let mut pointer = build_new_fact(pointing.clone(), "knows the grocer", date(2026, 9, 1));
-        pointer.edge = Some(Edge::new(EdgeShape::Connection, folded.clone()));
-        pointer.refs = vec![folded.clone()];
-        pointer.derived_from = Some(claim.clone());
-        pointer.fields.insert("friend".into(), folded.to_string());
-        pointer.sets.insert("friend".into());
-        let address = harness
-            .writes
-            .capture(pointer)
-            .await
-            .expect("pointer")
-            .written()
-            .expect("allowed")
-            .address();
-        harness
-            .writes
-            .update_fact(
-                &address,
-                build_fact_patch().with_stands_for(Some(vec![claim])),
-                &EntityId("bot:sigma".into()),
-            )
-            .await
-            .expect("mark")
-            .written()
-            .expect("allowed");
-        harness
-            .writes
-            .merge(
-                &folded,
-                &survivor,
-                Some("filed twice"),
-                date(2026, 9, 2),
-                &EntityId(jojobot_domain::memory::ASSISTANT.into()),
-                Some("run-a"),
-            )
-            .await
-            .expect("the fold lands");
-        Self {
-            harness,
-            survivor,
-            folded,
-            pointing,
-        }
-    }
-
-    async fn event(&self, folded: &EntityId, survivor: &EntityId) {
-        use jojobot_domain::log::{Event, claims::ClaimEvent};
-        let (folded, survivor) = self.harness.read_claims(|state| {
-            (
-                state.wearer_of(folded.as_str()).expect("folded").clone(),
-                state
-                    .wearer_of(survivor.as_str())
-                    .expect("survivor")
-                    .clone(),
-            )
-        });
-        self.harness
-            .submit_events(vec![Event {
-                event_kind: String::new(),
-                meaning_version: 1,
-                actor: None,
-                run: None,
-                session_card: None,
-                request: None,
-                occurred_at: None,
-                written_at: Some(jiff::Timestamp::now()),
-                imported_source_time: None,
-                payload: ClaimEvent::ObjectsMerged {
-                    folded,
-                    survivor,
-                    records: vec![],
-                    writes: vec![],
-                },
-            }])
-            .await;
-    }
-}
 
 #[tokio::test]
 async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
@@ -449,10 +257,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
         "the draw must be asked again after each collision, not just once"
     );
 
-    let known = memory
-        .reads()
-        .list_entities(None)
-        .expect("the known rows read");
+    let known = memory.reads().list_entities(None);
     let landed = known
         .iter()
         .find(|e| e.id == second)
@@ -510,16 +315,6 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
         calls.load(std::sync::atomic::Ordering::SeqCst) >= 64,
         "giving up must mean every attempt was spent, not a premature bailout"
     );
-}
-
-/// **The account of stored damage in an answer**, or a failure of the test that says
-/// what came back instead. Damage is not an outage: it is its own error, and the
-/// outage's error is not it.
-fn damage_of<T: std::fmt::Debug>(answer: Result<T, MemoryError>, what_it_is: &str) -> String {
-    match answer {
-        Err(MemoryError::StoredDamage { what, .. }) => what,
-        other => panic!("{what_it_is}, and is answered as stored damage: {other:?}"),
-    }
 }
 
 /// **A thought dropped by a capture is archived by the session that captured**,

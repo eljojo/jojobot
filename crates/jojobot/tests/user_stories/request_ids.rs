@@ -572,10 +572,11 @@ async fn a_repeat_replays_no_beat_and_no_accounting() {
     assert_ne!(after_fresh, still, "a new write moves the beat's count");
 }
 
-/// **A spent id is not replayed once the log holds a claim this server cannot read**: the
-/// repeat is turned back and writes nothing.
+/// **A spent id answers its first receipt when the log holds a claim that this server cannot
+/// read**: that write landed before it, and the memory holds its receipt. A new write is turned
+/// back.
 #[tokio::test]
-async fn a_spent_id_is_not_replayed_once_a_claim_cannot_be_read() {
+async fn a_spent_id_answers_its_receipt_when_a_newer_claim_cannot_be_read() {
     use jojobot_domain::log::{BatchId, LogStore, Position, SealedBatch};
 
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -603,9 +604,10 @@ async fn a_spent_id_is_not_replayed_once_a_claim_cannot_be_read() {
     // The server learns of the batch at its next write, which the moved head turns back.
     s.refused("capture", capture("owns a radio", "r2")).await;
 
-    let repeat = s.refused("capture", capture("wears glasses", "r1")).await;
-    assert!(repeat.json().get("repeat").is_none(), "{}", repeat.raw());
-    repeat.says("could not read its log");
+    let repeat = s.call("capture", capture("wears glasses", "r1")).await;
+    assert_eq!(repeat.json()["repeat"], true, "{}", repeat.raw());
+    s.refused("capture", capture("owns a radio", "r2")).await;
+    assert_eq!(claims(&s).await, 1);
 }
 
 /// **A start takes no request id.** Sent twice with one id it gives a new key

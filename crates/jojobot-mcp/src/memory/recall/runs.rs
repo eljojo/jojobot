@@ -43,7 +43,7 @@ impl Show<'_> {
         let asked_of = |bot: &EntityId| under.as_ref().is_none_or(|under| under == bot);
         let (mut docs, mut others) = match of_runs {
             true => self.runs_of(asker),
-            false => self.weeks_for(asker)?,
+            false => self.weeks_for(asker),
         };
         // How many of its own the asker would read without the filters.
         let mut own = if of_runs { docs.len() } else { 0 };
@@ -132,12 +132,12 @@ impl Show<'_> {
             &Source {
                 row: &|at| {
                     let row = &docs[at].entity.as_ref().expect("a projected row").id;
-                    (row.clone(), Ok(self.run_row(&docs[at])))
+                    (row.clone(), self.run_row(&docs[at]))
                 },
                 withheld,
                 also_left_out: also_left_out.map(|(_, said)| said).collect(),
             },
-        )?;
+        );
         // A reader with no identity owns nothing, and the count is all it is told.
         parts.say(json!({
             "own_runs_excluded": (docs.is_empty() && own > 0).then_some(own),
@@ -181,7 +181,7 @@ impl Show<'_> {
     }
 
     /// The weeks the asker may read, and the bot and the handle of every other week.
-    fn weeks_for(&self, asker: Option<&EntityId>) -> Result<Owned, MemoryError> {
+    fn weeks_for(&self, asker: Option<&EntityId>) -> Owned {
         let view = self.now.view();
         let handle = |bot: &ObjectId| view.claims.called(bot);
         let mut readable = BTreeMap::new();
@@ -197,7 +197,7 @@ impl Show<'_> {
             let may = match readable.get(&owner) {
                 Some(may) => *may,
                 None => {
-                    let may = self.reads_the_weeks_of(asker, &owner)?;
+                    let may = self.reads_the_weeks_of(asker, &owner);
                     *readable.entry(owner.clone()).or_insert(may)
                 }
             };
@@ -207,27 +207,23 @@ impl Show<'_> {
             }
         }
         docs.sort_by(|a, b| a.doc_id.cmp(&b.doc_id));
-        Ok((docs, others))
+        (docs, others)
     }
 
-    fn reads_the_weeks_of(
-        &self,
-        asker: Option<&EntityId>,
-        owner: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        let Some(asker) = asker else { return Ok(false) };
+    fn reads_the_weeks_of(&self, asker: Option<&EntityId>, owner: &EntityId) -> bool {
+        let Some(asker) = asker else { return false };
         if asker == owner || is_the_assistant(asker) {
-            return Ok(true);
+            return true;
         }
         let mut chart = ChainWalk::from(owner);
         while let Some(at) = chart.at().cloned() {
             // A bot no record answers to is below nobody.
-            let Some(bot) = self.now.found(&at)? else {
-                return Ok(false);
+            let Some(bot) = self.now.found(&at) else {
+                return false;
             };
-            chart.step(bot.fields()?.get(REPORTS_TO).map(String::as_str));
+            chart.step(bot.fields().get(REPORTS_TO).map(String::as_str));
         }
-        Ok(chart.above().contains(asker))
+        chart.above().contains(asker)
     }
 
     /// A run or a week as the answer carries it.

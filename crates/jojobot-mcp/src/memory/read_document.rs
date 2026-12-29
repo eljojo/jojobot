@@ -62,10 +62,7 @@ impl Jojobot {
         };
         // **Resolved before the kind is judged**: a document that is a member of a
         // numbered collection is read by its number, as `recall` reads it.
-        let subject = match self.current_handle(&EntityId::person(&args.document)).await {
-            Ok(subject) => subject,
-            Err(e) => return memory_declined("read_document", e),
-        };
+        let subject = self.current_handle(&EntityId::person(&args.document)).await;
         if subject.kind() != Some(EntityKind::DOCUMENT) {
             return memory_declined(
                 "read_document",
@@ -95,18 +92,14 @@ impl Jojobot {
                 Err(e) => return memory_declined("read_document", e),
             },
         };
-        let thing = match self.reads.scan_entity(&subject) {
-            Ok(Some(scanned)) => scanned,
-            Ok(None) => {
-                return memory_declined(
-                    "read_document",
-                    MemoryError::UnknownEntity {
-                        attempted: subject.to_string(),
-                        nearest: Vec::new(),
-                    },
-                );
-            }
-            Err(e) => return memory_declined("read_document", e),
+        let Some(thing) = self.reads.scan_entity(&subject) else {
+            return memory_declined(
+                "read_document",
+                MemoryError::UnknownEntity {
+                    attempted: subject.to_string(),
+                    nearest: Vec::new(),
+                },
+            );
         };
         let live = live_sections(&facts);
         // Every record that is a section and is not live: archived on its own, or

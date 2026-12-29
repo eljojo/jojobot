@@ -325,10 +325,7 @@ async fn recall(call: Call) -> Answer {
         Ok(refused) => refusal(&refused),
         Err(error) => mistaken(error),
     };
-    let now = match handler.moment(None) {
-        Ok(now) => now,
-        Err(error) => return unavailable(error),
-    };
+    let now = handler.moment(None);
     // **A kind or a key filter that does not read is a mistake in the input**, like an argument of
     // the wrong type, and no refusal of the question.
     let kind = args.kind.as_deref();
@@ -363,9 +360,6 @@ async fn recall(call: Call) -> Answer {
     if let Some(marker) = crate::memory::left_out::ready_left_out(view.ready_left_out, None) {
         body["ready_left_out"] = marker;
     }
-    if !view.unreadable.is_empty() {
-        body["unreadable"] = crate::memory::recall::unreadable_things_json(&view.unreadable);
-    }
     Answer::Done(body)
 }
 
@@ -378,10 +372,7 @@ async fn capture(call: Call) -> Answer {
     let handler = &call.handler;
     // **The kind the store holds now**, never the spelling the caller used.
     let subject = EntityId::person(&args.subject);
-    let kind = match handler.kind_now(&subject).await {
-        Ok(kind) => kind,
-        Err(e) => return unavailable(e),
-    };
+    let kind = handler.kind_now(&subject).await;
     let operation = Operation {
         name: "capture".into(),
         args_sent,
@@ -390,7 +381,7 @@ async fn capture(call: Call) -> Answer {
         to_operator: false,
         recipient: None,
         // **Read for a request only**: the status keys are the bound app's.
-        // A read that fails binds nobody, so a status write is refused.
+        // A thing that is not there binds nobody, so a status write is refused.
         bound_app: handler.reads.fields(&subject).ok().and_then(|held| {
             held.get(jojobot_domain::memory::bot_request::BOUND_APP)
                 .cloned()
@@ -525,7 +516,7 @@ async fn mailbox_counts(call: Call) -> Answer {
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let rows = call.handler.reads.mail(|post| {
+    let mut rows = call.handler.reads.mail(|post| {
         let row = |owner| {
             let held = post.count(owner);
             BoxWaiting {
@@ -540,10 +531,6 @@ async fn mailbox_counts(call: Call) -> Answer {
             .filter(|row| row.bot.starts_with("bot:"))
             .collect::<Vec<_>>()
     });
-    let mut rows = match rows {
-        Ok(rows) => rows,
-        Err(e) => return unavailable(e),
-    };
     rows.sort_by(|a, b| a.bot.cmp(&b.bot));
     done(&BoxesWaiting { boxes: rows })
 }

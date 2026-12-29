@@ -457,14 +457,10 @@ mod tests {
             .map(|(verb, _, _)| verb)
             .collect();
         assert_eq!(landed, ["journal", "recall", "search"]);
-        let counted_for: Vec<bool> = world
-            .reads
-            .over(|view| {
-                let stays = view.claims.resolve(marge.as_str()).cloned();
-                let calls = view.sessions.calls();
-                calls.map(|((bot, ..), _)| *bot == stays).collect()
-            })
-            .expect("the runs are read");
+        let now = world.reads.now();
+        let stays = now.claims.resolve(marge.as_str()).cloned();
+        let calls = now.sessions.calls();
+        let counted_for: Vec<bool> = calls.map(|((bot, ..), _)| *bot == stays).collect();
         assert_eq!(
             counted_for,
             [true, true, true],

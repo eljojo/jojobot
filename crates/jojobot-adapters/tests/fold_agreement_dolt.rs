@@ -472,7 +472,7 @@ mod driver {
                 format!("{:?}", memory.declared_types()),
             ),
         ];
-        for entity in memory.list_entities(None).unwrap_or_default() {
+        for entity in memory.list_entities(None) {
             let thing = entity.id.to_string();
             reads.push((
                 "recall",

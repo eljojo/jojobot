@@ -382,12 +382,10 @@ async fn a_bare_id_under_a_declared_key_links_at_the_write() {
         )
         .await
         .expect("declare_type ok");
-    let alpha_badge = reads
-        .at(|state| {
-            let object = state.resolve(alpha.as_str()).expect("the target is held");
-            jojobot_domain::log::claims::lease_home::storage_key_in(state, object).to_string()
-        })
-        .expect("the target key reads");
+    let alpha_badge = reads.lent(|state| {
+        let object = state.resolve(alpha.as_str()).expect("the target is held");
+        jojobot_domain::log::claims::lease_home::storage_key_in(state, object).to_string()
+    });
     let held = writes
         .capture(
             build_new_fact(holder.clone(), "names a thing by its id", date(2026, 8, 1))
@@ -421,20 +419,17 @@ async fn the_link_contract_runs_on_the_real_store() {
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let store = world.port();
     memory::link_at_write::run_all_link_at_write(&store).await;
-    let mut former: Vec<String> = store
-        .reads()
-        .at(|state| {
-            let member = state
-                .resolve("person:contract-typed-renamed-again")
-                .expect("the renamed member is held");
-            state
-                .former_handles()
-                .into_iter()
-                .filter(|former| former.badge == member.0)
-                .map(|former| former.former.to_string())
-                .collect()
-        })
-        .expect("the historical handles read");
+    let mut former: Vec<String> = store.reads().lent(|state| {
+        let member = state
+            .resolve("person:contract-typed-renamed-again")
+            .expect("the renamed member is held");
+        state
+            .former_handles()
+            .into_iter()
+            .filter(|former| former.badge == member.0)
+            .map(|former| former.former.to_string())
+            .collect()
+    });
     former.sort();
     assert_eq!(
         former,

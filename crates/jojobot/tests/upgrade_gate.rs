@@ -1607,7 +1607,7 @@ struct LoggedLedger {
 async fn the_object_id_of_a_bot(pool: &sqlx::MySqlPool, git_ref: &str) -> String {
     let writer = jojobot_adapters::testing::writer_over(pool).await;
     let reads = writer.clone().reads();
-    let scan = reads.scan().expect("the recorded State scans");
+    let scan = reads.scan();
     let bot = scan
         .iter()
         .filter_map(|doc| doc.entity.as_ref())
@@ -1616,8 +1616,7 @@ async fn the_object_id_of_a_bot(pool: &sqlx::MySqlPool, git_ref: &str) -> String
         .min()
         .unwrap_or_else(|| panic!("the store recorded at {git_ref} holds a bot"));
     let object = reads
-        .at(|state| state.resolve(&bot).map(|object| object.0.clone()))
-        .expect("the State reads")
+        .lent(|state| state.resolve(&bot).map(|object| object.0.clone()))
         .unwrap_or_else(|| panic!("the bot {bot} has an object id at {git_ref}"));
     writer.drain().await;
     drop(writer);
@@ -1695,8 +1694,7 @@ async fn assert_the_log_alone_answers_the_old_ledger(
         let id = RequestId::parse(id).expect("a good id");
         let id = jojobot_domain::log::RequestId(id.as_str().into());
         let at = jiff::Timestamp::now();
-        let held = reads.over(|view| view.ledger.lookup(&bot, &id, at).cloned());
-        held.expect("the ledger reads")
+        reads.now().ledger.lookup(&bot, &id, at).cloned()
     };
     let (badge, expected) = &before.planted;
     let planted = kept(badge, PLANTED_RECEIPT_ID);

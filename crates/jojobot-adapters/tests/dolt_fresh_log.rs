@@ -90,7 +90,7 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
         .expect("the write answers")
         .written()
         .expect("nothing blocks it");
-    let listed = world.reads.list_entities(None).expect("the State answers");
+    let listed = world.reads.list_entities(None);
     assert!(
         listed.iter().any(|entity| entity.id == homer),
         "the State lists what was written: {listed:?}"

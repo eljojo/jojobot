@@ -85,29 +85,23 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .written()
         .expect("not blocked");
 
-    let (key, claimed_in_state) = memory
-        .reads
-        .at(|state| {
-            let object = state.resolve(role.as_str()).expect("the role is held");
-            (
-                jojobot_domain::log::claims::lease_home::storage_key_in(state, object),
-                state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone(),
-            )
-        })
-        .expect("the State reads");
+    let (key, claimed_in_state) = memory.reads.lent(|state| {
+        let object = state.resolve(role.as_str()).expect("the role is held");
+        (
+            jojobot_domain::log::claims::lease_home::storage_key_in(state, object),
+            state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone(),
+        )
+    });
     assert_eq!(claimed_in_state, claimed.to_string());
     memory
         .home
         .keep(&key, &renewed_at.to_string())
         .await
         .expect("the heartbeat home keeps the renewal");
-    let still_claimed = memory
-        .reads
-        .at(|state| {
-            let object = state.resolve(role.as_str()).expect("the role is held");
-            state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone()
-        })
-        .expect("the State reads without loading the home");
+    let still_claimed = memory.reads.lent(|state| {
+        let object = state.resolve(role.as_str()).expect("the role is held");
+        state.fields(object, &state.declared_types_shared())[ROLE_CLAIMED_AT].clone()
+    });
     assert_eq!(
         still_claimed,
         claimed.to_string(),
@@ -125,13 +119,10 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         rival.says_no("RoleTaken", &[]),
         "the rival took a role whose holder renewed minutes ago: {rival:?}"
     );
-    let held = memory
-        .reads
-        .at(|state| {
-            let object = state.resolve(role.as_str()).expect("the role is held");
-            state.fields(object, &state.declared_types_shared())[ROLE_HOLDER].clone()
-        })
-        .expect("the State reads");
+    let held = memory.reads.lent(|state| {
+        let object = state.resolve(role.as_str()).expect("the role is held");
+        state.fields(object, &state.declared_types_shared())[ROLE_HOLDER].clone()
+    });
     assert_eq!(held, "delta", "a refused claim lands nothing");
     memory
         .home
@@ -281,16 +272,13 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
         .expect("not blocked");
     // The renewal an older build left in the heartbeat home, filed under the role's key.
     let key: String = {
-        let object_key = before
-            .reads
-            .at(|state| {
-                let object = state
-                    .resolve(role.as_str())
-                    .expect("the State holds the role")
-                    .clone();
-                jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
-            })
-            .expect("the State is read");
+        let object_key = before.reads.lent(|state| {
+            let object = state
+                .resolve(role.as_str())
+                .expect("the State holds the role")
+                .clone();
+            jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
+        });
         object_key.as_str().to_string()
     };
     // Stamped now, after the claim was written: the State serves a renewal only when it
@@ -389,10 +377,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("the renewal lands");
     assert!(renewed.written().is_some(), "the renewal was blocked");
     let (_, kept_at) = kept_on_the_home(&memory, &role).await;
-    let moment = memory
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let moment = memory.reads.moment(jiff::Timestamp::now(), None);
     assert_eq!(
         moment
             .thing(&role)
@@ -567,16 +552,13 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_appending() {
         .written()
         .expect("not blocked");
     let key: String = {
-        let object_key = memory
-            .reads
-            .at(|state| {
-                let object = state
-                    .resolve(role.as_str())
-                    .expect("the State holds the role")
-                    .clone();
-                jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
-            })
-            .expect("the State is read");
+        let object_key = memory.reads.lent(|state| {
+            let object = state
+                .resolve(role.as_str())
+                .expect("the State holds the role")
+                .clone();
+            jojobot_domain::log::claims::lease_home::storage_key_in(state, &object)
+        });
         object_key.as_str().to_string()
     };
     let logged = || async {

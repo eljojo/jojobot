@@ -60,7 +60,6 @@ pub struct UpdateEntityArgs {
     /// the operator's own word behind a key, write it with `capture`.
     /// Setting `status` to `now` on work your bot owns also points your bot's
     /// `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// **Mark the thing reviewed, and change nothing else.** Only the bot
@@ -1001,61 +1000,6 @@ mod tests {
                 "gamma's older record was rewritten in place behind marge's newer one"
             );
         }
-    }
-
-    /// **A failed read while a repeated set looks for its own record appends, and the
-    /// value is still the one set.** The borrow of this bot's own "Set ... on" record
-    /// is an economy (rule 396), so a read that fails answers "no record to rewrite"
-    /// and the write appends a record of its own: the thing reads the same either
-    /// way, and no receipt claim depends on the choice, so nothing is named
-    /// unchecked. Each read fails once in turn; the new value stands after every one.
-    #[tokio::test]
-    async fn a_failed_read_while_a_repeated_set_looks_for_its_record_still_sets_the_value() {
-        let (mut landed_through_a_failure, mut refused) = (0, 0);
-        for failing in 0..40 {
-            let (healthy, blind, reads) =
-                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
-            let sid = writing_as(&healthy);
-            ensure(&healthy, "person:alpha").await;
-            let set = |value: &str| {
-                with_args(
-                    serde_json::from_value(serde_json::json!({"handle": "person:alpha"}))
-                        .expect("arguments"),
-                    json!({"handle": "person:alpha","sets": {"mood": value.to_string()},"sid": sid.clone()}),
-                )
-            };
-            healthy
-                .call("update_entity", set("calm"))
-                .await
-                .expect("the first set lands");
-            let answered = blind.call("update_entity", set("restless")).await;
-            let mood = fields_of(&healthy, "person:alpha").await["mood"].clone();
-            // The read counter passed the failing index: the injected failure happened.
-            let injected = reads.load(std::sync::atomic::Ordering::SeqCst) > failing;
-            let answered = answered
-                .ok()
-                .is_some_and(|answer| json_of(&answer)["status"] != "blocked");
-            if answered {
-                landed_through_a_failure += usize::from(injected);
-                assert_eq!(
-                    mood, "restless",
-                    "read {failing} failed and the value was not set"
-                );
-            } else {
-                refused += 1;
-                assert_eq!(
-                    mood, "calm",
-                    "read {failing} refused the call and wrote anyway"
-                );
-            }
-        }
-        // A sweep in which no injected failure landed would prove nothing about the
-        // borrow: the failures that refuse are the guards', and are checked above to
-        // leave the old value.
-        assert!(
-            landed_through_a_failure > 0,
-            "no injected failure let the set land: {refused} refusals"
-        );
     }
 }
 

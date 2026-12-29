@@ -664,9 +664,8 @@ pub struct State {
     versions: SharedMap<ObjectId, SharedList<ObjectVersion>>,
     /// Every object folded into each survivor, at any depth.
     folded_under: SharedMap<ObjectId, BTreeSet<ObjectId>>,
-    /// The end of the chain of each merge that would have closed a loop, and the
-    /// things that merge named. The merge is not applied, and a read of everything
-    /// under that end is the damage a person repairs.
+    /// The things of each loop of merges, under every one of them. Nobody can say what they
+    /// became, so none of them is folded into another, and a person has to repair them.
     merge_damage: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     version_seq: u64,
     /// Every numbered merge, in the order they were made.
@@ -1378,6 +1377,32 @@ impl State {
         }
     }
 
+    /// **Each thing of a loop of merges stands for itself.** No verb closes a loop, so it is damage
+    /// in the store: each of its things forwards to nothing from here on, keeps what it holds now,
+    /// and is marked with the others. A thing folded into one of them stays folded into that one,
+    /// and a thing filed under one of them is under that one alone.
+    fn stand_apart(&mut self, folded: &ObjectId, survivor: &ObjectId) {
+        let end = self.survivor(folded).clone();
+        let (mut looped, mut at) = (BTreeSet::from([folded.clone()]), survivor);
+        while looped.insert(at.clone()) {
+            at = self.redirects.get(at).expect("the way back is closed");
+        }
+        for thing in &looped {
+            self.redirects.remove(thing);
+            self.merge_damage.insert(thing.clone(), looped.clone());
+            self.relist(thing);
+        }
+        let under = self.folded_under.remove(&end).unwrap_or_default();
+        for thing in under.difference(&looped) {
+            let into = self.survivor(thing).clone();
+            self.folded_under
+                .entry(into)
+                .or_default()
+                .insert(thing.clone());
+        }
+        self.file_children_apart(&end);
+    }
+
     fn merge(
         &mut self,
         folded: &ObjectId,
@@ -1390,12 +1415,9 @@ impl State {
         // A repeated assignment can relabel a claim without closing a cycle.
         // Only a target chain that reaches the folded identity closes one.
         if self.folded_through(survivor, folded) {
-            // The merge is damage in the store: no verb makes one. The end of the
-            // chain is marked, and every read under it is the store's to answer.
-            let end = self.survivor(folded).clone();
-            let named = self.merge_damage.entry(end).or_default();
-            named.insert(folded.clone());
-            named.insert(survivor.clone());
+            return self.stand_apart(folded, survivor);
+        }
+        if self.merge_damage.contains_key(folded) {
             return;
         }
         // **The survivor is the end of its own chain.** A mark that folds into a thing
@@ -1578,7 +1600,7 @@ impl State {
         self.folded_under.get(survivor).into_iter().flatten()
     }
 
-    /// The object an identity stands for now: itself, or its merge survivor.
+    /// **The object an identity stands for now**: itself, or its merge survivor.
     pub fn survivor<'a>(&'a self, object: &'a ObjectId) -> &'a ObjectId {
         let mut at = object;
         while let Some(next) = self.redirects.get(at) {
@@ -1976,7 +1998,7 @@ mod reads_handle;
 mod who;
 mod writes_handle;
 pub use moment::{Among, Dropped, LeftOut, Moment, Passes, Picked, Reached, Thing, Unlicensed};
-pub use reads::Written;
+pub use reads::{MERGE_LOOP, Written};
 pub use reads_handle::{ClaimHeld, EntityHeld, Reads};
 #[cfg(any(test, feature = "testing"))]
 pub use writes_handle::tried;

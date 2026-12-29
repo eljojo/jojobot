@@ -170,9 +170,7 @@ fn a_browse_looks_at_every_thing_once_and_builds_only_what_it_returns() {
     let state = a_state_of_the_calibration_size();
 
     State::reset_folds_counted();
-    let calm = state
-        .keys_holding("mood", &Test::Equals("calm".to_string()), None)
-        .unwrap();
+    let calm = state.keys_holding("mood", &Test::Equals("calm".to_string()), None);
     assert_eq!(calm.len(), THINGS / 2, "half the things are calm");
     assert_eq!(
         costs(),

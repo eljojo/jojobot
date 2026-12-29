@@ -12,7 +12,6 @@ async fn room() -> Jojobot {
         handler
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .expect("bots")
             .iter()
             .any(|bot| bot.id.as_str() == "bot:assistant")
     );
@@ -305,7 +304,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
 async fn room_harness_refuses_a_session_and_every_verb_that_is_not_an_observation() {
     let handler = room().await;
     let grader = Harness::new(handler.clone());
-    let things = || async { handler.reads.list_entities(None).expect("things").len() };
+    let things = || async { handler.reads.list_entities(None).len() };
     let before = things().await;
     for (verb, arguments) in [
         (

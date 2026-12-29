@@ -173,9 +173,7 @@ impl Jojobot {
             *under_its_maker = new.parent.is_none() && !at_the_root;
             // A new bot is on every other bot's start, so each is weighed before and after.
             if new.id.kind() == Some(EntityKind::BOT) {
-                let now = self.moment(None);
-                let now = now.map_err(|unread| call.declined(unread))?;
-                floors = Some(self.boot_floors_of_bots(&now, &call.reads));
+                floors = Some(self.boot_floors_of_bots(&self.moment(None)));
             }
         }
         let me = self.clone();
@@ -245,11 +243,9 @@ impl Jojobot {
             *near = declared_near.map(|near| EntityId(near.to_string()));
             *app = by.app_stamp.cloned();
         }
-        let (me, reads) = (self.clone(), Default::default());
+        let me = self.clone();
         let decide = move |turn: &mut Turn<'_>| me.changed_thing(turn, asked);
-        let made = self
-            .in_a_turn_by(by.actor.clone(), None, reads, decide)
-            .await;
+        let made = self.in_a_turn_by(by.actor.clone(), None, decide).await;
         made.map_err(|refused| refused.halt("add_entity", None))
     }
 
@@ -279,10 +275,6 @@ impl Jojobot {
             return Err(refused.into());
         }
         let bot = turn.bot().cloned();
-        // A failed read says nothing about the calling bot, so it refuses the creation.
-        if let (Act::Make { .. }, Some(maker)) = (&act, &bot) {
-            scan(&was, maker)?;
-        }
         let dropped = Self::drop_read_keys(&was, &thing, None, [&mut sets], &mut Vec::new())?;
         self.refuses_a_key_of_ours(&thing, &was, &sets, &[])?;
         // A key the caller copied from a read is no setting, so each is judged without it.
@@ -298,7 +290,7 @@ impl Jojobot {
         if matches!(act, Act::Make { .. }) {
             jojobot_domain::memory::validate_fields(&sets)?;
         }
-        let before = scan(&was, &thing)?;
+        let before = was.page_of(&thing, true);
         let (mut placed, mut app) = (false, None);
         let making = matches!(act, Act::Make { .. });
         let (entity, relabels) = match act {
@@ -406,7 +398,7 @@ impl Jojobot {
         let over = |record: &&RecordId| turn.now.claim_history(record).len() > 1;
         let revised = fact.as_ref().zip(record.as_ref().filter(over));
         let revised = revised.map(|(fact, at)| tells_the_revision(turn, fact, at, &mut body));
-        let mut changed = Changed::of_thing(before.as_ref(), scan(&turn.now, &entity.id)?.as_ref());
+        let mut changed = moved_on(before.as_ref(), &turn.now, &entity.id);
         if let Some(name) = body.get("mailbox").and_then(Value::as_str) {
             changed = changed.and(Changed::created_for(name, crate::changed::MAILBOX));
         }
@@ -552,7 +544,7 @@ impl Jojobot {
             let mut changed = Changed::default();
             for named in &handles {
                 let named = EntityId::person(named);
-                let change = changing(turn, &named, Unread::Refuses, |turn, thing| {
+                let change = changing(turn, &named, |turn, thing| {
                     let thing = turn.thing(thing)?.id;
                     mark_reviewed(turn, &thing, None, stamp.clone(), today)?;
                     Ok((thing, ()))
@@ -627,8 +619,7 @@ impl Landed<'_> {
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let fitted = before.into_iter().filter(|(_, was)| *was <= budget);
         let fitted: std::collections::BTreeSet<_> = fitted.map(|(bot, _)| bot).collect();
-        let (me, reads) = (self.call.server, &self.call.reads);
-        let now = me.boot_floors_of_bots(&self.now, reads).into_iter();
+        let now = self.call.server.boot_floors_of_bots(&self.now).into_iter();
         let over = now.filter(|(bot, now)| *now > budget && fitted.contains(bot));
         let over: Vec<_> = over
             .map(|(bot, now)| json!({"bot": bot.as_str(), "floor": now, "over": now - budget}))
@@ -649,14 +640,6 @@ const PUSHES_OVER: &str = "this bot is created and stays. Each bot named carries
 const AN_APP_SETS_A_KEY: &str = "A creation by an app sets at least one key, because the app's mark is \
     written with the first claim. Send `sets` with a key the grant allows.";
 
-/// What a call does with a thing it cannot read for its receipt.
-pub(super) enum Unread {
-    /// The call is refused.
-    Refuses,
-    /// The call goes on, and the receipt says what changed was not read.
-    IsSaid,
-}
-
 pub(super) struct Changing<T> {
     pub(super) done: T,
     pub(super) changed: Changed,
@@ -670,30 +653,21 @@ pub(super) struct Changing<T> {
 pub(super) fn changing<T>(
     turn: &mut Turn<'_>,
     handle: &EntityId,
-    unread: Unread,
     act: impl FnOnce(&mut Turn<'_>, &EntityId) -> Result<(EntityId, T), Refused>,
 ) -> Result<Changing<T>, Refused> {
     let thing = member(&turn.now, handle)?;
     if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&thing) {
         return Err(refused.into());
     }
-    let read = |state: &State, thing: &EntityId| match (scan(state, thing), &unread) {
-        (Ok(held), _) => Ok(Some(held)),
-        (Err(refused), Unread::Refuses) => Err(refused),
-        (Err(_), Unread::IsSaid) => Ok(None),
-    };
-    let before = read(&turn.now, &thing)?;
+    let before = turn.now.page_of(&thing, true);
     let (wears, done) = act(turn, &thing)?;
-    let after = read(&turn.now, &wears)?;
-    let changed = match (&before, &after) {
-        (Some(before), Some(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
-        _ => Changed::not_read(),
-    };
+    let changed = moved_on(before.as_ref(), &turn.now, &wears);
+    let after = turn.now.page_of(&wears, true);
     Ok(Changing {
         done,
         changed,
-        before: before.flatten(),
-        after: after.flatten(),
+        before,
+        after,
     })
 }
 

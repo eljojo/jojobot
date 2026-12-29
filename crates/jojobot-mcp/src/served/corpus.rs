@@ -433,12 +433,6 @@ async fn teachings(doc: &mut Doc) {
         "text",
         &sentence_per_line(&empty_shipped_type_teaching("trip")),
     );
-    doc.text(
-        3,
-        "Search with an unreadable token-saving setting",
-        "text",
-        crate::settings::SETTING_UNREADABLE,
-    );
     // The search caveats ride once per session and wording.
     let handler = crate::harness::handler();
     for (title, key, args) in [

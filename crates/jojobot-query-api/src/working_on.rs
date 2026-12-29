@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::{Moment, Thing};
-use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, MemoryError, kinds};
+use jojobot_domain::memory::{EntityId, EntityKind, FieldWrite, kinds};
 
 /// One time a bot said what it was working on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,26 +19,16 @@ pub struct Declaration {
     pub live: bool,
 }
 
-/// **Every declaration that points at one of `things`**, and the bots whose words could not be
-/// read, so nobody takes a short list for a whole one.
-pub fn declarations(
-    now: &Moment,
-    things: &BTreeSet<ObjectId>,
-) -> Result<(Vec<Declaration>, Vec<EntityId>), MemoryError> {
-    let (mut unread, mut found) = (Vec::new(), Vec::new());
-    for bot in now.all_of(EntityKind::BOT) {
-        match bot.sound().and_then(|()| said_by(&bot, things)) {
-            Ok(said) => found.extend(said),
-            Err(_) => unread.push(bot.row.id),
-        }
-    }
-    Ok((found, unread))
+/// **Every declaration that points at one of `things`**.
+pub fn declarations(now: &Moment, things: &BTreeSet<ObjectId>) -> Vec<Declaration> {
+    let bots = now.all_of(EntityKind::BOT);
+    bots.iter().flat_map(|bot| said_by(bot, things)).collect()
 }
 
-fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declaration>, MemoryError> {
+fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Vec<Declaration> {
     let now = bot.now;
     let writes = bot.key_writes(kinds::WORKING_ON);
-    let live_on = bot.fields()?.remove(kinds::WORKING_ON);
+    let live_on = bot.fields().remove(kinds::WORKING_ON);
     let mut found = Vec::new();
     for (at, write) in writes.iter().enumerate() {
         let on = write.value.as_ref().and_then(|named| now.resolve(named));
@@ -48,7 +38,7 @@ fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declarati
         };
         let run = match &write.run {
             Some(run) => Some(run.clone()),
-            None => run_of_its_claim(now, &writes, at)?,
+            None => run_of_its_claim(now, &writes, at),
         };
         let run = run.and_then(|run| now.view().sessions.written(&run).ok());
         // A page links a run under its bot, so a run of another bot is no run of this one.
@@ -61,22 +51,15 @@ fn said_by(bot: &Thing<'_>, things: &BTreeSet<ObjectId>) -> Result<Vec<Declarati
             at: write.written_at,
         });
     }
-    Ok(found)
+    found
 }
 
 /// The run of a write kept without one, read off its claim when the two line up.
-fn run_of_its_claim(
-    now: &Moment,
-    writes: &[FieldWrite],
-    at: usize,
-) -> Result<Option<String>, MemoryError> {
+fn run_of_its_claim(now: &Moment, writes: &[FieldWrite], at: usize) -> Option<String> {
     let claim = &writes[0].fact;
-    let chain = now.wordings_at(claim)?;
+    let chain = now.wordings_at(claim).ok()?;
     let one_claim = writes.iter().all(|write| &write.fact == claim);
     let line_up = one_claim && chain.len() == writes.len();
-    Ok(chain
-        .into_iter()
-        .nth(at)
-        .filter(|_| line_up)
-        .and_then(|write| write.session))
+    let write = chain.into_iter().nth(at).filter(|_| line_up)?;
+    write.session
 }

@@ -73,7 +73,7 @@ async fn the_history_of_a_claim_with_no_mention_reads_no_roster() {
     }
 
     jojobot_domain::log::claims::State::reset_listings_examined();
-    harness.reads.list_entities(None).expect("the roster reads");
+    harness.reads.list_entities(None);
     assert!(jojobot_domain::log::claims::State::listings_examined() > 0);
     jojobot_domain::log::claims::State::reset_listings_examined();
     let chains = harness.reads.claim_histories(&plain).expect("histories");
@@ -160,20 +160,14 @@ async fn a_holder_query_serves_every_thing_from_the_state() {
         .expect("merged");
     let test = Test::NotEquals(String::new());
 
-    let held = harness
-        .reads
-        .keys_holding("agent", &test, None)
-        .expect("who holds");
+    let held = harness.reads.keys_holding("agent", &test, None);
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
     }
 
     // Replay has no row-field reader to fall back to for a role or a merged thing.
     let replay = LogHarness::boot_over(harness.log().clone(), &Default::default(), &[]).await;
-    let held = replay
-        .reads
-        .keys_holding("agent", &test, None)
-        .expect("a thing the State serves is not read from the store");
+    let held = replay.reads.keys_holding("agent", &test, None);
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
     }

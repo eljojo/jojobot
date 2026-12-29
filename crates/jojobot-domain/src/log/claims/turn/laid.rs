@@ -70,7 +70,7 @@ impl Laid {
             true,
         )?;
         let home = prepare::named(state, fact.subject.as_str())?;
-        state.readable(&home)?;
+        state.writable(&home)?;
         let edge = fact
             .edge
             .as_ref()
@@ -158,7 +158,7 @@ impl Laid {
         let gone = || prepare::patch::unknown_claim(state, &spelled);
         let held = state.record(&record).ok_or_else(gone)?;
         let home = state.survivor(&held.claim.home).clone();
-        state.readable(&home)?;
+        state.writable(&home)?;
         let before = state.fact(&record).ok_or_else(gone)?;
         let (handle, address) = (before.home.clone(), before.address());
         if by_caller {

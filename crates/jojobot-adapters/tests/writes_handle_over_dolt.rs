@@ -81,7 +81,7 @@ async fn merge_folds_one_thing_into_another() {
         .await
         .expect("merge");
     assert_eq!(merged.survivor.id, homer);
-    let listed = reads.list_entities(Some(EntityKind::PERSON)).expect("list");
+    let listed = reads.list_entities(Some(EntityKind::PERSON));
     assert!(
         listed
             .iter()

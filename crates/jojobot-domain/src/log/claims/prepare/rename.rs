@@ -144,6 +144,7 @@ pub fn prepare_rename(
     if state.is_supplied(&object) {
         return Err(memory::supplied_handle(from));
     }
+    state.writable(&object)?;
     if state.survivor(&object) != &object {
         let into = state
             .canonical_handle(&from.0)

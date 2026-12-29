@@ -213,10 +213,10 @@ fn a_survivor_is_named_each_folded_name_once() {
     assert_eq!(rows[0].aliases, ["Shared"], "no alias was moved");
 }
 
-/// **A merge that closes a loop folds nothing**: each thing is still listed, and the listing is
-/// the one the merges before it made.
+/// **A merge that closes a loop lists each thing as itself**, the one that was folded before it
+/// too, as if nothing had been merged.
 #[test]
-fn a_merge_that_closes_a_loop_changes_no_row_of_the_listing() {
+fn a_merge_that_closes_a_loop_lists_each_thing_as_itself() {
     let listed = |merges: Vec<Event<ClaimEvent>>| {
         let things = called("k1", "person:alpha", "Kept", &[])
             .into_iter()
@@ -228,7 +228,7 @@ fn a_merge_that_closes_a_loop_changes_no_row_of_the_listing() {
     assert_eq!(before.len(), 3);
     assert_eq!(before[2].folded_names, ["Spare"]);
     let after = listed(vec![merged("k2", "k3", &[]), merged("k3", "k2", &[])]);
-    assert_eq!(after, before);
+    assert_eq!(after, listed(Vec::new()));
 }
 
 fn claim_made(id: &str, label: &str, home: &str) -> Event<ClaimEvent> {
@@ -273,7 +273,7 @@ fn an_old_address_ends_where_the_state_serves_the_claim() {
             ]),
     );
     let filed = crate::memory::FactAddress::new(handle("person:beta"), FactId("f1".into()));
-    let now = state.address_now(&filed).expect("the thing can be read");
+    let now = state.address_now(&filed);
     assert_eq!(
         now.to_string(),
         "person:gamma#f7",
@@ -351,7 +351,7 @@ fn the_newest_of_two_merges_of_one_claim_says_where_it_went() {
         merged("k3", "k2", &[("k3/f1", "f7")]),
     ]);
     let filed = crate::memory::FactAddress::new(handle("person:gamma"), FactId("f1".into()));
-    let now = state.address_now(&filed).expect("the thing can be read");
+    let now = state.address_now(&filed);
     assert_eq!(now.to_string(), "person:beta#f7");
 }
 
@@ -365,7 +365,7 @@ fn a_claim_the_newest_merge_does_not_name_keeps_the_label_the_first_gave() {
         merged("k3", "k2", &[("k3/f1", "f7")]),
     ]);
     let filed = crate::memory::FactAddress::new(handle("person:gamma"), FactId("f2".into()));
-    let now = state.address_now(&filed).expect("the thing can be read");
+    let now = state.address_now(&filed);
     assert_eq!(now.to_string(), "person:alpha#f5");
 }
 

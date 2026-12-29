@@ -32,7 +32,7 @@ pub struct Begin {
 
 impl Runs {
     pub fn ask<T>(&self, read: impl FnOnce(&Memory) -> T) -> T {
-        self.reads.over(read).expect("the runs are read")
+        read(&self.reads.now())
     }
 
     /// Every run that wrote, whosever it is, newest first.

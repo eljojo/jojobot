@@ -40,14 +40,10 @@ pub(crate) async fn results(
         return pages::html(&shell::page("Search", "", &body));
     }
     let query = SearchQuery::text(asked);
-    let answered = queries.moment().and_then(|now| {
-        let found = now.search(&query)?;
-        Ok((now, found.hits))
-    });
-    let (now, hits) = match answered {
-        Ok(answered) => answered,
-        Err(err) => return pages::unreadable(err),
-    };
+    let now = queries.moment();
+    let hits = now
+        .search(&query)
+        .map_or_else(|_| Vec::new(), |found| found.hits);
     let mut rows = String::new();
     let mut not_listed = 0usize;
     for hit in &hits {

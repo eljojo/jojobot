@@ -93,7 +93,7 @@ async fn every_lesson_write_dropped(log: Arc<dyn LogStore>) {
     let world = LogHarness::bare_over_store(store.clone()).await;
     let (lessons, writer) = (world.lessons.clone(), world.writer());
     for (known, told) in [(false, true), (true, false)] {
-        assert_eq!(lessons.told("homer", "claims").unwrap(), known);
+        assert_eq!(lessons.told("homer", "claims"), known);
         store.hold_the_next();
         if told {
             // The caller has its answer while the log still holds back its own.
@@ -106,9 +106,9 @@ async fn every_lesson_write_dropped(log: Arc<dyn LogStore>) {
         }
         store.release.notify_one();
         writer.drain().await;
-        assert_eq!(lessons.told("homer", "claims").unwrap(), told);
+        assert_eq!(lessons.told("homer", "claims"), told);
         let replay = LogHarness::bare_over_store(log.clone()).await;
-        assert_eq!(replay.lessons.all().unwrap(), lessons.all().unwrap());
+        assert_eq!(replay.lessons.all(), lessons.all());
     }
 }
 

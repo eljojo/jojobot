@@ -19,8 +19,6 @@ use crate::memory::{
     types::{DeclaredType, Origin},
 };
 
-#[cfg(feature = "testing")]
-mod faults;
 mod held;
 #[cfg(any(test, feature = "testing"))]
 pub(super) mod testing;
@@ -34,10 +32,6 @@ pub struct Reads {
     keeper: Arc<dyn Keeper>,
     /// The index of every word the memory says. A question brings it level.
     pub(super) words: Arc<Index>,
-    /// What a case puts into a read. Compiled with the `testing` feature alone, so a
-    /// served build has neither the field nor the check.
-    #[cfg(feature = "testing")]
-    faults: faults::Faults,
 }
 
 impl Reads {
@@ -45,33 +39,7 @@ impl Reads {
         Reads {
             keeper,
             words: Default::default(),
-            #[cfg(feature = "testing")]
-            faults: Default::default(),
         }
-    }
-
-    /// The fault a case put into the read of this name about this thing.
-    #[inline]
-    fn asked(&self, _read: &'static str, _about: Option<&str>) -> Result<(), MemoryError> {
-        #[cfg(feature = "testing")]
-        self.faults.asked(_read, _about)?;
-        Ok(())
-    }
-
-    /// Check a named read before answering it from an already borrowed view.
-    pub fn check_read(&self, read: &'static str, about: Option<&str>) -> Result<(), MemoryError> {
-        self.asked(read, about)
-    }
-
-    /// One read of the State, by its name.
-    fn read<T>(
-        &self,
-        name: &'static str,
-        about: &str,
-        read: impl FnOnce(&State) -> Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
-        self.asked(name, Some(about))?;
-        self.lent(read)
     }
 
     /// The memory now.
@@ -79,111 +47,92 @@ impl Reads {
         self.keeper.now()
     }
 
-    /// **A read that cannot fail**, of the things.
+    /// A read of the things.
     pub fn lent<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         read(&self.now().claims)
     }
 
-    /// [`Reads::lent`], for a caller that hands an error on.
-    pub fn at<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        self.asked("memory", None)?;
-        Ok(self.lent(read))
-    }
-
     /// Read mail and the things it names at one moment.
-    pub fn mail<T>(&self, read: impl FnOnce(Post<'_>) -> T) -> Result<T, MemoryError> {
-        self.over(|now| read(now.into()))
-    }
-
-    /// [`Reads::at`], over the whole memory.
-    pub fn over<T>(&self, read: impl FnOnce(&Memory) -> T) -> Result<T, MemoryError> {
-        self.asked("memory", None)?;
-        Ok(read(&self.now()))
+    pub fn mail<T>(&self, read: impl FnOnce(Post<'_>) -> T) -> T {
+        read((&*self.now()).into())
     }
 
     /// **What a question finds in the words of the memory**, the best first, and how much of it
     /// there is.
     pub fn search(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
-        self.over(|view| self.words.at(view).0.page(view, query))?
+        let view = self.now();
+        self.words.at(&view).0.page(&view, query)
     }
 
     /// Read every word that was not read yet, so that the next question finds them read, and say
     /// how many texts that was.
-    pub fn read_words(&self) -> Result<usize, MemoryError> {
-        self.over(|view| self.words.at(view).1)
+    pub fn read_words(&self) -> usize {
+        self.words.at(&self.now()).1
     }
 
     /// Every document there is, those of folded things too, by handle.
-    pub fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
-        self.at(|state| {
-            let mut documents = Vec::new();
-            for object in state.objects.keys() {
-                state.readable(object)?;
-                documents.extend(state.document(object, true));
-            }
+    pub fn scan(&self) -> Vec<DocScan> {
+        self.lent(|state| {
+            let objects = state.objects.keys();
+            let mut documents: Vec<_> = objects
+                .filter_map(|object| state.document(object, true))
+                .collect();
             memory::mention::serve_read(state, &mut documents);
             documents.sort_by_cached_key(|page| page.entity.as_ref().map(|row| row.id.clone()));
-            Ok(documents)
-        })?
+            documents
+        })
     }
 
     /// **What a thing holds.**
     pub fn fields(&self, thing: &EntityId) -> Result<BTreeMap<String, String>, MemoryError> {
-        self.read("fields", &thing.0, |state| state.fields_of(thing))
+        self.lent(|state| state.fields_of(thing))
     }
 
     /// An absent instance carries no settings. Building near misses here
     /// would list every thing for suggestions no caller can see.
-    pub fn instance_fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
+    pub fn instance_fields(&self) -> BTreeMap<String, String> {
         let id = EntityId(memory::INSTANCE_RECORD.into());
-        self.read("fields", &id.0, |state| match state.resolved_object(&id) {
-            Some(object) => state.readable(object).map(|()| state.fields_read(object)),
-            None => Ok(BTreeMap::new()),
+        self.lent(|state| {
+            let object = state.resolved_object(&id);
+            object.map_or_else(BTreeMap::new, |object| state.fields_read(object))
         })
     }
 
-    /// One key of a thing as it is stored, `None` for a thing that is not there or cannot be read.
+    /// One key of a thing as it is stored, `None` for a thing that is not there.
     pub fn image_field(&self, thing: &EntityId, key: &str) -> Option<Option<String>> {
-        let read = self.read("image_field", &thing.0, |state| {
-            let object = state.resolved_object(thing);
-            let object = object.filter(|object| state.readable(object).is_ok());
-            let declared = state.declared_types_shared();
-            Ok(object.map(|object| state.fields(object, &declared).remove(key)))
-        });
-        read.ok().flatten()
+        self.lent(|state| {
+            let object = state.resolved_object(thing)?;
+            Some(
+                state
+                    .fields(object, &state.declared_types_shared())
+                    .remove(key),
+            )
+        })
     }
 
     /// The claims on a thing.
     pub fn recall(&self, thing: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        self.read("recall", &thing.0, |state| state.claims_of(thing))
+        self.lent(|state| state.claims_of(thing))
     }
 
     /// A thing's document. `None` for a name that is not the thing's own handle.
-    pub fn scan_entity(&self, thing: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-        self.read("scan_entity", &thing.0, |state| state.page_of(thing, true))
+    pub fn scan_entity(&self, thing: &EntityId) -> Option<DocScan> {
+        self.lent(|state| state.page_of(thing, true))
     }
 
     /// Every wording of one claim.
     pub fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
-        self.read("claim_history", &address.home.0, |state| {
-            state.wordings_at(address)
-        })
+        self.lent(|state| state.wordings_at(address))
     }
 
     /// Every stored thing, or every one of a kind.
-    pub fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
-        let about = kind.map_or("", |kind| kind.as_token());
-        self.read("list_entities", about, |state| Ok(state.listed(kind)))
+    pub fn list_entities(&self, kind: Option<EntityKind>) -> Vec<Entity> {
+        self.lent(|state| state.listed(kind))
     }
 
     /// The things whose key passes a test.
-    pub fn keys_holding(
-        &self,
-        key: &str,
-        test: &Test,
-        kind: Option<EntityKind>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| state.keys_holding(key, test, kind))?
+    pub fn keys_holding(&self, key: &str, test: &Test, kind: Option<EntityKind>) -> Vec<EntityId> {
+        self.lent(|state| state.keys_holding(key, test, kind))
     }
 
     /// **The declarations in force.**

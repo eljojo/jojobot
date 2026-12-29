@@ -62,7 +62,7 @@ async fn a_rename_and_a_merge_reach_the_next_listing_with_no_read_of_the_stores_
     rename(&harness.writes, &alpha, &lisa).await;
     merge(&harness.writes, &homer, &marge).await;
 
-    let listed = harness.reads.list_entities(None).expect("lists");
+    let listed = harness.reads.list_entities(None);
     let ids: Vec<&EntityId> = listed.iter().map(|row| &row.id).collect();
     assert!(ids.contains(&&lisa), "the renamed thing is listed: {ids:?}");
     assert!(!ids.contains(&&alpha), "the old handle is not: {ids:?}");

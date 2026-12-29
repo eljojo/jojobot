@@ -18,7 +18,7 @@ macro_rules! description {
             "Retracting a claim that is already archived is refused too, and says so, because",
             " the state you asked for is the state jojobot holds. An address that names no ",
             "claim is refused with the addresses that do exist. The receipt's `changed` lists",
-            " changes, or is `nothing` or `not_read`.",
+            " changes, or is `nothing`.",
         )
     };
 }

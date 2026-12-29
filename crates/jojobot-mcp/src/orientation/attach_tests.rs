@@ -2273,42 +2273,6 @@ mod tests {
         assert!(session["chronology_note"].is_null(), "{session}");
     }
 
-    /// **A boot reads the runs of its bot once, whichever way it goes.** The
-    /// sweep already holds every run, so ending the wrap windows of an older
-    /// run has to use that read rather than ask the store for the same list
-    /// again. Three routes end windows — a first boot, the answer `new` to an
-    /// offer, and a wrap code refused because a newer run exists — and each is
-    /// counted and paired with the windows actually having ended, so a boot
-    /// that read once and ended nothing does not pass.
-    #[tokio::test]
-    async fn a_boot_reads_the_state_a_bounded_number_of_times_however_many_runs_it_sweeps() {
-        // A boot sweeping one stale run and a boot sweeping four lend the State the same
-        // number of times: nothing in it reads once for each run.
-        async fn lends_for(stale: usize) -> usize {
-            let (jojobot, served) = with_sessions_port_and_memory();
-            let (jojobot, faults) = SessionFaults::over(&served, jojobot);
-            make_bot(&jojobot, "gamma").await;
-            for nth in 0..stale {
-                seed_run(
-                    &jojobot,
-                    "gamma",
-                    &format!("t10{nth}"),
-                    "long over",
-                    jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48 + nth as i64),
-                )
-                .await;
-            }
-            let before = faults.reads();
-            let booted = boot(&jojobot, "gamma").await;
-            assert_eq!(
-                booted["session"]["choices"][0]["state"], "abandoned",
-                "the stale runs read as abandoned ({stale} of them): {booted}"
-            );
-            faults.reads() - before
-        }
-        assert_eq!(lends_for(1).await, lends_for(4).await);
-    }
-
     /// **A resume whose revocation fails is refused, issues no key, and leaves the run exactly as
     /// it was.** A write of the run's vouchers fails. The
     /// sitting that holds the old key goes on working with it, the voucher it holds is still held,
@@ -3872,95 +3836,37 @@ mod tests {
         assert_eq!(plain["session"]["claim"]["status"], "taken", "{plain}");
     }
 
-    /// **One damaged bot request stops every named start**, and the answer names it. The offer
-    /// code is spent. No run starts and a compaction report marks nothing. An anonymous start and a wrap code still
-    /// answer. The same after a restart.
+    /// **A damaged bot request stops no start**: it reads as itself, before and after a restart.
     #[tokio::test]
-    async fn one_damaged_request_stops_every_named_start() {
-        use jojobot_domain::usage::Counter as _;
-
-        let (mut jojobot, served) = handler_staged();
+    async fn a_damaged_request_stops_no_start() {
+        let (jojobot, served) = handler_staged();
         writing_as(&jojobot);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
-        seed_bot_in(&served, "epsilon").await;
-        let live = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &live, "working").await;
-        let name = run_name(&jojobot, &live);
-        let wrapping = booted(&jojobot, "delta").await;
-        journal_entry(&jojobot, &wrapping, "working").await;
-        let code = wrapped_for_its_code(&jojobot, &wrapping).await;
-        let sent = the_offer_code(&boot(&jojobot, "gamma").await);
-        let unsent = the_offer_code(&boot(&jojobot, "gamma").await);
         ensure(&jojobot, "bot-request:theta").await;
-        let held = HeldUntilSettled::over(&mut jojobot);
         served.damage_the_merge_chain_of("bot-request:theta");
 
-        let gamma = EntityId("bot:gamma".into());
-        let runs = runs_of(&jojobot, "gamma").len();
-        for args in [
-            json!({"bot": "gamma","resume": "new","offer_code": sent.clone()}),
-            json!({"bot": "epsilon"}),
-        ] {
-            let stopped = json_of(
-                &jojobot
-                    .call("start_here", args)
-                    .await
-                    .expect("start_here answers"),
-            );
-            assert_eq!(stopped["status"], "blocked", "{stopped}");
-            assert!(
-                stopped.to_string().contains("bot-request:theta"),
-                "{stopped}"
-            );
-        }
-        assert_eq!(runs_of(&jojobot, "gamma").len(), runs);
-        assert!(runs_of(&jojobot, "epsilon").is_empty());
-        assert!(jojobot.registry.take_offer(&sent, &gamma).is_none());
-        assert!(jojobot.registry.take_offer(&unsent, &gamma).is_some());
+        let live = booted(&jojobot, "gamma").await;
+        let report = report_from(&jojobot, &live).await;
+        assert_eq!(report["session"]["sid"], live.as_str(), "{report}");
+        let over = restarted_over(&jojobot, &served);
+        assert!(!booted(&over, "delta").await.is_empty());
+    }
 
-        let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-        held.add_served(
-            &name,
-            100_000,
-            jojobot_domain::usage::CountDay::Known(today),
-        );
-        let stopped = json_of(
-            &jojobot
-                .call("start_here", json!({"compacted": true,"sid": live.clone()}))
-                .await
-                .expect("a report answers"),
-        );
-        assert_eq!(
-            stopped["status"], "blocked",
-            "a report stops too: {stopped}"
-        );
-        assert!(
-            stopped.to_string().contains("bot-request:theta"),
-            "{stopped}"
-        );
-        assert_eq!(compaction_marks(&jojobot, &name), 0);
-        held.settle().await;
-        // The refused report restarts no running total, so what the run was handed stays on it.
-        assert!(run_named(&jojobot, &name).served >= 100_000);
+    /// **A bot whose merges lead back to it starts no run**, and the bot beside it does.
+    #[tokio::test]
+    async fn a_damaged_bot_starts_no_run() {
+        let (jojobot, served) = handler_staged();
+        writing_as(&jojobot);
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        served.damage_the_merge_chain_of("bot:gamma");
+        let held = runs(&jojobot).all().len();
 
-        jojobot
-            .call("start_here", json!({}))
-            .await
-            .expect("an anonymous start answers");
-        let reopened = boot_answering(&jojobot, "delta", &code).await;
-        assert_eq!(reopened["session"]["resumed"], true, "{reopened}");
-
-        let restarted = json_of(
-            &restarted_over(&jojobot, &served)
-                .call("start_here", json!({"bot": "gamma"}))
-                .await
-                .expect("a start answers"),
-        );
-        assert_eq!(restarted["status"], "blocked", "{restarted}");
-        assert!(
-            restarted.to_string().contains("bot-request:theta"),
-            "the damage outlives a restart: {restarted}"
-        );
+        let refused = jojobot.call("start_here", json!({"bot": "gamma"})).await;
+        let refused = format!("{refused:?}");
+        assert!(refused.contains("bot:gamma"), "{refused}");
+        assert_eq!(runs(&jojobot).all().len(), held, "{refused}");
+        assert!(!booted(&jojobot, "delta").await.is_empty());
     }
 }

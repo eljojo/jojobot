@@ -283,13 +283,9 @@ async fn ensure_identity(
 ) -> Seeded {
     let id = EntityId(handle.to_string());
 
-    // **Read through the State, written through the port.** A read that fails is
-    // `Unreachable`, never a bot that is not there: seeding on it would write over a
-    // thing the State could not show.
-    match reads.list_entities(Some(EntityKind::BOT)) {
-        Ok(bots) if bots.iter().any(|bot| bot.id == id) => return Seeded::AlreadyThere,
-        Ok(_) => {}
-        Err(e) => return Seeded::Unreachable(e.to_string()),
+    let bots = reads.list_entities(Some(EntityKind::BOT));
+    if bots.iter().any(|bot| bot.id == id) {
+        return Seeded::AlreadyThere;
     }
 
     // A name near a shipped one is no question here: the software makes the handles it ships.
@@ -337,10 +333,9 @@ const SHIPPED_REASON: &str = "a handle the software ships, created by the softwa
 pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
     let id = EntityId(INSTANCE_RECORD.to_string());
 
-    match reads.list_entities(Some(EntityKind::TOPIC)) {
-        Ok(topics) if topics.iter().any(|t| t.id == id) => return Seeded::AlreadyThere,
-        Ok(_) => {}
-        Err(e) => return Seeded::Unreachable(e.to_string()),
+    let topics = reads.list_entities(Some(EntityKind::TOPIC));
+    if topics.iter().any(|topic| topic.id == id) {
+        return Seeded::AlreadyThere;
     }
     match writes
         .add_entity(NewEntity::new(id, "This instance", "jojobot"))
@@ -577,10 +572,7 @@ mod tests {
             Seeded::Created
         );
 
-        let bots = memory
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .expect("list ok");
+        let bots = memory.reads.list_entities(Some(EntityKind::BOT));
         assert_eq!(
             bots.iter().map(|b| b.id.to_string()).collect::<Vec<_>>(),
             vec!["bot:assistant".to_string()],
@@ -630,10 +622,7 @@ mod tests {
             Some(&Seeded::Created),
             "{seeded:?}"
         );
-        let bots = memory
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .expect("list ok");
+        let bots = memory.reads.list_entities(Some(EntityKind::BOT));
         assert!(bots.iter().any(|b| b.id == shipped), "the bot exists");
         let facts = memory.reads.recall(&shipped).expect("recall ok");
         assert!(
@@ -715,11 +704,7 @@ mod tests {
         );
         assert!(facts[0].content.contains("answers in one line"));
         assert_eq!(
-            memory
-                .reads
-                .list_entities(Some(EntityKind::BOT))
-                .expect("list ok")
-                .len(),
+            memory.reads.list_entities(Some(EntityKind::BOT)).len(),
             1,
             "and no second assistant was created beside it"
         );
@@ -735,10 +720,7 @@ mod tests {
         );
 
         let id = EntityId(INSTANCE_RECORD.to_string());
-        let held = memory
-            .reads
-            .list_entities(Some(EntityKind::TOPIC))
-            .expect("list ok");
+        let held = memory.reads.list_entities(Some(EntityKind::TOPIC));
         assert_eq!(held.iter().filter(|t| t.id == id).count(), 1, "{held:?}");
         assert!(
             memory.reads.fields(&id).expect("fields read").is_empty(),
@@ -784,10 +766,7 @@ mod tests {
             before,
             "what was written on the record survived the seed"
         );
-        let topics = memory
-            .reads
-            .list_entities(Some(EntityKind::TOPIC))
-            .expect("list ok");
+        let topics = memory.reads.list_entities(Some(EntityKind::TOPIC));
         assert_eq!(topics.len(), 1, "and no second record appeared: {topics:?}");
         assert_eq!(topics[0].name, "Our instance", "nor was it renamed");
     }
@@ -817,11 +796,7 @@ mod tests {
         };
         assert!(why.contains("topic:instance-2"), "{why}");
         assert_eq!(
-            memory
-                .reads
-                .list_entities(Some(EntityKind::TOPIC))
-                .expect("list ok")
-                .len(),
+            memory.reads.list_entities(Some(EntityKind::TOPIC)).len(),
             1,
             "nothing was written"
         );
@@ -874,12 +849,11 @@ mod tests {
             .expect("an empty store blocks nothing");
         let taken = memory
             .reads
-            .at(|state| {
+            .lent(|state| {
                 state
                     .resolve("topic:rules-springfield")
                     .map(|key| key.0.clone())
             })
-            .expect("the State")
             .expect("the thing has a key");
         let drawn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writes = writes_for(&memory).drawing(Arc::new(move || {
@@ -899,44 +873,5 @@ mod tests {
         .await;
 
         assert!(matches!(seeded, Seeded::Unreachable(_)), "{seeded:?}");
-    }
-
-    /// **A seed whose reads cannot be answered says so and writes nothing** (rule 130).
-    /// The State is the reader here: when its rail cannot answer, a bot or the instance
-    /// record that exists is not "missing", so seeding on it would write over what the
-    /// State could not show. Each is told as unreachable, and the store holds nothing
-    /// the seed made.
-    #[tokio::test]
-    async fn a_seed_over_reads_that_cannot_answer_is_unreachable_and_writes_nothing() {
-        let (memory, _) = ports();
-        let closed = memory
-            .reads
-            .clone()
-            .with_read_fault(|_| Err(MemoryError::Store("the rail is uncertain".into())));
-
-        assert!(
-            matches!(
-                ensure_default_identity(&writes_for(&memory), &closed).await,
-                Seeded::Unreachable(_)
-            ),
-            "a bot the State could not show is not a bot that is missing"
-        );
-        assert!(
-            matches!(
-                ensure_instance_record(&writes_for(&memory), &closed).await,
-                Seeded::Unreachable(_)
-            ),
-            "an instance record the State could not show is not a record that is missing"
-        );
-        for kind in [EntityKind::BOT, EntityKind::TOPIC] {
-            assert!(
-                memory
-                    .reads
-                    .list_entities(Some(kind))
-                    .expect("list ok")
-                    .is_empty(),
-                "the seed wrote a {kind:?} over reads that could not answer"
-            );
-        }
     }
 }

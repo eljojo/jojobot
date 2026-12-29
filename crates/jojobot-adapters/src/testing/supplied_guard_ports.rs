@@ -139,7 +139,6 @@ async fn the_creation_guard_screens_a_supplied_record_and_a_stored_thing_alike()
         assert!(
             over.reads
                 .list_entities(Some(kind))
-                .expect("a listing")
                 .iter()
                 .all(|entity| entity.id != near),
             "a blocked add writes nothing"

@@ -116,19 +116,14 @@ fn renamed_thing(
     let was = turn.now.clone();
     // A number names the member that holds it, and every other name is kept as sent.
     let from = member(&was, &request.from)?;
-    // A thing that cannot be read is renamed all the same, and the receipt says
-    // what moved on it was not read.
-    let before = scan(&was, &from).ok();
+    let before = was.page_of(&from, true);
     request.from = from.clone();
     let entity = turn
         .rename(&request)
         .map_err(|refused| not_renamed(&was, refused, &request, slot))?;
     let mailbox = (entity.kind == EntityKind::BOT)
         .then(|| jojobot_domain::mailbox::box_name(&entity.id).to_string());
-    let changed = match (before, scan(&turn.now, &entity.id)) {
-        (Some(before), Ok(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
-        _ => Changed::not_read(),
-    };
+    let changed = moved_on(before.as_ref(), &turn.now, &entity.id);
     let mut landed: Map<String, Value> = [("handle".to_string(), json!(entity.id.as_str()))]
         .into_iter()
         .collect();

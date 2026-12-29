@@ -22,7 +22,6 @@ async fn versions(memory: &Reads, thing: &EntityId) -> i64 {
 async fn is_archived(memory: &Reads, thing: &EntityId) -> bool {
     memory
         .list_entities(None)
-        .expect("the roster reads")
         .iter()
         .find(|entity| &entity.id == thing)
         .expect("the thing is on the roster")

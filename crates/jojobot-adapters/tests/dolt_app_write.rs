@@ -145,10 +145,7 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     let receipt: jojobot_domain::app::AppReceipt =
         serde_json::from_str(&landed).expect("a receipt");
     assert_eq!((receipt.handle, receipt.address), first_receipt);
-    let events = memory
-        .reads
-        .list_entities(Some(EntityKind::EVENT))
-        .expect("lists");
+    let events = memory.reads.list_entities(Some(EntityKind::EVENT));
     assert_eq!(events.len(), 1, "the repeat wrote no second event");
 
     memory
@@ -158,14 +155,7 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
         .expect("answered")
         .landed()
         .expect("a new attempt lands through the new writer");
-    assert_eq!(
-        memory
-            .reads
-            .list_entities(Some(EntityKind::EVENT))
-            .expect("lists")
-            .len(),
-        2
-    );
+    assert_eq!(memory.reads.list_entities(Some(EntityKind::EVENT)).len(), 2);
 }
 
 /// **Calls racing on one attempt land one event**, and every call is answered
@@ -227,10 +217,7 @@ async fn calls_racing_on_one_attempt_land_one_event() {
             receipts.iter().all(|r| r == &receipts[0]),
             "round {round}: every call got the one receipt: {receipts:?}"
         );
-        let events = memory
-            .reads
-            .list_entities(Some(EntityKind::EVENT))
-            .expect("lists");
+        let events = memory.reads.list_entities(Some(EntityKind::EVENT));
         assert_eq!(
             events.len(),
             round + 1,

@@ -1,8 +1,8 @@
 //! **Doubles that misbehave on purpose, over the sessions log.** One wrapper of the writer's
-//! port, as mail's: it counts the reads the State is lent for, can refuse to lend, and can
-//! refuse or fail a batch that holds one kind of event. No second store stands behind it.
+//! port, as mail's: it can refuse or fail a batch that holds one kind of event. No second store
+//! stands behind it.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::log::LogError;
@@ -87,9 +87,6 @@ pub(crate) fn writes_an_entry(event: &SessionEvent) -> bool {
 
 pub(crate) struct SessionFaults {
     inner: Arc<dyn Keeper>,
-    reads: AtomicUsize,
-    fail_at: AtomicUsize,
-    down: AtomicBool,
     /// A batch holding an event of this kind is refused whole; nothing lands.
     refusing: Mutex<Option<Kind>>,
     /// A batch holding an event of this kind lands, and the call is told it failed.
@@ -108,45 +105,13 @@ impl SessionFaults {
     pub(crate) fn over(served: &crate::harness::Served, jojobot: Jojobot) -> (Jojobot, Arc<Self>) {
         let faults = Arc::new(Self {
             inner: Arc::new(served.writer()),
-            reads: AtomicUsize::new(0),
-            fail_at: AtomicUsize::new(0),
-            down: AtomicBool::new(false),
             refusing: Mutex::new(None),
             landing_then_failing: Mutex::new(None),
             yielding: AtomicBool::new(false),
             parked: Mutex::new(None),
         });
         let port = faults.clone();
-        let read = faults.clone();
-        let reads = served.reads.clone().with_read_fault(move |_| read.read());
-        let jojobot = jojobot
-            .with_writes(served.over(|_| port).writes)
-            .with_reads(reads);
-        (jojobot, faults)
-    }
-
-    /// One read, counted, and failed when the case asked for that.
-    fn read(&self) -> Result<(), MemoryError> {
-        let n = self.reads.fetch_add(1, SeqCst) + 1;
-        if self.down.load(SeqCst) || self.fail_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
-            return Err(MemoryError::Store("the read fails".into()));
-        }
-        Ok(())
-    }
-
-    /// How many times the State has been read so far.
-    pub(crate) fn reads(&self) -> usize {
-        self.reads.load(SeqCst)
-    }
-
-    /// Fail the `n`th read from now, once.
-    pub(crate) fn fail_after_reads(&self, n: usize) {
-        self.fail_at.store(self.reads() + n, SeqCst);
-    }
-
-    /// Whether every read is refused.
-    pub(crate) fn read_down(&self, on: bool) {
-        self.down.store(on, SeqCst);
+        (jojobot.with_writes(served.over(|_| port).writes), faults)
     }
 
     /// Refuse every batch that holds an event this picks out.
@@ -234,36 +199,6 @@ mod tests {
     use super::*;
     use crate::harness::make_bot;
     use crate::session::testing::*;
-
-    /// **The wrapper counts the reads the State is lent for, refuses the one it is told to,
-    /// and refuses all of them while it is down.** Each is asserted beside the read that goes
-    /// through, so a wrapper that refuses everything or nothing fails here.
-    #[tokio::test]
-    async fn the_wrapper_counts_reads_and_refuses_the_one_it_is_told_to() {
-        let (jojobot, served) = with_sessions_port_and_memory();
-        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
-        let lend = || jojobot.seen(|_| ());
-
-        let before = faults.reads();
-        assert!(lend().is_some());
-        assert_eq!(faults.reads(), before + 1, "a read is counted");
-
-        faults.fail_after_reads(2);
-        assert!(
-            lend().is_some(),
-            "the read before the named one goes through"
-        );
-        assert!(lend().is_none(), "the named read is refused");
-        assert!(lend().is_some(), "and only that one");
-
-        faults.read_down(true);
-        assert!(
-            lend().is_none() && lend().is_none(),
-            "every read while it is down"
-        );
-        faults.read_down(false);
-        assert!(lend().is_some(), "and they answer again when it is not");
-    }
 
     fn changed(change: Change) -> SessionEvent {
         SessionEvent::SessionChanged {

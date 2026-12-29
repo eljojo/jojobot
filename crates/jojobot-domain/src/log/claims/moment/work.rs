@@ -54,15 +54,11 @@ pub struct Dropped {
 
 impl Thing<'_> {
     /// What the thing owes, by the keys it holds and the operator's own words for done.
-    pub fn owes(&self, holds: &BTreeMap<String, String>) -> Result<Owes, MemoryError> {
+    pub fn owes(&self, holds: &BTreeMap<String, String>) -> Owes {
         let carriers = shipped();
         let carriers: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
-        Ok(owes_as(
-            self.row.kind.as_token(),
-            &carriers,
-            holds,
-            self.now.instance()?,
-        ))
+        let kind = self.row.kind.as_token();
+        owes_as(kind, &carriers, holds, self.now.instance())
     }
 
     /// Which keys of its schedule the thing lacks or holds unreadably, when it cannot say when
@@ -74,18 +70,18 @@ impl Thing<'_> {
     }
 
     /// **What stops this piece of work from being started**, nothing when it can be.
-    pub fn blockers(&self, holds: &BTreeMap<String, String>) -> Result<Vec<Blocker>, MemoryError> {
+    pub fn blockers(&self, holds: &BTreeMap<String, String>) -> Vec<Blocker> {
         let mut named = BTreeMap::new();
         for item in holds
             .get(DEPENDS_ON)
             .into_iter()
             .flat_map(|held| list_items(held))
         {
-            if let Some(needed) = self.now.found(&EntityId(item.to_string()))? {
+            if let Some(needed) = self.now.found(&EntityId(item.to_string())) {
                 let (kind, archived) = (needed.row.kind.as_token(), needed.row.archived.is_some());
                 named.insert(
                     item.to_string(),
-                    (kind.to_string(), needed.fields()?, archived),
+                    (kind.to_string(), needed.fields(), archived),
                 );
             }
         }
@@ -95,13 +91,13 @@ impl Thing<'_> {
             fields: holds,
             archived,
         };
-        Ok(blocked_by(
+        blocked_by(
             &subject,
             &NeedsRead {
                 named,
-                instance: self.now.instance()?.clone(),
+                instance: self.now.instance().clone(),
             },
-        ))
+        )
     }
 }
 
@@ -109,36 +105,20 @@ impl Moment {
     /// **Keeps the things these questions keep.** What waits for a review comes oldest change
     /// first, and what is owed oldest due first. The thing the call named stays, so a caller can
     /// read why it is not ready.
-    pub fn pass(
-        &self,
-        picked: &mut Picked,
-        passes: &Passes,
-        named: Option<&ObjectId>,
-    ) -> Result<Dropped, MemoryError> {
+    pub fn pass(&self, picked: &mut Picked, passes: &Passes, named: Option<&ObjectId>) -> Dropped {
         let mut dropped = Dropped::default();
         if passes.owed_on.is_none() && passes.ready.is_none() && !passes.unreviewed {
-            return Ok(dropped);
-        }
-        // Without the operator's words nobody can say what is finished, and that is said once
-        // and not of every thing asked about.
-        if passes.owed_on.is_some() || passes.ready.is_some() {
-            self.instance()?;
+            return dropped;
         }
         let mut kept = Vec::with_capacity(picked.things.len());
         for object in picked.things.drain(..) {
             let Some(thing) = self.standing(&object) else {
                 continue;
             };
-            let holds = match thing.fields() {
-                Ok(holds) => holds,
-                Err(damage) => {
-                    picked.unreadable.insert(thing.row.id, damage);
-                    continue;
-                }
-            };
+            let holds = thing.fields();
             let mut place = ((false, Timestamp::MIN), (0, Date::MIN));
             if let Some(day) = passes.owed_on {
-                let nothing = match thing.owes(&holds)? {
+                let nothing = match thing.owes(&holds) {
                     Owes::Finished => Some(LeftOut::Finished),
                     Owes::Due(Due::Never) => Some(LeftOut::NoSchedule),
                     Owes::Due(Due::NotYetOpened) => Some(LeftOut::NotYetOpened),
@@ -155,14 +135,7 @@ impl Moment {
                 }
             }
             if let Some(ask) = passes.ready {
-                // What waits on a thing nobody can read is not known to be ready.
-                let blockers = match thing.blockers(&holds) {
-                    Ok(blockers) => blockers,
-                    Err(damage) => {
-                        picked.unreadable.insert(thing.row.id, damage);
-                        continue;
-                    }
-                };
+                let blockers = thing.blockers(&holds);
                 if !ask.keeps(blockers.is_empty(), &blockers) && named != Some(&object) {
                     dropped.not_ready += 1;
                     continue;
@@ -179,6 +152,6 @@ impl Moment {
         }
         kept.sort_by_key(|(place, _)| *place);
         picked.things = kept.into_iter().map(|(_, object)| object).collect();
-        Ok(dropped)
+        dropped
     }
 }

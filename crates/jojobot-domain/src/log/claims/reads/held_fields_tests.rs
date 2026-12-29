@@ -75,13 +75,11 @@ fn a_read_folds_nothing() {
         assert_eq!(state.fields(thing, &declared).len(), 2);
         assert_eq!(state.fields_served(thing, &declared).len(), 2);
     }
-    let held = state
-        .keys_holding(
-            "mood",
-            &crate::memory::filter::Test::Equals("calm".to_string()),
-            None,
-        )
-        .unwrap();
+    let held = state.keys_holding(
+        "mood",
+        &crate::memory::filter::Test::Equals("calm".to_string()),
+        None,
+    );
     assert_eq!(
         held.len(),
         3,

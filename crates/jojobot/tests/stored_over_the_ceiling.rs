@@ -68,7 +68,7 @@ async fn the_scan_names_exactly_the_record_over_the_ceiling(
     writer: &jojobot_domain::log::claims::Writes,
 ) {
     let (address, thing) = seeded_with_one_over(writer).await;
-    let scan = memory.scan().expect("the store scans");
+    let scan = memory.scan();
     let found = stored_records_over_the_ceiling(&scan, jiff::Timestamp::now());
     assert_eq!(
         found
@@ -109,7 +109,7 @@ async fn a_store_holding_none_reports_none(
             Ok(Guarded::Written(_))
         ));
     }
-    let scan = memory.scan().expect("the store scans");
+    let scan = memory.scan();
     let found = stored_records_over_the_ceiling(&scan, jiff::Timestamp::now());
     assert!(found.over.is_empty(), "{found:?}");
     assert!(found.things_over.is_empty(), "{found:?}");
@@ -149,7 +149,7 @@ async fn the_scan_names_only_the_active_record_over_the_ceiling() {
         .await
         .expect("the record archives");
     assert!(matches!(archived, Guarded::Written(_)), "{archived:?}");
-    let scan = memory.scan().expect("the store scans");
+    let scan = memory.scan();
     assert!(
         scan.iter()
             .flat_map(|doc| &doc.facts)

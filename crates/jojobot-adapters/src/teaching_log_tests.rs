@@ -89,13 +89,13 @@ async fn lessons_append_only_what_changes_and_one_answer_is_one_batch() {
 
     let again = lessons.tell("homer", &["claims", "gamma"]).await.unwrap();
     assert!(again.is_empty(), "{again:?}");
-    assert!(!lessons.told("homer", "gamma").unwrap());
+    assert!(!lessons.told("homer", "gamma"));
     lessons.forget("lisa").await.unwrap();
     assert_eq!(since(&log, head).await.0, 0, "nothing appended");
 
     lessons.forget("homer").await.unwrap();
-    assert!(!lessons.told("homer", "claims").unwrap());
-    assert!(lessons.told("marge", "claims").unwrap());
+    assert!(!lessons.told("homer", "claims"));
+    assert!(lessons.told("marge", "claims"));
     let told = lessons.tell("homer", &["claims"]).await.unwrap();
     assert_eq!(told, set(&["claims"]));
 }
@@ -139,8 +139,8 @@ async fn a_restart_replays_to_the_same_lessons() {
     first.tell("marge", &["mail"]).await.unwrap();
     first.forget("marge").await.unwrap();
     let (_world, second) = over(&log).await;
-    assert_eq!(second.all().unwrap(), first.all().unwrap());
-    assert!(second.told("homer", "claims").unwrap());
+    assert_eq!(second.all(), first.all());
+    assert!(second.told("homer", "claims"));
 }
 
 /// A member of another family: a claims event as the release at `deploy-9.3.6.1` stored it. It
@@ -174,7 +174,7 @@ async fn a_lesson_in_a_batch_of_two_families_is_applied() {
         append_members(&log, members).await;
         let (_, behind) = since(&log, Position::default()).await;
         let (world, lessons) = over(&log).await;
-        assert!(lessons.told("marge", "mail").unwrap(), "{foreign_first}");
+        assert!(lessons.told("marge", "mail"), "{foreign_first}");
         lessons.tell("homer", &["claims"]).await.unwrap();
         world.writer().drain().await;
         assert_eq!(since(&log, behind).await.0, 1);

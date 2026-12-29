@@ -53,10 +53,7 @@ async fn a_fresh_store_boots_and_seeds_the_shipped_identities() {
 
     let text = String::from_utf8(kept.0.lock().expect("log buffer").clone()).expect("utf8");
     assert!(!text.contains("NOT SEEDED"), "a seed was refused:\n{text}");
-    let held = booted
-        .reads
-        .list_entities(None)
-        .expect("the entities can be listed");
+    let held = booted.reads.list_entities(None);
     for handle in ["bot:assistant", "bot:defrag", "topic:instance"] {
         let id = EntityId(handle.into());
         assert!(

@@ -21,13 +21,7 @@ async fn star(jojobot: &crate::Jojobot, subject: &str, content: &str) -> FactAdd
 
 async fn floor_of(jojobot: &crate::Jojobot, bot: &EntityId) -> usize {
     jojobot
-        .boot_floors_of_bots(
-            &jojobot
-                .reads
-                .moment(jojobot.clock().now(), None)
-                .expect("a moment"),
-            &crate::memory::reads_left::ReadsLeft::default(),
-        )
+        .boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None))
         .into_iter()
         .find(|(held, _)| held == bot)
         .expect("the bot's floor is measured")
@@ -38,22 +32,6 @@ async fn update(jojobot: &crate::Jojobot, args: serde_json::Value) -> serde_json
     writing_as(jojobot);
     let answer = jojobot.call("update_fact", args).await;
     json_of(&answer.expect("update answers"))
-}
-/// A readable merge and rename carry no unmeasured floor.
-#[tokio::test]
-async fn a_readable_merge_and_rename_have_no_unmeasured_floor() {
-    let world = Served::plain();
-    let healthy = handler_on(&world);
-    for slug in ["gamma", "delta", "sigma", "omega"] {
-        make_bot(&healthy, slug).await;
-    }
-
-    let measured = merged(&healthy, "bot:omega", "bot:delta").await;
-    assert_ne!(measured["status"], "blocked", "{measured}");
-    assert!(measured.get("reads_left").is_none(), "{measured}");
-    let measured = renamed(&healthy, "bot:delta", "bot:rho").await;
-    assert_ne!(measured["status"], "blocked", "{measured}");
-    assert!(measured.get("reads_left").is_none(), "{measured}");
 }
 
 async fn merged(jojobot: &crate::Jojobot, duplicate: &str, survivor: &str) -> serde_json::Value {
@@ -87,23 +65,10 @@ async fn a_merge_that_brings_only_a_long_name_takes_a_bots_boot_over_the_ceiling
     let long = "delta-with-a-name-that-is-long-and-carries-no-rule";
     make_bot(&jojobot, long).await;
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
-    let before = jojobot.boot_floors_of_bots(
-        &jojobot
-            .reads
-            .moment(jojobot.clock().now(), None)
-            .expect("a moment"),
-        &reads,
-    );
+    let before = jojobot.boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None));
     let refused = merged(&jojobot, &format!("bot:{long}"), "bot:gamma").await;
     assert_eq!(
-        jojobot.boot_floors_of_bots(
-            &jojobot
-                .reads
-                .moment(jojobot.clock().now(), None)
-                .expect("a moment"),
-            &reads
-        ),
+        jojobot.boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None)),
         before,
         "a refused merge leaves every boot unchanged: {refused}"
     );
@@ -265,7 +230,7 @@ async fn archiving_a_seated_rule_measures_the_rule_that_takes_its_seat() {
 async fn an_alias_edit_of_a_full_bot_is_refused() {
     let (jojobot, _, _) = a_full_bot_with_a_long_rule_waiting().await;
     let bot = jojobot_domain::memory::EntityId("bot:gamma".into());
-    let before = jojobot.reads.scan_entity(&bot).unwrap();
+    let before = jojobot.reads.scan_entity(&bot);
     for edit in [
         json!({"aliases": ["x".repeat(180)]}),
         json!({"name": "x".repeat(180)}),
@@ -278,7 +243,7 @@ async fn an_alias_edit_of_a_full_bot_is_refused() {
                 .unwrap(),
         );
         assert_eq!(refused["refusal_code"], "BootTooHeavy", "{refused}");
-        assert_eq!(jojobot.reads.scan_entity(&bot).unwrap(), before);
+        assert_eq!(jojobot.reads.scan_entity(&bot), before);
     }
 }
 
@@ -376,7 +341,7 @@ async fn a_topic_renamed_into_a_bot_is_measured() {
         for content in contents {
             star(&jojobot, from.as_str(), &content).await;
         }
-        let before = jojobot.reads.scan_entity(&from).unwrap();
+        let before = jojobot.reads.scan_entity(&from);
         let claims = jojobot.reads.recall(&from).unwrap();
         let answer = renamed(&jojobot, from.as_str(), to.as_str()).await;
         if slug == "delta" {
@@ -385,7 +350,7 @@ async fn a_topic_renamed_into_a_bot_is_measured() {
             assert!(floor_of(&jojobot, &to).await <= 28_000);
         } else {
             assert_eq!(answer["refusal_code"], "BootTooHeavy", "{answer}");
-            assert_eq!(jojobot.reads.scan_entity(&from).unwrap(), before);
+            assert_eq!(jojobot.reads.scan_entity(&from), before);
             assert_eq!(jojobot.reads.recall(&from).unwrap(), claims);
         }
     }
@@ -446,7 +411,6 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::job;
     use jojobot_domain::memory::MemoryError;
-    use std::sync::Arc;
 
     let jojobot = crate::mailboxes::testing::mailbox_handler();
     make_bot(&jojobot, "gamma").await;
@@ -459,7 +423,7 @@ async fn a_short_purpose_does_not_exempt_a_growing_companion() {
     fill_charter(&jojobot, &bot).await;
     capture_ok(&jojobot, capture_args(bot.as_str(), "Label the bins.")).await;
     let filing = build_fact_patch().with_fields([("purpose".into(), "tidy".into())].into());
-    let task = || jojobot.capture_job(&Actor::Bot(caller.clone()), Arc::new(Default::default()));
+    let task = || jojobot.capture_job(&Actor::Bot(caller.clone()));
     let alone = job::within(
         task(),
         jojobot
@@ -497,13 +461,7 @@ async fn a_bot_over_the_ceiling_is_renamed_by_a_handle_that_does_not_grow_its_bo
     let budget = jojobot_domain::text::BOOT_ANSWER.budget;
     let over = || async {
         jojobot
-            .boot_floors_of_bots(
-                &jojobot
-                    .reads
-                    .moment(jojobot.clock().now(), None)
-                    .expect("a moment"),
-                &crate::memory::reads_left::ReadsLeft::default(),
-            )
+            .boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None))
             .into_iter()
             .any(|(bot, floor)| bot.as_str() == "bot:gamma" && floor > budget)
     };
@@ -699,4 +657,42 @@ async fn a_filing_that_also_changes_another_attribute_is_refused_over_the_ceilin
         .find(|fact| fact.id == rule.id)
         .expect("the rule is still there");
     assert_eq!(kept, rule, "a refused edit changed the stored claim");
+}
+
+/// **A boot is weighed only for a write that is sound, and a weight nobody can work out refuses
+/// nothing.** A star asks for the weight once and lands without it. A seat count that is no number
+/// is refused for the number and asks for no weight.
+#[tokio::test]
+async fn a_boot_that_cannot_be_weighed_refuses_no_star() {
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::claims::job;
+    use jojobot_domain::memory::{Guarded, MemoryError};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let capture = async |by: &str, key: &str, value: &str| {
+        let mut weighing = jojobot.capture_job(&Actor::Bot(EntityId(by.into())));
+        let counted = Arc::clone(&asked);
+        weighing.boot = Some(Arc::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            None
+        }));
+        let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
+        let mut new = build_new_fact(EntityId("bot:gamma".into()), "Label the rack.", today);
+        new.fields.insert(key.into(), value.into());
+        job::within(weighing, jojobot.writes.capture(new)).await
+    };
+
+    let landed = capture("bot:gamma", "starred", "true").await;
+    assert!(matches!(landed, Ok(Guarded::Written(_))), "{landed:?}");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    match capture("bot:otto", "rule_seats", "abc").await {
+        Err(MemoryError::InvalidFact(words)) => assert!(words.contains("'abc'"), "{words}"),
+        other => panic!("the seat count is refused for its number: {other:?}"),
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }

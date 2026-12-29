@@ -264,11 +264,10 @@ async fn a_claim_archived_with_a_date_in_the_same_call_makes_nothing_fall_due() 
     assert_eq!(named("due_on").await, days, "and no day is worked out");
 }
 
-/// **A note that needs a thing nobody can read is named as left out**, and the
-/// write lands: a word of status over a board that cannot be read is not called
-/// unknown.
+/// **A word of status that a board does not know is told**, over a board that is
+/// damaged as over a whole one.
 #[tokio::test]
-async fn a_status_word_over_a_board_nobody_can_read_lands_and_says_what_was_left() {
+async fn a_status_word_over_a_damaged_board_lands_and_is_told_to_be_unknown() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("project:atlas", "Atlas").await;
     s.add("project:theta", "Theta").await;
@@ -279,17 +278,10 @@ async fn a_status_word_over_a_board_nobody_can_read_lands_and_says_what_was_left
         .await
         .json();
     assert!(told.get("status_word_note").is_some(), "{told}");
-    assert!(told.get("reads_left").is_none(), "{told}");
 
     story.merge_loop("project:atlas", "project:theta").await;
     let told = s.call("capture", said("work:phi", review)).await.json();
-    assert!(told.get("status_word_note").is_none(), "{told}");
-    let left = told["reads_left"]["not_worked_out"].as_array();
-    let left = left.unwrap_or_else(|| panic!("nothing is named as left out: {told}"));
-    assert!(
-        left.iter().any(|one| one["what"] == "status_word_note"),
-        "{told}"
-    );
+    assert!(told.get("status_word_note").is_some(), "{told}");
 }
 
 /// **A role's lease is moved by the start of a run and by no claim**, new or

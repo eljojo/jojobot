@@ -47,9 +47,8 @@ async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_lat
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert!(
             !jojobot
+                .reads
                 .instance_fields()
-                .await
-                .unwrap()
                 .contains_key("operator_posters")
         );
     }
@@ -71,12 +70,9 @@ async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_lat
     );
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(
-        jojobot.instance_fields().await.unwrap()["operator_posters"],
+        jojobot.reads.instance_fields()["operator_posters"],
         "bot:gamma"
     );
     posters(&jojobot, &head, "").await;
-    assert_eq!(
-        jojobot.instance_fields().await.unwrap()["operator_posters"],
-        ""
-    );
+    assert_eq!(jojobot.reads.instance_fields()["operator_posters"], "");
 }

@@ -231,7 +231,7 @@ impl Jojobot {
                        declare a name of your own instead. Every type you declare is yours. \
                        The answer names every type that exists, by name and origin, so you can see \
                        what is there without asking again. The receipt's `changed` \
-                       lists changes in the type, or is `nothing` or `not_read`."
+                       lists changes in the type, or is `nothing`."
     )]
     pub(crate) async fn declare_type(
         &self,
@@ -855,22 +855,6 @@ mod tests {
         );
     }
 
-    async fn a_read_fault_does_not_bypass_the_fold_guard(healthy: Jojobot, watching: Jojobot) {
-        writing_as(&healthy);
-        writing_as(&watching);
-        kettle_with_visits(&healthy).await;
-        let refused = blocked(&declared(&watching, naming_visits("tally", "visits", true)).await);
-        assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
-        assert!(
-            refused["how_to_proceed"]
-                .as_str()
-                .is_some_and(|advice| advice.contains("1 thing would change")),
-            "{refused}"
-        );
-        assert!(!type_names(&healthy).await.contains(&"tally".to_string()));
-        assert_eq!(kettle_visits(&healthy).await.as_deref(), Some("5"));
-    }
-
     /// **A thing the State does not serve one by one does not refuse the whole
     /// declaration** (rule 130). The build supplies records that hold no object of their
     /// own, so a read of their fields is declined; the guard counts the things that hold
@@ -890,21 +874,6 @@ mod tests {
                 .is_some_and(|advice| advice.contains("1 thing would change")),
             "{asked}"
         );
-    }
-
-    /// A failed listing read cannot hide a key the queued State holds.
-    #[tokio::test]
-    async fn a_declaration_counts_held_keys_when_the_listing_alone_cannot_be_read() {
-        let (healthy, watching) =
-            crate::memory::testing::healthy_and_failing_read_of("list_entities");
-        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
-    }
-
-    /// A failed fields read cannot hide a key the queued State holds.
-    #[tokio::test]
-    async fn a_declaration_counts_held_keys_when_a_things_fields_alone_cannot_be_read() {
-        let (healthy, watching) = crate::memory::testing::healthy_and_failing_read_of("fields");
-        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
     }
 
     /// **What the process's one log sink has kept**, installed on first use. It

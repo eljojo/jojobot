@@ -36,10 +36,7 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
             .await;
     jojobot::wiring::open_provisioned(&state_a.reads, Provisions::new(vec![]))
         .expect("the first provision in a process succeeds");
-    state_a
-        .reads
-        .list_entities(None)
-        .expect("the first store answers reads");
+    state_a.reads.list_entities(None);
 
     let (scratch_b, mut server_b) = a_real_store("b").await;
     let state_b =
@@ -47,10 +44,7 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
             .await;
     jojobot::wiring::open_provisioned(&state_b.reads, Provisions::new(vec![]))
         .expect("a second store provisioned in the same process succeeds");
-    state_b
-        .reads
-        .list_entities(None)
-        .expect("the second store answers reads");
+    state_b.reads.list_entities(None);
 
     server_a.stop().await;
     server_b.stop().await;

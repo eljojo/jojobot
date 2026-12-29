@@ -62,12 +62,7 @@ impl Jojobot {
     ) -> Value {
         answer.layers.extend(self.status_bar(caller));
         let shelf = answer.shelf.take();
-        let shelf = shelf.or_else(|| {
-            let now = self.moment(None);
-            let now = now
-                .inspect_err(|error| tracing::warn!(%error, "what a session holds was not read"));
-            Some(self.shelf(caller, verb, reship, now.ok()?))
-        });
+        let shelf = shelf.unwrap_or_else(|| self.shelf(caller, verb, reship, self.moment(None)));
         let lessons = answer.layers.iter().flat_map(|layer| &layer.lessons);
         let told = lessons.filter(|lesson| self.told(caller, lesson));
         let mut told: BTreeSet<_> = told.cloned().collect();
@@ -75,7 +70,7 @@ impl Jojobot {
         // another call of the run told one since, the answer is chosen again.
         let composed = loop {
             let budget = crate::settings::budget();
-            let composed = compose::compose(&answer, budget, &told, shelf.as_deref());
+            let composed = compose::compose(&answer, budget, &told, Some(&shelf));
             let since = self.tell(caller, &composed.lessons).await;
             if since.is_empty() {
                 break composed;

@@ -240,30 +240,6 @@ mod tests {
         );
     }
 
-    /// **A State that cannot be read says nothing about the handle.** `gone` would make the
-    /// caller drop a session that is live, so the probe leaves the standing out.
-    #[tokio::test]
-    async fn the_probe_leaves_the_standing_out_when_a_read_fails() {
-        let mut left_out = false;
-        for failing in 0..12 {
-            let (healthy, blind, _) =
-                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
-            make_bot(&healthy, "gamma").await;
-            let live = booted(&healthy, "gamma").await;
-
-            let answered = blind.call("ping", json!({"sid": live})).await;
-            let said = json_of(&answered.expect("ping answers"));
-
-            let standing = &said["carried_session"];
-            assert!(
-                standing.is_null() || standing == "held",
-                "read {failing} failed: {said}"
-            );
-            left_out |= standing.is_null();
-        }
-        assert!(left_out, "no failed read reached the standing");
-    }
-
     /// **A finished run has to be sayable, not folded into `held`.**
     ///
     /// The registry never drops a handle, so `held` alone cannot tell a live

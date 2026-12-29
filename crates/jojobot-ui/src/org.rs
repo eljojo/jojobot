@@ -166,10 +166,7 @@ pub fn bot_section(state: &PageState, now: &Moment, bot: &EntityId) -> String {
 
 /// `/ui/org/` — every bot, each under the bot it reports to.
 pub(crate) async fn chart(State(state): State<PageState>) -> Response {
-    let now = match state.queries.moment() {
-        Ok(now) => now,
-        Err(err) => return pages::unreadable(err),
-    };
+    let now = state.queries.moment();
     let content = match colleagues(&state, &now) {
         Err(page) => page,
         Ok(all) => {

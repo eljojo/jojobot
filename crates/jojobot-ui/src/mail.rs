@@ -80,13 +80,6 @@ fn answer(refused: Refused, failed: &str) -> Response {
             StatusCode::NOT_FOUND,
             &jojobot_query_api::words::operator_is_not_a_person(&held),
         ),
-        Refused::RecordUnreadable(err) => {
-            tracing::warn!(error = %err, "the instance's record could not be read for an action");
-            refuse(
-                StatusCode::BAD_GATEWAY,
-                "jojobot could not read the instance's record, so nothing was changed. Try again.",
-            )
-        }
         Refused::NotTheirs => refuse(
             StatusCode::NOT_FOUND,
             "That message is not in the operator's mailbox, so nothing was changed.",

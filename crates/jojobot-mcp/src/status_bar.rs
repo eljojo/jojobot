@@ -134,8 +134,8 @@ impl Jojobot {
     /// **That the caller's charter was rewritten by another identity since the
     /// session was last handed it**, with who, when and the call that reads it.
     /// `None` is every case with nothing to report, and a caller cannot act
-    /// differently on them: no session, no change, a change the session has
-    /// read, and a store this could not read.
+    /// differently on them: no session, no change, and a change the session has
+    /// read.
     ///
     /// Reading the charter is what ends it and nothing else does.
     fn charter_changed(&self, asking: &Caller) -> Option<serde_json::Value> {
@@ -143,7 +143,7 @@ impl Jojobot {
             let own = view.claims.resolve(asking.bot.as_str())?;
             let (by, at) = view.sessions.charter_change(own)?;
             Some((view.claims.called(by), *at))
-        })??;
+        })?;
         if by == asking.bot {
             return None;
         }
@@ -152,9 +152,8 @@ impl Jojobot {
         (at > told).then(|| charter_notice(by.as_str(), at, asking.bot.as_str()))
     }
 
-    /// How many messages of a bot are new, and how many are read and not closed; none when jojobot
-    /// could not tell, and none for a name that is not a bot's: a person's waiting mail is
-    /// counted for nobody.
+    /// How many messages of a bot are new, and how many are read and not closed; none for a name
+    /// that is not a bot's: a person's waiting mail is counted for nobody.
     pub(crate) fn own_mail_counts(&self, bot: &EntityId) -> Option<(usize, usize)> {
         if bot.kind() != Some(jojobot_domain::memory::EntityKind::BOT) {
             return None;
@@ -162,9 +161,6 @@ impl Jojobot {
         let counted = self
             .reads
             .mail(|post| Some(post.count(post.owner(bot)?).counts));
-        counted
-            .ok()
-            .flatten()
-            .map(|counts| (counts.new, counts.read))
+        counted.map(|counts| (counts.new, counts.read))
     }
 }

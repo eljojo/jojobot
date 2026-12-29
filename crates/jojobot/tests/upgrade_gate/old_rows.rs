@@ -182,8 +182,7 @@ async fn rows(pool: &sqlx::MySqlPool) -> Rows {
 
 /// The recorder reads bot boxes through the deployed surface. Person boxes use only SQL.
 fn recorded_behavior(reads: &jojobot_domain::log::claims::Reads, state: &State, fixture: &str) {
-    let answered = reads.mail(|live| recorded_answers_hold(live, state, fixture));
-    answered.expect("the memory is lent");
+    reads.mail(|live| recorded_answers_hold(live, state, fixture));
 }
 
 fn recorded_answers_hold(live: Post<'_>, state: &State, fixture: &str) {
@@ -355,7 +354,7 @@ fn recorded_answers_hold(live: Post<'_>, state: &State, fixture: &str) {
 /// answers the old release recorded over it when a recording is named.
 async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<&str>) {
     let reads = writer.clone().reads();
-    let known = reads.list_entities(None).expect("entity world");
+    let known = reads.list_entities(None);
     let kinds = jojobot_domain::memory::kinds::KindSet::new(
         known
             .iter()
@@ -367,9 +366,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
             })
             .collect(),
     );
-    let former = reads
-        .at(|state| state.former_handles())
-        .expect("former handles");
+    let former = reads.lent(|state| state.former_handles());
     let before = rows(pool).await;
     assert!(
         !before.messages.is_empty(),
@@ -651,9 +648,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
         if row["state"].as_deref() == Some("quarantined") {
             let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
             let letter = state.letter(&id).expect("a message set aside is kept");
-            let refused = reads
-                .mail(|post| post.named(&id).map(drop))
-                .expect("the memory is lent");
+            let refused = reads.mail(|post| post.named(&id).map(drop));
             let words = ["quarantined_by", "quarantine_reason"].map(|key| row[key].as_deref());
             let words = words.map(|word| word.expect("who set it aside, and why"));
             assert!(
@@ -690,7 +685,7 @@ async fn compare_mail(pool: &sqlx::MySqlPool, writer: &Writer, recorded: Option<
                 .collect();
             assert!(!expected.is_empty(), "the quarantined history was recorded");
             let kept = reads.mail(|post| post.mail.letter(&id).map(|letter| post.history(letter)));
-            let kept = kept.expect("the memory is lent").expect("it is kept");
+            let kept = kept.expect("it is kept");
             assert_eq!(kept, expected, "{id}: retained history");
         }
     }
@@ -751,9 +746,7 @@ pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool)
         };
         let at = first_due.checked_add(Duration::from_secs(121)).unwrap();
         let decided = reads.mail(|post| post.push_start(&message, at, &policy));
-        let decided = decided
-            .expect("the memory is lent")
-            .expect("the push is decided");
+        let decided = decided.expect("the push is decided");
         assert!(
             decided.answer.is_none(),
             "a push whose window has passed is not sent"
@@ -1021,9 +1014,9 @@ async fn old_served(pool: &sqlx::MySqlPool) -> BTreeMap<(String, jiff::civil::Da
 /// every call count and served count.
 async fn compare_sessions(pool: &sqlx::MySqlPool, writer: &Writer) {
     let reads = writer.clone().reads();
-    let known = reads.list_entities(None).unwrap();
+    let known = reads.list_entities(None);
     let kinds = reads.kind_set();
-    let former = reads.at(|state| state.former_handles()).unwrap();
+    let former = reads.lent(|state| state.former_handles());
     let before = old_runs(pool).await;
     assert!(
         !before.is_empty(),

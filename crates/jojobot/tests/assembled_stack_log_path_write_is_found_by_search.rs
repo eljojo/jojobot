@@ -49,7 +49,7 @@ async fn a_write_through_the_log_path_handle_is_found_by_search() {
     // The start read every word, and the server answers from that index: nothing is left for
     // the first search to read.
     assert_eq!(
-        reads.read_words().expect("the words are read"),
+        reads.read_words(),
         0,
         "the first search after a start reads no text again"
     );

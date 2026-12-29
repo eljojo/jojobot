@@ -311,13 +311,7 @@ pub(crate) async fn send_from(
     clock: &Clock,
 ) {
     let notes = read_all(source);
-    let bots = match reads.list_entities(Some(EntityKind::BOT)) {
-        Ok(bots) => bots,
-        Err(e) => {
-            tracing::warn!(error = %e, "RELEASE NOTES NOT SENT — the bots could not be listed");
-            return;
-        }
-    };
+    let bots = reads.list_entities(Some(EntityKind::BOT));
     for bot in bots.into_iter().filter(|bot| bot.browsable()) {
         let sent = match reads.fields(&bot.id) {
             Ok(fields) => tell(&notes, writes, reads, &bot.id, &fields, clock).await,
@@ -342,7 +336,7 @@ async fn tell(
 ) -> Result<usize, MemoryError> {
     let kept = fields.get(RELEASE_NOTES_TOLD);
     let held: BTreeSet<String> = kept.into_iter().flat_map(|list| ids_in(list)).collect();
-    let mut told = reads.mail(|post| mailed(post, bot))?;
+    let mut told = reads.mail(|post| mailed(post, bot));
     told.extend(held.iter().cloned());
     // A note that narrows a call comes first, so it leads the first message.
     let mut unsent: Vec<&Note> = notes
@@ -426,7 +420,6 @@ mod tests {
     use jojobot_domain::mailbox::Message;
     use jojobot_domain::memory::NewEntity;
     use jojobot_domain::testing::*;
-    use std::sync::Arc;
 
     const TWO: &str = "title: Marge reads her own history\nfor: roles that want their own past\nreach_for_it_when: you cannot find the runs you made\nmiss: History goes unread.\n\n## What you can now do\n\nRead a run.\n\n## Example\n\nMarge reads run one.\n\n## What to do\n\nAsk your manager.";
     const THREE: &str = "title: Bart sends a note\nfor: every bot\nreach_for_it_when: you send a note nobody reads\nmiss: Notes go unsent.\n\n## What you can now do\n\nSend it.\n\n## Example\n\nBart sends it.\n\n## What to do\n\nRead it.";
@@ -1078,23 +1071,6 @@ mod tests {
         }
     }
 
-    /// **A pass whose reads go through these `reads`**, the writes still through `memory`.
-    async fn pass_over(notes: &[(&str, &str)], memory: &Served, reads: &Reads) {
-        send_from(notes, &writes_for(memory), reads, &Clock::default()).await;
-    }
-
-    /// **Reads that fail the one read numbered `failing`**, the closed gate of one read (counting from the first the
-    /// pass makes) and answer every other, so one bot's read can fail and the rest read.
-    fn reads_failing_one(memory: &Served, failing: usize) -> Reads {
-        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        memory.reads.clone().with_read_fault(move |_| {
-            match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == failing {
-                true => Err(MemoryError::Store("that one read failed".into())),
-                false => Ok(()),
-            }
-        })
-    }
-
     /// **The line that names the notes survives what a store does to the end of a
     /// body.** A body that gains a newline, or a blank line, still lists the same
     /// notes, so a restart over it sends nothing again.
@@ -1126,62 +1102,6 @@ mod tests {
             from_the_system(&mailboxes, "homer").await.len(),
             1,
             "the note the stored message lists is not sent again"
-        );
-    }
-
-    /// **A pass that cannot list the bots sends nothing**, and the next start
-    /// sends to every bot. The first read of the pass is the listing, and it is the
-    /// one that fails; two bots stand, so a pass that listed them some other way would
-    /// send to the one whose own read still answers.
-    #[tokio::test]
-    async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
-        let memory = Served::bare();
-        let mailboxes: Mail = memory.mail.clone();
-        a_bot(&memory, "homer").await;
-        a_bot(&memory, "marge").await;
-
-        pass_over(&[("tick", ONE)], &memory, &reads_failing_one(&memory, 0)).await;
-        for bot in ["homer", "marge"] {
-            assert!(
-                from_the_system(&mailboxes, bot).await.is_empty(),
-                "nothing was sent to {bot} on a bot list that could not be read"
-            );
-        }
-        pass(&[("tick", ONE)], &memory).await;
-        for bot in ["homer", "marge"] {
-            assert_eq!(from_the_system(&mailboxes, bot).await.len(), 1, "{bot}");
-        }
-    }
-
-    /// **A bot whose fields cannot be read is skipped, and the bots after it are
-    /// still sent.** The next start sends to the one that was skipped, and sends
-    /// again to no one else.
-    #[tokio::test]
-    async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
-        let memory = Served::bare();
-        let mailboxes: Mail = memory.mail.clone();
-        a_bot(&memory, "gamma").await;
-        a_bot(&memory, "marge").await;
-
-        // The first read of the pass lists the bots; the second is the first bot's fields.
-        let failing = reads_failing_one(&memory, 1);
-        pass_over(&[("tick", ONE)], &memory, &failing).await;
-        assert!(
-            from_the_system(&mailboxes, "gamma").await.is_empty(),
-            "the bot that could not be read was sent nothing"
-        );
-        assert_eq!(
-            from_the_system(&mailboxes, "marge").await.len(),
-            1,
-            "the bot after it was still sent"
-        );
-
-        pass(&[("tick", ONE)], &memory).await;
-        assert_eq!(from_the_system(&mailboxes, "gamma").await.len(), 1);
-        assert_eq!(
-            from_the_system(&mailboxes, "marge").await.len(),
-            1,
-            "and the one that was sent is not sent again"
         );
     }
 

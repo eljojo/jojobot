@@ -12,7 +12,6 @@
 //! will exist once the creation commits.
 
 use super::*;
-use crate::memory::reads_left::{BOOT_FLOOR, ReadsLeft};
 use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
 use crate::orientation::orient::{InstanceLines, elided_rules, floor_len};
 use jojobot_domain::log::claims::Moment;
@@ -134,23 +133,11 @@ impl BootMeasure<'_> {
     pub(crate) fn floor(&self, bot: &EntityId) -> Option<Floor> {
         let boot = super::orient::BootView {
             view: self.view,
-            reads: None,
             clock: self.clock,
         };
         let index = boot.index();
-        index
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|entity| &entity.id == bot)?;
-        let parts = boot.assemble(Some(bot), &index, false, None).ok()?;
-        if parts.identity.get(crate::memory::reads_left::KEY).is_some() {
-            return None;
-        }
-        self.floor_parts(bot, parts)
-    }
-
-    fn floor_parts(&self, bot: &EntityId, parts: super::orient::BootParts) -> Option<Floor> {
+        index.iter().find(|entity| &entity.id == bot)?;
+        let parts = boot.assemble(Some(bot), &index, false, None);
         let instance = parts.instance;
         let identity = elided_rules(parts.identity);
         let snapshot = parts.snapshot;
@@ -187,32 +174,17 @@ impl BootMeasure<'_> {
 }
 
 impl Jojobot {
-    pub(crate) fn floor_unmeasured(bot: &EntityId, reads: &ReadsLeft) {
-        reads.left_for(
-            BOOT_FLOOR,
-            format!("{bot}: a part of its boot could not be read"),
-        );
-    }
-
-    pub(crate) fn boot_floors_of_bots(
-        &self,
-        now: &Moment,
-        reads: &ReadsLeft,
-    ) -> Vec<(EntityId, usize)> {
+    /// What each bot's boot cannot cut, by the bot.
+    pub(crate) fn boot_floors_of_bots(&self, now: &Moment) -> Vec<(EntityId, usize)> {
         let measure = BootMeasure {
             view: now.view(),
             clock: *self.clock(),
             skills: self.skills,
         };
-        let mut floors = Vec::new();
         let bots = now.all_of(EntityKind::BOT).into_iter().map(|bot| bot.row);
-        for bot in bots.filter(Entity::browsable) {
-            match measure.floor(&bot.id) {
-                Some(floor) => floors.push((bot.id.clone(), floor.total)),
-                None => Self::floor_unmeasured(&bot.id, reads),
-            }
-        }
-        floors
+        let bots = bots.filter(Entity::browsable);
+        let floors = bots.filter_map(|bot| Some((bot.id.clone(), measure.floor(&bot.id)?.total)));
+        floors.collect()
     }
 }
 
@@ -253,21 +225,12 @@ pub(super) mod tests {
         fn boot_events(
             &self,
             caller: &EntityId,
-            bot: &EntityId,
-            reads: &Arc<ReadsLeft>,
             plan: impl FnOnce(&State) -> Result<Vec<ClaimEvent>, MemoryError>,
-        ) -> (Option<MemoryError>, bool) {
-            let task = self.capture_job(&Actor::Bot(caller.clone()), Arc::clone(reads));
+        ) -> Option<MemoryError> {
+            let task = self.capture_job(&Actor::Bot(caller.clone()));
             let measure = task.boot.expect("the job supplies the floor");
-            let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let observed = Arc::clone(&seen);
-            let traced = move |view: &jojobot_domain::log::projection::Memory, bot: &EntityId| {
-                let floor = measure(view, bot);
-                observed.fetch_or(floor.is_some(), std::sync::atomic::Ordering::SeqCst);
-                floor
-            };
             let now = self.clock().now();
-            match self.seen(|view| {
+            self.seen(|view| {
                 let planned = match plan(&view.claims) {
                     Ok(events) => events,
                     Err(refused) => return Some(refused),
@@ -276,21 +239,14 @@ pub(super) mod tests {
                     .into_iter()
                     .map(|event| claims::import::live(event, now, None))
                     .collect();
-                claims::refuses_boot(view, &events, now, &traced)
-            }) {
-                Some(refused) => (refused, seen.load(std::sync::atomic::Ordering::SeqCst)),
-                _ => {
-                    Jojobot::floor_unmeasured(bot, reads);
-                    (None, false)
-                }
-            }
+                claims::refuses_boot(view, &events, now, &*measure)
+            })
         }
 
         pub(in crate::orientation) async fn capture_boot_check(
             &self,
             new: &NewFact,
             caller: &EntityId,
-            reads: &Arc<ReadsLeft>,
         ) -> Option<MemoryError> {
             if new.subject != *caller
                 && let Err(error) = jojobot_domain::memory::seats::seat_count_written(
@@ -301,32 +257,13 @@ pub(super) mod tests {
             {
                 return Some(error);
             }
-            self.boot_events(caller, &new.subject, reads, |state| {
+            self.boot_events(caller, |state| {
                 capture_plan(state, new, caller, Some(self.clock().now()))
             })
-            .0
         }
 
-        pub(in crate::orientation) fn capture_weighed(
-            &self,
-            new: &NewFact,
-            caller: &EntityId,
-            reads: &Arc<ReadsLeft>,
-            planned: &State,
-        ) -> bool {
-            self.boot_events(caller, &new.subject, reads, |_| {
-                capture_plan(planned, new, caller, Some(self.clock().now()))
-            })
-            .1
-        }
-
-        async fn charter_boot_check(
-            &self,
-            bot: &EntityId,
-            prose: &str,
-            reads: &Arc<ReadsLeft>,
-        ) -> Option<MemoryError> {
-            self.boot_events(bot, bot, reads, |state| {
+        async fn charter_boot_check(&self, bot: &EntityId, prose: &str) -> Option<MemoryError> {
+            self.boot_events(bot, |state| {
                 claims::entity_write::prepare_set_prose(
                     state,
                     &claims::entity_write::ProseRequest {
@@ -337,7 +274,6 @@ pub(super) mod tests {
                 )
                 .map(|(events, _)| events)
             })
-            .0
         }
 
         pub(in crate::orientation) async fn edit_boot_check(
@@ -345,7 +281,6 @@ pub(super) mod tests {
             address: &FactAddress,
             patch: &FactPatch,
             caller: &EntityId,
-            reads: &Arc<ReadsLeft>,
         ) -> Option<MemoryError> {
             if address.home != *caller
                 && let Err(error) = jojobot_domain::memory::seats::seat_count_written(
@@ -357,7 +292,7 @@ pub(super) mod tests {
             {
                 return Some(error);
             }
-            self.boot_events(caller, &address.home, reads, |state| {
+            self.boot_events(caller, |state| {
                 claims::tried(
                     state,
                     Actor::Bot(caller.clone()),
@@ -365,25 +300,6 @@ pub(super) mod tests {
                     |turn| turn.edit(address, patch.clone()),
                 )
             })
-            .0
-        }
-
-        pub(in crate::orientation) async fn relabel_boot_check(
-            &self,
-            bot: &EntityId,
-            patch: &jojobot_domain::memory::EntityPatch,
-            reads: &Arc<ReadsLeft>,
-        ) -> Option<MemoryError> {
-            self.boot_events(bot, bot, reads, |state| {
-                claims::entity_write::prepare_update_entity(
-                    state,
-                    bot.as_str(),
-                    patch,
-                    &Actor::Bot(bot.clone()),
-                )
-                .map(|(events, _)| events)
-            })
-            .0
         }
 
         fn expected_boot(
@@ -456,7 +372,7 @@ pub(super) mod tests {
                     skills: self.skills,
                 }
                 .floor(bot)
-            })?
+            })
         }
     }
 
@@ -551,9 +467,7 @@ pub(super) mod tests {
         let after = jojobot
             .expected_boot(&bot, &rules_in_force(&after_claims), None)
             .expect("the boot after the capture");
-        let state = jojobot
-            .seen(|view| view.to_owned())
-            .expect("the decision's State");
+        let state = jojobot.seen(|view| view.to_owned());
         if move_charter_after_position {
             let later = "Read every rack before moving any part. "
                 .repeat(32)
@@ -561,15 +475,12 @@ pub(super) mod tests {
                 .to_string();
             jojobot.writes.set_prose(&bot, &later, None).await.unwrap();
             assert_eq!(
-                jojobot.reads.scan_entity(&bot).unwrap().unwrap().prose,
+                jojobot.reads.scan_entity(&bot).unwrap().prose,
                 later,
                 "the live charter moved after the decision's State was taken"
             );
         }
-        let job = jojobot.capture_job(
-            &jojobot_domain::actor::Actor::Bot(bot),
-            Arc::new(ReadsLeft::default()),
-        );
+        let job = jojobot.capture_job(&jojobot_domain::actor::Actor::Bot(bot));
         let measured = capture_weight(&jojobot, &state, &new, &job).await;
         assert_eq!(measured.before, before.total);
         assert_eq!(measured.after, after.total);
@@ -583,15 +494,8 @@ pub(super) mod tests {
         let mut length = super::super::floor_merge_tests::a_bot_at_the_brink(&jojobot, "mu").await;
         let from = EntityId("bot:mu".into());
         let to = EntityId("bot:epsilon".into());
-        let mut renamed = jojobot
-            .reads
-            .scan_entity(&from)
-            .unwrap()
-            .unwrap()
-            .entity
-            .unwrap();
+        let mut renamed = jojobot.reads.scan_entity(&from).unwrap().entity.unwrap();
         renamed.id = to.clone();
-        let reads = Arc::new(ReadsLeft::default());
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
         let mut predicted = None;
         for _ in 0..4 {
@@ -639,13 +543,7 @@ pub(super) mod tests {
         );
         assert_ne!(answer["status"], "blocked", "{answer}");
         let actual = jojobot
-            .boot_floors_of_bots(
-                &jojobot
-                    .reads
-                    .moment(jojobot.clock().now(), None)
-                    .expect("a moment"),
-                &reads,
-            )
+            .boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None))
             .into_iter()
             .find(|(bot, _)| bot == &to)
             .unwrap()
@@ -670,13 +568,8 @@ pub(super) mod tests {
         let jojobot = handler().with_skills(PROBES);
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
-        let measured = jojobot.boot_floors_of_bots(
-            &jojobot
-                .reads
-                .moment(jojobot.clock().now(), None)
-                .expect("a moment"),
-            &Arc::new(ReadsLeft::default()),
-        );
+        let measured =
+            jojobot.boot_floors_of_bots(&jojobot.reads.moment(jojobot.clock().now(), None));
         let floors = |slug: &str| {
             measured
                 .iter()
@@ -731,11 +624,7 @@ pub(super) mod tests {
         while over - fits > 1 {
             let middle = (fits + over) / 2;
             match jojobot
-                .capture_boot_check(
-                    &starred("bot:delta", middle),
-                    &delta,
-                    &Arc::new(ReadsLeft::default()),
-                )
+                .capture_boot_check(&starred("bot:delta", middle), &delta)
                 .await
             {
                 None => fits = middle,
@@ -1039,11 +928,7 @@ pub(super) mod tests {
         );
 
         let refused = jojobot
-            .capture_boot_check(
-                &starred("x".repeat(fits_with_the_checks_stamp)),
-                &bot,
-                &Arc::new(ReadsLeft::default()),
-            )
+            .capture_boot_check(&starred("x".repeat(fits_with_the_checks_stamp)), &bot)
             .await;
         assert!(
             refused.is_some(),
@@ -1056,8 +941,7 @@ pub(super) mod tests {
             jojobot
                 .capture_boot_check(
                     &starred("x".repeat(fits_with_the_checks_stamp - difference)),
-                    &bot,
-                    &Arc::new(ReadsLeft::default()),
+                    &bot
                 )
                 .await
                 .is_none(),
@@ -1100,11 +984,7 @@ pub(super) mod tests {
 
         // A new rule: measured with a stamp, so it names the margin.
         let refused = jojobot
-            .capture_boot_check(
-                &starred("x".repeat(budget)),
-                &bot,
-                &Arc::new(ReadsLeft::default()),
-            )
+            .capture_boot_check(&starred("x".repeat(budget)), &bot)
             .await;
         assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
         let body = served(refused.expect("refused"));
@@ -1112,11 +992,7 @@ pub(super) mod tests {
 
         // A charter: no new record, so no stamp and no margin.
         let refused = jojobot
-            .charter_boot_check(
-                &bot,
-                &"x".repeat(budget * 2),
-                &Arc::new(ReadsLeft::default()),
-            )
+            .charter_boot_check(&bot, &"x".repeat(budget * 2))
             .await;
         assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
         let body = served(refused.expect("refused"));
@@ -1137,7 +1013,6 @@ pub(super) mod tests {
                     .with_content(Some("x".repeat(budget)))
                     .with_provenance(Some(Provenance::Inference)),
                 &bot,
-                &Arc::new(ReadsLeft::default()),
             )
             .await;
         assert!(refused.says_no("BootTooHeavy", &[]), "{refused:?}");
@@ -1201,11 +1076,7 @@ pub(super) mod tests {
         );
 
         let refused = jojobot
-            .capture_boot_check(
-                &starred("x".repeat(fits_unstamped)),
-                &bot,
-                &Arc::new(ReadsLeft::default()),
-            )
+            .capture_boot_check(&starred("x".repeat(fits_unstamped)), &bot)
             .await;
         assert!(
             refused.is_some(),
@@ -1216,11 +1087,7 @@ pub(super) mod tests {
         let fits_stamped = fits_unstamped - stamp_width;
         assert!(
             jojobot
-                .capture_boot_check(
-                    &starred("x".repeat(fits_stamped)),
-                    &bot,
-                    &Arc::new(ReadsLeft::default())
-                )
+                .capture_boot_check(&starred("x".repeat(fits_stamped)), &bot)
                 .await
                 .is_none(),
             "a rule that fits with its timestamp is accepted"

@@ -185,7 +185,6 @@ impl Rows {
         self.world
             .reads
             .list_entities(None)
-            .expect("lists")
             .into_iter()
             .find(|entity| entity.id == id(handle))
     }
@@ -375,7 +374,6 @@ async fn every_claims_write_dropped_after_it_committed_is_served_over_the_log() 
         .world
         .reads
         .scan_entity(&id("person:homer"))
-        .expect("scan")
         .expect("a document");
     assert_eq!(
         doc.prose, "Homer, and what he is for.",

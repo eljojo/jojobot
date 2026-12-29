@@ -5,7 +5,7 @@ macro_rules! description {
         concat!(
             "Merge a duplicate into the thing it duplicates — the repair for one thing named twice. A deliberate act rather than a flag on an edit, because there is no way back. The survivor answers for the duplicate's claims, the edges drawn at it, the history under its keys, and its names, listed as `foldedNames`; its prose stays behind. A dated claim of the merge lands beside them. NOTHING IS DELETED: the duplicate's handle keeps answering, so a handle written down anywhere still resolves, but a recall of it comes back with status merged, names the survivor in merged_into and holds nothing of its own. It does not answer as the survivor: recall the survivor to read everything. USE IT WHEN TWO HANDLES ARE ONE THING. It does not ask whether they really are: that is your judgement, so putting two unrelated things together is allowed and is recorded exactly as legibly. If you are unsure, read both with recall first. THE SURVIVOR SERVES THE DUPLICATE'S CLAIMS UNDER ITS OWN HANDLE, each under a new address. An address you were holding for one of them still names it: update_fact, retract and recall with history_record act on the claim where it is now. The answer's claims_moved counts the claims the survivor serves under its own handle now. TWO DOCUMENTS MERGE INTO ONE: the duplicate's sections follow the survivor's last. A document and a thing do not merge. ",
             $crate::memory::merge_entities::descriptions::central_role_gate!(),
-            " The receipt's `changed` lists changes, or is `nothing` or `not_read`.",
+            " The receipt's `changed` lists changes, or is `nothing`.",
         )
     };
 }

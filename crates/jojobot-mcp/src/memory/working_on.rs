@@ -35,12 +35,7 @@ pub(crate) fn point(
         .into_iter()
         .collect();
     let sets = fields.keys().cloned().collect();
-    // A record that cannot be read is not a record that is not there.
-    let held = match turn.now.claims_of(bot) {
-        Ok(held) => held,
-        Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
-        Err(unread) => return Err(unread),
-    };
+    let held = turn.now.claims_of(bot).unwrap_or_default();
     let mut held = held
         .into_iter()
         .filter(|fact| fact.content == RECORD && fact.status == FactStatus::Active);
@@ -114,15 +109,10 @@ mod tests {
             events[0].run = Some(RunId(name.clone()));
             served.submit_events(events).await;
 
-            let now = jojobot
-                .reads
-                .moment(jiff::Timestamp::now(), None)
-                .expect("a moment");
+            let now = jojobot.reads.moment(jiff::Timestamp::now(), None);
             let work = now.resolve("work:sigma").cloned().expect("the work");
-            let (found, unread) =
-                jojobot_query_api::declarations(&now, &BTreeSet::from([work])).expect("read");
+            let found = jojobot_query_api::declarations(&now, &BTreeSet::from([work]));
 
-            assert!(unread.is_empty(), "{unread:?}");
             assert_eq!(found.len(), 1, "carded {carded}: {found:?}");
             assert_eq!(found[0].bot, EntityId("bot:gamma".into()), "{found:?}");
             assert_eq!(found[0].on, EntityId("work:sigma".into()), "{found:?}");

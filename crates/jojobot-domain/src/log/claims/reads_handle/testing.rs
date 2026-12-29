@@ -14,7 +14,7 @@ pub(in crate::log::claims) fn numbered_scope_in(
     state: &State,
     collection: &EntityId,
 ) -> Result<Option<Numbered>, MemoryError> {
-    let object = state.sound(collection)?;
+    let object = state.known(collection)?;
     let Some(key) = state.numbers_by(object) else {
         return Ok(None);
     };
@@ -54,7 +54,7 @@ impl Reads {
         collection: &EntityId,
         _all: &[Entity],
     ) -> Result<Option<Numbered>, MemoryError> {
-        self.at(|state| numbered_scope_in(state, collection))?
+        self.lent(|state| numbered_scope_in(state, collection))
     }
 
     /// How the members of a thing are numbered.
@@ -67,12 +67,12 @@ impl Reads {
 
     /// Where the claim at an address went, `None` for one no merge moved.
     pub fn moved_address(&self, address: &FactAddress) -> Result<Option<FactAddress>, MemoryError> {
-        self.at(|state| {
-            let now = state.address_now(address)?;
+        self.lent(|state| {
+            let now = state.address_now(address);
             let home = state.thing_named(&address.home).map(|(_, own)| own);
             let stays = home.is_none_or(|own| now == FactAddress::new(own, address.local.clone()));
             Ok((!stays).then_some(now))
-        })?
+        })
     }
 
     pub fn echoed_defaults(
@@ -87,25 +87,25 @@ impl Reads {
         &self,
         entity: &EntityId,
     ) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
-        self.read("backing", &entity.0, |state| state.backing_of(entity))
+        self.lent(|state| state.backing_of(entity))
     }
 
     pub fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        self.read("built_on", &source.home.0, |state| {
+        self.lent(|state| {
             read_subject(state, &source.home)?;
-            state.claims_built_on(source)
+            Ok(state.claims_built_on(source))
         })
     }
 
     pub fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        self.at(|state| {
+        self.lent(|state| {
             read_subject(state, target)?;
-            state.claims_read(state.referring(target))
-        })?
+            Ok(state.claims_read(state.referring(target)))
+        })
     }
 
     pub fn children(&self, parent: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| {
+        self.lent(|state| {
             read_subject(state, parent)?;
             let found = state.resolved_object(parent);
             let found = found.ok_or_else(|| state.unknown_entity(parent))?;
@@ -116,31 +116,29 @@ impl Reads {
             let mut children: Vec<_> = children.filter(|child| child.kind().is_some()).collect();
             children.sort();
             Ok(children)
-        })?
+        })
     }
 
     pub fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
-        self.at(|state| state.entity_held(entity))?
+        self.lent(|state| state.entity_held(entity))
     }
 
     pub fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
-        self.at(|state| state.claim_held(address))?
+        self.lent(|state| state.claim_held(address))
     }
 
     pub fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        self.at(|state| {
-            let object = state.sound(entity)?;
+        self.lent(|state| {
+            let object = state.known(entity)?;
             Ok(state.field_ages_of(object, &state.declared_types_shared()))
-        })?
+        })
     }
 
-    pub fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
-        self.read("has_prose", &entity.0, |state| {
+    pub fn has_prose(&self, entity: &EntityId) -> bool {
+        self.lent(|state| {
             let object = state.resolved_object(entity);
             let object = object.filter(|it| state.own_handle_str(it) == Some(entity.as_str()));
-            object.map_or(Ok(false), |object| {
-                state.readable(object).map(|()| state.has_prose(object))
-            })
+            object.is_some_and(|object| state.has_prose(object))
         })
     }
 
@@ -148,7 +146,7 @@ impl Reads {
         &self,
         address: &FactAddress,
     ) -> Result<BTreeSet<String>, MemoryError> {
-        self.read("keys_kept_off_the_thing", &address.home.0, |state| {
+        self.lent(|state| {
             state.claim_named(address)?;
             Ok(state.keys_kept_by(address))
         })
@@ -163,11 +161,11 @@ impl Reads {
     }
 
     pub fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
-        self.at(|state| {
-            let mut writes = state.key_history(state.sound(entity)?, key);
+        self.lent(|state| {
+            let mut writes = state.key_history(state.known(entity)?, key);
             memory::mention::serve_read(state, &mut writes);
             Ok(writes)
-        })?
+        })
     }
 
     /// [`Reads::history`] with each value as the State stores it.
@@ -176,29 +174,27 @@ impl Reads {
         entity: &EntityId,
         key: &str,
     ) -> Result<Vec<FieldWrite>, MemoryError> {
-        self.at(|state| Ok(state.key_history(state.sound(entity)?, key)))?
+        self.lent(|state| Ok(state.key_history(state.known(entity)?, key)))
     }
 
     pub fn key_trails(&self, entity: &EntityId) -> Result<KeyTrails, MemoryError> {
-        self.at(|state| {
-            let mut trails = state.key_trails(state.sound(entity)?);
+        self.lent(|state| {
+            let mut trails = state.key_trails(state.known(entity)?);
             memory::mention::serve_read(state, trails.history.values_mut().flatten());
             Ok(trails)
-        })?
+        })
     }
 
     pub fn claim_histories(
         &self,
         entity: &EntityId,
     ) -> Result<HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
-        self.read("claim_histories", &entity.0, |state| {
-            state.wordings_of(entity)
-        })
+        self.lent(|state| state.wordings_of(entity))
     }
 
     pub fn entity_history(&self, entity: &EntityId) -> Result<Vec<EntityVersion>, MemoryError> {
-        self.read("entity_history", &entity.0, |state| {
-            let mut versions = state.entity_versions_of(state.sound(entity)?);
+        self.lent(|state| {
+            let mut versions = state.entity_versions_of(state.known(entity)?);
             memory::mention::serve_read(state, &mut versions);
             Ok(versions)
         })
@@ -207,10 +203,10 @@ impl Reads {
 
 impl Reads {
     pub fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        self.at(|state| {
+        self.lent(|state| {
             read_subject(state, thread)?;
             Ok(state.thought_writers(thread))
-        })?
+        })
     }
 
     /// **The handles things wore once, and the handles their numbers make.** A number

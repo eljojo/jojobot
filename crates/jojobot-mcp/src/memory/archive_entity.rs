@@ -6,7 +6,7 @@
 
 pub(crate) mod descriptions;
 
-use super::thing::{Unread, changing};
+use super::thing::changing;
 use super::*;
 use jojobot_domain::log::claims::turn::Turn;
 use jojobot_domain::memory::restore_history::RestoreHistory;
@@ -79,7 +79,7 @@ impl Jojobot {
         let restored = restore.is_some();
         let (named, reason) = (EntityId::person(&args.handle), args.reason);
         let decide = move |turn: &mut Turn<'_>| {
-            let change = changing(turn, &named, Unread::IsSaid, |turn, thing| {
+            let change = changing(turn, &named, |turn, thing| {
                 let (entity, was, fact) = match &restore {
                     None => (turn.archive(thing, &reason)?, None, None),
                     Some(history) => {
@@ -404,27 +404,6 @@ mod tests {
             "the restore claim is named by its address: {restored}"
         );
     }
-    /// **A thing that cannot be read for the receipt is still put away**, and the receipt says
-    /// what changed was not read. Bringing it back writes a claim on it, so that call says the
-    /// damage.
-    #[tokio::test]
-    async fn a_thing_that_cannot_be_read_is_archived_and_its_restore_says_the_damage() {
-        let (jojobot, world) = crate::harness::handler_staged();
-        let sid = writing_as(&jojobot);
-        ensure(&jojobot, "thing:alpha").await;
-        world.damage_the_merge_chain_of("thing:alpha");
-        let call = archive("thing:alpha", "a mistaken write", &sid);
-
-        let answered = jojobot.call("archive_entity", call.clone()).await;
-        let answer = json_of(&answered.expect("the archive lands"));
-        assert_eq!(answer["changed"], "not_read", "{answer}");
-
-        let restore = with_args(call, json!({"restore": true}));
-        let refused = jojobot.call("archive_entity", restore).await;
-        let refused = refused.expect_err("the restore says the damage");
-        let data = refused.data.expect("a refusal carries its code");
-        assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
-    }
 
     #[tokio::test]
     async fn a_role_archive_reads_chart_heads_after_a_queued_change() {
@@ -488,8 +467,7 @@ mod tests {
             }
             let roles = world
                 .reads
-                .list_entities(Some(jojobot_domain::memory::EntityKind::ROLE))
-                .unwrap();
+                .list_entities(Some(jojobot_domain::memory::EntityKind::ROLE));
             let role = roles
                 .iter()
                 .find(|entity| entity.id.as_str() == "role:alpha")

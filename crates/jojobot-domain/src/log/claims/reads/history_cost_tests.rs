@@ -294,15 +294,11 @@ async fn what_a_thing_holds_is_read_without_its_claims_and_a_claim_without_its_h
     let now = crate::log::claims::Moment::of_state(state);
     State::reset_folds_counted();
     let thing = now.thing(&EntityId("work:alpha".into())).unwrap();
-    assert_eq!(thing.fields().unwrap()["k"], "2000");
+    assert_eq!(thing.fields()["k"], "2000");
     assert_eq!(State::facts_counted(), 0, "no claim was asked for");
-    let claims = thing.claims().unwrap();
+    let claims = thing.claims();
     assert_eq!(claims.len(), CLAIMS + 1);
-    assert!(
-        claims
-            .iter()
-            .all(|claim| thing.times_written(claim).unwrap() == 1)
-    );
+    assert!(claims.iter().all(|claim| thing.times_written(claim) == 1));
     assert_eq!(
         State::chains_counted(),
         0,
@@ -342,9 +338,9 @@ fn a_link_lookup_renders_only_words_that_can_name_a_thing() {
     let alpha = now
         .thing(&crate::memory::EntityId("work:alpha".into()))
         .unwrap();
-    alpha.neighbours(&[], &inward, &mut Default::default());
+    alpha.neighbours(&[], &inward);
     State::reset_folds_counted();
-    let found = alpha.neighbours(&[], &inward, &mut Default::default());
+    let found = alpha.neighbours(&[], &inward);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].1.row.id.as_str(), "work:beta", "the mention links");
     assert_eq!(

@@ -343,10 +343,7 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .expect("not blocked");
     assert_eq!(changed.name, "Loaded handcart");
     assert_eq!(next.content, "the handcart is loaded");
-    let listed = booted
-        .reads
-        .list_entities(None)
-        .expect("the edited thing reads");
+    let listed = booted.reads.list_entities(None);
     assert_eq!(
         listed
             .iter()

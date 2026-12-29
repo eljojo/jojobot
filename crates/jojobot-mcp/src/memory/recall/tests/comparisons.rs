@@ -129,51 +129,23 @@ fn one_work(jojobot: &Jojobot) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn a_dependency_that_cannot_be_read_names_the_work_that_waits_on_it() {
+async fn work_that_waits_on_a_damaged_thing_waits_on_it_as_on_any_other() {
     let (jojobot, served) = staged_shipped();
     waiting_work(&jojobot).await;
-    let whole = answered(&jojobot, one_work(&jojobot)).await;
-    assert!(
-        whole.as_ref().is_some_and(|a| a["objects"].is_array()),
-        "{whole:?}"
-    );
+    let whole = answered(&jojobot, one_work(&jojobot))
+        .await
+        .expect("the question is answered");
 
     served.damage_the_merge_chain_of("work:omega");
     let answer = answered(&jojobot, one_work(&jojobot))
         .await
         .expect("the question is answered");
-    assert_eq!(answer["count"], 0, "{answer}");
-    assert_eq!(answer["unreadable"][0]["handle"], "work:sigma", "{answer}");
+    let sigma = &answer["objects"][0];
+    assert_eq!(sigma["id"], "work:sigma", "{answer}");
+    assert_eq!(sigma["blocked_by"], whole["objects"][0]["blocked_by"]);
     assert!(
-        answer["unreadable"].to_string().contains("work:omega"),
-        "the damaged thing is named: {answer}"
-    );
-}
-
-#[tokio::test]
-async fn an_instance_record_that_cannot_be_read_empties_the_ready_answer_and_is_named() {
-    let (jojobot, served) = staged_shipped();
-    ensure(&jojobot, "topic:instance").await;
-    waiting_work(&jojobot).await;
-    let whole = answered(&jojobot, ready_ask(&jojobot)).await;
-    assert!(
-        whole.as_ref().is_some_and(|a| a["objects"].is_array()),
-        "{whole:?}"
-    );
-
-    served.damage_the_merge_chain_of("topic:instance");
-    let answer = answered(&jojobot, ready_ask(&jojobot))
-        .await
-        .expect("the question is answered");
-    assert_eq!(answer["objects"], json!([]), "{answer}");
-    assert_eq!(
-        answer["unreadable"].as_array().map(Vec::len),
-        Some(1),
-        "{answer}"
-    );
-    assert_eq!(
-        answer["unreadable"][0]["handle"], "topic:instance",
-        "{answer}"
+        sigma["blocked_by"].to_string().contains("work:omega"),
+        "the damaged thing is what it waits on: {answer}"
     );
 }
 
@@ -243,8 +215,9 @@ async fn a_history_of_no_changes_is_refused_for_a_thing_too() {
     assert_eq!(thing["refusal_code"], "InvalidQuery", "{thing}");
 }
 
+/// A bot whose merges name each other still answers to the bot its own record names.
 #[tokio::test]
-async fn a_chart_that_cannot_be_read_is_named_beside_the_usage_question() {
+async fn a_damaged_bot_still_tells_its_usage_to_the_bot_above_it() {
     let (jojobot, served) = staged_shipped();
     ensure(&jojobot, "bot:alpha").await;
     ensure(&jojobot, "bot:sigma").await;
@@ -273,9 +246,11 @@ async fn a_chart_that_cannot_be_read_is_named_beside_the_usage_question() {
 
     served.damage_the_merge_chain_of("bot:sigma");
     let damaged = answered(&jojobot, ask()).await.expect("an answer");
-    assert_eq!(damaged["unreadable"][0]["handle"], "bot:sigma", "{damaged}");
-    assert_eq!(damaged["unreadable"][0]["fix_by"], "person", "{damaged}");
-    assert!(shown(&damaged).is_empty(), "{damaged}");
+    assert_eq!(
+        shown(&damaged),
+        shown(&whole.expect("an answer")),
+        "{damaged}"
+    );
 }
 
 async fn wrote_a_run(jojobot: &Jojobot, bot: &str) {

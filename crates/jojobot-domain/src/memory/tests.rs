@@ -1801,7 +1801,6 @@ async fn a_listing_by_kind_holds_a_pet_apart_from_a_thing() {
         async move {
             reads
                 .list_entities(Some(kind))
-                .expect("a listing by kind")
                 .into_iter()
                 .map(|entity| (entity.id.as_str().to_string(), entity.kind))
                 .collect::<Vec<_>>()

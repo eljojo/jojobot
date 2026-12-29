@@ -47,7 +47,7 @@ macro_rules! description {
             "or in the operator's, which no bot reads. TO QUARANTINE A MESSAGE INSTEAD OF ",
             "RETIRING IT — a decision, not damage — pass `quarantine` with your reason and ",
             "leave `notes` unset; there is no verb that lifts a quarantine. The receipt's ",
-            "`changed` lists changes, or is `nothing` or `not_read`.",
+            "`changed` lists changes, or is `nothing`.",
         )
     };
 }

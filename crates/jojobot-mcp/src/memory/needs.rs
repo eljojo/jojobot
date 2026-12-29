@@ -12,7 +12,7 @@ use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
 use jojobot_domain::memory::readiness::{DEPENDS_ON, Subject, Work};
-use jojobot_domain::memory::{EntityId, EntityKind, Fact, MemoryError};
+use jojobot_domain::memory::{EntityId, EntityKind, Fact};
 
 use super::written::Landed;
 use crate::answer::compose::Layer;
@@ -26,16 +26,14 @@ pub const BOUND: usize = 40;
 fn reader<'a>(
     now: &'a Moment,
     instance: &'a BTreeMap<String, String>,
-) -> impl FnMut(&str) -> Result<Option<Rc<Work>>, MemoryError> + 'a {
+) -> impl FnMut(&str) -> Option<Rc<Work>> + 'a {
     let mut seen = BTreeMap::<String, Rc<Work>>::new();
     move |handle| {
         if let Some(known) = seen.get(handle) {
-            return Ok(Some(known.clone()));
+            return Some(known.clone());
         }
-        let Some(thing) = now.found(&EntityId(handle.to_string()))? else {
-            return Ok(None);
-        };
-        let fields = thing.fields()?;
+        let thing = now.found(&EntityId(handle.to_string()))?;
+        let fields = thing.fields();
         let work = Rc::new(Work::of(
             Subject {
                 kind: thing.row.kind.as_token(),
@@ -45,17 +43,13 @@ fn reader<'a>(
             instance,
         ));
         seen.insert(handle.to_string(), work.clone());
-        Ok(Some(work))
+        Some(work)
     }
 }
 
 /// **The picture of one piece of work**, or `None` when the handle names nothing.
-pub fn picture_of(
-    now: &Moment,
-    root: &EntityId,
-    bound: usize,
-) -> Result<Option<Picture>, MemoryError> {
-    dependencies::picture(&root.0, &mut reader(now, now.instance()?), bound)
+pub fn picture_of(now: &Moment, root: &EntityId, bound: usize) -> Option<Picture> {
+    dependencies::picture(&root.0, &mut reader(now, now.instance()), bound)
 }
 
 impl Landed<'_> {
@@ -66,8 +60,7 @@ impl Landed<'_> {
     /// nothing, and the four verbs that take `sets` share one ledger row.
     pub(super) fn depends_on(&self, fact: &Fact) -> Vec<Layer> {
         let held = names_a_need(fact).then(|| fact.fields[DEPENDS_ON].as_str());
-        let hint = held.map(|held| self.never_finishes(held));
-        let hint = hint.and_then(|hint| self.or_left("hint", hint));
+        let hint = held.and_then(|held| self.never_finishes(held));
         let read = held.is_some() && is_project_work(fact.subject.kind());
         let read = read.then(|| {
             let (lesson, text) = (DEPENDS_ON_READ_DOMAIN, DEPENDS_ON_READ_TEACHING);
@@ -87,26 +80,25 @@ impl Landed<'_> {
     }
 
     /// **Name each dependency among `held` that can never finish.** The
-    /// stored value is kept: the work lands and stays blocked. One that cannot be read is left
-    /// out alone.
-    fn never_finishes(&self, held: &str) -> Result<Option<Layer>, MemoryError> {
-        let instance = self.now.instance()?;
-        let never_of = |handle: &str| {
-            let Some(thing) = self.now.found(&EntityId(handle.to_string()))? else {
-                return Ok(false);
-            };
-            let finishes = completion(thing.row.kind.as_token(), &thing.fields()?, instance);
-            Ok(finishes == Completion::Never)
+    /// stored value is kept: the work lands and stays blocked.
+    fn never_finishes(&self, held: &str) -> Option<Layer> {
+        let instance = self.now.instance();
+        let never_of = |handle: &&str| {
+            let thing = self.now.found(&EntityId(handle.to_string()));
+            thing.is_some_and(|thing| {
+                let finishes = completion(thing.row.kind.as_token(), &thing.fields(), instance);
+                finishes == Completion::Never
+            })
         };
         let mut never = jojobot_domain::memory::types::list_items(held);
-        never.retain(|handle| self.or_left("hint", never_of(handle)));
-        Ok((!never.is_empty()).then(|| {
+        never.retain(never_of);
+        (!never.is_empty()).then(|| {
             crate::answer::hint(format!(
                 "{} can never finish, so this work is never ready on it. To wait on a person, \
                  write their handle under `waiting_on`.",
                 never.join(", ")
             ))
-        }))
+        })
     }
 }
 
@@ -183,14 +175,10 @@ pub fn render(picture: &Picture) -> serde_json::Value {
 /// that is entered), and reads each dependant and what it depends on once, to know what else
 /// holds it. It stops where the domain's walk stops, at `bound` dependants. The cost follows the
 /// dependants, never the size of the corpus.
-pub fn unblocks_of(
-    now: &Moment,
-    root: &EntityId,
-    bound: usize,
-) -> Result<Option<Unblocks>, MemoryError> {
+pub fn unblocks_of(now: &Moment, root: &EntityId, bound: usize) -> Option<Unblocks> {
     dependencies::unblocks(
         &root.0,
-        &mut reader(now, now.instance()?),
+        &mut reader(now, now.instance()),
         &|handle| {
             now.needed_by(&EntityId(handle.into()))
                 .into_iter()
@@ -240,27 +228,21 @@ const ROOM: usize = 12_000;
 /// **The `dependencies` block for a question about one named piece of work**, or `None` when the
 /// handle names nothing: the picture of what is under it, and `unblocks`, what finishing it lets
 /// start. One that does not fit even with a single piece of work says so and how large it is.
-pub fn block_of(
-    now: &Moment,
-    root: &EntityId,
-    room: usize,
-) -> Result<Option<serde_json::Value>, MemoryError> {
+pub fn block_of(now: &Moment, root: &EntityId, room: usize) -> Option<serde_json::Value> {
     let mut bound = BOUND;
     loop {
-        let Some(picture) = picture_of(now, root, bound)? else {
-            return Ok(None);
-        };
+        let picture = picture_of(now, root, bound)?;
         let mut block = render(&picture);
-        if let Some(found) = unblocks_of(now, root, bound)? {
+        if let Some(found) = unblocks_of(now, root, bound) {
             block["unblocks"] = render_unblocks(&found);
         }
         if crate::answer::served_len(&block) <= room.min(ROOM) {
-            return Ok(Some(block));
+            return Some(block);
         }
         if bound == 1 {
-            let whole = picture_of(now, root, BOUND)?.map_or(0, |whole| whole.nodes.len());
-            let freed = unblocks_of(now, root, BOUND)?.map_or(0, |found| found.nodes.len());
-            return Ok(Some(serde_json::json!({
+            let whole = picture_of(now, root, BOUND).map_or(0, |whole| whole.nodes.len());
+            let freed = unblocks_of(now, root, BOUND).map_or(0, |found| found.nodes.len());
+            return Some(serde_json::json!({
                 "root": picture.root,
                 "left_out": {
                     "count": whole,
@@ -268,7 +250,7 @@ pub fn block_of(
                     "how_to_read": "this answer has no room for the picture: ask again with keys \
                                     naming only depends_on, which leaves room for it",
                 },
-            })));
+            }));
         }
         bound /= 2;
     }

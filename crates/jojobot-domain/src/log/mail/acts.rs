@@ -66,7 +66,7 @@ impl<'a> Post<'a> {
     /// **Whose mail a name stands for**: a bot's, or a person's.
     pub fn owner(&self, name: &EntityId) -> Option<&'a ObjectId> {
         let owner = self.claims.resolve(name.as_str())?;
-        let kind = self.claims.handle(owner)?.kind();
+        let kind = self.kind_of(owner);
         matches!(kind, Some(EntityKind::BOT | EntityKind::PERSON)).then_some(owner)
     }
 
@@ -372,6 +372,7 @@ impl<'a> Post<'a> {
         delivers: bool,
     ) -> Decided<Posting> {
         let to = self.whose(&new.to)?;
+        self.claims.writable(to)?;
         validate_sender(&new.sender)?;
         validate_body(&new.body)?;
         validate_subject(new.subject.as_deref())?;

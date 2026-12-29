@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::claims::{Moment, Reached, Thing, Unlicensed};
+use jojobot_domain::log::claims::{MERGE_LOOP, Moment, Reached, Thing, Unlicensed};
 use jojobot_domain::memory::{FactStatus, completion, entries, kinds, review, types};
 use serde_json::{Map, Value, json};
 
@@ -17,14 +17,11 @@ use super::*;
 use crate::answer::any;
 use crate::held::Shelf;
 
-/// A block reads what it needs, or says why the thing cannot be read.
-type Read = Result<(), MemoryError>;
-
 /// The least room a thing in parts leaves for the rest of the answer.
 const BESIDE_ONE: usize = 4_000;
 
 /// One block of a thing.
-type Block<'s> = fn(&Show<'s>, &Known<'_>, &mut Row) -> Read;
+type Block<'s> = fn(&Show<'s>, &Known<'_>, &mut Row);
 
 /// **What the call wants of every thing it shows.**
 pub(super) struct Show<'a> {
@@ -57,8 +54,6 @@ pub(super) struct Left {
     pub hidden: BTreeSet<EntityId>,
     /// Things a walk would have kept, had their kind declared the key it filters by.
     pub unlicensed: Unlicensed,
-    /// Things a walk met that cannot be read, each named with its damage.
-    pub damaged: jojobot_domain::memory::Damaged,
 }
 
 impl Left {
@@ -69,11 +64,6 @@ impl Left {
         self.values |= more.values;
         self.account.add(&more.account);
         self.hidden.extend(more.hidden.iter().cloned());
-        self.damaged.extend(
-            more.damaged
-                .iter()
-                .map(|(id, damage)| (id.clone(), damage.clone())),
-        );
         for (kind, (things, because)) in &more.unlicensed {
             let of_kind = self.unlicensed.entry(*kind).or_default();
             of_kind.0.extend(things.iter().cloned());
@@ -139,6 +129,9 @@ impl<'s> Show<'s> {
         if kind.is_some_and(EntityKind::is_projected) {
             return self.runs(asker);
         }
+        if let Some(graph::Trace::Record(address)) = &self.query.history {
+            now.wordings_at(address)?; // an address that names no claim is refused, not empty
+        }
         let mut parts = self.kept(match named {
             Some(name) => now.just(&now.thing(name)?),
             None => now.pick(select)?,
@@ -187,21 +180,16 @@ impl<'s> Show<'s> {
 
     /// **One thing, whole.** One folded into another holds nothing of its own, and says where
     /// it went.
-    pub fn show(&self, thing: Thing<'_>) -> Result<Row, MemoryError> {
+    pub fn show(&self, thing: Thing<'_>) -> Row {
         let met = RefCell::new(BTreeSet::from([thing.object.clone()]));
         self.show_at(thing, 0, &met)
     }
 
     /// A thing `hops` away from the one asked for. `met` is every thing already in the answer
     /// of that one, so a circle ends.
-    fn show_at(
-        &self,
-        thing: Thing<'_>,
-        hops: usize,
-        met: &RefCell<BTreeSet<ObjectId>>,
-    ) -> Result<Row, MemoryError> {
+    fn show_at(&self, thing: Thing<'_>, hops: usize, met: &RefCell<BTreeSet<ObjectId>>) -> Row {
         let mut row = Row::of(&thing.row);
-        row.trail = self.trail(&thing, &mut row)?;
+        row.trail = self.trail(&thing, &mut row);
         if let Some(survivor) = &thing.row.merged_into {
             row.put("status", "merged");
             row.put("merged_into", survivor.as_str());
@@ -214,19 +202,19 @@ impl<'s> Show<'s> {
             // still serves them.
             if hops == 0 {
                 let known = Known {
-                    holds: thing.survivor_fields()?,
-                    claims: thing.survivor_claims()?,
+                    holds: thing.survivor_fields(),
+                    claims: thing.survivor_claims(),
                     thing,
                     hops,
                     met,
                 };
-                self.list(&known, &mut row)?;
+                self.list(&known, &mut row);
             }
-            return Ok(row);
+            return row;
         }
         let known = Known {
-            holds: thing.fields()?,
-            claims: thing.claims()?,
+            holds: thing.fields(),
+            claims: thing.claims(),
             thing,
             hops,
             met,
@@ -236,10 +224,10 @@ impl<'s> Show<'s> {
             _ => &Self::REACHED,
         };
         for block in blocks {
-            block(self, &known, &mut row)?;
+            block(self, &known, &mut row);
         }
         self.narrowed(&mut row);
-        Ok(row)
+        row
     }
 
     /// The most writes, or ticks, one part of a history carries.
@@ -265,19 +253,18 @@ impl<'s> Show<'s> {
         }
     }
 
-    fn fields(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn fields(&self, known: &Known<'_>, row: &mut Row) {
         self.holds(&known.holds, row);
         if known.thing.hides_working_on() {
             row.left.hidden.insert(known.thing.row.id.clone());
         }
-        Ok(())
     }
 
     /// What a thing holds, one value for each key.
     pub fn holds(&self, holds: &BTreeMap<String, String>, row: &mut Row) {
         let mut kept = Map::new();
         for (key, value) in holds {
-            if self.wants(key) {
+            if self.wants(key) || key == MERGE_LOOP {
                 kept.insert(key.clone(), value.as_str().into());
             } else if !review::is_bookkeeping_key(key) {
                 row.left.keys.insert(key.clone());
@@ -290,10 +277,10 @@ impl<'s> Show<'s> {
     }
 
     /// The day the memory last learned anything of the thing, and of each key that is older.
-    fn ages(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn ages(&self, known: &Known<'_>, row: &mut Row) {
         let ages = known.thing.ages();
         let Some(newest) = ages.newest else {
-            return Ok(());
+            return;
         };
         let day = self.frame.day(newest);
         row.put("as_of", day.to_string());
@@ -306,11 +293,10 @@ impl<'s> Show<'s> {
         let older = own.filter(|(key, own)| *own != day && self.wants(key));
         let older = older.map(|(key, own)| (key, own.to_string().into()));
         row.put("fields_as_of", any(older.collect::<Map<_, _>>()));
-        Ok(())
     }
 
     /// What sits under the thing, and for the one that was named the call that lists it.
-    fn counts(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn counts(&self, known: &Known<'_>, row: &mut Row) {
         let named = self.is_named(known);
         let under = known
             .thing
@@ -327,12 +313,11 @@ impl<'s> Show<'s> {
             )),
         }));
         row.put("children", children);
-        Ok(())
     }
 
     /// **The claims of the thing**, or how many there are. Each reason that leaves one out is
     /// counted, with the call that brings it back.
-    fn claims(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn claims(&self, known: &Known<'_>, row: &mut Row) {
         let held = known.claims.len();
         if !self.query.include.facts {
             row.left.claims |= held > 0;
@@ -341,7 +326,7 @@ impl<'s> Show<'s> {
                  true to read them, each with the address that edits it"
             ));
             row.put("records", said);
-            return Ok(());
+            return;
         }
         let mut listed: Vec<&Fact> = known.claims.iter().collect();
         let status = self.query.include.status.filter(|_| known.hops == 0);
@@ -416,7 +401,7 @@ impl<'s> Show<'s> {
         let stale = known.thing.hides_working_on();
         let mut facts = Vec::with_capacity(listed.len());
         for claim in listed {
-            let written = known.thing.times_written(claim)?;
+            let written = known.thing.times_written(claim);
             let mut fact = wire::listed_json(claim, self.today, Some(written), whole);
             if let Some(keys) = &self.args.record_keys {
                 wire::narrow_record(&mut fact, keys, &mut row.left.account.keys);
@@ -445,7 +430,6 @@ impl<'s> Show<'s> {
             "how_to_proceed": "recall with history_record set to an address here reads that claim \
                                where it is stored",
         })));
-        Ok(())
     }
 
     /// Whether a claim answers the filters of the call, or of the walk that led here.
@@ -457,11 +441,11 @@ impl<'s> Show<'s> {
     }
 
     /// The page of the thing. A bot's is its charter, which is asked for by that name.
-    fn page(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn page(&self, known: &Known<'_>, row: &mut Row) {
         let (bot, has) = (known.thing.is(EntityKind::BOT), known.thing.has_prose());
         let charter = bot && self.query.include.charter;
         let page = match charter || self.query.include.prose {
-            true => known.thing.prose()?,
+            true => known.thing.prose(),
             false => String::new(),
         };
         let written = Some(page.trim()).filter(|page| charter && !page.is_empty());
@@ -475,13 +459,11 @@ impl<'s> Show<'s> {
             true => row.put("prose", page),
             false => row.left.account.prose += usize::from(has && !bot),
         }
-        Ok(())
     }
 
     /// How the thing answers the type the call named.
-    fn kind_of_answer(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn kind_of_answer(&self, known: &Known<'_>, row: &mut Row) {
         self.answers(&known.holds, row);
-        Ok(())
     }
 
     pub fn answers(&self, holds: &BTreeMap<String, String>, row: &mut Row) {
@@ -491,11 +473,11 @@ impl<'s> Show<'s> {
     }
 
     /// How late the thing is, how far off, or which keys keep it from saying.
-    fn due(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn due(&self, known: &Known<'_>, row: &mut Row) {
         let Some(from) = self.query.late_from.or(self.query.passes.owed_on) else {
-            return Ok(());
+            return;
         };
-        let days = match known.thing.owes(&known.holds)? {
+        let days = match known.thing.owes(&known.holds) {
             attention::Owes::Due(due) => due.days_overdue(from),
             attention::Owes::Finished => None,
         };
@@ -507,36 +489,34 @@ impl<'s> Show<'s> {
         let why =
             why.map(|why| json!({ "lacks": why.lacks, "will_not_parse": why.will_not_parse }));
         row.put("unreadable_because", why);
-        Ok(())
     }
 
     /// Whether the work can be started and what stops it, and on a board whether it is finished.
-    fn ready(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn ready(&self, known: &Known<'_>, row: &mut Row) {
         if self.query.passes.ready.is_some() {
-            let blockers = known.thing.blockers(&known.holds)?;
+            let blockers = known.thing.blockers(&known.holds);
             let mut verdict = json!({});
             ready::render(&mut verdict, &blockers, row.room_beside());
             row.out
                 .extend(verdict.as_object().cloned().into_iter().flatten());
         }
         if self.is_the_board() {
-            let (kind, instance) = (known.thing.row.kind.as_token(), self.now.instance()?);
+            let (kind, instance) = (known.thing.row.kind.as_token(), self.now.instance());
             row.put("finished", completion::is_met(kind, &known.holds, instance));
         }
-        Ok(())
     }
 
     /// **A list's own blocks**: its entries, how far along it is by its ticks and by the work
     /// it links, and the ticks themselves when the call asks for them.
-    fn list(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn list(&self, known: &Known<'_>, row: &mut Row) {
         if !known.thing.is(EntityKind::LIST) {
-            return Ok(());
+            return;
         }
         let claims = &known.claims;
         let setting = entries::Setting::of(&known.holds);
         let links = entries::counted_links(claims, setting);
         let linked = match self.wants("entries") || self.wants("progress") {
-            true => linked_in(self.now, &links)?,
+            true => linked_in(self.now, &links),
             false => BTreeMap::new(),
         };
         let seen = entries::view(claims, setting);
@@ -572,7 +552,7 @@ impl<'s> Show<'s> {
                 true if browsed => json!({
                     "how_to_read": "recall this list by subject, or name plan in keys",
                 }),
-                true => super::list_plan::plan_of(self.now, &known.holds["covers"], period)?,
+                true => super::list_plan::plan_of(self.now, &known.holds["covers"], period),
                 false => Value::Null,
             };
             self.block(row, "plan", plan);
@@ -598,7 +578,6 @@ impl<'s> Show<'s> {
         if self.args.ticks == Some(true) {
             self.ticks(known, row);
         }
-        Ok(())
     }
 
     /// The ticks of a list, newest first, in parts.
@@ -623,43 +602,40 @@ impl<'s> Show<'s> {
     }
 
     /// How far along each list under a named piece of work is.
-    fn bundle(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn bundle(&self, known: &Known<'_>, row: &mut Row) {
         if self.is_named(known) && known.thing.is(EntityKind::WORK) && self.wants("progress") {
-            let rows = progress_under(&known.thing)?;
+            let rows = progress_under(&known.thing);
             row.put("progress", (!rows.is_empty()).then_some(rows));
         }
-        Ok(())
     }
 
     /// The number the next member of a numbered collection takes.
-    fn numbering(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn numbering(&self, known: &Known<'_>, row: &mut Row) {
         row.put("next_number", known.thing.next_number());
-        Ok(())
     }
 
     /// The decision that took this one's place, and the one that stands now when that is another.
-    fn replacement(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn replacement(&self, known: &Known<'_>, row: &mut Row) {
         let Some(by) = known.thing.replacer() else {
-            return Ok(());
+            return;
         };
-        let said = |by: &Thing<'_>| -> Result<Value, MemoryError> {
-            let mut words = by.claims()?;
+        let said = |by: &Thing<'_>| {
+            let mut words = by.claims();
             words.retain(|claim| claim.status == FactStatus::Active);
             words.sort_by_key(|claim| claim.recorded_at);
             let words: Vec<_> = words.into_iter().map(|claim| claim.content).collect();
-            Ok(json!({ "handle": by.row.id, "words": words }))
+            json!({ "handle": by.row.id, "words": words })
         };
         if by.row.archived.is_some()
             && let Some(standing) = by.standing_replacer()
         {
-            row.put("standing_replacement", said(&standing)?);
+            row.put("standing_replacement", said(&standing));
         }
-        row.put("replaced_by", said(&by)?);
-        Ok(())
+        row.put("replaced_by", said(&by));
     }
 
     /// Who holds what gets them into the thing, best first.
-    fn held(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn held(&self, known: &Known<'_>, row: &mut Row) {
         if ships_held(
             self.args.held,
             self.query.include.facts,
@@ -669,23 +645,22 @@ impl<'s> Show<'s> {
                 Some(_) => entitlement::Widen::Never,
                 None => entitlement::Widen::WhenEmpty,
             };
-            let pointing = known.thing.pointing(&mut row.left.damaged);
+            let pointing = known.thing.pointing();
             let id = &known.thing.row.id;
             let held = entitlement::ranked(&pointing, id, self.day, self.links, widen);
             row.put("held", held_json(&held, self.day));
         }
-        Ok(())
     }
 
     /// The claim behind each value, and who backs it. A claim's note is said once.
-    fn backing(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn backing(&self, known: &Known<'_>, row: &mut Row) {
         if self.args.backing != Some(true) {
             row.left.values |= !known.holds.is_empty();
-            return Ok(());
+            return;
         }
         let ages = known.thing.ages();
         let (mut backing, mut notes) = (Map::new(), Map::new());
-        let backed = known.thing.backing()?;
+        let backed = known.thing.backing();
         for (key, from) in backed.into_iter().filter(|(key, _)| self.wants(key)) {
             let entry = json!({
                 "claim": from.fact.as_str(),
@@ -701,26 +676,23 @@ impl<'s> Show<'s> {
         }
         row.put("fields_backing", backing);
         row.put("fields_backing_notes", any(notes));
-        Ok(())
     }
 
     /// **The things this one leads to**, each with its own, as many as fit. A link the walk did
     /// not follow is told: it ran out of hops, a filter left the thing out, or it is in the
     /// answer already.
-    fn connected(&self, known: &Known<'_>, row: &mut Row) -> Read {
+    fn connected(&self, known: &Known<'_>, row: &mut Row) {
         let Some(follow) = &self.query.follow else {
             row.put("connected", Vec::<Value>::new());
-            return Ok(());
+            return;
         };
         let claims = known.claims.iter().filter(|claim| self.keeps(known, claim));
         let claims: Vec<_> = claims.collect();
-        let hops = known
-            .thing
-            .neighbours(&claims, follow, &mut row.left.damaged);
+        let hops = known.thing.neighbours(&claims, follow);
         let (mut unwalked, mut omitted) = (known.hops == follow.depth && !hops.is_empty(), 0);
         let (mut reached, mut room) = (Vec::new(), text::CONNECTED_CONTEXT.room());
         for (via, thing) in hops.into_iter().filter(|_| known.hops < follow.depth) {
-            let reaches = thing.kept_by(follow)?;
+            let reaches = thing.kept_by(follow);
             if let Reached::Unlicensed(because) = &reaches {
                 let of_kind = row.left.unlicensed.entry(thing.row.kind).or_default();
                 of_kind.0.insert(thing.object.clone());
@@ -735,7 +707,7 @@ impl<'s> Show<'s> {
                 omitted += 1;
                 continue;
             }
-            let mut one = self.show_at(thing, known.hops + 1, known.met)?;
+            let mut one = self.show_at(thing, known.hops + 1, known.met);
             self.beside(&mut one);
             one.put("via", via_json(&via));
             let one_out = Value::Object(one.out);
@@ -758,7 +730,6 @@ impl<'s> Show<'s> {
             "this object draws edges the walk did not follow — recall it by handle, or ask again \
              with a deeper follow",
         ));
-        Ok(())
     }
 
     /// **A read that names its keys gets those and no more of the envelope**; one a view
@@ -780,20 +751,18 @@ impl<'s> Show<'s> {
     }
 
     /// **The claims that were worked out from the one the call named**, wherever they are filed.
-    pub fn built_on(&self, left: &mut Left) -> Result<Option<Value>, MemoryError> {
-        let Some(source) = &self.query.built_on else {
-            return Ok(None);
-        };
+    pub fn built_on(&self, left: &mut Left) -> Option<Value> {
+        let source = self.query.built_on.as_ref()?;
         let whole = self.args.details == Some(true);
-        let claims = self.now.claims_built_on(source)?;
+        let claims = self.now.claims_built_on(source);
         left.account.records(claims.iter(), whole);
-        Ok(Some(json!({
+        Some(json!({
             "source": source.to_string(),
             "count": claims.len(),
             "claims": claims.iter()
                 .map(|claim| wire::listed_json(claim, self.today, None, whole))
                 .collect::<Vec<_>>(),
-        })))
+        }))
     }
 }
 

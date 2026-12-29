@@ -35,28 +35,26 @@ fn joined(
         &jojobot_domain::log::ObjectId,
     ) -> std::collections::BTreeSet<jojobot_domain::log::ObjectId>,
 ) -> Vec<EntityId> {
-    reads
-        .at(|state| {
-            let object = state
-                .resolve(anchor.as_str())
-                .unwrap_or_else(|| panic!("the State holds no thing for {anchor}"));
-            let linked = direction(state, object);
-            let named: Vec<(&EntityId, Option<&jojobot_domain::log::ObjectId>)> = universe
-                .iter()
-                .map(|handle| (*handle, state.resolve(handle.as_str())))
-                .collect();
-            let mut joined = Vec::new();
-            for (handle, member) in &named {
-                if member.is_some_and(|member| linked.contains(member)) {
-                    joined.push((*handle).clone());
-                }
+    reads.lent(|state| {
+        let object = state
+            .resolve(anchor.as_str())
+            .unwrap_or_else(|| panic!("the State holds no thing for {anchor}"));
+        let linked = direction(state, object);
+        let named: Vec<(&EntityId, Option<&jojobot_domain::log::ObjectId>)> = universe
+            .iter()
+            .map(|handle| (*handle, state.resolve(handle.as_str())))
+            .collect();
+        let mut joined = Vec::new();
+        for (handle, member) in &named {
+            if member.is_some_and(|member| linked.contains(member)) {
+                joined.push((*handle).clone());
             }
-            assert_eq!(
-                joined.len(),
-                linked.len(),
-                "{anchor} is joined to things outside the universe: {linked:?}",
-            );
-            joined
-        })
-        .expect("the State answers")
+        }
+        assert_eq!(
+            joined.len(),
+            linked.len(),
+            "{anchor} is joined to things outside the universe: {linked:?}",
+        );
+        joined
+    })
 }

@@ -132,50 +132,44 @@ impl Progress {
 }
 
 /// **One row for each list standing directly under a piece of work whose entries link
-/// work**, by handle. A list that links no work has no row. **A read that fails is an error**
-/// (rule 130): a bundle that dropped the list it could not read would read further along
-/// than it is.
-pub(crate) fn progress_under(bundle: &Thing<'_>) -> Result<Vec<serde_json::Value>, MemoryError> {
+/// work**, by handle. A list that links no work has no row.
+pub(crate) fn progress_under(bundle: &Thing<'_>) -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for list in bundle.children(EntityKind::LIST) {
         if list.row.archived.is_some() {
             continue;
         }
-        let setting = entries::Setting::of(&list.fields()?);
-        let links = entries::counted_links(&list.claims()?, setting);
-        let progress = Progress::of(&links, &linked_in(bundle.now, &links)?);
+        let setting = entries::Setting::of(&list.fields());
+        let links = entries::counted_links(&list.claims(), setting);
+        let progress = Progress::of(&links, &linked_in(bundle.now, &links));
         rows.extend(progress.map(|progress| progress.as_row(&list.row.id)));
     }
-    Ok(rows)
+    rows
 }
 
 /// **The state of each piece of work among `handles`**, by handle. A handle that is not a
-/// piece of work or a project has no state and is left out. **A read that fails is an
-/// error**, never a handle left out: the rest would then count as the whole.
-pub(crate) fn linked_in(
-    now: &Moment,
-    handles: &BTreeSet<EntityId>,
-) -> Result<BTreeMap<EntityId, Linked>, MemoryError> {
+/// piece of work or a project has no state and is left out.
+pub(crate) fn linked_in(now: &Moment, handles: &BTreeSet<EntityId>) -> BTreeMap<EntityId, Linked> {
     let mut linked = BTreeMap::new();
     let work =
         |handle: &&EntityId| matches!(handle.kind(), Some(EntityKind::WORK | EntityKind::PROJECT));
     for handle in handles.iter().filter(work) {
-        let Some(thing) = now.found(handle)? else {
+        let Some(thing) = now.found(handle) else {
             continue;
         };
-        let (kind, fields) = (thing.row.kind.as_token(), thing.fields()?);
+        let (kind, fields) = (thing.row.kind.as_token(), thing.fields());
         let state = Linked {
             handle: thing.row.id.clone(),
             status: fields.get("status").cloned(),
             owner: fields.get("owner").cloned(),
-            blockers: thing.blockers(&fields)?,
+            blockers: thing.blockers(&fields),
             status_finished: jojobot_domain::memory::completion::is_met(
                 kind,
                 &fields,
-                now.instance()?,
+                now.instance(),
             ),
         };
         linked.insert(thing.row.id, state);
     }
-    Ok(linked)
+    linked
 }

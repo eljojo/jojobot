@@ -36,10 +36,9 @@ impl Jojobot {
         let caller = self.caller(args.sid.as_deref())?;
         let caller = caller.as_ref();
         let asker = caller.map(|caller| caller.bot.clone());
-        let now = self.moment(caller).map_err(refused)?;
+        let now = self.moment(caller);
         let mail = args.include_mail == Some(true);
         let mail = mail.then(|| self.mail_reader(&now, asker.as_ref()));
-        let mail = mail.transpose().map_err(crate::answer::lane_error)?;
         let (some, every) = (args.answers_type.as_ref(), args.fits_type.as_ref());
         if some.and(every).is_some() {
             let words = format!("{BOTH_TYPES}. {}", now.types_there_are());

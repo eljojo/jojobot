@@ -187,7 +187,6 @@ mod tests {
             store
                 .reads
                 .list_entities(None)
-                .unwrap()
                 .iter()
                 .any(|entity| entity.id == id)
         );

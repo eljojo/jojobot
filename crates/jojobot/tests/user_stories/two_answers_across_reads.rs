@@ -62,11 +62,12 @@ async fn two_answers_capture_on_a_broad_view_names_the_refusal() {
     );
 }
 
+/// A root whose claim names a damaged thing stands among the roots of both reads, and so does
+/// the damaged thing itself.
 #[tokio::test]
-async fn two_answers_homepage_names_the_unreadable_root() {
+async fn two_answers_homepage_lists_a_root_that_names_a_damaged_thing() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("project:alpha", "Alpha").await;
-    s.add("project:beta", "Beta").await;
     s.add("thing:gamma", "Gamma").await;
     s.add("thing:theta", "Theta").await;
     s.fact_about("project:alpha", "needs the wheel", "about", "thing:gamma")
@@ -74,20 +75,12 @@ async fn two_answers_homepage_names_the_unreadable_root() {
     story.merge_loop("thing:gamma", "thing:theta").await;
 
     let roots = s.call("recall", json!({"roots": true})).await.json();
-    let damage = roots["unreadable"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["handle"] == "project:alpha"))
-        .unwrap_or_else(|| panic!("the root's damage is named: {roots}"));
-    assert_eq!(damage["fix_by"], "person", "{damage}");
     let home = story.follow("/").await;
-    home.section("roots").says("project:beta");
-    let unreadable = home.section("unreadable-roots");
-    unreadable.says("project:alpha");
-    unreadable.says(&jojobot_ui::pages::escape(
-        damage["unreadable"]
-            .as_str()
-            .expect("recall names the reason"),
-    ));
+    let listed = home.section("roots");
+    for root in ["project:alpha", "thing:gamma", "thing:theta"] {
+        assert!(has_object(&roots, root), "{roots}");
+        listed.says(root);
+    }
 }
 
 #[tokio::test]

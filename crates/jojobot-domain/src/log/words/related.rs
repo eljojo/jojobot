@@ -8,7 +8,7 @@ use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
 use crate::log::projection::Memory;
 use crate::memory::search::relevance;
-use crate::memory::{Entity, EntityId, FactStatus, MemoryError, mention};
+use crate::memory::{Entity, EntityId, FactStatus, mention};
 
 /// How few texts a word may be in to say that two of them are alike. One is the subject's own.
 const HOLDERS: RangeInclusive<usize> = 2..=3;
@@ -17,17 +17,11 @@ const ASKED: usize = 9;
 const OFFERED: usize = 3;
 
 impl Words {
-    pub(crate) fn related(
-        &self,
-        view: &Memory,
-        subject: &EntityId,
-    ) -> Result<Vec<Entity>, MemoryError> {
+    pub(crate) fn related(&self, view: &Memory, subject: &EntityId) -> Vec<Entity> {
         let claims = &view.claims;
-        let Some(scan) = claims.page_of(subject, true)? else {
-            return Ok(Vec::new());
-        };
-        let Some(own) = claims.resolve(subject.as_str()) else {
-            return Ok(Vec::new());
+        let own = claims.resolve(subject.as_str());
+        let Some((scan, own)) = claims.page_of(subject, true).zip(own) else {
+            return Vec::new();
         };
         let facts = || scan.facts.iter().filter(|fact| &fact.subject == subject);
         // A link is a link from either end, and so is a name in the text.
@@ -137,7 +131,7 @@ impl Words {
                 break;
             }
         }
-        Ok(offered)
+        offered
     }
 }
 

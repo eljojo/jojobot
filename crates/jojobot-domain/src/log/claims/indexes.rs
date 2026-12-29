@@ -687,6 +687,17 @@ impl State {
             .collect()
     }
 
+    /// After things stopped forwarding to `end`: each child filed there is filed under the thing
+    /// its own row names.
+    pub(super) fn file_children_apart(&mut self, end: &ObjectId) {
+        for child in self.indexes.children.remove(end).unwrap_or_default() {
+            let named = self.objects.get(&child).and_then(|it| it.parent.as_ref());
+            let parent = named.map_or(end, |parent| self.survivor(parent)).clone();
+            let filed = self.indexes.children.entry(parent).or_default();
+            filed.insert(child);
+        }
+    }
+
     /// After a merge changed the state: what the folded object held moves to its
     /// survivor, the moved claims take the labels they are served under, and
     /// every seat that can have changed is read again.

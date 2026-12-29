@@ -92,10 +92,7 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_thing_of_it() {
     // **The startup passes seed the shipped identities over a log that holds the
     // caller's kind too**: the kinds reach the State before the passes run.
     assert!(!text.contains("NOT SEEDED"), "a seed was refused:\n{text}");
-    let held = booted
-        .reads
-        .list_entities(None)
-        .expect("the entities can be listed");
+    let held = booted.reads.list_entities(None);
     for handle in [
         "bot:assistant",
         "bot:defrag",

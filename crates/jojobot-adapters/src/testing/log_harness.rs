@@ -626,7 +626,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["likes donuts"]
         );
-        let listed = harness.reads.list_entities(None).expect("the list answers");
+        let listed = harness.reads.list_entities(None);
         assert!(
             listed.iter().any(|entity| entity.id == homer),
             "the entity added through the harness is listed"
@@ -898,7 +898,6 @@ mod tests {
             harness
                 .reads
                 .list_entities(None)
-                .expect("the list answers")
                 .iter()
                 .any(|entity| entity.id == marge),
             "the harness's reads see what the wrapped writes landed"
@@ -943,7 +942,6 @@ mod tests {
             async move {
                 reads
                     .list_entities(None)
-                    .expect("the list answers")
                     .iter()
                     .any(|entity| entity.id == marge)
             }
@@ -981,7 +979,6 @@ mod tests {
             !harness
                 .reads
                 .list_entities(None)
-                .expect("the list answers")
                 .iter()
                 .any(|entity| entity.id == marge),
             "the State holds nothing of a commit that has not happened"

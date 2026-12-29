@@ -480,7 +480,7 @@ impl Metrics {
     }
 
     /// **Fill the gauges a scrape reads, then encode everything.** Each read is
-    /// made once, over the memory. A read that fails leaves its gauges empty and says so on
+    /// made once, over the memory. The allocator's read can fail, and says so on
     /// [`READ_OK`].
     async fn scrape(&self, clock: Clock) -> String {
         let mut last_read = self.scraping.lock().await;
@@ -512,7 +512,7 @@ impl Metrics {
                 .set(i64::try_from(count).unwrap_or(i64::MAX));
         }
         if last_read.is_none_or(|at| at.elapsed() >= self.refresh_every) {
-            self.read_gauges(clock).await;
+            self.read_gauges(clock);
             *last_read = Some(Instant::now());
         }
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -529,88 +529,48 @@ impl Metrics {
         text
     }
 
-    /// **Read the store once for every gauge a scrape serves.**
-    async fn read_gauges(&self, clock: Clock) {
+    /// **Read the memory once for every gauge a scrape serves.** Before the memory is given to
+    /// the scrape, no gauge has a sample and [`READ_OK`] says so.
+    fn read_gauges(&self, clock: Clock) {
         self.sessions_live.clear();
-        // A State the writer cannot lend gives no sample.
-        let live = self.reads.get().map(|reads| {
-            let active = |run: &&Run| run.read_state(clock.now(), None) == SessionState::Active;
-            reads.over(|view| view.sessions.all().into_iter().filter(active).count())
-        });
-        let read = match live {
-            Some(Ok(live)) => {
-                self.sessions_live
-                    .get_or_create(&[])
-                    .set(i64::try_from(live).unwrap_or(i64::MAX));
-                true
-            }
-            _ => false,
-        };
-        self.answered(READ_SESSIONS, read);
-
         self.mail.clear();
-        let boxes = self.reads.get().map(|reads| {
-            reads.mail(|post| {
-                post.owners()
-                    .into_iter()
-                    .map(|owner| post.count(owner))
-                    .collect::<Vec<_>>()
-            })
-        });
-        let read = match boxes {
-            Some(Ok(boxes)) => {
-                for held in &boxes {
-                    let mailbox = box_label(held);
-                    let counts = held.counts;
-                    for (state, count) in [
-                        ("new", counts.new),
-                        ("read", counts.read),
-                        ("processed", counts.processed),
-                    ] {
-                        self.mail
-                            .get_or_create(&BoxState {
-                                mailbox: mailbox.clone(),
-                                state,
-                            })
-                            .inc_by(i64::try_from(count).unwrap_or(i64::MAX));
-                    }
-                }
-                true
-            }
-            _ => false,
-        };
-        self.answered(READ_MAIL, read);
-
         self.things.clear();
-        // **A State that cannot answer gives the gauge no sample**, never a failed
-        // scrape: the read is `Reads`', which answers an error when the fold is not
-        // filled or is behind the log. The lend, the listing and its sort run in one
-        // poll over an in-memory State, so no timeout bounds it.
-        let things = self.reads.get().map(|reads| reads.list_entities(None));
-        let read = match things {
-            Some(Ok(things)) => {
-                for thing in things.iter().filter(|thing| thing.browsable()) {
-                    self.things
-                        .get_or_create(&[("kind", kind_label(thing.id.kind_token()))])
-                        .inc();
-                }
-                true
+        let reads = self.reads.get();
+        for read in [READ_SESSIONS, READ_MAIL, READ_THINGS, READ_PAYLOAD] {
+            self.answered(read, reads.is_some());
+        }
+        let Some(reads) = reads else { return };
+        let now = reads.now();
+        let gauge = |count: usize| i64::try_from(count).unwrap_or(i64::MAX);
+        let active = |run: &&Run| run.read_state(clock.now(), None) == SessionState::Active;
+        let live = now.sessions.all().into_iter().filter(active).count();
+        self.sessions_live.get_or_create(&[]).set(gauge(live));
+        let boxes = reads.mail(|post| {
+            let owners = post.owners().into_iter();
+            owners.map(|owner| post.count(owner)).collect::<Vec<_>>()
+        });
+        for held in &boxes {
+            let mailbox = box_label(held);
+            for (state, count) in [
+                ("new", held.counts.new),
+                ("read", held.counts.read),
+                ("processed", held.counts.processed),
+            ] {
+                let mailbox = mailbox.clone();
+                let waiting = self.mail.get_or_create(&BoxState { mailbox, state });
+                waiting.inc_by(gauge(count));
             }
-            _ => false,
-        };
-        self.answered(READ_THINGS, read);
-
-        let payload = self
-            .reads
-            .get()
-            .and_then(|reads| reads.at(Self::payload_of).ok());
-        self.payload_bytes
-            .set(payload.map_or(0, |held| i64::try_from(held.0.bytes).unwrap_or(i64::MAX)));
-        self.payload_records
-            .set(payload.map_or(0, |held| i64::try_from(held.0.records).unwrap_or(i64::MAX)));
-        self.history_payload_bytes
-            .set(payload.map_or(0, |held| i64::try_from(held.1).unwrap_or(i64::MAX)));
-        self.answered(READ_PAYLOAD, payload.is_some());
+        }
+        let listed = now.claims.listed(None);
+        for thing in listed.iter().filter(|thing| thing.browsable()) {
+            let kind = kind_label(thing.id.kind_token());
+            self.things.get_or_create(&[("kind", kind)]).inc();
+        }
+        let (held, history) = Self::payload_of(&now.claims);
+        let wide = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
+        self.payload_bytes.set(wide(held.bytes));
+        self.payload_records.set(wide(held.records));
+        self.history_payload_bytes.set(wide(history));
     }
 
     /// **The State's own count of what it holds**, and of what its history holds.
@@ -814,53 +774,6 @@ mod tests {
     /// The reads over the State this log fixture serves.
     fn reads_of(memory: &LogHarness) -> jojobot_domain::log::claims::Reads {
         memory.reads.clone()
-    }
-
-    /// **A State that cannot answer gives the entity gauge no sample, and the scrape
-    /// still answers** (rule 130). The read says so on `read_ok` for the entities; it
-    /// neither fails the scrape nor serves a count from anywhere else. The payload is
-    /// the State's own count, taken from its lender and not through the read gate, so
-    /// it is unchanged. Paired with the same scrape over a State that answers.
-    #[tokio::test]
-    async fn a_scrape_over_a_state_that_cannot_answer_has_no_entity_sample() {
-        let memory = LogHarness::boot(&Default::default(), &[]).await;
-        memory
-            .writes
-            .add_entity(NewEntity::new(
-                EntityId("person:milhouse".into()),
-                "Milhouse",
-                "fixture",
-            ))
-            .await
-            .expect("add")
-            .written()
-            .expect("not blocked");
-        let clock = jojobot_domain::clock::Clock::default();
-        let closed = Metrics::new();
-        closed.watch_reads(memory.reads.clone().with_read_fault(|_| {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the rail is uncertain".into(),
-            ))
-        }));
-        let text = closed.scrape(clock).await;
-        assert!(
-            !text.lines().any(|line| line.starts_with("jojobot_things{")),
-            "{text}"
-        );
-        assert!(
-            text.lines()
-                .any(|line| line == "jojobot_scrape_read_ok{read=\"things\"} 0"),
-            "{text}"
-        );
-
-        let open = Metrics::new();
-        open.watch_reads(reads_of(&memory));
-        let text = open.scrape(clock).await;
-        assert!(
-            text.lines()
-                .any(|line| line.starts_with(r#"jojobot_things{kind="person"}"#)),
-            "{text}"
-        );
     }
 
     #[tokio::test]

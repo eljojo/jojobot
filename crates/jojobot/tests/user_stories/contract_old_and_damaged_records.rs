@@ -29,13 +29,15 @@ async fn the_record_of_the_words_is_damaged() -> (Story, Session) {
     )
     .await;
     otto.add("topic:theta", "Theta").await;
-    story.merge_loop("topic:instance", "topic:theta").await;
-    // The damage is there: a read of the damaged record says it cannot read it.
+    story.merge_loop("topic:theta", "topic:instance").await;
+    // The damage is there: the record says so of itself, beside what it holds.
     let read = otto
         .call("recall", json!({"subject": "topic:instance"}))
         .await
         .json();
-    assert_eq!(read["unreadable"][0]["handle"], "topic:instance", "{read}");
+    let record = &read["objects"][0];
+    assert!(record["fields"]["merge_loop"].is_string(), "{read}");
+    assert_eq!(record["fields"]["status_word/review"], "done", "{read}");
     (story, otto)
 }
 
@@ -77,28 +79,27 @@ async fn a_damaged_record_of_the_status_words_leaves_other_reads_answered() {
     story.as_bot("bot:assistant").await;
 }
 
-/// **A question that uses the operator's status words never answers in
-/// silence** over a damaged record of them: it refuses, or it answers and names
-/// the record it could not read. Either way the answer carries that record's
-/// handle.
+/// **A question that uses the operator's status words is answered with them** over
+/// a damaged record of them: work that their word calls done is on the board and
+/// is neither ready nor due.
 #[tokio::test]
-async fn a_damaged_record_of_the_status_words_is_named_by_every_status_question() {
+async fn a_damaged_record_of_the_status_words_still_answers_every_status_question() {
     let (_story, otto) = the_record_of_the_words_is_damaged().await;
     let inputs = json!({"project": "project:sigma"});
 
-    let mut silent = Vec::new();
-    for question in [
-        json!({"view": "ready"}),
-        json!({"view": "due"}),
-        json!({"view": "board", "inputs": inputs}),
-        json!({"view": "plan", "inputs": inputs}),
+    for (question, held) in [
+        (json!({"view": "ready"}), false),
+        (json!({"view": "due"}), false),
+        (json!({"view": "board", "inputs": inputs}), true),
+        (json!({"view": "plan", "inputs": inputs}), false),
     ] {
-        let body = otto.refusal_body("recall", question.clone()).await;
-        if !body.to_string().contains("topic:instance") {
-            silent.push(format!("recall {question}: {body}"));
-        }
+        let found = otto.call("recall", question.clone()).await.json();
+        assert_eq!(
+            found["objects"].to_string().contains("work:gamma"),
+            held,
+            "{question}: {found}"
+        );
     }
-    assert_eq!(silent, Vec::<String>::new());
 }
 
 /// **A claim of a folded thing that no merge lists is named** by a read of the
@@ -226,10 +227,10 @@ async fn an_old_working_on_without_a_run_takes_the_run_of_its_claim() {
     assert_eq!(working_on(&reader, "bot:otto").await, None);
 }
 
-/// **A thing that nobody can read leaves itself out of a receipt, and no other thing.** Its
-/// writes land, so a receipt that dropped the whole note would hide what it did find.
+/// **A damaged thing that a claim names is told of in the receipt as any other**: it
+/// received none of the claim's keys.
 #[tokio::test]
-async fn a_receipt_names_what_it_could_read_beside_a_thing_it_could_not() {
+async fn a_receipt_names_a_damaged_thing_that_did_not_receive_the_keys() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("org:mr-plow", "Mr. Plow").await;
     s.add("thing:gamma", "The bent wheel").await;
@@ -249,13 +250,13 @@ async fn a_receipt_names_what_it_could_read_beside_a_thing_it_could_not() {
 
     assert_eq!(
         landed["a_named_thing_did_not_receive_them"],
-        json!(["thing:the-furnace"]),
+        json!(["thing:gamma", "thing:the-furnace"]),
         "{landed}"
     );
 }
 
 #[tokio::test]
-async fn a_need_that_can_never_finish_is_named_beside_one_that_nobody_can_read() {
+async fn a_need_that_can_never_finish_is_named_beside_a_damaged_one() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("work:alpha", "Alpha").await;
     s.add("work:gamma", "The bent wheel").await;

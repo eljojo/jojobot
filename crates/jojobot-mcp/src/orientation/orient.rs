@@ -13,7 +13,6 @@ use jojobot_domain::log::mail::Post;
 /// Boot inputs read at one log position. The Mail probe runs before this borrow.
 pub(crate) struct BootView<'a> {
     pub view: &'a jojobot_domain::log::projection::Memory,
-    pub reads: Option<&'a jojobot_domain::log::claims::Reads>,
     pub clock: jojobot_domain::clock::Clock,
 }
 
@@ -25,22 +24,8 @@ pub(crate) struct BootParts {
 }
 
 impl BootView<'_> {
-    fn checked<T>(
-        &self,
-        name: &'static str,
-        subject: Option<&str>,
-        read: impl FnOnce() -> Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
-        if let Some(reads) = self.reads {
-            reads.check_read(name, subject)?;
-        }
-        read()
-    }
-
-    pub fn index(&self) -> Result<Vec<Entity>, MemoryError> {
-        self.checked("list_entities", Some(""), || {
-            Ok(self.view.claims.listed(None))
-        })
+    pub fn index(&self) -> Vec<Entity> {
+        self.view.claims.listed(None)
     }
 
     pub fn identity(
@@ -48,55 +33,33 @@ impl BootView<'_> {
         entity: &Entity,
         charter_elided: bool,
         as_of: jiff::civil::Date,
-    ) -> Result<Vec<Layer>, McpError> {
+    ) -> Vec<Layer> {
         let bot = &entity.id;
         let state = &self.view.claims;
-        let charter = if charter_elided {
-            None
-        } else {
-            self.checked("scan_entity", Some(bot.as_str()), || {
-                state.page_of(bot, true)
-            })
-            .map_err(crate::answer::lane_error)?
-            .map(|doc| doc.prose)
+        let page = (!charter_elided).then(|| state.page_of(bot, false));
+        let charter = page.flatten().map(|page| page.prose);
+        // A bot folded into another keeps its charter and works by the rules of its survivor.
+        let (Ok(claims), Ok(fields)) = (state.claims_of(bot), state.fields_of(bot)) else {
+            return Vec::new();
         };
-        let in_force = jojobot_domain::memory::rules_in_force(
-            &self
-                .checked("recall", Some(bot.as_str()), || state.claims_of(bot))
-                .map_err(crate::answer::lane_error)?,
-        );
-        let fields = self.checked("fields", Some(bot.as_str()), || state.fields_of(bot));
-        let reads = crate::memory::reads_left::ReadsLeft::default();
-        let seat_count = match fields {
-            Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
-            Err(e) => {
-                reads.left(crate::memory::reads_left::SEAT_COUNT, bot, &e);
-                jojobot_domain::memory::rule_seats_of(&Default::default())
-            }
-        };
+        let in_force = jojobot_domain::memory::rules_in_force(&claims);
+        let seat_count = jojobot_domain::memory::rule_seats_of(&fields);
         let post = Post::from(self.view);
         let owned_mailbox =
             Jojobot::owned_mailbox(entity, post.owner(bot).map(|owner| post.count(owner)));
         let review = if jojobot_domain::memory::review::is_defrag(bot) {
-            Jojobot::review_queue_from(self.index().map(|things| {
-                things
-                    .into_iter()
-                    .filter(|thing| thing.browsable())
-                    .map(|thing| {
-                        let ages = self.checked("field_ages", Some(thing.id.as_str()), || {
-                            state
-                                .resolve(thing.id.as_str())
-                                .map(|object| state.field_ages_of(object, &state.declared_types()))
-                                .ok_or_else(|| state.unknown_entity(&thing.id))
-                        });
-                        (thing, ages)
-                    })
-                    .collect()
-            }))
+            let declared = state.declared_types();
+            let things = self.index().into_iter().filter(Entity::browsable);
+            let aged = things.filter_map(|thing| {
+                let object = state.resolve(thing.id.as_str())?;
+                let ages = state.field_ages_of(object, &declared);
+                Some((thing, ages))
+            });
+            Jojobot::review_queue_from(aged.collect())
         } else {
             Vec::new()
         };
-        let layers = Jojobot::identity_layers(
+        Jojobot::identity_layers(
             super::identity::IdentityParts {
                 entity,
                 charter: charter.filter(|p| !p.trim().is_empty()),
@@ -107,67 +70,43 @@ impl BootView<'_> {
                 owned_mailbox,
             },
             review,
-        );
-        Ok(layers)
+        )
     }
 
     pub fn assemble(
         &self,
         bot: Option<&EntityId>,
-        index: &Result<Vec<Entity>, MemoryError>,
+        index: &[Entity],
         charter_elided: bool,
         as_of: Option<jiff::civil::Date>,
-    ) -> Result<BootParts, McpError> {
+    ) -> BootParts {
         let state = &self.view.claims;
-        let fields = self.checked(
-            "fields",
-            Some(jojobot_domain::memory::INSTANCE_RECORD),
-            || state.fields_of(&EntityId(jojobot_domain::memory::INSTANCE_RECORD.into())),
-        );
-        let fields = match fields {
-            Err(MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
-            result => result,
-        };
-        let instance = super::instance_zone::instance_zone_from(fields.clone());
+        let record = EntityId(jojobot_domain::memory::INSTANCE_RECORD.into());
+        // An instance whose record was never made says nothing of itself.
+        let fields = state.fields_of(&record).unwrap_or_default();
+        let instance = super::instance_zone::instance_zone_from(&fields);
         let frame = instance
             .name()
             .and_then(|name| jiff::tz::TimeZone::get(name).ok())
             .unwrap_or(jiff::tz::TimeZone::UTC);
         let as_of = as_of.unwrap_or_else(|| self.clock.today_in(&frame));
-        let identity = if let (Some(bot), Ok(index)) = (bot, index)
-            && let Some(entity) = index.iter().find(|e| e.id == *bot)
-        {
-            serde_json::Value::Object(
-                self.identity(entity, charter_elided, as_of)?
-                    .into_iter()
-                    .map(|l| (l.name.into(), l.body))
-                    .collect(),
-            )
-        } else {
-            serde_json::Value::Null
-        };
-        Ok(BootParts {
-            identity,
+        let entity = bot.and_then(|bot| index.iter().find(|entity| entity.id == *bot));
+        let identity = entity.map(|entity| {
+            let layers = self.identity(entity, charter_elided, as_of);
+            let named = layers.into_iter().map(|l| (l.name.into(), l.body));
+            serde_json::Value::Object(named.collect())
+        });
+        BootParts {
+            identity: identity.unwrap_or_default(),
             snapshot: Jojobot::snapshot_from(
                 bot,
                 entity_summary(index),
-                self.checked("declared_kinds", None, || Ok(state.declared_kinds().len())),
-                self.checked("declared_types", None, || {
-                    Ok(state.declared_types_shared().as_ref().clone())
-                }),
+                state.declared_kinds().len(),
+                &state.declared_types_shared(),
             ),
             instance,
-            operator: Layer::core(
-                "operator",
-                Jojobot::operator_value_from(fields.map(|fields| {
-                    fields
-                        .get(super::instance_zone::INSTANCE_OPERATOR_KEY)
-                        .map(|raw| raw.trim())
-                        .filter(|raw| !raw.is_empty())
-                        .map(|raw| EntityId(raw.into()))
-                })),
-            ),
-        })
+            operator: Layer::core("operator", Jojobot::operator_value_from(&fields)),
+        }
     }
 }
 
@@ -435,54 +374,44 @@ const OFFER_ANSWER_LEFT_OUT: [&str; 5] = [
 /// **The entity half of the snapshot**, summarised from the one index read a
 /// whole answer shares. A free function so the boot and a write that measures
 /// the boot's floor summarise the same way.
-pub(super) fn entity_summary(
-    index: &Result<Vec<Entity>, jojobot_domain::memory::MemoryError>,
-) -> serde_json::Value {
-    match index {
-        Ok(entities) => {
-            // **The snapshot is a BROWSE, and a browse excludes an
-            // archived entity** — the same broad-door/direct-door split
-            // a claim's own archived state already has (`list_entities`
-            // holds it too). Offering an archived bot as one to boot as
-            // is the harm the operator's ruling is about; booting AS it
-            // by name is the direct door and is untouched by this — see
-            // `identity`, which reads `index` rather than this filtered
-            // view.
-            let browsable = || entities.iter().filter(|e| e.browsable());
-            let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
-            for e in browsable() {
-                let kind = e.id.as_str().split(':').next().unwrap_or("unknown");
-                *by_kind.entry(kind).or_default() += 1;
-            }
-            // **The one kind that is NAMED and not merely counted**, because
-            // it is the only one this door asks you to pick from. An
-            // anonymous boot could see that five identities exist and could
-            // not learn one to boot as — while the refusal for an unknown
-            // bot lists every real one, so the only route to a usable name
-            // was to guess a wrong one and read it off the complaint. The
-            // door's own suggested next step was unreachable from the door.
-            //
-            // **Names only, and the refusal's own spelling.** Counts and
-            // charters belong to a caller weighing its own work; this one
-            // owns nothing and is choosing an identity. `bots`, full
-            // handles, so one record has one shape wherever it appears.
-            let mut bots: Vec<&str> = browsable()
-                .filter(|e| e.kind == EntityKind::BOT)
-                .map(|e| e.id.as_str())
-                .collect();
-            bots.sort_unstable();
-            serde_json::json!({
-                "available": true,
-                "count": entities.len(),
-                "by_kind": by_kind,
-                "bots": bots,
-            })
-        }
-        Err(_) => serde_json::json!({
-            "available": false,
-            "note": "the memory world is not reachable right now — its tools will say why",
-        }),
+pub(super) fn entity_summary(entities: &[Entity]) -> serde_json::Value {
+    // **The snapshot is a BROWSE, and a browse excludes an
+    // archived entity** — the same broad-door/direct-door split
+    // a claim's own archived state already has (`list_entities`
+    // holds it too). Offering an archived bot as one to boot as
+    // is the harm the operator's ruling is about; booting AS it
+    // by name is the direct door and is untouched by this — see
+    // `identity`, which reads `index` rather than this filtered
+    // view.
+    let browsable = || entities.iter().filter(|e| e.browsable());
+    let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
+    for e in browsable() {
+        let kind = e.id.as_str().split(':').next().unwrap_or("unknown");
+        *by_kind.entry(kind).or_default() += 1;
     }
+    // **The one kind that is NAMED and not merely counted**, because
+    // it is the only one this door asks you to pick from. An
+    // anonymous boot could see that five identities exist and could
+    // not learn one to boot as — while the refusal for an unknown
+    // bot lists every real one, so the only route to a usable name
+    // was to guess a wrong one and read it off the complaint. The
+    // door's own suggested next step was unreachable from the door.
+    //
+    // **Names only, and the refusal's own spelling.** Counts and
+    // charters belong to a caller weighing its own work; this one
+    // owns nothing and is choosing an identity. `bots`, full
+    // handles, so one record has one shape wherever it appears.
+    let mut bots: Vec<&str> = browsable()
+        .filter(|e| e.kind == EntityKind::BOT)
+        .map(|e| e.id.as_str())
+        .collect();
+    bots.sort_unstable();
+    serde_json::json!({
+        "available": true,
+        "count": entities.len(),
+        "by_kind": by_kind,
+        "bots": bots,
+    })
 }
 
 /// **The lines a boot reads off the instance's own record, and the skill index
@@ -570,40 +499,24 @@ impl Jojobot {
         answering: Answering,
         as_of: jiff::civil::Date,
     ) -> Result<Result<BootParts, Vec<EntityMatch>>, McpError> {
-        let assembled = self.reads.over(|view| {
+        let assembled = self.seen(|view| {
             let boot = BootView {
                 view,
-                reads: Some(&self.reads),
                 clock: *self.clock(),
             };
             let index = boot.index();
-            if let (Some(bot), Ok(index)) = (bot, &index)
+            if let Some(bot) = bot
                 && !index.iter().any(|e| e.id == *bot)
             {
-                return Err(guard::screen(bot, &[], index));
+                return Err(guard::screen(bot, &[], &index));
             }
             Ok(boot.assemble(bot, &index, answering != Answering::Nothing, Some(as_of)))
         });
         let mut parts = match assembled {
-            Ok(Ok(parts)) => parts?,
-            Ok(Err(candidates)) => return Ok(Err(candidates)),
-            Err(error) => BootParts {
-                identity: serde_json::Value::Null,
-                snapshot: Self::snapshot_from(
-                    bot,
-                    entity_summary(&Err(error)),
-                    Ok(self.reads.declared_kinds().len()),
-                    Ok(self.reads.declared_types()),
-                ),
-                instance: super::instance_zone::instance_zone_from(Err(MemoryError::Store(
-                    "the claims State cannot answer".into(),
-                ))),
-                operator: Layer::core("operator", super::instance_zone::operator_unreadable()),
-            },
+            Ok(parts) => parts,
+            Err(candidates) => return Ok(Err(candidates)),
         };
-        if let Some(bot) = bot
-            && !parts.identity.is_null()
-        {
+        if let Some(bot) = bot {
             parts.identity = self.identity_value_since(parts.identity, bot, answering, as_of)?;
         }
         Ok(Ok(parts))
@@ -653,14 +566,13 @@ impl Jojobot {
         let parts = match self.boot_parts(bot, answering, day).await? {
             Ok(parts) => parts,
             Err(candidates) => {
-                let index = self.reads.list_entities(None).unwrap_or_default();
+                let index = self.reads.list_entities(None);
                 let kinds = self.reads.kind_set();
                 return Ok(booting_unknown(
                     &kinds,
                     bot.expect("a refused bot"),
                     &candidates,
                     &index,
-                    &Default::default(),
                 ));
             }
         };
@@ -842,8 +754,8 @@ impl Jojobot {
     pub(crate) fn snapshot_from(
         bot: Option<&EntityId>,
         entities: serde_json::Value,
-        kinds: Result<usize, MemoryError>,
-        types: Result<Vec<jojobot_domain::memory::types::DeclaredType>, MemoryError>,
+        kinds: usize,
+        types: &[jojobot_domain::memory::types::DeclaredType],
     ) -> serde_json::Value {
         let mail = serde_json::json!({
             "available": true,
@@ -896,51 +808,23 @@ impl Jojobot {
         // **Read from the store rather than from the list this build ships**, for
         // the same reason the boot's other reads are: a kind a caller declared is
         // part of the vocabulary, and a shipped kind the store somehow lost is
-        // not. Each count is read on its own: a type roster outage must not read
-        // as a kind vocabulary outage, or the other way round.
-        let mut vocabulary = serde_json::json!({
-            "kinds_listed_in": "the `kind` argument of add_entity lists the kinds you can create",
-        });
-        match kinds {
-            // An empty list is a State whose kinds were never loaded: it is not "no kinds".
-            Ok(kinds) if kinds > 0 => {
-                vocabulary["available"] = serde_json::json!(true);
-                vocabulary["kinds"] = serde_json::json!(kinds);
-            }
-            // **Best-effort, like every other half of this answer.** A boot that
-            // could not read the vocabulary says so rather than counting none:
-            // "there are no kinds" and "jojobot could not look" are different
-            // claims and a caller acts on both.
-            _ => {
-                vocabulary["available"] = serde_json::json!(false);
-                vocabulary["note"] = serde_json::json!(
-                    "the vocabulary is not readable right now, so this is not a claim that \
-                     the software ships none"
-                );
-            }
-        }
+        // not.
+        //
         // **The declared types stay named**: no verb lists them, so the boot is the
-        // one place a session reads them, and a type roster outage must not read
-        // as a kind vocabulary outage.
-        match types {
-            Ok(types) => {
-                let mut named: Vec<serde_json::Value> = types
-                    .iter()
-                    .map(|declared| serde_json::json!({ "type": declared.name }))
-                    .collect();
-                named.sort_by_key(|t| t["type"].as_str().unwrap_or("").to_string());
-                vocabulary["types_available"] = serde_json::json!(true);
-                vocabulary["types"] = serde_json::json!(named);
-            }
-            Err(_) => {
-                vocabulary["types_available"] = serde_json::json!(false);
-                vocabulary["types"] = serde_json::json!([]);
-                vocabulary["types_note"] = serde_json::json!(
-                    "the declared types are not readable right now, so this is not a claim \
-                     that the software declares none"
-                );
-            }
-        }
+        // one place a session reads them.
+        let mut named: Vec<&str> = types.iter().map(|t| t.name.as_str()).collect();
+        named.sort_unstable();
+        let named: Vec<_> = named
+            .iter()
+            .map(|name| serde_json::json!({"type": name}))
+            .collect();
+        let vocabulary = serde_json::json!({
+            "kinds_listed_in": "the `kind` argument of add_entity lists the kinds you can create",
+            "available": true,
+            "kinds": kinds,
+            "types_available": true,
+            "types": named,
+        });
         serde_json::json!({ "entities": entities, "mail": mail, "vocabulary": vocabulary })
     }
 }
@@ -1707,30 +1591,6 @@ mod tests {
         );
     }
 
-    /// **A State whose kinds were never loaded is not a vocabulary of none**: the
-    /// State lists no kinds then, and the boot says it could not read them.
-    #[tokio::test]
-    async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
-        let mail_world = crate::harness::Served::bare();
-        let unloaded = Jojobot::new(mail_world.ports(), crate::harness::seeded_registry())
-            .with_reads(jojobot_domain::log::claims::Reads::new(Arc::new(
-                jojobot_domain::log::testing::Unlogged::default(),
-            )));
-        // Anonymous: an empty State knows no bot to boot as.
-        let anonymous: serde_json::Value =
-            serde_json::from_value(serde_json::json!({})).expect("the arguments of a bare boot");
-        let read = crate::harness::json_of(
-            &unloaded
-                .call("start_here", anonymous)
-                .await
-                .expect("the boot answers"),
-        );
-        assert_eq!(
-            read["snapshot"]["vocabulary"]["available"], false,
-            "a State with no kinds counted a vocabulary of none: {read}"
-        );
-    }
-
     /// **A declared type is named beside the kinds, at a cold boot.** Before
     /// this, a declared type was invisible from where a cold agent stands:
     /// the boot named every shipped kind and not one declared type, so a
@@ -1754,51 +1614,6 @@ mod tests {
         assert!(
             types.iter().any(|t| t["type"] == "entitlement"),
             "the shipped entitlement type is not named among the boot's declared types: {read}"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_unreadable_entity_index_costs_the_roster_and_not_the_mail() {
-        let served = crate::harness::Served::bare();
-        let seeded = Jojobot::new(served.ports(), crate::harness::seeded_registry())
-            .with_reads(served.reads)
-            .with_writes(served.writes);
-        make_box(&seeded, "dev").await;
-        send(&seeded, "dev", "delta", "your hand-off").await;
-
-        // Only the index is unavailable; admission can still read the bot.
-        let blind = seeded
-            .clone()
-            .with_reads(seeded.reads.clone().with_read_fault(|read| {
-                if read == "list_entities" {
-                    return Err(MemoryError::Store("the entity index cannot be read".into()));
-                }
-                Ok(())
-            }));
-        let booted = boot(&blind, "dev").await;
-
-        // The positive it rests on: the index really is unreadable in this boot.
-        assert_eq!(
-            booted["snapshot"]["entities"]["available"], false,
-            "the entity index must be down, or this proves nothing: {booted}"
-        );
-        // **Mail reports itself AVAILABLE while the roster is down**, because
-        // an unreadable roster costs the roster and nothing else.
-        assert_eq!(
-            booted["snapshot"]["mail"]["available"], true,
-            "mail reads as down when only the roster is: {booted}"
-        );
-        // **That a note is THERE, never what it says.** A marker alone tells a
-        // caller something is down and nothing about whether to retry, wait or
-        // go elsewhere. The wording is deliberately unpinned: an assertion
-        // quoting a sentence breaks when the sentence improves and proves
-        // nothing about behaviour.
-        assert!(
-            booted["snapshot"]["entities"]["note"]
-                .as_str()
-                .is_some_and(|note| !note.trim().is_empty()),
-            "an unreadable roster came back as a bare marker with nothing a caller can act \
-             on: {booted}"
         );
     }
 

@@ -154,7 +154,7 @@ impl Pushing<'_> {
                 .due_pushes(now)
                 .map(|(_, id)| id.clone())
                 .collect::<Vec<_>>()
-        })?;
+        });
         for id in due {
             if let Err(error) = self.settle(&id, now, &mut drained).await {
                 drained.unrecorded.push((id, error.to_string()));
@@ -165,7 +165,7 @@ impl Pushing<'_> {
                 .due_pushes(Timestamp::MAX)
                 .next()
                 .map(|(at, _)| *at)
-        })?;
+        });
         Ok(drained)
     }
 

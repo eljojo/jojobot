@@ -7,10 +7,11 @@
 use std::borrow::Cow;
 
 use super::super::{KeyId, State};
+use super::MERGE_LOOP;
 use crate::log::ObjectId;
 use crate::memory::filter::{Filter, Leaf, Test};
 use crate::memory::readiness::{DEPENDS_ON, NEEDED_BY, needed_by_words};
-use crate::memory::{EntityId, EntityKind, MemoryError};
+use crate::memory::{EntityId, EntityKind};
 
 impl State {
     /// **The things a browse offers, borrowed**: every thing that is not archived and
@@ -112,6 +113,7 @@ impl State {
                 let needing = self.needing(object);
                 return (!needing.is_empty()).then(|| Cow::Owned(needed_by_words(&needing)));
             }
+            None if key == MERGE_LOOP => return self.merge_loop(object).map(Cow::Owned),
             None => Some(self.supplied_value(object, key)?),
         };
         // **A renewal is served over the value beneath it**, the build's default
@@ -132,15 +134,8 @@ impl State {
     }
 
     /// **The things whose fields hold a leaf**, in handle order: a thing a browse
-    /// offers, of `kind` when one is named, whose `key` meets `test`. A damaged thing among them
-    /// refuses the question, because nobody can say what it holds.
-    pub fn keys_holding(
-        &self,
-        key: &str,
-        test: &Test,
-        kind: Option<EntityKind>,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        self.readable_kind(kind)?;
+    /// offers, of `kind` when one is named, whose `key` meets `test`.
+    pub fn keys_holding(&self, key: &str, test: &Test, kind: Option<EntityKind>) -> Vec<EntityId> {
         let key = key.trim();
         let mut held: Vec<EntityId> = self
             .browse(kind)
@@ -151,7 +146,7 @@ impl State {
             .map(|(_, handle)| EntityId(handle.to_string()))
             .collect();
         held.sort();
-        Ok(held)
+        held
     }
 
     /// **The things whose `depends_on` holds this one now**, by handle, in handle

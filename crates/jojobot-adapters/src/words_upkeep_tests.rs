@@ -28,10 +28,10 @@ async fn one_line_of_a_long_run_is_the_one_text_read_again() {
     for text in ["beta", "gamma", "delta"] {
         world.sessions.say("run1", text, at).await;
     }
-    world.reads.read_words().expect("the words are read");
+    world.reads.read_words();
 
     world.sessions.say("run1", "epsilon", at).await;
-    assert_eq!(world.reads.read_words(), Ok(1), "a line more");
+    assert_eq!(world.reads.read_words(), 1, "a line more");
 
     let amended = run.clone();
     world
@@ -47,7 +47,7 @@ async fn one_line_of_a_long_run_is_the_one_text_read_again() {
             }]
         })
         .await;
-    assert_eq!(world.reads.read_words(), Ok(1), "a line worded again");
+    assert_eq!(world.reads.read_words(), 1, "a line worded again");
 
     world
         .sessions
@@ -59,9 +59,5 @@ async fn one_line_of_a_long_run_is_the_one_text_read_again() {
             }]
         })
         .await;
-    assert_eq!(
-        world.reads.read_words(),
-        Ok(4),
-        "every line carries the focus"
-    );
+    assert_eq!(world.reads.read_words(), 4, "every line carries the focus");
 }

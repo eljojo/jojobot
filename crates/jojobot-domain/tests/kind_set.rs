@@ -223,8 +223,7 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
     }
     let loaded = runtime
         .block_on(async {
-            reads_over(declaring)
-                .at(|state| mention::prepared_reason(state, Some(reason), false))?
+            reads_over(declaring).lent(|state| mention::prepared_reason(state, Some(reason), false))
         })
         .expect("over a loaded set a reason that names nothing known is kept as written");
     assert_eq!(
@@ -235,7 +234,7 @@ fn an_unloaded_set_refuses_a_reason_that_names_a_mention_rather_than_keeping_its
 
     let refused = runtime.block_on(async {
         reads_over(State::default())
-            .at(|state| mention::prepared_reason(state, Some(reason), false))?
+            .lent(|state| mention::prepared_reason(state, Some(reason), false))
     });
     assert!(
         matches!(
@@ -319,11 +318,10 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
     );
     let stored = world
         .reads
-        .at(|state| {
+        .lent(|state| {
             let located = state.claim_at(&retracted.record.address().to_string())?;
             state.fact(&located.record).map(|fact| fact.content)
         })
-        .expect("the State is readable")
         .expect("the retraction account is held");
     assert_eq!(
         stored,
@@ -335,16 +333,14 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
     );
     let empty = world
         .reads
-        .at(|state| jojobot_domain::log::claims::import::reconcile_kinds(state, &[], &[]))
-        .unwrap();
+        .lent(|state| jojobot_domain::log::claims::import::reconcile_kinds(state, &[], &[]));
     world.append(empty).await;
     let before = world
         .reads
-        .at(|state| {
+        .lent(|state| {
             let located = state.claim_at(&second.to_string())?;
             state.fact(&located.record)
         })
-        .expect("the preceding claim lookup is healthy")
         .expect("the claim to retract is held");
     assert_eq!(before.status, FactStatus::Active);
     let refused = world
@@ -367,11 +363,10 @@ async fn an_unloaded_set_refuses_a_retract_naming_a_mention_in_its_reason_rather
     );
     let after = world
         .reads
-        .at(|state| {
+        .lent(|state| {
             let located = state.claim_at(&second.to_string())?;
             state.fact(&located.record)
         })
-        .expect("the claim lookup stays healthy")
         .expect("the refused claim stays held");
     assert_eq!(after, before);
 }

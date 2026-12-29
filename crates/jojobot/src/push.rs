@@ -402,12 +402,12 @@ mod tests {
             push.ended.map(|(end, _)| end)
         }
     }
-    async fn running(reads: u32, writes: u32) -> (Runner, Rows, Arc<FakeNotifier>) {
+    async fn running(writes: u32) -> (Runner, Rows, Arc<FakeNotifier>) {
         let notifier = Arc::new(FakeNotifier::new());
-        let (runner, rows) = running_with(reads, writes, notifier.clone()).await;
+        let (runner, rows) = running_with(writes, notifier.clone()).await;
         (runner, rows, notifier)
     }
-    async fn running_with(reads: u32, writes: u32, notifier: Arc<dyn Notifier>) -> (Runner, Rows) {
+    async fn running_with(writes: u32, notifier: Arc<dyn Notifier>) -> (Runner, Rows) {
         let world =
             jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[])
                 .await;
@@ -439,13 +439,7 @@ mod tests {
             inner: port.clone(),
             writes: AtomicU32::new(writes),
         });
-        let reads = AtomicU32::new(reads);
-        let reads = Reads::new(port.clone()).with_read_fault(move |_| match spend(&reads) {
-            true => Err(jojobot_domain::memory::MemoryError::Store(
-                "the read fails".into(),
-            )),
-            false => Ok(()),
-        });
+        let reads = Reads::new(port.clone());
         let writes = Writes::over_log(port_that_fails, jojobot_domain::clock::Clock::Real);
         let runner = Runner::start(reads, writes, notifier, QUICK);
         (
@@ -489,7 +483,7 @@ mod tests {
             released: Arc::new(tokio::sync::Notify::new()),
             ended: std::sync::atomic::AtomicUsize::new(0),
         });
-        let (runner, _rows) = running_with(0, 0, gate.clone()).await;
+        let (runner, _rows) = running_with(0, gate.clone()).await;
         gate.entered.notified().await;
         let runner = Arc::new(runner);
         let stopping = runner.clone();
@@ -520,26 +514,11 @@ mod tests {
         done()
     }
 
-    /// **A store error does not stop the retry timer.** The outbox fails to list
-    /// what is due on the runner's first pass; no other message ever arrives and
-    /// nothing nudges the task again, and the push still goes out on the task's
-    /// own timer once the store answers.
-    #[tokio::test]
-    async fn a_store_error_on_a_pass_is_retried_on_the_runners_own_timer() {
-        let (_runner, rows, notifier) = running(1, 0).await;
-        assert!(
-            within_three_seconds(|| rows.outcome() == Some(PushEnd::Sent)).await,
-            "the push was never sent: {:?}",
-            rows.outcome()
-        );
-        assert_eq!(notifier.delivered().len(), 1);
-    }
-
     /// **A push the store could not mark sent is tried again on the timer**, not
     /// on the next unrelated nudge, and ends marked sent.
     #[tokio::test]
     async fn a_push_the_store_could_not_mark_sent_is_marked_on_the_next_timed_pass() {
-        let (_runner, rows, notifier) = running(0, 1).await;
+        let (_runner, rows, notifier) = running(1).await;
         assert!(
             within_three_seconds(|| rows.outcome() == Some(PushEnd::Sent)).await,
             "the push was never marked sent: {:?}",
@@ -558,7 +537,7 @@ mod tests {
     /// tried again more than once.
     #[tokio::test]
     async fn a_store_that_keeps_failing_is_retried_at_the_policys_pace() {
-        let (_runner, _rows, notifier) = running(0, u32::MAX).await;
+        let (_runner, _rows, notifier) = running(u32::MAX).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         let tries = notifier.delivered().len();
         assert!(tries >= 2, "the push was not tried again: {tries}");

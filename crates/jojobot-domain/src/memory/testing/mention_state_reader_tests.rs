@@ -7,15 +7,15 @@ use crate::testing::*;
 use std::sync::Arc;
 
 /// What a write of `text` stores, over the State the reads lend.
-async fn stored_by(reads: &Reads, text: &str) -> Result<String, MemoryError> {
-    reads.at(|state| {
+async fn stored_by(reads: &Reads, text: &str) -> String {
+    reads.lent(|state| {
         mention::resolved(&state.kind_set(), text, &Written(state)).expect("kinds are loaded")
     })
 }
 
 /// What a read of `text` serves.
-async fn served_by(reads: &Reads, text: &str) -> Result<String, MemoryError> {
-    reads.at(|state| mention::rendered(&state.kind_set(), text, state))
+async fn served_by(reads: &Reads, text: &str) -> String {
+    reads.lent(|state| mention::rendered(&state.kind_set(), text, state))
 }
 
 fn day() -> jiff::civil::Date {
@@ -66,9 +66,7 @@ async fn rename(writes: &Writes, from: &str, to: &str) {
 #[tokio::test]
 async fn mentions_reader_resolves_from_state_without_listing_rows() {
     let (_, reads, _, entity) = fixture().await;
-    let stored = stored_by(&reads, "see @thing:alpha")
-        .await
-        .expect("the State resolves the mention without old rows");
+    let stored = stored_by(&reads, "see @thing:alpha").await;
     assert_eq!(
         stored,
         format!("see {}{}", mention::MARK, entity.badge.unwrap())
@@ -88,10 +86,7 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
         format!("see {}{}", mention::MARK, thing.badge.unwrap())
     );
     rename(&writes, "thing:alpha", "thing:beta").await;
-    let read = reads
-        .scan_entity(&EntityId("thing:beta".into()))
-        .unwrap()
-        .unwrap();
+    let read = reads.scan_entity(&EntityId("thing:beta".into())).unwrap();
     assert_eq!(read.prose, "see @thing:beta");
     // **A handle a rename gave up, typed afterwards, stays the words it was**, as the whole
     // roster keeps it: the name is no link, and a reader is told so. The current handle is the
@@ -109,7 +104,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
     assert_eq!(
         reads
             .scan_entity(&EntityId("thing:beta".into()))
-            .unwrap()
             .unwrap()
             .prose,
         "see @thing:beta"
@@ -156,14 +150,14 @@ async fn mentions_reader_keeps_a_merged_collection_row_beside_its_survivor() {
         .await
         .unwrap();
     let text = "@topic:gamma/1";
-    assert_eq!(served_by(&reads, text).await.unwrap(), text);
+    assert_eq!(served_by(&reads, text).await, text);
     // **A number through a merged collection stays the text that was typed**: it is not
     // turned into the mark of the member.
-    let stored = stored_by(&reads, text).await.unwrap();
+    let stored = stored_by(&reads, text).await;
     assert_eq!(stored, text);
-    assert_eq!(served_by(&reads, &stored).await.unwrap(), text);
+    assert_eq!(served_by(&reads, &stored).await, text);
     let missing_text = "@topic:gamma/99";
-    assert_eq!(served_by(&reads, missing_text).await.unwrap(), missing_text);
+    assert_eq!(served_by(&reads, missing_text).await, missing_text);
 }
 
 #[tokio::test]
@@ -189,35 +183,31 @@ async fn mentions_reader_numbered_hits_misses_and_former_collections_use_state()
         }
         writes.capture(fact).await.unwrap().written().unwrap();
     }
-    let stored = stored_by(&reads, "see @topic:gamma/2").await.unwrap();
-    assert_eq!(served_by(&reads, &stored).await.unwrap(), "see @work:delta");
+    let stored = stored_by(&reads, "see @topic:gamma/2").await;
+    assert_eq!(served_by(&reads, &stored).await, "see @work:delta");
     rename(&writes, "topic:gamma", "topic:epsilon").await;
     let marker = |id: &str| EntityId(format!("{id}/#"));
-    let (old_reads, new_reads, old_writes) = reads
-        .at(|state| {
-            (
-                state.holds(&marker("topic:gamma")),
-                state.holds(&marker("topic:epsilon")),
-                Written(state).holds(&marker("topic:gamma")),
-            )
-        })
-        .unwrap();
+    let (old_reads, new_reads, old_writes) = reads.lent(|state| {
+        (
+            state.holds(&marker("topic:gamma")),
+            state.holds(&marker("topic:epsilon")),
+            Written(state).holds(&marker("topic:gamma")),
+        )
+    });
     // A number that names nobody is served under the name its collection wears now, so a read
     // knows the collection by the name it gave up too.
     assert!(old_reads);
     assert!(new_reads);
     assert!(old_writes);
-    let refused = reads
-        .at(|state| {
-            mention::refusal_for_words(
-                &state.kind_set(),
-                "see @topic:gamma/99",
-                None,
-                &[],
-                &Written(state),
-            )
-        })
-        .unwrap();
+    let refused = reads.lent(|state| {
+        mention::refusal_for_words(
+            &state.kind_set(),
+            "see @topic:gamma/99",
+            None,
+            &[],
+            &Written(state),
+        )
+    });
     let Some(MemoryError::UnknownEntity { attempted, nearest }) = refused else {
         panic!("the whole numbered address is refused")
     };

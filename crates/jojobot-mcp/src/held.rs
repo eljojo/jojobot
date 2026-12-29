@@ -88,25 +88,16 @@ fn notices_to_send(told: &[(&Held, &Value)]) -> Vec<Value> {
     told.map(|(_, notice)| (*notice).clone()).collect()
 }
 
-/// What a read of a held thing found. One that cannot be read, because a merge damaged it, is
-/// said in the log and stays held as it was, so nothing it hides passes for told.
-fn readable<T>(what: &Held, read: Result<Option<T>, MemoryError>) -> Option<T> {
-    let read = read.inspect_err(
-        |error| tracing::warn!(%error, held = ?what, "a held thing could not be read"),
-    );
-    read.ok().flatten()
-}
-
 /// **How a thing stands in a moment.** None when nothing answers there, which is no change. A
 /// message that was set aside is not readable and stands as quarantined.
-fn stands(now: &Moment, what: &Held) -> Result<Option<Version>, MemoryError> {
-    Ok(match what {
+fn stands(now: &Moment, what: &Held) -> Option<Version> {
+    match what {
         Held::Entity(handle) => {
-            let held = now.entity_held(&EntityId(handle.clone()))?;
+            let held = now.entity_held(&EntityId(handle.clone())).ok()?;
             Some(Version::Entity(held))
         }
         Held::Claim(address) => {
-            let held = now.claim_held(&FactAddress::parse(address)?)?;
+            let held = now.claim_held(&FactAddress::parse(address).ok()?).ok()?;
             Some(Version::Claim(held))
         }
         Held::Message(id) => {
@@ -118,26 +109,20 @@ fn stands(now: &Moment, what: &Held) -> Result<Option<Version>, MemoryError> {
                 Some(Version::Message(state.or(aside)?, letter.steps.len()))
             })
         }
-    })
+    }
 }
 
 /// **What another session did to a held thing since the version `was`**, or None when every
 /// write since was `me`'s.
-fn news_of(
-    now: &Moment,
-    what: &Held,
-    was: &Version,
-    stands: &Version,
-    me: &str,
-) -> Result<Option<Value>, MemoryError> {
-    Ok(match (what, was, stands) {
+fn news_of(now: &Moment, what: &Held, was: &Version, stands: &Version, me: &str) -> Option<Value> {
+    match (what, was, stands) {
         (Held::Entity(handle), Version::Entity(was), _) => {
             let thing = now.found(&EntityId(handle.clone()))?;
-            let writes = now.wordings_of(&EntityId(handle.clone()))?;
-            thing.and_then(|thing| entity_news(&thing, &writes, handle, was.own, me))
+            let writes = now.wordings_of(&EntityId(handle.clone())).ok()?;
+            entity_news(&thing, &writes, handle, was.own, me)
         }
         (Held::Claim(address), Version::Claim(was), Version::Claim(stands)) => {
-            let chain = now.wordings_at(&FactAddress::parse(address)?)?;
+            let chain = now.wordings_at(&FactAddress::parse(address).ok()?).ok()?;
             let since = chain.iter().skip(was.writes);
             let what = ["archived", "edited"][usize::from(stands.status == "active")];
             another_wrote(since.map(|write| write.session.as_deref()), me)
@@ -152,7 +137,7 @@ fn news_of(
                 .then(|| json!({"message": id, "state": state}))
         }
         _ => None,
-    })
+    }
 }
 
 /// The writes other sessions made to an entity since `since`.
@@ -231,9 +216,7 @@ impl Shelf {
     fn stands(&self, what: &Held) -> Option<Version> {
         let mut known = self.stands.lock().expect("what stands");
         let looked = known.entry(what.clone());
-        looked
-            .or_insert_with(|| readable(what, stands(&self.now, what)))
-            .clone()
+        looked.or_insert_with(|| stands(&self.now, what)).clone()
     }
 
     /// How long a thing is once the session is handed it.
@@ -374,8 +357,10 @@ impl Jojobot {
             let stands = shelf
                 .stands(what)
                 .filter(|stands| *stands != served.version)?;
-            let notice = news_of(&shelf.now, what, &served.version, &stands, me);
-            Some((what.clone(), readable(what, notice.map(Some))?))
+            Some((
+                what.clone(),
+                news_of(&shelf.now, what, &served.version, &stands, me),
+            ))
         });
         shelf.news = news.collect();
         Arc::new(shelf)

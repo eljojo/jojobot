@@ -9,7 +9,6 @@ use super::declined::TokenSlot;
 use super::list_carry::PLAN_CARRY_DOMAIN;
 use super::needs_override::lifting;
 use super::placement_gate::DroppedKeys;
-use super::reads_left::{BOARD_WORD_NOTE, REACH_NOTE};
 use super::thing::Left;
 use super::writing::{Halt, Writing};
 use super::*;
@@ -159,27 +158,22 @@ impl Lifts {
     }
 }
 
-pub(super) fn scan(state: &State, thing: &EntityId) -> Result<Option<DocScan>, MemoryError> {
-    state.page_of(thing, true)
+/// What a write changed on `thing`, from the page it had `before`.
+pub(super) fn moved_on(before: Option<&DocScan>, state: &State, thing: &EntityId) -> Changed {
+    let after = state.page_of(thing, true);
+    after.map_or_else(Changed::default, |after| Changed::of_thing(before, &after))
 }
 
 /// **What the words of status on `held` mean here.** Only a word the operator named asks the
-/// instance's record, and a write that needs one it cannot read is refused.
-pub(super) fn words_of(
-    turn: &Turn<'_>,
-    thing: &EntityId,
-    held: &[&Fields],
-) -> Result<Fields, MemoryError> {
+/// instance's record.
+pub(super) fn words_of(turn: &Turn<'_>, thing: &EntityId, held: &[&Fields]) -> Fields {
     let own = |word: &&String| kinds::meaning_of(word, &Fields::new()).is_none();
     let mut words = held.iter().filter_map(|fields| fields.get(kinds::STATUS));
     if !kinds::holds_columns(thing.kind_token()) || !words.any(|word| own(&word)) {
-        return Ok(Fields::new());
+        return Fields::new();
     }
     let record = EntityId(crate::orientation::instance_zone::INSTANCE_RECORD.to_string());
-    match turn.now.resolve(record.as_str()) {
-        Some(_) => turn.now.fields_of(&record),
-        None => Ok(Fields::new()),
-    }
+    turn.now.fields_of(&record).unwrap_or_default()
 }
 
 /// **A thing is marked reviewed by one claim of its own**, written again by every later mark.
@@ -258,8 +252,8 @@ impl Jojobot {
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), Refused> + Send + 'static,
     ) -> Result<T, Refused> {
         let run = Some(call.caller.sid.as_str().to_string());
-        let (actor, reads) = (Actor::Bot(call.caller.bot.clone()), call.reads.clone());
-        self.in_a_turn_by(actor, run, reads, decide).await
+        let actor = Actor::Bot(call.caller.bot.clone());
+        self.in_a_turn_by(actor, run, decide).await
     }
 
     /// [`Self::in_a_turn`], for a writer that is no session.
@@ -267,10 +261,9 @@ impl Jojobot {
         &self,
         by: Actor,
         run: Option<String>,
-        reads: std::sync::Arc<super::reads_left::ReadsLeft>,
         decide: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), Refused> + Send + 'static,
     ) -> Result<T, Refused> {
-        let job = self.capture_job(&by, reads);
+        let job = self.capture_job(&by);
         self.decided(job, run.map(RunId), decide).await
     }
 
@@ -310,7 +303,7 @@ impl Jojobot {
         if let Some(refused) = jojobot_domain::memory::refuses_role_fields(thing, sent.keys()) {
             return Err(refused.into());
         }
-        let held = was.fields_of(thing).ok();
+        let held = was.fields_of(thing).unwrap_or_default();
         self.refuses_a_hand_written_due_moment(thing, held, sent, cleared)
             .or_else(|| self.refuses_a_hand_written_review_stamp(thing, sent, cleared))
             .map_or(Ok(()), |answer| Err(Refused::Said(answer)))
@@ -325,22 +318,18 @@ impl Jojobot {
         before: &Fields,
         after: &Fields,
         today: jiff::civil::Date,
-    ) -> Result<attention::DueMove, MemoryError> {
+    ) -> attention::DueMove {
         let (carriers, kind) = (self.carriers(), thing.kind_token());
         let mut read = attention::read_keys(&carriers);
         read.extend(kinds::holds_columns(kind).then(|| kinds::STATUS.to_string()));
         if !named.iter().any(|key| read.contains(key.trim())) {
-            return Ok(attention::DueMove::Unchanged);
+            return attention::DueMove::Unchanged;
         }
         let stands = before
             .get(attention::DUE_ON)
             .and_then(|day| day.trim().parse().ok());
-        // A word that is being replaced never refuses the write: only the new one has to be read.
-        let words =
-            words_of(turn, thing, &[before, after]).or_else(|_| words_of(turn, thing, &[after]))?;
-        Ok(attention::moved_due_moment_as(
-            kind, &carriers, stands, before, after, &words, today,
-        ))
+        let words = words_of(turn, thing, &[before, after]);
+        attention::moved_due_moment_as(kind, &carriers, stands, before, after, &words, today)
     }
 
     /// **A write, and the day it makes the thing fall due.** `write` is asked again from where it
@@ -361,7 +350,7 @@ impl Jojobot {
         let start = turn.mark();
         let record = write(turn, None)?;
         let has = turn.now.fields_of(thing)?;
-        match self.due_moved(turn, thing, named, before, &has, today)? {
+        match self.due_moved(turn, thing, named, before, &has, today) {
             attention::DueMove::Unchanged => {}
             attention::DueMove::Cleared => turn.clear_due(thing)?,
             attention::DueMove::Set(day) => {
@@ -388,7 +377,7 @@ impl Jojobot {
             return;
         };
         let held = turn.now.fields_of(work).unwrap_or_default();
-        let words = words_of(turn, work, &[&held]).unwrap_or_default();
+        let words = words_of(turn, work, &[&held]);
         let starts = status.is_some_and(|word| kinds::meaning_of(word, &words) == Some("now"));
         let owns = held.get("owner").is_some_and(|owner| owner == bot.as_str());
         if !(starts && owns && work.kind() == Some(EntityKind::WORK)) {
@@ -434,15 +423,6 @@ pub(super) struct Landed<'a> {
 }
 
 impl Landed<'_> {
-    /// What was read for a note, or nothing, and then the answer names the note as left out.
-    pub(super) fn or_left<T: Default>(
-        &self,
-        what: &'static str,
-        read: Result<T, MemoryError>,
-    ) -> T {
-        self.call.reads.or_left(what, read)
-    }
-
     /// **What jojobot stored of a claim that the caller did not send**: who backs it, how sure, and
     /// the things its words name. The first three are said of every new claim.
     pub(super) fn stored_beside(&self, done: &Written) -> Map<String, Value> {
@@ -517,13 +497,6 @@ impl Landed<'_> {
         body
     }
 
-    /// The receipt of `body`, with what a caller that asked how its budget is spent is told.
-    pub(super) fn close(&self, body: Value, mut layers: Vec<Layer>) -> Answer {
-        let told = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain_layers());
-        layers.extend(told.ok().into_iter().flatten());
-        self.call.receipt(body, layers)
-    }
-
     /// **The receipt**: what moved, what jojobot worked out, and what a reader should know next.
     pub(super) fn receipt(&self, mut done: Written, changed: Changed) -> Answer {
         let (address, changed) = (done.fact.address().to_string(), changed.receipt());
@@ -541,8 +514,7 @@ impl Landed<'_> {
             self.tell_the_linked_work(work, &mut body["ticked"]);
         }
         if done.new {
-            let full = self.or_left("warnings", self.full_rooms(fact));
-            done.warnings.extend(full);
+            done.warnings.extend(self.full_rooms(fact));
         }
         // Who an app is, is part of what its claim says, so every receipt of that claim says it.
         body["recorded_by"] = (fact.app_stamp.as_ref())
@@ -562,7 +534,7 @@ impl Landed<'_> {
         }
         layers.extend(self.depends_on(fact));
         layers.extend(self.notes(&done));
-        self.close(body, layers)
+        self.call.receipt(body, layers)
     }
 
     /// **The receipt of a thing made or edited**: what moved, and what jojobot stored that the
@@ -601,10 +573,10 @@ impl Landed<'_> {
         layers.extend(self.view_narrows_nothing(&entity.id));
         if let Some(fact) = fact {
             layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
-            layers.extend(self.or_left(BOARD_WORD_NOTE, self.status_word(fact)));
+            layers.extend(self.status_word(fact));
             layers.extend(self.depends_on(fact));
         }
-        self.close(body, layers)
+        self.call.receipt(body, layers)
     }
 
     /// **What a reader should know next about one claim**, and the lessons it can bring, each once
@@ -616,12 +588,12 @@ impl Landed<'_> {
         let stated = caller.day.filter(|day| *day != fact.recorded_at);
         let stated = stated.filter(|_| sent.contains_key("recorded_at"));
         layers.extend(stated.map(|day| crate::answer::recorded_at_mismatch(day, fact.recorded_at)));
-        layers.extend(self.or_left(REACH_NOTE, self.reach(fact, &done.keys)));
+        layers.extend(self.reach(fact, &done.keys));
         if done.new {
-            layers.extend(self.or_left("hint", self.hint(done)));
+            layers.extend(self.hint(done));
         }
         layers.extend(self.view_narrows_nothing(&fact.subject));
-        layers.extend(self.or_left(BOARD_WORD_NOTE, self.status_word(fact)));
+        layers.extend(self.status_word(fact));
         let sid = caller.sid.as_str();
         if done.unstarred {
             me.registry.note_unstar(sid, fact.subject.as_str());
@@ -652,16 +624,16 @@ impl Landed<'_> {
     }
 
     /// The one hint a new claim brings.
-    fn hint(&self, done: &Written) -> Result<Option<Layer>, MemoryError> {
+    fn hint(&self, done: &Written) -> Option<Layer> {
         use crate::answer::hint;
         use jojobot_domain::memory::entries;
         let fact = &done.fact;
         if done.body.contains_key("ticked") || entries::is_tick(fact) {
             let told = |carry: &str| hint(carry.into()).taught_once(PLAN_CARRY_DOMAIN);
-            return Ok(super::list_carry::carry_line(&self.now, &fact.subject)?.map(told));
+            return super::list_carry::carry_line(&self.now, &fact.subject).map(told);
         }
-        if let Some(rotation) = super::rotation::rotation_line(&self.now, fact)? {
-            return Ok(Some(hint(rotation.into())));
+        if let Some(rotation) = super::rotation::rotation_line(&self.now, fact) {
+            return Some(hint(rotation.into()));
         }
         if fact.edge.is_none()
             && entries::is_entry(fact)
@@ -669,24 +641,24 @@ impl Landed<'_> {
                 entries::named_in(&self.now.kind_set(), &fact.content, &fact.subject)
         {
             let named: Vec<_> = things.iter().map(|thing| thing.as_str()).collect();
-            return Ok(Some(hint(format!(
+            return Some(hint(format!(
                 "This entry names {} things, so it links none of them. Send `object` with the one \
                  it is about ({}) and the list shows its state.",
                 things.len(),
                 named.join(", ")
-            ))));
+            )));
         }
         let heading = fact.subject.kind() == Some(EntityKind::DOCUMENT)
             && fact.content.trim_start().starts_with('#');
-        Ok(heading.then(|| hint(A_HEADING.into())))
+        heading.then(|| hint(A_HEADING.into()))
     }
 
     /// **A room the claim filled or took past its ceiling**: the thoughts of a bot, and the
     /// records of a thing.
-    fn full_rooms(&self, fact: &Fact) -> Result<Option<Value>, MemoryError> {
+    fn full_rooms(&self, fact: &Fact) -> Option<Value> {
         let (thing, writer) = (&fact.subject, &self.call.caller.bot);
-        let held = self.now.thing(thing)?;
-        let (fields, claims) = (held.fields()?, held.claims()?);
+        let held = self.now.found(thing)?;
+        let (fields, claims) = (held.fields(), held.claims());
         let mut rooms = Vec::new();
         if authorship::is_connection(fact.edge.as_ref())
             && !authorship::another_bots_claim(thing, Some(writer), |_| false)
@@ -708,20 +680,13 @@ impl Landed<'_> {
             ),
         });
         let told = told.collect::<Vec<_>>().join(" ");
-        Ok((!told.is_empty()).then(|| told.into()))
+        (!told.is_empty()).then(|| told.into())
     }
 
     /// The state of the work a ticked entry links.
     fn tell_the_linked_work(&self, work: &EntityId, ticked: &mut Value) {
-        match super::list_linked::linked_in(&self.now, &[work.clone()].into()) {
-            Ok(known) => ticked["linked"] = known.get(work).map(|work| work.as_receipt()).into(),
-            Err(error) => {
-                tracing::warn!(%error, %work, "a tick receipt could not read its linked work");
-                ticked["linked_unread"] = "the tick landed; the work it links could not be read. \
-                                           recall the list to read it."
-                    .into();
-            }
-        }
+        let known = super::list_linked::linked_in(&self.now, &[work.clone()].into());
+        ticked["linked"] = known.get(work).map(|work| work.as_receipt()).into();
     }
 }
 

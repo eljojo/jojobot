@@ -78,31 +78,26 @@ impl Jojobot {
             Ok(handle_declined(bot.as_str(), way))
         };
         let operator = match instance_zone::operator_of(&self.reads) {
-            Ok(OperatorIs::Person(operator)) => operator,
-            Ok(OperatorIs::NotAPerson(held)) => {
+            OperatorIs::Person(operator) => operator,
+            OperatorIs::NotAPerson(held) => {
                 return declined(format!(
                     "Nothing was made: {}.",
                     instance_zone::operator_is_not_a_person(&held)
                 ));
             }
-            Ok(OperatorIs::Nobody) => {
+            OperatorIs::Nobody => {
                 return declined(format!(
                     "Nothing was made. No person is the operator yet, so there is nobody to send \
                      a code to. The operator is named on the instance's record, topic:instance: {}.",
                     instance_zone::no_operator_yet(),
                 ));
             }
-            Err(e) => return failed(e),
         };
-        match self.reads.fields(bot) {
-            Ok(_) if bot.kind() == Some(EntityKind::BOT) => {}
-            Ok(_) | Err(MemoryError::UnknownEntity { .. }) => {
-                return declined(format!(
-                    "Nothing was made. '{bot}' is not a bot jojobot knows, so no code is for it. \
-                     Name a bot from the snapshot start_here returns."
-                ));
-            }
-            Err(e) => return failed(e),
+        if bot.kind() != Some(EntityKind::BOT) || self.reads.resolve(bot).is_none() {
+            return declined(format!(
+                "Nothing was made. '{bot}' is not a bot jojobot knows, so no code is for it. \
+                 Name a bot from the snapshot start_here returns."
+            ));
         }
         let code = jojobot_domain::handle::draw(CODE_LEN);
         let minutes = WINDOW.as_secs() / 60;
@@ -161,20 +156,16 @@ impl Jojobot {
         let gate = self
             .reads
             .keys_holding(voucher::RIGHT, &root, Some(EntityKind::VOUCHER));
-        let (gate, note) = match gate.as_deref() {
-            Ok([]) => (
+        let (gate, note) = match gate.as_slice() {
+            [] => (
                 "ungated",
                 "No root has been granted, so every boot is ungated. The first code redeemed for \
                  the assistant turns the gate on.",
             ),
-            Ok(_) => (
+            _ => (
                 "gated",
                 "A root voucher exists, so the gate is on. Enforcement is a later release.",
             ),
-            Err(error) => {
-                tracing::warn!(%error, "the gate could not be read at a boot");
-                ("unreadable", "The vouchers could not be read just now.")
-            }
         };
         let mut trust = serde_json::json!({ "gate": gate, "note": note });
         if let Some(redeemed) = redeemed {
@@ -267,10 +258,7 @@ mod tests {
             answers.iter().any(|answer| answer["status"] == "blocked"),
             "{answers:?}"
         );
-        let vouchers = jojobot
-            .reads
-            .list_entities(Some(EntityKind::VOUCHER))
-            .expect("list ok");
+        let vouchers = jojobot.reads.list_entities(Some(EntityKind::VOUCHER));
         assert_eq!(vouchers.len(), 1, "{vouchers:?}");
     }
 
@@ -448,29 +436,25 @@ mod tests {
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
-    /// **A damaged bot request stops a coded start after the code is checked and before it
-    /// is spent.**
+    /// **A code of a damaged challenge starts nothing**: the challenge takes no write, so the
+    /// code cannot be spent, and a code that is not spent opens no run.
     #[tokio::test]
-    async fn a_damaged_request_leaves_a_presented_code_unspent() {
+    async fn a_code_of_a_damaged_challenge_starts_nothing() {
         let served = crate::harness::Served::bare();
         let jojobot = instance_over(served.clone()).await;
         let (challenge, code) = asked(&jojobot).await;
-        crate::memory::testing::ensure(&jojobot, "bot-request:theta").await;
-        served.damage_the_merge_chain_of("bot-request:theta");
+        served.damage_the_merge_chain_of(challenge.as_str());
 
+        let runs = || crate::session::probes::all_runs(&jojobot).len();
+        let before = runs();
         let mut args = boot_with_code("gamma", challenge.as_str(), &code);
         args["resume"] = json!("new");
-        let stopped = json_of(
-            &jojobot
-                .call("start_here", args)
-                .await
-                .expect("start_here answers"),
-        );
-        assert_eq!(stopped["status"], "blocked", "{stopped}");
-        assert!(
-            stopped.to_string().contains("bot-request:theta"),
-            "{stopped}"
-        );
+        for _ in 0..2 {
+            let answered = jojobot.call("start_here", args.clone()).await;
+            let answer = json_of(&answered.expect("start_here answers"));
+            assert!(answer["session"]["sid"].is_null(), "{answer}");
+        }
+        assert_eq!(runs(), before, "no run was opened");
         let fields = jojobot.reads.fields(&challenge).expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
@@ -490,10 +474,7 @@ mod tests {
             .iter()
             .filter(|answer| answer["challenge"]["handle"].is_string());
         assert_eq!(made.count(), 1, "{answers:?}");
-        let standing = jojobot
-            .reads
-            .list_entities(Some(EntityKind::CHALLENGE))
-            .expect("list ok");
+        let standing = jojobot.reads.list_entities(Some(EntityKind::CHALLENGE));
         assert_eq!(standing.len(), 1, "{standing:?}");
     }
 
@@ -513,10 +494,7 @@ mod tests {
                 .expect("an answer"),
         );
         assert_eq!(answer["status"], "blocked", "{answer}");
-        let made = jojobot
-            .reads
-            .list_entities(Some(EntityKind::CHALLENGE))
-            .expect("list ok");
+        let made = jojobot.reads.list_entities(Some(EntityKind::CHALLENGE));
         assert!(made.is_empty(), "{made:?}");
         // The pair: the same ask, once the store answers.
         asked(&jojobot).await;
@@ -545,10 +523,7 @@ mod tests {
                 .expect("an answer"),
         );
         assert_eq!(refused["status"], "blocked", "{refused}");
-        let vouchers = jojobot
-            .reads
-            .list_entities(Some(EntityKind::VOUCHER))
-            .expect("list ok");
+        let vouchers = jojobot.reads.list_entities(Some(EntityKind::VOUCHER));
         assert!(vouchers.is_empty(), "{vouchers:?}");
         let fields = jojobot.reads.fields(&handle).expect("fields ok");
         assert_eq!(fields["state"], "replaced", "{fields:?}");
@@ -604,24 +579,14 @@ mod tests {
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
-    /// **P2: an ask that cannot read the standing challenge makes no second
-    /// one.** The read fails, and creating a new challenge would leave two issued.
+    /// **P2: an ask over a damaged standing challenge makes no second one**: it reads as
+    /// itself, so it still stands.
     #[tokio::test]
-    async fn an_ask_that_cannot_read_the_standing_challenge_makes_no_second_one() {
+    async fn an_ask_over_a_damaged_standing_challenge_makes_no_second_one() {
         let world = crate::harness::Served::bare();
         let jojobot = instance_over(world.clone()).await;
         let (first, _) = asked(&jojobot).await;
-        let object = jojobot
-            .reads
-            .at(|state| {
-                state
-                    .resolve(first.as_str())
-                    .expect("the challenge exists")
-                    .clone()
-            })
-            .unwrap();
         world.damage_the_merge_chain_of(first.as_str());
-        assert!(jojobot.reads.recall(&first).is_err());
         let refused = jojobot
             .ask_for_code(&gamma(), day())
             .await
@@ -632,20 +597,13 @@ mod tests {
             "{}",
             json_of(&refused)
         );
-        assert!(json_of(&refused).get("pending").is_none());
-        let standing = jojobot
-            .reads
-            .list_entities(Some(EntityKind::CHALLENGE))
-            .expect("list ok");
+        let standing = jojobot.reads.list_entities(Some(EntityKind::CHALLENGE));
         assert_eq!(
             standing.len(),
             1,
             "a second challenge was made: {standing:?}"
         );
-        let fields = jojobot
-            .reads
-            .at(|state| state.fields(&object, &state.declared_types()))
-            .expect("the stored fields can be inspected");
+        let fields = jojobot.reads.fields(&first).expect("fields ok");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
@@ -808,10 +766,7 @@ mod tests {
             .expect("a moment");
         let began: jiff::Timestamp = issued_at.parse().expect("a moment");
         assert_eq!(until, began + WINDOW, "{body}");
-        let standing = jojobot
-            .reads
-            .list_entities(Some(EntityKind::CHALLENGE))
-            .expect("list ok");
+        let standing = jojobot.reads.list_entities(Some(EntityKind::CHALLENGE));
         assert_eq!(
             standing.len(),
             1,

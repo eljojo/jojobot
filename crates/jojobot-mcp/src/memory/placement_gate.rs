@@ -61,7 +61,7 @@ impl Jojobot {
             .iter()
             .any(|key| entries::is_minted_key(key) || key.trim() == document::EDGES)
         {
-            Self::stored_kind(state, thing, record)?
+            Self::stored_kind(state, thing, record)
         } else {
             (None, None)
         };
@@ -100,21 +100,17 @@ impl Jojobot {
         state: &State,
         thing: &EntityId,
         record: Option<&FactId>,
-    ) -> Result<(Option<EntityKind>, Option<bool>), MemoryError> {
+    ) -> (Option<EntityKind>, Option<bool>) {
         let Some(local) = record else {
             let now = state.canonical_handle(thing.as_str());
-            return Ok((now.unwrap_or_else(|| thing.clone()).kind(), None));
+            return (now.unwrap_or_else(|| thing.clone()).kind(), None);
         };
         let served = FactAddress::new(thing.clone(), local.clone());
-        let served = state.address_now(&served)?;
-        let carried = match state.claims_of(&served.home) {
-            Ok(carried) => carried,
-            Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        Ok(match carried.iter().find(|fact| fact.id == served.local) {
+        let served = state.address_now(&served);
+        let carried = state.claims_of(&served.home).unwrap_or_default();
+        match carried.iter().find(|fact| fact.id == served.local) {
             Some(fact) => (fact.home.kind(), Some(document::is_section(fact))),
             None => (served.home.kind(), Some(true)),
-        })
+        }
     }
 }

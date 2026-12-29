@@ -99,7 +99,7 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
         port.reads.fields(&beta).expect("fields ok"),
         "the folded handle answers what its survivor holds"
     );
-    let listed = port.reads.list_entities(None).expect("lists");
+    let listed = port.reads.list_entities(None);
     assert_eq!(
         listed
             .iter()
@@ -401,8 +401,8 @@ async fn a_prose_write_is_served_as_a_state_rebuilt_from_the_log_serves_it() {
 
     let restarted =
         LogHarness::boot_over(live.log().clone(), &Provisions::default(), &shipped).await;
-    let served = port.reads.scan_entity(&alpha).expect("scan ok");
-    let anew = restarted.reads.scan_entity(&alpha).expect("scan ok");
+    let served = port.reads.scan_entity(&alpha);
+    let anew = restarted.reads.scan_entity(&alpha);
     assert_eq!(
         served.as_ref().map(|doc| doc.prose.clone()),
         anew.as_ref().map(|doc| doc.prose.clone()),
@@ -611,19 +611,12 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
     );
     check(
         "scan_entity",
-        vec![
-            reads
-                .scan_entity(&things[1])
-                .expect("scan")
-                .expect("document")
-                .prose,
-        ],
+        vec![reads.scan_entity(&things[1]).expect("document").prose],
     );
     check(
         "scan",
         reads
             .scan()
-            .expect("corpus")
             .into_iter()
             .map(|doc| doc.prose)
             .filter(|prose| !prose.is_empty())
@@ -657,7 +650,7 @@ async fn no_read_serves_a_badge_and_every_one_serves_the_handle_over_the_log() {
             .map(|fact| fact.content)
             .collect(),
     );
-    let listed = reads.list_entities(None).expect("listing");
+    let listed = reads.list_entities(None);
     let reasons: Vec<&str> = listed
         .iter()
         .filter_map(|entity| entity.archived.as_ref())
@@ -696,12 +689,11 @@ async fn a_scan_serves_the_forwarding_document_of_a_folded_thing_once_over_the_l
         .await
         .expect("merge ok");
 
-    let scanned = world.reads.scan().expect("the corpus scans");
+    let scanned = world.reads.scan();
     for who in [&homer, &marge] {
         let alone = world
             .reads
             .scan_entity(who)
-            .expect("the document reads")
             .expect("the thing has a document");
         let in_the_scan: Vec<_> = scanned
             .iter()
@@ -819,8 +811,7 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
 
     let held = port
         .reads
-        .keys_holding("agent", &Test::NotEquals(String::new()), None)
-        .expect("who holds");
+        .keys_holding("agent", &Test::NotEquals(String::new()), None);
     for id in [&role, &survivor, &plain] {
         assert!(held.contains(id), "{id:?} holds: {held:?}");
     }
@@ -919,7 +910,7 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
 
     let numbering = world.reads.numbering_of(root).expect("numbering");
     assert_eq!(numbering.as_ref().map(|scope| scope.next_number), Some(8));
-    let all = port.reads.list_entities(None).expect("lists");
+    let all = port.reads.list_entities(None);
     let scope = world.reads.numbered_scope(root, &all).expect("scope");
     assert!(
         scope

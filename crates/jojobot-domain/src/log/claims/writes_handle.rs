@@ -642,31 +642,17 @@ impl Writes {
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
         let now = self.now();
         let state = &now.claims;
-        let due = {
-            let test = memory::filter::Test::Equals(run.to_string());
-            let roles = state.keys_holding(ROLE_HOLDER, &test, Some(EntityKind::ROLE));
-            let due = |role: EntityId| {
-                let since = state.fields_of(&role).map(|held| role_state(Some(&held)));
-                let kept = state
-                    .backing_of(&role)
-                    .map(|mut kept| kept.remove(ROLE_HOLDER));
-                match (since, kept) {
-                    (Ok(since), Ok(Some(kept))) if renewal_is_due(since.claimed_at, at) => {
-                        Some(Ok(FactAddress::new(role, kept.fact)))
-                    }
-                    (Err(unread), _) | (_, Err(unread)) => Some(Err(unread)),
-                    _ => None,
-                }
-            };
-            roles?.into_iter().filter_map(due).collect::<Vec<_>>()
+        let test = memory::filter::Test::Equals(run.to_string());
+        let roles = state.keys_holding(ROLE_HOLDER, &test, Some(EntityKind::ROLE));
+        let due = |role: EntityId| {
+            let since = role_state(state.fields_of(&role).ok().as_ref()).claimed_at;
+            let kept = state.backing_of(&role).ok()?.remove(ROLE_HOLDER)?;
+            renewal_is_due(since, at).then(|| FactAddress::new(role, kept.fact))
         };
         // A role that cannot be renewed leaves the others to be, and is answered at the end.
         let mut failed = Ok(());
-        for role in due {
-            let renewed = match role {
-                Ok(address) => self.renew(&address, run, at).await,
-                Err(unread) => Err(unread),
-            };
+        for role in roles.into_iter().filter_map(due) {
+            let renewed = self.renew(&role, run, at).await;
             if renewed.is_err() {
                 failed = renewed;
             }

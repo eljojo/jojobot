@@ -128,10 +128,7 @@ async fn a_scan_serves_a_saved_expression_with_the_handles_it_names() {
         "the store holds the binding, or this proves nothing: {:?}",
         stored.fields
     );
-    let served = reads
-        .scan_entity(&holder)
-        .expect("the served scan")
-        .expect("the holder has a scan");
+    let served = reads.scan_entity(&holder).expect("the holder has a scan");
     assert_eq!(served.fields["line"], "owner = thing:gamma");
     assert_eq!(
         served.fields["note"], "thing:gamma at home",
@@ -261,7 +258,6 @@ async fn a_first_claim_cannot_carry_the_stored_mark() {
         async move {
             store
                 .list_entities(None)
-                .expect("the roster reads")
                 .iter()
                 .any(|entity| entity.id == id)
         }

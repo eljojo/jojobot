@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jojobot_domain::log::claims::{Dropped, Picked};
-use jojobot_domain::memory::Damaged;
 use jojobot_query_api::Board;
 use serde_json::{Map, Value, json};
 
@@ -17,7 +16,7 @@ use crate::held::Room;
 /// **How a thing of a page is read**: its row, and what an empty answer adds to what it
 /// looked through.
 pub(super) struct Source<'s> {
-    pub row: &'s dyn Fn(usize) -> (EntityId, Result<Row, MemoryError>),
+    pub row: &'s dyn Fn(usize) -> (EntityId, Row),
     /// How many the one who asks may not read.
     pub withheld: usize,
     pub also_left_out: Vec<String>,
@@ -28,10 +27,11 @@ impl Show<'_> {
     /// values: what is owed, what can be started, what waits for a review. The one the call
     /// names is served as that thing, and as an empty answer when a question drops it.
     pub(super) fn kept(&self, mut picked: Picked) -> Result<Parts, MemoryError> {
-        let dropped = self.now.pass(&mut picked, &self.query.passes, self.named)?;
-        let row = |at: usize| match self.now.one_of(&picked.things[at]) {
-            Ok(thing) => (thing.row.id.clone(), self.show(thing)),
-            Err(error) => (EntityId(picked.things[at].0.clone()), Err(error)),
+        let dropped = self.now.pass(&mut picked, &self.query.passes, self.named);
+        let row = |at: usize| {
+            let thing = self.now.standing(&picked.things[at]);
+            let thing = thing.expect("a picked thing");
+            (thing.row.id.clone(), self.show(thing))
         };
         let (row, withheld, also_left_out) = (&row, 0, Vec::new());
         let mut parts = match &self.query.select.subject {
@@ -43,7 +43,7 @@ impl Show<'_> {
                     withheld,
                     also_left_out,
                 },
-            )?,
+            ),
         };
         // The decisions in front of a thread are in the answer too.
         let shown = parts.shown.iter();
@@ -58,7 +58,7 @@ impl Show<'_> {
         parts.say(values);
         parts.say(self.said_of(&dropped));
         if self.is_the_board() {
-            let board = Board::of(self.now, self.query.select.parent.as_ref(), &picked.things)?;
+            let board = Board::of(self.now, self.query.select.parent.as_ref(), &picked.things);
             parts.layers.push(Layer::core("board", json!(board)));
         }
         Ok(parts)
@@ -91,29 +91,20 @@ impl Show<'_> {
 
     /// **A page of the things picked.** What the session already holds is served as its handle,
     /// so it costs the page no more than that. One thing alone is read in parts, by its records.
-    pub(super) fn many(&self, picked: &Picked, source: &Source<'_>) -> Result<Parts, MemoryError> {
+    pub(super) fn many(&self, picked: &Picked, source: &Source<'_>) -> Parts {
         let ((mut offset, limit), total) = (self.page_asked(), picked.things.len());
         // The offset of a read of one thing counts its records.
-        let alone = total == 1
-            && (source.row)(0)
-                .1
-                .is_ok_and(|row| self.query.select.subject.is_some() || records_of(&row.out) > 0);
+        let holds_records = || records_of(&(source.row)(0).1.out) > 0;
+        let alone = total == 1 && (self.query.select.subject.is_some() || holds_records());
         if alone {
             offset = 0;
         }
         let (mut rows, mut shown) = (Vec::new(), Vec::new());
-        let mut unreadable = picked.unreadable.clone();
         let mut lineage = Left::default();
-        let built_on = self.built_on(&mut lineage)?;
+        let built_on = self.built_on(&mut lineage);
         let mut room = Room::new(self.shelf.map(|shelf| &**shelf));
         for at in (offset..total).take(limit) {
-            let (id, mut row) = match (source.row)(at) {
-                (id, Ok(row)) => (id, row),
-                (id, Err(damage)) => {
-                    unreadable.extend(damage.named_from(id));
-                    continue;
-                }
-            };
+            let (id, mut row) = (source.row)(at);
             self.beside(&mut row);
             let more = room.takes(&json!(row.out));
             rows.push(row);
@@ -125,7 +116,6 @@ impl Show<'_> {
         let (mut layers, rows) = if alone {
             let row = rows.swap_remove(0);
             let left = lineage.and(&row.left);
-            unreadable.extend(left.damaged.clone());
             self.in_parts(Vec::new(), left, row)
         } else {
             let first = rows.first().map(|row| self.beside_in_parts(row));
@@ -142,7 +132,6 @@ impl Show<'_> {
                 Left::and,
             );
             let mut layers = self.said_once(&all, &things);
-            unreadable.extend(all.damaged);
             layers.extend(self.a_narrower_read(&things));
             let frame = move |frame: &mut Map<String, Value>, shown: &[&Value]| {
                 let kept = lefts[..shown.len()].iter().fold(lineage.clone(), Left::and);
@@ -155,7 +144,7 @@ impl Show<'_> {
             }
             (layers, rows)
         };
-        layers.extend(self.not_here(picked, &unreadable));
+        layers.extend(self.not_here(picked));
         if total == 0 {
             layers.extend(self.nothing_found(picked, &source.also_left_out));
         }
@@ -179,7 +168,7 @@ impl Show<'_> {
         };
         parts.say(self.counted(picked, source.withheld));
         parts.say(json!({ "built_on": built_on }));
-        Ok(parts)
+        parts
     }
 
     /// After a broad read, the expression that keeps some of these things.
@@ -196,14 +185,8 @@ impl Show<'_> {
     }
 
     /// What matched and is not among the things picked, with the way to each.
-    fn not_here(&self, picked: &Picked, unreadable: &Damaged) -> Vec<Layer> {
+    fn not_here(&self, picked: &Picked) -> Vec<Layer> {
         let mut layers = Vec::new();
-        if !unreadable.is_empty() {
-            layers.push(Layer::core(
-                "unreadable",
-                unreadable_things_json(unreadable),
-            ));
-        }
         let gone = [
             (
                 picked.archived,

@@ -112,9 +112,7 @@ pub(crate) async fn stand_up_the_bot_of(jojobot: &Jojobot, sid: &str) {
         return;
     };
     let bot = held.bot.0.clone();
-    let known = jojobot
-        .seen(|view| view.claims.resolve(&bot).is_some())
-        .expect("the State is lent");
+    let known = jojobot.seen(|view| view.claims.resolve(&bot).is_some());
     if !known {
         stand_up_bot(jojobot, &bot).await;
     }
@@ -456,9 +454,7 @@ pub(crate) async fn seeded_journal(
     let at = jiff::Timestamp::now();
     // A run belongs to a bot the claims hold, so the fixture stands the bot up when the case
     // never did.
-    let known = jojobot
-        .seen(|view| view.claims.resolve(&bot).is_some())
-        .expect("the State is lent");
+    let known = jojobot.seen(|view| view.claims.resolve(&bot).is_some());
     if !known {
         stand_up_bot(jojobot, &bot).await;
     }

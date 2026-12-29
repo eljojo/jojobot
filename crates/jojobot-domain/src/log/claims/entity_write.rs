@@ -82,6 +82,7 @@ fn locate<'a>(state: &'a State, spelling: &str, by_number: bool) -> Result<Found
             nearest: nearest(state, spelling),
         });
     };
+    state.writable(object)?;
     let handle = state
         .own_handle_of(object)
         .unwrap_or_else(|| EntityId(spelling.to_string()));

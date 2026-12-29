@@ -99,7 +99,7 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
     set(&handler, "topic:phi", "part", "5").await;
     rename(&handler, "topic:lambda", "topic:omicron").await;
 
-    let known = handler.reads.list_entities(None).expect("a listing");
+    let known = handler.reads.list_entities(None);
     let former = handler.reads.former_handles();
     State::reset_listings_examined();
     for (sent, now) in [
@@ -118,11 +118,11 @@ async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
         ("thing:zeta", "thing:zeta"),
     ] {
         let sent = EntityId(sent.into());
-        let resolved = handler.current_handle(&sent).await.expect("it resolves");
+        let resolved = handler.current_handle(&sent).await;
         assert_eq!(resolved.as_str(), now, "{sent}");
         let listed = resolve_handle(&sent, &known, &former).map_or(sent.clone(), |e| e.id.clone());
         assert_eq!(resolved, listed, "{sent}: the listing answers the same");
-        let kind = handler.kind_now(&sent).await.expect("a kind");
+        let kind = handler.kind_now(&sent).await;
         assert_eq!(kind, resolved.kind(), "{sent}");
     }
     assert_eq!(
@@ -156,7 +156,7 @@ async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds()
     assert_ne!(merged["status"], "blocked", "{merged}");
     for sent in ["topic:lambda/5", "topic:omicron/5"] {
         let sent = EntityId(sent.into());
-        let now = handler.current_handle(&sent).await.expect("it resolves");
+        let now = handler.current_handle(&sent).await;
         assert_eq!(now.as_str(), "thing:gamma", "{sent}");
         let read = handler.reads.fields(&sent).expect("the read answers");
         assert_eq!(read.get("number").map(String::as_str), Some("5"), "{sent}");
@@ -206,10 +206,7 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
     ensure(&handler, "topic:lambda").await;
     member(&handler, "topic:lambda", "thing:gamma", "2").await;
     rename(&handler, "topic:lambda", "topic:omicron").await;
-    let now = handler
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = handler.reads.moment(jiff::Timestamp::now(), None);
     State::reset_listings_examined();
     let former = EntityId("topic:lambda".into());
     assert_eq!(
@@ -222,7 +219,7 @@ async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
         ..Default::default()
     };
     let picked = now.pick(&under).expect("the read answers");
-    let found = now.one_of(&picked.things[0]).expect("the thing").row.id;
+    let found = now.standing(&picked.things[0]).expect("the thing").row.id;
     assert_eq!((picked.things.len(), found.as_str()), (1, "thing:gamma"));
     assert_eq!(State::listings_examined(), 0, "the name adds no listing");
 }
@@ -402,18 +399,14 @@ async fn a_list_delta_and_a_bots_working_on_resolve_names_without_listing() {
                 &mut sets,
             )
         })
-        .expect("the memory answers")
-        .expect("the delta resolves");
+        .expect("the memory answers");
     assert_eq!(sets["depends_on"], "work:gamma");
     assert_eq!(State::listings_examined(), 0, "the item adds no listing");
 
     let bot = EntityId("bot:beta".into());
-    let now = handler
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = handler.reads.moment(jiff::Timestamp::now(), None);
     let bot = now.thing(&bot).expect("the bot answers");
-    assert!(bot.hides_working_on() || bot.fields().expect("its keys").contains_key("working_on"));
+    assert!(bot.hides_working_on() || bot.fields().contains_key("working_on"));
     assert_eq!(State::listings_examined(), 0, "the bot adds no listing");
 }
 

@@ -53,8 +53,7 @@ pub(super) fn hit(view: &Memory, key: &Key, terms: &[String]) -> Result<Option<H
         },
         Key::Page(object) => {
             let handle = claims.own_handle(object);
-            let page = handle.map(|handle| claims.page_of(&handle, false));
-            let page = page.transpose()?.flatten();
+            let page = handle.and_then(|handle| claims.page_of(&handle, false));
             let Some((thing, text)) = page.and_then(|page| Some((page.entity?, page.prose))) else {
                 return Ok(None);
             };
@@ -62,8 +61,8 @@ pub(super) fn hit(view: &Memory, key: &Key, terms: &[String]) -> Result<Option<H
         }
         Key::Claim(record) => {
             let address = claims.fact(record).map(|claim| claim.address());
-            let claim = address.map(|address| claims.claim_served_at(&address));
-            let Some(claim) = claim.transpose()?.flatten() else {
+            let claim = address.and_then(|address| claims.claim_served_at(&address));
+            let Some(claim) = claim else {
                 return Ok(None);
             };
             let said = [Some(&claim.content), claim.details.as_ref()];

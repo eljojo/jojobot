@@ -291,9 +291,9 @@ impl Jojobot {
         }
     }
 
-    /// Every family of the log at one moment, or none while the log cannot be read.
-    pub(crate) fn seen<T>(&self, read: impl FnOnce(&Memory) -> T) -> Option<T> {
-        self.reads.over(read).ok()
+    /// Every family of the log at one moment.
+    pub(crate) fn seen<T>(&self, read: impl FnOnce(&Memory) -> T) -> T {
+        read(&self.reads.now())
     }
 
     /// The run `find` finds, as a caller of it.
@@ -302,7 +302,7 @@ impl Jojobot {
         find: impl for<'a> FnOnce(&'a Runs, jiff::Timestamp) -> Option<&'a Run>,
     ) -> Option<Caller> {
         let now = self.clock().now();
-        self.seen(|view| Some(caller_of(view, find(&view.sessions, now)?)))?
+        self.seen(|view| Some(caller_of(view, find(&view.sessions, now)?)))
     }
 
     /// The run `key` opens.
@@ -331,8 +331,7 @@ impl Jojobot {
         let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        // **One lend of the State answers all of it.** A read that fails says nothing about
-        // the key, so a second read after it could tell a live session that it has none.
+        // **One lend of the State answers all of it.**
         let now = self.clock().now();
         let found = self.seen(|view| {
             if let Some(held) = view.sessions.opened_by(raw, now) {
@@ -345,18 +344,9 @@ impl Jojobot {
         });
         // **Nothing the caller sent is repeated in any refusal here**: a refusal names no session.
         match found {
-            Some(KeyOpens::Run(run)) => return Ok(Some(run)),
-            Some(KeyOpens::Closed(run, by, at)) => {
-                return Err(retired_key_declined(&run, by, at));
-            }
-            Some(KeyOpens::Nothing) => {}
-            None => {
-                let unread = format!(
-                    "{NOTHING_RAN}. jojobot could not read its log, so it cannot say which run \
-                     this key opens. Send the same call again."
-                );
-                return Err(handle_declined("", WayForward::retry(unread)));
-            }
+            KeyOpens::Run(run) => return Ok(Some(run)),
+            KeyOpens::Closed(run, by, at) => return Err(retired_key_declined(&run, by, at)),
+            KeyOpens::Nothing => {}
         }
         let how = if jojobot_domain::session::is_key(raw) {
             "That key opens no session: jojobot is not holding it."
@@ -426,7 +416,7 @@ impl Jojobot {
     }
 
     /// **The memory as it stands now**, on the clock and in the day the run that asks stated.
-    pub(crate) fn moment(&self, caller: Option<&Caller>) -> Result<Moment, MemoryError> {
+    pub(crate) fn moment(&self, caller: Option<&Caller>) -> Moment {
         let day = caller.and_then(|caller| caller.day);
         self.reads.moment(self.clock().now(), day)
     }
@@ -438,17 +428,8 @@ impl Jojobot {
     fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
         let now = self.clock().now();
         caller.card.as_ref()?;
-        match self.seen(|view| view.sessions.written(&caller.run.0)?.takes_writes(now)) {
-            Some(Ok(())) => None,
-            Some(Err(refused)) => memory_declined("journal", refused).ok(),
-            None => Some(handle_declined(
-                caller.sid.as_str(),
-                WayForward::retry(
-                    "Nothing was written: whether this run still takes writes could not be read. \
-                     Send the same call again.",
-                ),
-            )),
-        }
+        let takes = self.seen(|view| view.sessions.written(&caller.run.0)?.takes_writes(now));
+        memory_declined("journal", takes.err()?).ok()
     }
 
     /// **The caller, required, refused if their session is wrapped** — the
@@ -516,11 +497,8 @@ impl Jojobot {
         let raw = sid.map(str::trim).filter(|s| !s.is_empty());
         let standing = |raw: &str| {
             if !jojobot_domain::session::is_key(raw) {
-                return Some("malformed");
+                return "malformed";
             }
-            // **One read of the State answers it.** A read that fails says nothing about the
-            // key, so the answer then carries no standing: `gone` would make the caller drop a
-            // session that is live.
             let now = self.clock().now();
             self.seen(|view| {
                 let Some(run) = view.sessions.opened_by(raw, now) else {
@@ -537,9 +515,8 @@ impl Jojobot {
                 }
             })
         };
-        let body = raw
-            .and_then(standing)
-            .map_or(serde_json::Value::Null, Into::into);
+        let body = raw.map(standing);
+        let body = body.map_or(serde_json::Value::Null, Into::into);
         crate::answer::compose::Layer::core("carried_session", body)
     }
 
@@ -562,26 +539,6 @@ mod tests {
     use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
     use serde_json::json;
-
-    /// **A key lookup that cannot read answers retry, and never that the key opens
-    /// nothing.** That answer makes a caller give up a session that is live.
-    #[test]
-    fn a_key_lookup_whose_read_fails_once_says_to_send_the_call_again() {
-        let (healthy, blind, _) =
-            crate::memory::testing::healthy_and_failing_reads(|read| read == 0);
-        let sid = crate::harness::writing_as(&healthy);
-
-        let refused = blind
-            .caller(Some(&sid))
-            .expect_err("the lookup cannot read");
-
-        let said = format!("{refused:?}");
-        assert!(said.contains("retry"), "{said}");
-        assert!(
-            blind.caller(Some(&sid)).expect("the next read").is_some(),
-            "live"
-        );
-    }
 
     /// **Wired to the mechanism, not merely beside it** (decision log 261,
     /// 262).
@@ -1338,7 +1295,6 @@ mod tests {
             !jojobot
                 .reads
                 .list_entities(None)
-                .expect("list ok")
                 .iter()
                 .any(|e| e.id.as_str() == "bot:delta"),
             "add_entity wrote an entity behind a refusal"
@@ -1417,27 +1373,12 @@ mod begin_retry {
         );
     }
 
-    /// **A call that already has its day never reads the instance's zone.** A
-    /// date the caller named, or a day the run stated at the door, settles the
-    /// day on its own, and the zone is only the frame for a day nobody gave.
-    /// The watching handler counts reads of the instance's record, so the named
-    /// and stated day each have to be answered without one. The same counter must move when
-    /// no day was given and the instance's written zone decides the answer.
+    /// **A day comes from the first that names one**: the date the caller sent, the day the run
+    /// stated at the door, then today in the instance's zone.
     #[tokio::test]
-    async fn a_call_that_has_its_day_never_reads_the_instances_zone() {
-        use crate::memory::testing::{Down, capture_args, capture_ok, healthy_and_down};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let (healthy, watching) = healthy_and_down(Down::Nothing);
-        let reads = std::sync::Arc::new(AtomicUsize::new(0));
-        let counted = reads.clone();
-        let watching = watching.with_reads(healthy.reads.clone().with_subject_fault(
-            move |read, subject| {
-                if read == "fields" && subject == "topic:instance" {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                }
-                Ok(())
-            },
-        ));
+    async fn a_day_comes_from_the_call_then_the_run_then_the_instances_zone() {
+        use crate::memory::testing::{capture_args, capture_ok};
+        let healthy = handler();
         make_bot(&healthy, "gamma").await;
         let plain = as_bot(&healthy, "gamma");
 
@@ -1452,7 +1393,7 @@ mod begin_retry {
         }
         let stamp = async |sid: &str, date: Option<&str>, address: &str| {
             let receipt = json_of(
-                &watching
+                &healthy
                     .call(
                         "retract",
                         json!({
@@ -1470,22 +1411,12 @@ mod begin_retry {
         };
         let named = stamp(&plain, Some("2026-03-01"), &addresses[0]).await;
         assert_eq!(named, "2026-03-01");
-        assert_eq!(
-            reads.load(Ordering::SeqCst),
-            0,
-            "the named day reads no instance record"
-        );
 
         // A run that states its day at the door carries it on every call.
         let booted = boot_answering_dated(&healthy, "gamma", "new", Some("2026-02-02"), None).await;
         let stating = sid_of(&booted).expect("the run has a handle");
         let stated = stamp(&stating, None, &addresses[1]).await;
         assert_eq!(stated, "2026-02-02");
-        assert_eq!(
-            reads.load(Ordering::SeqCst),
-            0,
-            "the stated day reads no State"
-        );
 
         // The positive: with no day given, the instance's zone still decides
         // today. One of the widest zones is on another day than UTC.
@@ -1514,10 +1445,6 @@ mod begin_retry {
                 .today_in(&jiff::tz::TimeZone::get(zone).expect("a zone"))
                 .to_string(),
             "a day nobody gave is answered in the instance's zone"
-        );
-        assert!(
-            reads.load(Ordering::SeqCst) > 0,
-            "the zone control reads State"
         );
     }
 }

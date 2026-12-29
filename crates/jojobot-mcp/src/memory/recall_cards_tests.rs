@@ -13,7 +13,7 @@ async fn missing_in_domain(
     reads: &jojobot_domain::log::claims::Reads,
     subject: &str,
 ) -> MemoryError {
-    let now = reads.moment(jiff::Timestamp::now(), None).unwrap();
+    let now = reads.moment(jiff::Timestamp::now(), None);
     now.thing(&EntityId(subject.into()))
         .err()
         .expect("nothing answers to it")
@@ -248,47 +248,4 @@ async fn one_position_live_card_number_holders_precede_ordinary_candidates() {
         "{answer}"
     );
     assert_ne!(candidates[2]["reason"], "card-number", "{answer}");
-}
-
-#[tokio::test]
-async fn one_position_card_miss_preserves_served_damage() {
-    use jojobot_domain::log::{Event, claims::ClaimEvent};
-    use std::sync::Arc;
-    let healthy = handler();
-    for handle in ["work:alpha", "work:beta"] {
-        ensure(&healthy, handle).await;
-    }
-    let mut state = healthy.reads.at(Clone::clone).unwrap();
-    let alpha = state.address_object("work:alpha").unwrap().clone();
-    let beta = state.address_object("work:beta").unwrap().clone();
-    for (folded, survivor) in [(alpha.clone(), beta.clone()), (beta, alpha)] {
-        state.apply(&Event {
-            event_kind: String::new(),
-            meaning_version: 1,
-            actor: None,
-            run: None,
-            session_card: None,
-            request: None,
-            occurred_at: None,
-            written_at: None,
-            imported_source_time: None,
-            payload: ClaimEvent::ObjectsMerged {
-                folded,
-                survivor,
-                records: Vec::new(),
-                writes: Vec::new(),
-            },
-        });
-    }
-    let reads = jojobot_domain::log::claims::Reads::new(Arc::new(
-        jojobot_domain::log::testing::Unlogged::of(state),
-    ));
-    let reader = healthy.with_reads(reads);
-    for parent in [false, true] {
-        let answer = reader
-            .call("recall", json!({"subject": (!parent).then_some("work:q-2742"),"parent": parent.then_some("work:q-2742")}))
-            .await;
-        let named = json_of(&answer.expect("damage is named in the answer"));
-        assert_eq!(named["unreadable"][0]["fix_by"], "person", "{named}");
-    }
 }

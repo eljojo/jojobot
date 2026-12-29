@@ -47,7 +47,7 @@ impl Jojobot {
                        yet. IT ANSWERS WITH A RECEIPT, NOT THE ENTRY: the id, the moment it \
                        was stamped, the byte count of what was stored and a digest of about 120 characters. You \
                        wrote the text; a resume through start_here returns the newest entries. The \
-                       receipt's `changed` lists changes, or is `nothing` or `not_read`."
+                       receipt's `changed` lists changes, or is `nothing`."
     )]
     pub(crate) async fn amend_journal(
         &self,

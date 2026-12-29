@@ -233,9 +233,7 @@ impl Jojobot {
         asked.new.app_stamp = by.app_stamp.cloned();
         let me = self.clone();
         let decide = move |turn: &mut Turn<'_>| me.said(turn, asked);
-        let said = self
-            .in_a_turn_by(by.actor.clone(), None, Default::default(), decide)
-            .await;
+        let said = self.in_a_turn_by(by.actor.clone(), None, decide).await;
         let said = said.map_err(|refused| refused.halt("capture", Some(slot)))?;
         Ok(said.items.into_iter().map(|one| one.fact).collect())
     }
@@ -303,7 +301,7 @@ impl Jojobot {
         if subject.kind() == Some(EntityKind::LIST) && !ticking {
             places = placed(&was, &subject, asked.after.as_deref(), items.len())?;
         }
-        let (before, count) = (scan(&was, &subject)?, items.len());
+        let (before, count) = (was.page_of(&subject, true), items.len());
         let mut written = Vec::new();
         for (at, item) in items.into_iter().enumerate() {
             let label = item.label();
@@ -335,8 +333,7 @@ impl Jojobot {
             .contains(kinds::STATUS)
             .then(|| new.fields.get(kinds::STATUS));
         self.points_the_bot(turn, &subject, status.flatten(), today);
-        let changed =
-            crate::changed::Changed::of_thing(before.as_ref(), scan(&turn.now, &subject)?.as_ref());
+        let changed = moved_on(before.as_ref(), &turn.now, &subject);
         let addresses: Vec<_> = written
             .iter()
             .map(|one| one.fact.address().to_string())
@@ -420,7 +417,7 @@ impl Jojobot {
             turn.capture(schedule(&turn.now, &fact, &record, turned))?;
             named.extend(turned.keys().cloned());
         }
-        match self.due_moved(turn, &subject, &named, &before, &held(turn), today)? {
+        match self.due_moved(turn, &subject, &named, &before, &held(turn), today) {
             attention::DueMove::Unchanged => {}
             attention::DueMove::Set(day) => {
                 let due = (attention::DUE_ON.to_string(), day.to_string());
@@ -530,7 +527,7 @@ impl Landed<'_> {
         // It goes before a hint, and one suggestion ships.
         let facts = said.items.iter().map(|one| &one.fact);
         layers.splice(0..0, self.possible_subject(facts));
-        self.close(body, layers)
+        self.call.receipt(body, layers)
     }
 }
 
@@ -704,7 +701,7 @@ fn placed(
     };
     let mut placement = entries::parse_placement(after).map_err(refused)?;
     if let entries::Placement::After(address) = &mut placement {
-        *address = state.address_now(address)?;
+        *address = state.address_now(address);
     }
     let (held, setting) = list(state, subject)?;
     let places = entries::place_new_many(&held, setting, subject, &placement, count);
@@ -779,7 +776,6 @@ mod tests {
             (
                 MemoryError::StoredDamage {
                     what: "a loop".into(),
-                    things: Vec::new(),
                 },
                 "StoredDamage",
             ),

@@ -225,17 +225,10 @@ impl Jojobot {
         if viewer.is_some_and(|card| card.as_str() == posted) {
             return None;
         }
-        let ended = self
-            .seen(|view| {
-                Some(
-                    view.sessions
-                        .written(posted)
-                        .ok()?
-                        .read_state(self.clock().now(), None),
-                )
-            })
-            .flatten()
-            .map(SessionState::is_terminal);
+        let now = self.clock().now();
+        let state =
+            self.seen(|view| Some(view.sessions.written(posted).ok()?.read_state(now, None)));
+        let ended = state.map(SessionState::is_terminal);
         Some((posted.to_string(), ended))
     }
 
@@ -279,13 +272,12 @@ impl Jojobot {
             let Some(replaced) = &delivered.message.supersedes else {
                 continue;
             };
-            // A read that fails or finds nothing says nothing: the notice is a
-            // courtesy about the reader's own history, and an unreadable
-            // original is no reason to withhold the message.
+            // A read that finds nothing says nothing: the notice is a courtesy about the
+            // reader's own history.
             let state = self
                 .reads
                 .mail(|post| post.mail.state_of(post.mail.letter(replaced)?));
-            let Ok(Some(state)) = state else {
+            let Some(state) = state else {
                 continue;
             };
             // **A superseded original was never delivered**, so there is nothing

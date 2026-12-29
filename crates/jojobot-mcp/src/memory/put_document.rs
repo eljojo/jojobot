@@ -6,7 +6,7 @@
 use super::claim_room::RecordRoom;
 use super::documents::{document_receipt, keys_behind, live_sections, run_of};
 use super::writing::{Halt, Writing};
-use super::written::{Refused, scan};
+use super::written::{Refused, moved_on};
 use super::*;
 use crate::changed::Changed;
 use jojobot_domain::log::RecordId;
@@ -118,8 +118,7 @@ impl Jojobot {
                        `confirmed_by_user`. Every \
                        section's size and links are checked before any is written. \
                        The sections commit together or none are written. Answers with a receipt, \
-                       not the text. The receipt's `changed` lists changes, or is `nothing` or \
-                       `not_read`. A `request_id` returns the first receipt on a resend and \
+                       not the text. The receipt's `changed` lists changes, or is `nothing`. A `request_id` returns the first receipt on a resend and \
                        writes no section twice."
     )]
     pub(crate) async fn put_document(
@@ -272,7 +271,7 @@ impl Jojobot {
 
         // **Each section is cut to what one claim on this document can carry**, measured by
         // the write guard's own arithmetic, before any of them is written.
-        let room = scan(&turn.now, &subject)?.and_then(RecordRoom::of);
+        let room = turn.now.page_of(&subject, true).and_then(RecordRoom::of);
         let ordinal = held.len() + asked.markdown.len().min(99_999);
         let widest = "z".repeat(WIDEST_ORDER_KEY);
         let record_of = |section: &Section, order: &str| {
@@ -363,7 +362,7 @@ impl Jojobot {
             }
         }
 
-        let before = scan(&turn.now, &subject)?;
+        let before = turn.now.page_of(&subject, true);
         let mut addresses = Vec::with_capacity(facts.len());
         let mut heading = None;
         for (mut new, chunk) in facts.into_iter().zip(&chunks) {
@@ -380,7 +379,7 @@ impl Jojobot {
                 heading = Some(record);
             }
         }
-        let changed = Changed::of_thing(before.as_ref(), scan(&turn.now, &subject)?.as_ref());
+        let changed = moved_on(before.as_ref(), &turn.now, &subject);
         let landed = serde_json::json!({ "addresses": &addresses }).to_string();
         let cut_for_size = chunks.iter().filter(|c| c.continues).count();
         Ok((

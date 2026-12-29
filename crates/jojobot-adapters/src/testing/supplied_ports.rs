@@ -87,10 +87,6 @@ async fn provisioned() -> (LogHarness, EntityId) {
 /// Sabotage: make either helper list entities before answering from the State.
 #[tokio::test]
 async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
     let bot = EntityId("bot:gamma".into());
     let other = EntityId("bot:delta".into());
     let seed = fresh(&Provisions::default()).await;
@@ -103,15 +99,7 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
         ]),
     )
     .await;
-    let listings = Arc::new(AtomicUsize::new(0));
-    let counted = listings.clone();
-    let over = store.reads.clone().with_read_fault(move |read| {
-        if read == "list_entities" {
-            counted.fetch_add(1, Ordering::SeqCst);
-            return Err(MemoryError::Store("the listing is unavailable".into()));
-        }
-        Ok(())
-    });
+    let over = store.reads.clone();
 
     let composed = over.composed_prose(&bot, "its own line");
     assert!(
@@ -135,21 +123,6 @@ async fn composing_prose_and_naming_echoed_defaults_need_no_store() {
         over.echoed_defaults(&other, &sent).is_empty(),
         "a handle the build ships no default for names none"
     );
-    assert_eq!(
-        listings.load(Ordering::SeqCst),
-        0,
-        "the helpers never listed"
-    );
-    let refused = over.list_entities(None);
-    assert!(
-        matches!(refused, Err(MemoryError::Store(ref why)) if why == "the listing is unavailable"),
-        "the same armed fault refuses a listing: {refused:?}"
-    );
-    assert_eq!(
-        listings.load(Ordering::SeqCst),
-        1,
-        "the control reached the fault"
-    );
 }
 
 /// Judge PORT: the_layer_forwards_the_keys_a_switched_store_holds_off_a_thing.
@@ -164,7 +137,6 @@ async fn read(store: &LogHarness, bot: &EntityId) -> String {
     store
         .reads
         .scan_entity(bot)
-        .expect("the scan reads")
         .expect("the entity is there")
         .prose
 }
@@ -278,10 +250,7 @@ async fn an_edit_that_only_sets_lands_on_a_supplied_record_and_one_that_changes_
         Some("rhythm"),
         "what the build ships is still under it: {held:?}",
     );
-    let listed = over
-        .reads
-        .list_entities(Some(EntityKind::VIEW))
-        .expect("the listing reads");
+    let listed = over.reads.list_entities(Some(EntityKind::VIEW));
     assert_eq!(
         listed.iter().filter(|entity| entity.id == id).count(),
         1,
@@ -358,7 +327,7 @@ async fn the_operators_name_faces_the_screen_and_source_and_crm_stay_the_builds(
             .iter()
             .any(|c| c.handle.as_str() == "view:my-week")
     );
-    let after = over.reads.list_entities(None).expect("lists");
+    let after = over.reads.list_entities(None);
     assert_eq!(
         after.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view"),
@@ -565,7 +534,7 @@ async fn a_stored_row_at_a_supplied_handle_reads_back_only_its_own_keys() {
 #[tokio::test]
 async fn a_stored_row_at_a_supplied_handle_is_listed_once_under_its_stored_name() {
     let over = stored_over_supplied().await;
-    let listed = over.reads.list_entities(None).expect("the list reads");
+    let listed = over.reads.list_entities(None);
     let at_handle: Vec<_> = listed
         .iter()
         .filter(|entity| entity.id.as_str() == "view:loops")
@@ -773,15 +742,10 @@ async fn scanned_fields(
     over: &LogHarness,
     bot: &EntityId,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let one = over
-        .reads
-        .scan_entity(bot)
-        .expect("the entity scans")
-        .expect("the thing is there");
+    let one = over.reads.scan_entity(bot).expect("the thing is there");
     let listed = over
         .reads
         .scan()
-        .expect("everything scans")
         .into_iter()
         .find(|doc| doc.entity.as_ref().is_some_and(|e| &e.id == bot))
         .expect("the thing is listed");
@@ -964,7 +928,6 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_owned_by_the_
     assert!(
         over.reads
             .list_entities(Some(EntityKind::VIEW))
-            .expect("the listing reads")
             .iter()
             .any(|e| e.id == id),
         "a supplied record is in the listing its kind answers",
@@ -980,7 +943,6 @@ async fn a_record_the_build_ships_answers_like_a_stored_one_and_is_owned_by_the_
     assert_eq!(
         over.reads
             .scan_entity(&id)
-            .expect("the scan reads")
             .expect("the record is there")
             .entity
             .map(|e| e.name),
@@ -1017,7 +979,6 @@ async fn a_stored_things_scan_answers_like_a_supplied_ones() {
     assert_eq!(
         over.reads
             .scan_entity(&stored_id)
-            .expect("the scan reads")
             .expect("the record is there")
             .entity
             .map(|e| e.name),
@@ -1029,7 +990,6 @@ async fn a_stored_things_scan_answers_like_a_supplied_ones() {
     assert_eq!(
         over.reads
             .scan_entity(&supplied_id)
-            .expect("the scan reads")
             .expect("the record is there")
             .entity
             .map(|e| e.name),
@@ -1074,7 +1034,7 @@ async fn a_key_set_on_a_supplied_record_scans_beside_the_fields_the_build_ships(
             .expect("nothing blocks it");
     }
 
-    let scanned = over.reads.scan().expect("the scan reads");
+    let scanned = over.reads.scan();
     for subject in [&stored_id, &supplied_id] {
         let docs: Vec<&search::DocScan> = scanned
             .iter()
@@ -1209,7 +1169,7 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
         .expect("nothing blocks it");
     let over = resupply(store, Provisions::new(vec![shipped_record("loops")])).await;
 
-    let whole = over.reads.scan().expect("the scan reads");
+    let whole = over.reads.scan();
     let mine: Vec<_> = whole
         .iter()
         .filter(|d| d.entity.as_ref().is_some_and(|e| e.id == shipped))
@@ -1228,7 +1188,6 @@ async fn a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims
     let one = over
         .reads
         .scan_entity(&shipped)
-        .expect("the one-document read answers")
         .expect("the document exists");
     assert_eq!(one.title, "Stored Loops", "scan_entity agrees");
 }
@@ -1303,7 +1262,7 @@ async fn the_claim_beside_an_edit_cannot_set_the_overlay_keys() {
 
 async fn overlay_names(over: &LogHarness) {
     let id = EntityId("view:loops".into());
-    let before = over.reads.list_entities(None).expect("lists");
+    let before = over.reads.list_entities(None);
     assert_eq!(
         before.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view"),
@@ -1329,14 +1288,13 @@ async fn overlay_names(over: &LogHarness) {
         other => panic!("the operator's name lands on a supplied record: {other:?}"),
     }
 
-    let listed = over.reads.list_entities(None).expect("lists");
+    let listed = over.reads.list_entities(None);
     let there = listed.iter().find(|e| e.id == id).expect("still listed");
     assert_eq!(there.name, "Weekly rounds", "the listing shows it");
     assert_eq!(there.aliases, vec!["Rounds".to_string()]);
     let document = over
         .reads
         .scan_entity(&id)
-        .expect("scan_entity reads")
         .expect("the supplied record has a document");
     assert_eq!(document.title, "Weekly rounds", "the document's title");
     assert_eq!(
@@ -1344,7 +1302,7 @@ async fn overlay_names(over: &LogHarness) {
         Some(vec!["Rounds".to_string()]),
         "the document's entity"
     );
-    let scanned = over.reads.scan().expect("scan reads");
+    let scanned = over.reads.scan();
     assert!(
         scanned.iter().any(|d| d
             .entity
@@ -1426,7 +1384,7 @@ async fn overlay_names(over: &LogHarness) {
         .expect("answers")
         .written()
         .expect("lands");
-    let again = over.reads.list_entities(None).expect("lists");
+    let again = over.reads.list_entities(None);
     let there = again.iter().find(|e| e.id == id).expect("listed");
     assert_eq!(
         (there.name.as_str(), there.aliases.clone()),
@@ -1539,7 +1497,7 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
     )
     .await;
 
-    let whole = served.reads.scan().expect("the scan reads");
+    let whole = served.reads.scan();
     for (handle, claim, other) in [
         (&shipped, &about_shipped, &about_person),
         (&person, &about_person, &about_shipped),
@@ -1557,7 +1515,6 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogHarness
         let by_entity = served
             .reads
             .scan_entity(handle)
-            .expect("the one-document read answers")
             .unwrap_or_else(|| panic!("{handle} has no document by scan_entity"));
         assert_eq!(
             by_entity.doc_id, by_scan[0].doc_id,
@@ -1583,7 +1540,6 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         store
             .reads
             .list_entities(Some(kind))
-            .expect("list_entities should succeed")
             .iter()
             .any(|e| e.id == existing),
         "the existing thing must appear in its kind's listing: {existing}",
@@ -1592,7 +1548,6 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         store
             .reads
             .list_entities(None)
-            .expect("list_entities should succeed")
             .iter()
             .any(|e| e.id == existing),
         "the existing thing must appear in the unfiltered listing: {existing}",
@@ -1610,7 +1565,6 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
         store
             .reads
             .list_entities(Some(other))
-            .expect("list_entities should succeed")
             .iter()
             .all(|e| e.id != existing),
         "the existing thing appeared under a kind it does not answer to: {existing}",
@@ -1710,10 +1664,7 @@ async fn every_claim_write_screens_overlay_keys() {
             "{route} must screen caller fields before it writes: {refused:?}"
         );
         assert!(
-            over.reads
-                .list_entities(Some(EntityKind::EVENT))
-                .expect("lists")
-                .is_empty(),
+            over.reads.list_entities(Some(EntityKind::EVENT)).is_empty(),
             "the refused write created no event"
         );
         match route {

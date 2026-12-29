@@ -7,14 +7,13 @@
 //! follow what it returns and not the size of the store.
 
 use jojobot_domain::testing::*;
-use std::sync::Arc;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity};
 use serde_json::{Value, json};
 
 use crate::Jojobot;
-use crate::harness::{Served, TEST_SID, handler_on, handler_reading, json_of};
+use crate::harness::{Served, TEST_SID, handler_on, json_of};
 
 /// A handle slug that is far from every other, so the near-miss screen has
 /// nothing to say about a fixture of hundreds.
@@ -373,75 +372,6 @@ async fn some_routed_shape_is_cut_at_the_ceiling() {
         cut_somewhere,
         "no shape was cut at the ceiling, so no page compared"
     );
-}
-
-/// **A routed query makes about as many reads of the State as it shows objects**, and the
-/// number does not follow the size of the store or of the candidate set. Read
-/// twice: the first read of a fresh stack pays for the index and is not the cost
-/// of the query.
-#[tokio::test]
-async fn a_routed_query_reads_about_what_it_returns() {
-    let world = tracked(400).await;
-    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = reads.clone();
-    let jojobot = handler_reading(
-        &world,
-        world.reads.clone().with_read_fault(move |_| {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        }),
-    );
-    for (name, shape) in [
-        ("an equality", json!({"where": "status = now"})),
-        (
-            "an equality on most of the store",
-            json!({"where": "status = done"}),
-        ),
-        (
-            "an or",
-            json!({"where": "status = now || status = waiting"}),
-        ),
-        (
-            "a key filter",
-            json!({"fields": [{"key": "status", "value": "done"}]}),
-        ),
-        ("a !=", json!({"where": "status != done"})),
-        ("a contains", json!({"where": "tags contains kitchen"})),
-        ("a range of dates", json!({"where": "due <= 2026-04-01"})),
-        (
-            "a != beside an equality",
-            json!({"where": "status = now && assignee != bea"}),
-        ),
-        (
-            "an order by a date",
-            json!({"kind": "thing", "order": {"key": "due"}}),
-        ),
-        (
-            "an order by a number, largest first",
-            json!({"kind": "thing", "order": {"key": "points", "direction": "descending"}}),
-        ),
-        (
-            "a leaf the store answers and an order",
-            json!({"where": "tags contains kitchen", "order": {"key": "due"}}),
-        ),
-        ("a type", json!({"answers_type": "ticket"})),
-    ] {
-        asked(&jojobot, shape.clone()).await;
-        let before = reads.load(std::sync::atomic::Ordering::SeqCst);
-        let answer = asked(&jojobot, shape).await;
-        let shown = listed(&answer).len();
-        let calls = reads.load(std::sync::atomic::Ordering::SeqCst) - before;
-        assert!(
-            shown >= 20,
-            "{name}: only {shown} shown, so the bound is loose"
-        );
-        // Five reads hydrate an object. A page and the fixed cost of a read, and
-        // nothing for the candidates behind it.
-        assert!(
-            calls <= 8 * shown + 80,
-            "{name}: {calls} reads for {shown} objects shown"
-        );
-    }
 }
 
 /// **A leaf the store answers is still licensed by a declaration.** The shells a

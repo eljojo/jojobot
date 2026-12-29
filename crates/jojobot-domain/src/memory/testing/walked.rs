@@ -34,7 +34,7 @@ pub struct Selected {
 }
 
 pub async fn walk(reads: &Reads, query: &GraphQuery) -> Result<Selected, MemoryError> {
-    walked(&reads.moment(jiff::Timestamp::now(), None)?, query)
+    walked(&reads.moment(jiff::Timestamp::now(), None), query)
 }
 
 /// [`walk`] over a moment a case holds.
@@ -44,11 +44,11 @@ pub fn walked(now: &Moment, query: &GraphQuery) -> Result<Selected, MemoryError>
         Some(name) => (Picked::default(), vec![now.thing(name)?]),
         None => {
             let picked = now.pick(&query.select)?;
-            let roots = picked
+            let standing = picked
                 .things
                 .iter()
-                .map(|object| now.one_of(object))
-                .collect::<Result<_, _>>()?;
+                .filter_map(|object| now.standing(object));
+            let roots = standing.collect();
             (picked, roots)
         }
     };
@@ -70,7 +70,7 @@ fn object(
     hops: usize,
     met: &mut BTreeSet<ObjectId>,
 ) -> Result<Object, MemoryError> {
-    let claims = thing.claims()?;
+    let claims = thing.claims();
     let keeps = |claim: &&Fact| match query.follow.as_ref().filter(|_| hops > 0) {
         Some(follow) => follow.keeps(claim),
         None => query.select.keeps(claim),
@@ -83,14 +83,14 @@ fn object(
     let listed = kept
         .into_iter()
         .filter(|claim| lists(query.include.status, claim));
-    let fields = thing.fields()?;
+    let fields = thing.fields();
     let asked = query.select.answers_type.as_ref();
     Ok(Object {
         answers: asked.and_then(|declared| declared.matched_by(&fields)),
         fields,
         facts: listed.filter(|_| query.include.facts).cloned().collect(),
         facts_held: claims.len(),
-        prose: query.include.prose.then(|| thing.prose()).transpose()?,
+        prose: query.include.prose.then(|| thing.prose()),
         entity: thing.row,
         via,
         connected,
@@ -108,8 +108,8 @@ fn steps(
     met: &mut BTreeSet<ObjectId>,
 ) -> Result<(Vec<Object>, bool), MemoryError> {
     let (mut connected, mut unwalked) = (Vec::new(), false);
-    for (via, thing) in from.neighbours(kept, follow, &mut BTreeMap::new()) {
-        let follows = hops < follow.depth && matches!(thing.kept_by(follow)?, Reached::Kept);
+    for (via, thing) in from.neighbours(kept, follow) {
+        let follows = hops < follow.depth && matches!(thing.kept_by(follow), Reached::Kept);
         if follows && met.insert(thing.object.clone()) {
             connected.push(object(now, query, thing, Some(via), hops + 1, met)?);
         } else {

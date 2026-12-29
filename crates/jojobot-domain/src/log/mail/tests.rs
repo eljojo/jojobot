@@ -11,6 +11,7 @@ use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
 use crate::log::claims::tests::{Thing, state_of};
 use crate::log::command::Prepared;
+use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::mailbox::{MessageId, MessageState, NewMessage, TakenBy};
 use crate::memory::EntityId;
 use crate::push::Policy;
@@ -465,6 +466,45 @@ fn a_folded_bots_mail_is_the_survivors_and_what_it_sent_is_its_own() {
         .act(|post, now| post.read_one(&id("m2"), now))
         .unwrap();
     assert_eq!(read.message.sender, "bot:beta");
+}
+
+/// **Two bots whose merges name each other keep their own mail**: neither reads what the other was
+/// left, and nothing more is left to either until a person mends them.
+#[test]
+fn bots_in_a_loop_of_merges_read_their_own_mail_and_no_other() {
+    use crate::log::claims::ClaimEvent;
+    let mut world = World::new();
+    world.post("m1", "bot:gamma", "bot:alpha");
+    world.post("m2", "bot:gamma", "bot:beta");
+    let object = |name: &str| crate::log::ObjectId(format!("bot:{name}"));
+    for (folded, survivor) in [("alpha", "beta"), ("beta", "alpha")] {
+        let merged = ClaimEvent::ObjectsMerged {
+            folded: object(folded),
+            survivor: object(survivor),
+            records: Vec::new(),
+            writes: Vec::new(),
+        };
+        crate::log::claims::tests::apply(&mut world.claims, &merged);
+    }
+    let post = Post {
+        mail: &world.mail,
+        claims: &world.claims,
+    };
+    for (reader, own, other) in [("alpha", "m1", "m2"), ("beta", "m2", "m1")] {
+        let reader = MailReader::of(Some(&bot(reader)), &BTreeMap::new());
+        let sees = |name: &str| post.seen_by(&reader, post.mail.letter(&id(name)).expect("held"));
+        assert_eq!(sees(own), MessageVisibility::Readable);
+        assert_ne!(sees(other), MessageVisibility::Readable);
+    }
+    for to in ["bot:alpha", "bot:beta"] {
+        let refused = world.try_post("m3", "bot:gamma", to, |_| {});
+        assert!(
+            matches!(refused, Err(MemoryError::StoredDamage { .. })),
+            "{to}"
+        );
+    }
+    assert_eq!(world.take_all("alpha"), [("m1".to_string(), false)]);
+    assert_eq!(world.take_all("beta"), [("m2".to_string(), false)]);
 }
 
 /// **A fold between two kinds, which an old log can hold, moves no mail.** What a person was left

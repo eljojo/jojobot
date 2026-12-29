@@ -216,7 +216,6 @@ async fn s6_alias_write_single_write_normalization_adds_no_counts() {
         .reads
         .scan_entity(&EntityId::person("thing:alpha"))
         .unwrap()
-        .unwrap()
         .entity
         .unwrap();
     assert_eq!(stored.aliases, vec!["Delta".to_string()]);
@@ -431,7 +430,7 @@ async fn s6_slug_minting_boundary(rename: bool) {
             assert_eq!(body["status"], "blocked", "{body}");
             assert!(body.to_string().contains("64"), "{body}");
             let id = jojobot_domain::memory::EntityId(target);
-            assert!(handler.reads.scan_entity(&id).unwrap().is_none());
+            assert!(handler.reads.scan_entity(&id).is_none());
             assert!(jojobot_domain::memory::validate_form(&id).is_ok());
         }
     }

@@ -90,7 +90,7 @@ impl Turn<'_> {
         self.admit(events);
         let mut archived = entity_named(&self.now, handle.as_str())?;
         if let Some(held) = &mut archived.archived {
-            held.reason = mention::rendered_reason_in(&self.now, &held.reason)?;
+            held.reason = mention::rendered_reason_in(&self.now, &held.reason);
         }
         Ok(archived)
     }

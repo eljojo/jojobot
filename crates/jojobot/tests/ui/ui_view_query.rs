@@ -1054,7 +1054,7 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
     )
     .await;
     let queries = QueryHandle::new(board.reads(), Clock::default());
-    let view = run(&queries.moment().unwrap(), "view:gamma", &[]);
+    let view = run(&queries.moment(), "view:gamma", &[]);
     assert_eq!(view.inputs.len(), 1);
     assert!(matches!(view.outcome, ViewOutcome::Refused(_)));
 }
@@ -1079,7 +1079,7 @@ async fn a_quote_in_an_inputs_value_is_a_character_of_the_value() {
         ("where", "size = $q"),
     ];
     put(memory, "view:gamma", &view).await;
-    let moment = queries.moment().unwrap();
+    let moment = queries.moment();
     let view = run(&moment, "view:gamma", &[("q", "a \"b\" c")]);
     assert_eq!(answered(&moment, &view), ["work:sigma"]);
 }
@@ -1151,7 +1151,7 @@ fn answered(now: &Moment, answer: &ViewAnswer) -> Vec<String> {
         panic!("the view answers")
     };
     let handle = |object| {
-        now.one_of(object)
+        now.standing(object)
             .expect("a thing picked")
             .row
             .id
@@ -1163,14 +1163,14 @@ fn answered(now: &Moment, answer: &ViewAnswer) -> Vec<String> {
 #[tokio::test]
 async fn view_read_path_board_keeps_empty_and_unlisted_columns_and_counts_done() {
     let (log_board, queries) = fixture().await;
-    let now = queries.moment().unwrap();
+    let now = queries.moment();
     let answer = run(&now, "view:board", &[("project", "project:atlas")]);
     assert_eq!(answered(&now, &answer).len(), 2);
     let ViewOutcome::Answered(_, picked, _) = &answer.outcome else {
         panic!("the board answers")
     };
     let project = EntityId("project:atlas".into());
-    let board = Board::of(&now, Some(&project), &picked.things).unwrap();
+    let board = Board::of(&now, Some(&project), &picked.things);
     assert_eq!(
         board.status_words,
         [
@@ -1215,7 +1215,7 @@ async fn view_read_path_inputs_defaults_overrides_days_and_readiness() {
         ],
     )
     .await;
-    let now = queries.moment().unwrap();
+    let now = queries.moment();
     let outcome = |view: &str, inputs: &[(&str, &str)]| run(&now, view, inputs).outcome;
     assert!(matches!(
         outcome("view:board", &[]),

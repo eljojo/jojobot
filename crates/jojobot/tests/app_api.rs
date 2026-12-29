@@ -181,10 +181,7 @@ fn deploy(attempt: &str, host: &str) -> serde_json::Value {
 }
 
 async fn events(served: &Served) -> Vec<jojobot_domain::memory::Entity> {
-    served
-        .memory
-        .list_entities(Some(EntityKind::EVENT))
-        .expect("lists")
+    served.memory.list_entities(Some(EntityKind::EVENT))
 }
 
 /// **An app's write is counted under the app's name and the status it was

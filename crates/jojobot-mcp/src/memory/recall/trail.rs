@@ -80,16 +80,10 @@ impl Trail {
 
 impl Show<'_> {
     /// The history the call asked of this thing. One claim's belongs to the thing it is filed on.
-    pub(super) fn trail(
-        &self,
-        thing: &Thing<'_>,
-        row: &mut Row,
-    ) -> Result<Option<Trail>, MemoryError> {
-        let is = |name: &EntityId| {
-            let named = self.now.found(name)?;
-            Ok::<_, MemoryError>(named.is_some_and(|named| named.object == thing.object))
-        };
-        Ok(match &self.query.history {
+    pub(super) fn trail(&self, thing: &Thing<'_>, row: &mut Row) -> Option<Trail> {
+        let found = |name: &EntityId| self.now.found(name).map(|named| named.object);
+        let is = |name: &EntityId| found(name).as_ref() == Some(&thing.object);
+        match &self.query.history {
             // One folded into another holds no key, and its survivor's are not its own.
             Some(graph::Trace::Key(key)) if thing.row.merged_into.is_none() => {
                 let writes = thing.key_writes(key);
@@ -101,8 +95,8 @@ impl Show<'_> {
                     writes,
                 ))
             }
-            Some(graph::Trace::Record(address)) if is(&address.home)? => {
-                let writes = self.now.wordings_at(address)?;
+            Some(graph::Trace::Record(address)) if is(&address.home) => {
+                let writes = self.now.wordings_at(address).ok()?;
                 let whole = self.args.details == Some(true);
                 let hidden = writes.iter().filter(|w| w.details.is_some() && !whole);
                 row.left.account.details += hidden.count();
@@ -110,7 +104,7 @@ impl Show<'_> {
                 let head = json!({ "record": address.to_string() });
                 Some(Trail::new("record_history", "writes", head, writes))
             }
-            Some(graph::Trace::Entity(name)) if is(name)? => {
+            Some(graph::Trace::Entity(name)) if is(name) => {
                 let versions = thing.versions();
                 let folded_in = versions.iter().any(|version| version.thing != thing.row.id);
                 let unkept = versions.iter().filter(|v| v.snapshot.is_none()).count();
@@ -125,7 +119,7 @@ impl Show<'_> {
                 Some(Trail::new("entity_history", "versions", head, versions))
             }
             _ => None,
-        })
+        }
     }
 
     /// The history the call asked of a run: the changes of one field, or the wordings of the
@@ -209,9 +203,9 @@ impl Show<'_> {
 
     /// How many decisions a read of this thing alone puts in front of it.
     pub(super) fn leads(&self, id: &str) -> usize {
-        let thing = self.now.found(&EntityId(id.into())).ok().flatten();
+        let thing = self.now.found(&EntityId(id.into()));
         let decisions = thing.iter().flat_map(|thing| thing.decisions());
-        let stands = |lead: &Thing<'_>| lead.row.archived.is_none() && lead.sound().is_ok();
+        let stands = |lead: &Thing<'_>| lead.row.archived.is_none();
         decisions.filter(stands).count()
     }
 }

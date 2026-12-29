@@ -90,10 +90,7 @@ pub struct AddEntityArgs {
     /// one member for good, and a repeated one is refused naming its holder.
     ///
     /// Creating work your bot owns with `status` set to `now` also points your
-    /// bot's `working_on` at it. A write whose status words could not be read from
-    /// `topic:instance` still lands. Its receipt names each step it could not work
-    /// out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or
-    /// `status_word_note`, with the read named `instance_fields`.
+    /// bot's `working_on` at it.
     #[serde(default)]
     pub(crate) sets: Option<std::collections::BTreeMap<String, String>>,
     /// The token a previous call's refusal handed you, sent back after you read
@@ -482,7 +479,7 @@ mod tests {
             .expect("add ok")
             .written()
             .expect("not blocked");
-        let state = memory.reads.at(Clone::clone).expect("the State reads");
+        let state = memory.reads.lent(Clone::clone);
         let id = |handle: &str| EntityId(handle.into());
         let under = |made: &str, maker: &str| {
             crate::memory::thing::has_a_default_parent(&state, &id(made), &id(maker))
@@ -978,42 +975,6 @@ mod tests {
             !teaches(&again, "place:wonder-wharf"),
             "the same thing was asked about twice: {again}",
         );
-    }
-
-    /// **A failed read leaves no creation that was asked nothing and says nothing**
-    /// (rule 130). The creation has landed either
-    /// way. Each read the call makes fails once in turn: where the question is
-    /// absent, the receipt says it was not asked.
-    #[tokio::test]
-    async fn no_failed_read_leaves_a_creation_unasked_and_unsaid() {
-        for failing in 0..40 {
-            let (healthy, blind, _) =
-                crate::memory::testing::healthy_and_failing_reads(move |read| read == failing);
-            let sid = writing_as(&healthy);
-            created(&healthy, &sid, "place", "wonder-wharf", "Wonder Wharf").await;
-            browsed(&healthy, &sid, "place").await;
-            let Ok(answered) = blind
-                .call(
-                    "add_entity",
-                    with_args(
-                        add_args("place", "contract-wonder-road", "Wharf Road"),
-                        json!({"sid": sid.clone()}),
-                    ),
-                )
-                .await
-            else {
-                continue;
-            };
-            let asked = delivered(&blind, answered, Some(&sid), "add_entity").await;
-            if asked["status"] == "blocked" {
-                continue;
-            }
-            let left = left_unworked(&asked).contains(&"near_name_question".to_string());
-            assert!(
-                teaches(&asked, "place:wonder-wharf") || left,
-                "read {failing} failed and the creation was neither asked nor said unchecked: {asked}"
-            );
-        }
     }
 
     /// **A word many things of the kind carry is not evidence that a creation

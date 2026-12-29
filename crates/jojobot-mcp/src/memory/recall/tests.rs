@@ -1962,7 +1962,6 @@ async fn a_merge_names_the_duplicates_names_and_leaves_both_pages() {
     let kept_page = jojobot
         .reads
         .scan_entity(&EntityId("place:ocean-avenue".into()))
-        .expect("the folded row reads")
         .expect("the folded row is there")
         .prose;
     assert_eq!(
@@ -2991,13 +2990,10 @@ async fn progress_of_errands(jojobot: &Jojobot) -> Result<serde_json::Value, rmc
         .map(|answered| json_of(&answered)["objects"][0]["progress"].clone())
 }
 
-/// **A read of the work a list links that fails is an outage, and the list does
-/// not say it is further along than it is** (rule 130). Three pieces of work, two
-/// done: a whole read says "2 of 3 done". One piece's fields cannot be read, and
-/// the read used to leave that piece out and say "done" for the two it could read.
-/// One piece's merge chain is damaged in the State after the whole read.
+/// **A list counts a damaged piece of work it links by what that piece holds**: three pieces
+/// of work, two done, before and after the third is damaged.
 #[tokio::test]
-async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finished_list() {
+async fn a_list_counts_a_damaged_piece_of_work_it_links() {
     let memory = shared_memory();
     let jojobot = handler_on(&memory);
     a_list_of_three_linked_works(&jojobot, None).await;
@@ -3007,14 +3003,9 @@ async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finishe
         .expect("the healthy handler answers");
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 
-    // One piece's merge chain is damaged in the State: the list drops the piece the State
-    // cannot list, and claims no progress rather than "2 of 2 done".
     memory.damage_the_merge_chain_of("work:gamma");
     let damaged = progress_of_errands(&jojobot).await;
-    assert!(
-        damaged.as_ref().map_or(true, |progress| progress.is_null()),
-        "a list over a damaged piece does not say it is finished: {damaged:?}"
-    );
+    assert_eq!(damaged.expect("the list answers"), whole);
 }
 
 /// **A list that covers `covers`, a plan.**

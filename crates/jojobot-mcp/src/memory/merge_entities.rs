@@ -72,13 +72,6 @@ impl Jojobot {
         }
         let date = call.day(args.recorded_at.as_deref()).await?;
 
-        // **A survivor whose records cannot be read refuses the merge** (rule 130): nothing says
-        // the account it writes can be read beside them.
-        if let Err(unread) = self.reads.recall(&survivor)
-            && super::claim_room::refuses_on(&unread)
-        {
-            return Err(call.declined(unread));
-        }
         // **A merge into the caller's own bot carries the duplicate's ceiling
         // onto it, and the store decides that in the same act as the merge.**
         // A check made here, before the merge, left a gap a second session of
@@ -89,10 +82,7 @@ impl Jojobot {
         // next generation**, which the store writes in the same act from the claims
         // State: this verb works out no number.
         let done = jojobot_domain::log::claims::job::within(
-            self.capture_job(
-                &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
-                std::sync::Arc::clone(&call.reads),
-            ),
+            self.capture_job(&jojobot_domain::actor::Actor::Bot(call.caller.bot.clone())),
             self.writes.merge(
                 &duplicate,
                 &survivor,

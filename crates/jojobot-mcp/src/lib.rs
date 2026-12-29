@@ -33,8 +33,6 @@ mod answer;
 pub mod app_ops;
 mod arguments;
 mod beat;
-#[cfg(test)]
-mod blind_instance_record;
 mod boundary;
 mod caller;
 mod calls;
@@ -86,8 +84,6 @@ mod corrections;
 mod harness;
 #[cfg(test)]
 mod read_refusals;
-#[cfg(test)]
-mod run_reads;
 #[cfg(test)]
 mod served;
 #[cfg(test)]

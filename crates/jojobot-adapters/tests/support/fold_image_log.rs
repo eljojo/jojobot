@@ -78,7 +78,7 @@ impl ReplayProbe<'_> {
         let f = self.reads;
         let d = &cold;
 
-        let all = d.list_entities(None).expect("the store lists");
+        let all = d.list_entities(None);
         let former = d.former_handles();
         let mut handles: Vec<EntityId> = all.iter().map(|e| e.id.clone()).collect();
         handles.extend(former.iter().map(|h| h.former.clone()));
@@ -165,14 +165,11 @@ impl ReplayProbe<'_> {
             .await;
             // A forwarding document is empty. Recall follows it, so compare
             // those records with the survivor's document.
-            if let (Ok(Some(mut doc)), Ok(recalled)) = (d.scan_entity(h), d.recall(h)) {
+            if let (Some(mut doc), Ok(recalled)) = (d.scan_entity(h), d.recall(h)) {
                 while let Some(survivor) = doc.entity.as_ref().and_then(|e| e.merged_into.clone()) {
                     assert!(doc.facts.is_empty(), "{when}: forwarding facts at {s}");
                     assert!(doc.fields.is_empty(), "{when}: forwarding fields at {s}");
-                    doc = d
-                        .scan_entity(&survivor)
-                        .expect("the survivor scan reads")
-                        .expect("the survivor has a document");
+                    doc = d.scan_entity(&survivor).expect("the survivor scan reads");
                 }
                 assert_eq!(
                     format!("{:?}", doc.facts),
@@ -731,7 +728,7 @@ pub async fn walk_a_merge_among_holders_of_one_name(p: &ReplayProbe<'_>) {
     ] {
         add(w, handle, handle, None).await;
     }
-    let listed = p.reads.list_entities(None).expect("the store lists");
+    let listed = p.reads.list_entities(None);
     let mut keyed: Vec<(String, &str)> = [
         "thing:contract-moved-third",
         "thing:contract-moved-fourth",
@@ -789,7 +786,7 @@ pub async fn the_fold_answers_who_points_at_every_name_as_the_store_does(
     let kinds = KindSet::new(direct.declared_kinds());
     let mut every = std::collections::BTreeSet::new();
     let mut by_engine = std::collections::BTreeSet::new();
-    for doc in direct.scan().expect("the store scans") {
+    for doc in direct.scan() {
         for fact in &doc.facts {
             let names: Vec<String> = fact
                 .field_links
@@ -912,7 +909,7 @@ pub async fn walk_a_merge_and_a_rename_among_holders(p: &ReplayProbe<'_>) {
     // **The two things the caller sees right after the merge, said outright**:
     // the folded handle answers as merged into the survivor, and the survivor
     // holds the claim the folded thing held.
-    let listed = p.reads.list_entities(None).expect("the fold lists");
+    let listed = p.reads.list_entities(None);
     let theta = listed
         .iter()
         .find(|entity| entity.id == id("thing:contract-moved-first"))

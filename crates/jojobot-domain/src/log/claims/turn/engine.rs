@@ -71,12 +71,7 @@ impl Turn<'_> {
     }
 
     /// The things of a kind that hold `value` under `key`.
-    pub(super) fn holding(
-        &self,
-        kind: EntityKind,
-        key: &str,
-        value: &str,
-    ) -> Result<Vec<EntityId>, MemoryError> {
+    pub(super) fn holding(&self, kind: EntityKind, key: &str, value: &str) -> Vec<EntityId> {
         self.now
             .keys_holding(key, &Test::Equals(value.into()), Some(kind))
     }
@@ -146,7 +141,7 @@ impl Turn<'_> {
     pub fn void_vouchers(&mut self, run: &str) -> Result<usize, MemoryError> {
         let mut voided = 0;
         let live = [VoucherState::Held, VoucherState::Issued].map(VoucherState::as_token);
-        for held in self.holding(EntityKind::VOUCHER, voucher::HOLDER, run)? {
+        for held in self.holding(EntityKind::VOUCHER, voucher::HOLDER, run) {
             let state = self.now.fields_of(&held)?.remove(voucher::STATE);
             if state.is_some_and(|state| live.contains(&state.as_str())) {
                 let void = (voucher::STATE, VoucherState::Void.as_token().to_string());
@@ -192,7 +187,7 @@ impl Turn<'_> {
     }
 
     /// The roles `run` holds.
-    pub fn roles_of(&self, run: &str) -> Result<Vec<EntityId>, MemoryError> {
+    pub fn roles_of(&self, run: &str) -> Vec<EntityId> {
         self.holding(EntityKind::ROLE, ROLE_HOLDER, run)
     }
 
@@ -203,7 +198,7 @@ impl Turn<'_> {
         run: &str,
         today: Date,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        let held = self.roles_of(run)?;
+        let held = self.roles_of(run);
         for object in &held {
             self.lease(bot, object, RoleWrite::Release { claimant: run }, today)?;
         }
@@ -221,7 +216,7 @@ impl Turn<'_> {
     ) -> Result<Claim, Refused> {
         let object = EntityId::new(EntityKind::ROLE, role);
         memory::validate_subject_in(&self.now.kind_set(), &object)?;
-        if let Some(owner) = self.owner_of(&start.bot, role)? {
+        if let Some(owner) = self.owner_of(&start.bot, role) {
             return Ok(Claim::Owned(owner));
         }
         let held = self.now.resolved_entity(&object);
@@ -302,15 +297,11 @@ impl Turn<'_> {
 
     /// **The bot a role belongs to, when that is not `claimant`**: a bot that carries the role by
     /// name, or else the parent of its object.
-    pub fn owner_of(
-        &self,
-        claimant: &EntityId,
-        role: &str,
-    ) -> Result<Option<EntityId>, MemoryError> {
-        let mut carriers = self.holding(EntityKind::BOT, memory::CLAIMS_ROLE, role)?;
+    pub fn owner_of(&self, claimant: &EntityId, role: &str) -> Option<EntityId> {
+        let mut carriers = self.holding(EntityKind::BOT, memory::CLAIMS_ROLE, role);
         carriers.retain(|bot| self.stands(bot));
         if carriers.contains(claimant) {
-            return Ok(None);
+            return None;
         }
         let object = EntityId::new(EntityKind::ROLE, role);
         let parent = || {
@@ -319,11 +310,8 @@ impl Turn<'_> {
                 .filter(|held| held.archived.is_none())?
                 .parent
         };
-        Ok(carriers
-            .into_iter()
-            .min()
-            .or_else(parent)
-            .filter(|owner| owner != claimant))
+        let owner = carriers.into_iter().min().or_else(parent);
+        owner.filter(|owner| owner != claimant)
     }
 
     fn stands(&self, thing: &EntityId) -> bool {

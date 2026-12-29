@@ -133,13 +133,10 @@ pub enum Blocker {
 /// when the work can be started.
 pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
     let instance = lookup.instance();
-    Work::of(*subject, instance)
-        .blockers::<std::convert::Infallible>(|handle| {
-            Ok(lookup
-                .thing(handle)
-                .map_or(Some(Why::Dangling), |s| Work::of(s, instance).why))
-        })
-        .expect("an in-memory lookup cannot return a read error")
+    Work::of(*subject, instance).blockers(|handle| {
+        let thing = lookup.thing(handle);
+        thing.map_or(Some(Why::Dangling), |s| Work::of(s, instance).why)
+    })
 }
 
 /// The answer at one end of an edge. An archived thing can have a finished
@@ -172,10 +169,7 @@ impl Work {
         }
     }
 
-    pub(super) fn blockers<E>(
-        &self,
-        mut check: impl FnMut(&str) -> Result<Option<Why>, E>,
-    ) -> Result<Vec<Blocker>, E> {
+    pub(super) fn blockers(&self, mut check: impl FnMut(&str) -> Option<Why>) -> Vec<Blocker> {
         let mut blockers = Vec::new();
         if self.why == Some(Why::Archived) {
             blockers.push(Blocker::Archived);
@@ -183,7 +177,7 @@ impl Work {
             blockers.push(Blocker::Finished);
         }
         for handle in list_items(&self.needs) {
-            if let Some(why) = check(handle)? {
+            if let Some(why) = check(handle) {
                 blockers.push(Blocker::Dependency {
                     handle: handle.to_string(),
                     why,
@@ -193,7 +187,7 @@ impl Work {
         if let Some(waiting) = &self.waiting {
             blockers.push(Blocker::WaitingOn(waiting.clone()));
         }
-        Ok(blockers)
+        blockers
     }
 }
 

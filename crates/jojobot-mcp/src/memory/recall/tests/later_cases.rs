@@ -396,20 +396,15 @@ fn owed_among(
     served: &crate::harness::Served,
     select: &jojobot_domain::memory::graph::Selection,
 ) -> (Vec<String>, usize) {
-    let now = served
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = served.reads.moment(jiff::Timestamp::now(), None);
     let mut picked = now.pick(select).expect("the things are selected");
     let day = "2026-08-10".parse().expect("a day");
     let passes = jojobot_domain::log::claims::Passes {
         owed_on: Some(day),
         ..Default::default()
     };
-    let dropped = now
-        .pass(&mut picked, &passes, None)
-        .expect("the owed ones are kept");
-    let handle = |object| now.one_of(object).expect("a kept thing").row.id.0;
+    let dropped = now.pass(&mut picked, &passes, None);
+    let handle = |object| now.standing(object).expect("a kept thing").row.id.0;
     let dropped = dropped
         .owes_nothing
         .values()
@@ -436,10 +431,7 @@ async fn what_is_owed_is_what_fell_due_and_what_cannot_say() {
     a_loop_holding(&jojobot, "lambda", &[]).await;
     served.fields_past_the_guard("rhythm:lambda", &[("advances_from", "due_date")]);
 
-    let now = served
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = served.reads.moment(jiff::Timestamp::now(), None);
     let on = |day: &str| Due::On(day.parse().expect("a day"));
     for (handle, due) in [
         ("alpha", on("2026-08-08")),
@@ -452,9 +444,7 @@ async fn what_is_owed_is_what_fell_due_and_what_cannot_say() {
         let rhythm = now
             .thing(&EntityId(format!("rhythm:{handle}")))
             .expect("the loop");
-        let owes = rhythm
-            .owes(&rhythm.fields().expect("its keys"))
-            .expect("the words read");
+        let owes = rhythm.owes(&rhythm.fields());
         assert!(
             matches!(owes, Owes::Due(found) if found == due),
             "{handle}: {owes:?}"
@@ -545,223 +535,35 @@ async fn the_history_of_a_key_names_the_writer_and_the_run() {
     );
 }
 
-/// **A recall over a kind serves every readable thing when one thing's document
-/// cannot be read, and names the unreadable one** (rule 130). One damaged record
-/// must not blind a bot to the rest, nor to which one is broken. The State holds
-/// `work:gamma` under a merge chain a log damaged, so the answer names all three
-/// before the damage and the two it can read whole after it.
+/// **A damaged thing is in every read that asks for it, as itself, with the line that says
+/// so**: a listing of its kind, a key it holds, a walk that reaches it and the history of a
+/// key. No other thing carries the line.
 #[tokio::test]
-async fn a_recall_over_a_kind_serves_the_readable_things_and_names_the_unreadable_one() {
-    let (healthy, served) = crate::harness::handler_staged();
-    let _ = writing_as(&healthy);
-    for (slug, status) in [("alpha", "next"), ("gamma", "next"), ("delta", "now")] {
-        healthy
-            .call(
-                "add_entity",
-                with_args(
-                    add_args("work", slug, slug),
-                    json!({"sets": {"status": status.to_string()}}),
-                ),
-            )
-            .await
-            .expect("add ok");
+async fn a_damaged_thing_is_in_every_read_as_itself_and_says_so() {
+    let (jojobot, served) = crate::harness::handler_staged();
+    work_with(&jojobot, "work:alpha", &[("status", "next")]).await;
+    let gamma = [("status", "next"), ("depends_on", "work:alpha")];
+    work_with(&jojobot, "work:gamma", &gamma).await;
+    served.damage_the_merge_chain_of("work:gamma");
+    let ask = async |args| recall_json(&jojobot, with_args(of_nothing(), args)).await;
+
+    let by_key = json!({"fields": [{"key": "status", "value": "next"}]});
+    for args in [json!({"kind": "work"}), by_key] {
+        let found = ask(args).await;
+        let mut read = listed(&found);
+        read.sort();
+        assert_eq!(read, ["work:alpha", "work:gamma"], "{found}");
+        let line = |handle| &listed_object(&found, handle)["fields"]["merge_loop"];
+        assert!(line("work:gamma").is_string(), "{found}");
+        assert!(line("work:alpha").is_null(), "{found}");
     }
-    let args = || with_args(of_nothing(), json!({"kind": "work"}));
-
-    let whole = recall_json(&healthy, args()).await;
-    assert_eq!(whole["count"], 3, "{whole}");
-    assert!(whole.get("unreadable").is_none(), "{whole}");
-
-    served.damage_the_merge_chain_of("work:gamma");
-    let served = recall_json(&healthy, args()).await;
-    let mut readable = handles(&served);
-    readable.sort();
-    assert_eq!(
-        readable,
-        vec!["work:alpha".to_string(), "work:delta".to_string()],
-        "{served}"
-    );
-    assert_eq!(served["count"], 2, "{served}");
-    assert_eq!(
-        listed_object(&served, "work:alpha")["fields"]["status"],
-        "next",
-        "{served}"
-    );
-    let unreadable = served["unreadable"]
-        .as_array()
-        .expect("the damage is named");
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["handle"], "work:gamma", "{served}");
-    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
-    assert!(
-        unreadable[0]["unreadable"]
-            .as_str()
-            .is_some_and(|why| !why.is_empty()),
-        "{served}"
-    );
-}
-
-/// **Damage names the damaged thing, never the thing the call asked about**
-/// (rule 130). `work:sigma` depends on `project:atlas`, whose merge chain is
-/// damaged. A key history asked of every object a walk out along `depends_on`
-/// reaches names `project:atlas` under `unreadable` with `fix_by: person`,
-/// whatever else the answer serves.
-#[tokio::test]
-async fn a_key_history_over_a_walk_that_reaches_damage_names_the_damaged_thing() {
-    let (healthy, served) = crate::harness::handler_staged();
-    crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    work_with(&healthy, "work:sigma", &[("depends_on", "project:atlas")]).await;
-    served.damage_the_merge_chain_of("project:atlas");
-
-    let served = recall_json(
-        &healthy,
-        history_over_a_walk(
-            "work:sigma",
-            Along {
-                shape: None,
-                relation: Some("depends_on"),
-                direction: "out",
-            },
-            &healthy,
-        ),
-    )
-    .await;
-    let unreadable = served["unreadable"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
-    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
-}
-
-/// **A walk in names the damaged thing it reaches, as a walk out does** (rule
-/// 130). `work:gamma` depends on `work:sigma` and its merge chain is damaged: a
-/// key history over the walk in along `depends_on` from `work:sigma` reaches
-/// `work:gamma` and names it under `unreadable` with `fix_by: person`, and never
-/// leaves it out as though nothing pointed at `work:sigma`.
-#[tokio::test]
-async fn a_key_history_over_a_walk_in_that_reaches_damage_names_the_damaged_thing() {
-    let (healthy, served) = crate::harness::handler_staged();
-    work_with(&healthy, "work:sigma", &[]).await;
-    work_with(&healthy, "work:gamma", &[("depends_on", "work:sigma")]).await;
-    served.damage_the_merge_chain_of("work:gamma");
-
-    let served = recall_json(
-        &healthy,
-        history_over_a_walk(
-            "work:sigma",
-            Along {
-                shape: None,
-                relation: Some("depends_on"),
-                direction: "in",
-            },
-            &healthy,
-        ),
-    )
-    .await;
-    let unreadable = served["unreadable"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["handle"], "work:gamma", "{served}");
-    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
-}
-
-/// **A healthy thing whose link leads to damage is left out and never named**
-/// (rule 130 names the damaged thing): `work:sigma` depends on `project:atlas`,
-/// whose merge chain is damaged. The answer names `project:atlas` alone, and
-/// `work:sigma`, which is healthy, is neither served nor named.
-#[tokio::test]
-async fn a_healthy_thing_that_links_to_damage_is_left_out_and_not_named() {
-    let (healthy, served) = crate::harness::handler_staged();
-    crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    work_with(&healthy, "work:sigma", &[("depends_on", "project:atlas")]).await;
-    served.damage_the_merge_chain_of("project:atlas");
-    let along = Along {
-        shape: None,
-        relation: Some("depends_on"),
-        direction: "out",
-    };
-
-    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
-    assert_eq!(named_damage(&served), "project:atlas", "{served}");
-    assert_eq!(served["objects"], serde_json::json!([]), "{served}");
-}
-
-/// How a walk follows: along an edge shape or along a relation, out or in.
-struct Along {
-    shape: Option<&'static str>,
-    relation: Option<&'static str>,
-    direction: &'static str,
-}
-
-/// A key history of `status` asked of `subject` and everything one step along
-/// `along` reaches.
-fn history_over_a_walk(subject: &str, along: Along, jojobot: &Jojobot) -> serde_json::Value {
-    with_args(
-        of_nothing(),
-        json!({"subject": subject,"history": "status","follow": {"shape": along.shape,"relation": along.relation,"direction": along.direction,"depth": 1},"sid": writing_as(jojobot)}),
-    )
-}
-
-/// The one handle a walk named under `unreadable`, with `fix_by: person`.
-fn named_damage(served: &serde_json::Value) -> String {
-    let unreadable = served["unreadable"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
-    unreadable[0]["handle"].as_str().expect("a handle").into()
-}
-
-/// A claim of `subject` that draws an `about` edge at `object`.
-async fn about_edge(jojobot: &Jojobot, subject: &str, object: &str) {
-    capture_ok(
-        jojobot,
-        with_args(
-            capture_args(subject, "is about it"),
-            json!({"provenance": "testimony","shape": "about","object": object}),
-        ),
-    )
-    .await;
-}
-
-/// **A walk out along an edge names the damaged thing it reaches** (rule 130):
-/// a claim of `work:sigma` is about `project:atlas`, whose merge chain is damaged.
-#[tokio::test]
-async fn a_key_history_over_a_walk_out_along_an_edge_names_the_damaged_thing() {
-    let (healthy, served) = crate::harness::handler_staged();
-    crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    work_with(&healthy, "work:sigma", &[]).await;
-    about_edge(&healthy, "work:sigma", "project:atlas").await;
-    served.damage_the_merge_chain_of("project:atlas");
-    let along = Along {
-        shape: Some("about"),
-        relation: None,
-        direction: "out",
-    };
-
-    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
-    assert_eq!(named_damage(&served), "project:atlas", "{served}");
-}
-
-/// **A walk in along an edge names the damaged thing that may draw it**: a claim of
-/// `work:gamma`, whose merge chain is damaged, may be about `work:sigma`.
-#[tokio::test]
-async fn a_key_history_over_a_walk_in_along_an_edge_names_the_damaged_thing() {
-    let (healthy, served) = crate::harness::handler_staged();
-    work_with(&healthy, "work:sigma", &[]).await;
-    work_with(&healthy, "work:gamma", &[]).await;
-    about_edge(&healthy, "work:gamma", "work:sigma").await;
-    served.damage_the_merge_chain_of("work:gamma");
-    let along = Along {
-        shape: Some("about"),
-        relation: None,
-        direction: "in",
-    };
-
-    let served = recall_json(&healthy, history_over_a_walk("work:sigma", along, &healthy)).await;
-    assert_eq!(named_damage(&served), "work:gamma", "{served}");
+    let along = json!({"relation": "depends_on", "direction": "in", "depth": 1});
+    let walked = ask(json!({"subject": "work:alpha", "follow": along})).await;
+    let reached = &walked["objects"][0]["connected"][0];
+    assert_eq!(reached["id"], "work:gamma", "{walked}");
+    let traced = ask(json!({"subject": "work:gamma", "history": "status"})).await;
+    let writes = &traced["objects"][0]["history"]["writes"];
+    assert_eq!(writes.as_array().map(Vec::len), Some(1), "{traced}");
 }
 
 /// **A view made with no keys is a view**, so the lookup finds it, and a name that no
@@ -805,53 +607,6 @@ async fn a_walk_in_along_parent_follows_the_key_and_not_the_tree() {
         serde_json::json!([]),
         "{served}"
     );
-}
-
-/// **An outage names its thing as one to retry; damage names it as one a person
-/// repairs.** The same list carries both, and an outage heals itself.
-#[test]
-fn an_unreadable_thing_is_told_by_what_failed_to_read_it() {
-    let named = unreadable_things_json(&jojobot_domain::memory::Damaged::from([
-        (
-            EntityId("role:kappa".into()),
-            MemoryError::Store("the heartbeat home could not be read".into()),
-        ),
-        (
-            EntityId("role:sigma".into()),
-            MemoryError::StoredDamage {
-                what: "merge events lead back to where they began".into(),
-                things: Vec::new(),
-            },
-        ),
-    ]));
-    assert_eq!(named[0]["fix_by"], "retry", "{named}");
-    assert_eq!(named[1]["fix_by"], "person", "{named}");
-}
-
-/// **A key history asked of a damaged thing names that thing under `unreadable`**
-/// (rule 130), with `fix_by: person`: the reader that met the damage names the
-/// things in the loop, and the answer carries nothing else it could have taken for
-/// the thing asked about.
-#[tokio::test]
-async fn a_key_history_of_a_damaged_thing_names_it_as_unreadable() {
-    let (healthy, served) = crate::harness::handler_staged();
-    crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    served.damage_the_merge_chain_of("project:atlas");
-
-    let served = recall_json(
-        &healthy,
-        with_args(
-            of_nothing(),
-            json!({"subject": "project:atlas","history": "status","sid": writing_as(&healthy)}),
-        ),
-    )
-    .await;
-    let unreadable = served["unreadable"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the damage is not named: {served}"));
-    assert_eq!(unreadable.len(), 1, "{served}");
-    assert_eq!(unreadable[0]["handle"], "project:atlas", "{served}");
-    assert_eq!(unreadable[0]["fix_by"], "person", "{served}");
 }
 
 /// 🚨 **A roots question beside a key filter the index decides still asks whether
@@ -910,119 +665,10 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
     );
 }
 
-/// **A key filter over a kind that holds a thing on a merge loop is answered as damage naming
-/// that thing** (rule 130), not as a read the State declines for a cause that is not true. The
-/// readable things of the kind are asked beside it and answer.
-/// Sabotage: answer the filter with a store error that names no thing.
+/// **A list of decisions serves a damaged one as any other**: it is there while it stands, and
+/// left out and counted once it is archived.
 #[tokio::test]
-async fn a_key_filter_over_a_kind_with_a_damaged_thing_answers_the_damage_naming_it() {
-    let (healthy, served) = crate::harness::handler_staged();
-    for slug in ["alpha", "gamma"] {
-        crate::memory::testing::ensure(&healthy, &format!("work:{slug}")).await;
-    }
-    let ask = || {
-        served.reads.keys_holding(
-            "status",
-            &jojobot_domain::memory::filter::Test::Exists,
-            Some(jojobot_domain::memory::EntityKind::WORK),
-        )
-    };
-    assert!(ask().is_ok(), "the control: nothing is damaged yet");
-
-    served.damage_the_merge_chain_of("work:gamma");
-    let refused = ask().expect_err("a damaged thing in the kind is named");
-    match refused {
-        jojobot_domain::memory::MemoryError::StoredDamage { things, what } => {
-            assert_eq!(
-                things,
-                [jojobot_domain::memory::EntityId("work:gamma".into())],
-                "{what}"
-            );
-        }
-        other => panic!("the damage is answered as damage: {other:?}"),
-    }
-}
-
-/// **A key filter serves the things it can read and names the damaged one** (rule 130),
-/// though the State cannot say whether that one holds the value. The control is the same
-/// read before the damage, which names none.
-#[tokio::test]
-async fn a_recall_by_a_key_serves_the_readable_and_names_the_damaged_thing() {
-    let (jojobot, served) = crate::harness::handler_staged();
-    for handle in ["work:alpha", "work:gamma"] {
-        work_with(&jojobot, handle, &[("status", "next")]).await;
-    }
-    ensure(&jojobot, "thing:teapot").await;
-    let ask = |kind: Option<&str>, wanted: &str| {
-        let by_key = json!({"key": "status","value": wanted});
-        let asked = with_args(
-            of_nothing(),
-            json!({"kind": kind.map(str::to_string),"fields": [by_key]}),
-        );
-        let jojobot = &jojobot;
-        async move { recall_json(jojobot, asked).await }
-    };
-    let whole = ask(None, "next").await;
-    assert_eq!(listed(&whole), ["work:alpha", "work:gamma"], "{whole}");
-    assert!(whole["unreadable"].is_null(), "{whole}");
-
-    served.damage_the_merge_chain_of("work:gamma");
-    for (kind, wanted, readable) in [
-        (None, "next", &["work:alpha"][..]),
-        (Some("work"), "next", &["work:alpha"]),
-        (None, "done", &[]),
-    ] {
-        let partial = ask(kind, wanted).await;
-        assert_eq!(listed(&partial), readable, "{partial}");
-        assert_eq!(
-            partial["unreadable"][0]["handle"], "work:gamma",
-            "{partial}"
-        );
-    }
-    let elsewhere = ask(Some("thing"), "next").await;
-    assert!(
-        elsewhere["unreadable"].is_null(),
-        "a thing of another kind could not have been in it: {elsewhere}"
-    );
-}
-
-/// A parent's filtered listing names a child it cannot read (rule 130).
-#[tokio::test]
-async fn a_status_filtered_parent_listing_names_its_unreadable_child() {
-    let (healthy, staged) = crate::harness::handler_staged();
-    crate::memory::testing::ensure(&healthy, "project:atlas").await;
-    child_work(&healthy, "sigma", "project:atlas").await;
-    capture_ok(
-        &healthy,
-        with_args(
-            capture_args("work:sigma", "ready for the next step"),
-            json!({"sets": {"status": "next"}}),
-        ),
-    )
-    .await;
-    let args = || {
-        with_args(
-            of_nothing(),
-            json!({"parent": "project:atlas","fields": [{"key": "status","value": "next","scope": "thing"}],"sid": writing_as(&healthy)}),
-        )
-    };
-    let before = recall_json(&healthy, args()).await;
-    assert_eq!(before["count"], 1, "{before}");
-    assert_eq!(before["objects"][0]["id"], "work:sigma", "{before}");
-    staged.damage_the_merge_chain_of("work:sigma");
-    let after = recall_json(&healthy, args()).await;
-    assert_eq!(after["count"], 0, "{after}");
-    let unreadable = after["unreadable"].as_array().expect("the child is named");
-    assert_eq!(unreadable.len(), 1, "{after}");
-    assert_eq!(unreadable[0]["handle"], "work:sigma", "{after}");
-}
-
-/// **A list of decisions serves the ones it can read when one is on a merge loop**
-/// (rule 130). What replaced a decision is looked up over every decision, and that
-/// lookup cannot answer beside a damaged one, whether it stands or is archived. The
-/// list is served, and it names the damaged one, also when that one is archived.
-#[tokio::test]
-async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
+async fn a_list_of_decisions_serves_a_damaged_one_as_any_other() {
     for archived in [false, true] {
         let (jojobot, served) = crate::harness::handler_staged();
         ensure(&jojobot, "decision:alpha").await;
@@ -1042,14 +688,14 @@ async fn a_list_of_decisions_with_a_damaged_one_serves_the_readable() {
         )
         .await;
 
-        assert!(
-            listed(&answer).iter().any(|id| id == "decision:alpha"),
-            "archived {archived}: {answer}"
-        );
-        assert!(
-            answer["unreadable"].to_string().contains("decision:gamma"),
-            "archived {archived}: {answer}"
-        );
+        let mut read = listed(&answer);
+        read.sort();
+        let standing: &[&str] = match archived {
+            false => &["decision:alpha", "decision:gamma"],
+            true => &["decision:alpha"],
+        };
+        assert_eq!(read, standing, "archived {archived}: {answer}");
+        assert_eq!(answer["archived_excluded"], u8::from(archived), "{answer}");
     }
 }
 

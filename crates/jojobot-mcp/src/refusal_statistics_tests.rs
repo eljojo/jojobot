@@ -48,18 +48,16 @@ async fn call(server: &Jojobot, verb: &str, args: Value) -> Value {
 
 async fn counted(server: &Jojobot, verb: &str, code: &str) {
     server.counting.settle().await;
-    let (week, run) = server
-        .seen(|view| {
-            let ((_, today, _, _), _) = view.sessions.calls().next().expect("a call was counted");
-            let week = weeks(
-                &view.sessions,
-                &|object| view.claims.called(object),
-                &|at| at.to_zoned(jiff::tz::TimeZone::UTC).date(),
-                *today,
-            );
-            (week, view.sessions.run(TEST_RUN).cloned())
-        })
-        .expect("the State is lent");
+    let (week, run) = server.seen(|view| {
+        let ((_, today, _, _), _) = view.sessions.calls().next().expect("a call was counted");
+        let week = weeks(
+            &view.sessions,
+            &|object| view.claims.called(object),
+            &|at| at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+            *today,
+        );
+        (week, view.sessions.run(TEST_RUN).cloned())
+    });
     let fields = &week[0].projected().fields;
     let run = run.expect("the run is held");
     let run_fields: std::collections::BTreeMap<_, _> =
@@ -294,7 +292,6 @@ async fn latency_repeated_and_concurrent_calls_sample_each_answer_once() {
     server.counting.settle().await;
     let run = server
         .seen(|view| view.sessions.run(TEST_RUN).cloned())
-        .expect("the State is lent")
         .expect("the run is held");
     assert_eq!(run_verbs(&run)["capture"].calls, 1);
 }
@@ -427,54 +424,5 @@ async fn latency_recall_shapes_follow_the_served_requests() {
             .collect::<Vec<_>>(),
         *observed.calls.lock().unwrap(),
         "each shape uses the total call's own sample"
-    );
-}
-
-/// Accounting queues the answer moment without reading the instance on the answer path.
-#[tokio::test]
-async fn latency_accounting_does_not_read_instance_on_answer_path() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    let reads = Arc::new(AtomicUsize::new(0));
-    let server = served_by_otto().await;
-    crate::memory::testing::ensure(&server, "person:alpha").await;
-    let written = call(
-        &server,
-        "capture",
-        json!({"subject":"person:alpha", "content":"Reads the map"}),
-    )
-    .await;
-    assert!(written["address"].is_string(), "{written}");
-    server.counting.settle().await;
-    let before = crate::session::testing::run_named(&server, TEST_RUN).served;
-    let held = server.run_opened(TEST_SID).unwrap();
-    assert!(
-        held.card.is_some() && held.zone.is_none() && held.day.is_none(),
-        "this run needs the instance frame for both call and served counts"
-    );
-    let server = server
-        .clone()
-        .with_reads(server.reads.clone().with_subject_fault({
-            let reads = reads.clone();
-            move |read, subject| {
-                if read == "fields" && subject == "topic:instance" {
-                    reads.fetch_add(1, Ordering::SeqCst);
-                }
-                Ok(())
-            }
-        }));
-    let body = call(&server, "ping", json!({})).await;
-    assert_eq!(body["status"], "ok", "{body}");
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        0,
-        "date preparation reads the instance before handing back the answer"
-    );
-    server.counting.settle().await;
-    assert!(
-        crate::session::testing::run_named(&server, TEST_RUN).served > before,
-        "the served-character accounting path ran as well as the call counter"
     );
 }

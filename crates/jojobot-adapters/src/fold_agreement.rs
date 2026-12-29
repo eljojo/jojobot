@@ -437,7 +437,7 @@ pub async fn disagreement(left: &Reads, right: &Reads) -> Option<String> {
         left.declared_types(),
         right.declared_types()
     );
-    let all = right.list_entities(None).unwrap_or_default();
+    let all = right.list_entities(None);
     for entity in &all {
         let thing = entity.id.to_string();
         same!(

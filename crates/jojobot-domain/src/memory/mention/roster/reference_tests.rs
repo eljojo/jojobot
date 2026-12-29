@@ -76,12 +76,12 @@ pub async fn roster_for_whole(
 pub async fn render_roster(
     memory: &crate::log::claims::Reads,
 ) -> Result<Vec<Entity>, crate::memory::MemoryError> {
-    let mut known = memory.list_entities(None)?;
+    let mut known = memory.list_entities(None);
     let numbering = memory.keys_holding(
         crate::memory::numbered::NUMBERS_BY,
         &crate::memory::filter::Test::NotEquals(String::new()),
         None,
-    )?;
+    );
     for collection in numbering {
         if let Some(entity) = known.iter().find(|e| e.id == collection).cloned() {
             known.push(Entity {

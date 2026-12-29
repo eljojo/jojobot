@@ -1,9 +1,9 @@
 //! A consumer reads a moment through the handle and finds things in it.
 //!
 //! ```
-//! use jojobot_query_api::{EntityId, MemoryError, QueryHandle};
-//! fn is_there(handle: &QueryHandle, name: &EntityId) -> Result<bool, MemoryError> {
-//!     Ok(handle.moment()?.found(name)?.is_some())
+//! use jojobot_query_api::{EntityId, QueryHandle};
+//! fn is_there(handle: &QueryHandle, name: &EntityId) -> bool {
+//!     handle.moment().found(name).is_some()
 //! }
 //! ```
 //!

@@ -97,6 +97,8 @@ impl<'a> Chart<'a> {
 
     /// **The bots that head the chart**: each manager something reports to that
     /// has no manager of its own; the `live` reading leaves archived things out.
+    /// One whose merges lead back to where they began heads nothing: a merge took
+    /// its manager along.
     pub(in crate::log::claims) fn heads(&self, live: bool) -> Vec<EntityId> {
         let counts = |o: &ObjectId| !live || self.state.object(o).is_some_and(|b| !b.archived);
         let managers: BTreeSet<EntityId> = self
@@ -112,6 +114,10 @@ impl<'a> Chart<'a> {
         managers
             .into_iter()
             .filter(|manager| !live || self.state.resolve(manager.as_str()).is_some_and(counts))
+            .filter(|manager| {
+                let bot = self.state.resolve(manager.as_str());
+                bot.is_none_or(|bot| self.state.writable(bot).is_ok())
+            })
             .filter(|manager| self.chain_above(manager).is_empty())
             .collect()
     }

@@ -384,7 +384,7 @@ mod tests {
             let jojobot = &jojobot;
             let claimant = claimant.clone();
             async move {
-                on_a_turn(jojobot, move |turn| turn.owner_of(&claimant, role))
+                on_a_turn(jojobot, move |turn| Ok(turn.owner_of(&claimant, role)))
                     .await
                     .expect("read ok")
             }
@@ -493,7 +493,7 @@ mod tests {
 
         let object = EntityId("role:kappa".into());
         let run = run_name(&jojobot, &sid);
-        let held = on_a_turn(&jojobot, move |turn| turn.roles_of(&run))
+        let held = on_a_turn(&jojobot, move |turn| Ok(turn.roles_of(&run)))
             .await
             .expect("read");
         assert_eq!(

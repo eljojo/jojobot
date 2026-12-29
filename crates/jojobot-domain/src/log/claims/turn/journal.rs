@@ -74,7 +74,6 @@ impl Turn<'_> {
     pub(super) fn told(&self, before: Option<Run>, entry: &EntryId) -> Result<Told, MemoryError> {
         let gone = || MemoryError::StoredDamage {
             what: "the entry just written cannot be read back".into(),
-            things: Vec::new(),
         };
         let after = self.record_of(&self.own()?).ok_or_else(gone)?;
         let entry = after.entry(entry).cloned();

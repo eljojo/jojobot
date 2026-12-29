@@ -32,8 +32,6 @@ mod takeover_tests;
 pub mod testing;
 #[cfg(test)]
 mod third_path_tests;
-#[cfg(test)]
-mod unreadable_every_field_tests;
 pub mod window;
 pub mod wire;
 pub mod wrap_session;

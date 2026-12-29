@@ -8,7 +8,6 @@ use crate::harness::{as_bot, json_of};
 use crate::mailboxes::testing::{
     counts, mail_of, mailbox_handler, mailbox_world, name_the_operator, owning, send,
 };
-use crate::memory::testing::healthy_and_failing_reads;
 use jojobot_domain::memory::{EntityId, EntityKind};
 use serde_json::json;
 
@@ -56,10 +55,7 @@ async fn a_fold_without_an_event_whose_survivor_was_renamed_still_routes_the_pos
         .await;
     let world = crate::harness::Served::of(harness);
     let jojobot = crate::harness::handler_on(&world);
-    let bots = world
-        .reads
-        .list_entities(Some(EntityKind::BOT))
-        .expect("the imported bots read");
+    let bots = world.reads.list_entities(Some(EntityKind::BOT));
     assert_eq!(
         bots.iter()
             .find(|bot| bot.id.as_str() == "bot:lisa")
@@ -126,7 +122,7 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
             .expect("the survivor is renamed"),
     );
     assert_ne!(renamed["status"], "blocked", "{renamed}");
-    let bots = memory.reads.list_entities(Some(EntityKind::BOT)).unwrap();
+    let bots = memory.reads.list_entities(Some(EntityKind::BOT));
     assert_eq!(
         bots.iter()
             .find(|bot| bot.id.as_str() == "bot:lisa")
@@ -272,7 +268,6 @@ async fn mail_to_an_archived_bot_is_answered_as_before() {
         jojobot
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .expect("list ok")
             .iter()
             .filter(|bot| bot.merged_into.is_some())
             .count(),
@@ -293,51 +288,6 @@ async fn mail_to_a_bot_folded_twice_reaches_the_last_survivor() {
     let receipt = send(&jojobot, "bot:lisa", "bart", "down the line").await;
     assert_eq!(receipt["mailbox"], "delta", "{receipt}");
     assert_eq!(receipt["folded"]["folded_into"], "bot:delta", "{receipt}");
-}
-
-/// **A post to a folded bot over a State that cannot answer is refused with retry**
-/// (rule 130). It is never read as a bot that was not folded, which would post to the
-/// folded bot's own box. Each turn of the sweep fails every read of the State from one on,
-/// so one turn begins at the read that looks the bot up.
-#[tokio::test]
-async fn a_post_to_a_folded_bot_with_a_read_that_fails_reaches_the_survivor_or_writes_nothing() {
-    let (mut landed, mut refused) = (0, 0);
-    for failing in 0..30 {
-        let (jojobot, blind, _) = healthy_and_failing_reads(move |read| read >= failing);
-        for bot in ["lisa", "delta", "bart"] {
-            owning(&jojobot, bot).await;
-        }
-        fold(&jojobot, "bot:lisa", "bot:delta").await;
-
-        let posted = blind
-            .call(
-                "post_message",
-                json!({"to": "bot:lisa","sid": as_bot(&jojobot, "bart"),"body": "the damper is stuck"}),
-            )
-            .await;
-        let said = format!("{posted:?}");
-        let fix_by = match posted {
-            Ok(answer) => {
-                let body = json_of(&answer);
-                if body["status"] != "blocked" {
-                    assert_eq!(body["mailbox"], "delta", "read {failing}: {body}");
-                    landed += 1;
-                    continue;
-                }
-                body["fix_by"].clone()
-            }
-            Err(error) => error
-                .data
-                .as_ref()
-                .map_or_else(Default::default, |data| data["fix_by"].clone()),
-        };
-        assert_eq!(fix_by, "retry", "read {failing}: {said}");
-        refused += 1;
-    }
-    assert!(
-        landed > 0 && refused > 0,
-        "the sweep met both ends: {landed} landed, {refused} refused"
-    );
 }
 
 /// **A bot folded into itself through others is damage**, and a post to it is

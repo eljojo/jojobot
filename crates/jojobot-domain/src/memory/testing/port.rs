@@ -92,7 +92,7 @@ impl LogMemory {
         &self,
         kind: Option<m::EntityKind>,
     ) -> Result<Vec<m::Entity>, MemoryError> {
-        self.reads.list_entities(kind)
+        Ok(self.reads.list_entities(kind))
     }
 
     pub fn former_handles(&self) -> Vec<m::FormerHandle> {
@@ -120,7 +120,7 @@ impl LogMemory {
         test: &m::filter::Test,
         kind: Option<m::EntityKind>,
     ) -> Result<Vec<EntityId>, MemoryError> {
-        self.reads.keys_holding(key, test, kind)
+        Ok(self.reads.keys_holding(key, test, kind))
     }
 
     pub async fn referring_to(&self, target: &EntityId) -> Result<Vec<m::Fact>, MemoryError> {
@@ -299,14 +299,14 @@ impl LogMemory {
     }
 
     pub async fn scan(&self) -> Result<Vec<m::search::DocScan>, MemoryError> {
-        self.reads.scan()
+        Ok(self.reads.scan())
     }
 
     pub async fn scan_entity(
         &self,
         entity: &EntityId,
     ) -> Result<Option<m::search::DocScan>, MemoryError> {
-        self.reads.scan_entity(entity)
+        Ok(self.reads.scan_entity(entity))
     }
 
     pub async fn declare_type(

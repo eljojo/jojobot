@@ -108,7 +108,6 @@ impl Jojobot {
         let own = self
             .reads
             .mail(|post| post.owner(&caller.bot).map(|owner| post.count(owner)));
-        let own = own.map_err(crate::answer::lane_error)?;
         let own =
             own.ok_or_else(|| McpError::internal_error("the bot of this run is not held", None))?;
         if args.counts_only.unwrap_or(false) {

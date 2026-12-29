@@ -126,7 +126,7 @@ impl Jojobot {
         {
             edge.object = held.id;
         }
-        let address = was.address_now(&asked.address)?;
+        let address = was.address_now(&asked.address);
         let home = &address.home;
         let (mut place, mut rest) = (Fields::new(), Vec::new());
         if let Some(after) = &asked.after {
@@ -204,7 +204,7 @@ impl Jojobot {
             .filter(|key| kept.contains(*key))
             .cloned()
             .collect();
-        let (before, start) = (scan(&was, home)?, turn.mark());
+        let (before, start) = (was.page_of(home, true), turn.mark());
         let had = was.fields_of(home)?;
         let named: Vec<String> = patch
             .sets
@@ -274,8 +274,8 @@ impl Jojobot {
         self.points_the_bot(turn, home, status.flatten(), today);
 
         let fact = turn.fact(&record)?;
-        let (after, has) = (scan(&turn.now, home)?, turn.now.fields_of(home)?);
-        let changed = crate::changed::Changed::of_thing(before.as_ref(), after.as_ref());
+        let has = turn.now.fields_of(home)?;
+        let changed = moved_on(before.as_ref(), &turn.now, home);
         let mut done = Written {
             keys,
             unstarred: before.as_ref().is_some_and(|scan| {

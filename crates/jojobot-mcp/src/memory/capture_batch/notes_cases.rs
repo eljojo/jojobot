@@ -80,7 +80,7 @@ async fn a_batch_says_what_each_item_named_and_missed_once_a_session() {
 /// The lesson the product tells for a note that names `handle`.
 fn lesson_of(jojobot: &Jojobot, handle: &str) -> String {
     let held = jojobot.reads.scan_entity(&EntityId::person(handle));
-    let entity = held.unwrap().unwrap().entity.unwrap();
+    let entity = held.unwrap().entity.unwrap();
     let badge = entity.badge.unwrap();
     crate::teaching::ledger_key(super::super::possible_subject::NOTED_DOMAIN, &badge)
 }

@@ -160,6 +160,7 @@ impl Turn<'_> {
     fn begin(&mut self, start: Start) -> Result<Door, Refused> {
         let owner = self.now.resolve(start.bot.as_str()).cloned();
         let owner = owner.ok_or_else(|| self.now.unknown_entity(&start.bot))?;
+        self.now.writable(&owner)?;
         self.hear(&start)?;
         let board = self.runs.board(&self.now, &owner, self.at, start.day);
         if start.compacted && start.carried.is_none() {
@@ -295,7 +296,7 @@ impl Turn<'_> {
             bot_request::TARGET_BOT,
             &Test::Equals(start.bot.to_string()),
             EntityKind::from_token(bot_request::KIND),
-        )?;
+        );
         let fields = |thing: EntityId| Ok((thing.clone(), self.now.fields_of(&thing)?));
         let requests = requests
             .into_iter()

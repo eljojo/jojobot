@@ -1,8 +1,8 @@
 //! "I asked for a page. Does the next one start where this one stopped?"
 //!
 //! A page is cut by one bound, says how to read on, and the call it names reads
-//! exactly what was left. One damaged thing is named and costs the page nothing
-//! else.
+//! exactly what was left. A damaged thing is served as itself, says so, and costs
+//! the page nothing.
 
 use jojobot_domain::text::ANSWER_CEILING;
 use serde_json::{Value, json};
@@ -21,9 +21,9 @@ fn ids(objects: &Value) -> Vec<String> {
         .collect()
 }
 
-/// **A claim that points at damage is named once, and the pages go past it.**
+/// **A thing whose claim points at damage is served once, as every other thing is.**
 #[tokio::test]
-async fn pages_go_past_a_thing_whose_claim_points_at_damage() {
+async fn pages_serve_a_thing_whose_claim_points_at_damage() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("project:alpha", "The shed").await;
     s.add("project:beta", "The kitchen").await;
@@ -36,12 +36,11 @@ async fn pages_go_past_a_thing_whose_claim_points_at_damage() {
     s.fact("project:gamma", "the fence leans").await;
     story.merge_loop("thing:gamma", "thing:theta").await;
 
-    let (mut read, mut offset, mut named) = (Vec::new(), 0, String::new());
+    let (mut read, mut offset) = (Vec::new(), 0);
     for _ in 0..6 {
         let args = json!({"kind": "project", "facts": true, "limit": 1, "offset": offset});
         let page = asked(&s, args).await;
         read.extend(ids(&page["objects"]));
-        named.push_str(&page["unreadable"].to_string());
         match page["not_shown"]["offset"].as_u64() {
             Some(next) => offset = next,
             None => break,
@@ -49,18 +48,22 @@ async fn pages_go_past_a_thing_whose_claim_points_at_damage() {
     }
     assert_eq!(
         read,
-        ["project:beta", "project:gamma"],
-        "each readable thing comes once"
+        ["project:alpha", "project:beta", "project:gamma"],
+        "each thing comes once"
     );
+    let damaged = asked(&s, json!({"subject": "thing:gamma"})).await;
+    let damaged = &damaged["objects"][0];
+    assert_eq!(damaged["name"], "The bent wheel", "{damaged}");
+    let line = damaged["fields"]["merge_loop"].as_str().unwrap_or_default();
     assert!(
-        named.contains("project:alpha"),
-        "what could not be read is named: {named}"
+        line.contains("thing:gamma") && line.contains("thing:theta"),
+        "the line names what its merges name: {damaged}"
     );
 }
 
-/// **A neighbour that cannot be read is named beside the thing that was asked for.**
+/// **A neighbour that points at damage is reached beside the others.**
 #[tokio::test]
-async fn a_damaged_neighbour_leaves_the_thing_and_its_other_neighbours() {
+async fn a_neighbour_that_points_at_damage_is_reached_beside_the_others() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("project:alpha", "The shed").await;
     s.add("project:beta", "The kitchen").await;
@@ -82,21 +85,16 @@ async fn a_damaged_neighbour_leaves_the_thing_and_its_other_neighbours() {
     let args = json!({"subject": "project:alpha", "follow": {"direction": "in"}});
     let found = asked(&s, args).await;
     assert_eq!(ids(&found["objects"]), ["project:alpha"], "{found}");
-    assert_eq!(
-        ids(&found["objects"][0]["connected"]),
-        ["project:gamma"],
-        "{found}"
-    );
-    assert!(
-        found["unreadable"].to_string().contains("project:beta"),
-        "{found}"
-    );
+    let mut reached = ids(&found["objects"][0]["connected"]);
+    reached.sort();
+    assert_eq!(reached, ["project:beta", "project:gamma"], "{found}");
 
     let page = story.page("project:alpha").await;
-    page.says("project:gamma");
+    page.says("project:gamma").says("project:beta");
 }
 
-/// Work that waits on damage is never called ready, and the rest of the ready work is served.
+/// Work that waits on damaged work waits on it as on any other, and the damaged work is
+/// ready or not by what it holds itself.
 #[tokio::test]
 async fn ready_work_is_served_beside_work_that_waits_on_damage() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -118,16 +116,15 @@ async fn ready_work_is_served_beside_work_that_waits_on_damage() {
     story.merge_loop("work:zeta", "work:kappa").await;
 
     let found = asked(&s, json!({"view": "ready"})).await;
-    assert_eq!(ids(&found["objects"]), ["work:phi"], "{found}");
-    assert!(
-        found["unreadable"].to_string().contains("work:sigma"),
-        "{found}"
-    );
+    let mut ready = ids(&found["objects"]);
+    ready.sort();
+    assert_eq!(ready, ["work:kappa", "work:phi", "work:zeta"], "{found}");
 }
 
-/// **A page that holds back damaged work says so**, on the board as on the list.
+/// **The front page holds back nothing for damage**: a thread that names a damaged thing
+/// is owed as before.
 #[tokio::test]
-async fn the_front_page_says_what_it_could_not_read() {
+async fn the_front_page_shows_what_names_a_damaged_thing() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:gamma", "The bent wheel").await;
     s.add("thing:theta", "The spare tarp").await;
@@ -140,7 +137,7 @@ async fn the_front_page_says_what_it_could_not_read() {
     story.merge_loop("thing:gamma", "thing:theta").await;
 
     let front = story.follow("/").await;
-    front.says("could not be read").says("thread:alpha");
+    front.says("thread:alpha");
 }
 
 /// **A thing the session knows by name does not carry its unread book past the ceiling.**
@@ -486,10 +483,10 @@ async fn runs_asked_of_another_bot_count_the_ones_of_the_asker() {
     );
 }
 
-/// **Nothing is told by the operator's own words while their record is damaged**, and the answer
-/// says so, by the name of that record and not of the work.
+/// **The operator's own words are read from their record while it is damaged**: what they
+/// call finished is neither ready nor owed, and the record says of itself what is wrong.
 #[tokio::test]
-async fn what_the_operators_words_decide_is_not_told_while_their_record_is_damaged() {
+async fn the_operators_words_still_decide_while_their_record_is_damaged() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.call(
         "add_entity",
@@ -510,7 +507,7 @@ async fn what_the_operators_words_decide_is_not_told_while_their_record_is_damag
     );
 
     s.add("topic:flea", "Flea").await;
-    story.merge_loop("topic:instance", "topic:flea").await;
+    story.merge_loop("topic:flea", "topic:instance").await;
     for question in [
         json!({"view": "ready"}),
         json!({"view": "plan"}),
@@ -519,13 +516,6 @@ async fn what_the_operators_words_decide_is_not_told_while_their_record_is_damag
     ] {
         let found = asked(&s, question.clone()).await;
         assert!(ids(&found["objects"]).is_empty(), "{question}: {found}");
-        let named = found["unreadable"].to_string();
-        assert!(named.contains("topic:instance"), "{question}: {found}");
-        assert!(
-            named.contains("ready, due or finished is not told"),
-            "{question}: {found}"
-        );
-        assert!(!named.contains("work:sigma"), "{question}: {found}");
     }
     let plain = asked(&s, json!({"kind": "work"})).await;
     assert_eq!(
@@ -533,8 +523,8 @@ async fn what_the_operators_words_decide_is_not_told_while_their_record_is_damag
         ["work:sigma"],
         "a plain read needs no words: {plain}"
     );
-    story
-        .follow("/")
-        .await
-        .says("this section is missing rather than empty");
+    let record = asked(&s, json!({"subject": "topic:instance"})).await;
+    let record = &record["objects"][0];
+    assert_eq!(record["fields"]["status_word/shipped"], "done", "{record}");
+    assert!(record["fields"]["merge_loop"].is_string(), "{record}");
 }

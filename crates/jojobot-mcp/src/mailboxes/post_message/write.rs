@@ -32,12 +32,6 @@ impl Recipient {
     }
 }
 
-fn unreadable_operator(addressee: &EntityId) -> Answer {
-    let why = instance_zone::operator_unreadable();
-    let why = format!("Nothing was written. Who the operator is is {why}.");
-    blocked_body("OperatorsBox", addressee, &[], WayForward::retry(why))
-}
-
 impl Jojobot {
     /// Who a post is for, once its title is one that can be shown.
     pub(crate) async fn message_recipient(&self, args: &MessageWrite) -> Result<Recipient, Halt> {
@@ -69,7 +63,7 @@ impl Jojobot {
         };
         let operator = instance_zone::operator_of(&self.reads);
         if named.kind() != Some(EntityKind::PERSON) {
-            if let Ok(OperatorIs::NotAPerson(held)) = &operator
+            if let OperatorIs::NotAPerson(held) = &operator
                 && held == &named
             {
                 let why = instance_zone::operator_is_not_a_person(held);
@@ -77,35 +71,31 @@ impl Jojobot {
             }
             // Mail uses the handle the addressed bot still wears. A folded row keeps
             // that handle and forwards to its survivor.
-            let reader = self.moment(None).and_then(|now| {
-                let known = now.found(&named)?.is_some_and(|bot| bot.row.id == named);
-                Ok(known
-                    .then(|| now.canonical_handle(named.as_str()))
-                    .flatten())
-            });
-            let reader = reader.map_err(|e| Halt::declined("post_message", e))?;
+            let now = self.moment(None);
+            let known = now.found(&named).filter(|bot| bot.row.id == named);
+            let reader = known.and_then(|_| now.canonical_handle(named.as_str()));
             let reader = reader.filter(|reader| reader.kind() == Some(EntityKind::BOT));
             let addressee = reader.ok_or_else(|| self.no_such_addressee(&named))?;
             let sent_to = (addressee != named).then_some(named);
             return Ok(Recipient { addressee, sent_to });
         }
         match operator {
-            Ok(OperatorIs::Person(operator)) if operator == named => Ok(Recipient {
+            OperatorIs::Person(operator) if operator == named => Ok(Recipient {
                 addressee: named,
                 sent_to: None,
             }),
-            Ok(OperatorIs::Person(_)) => Err(refused(
+            OperatorIs::Person(_) => Err(refused(
                 "OperatorsBox",
                 ". Only the operator has a mailbox among people, and this person is not the \
                  operator. To reach the operator, write to the handle the boot names under \
                  operator with post_message."
                     .into(),
             )),
-            Ok(OperatorIs::NotAPerson(held)) => {
+            OperatorIs::NotAPerson(held) => {
                 let why = instance_zone::operator_is_not_a_person(&held);
                 Err(refused("OperatorsBox", format!(": {why}.")))
             }
-            Ok(OperatorIs::Nobody) => {
+            OperatorIs::Nobody => {
                 let why = instance_zone::no_operator_yet();
                 Err(refused(
                     "OperatorsBox",
@@ -114,10 +104,6 @@ impl Jojobot {
                      named on the instance's record: {why}."
                     ),
                 ))
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the instance's record could not be read for a post");
-                Err(unreadable_operator(&named).into())
             }
         }
     }
@@ -133,16 +119,10 @@ impl Jojobot {
             return Ok(());
         };
         let declined = |e| Halt::declined("post_message", e);
-        let fields = self.instance_fields().await.map_err(|error| {
-            tracing::warn!(%error, "the instance's record could not be read for a post");
-            unreadable_operator(operator)
-        })?;
+        let fields = self.reads.instance_fields();
         let allowed = match fields.get(OPERATOR_POSTERS) {
             Some(list) => types::list_holds(list, bot.as_str()),
-            None => {
-                let heads = self.reads.over(|view| view.claims.chart_heads(false));
-                heads.map_err(declined)?.contains(bot)
-            }
+            None => self.reads.lent(|now| now.chart_heads(false).contains(bot)),
         };
         if allowed || fields.get(OPERATOR).map(|held| held.trim()) != Some(operator.as_str()) {
             return Ok(());

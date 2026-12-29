@@ -5,7 +5,6 @@
 //! would let start (`frees`) and the loops among them. It reads the same `depends_on` and the
 //! same readiness predicate as [`super::readiness`]; nothing here has a second idea of ready.
 
-use super::MemoryError;
 use super::readiness::{Blocker, Why, Work};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -41,19 +40,13 @@ pub struct Picture {
 }
 
 /// One read per reached thing, including a join under two parents.
-/// Keep only what answers the walk. A dangling handle is not a read failure.
-type Read<'a> = dyn FnMut(&str) -> Result<Option<Rc<Work>>, MemoryError> + 'a;
+/// Keep only what answers the walk. None is a dangling handle.
+type Read<'a> = dyn FnMut(&str) -> Option<Rc<Work>> + 'a;
 
 /// **Walk the dependencies breadth first.** A finished or missing dependency
 /// is not a node. It can still block the work that names it.
-pub fn picture(
-    root: &str,
-    read: &mut Read<'_>,
-    bound: usize,
-) -> Result<Option<Picture>, MemoryError> {
-    let Some(top) = read(root)? else {
-        return Ok(None);
-    };
+pub fn picture(root: &str, read: &mut Read<'_>, bound: usize) -> Option<Picture> {
+    let top = read(root)?;
     let mut picture = Picture {
         root: root.to_string(),
         ..Picture::default()
@@ -66,9 +59,9 @@ pub fn picture(
             continue;
         }
         let mut needs = Vec::new();
-        let blockers = subject.blockers::<MemoryError>(|dependency| {
-            let Some(named) = read(dependency)? else {
-                return Ok(Some(Why::Dangling));
+        let blockers = subject.blockers(|dependency| {
+            let Some(named) = read(dependency) else {
+                return Some(Why::Dangling);
             };
             if !named.finished {
                 needs.push(dependency.to_string());
@@ -76,8 +69,8 @@ pub fn picture(
                     queue.push_back((dependency.to_string(), named.clone()));
                 }
             }
-            Ok(named.why)
-        })?;
+            named.why
+        });
         picture.nodes.push(Node {
             handle,
             ready: blockers.is_empty(),
@@ -97,7 +90,7 @@ pub fn picture(
         node.frees = freed;
     }
     picture.cycles = cycles(&picture.nodes);
-    Ok(Some(picture))
+    Some(picture)
 }
 
 /// **How many nodes would be ready if `handle` were finished now**: those that need it and are
@@ -220,16 +213,13 @@ pub fn unblocks(
     read: &mut Read<'_>,
     needed_by: &dyn Fn(&str) -> Vec<String>,
     bound: usize,
-) -> Result<Option<Unblocks>, MemoryError> {
+) -> Option<Unblocks> {
     let mut found = Unblocks {
         root: root.to_string(),
         ..Unblocks::default()
     };
-    let Some(top) = read(root)? else {
-        return Ok(None);
-    };
-    if top.finished {
-        return Ok(Some(found));
+    if read(root)?.finished {
+        return Some(found);
     }
     let mut seen: BTreeSet<String> = BTreeSet::from([root.to_string()]);
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(root.to_string(), 0)]);
@@ -238,7 +228,7 @@ pub fn unblocks(
             if !seen.insert(dependant.clone()) {
                 continue;
             }
-            let Some(subject) = read(&dependant)? else {
+            let Some(subject) = read(&dependant) else {
                 continue;
             };
             if subject.finished {
@@ -248,12 +238,10 @@ pub fn unblocks(
                 found.unread.push(dependant);
                 continue;
             }
-            // Side inputs of indirect dependants can fail too. Only a direct
-            // dependant can be freed, but every entered node owes this check.
-            let blockers = subject.blockers::<MemoryError>(|key| {
-                Ok(read(key)?.map_or(Some(Why::Dangling), |w| w.why))
-            })?;
+            // Only a direct dependant can be freed.
             let freed = depth == 0 && {
+                let why = |key: &str| read(key).map_or(Some(Why::Dangling), |work| work.why);
+                let blockers = subject.blockers(why);
                 !blockers.is_empty() && blockers.iter().all(|blocker| {
                     matches!(
                         blocker,
@@ -269,7 +257,7 @@ pub fn unblocks(
             queue.push_back((dependant, depth + 1));
         }
     }
-    Ok(Some(found))
+    Some(found)
 }
 
 #[cfg(test)]

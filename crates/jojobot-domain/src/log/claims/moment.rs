@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use super::prepare::numbering;
+use super::reads::MERGE_LOOP;
 use super::{KeyId, Reads, State};
 use crate::log::ObjectId;
 use crate::log::projection::Memory;
@@ -16,8 +17,8 @@ use crate::log::words::Index;
 use crate::memory::graph::{ChildCounts, REPLACEMENT_CHAIN_BOUND, decision_order};
 use crate::memory::search::{RankedPage, SearchQuery};
 use crate::memory::{
-    self as memory, Damaged, Entity, EntityId, EntityKind, EntityVersion, Fact, FieldAges,
-    FieldBacking, FieldWrite, MemoryError,
+    self as memory, Entity, EntityId, EntityKind, EntityVersion, Fact, FieldAges, FieldBacking,
+    FieldWrite, MemoryError,
 };
 use crate::memory::{mention, readiness, types::DeclaredType};
 use crate::session::role_write::ROLE_AGENT;
@@ -54,8 +55,8 @@ impl std::ops::Deref for Moment {
 impl Reads {
     /// **The memory as it stands now.** What it holds is shared with the memory, so taking
     /// one copies nothing large.
-    pub fn moment(&self, at: Timestamp, stated: Option<Date>) -> Result<Moment, MemoryError> {
-        Ok(self.moment_of(self.now(), at, stated))
+    pub fn moment(&self, at: Timestamp, stated: Option<Date>) -> Moment {
+        self.moment_of(self.now(), at, stated)
     }
 
     /// [`Self::moment`], of the memory as a write left it.
@@ -105,7 +106,7 @@ impl Moment {
 
     /// Every thing of a kind that was not folded into another, archived ones too.
     pub fn all_of(&self, kind: EntityKind) -> Vec<Thing<'_>> {
-        let mut all = self.things(self.objects.keys().cloned());
+        let mut all = self.by_handle(self.objects.keys().cloned());
         all.retain(|thing| thing.is(kind) && thing.row.merged_into.is_none());
         all
     }
@@ -113,14 +114,12 @@ impl Moment {
     /// **The thing a name answers to**: the handle it wears or wore, or its number under a
     /// collection. A thing folded into another comes back as its own row, naming the survivor.
     pub fn thing(&self, name: &EntityId) -> Result<Thing<'_>, MemoryError> {
-        self.found(name)?.ok_or_else(|| self.recall_miss(name))
+        self.found(name).ok_or_else(|| self.recall_miss(name))
     }
 
     /// [`Moment::thing`], or `None` for a name nothing answers to.
-    pub fn found(&self, name: &EntityId) -> Result<Option<Thing<'_>>, MemoryError> {
-        let found = self.named(name).and_then(|object| self.standing(object));
-        found.iter().try_for_each(Thing::sound)?;
-        Ok(found)
+    pub fn found(&self, name: &EntityId) -> Option<Thing<'_>> {
+        self.standing(self.named(name)?)
     }
 
     /// **What a question finds in the words of the memory**, the best first, and how much of it
@@ -130,7 +129,7 @@ impl Moment {
     }
 
     /// Things that say something alike and are not joined to this one yet.
-    pub fn related(&self, subject: &EntityId) -> Result<Vec<Entity>, MemoryError> {
+    pub fn related(&self, subject: &EntityId) -> Vec<Entity> {
         let view = self.view();
         self.index.at(view).0.related(view, subject)
     }
@@ -157,38 +156,21 @@ impl Moment {
             .unwrap_or_default()
     }
 
-    /// The operator's own status words and settings, empty when nobody wrote any. Read when a
-    /// question needs them, so damage to that record refuses those questions and no other, and
-    /// says what it refuses.
-    pub fn instance(&self) -> Result<&BTreeMap<String, String>, MemoryError> {
-        if self.words.get().is_none() {
+    /// The operator's own status words and settings, empty when nobody wrote any.
+    pub fn instance(&self) -> &BTreeMap<String, String> {
+        self.words.get_or_init(|| {
             let record = self.found(&EntityId(memory::INSTANCE_RECORD.into()));
-            let record = record.map_err(|damage| match damage {
-                MemoryError::StoredDamage { what, things } => MemoryError::StoredDamage {
-                    what: format!(
-                        "{what}. The operator's own words for a status are on {}, so what is ready, \
-                         due or finished is not told until it is repaired",
-                        memory::INSTANCE_RECORD
-                    ),
-                    things,
-                },
-                damage => damage,
-            })?;
-            let words = record.map(|record| record.fields()).transpose()?;
-            let _ = self.words.set(words.unwrap_or_default());
-        }
-        Ok(self.words.get().expect("set above"))
+            record.map_or_else(BTreeMap::new, |record| record.fields())
+        })
     }
 
-    /// The zone the operator's days are told in, UTC when their record names none or cannot
-    /// be read.
+    /// The zone the operator's days are told in, UTC when their record names none.
     pub fn frame(&self) -> TimeZone {
-        self.instance()
-            .map_or(TimeZone::UTC, memory::instance::frame_of_fields)
+        memory::instance::frame_of_fields(self.instance())
     }
 
-    /// The thing an object is, damaged or not. `None` for one with no handle of a known kind.
-    fn standing(&self, object: &ObjectId) -> Option<Thing<'_>> {
+    /// The thing an object is. `None` for one with no handle of a known kind.
+    pub fn standing(&self, object: &ObjectId) -> Option<Thing<'_>> {
         let mut row = self.row_worn_by(object)?;
         if row.archived.is_some() {
             mention::serve_read(self, [&mut row]);
@@ -200,11 +182,15 @@ impl Moment {
         })
     }
 
-    fn things<'m>(&'m self, objects: impl IntoIterator<Item = ObjectId>) -> Vec<Thing<'m>> {
-        let mut things: Vec<_> = objects
-            .into_iter()
-            .filter_map(|object| self.standing(&object))
-            .collect();
+    /// The things some objects are, in the order given.
+    pub fn things<'m>(&'m self, objects: impl IntoIterator<Item = ObjectId>) -> Vec<Thing<'m>> {
+        let standing = objects.into_iter().filter_map(|it| self.standing(&it));
+        standing.collect()
+    }
+
+    /// [`Moment::things`], by handle.
+    fn by_handle<'m>(&'m self, objects: impl IntoIterator<Item = ObjectId>) -> Vec<Thing<'m>> {
+        let mut things = self.things(objects);
         things.sort_by(|a, b| a.row.id.cmp(&b.row.id));
         things
     }
@@ -222,14 +208,10 @@ impl<'m> Thing<'m> {
         self.row.kind == kind
     }
 
-    /// Whether a read of this thing is refused, because a merge damaged it.
-    pub fn sound(&self) -> Result<(), MemoryError> {
-        self.now.readable(&self.object)
-    }
-
-    /// **What the thing holds, as a reader is served it.** Who needs it is worked out here. A
-    /// holder no live run stands behind is left out: a role's, or a bot's `working_on`.
-    pub fn fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
+    /// **What the thing holds, as a reader is served it.** Who needs it and whether its merges
+    /// lead back to where they began are worked out here. A holder no live run stands behind is
+    /// left out: a role's, or a bot's `working_on`.
+    pub fn fields(&self) -> BTreeMap<String, String> {
         let (now, declared) = (self.now, self.now.declared());
         let mut fields = match self.row.merged_into {
             Some(_) => BTreeMap::new(),
@@ -240,6 +222,9 @@ impl<'m> Thing<'m> {
         if !needing.is_empty() {
             let words = readiness::needed_by_words(&needing);
             fields.entry(readiness::NEEDED_BY.into()).or_insert(words);
+        }
+        if let Some(looped) = now.merge_loop(&self.object) {
+            fields.insert(MERGE_LOOP.into(), looped);
         }
         if self.hides_working_on() {
             fields.remove(memory::kinds::WORKING_ON);
@@ -253,7 +238,7 @@ impl<'m> Thing<'m> {
                 ![ROLE_HOLDER, ROLE_CLAIMED_AT, ROLE_AGENT].contains(&key.as_str())
             });
         }
-        Ok(fields)
+        fields
     }
 
     /// Whether the thing holds a `working_on` whose session is gone.
@@ -267,13 +252,13 @@ impl<'m> Thing<'m> {
     }
 
     /// Every claim filed on the thing, whatever its status, in the order of their numbers.
-    pub fn claims(&self) -> Result<Vec<Fact>, MemoryError> {
+    pub fn claims(&self) -> Vec<Fact> {
         self.now.claims_read(self.now.facts_homed_on(&self.object))
     }
 
     /// What the thing that holds this one's records holds: its settings say how those
     /// records read.
-    pub fn survivor_fields(&self) -> Result<BTreeMap<String, String>, MemoryError> {
+    pub fn survivor_fields(&self) -> BTreeMap<String, String> {
         let holder = self.now.survivor(&self.object);
         let holder = self.now.standing(holder);
         holder.map_or_else(|| self.fields(), |holder| holder.fields())
@@ -281,15 +266,15 @@ impl<'m> Thing<'m> {
 
     /// The claims of the thing that holds this one's records now: of the thing itself, unless
     /// it was folded into another.
-    pub fn survivor_claims(&self) -> Result<Vec<Fact>, MemoryError> {
+    pub fn survivor_claims(&self) -> Vec<Fact> {
         let holder = self.now.survivor(&self.object);
         self.now.claims_read(self.now.facts_homed_on(holder))
     }
 
     /// How many times one of its claims was written.
-    pub fn times_written(&self, claim: &Fact) -> Result<usize, MemoryError> {
-        let record = self.now.claim_named(&claim.address())?;
-        Ok(self.now.claim_history(record).len())
+    pub fn times_written(&self, claim: &Fact) -> usize {
+        let record = self.now.record_named(&claim.address());
+        record.map_or(0, |record| self.now.claim_history(record).len())
     }
 
     /// Every write of one key of the thing, oldest first. Those of a thing folded into another
@@ -309,23 +294,22 @@ impl<'m> Thing<'m> {
     }
 
     /// The claim behind each value the thing holds. A value nobody is served has none.
-    pub fn backing(&self) -> Result<BTreeMap<String, FieldBacking>, MemoryError> {
-        let holds = self.fields()?;
-        let mut backing = self.now.backing_of(&self.row.id)?;
+    pub fn backing(&self) -> BTreeMap<String, FieldBacking> {
+        let (now, holds) = (self.now, self.fields());
+        let mut backing = now.backing(now.survivor(&self.object), now.declared());
         backing.retain(|key, _| holds.contains_key(key));
-        Ok(backing)
+        mention::serve_read(now, backing.values_mut());
+        backing
     }
 
-    /// Every claim anywhere that points at the thing. The thing of one that cannot be read goes
-    /// to `damaged`.
-    pub fn pointing(&self, damaged: &mut Damaged) -> Vec<Fact> {
-        let pointing = self.now.referring(&self.row.id);
-        self.now.claims_readable(pointing, damaged)
+    /// Every claim anywhere that points at the thing.
+    pub fn pointing(&self) -> Vec<Fact> {
+        self.now.claims_read(self.now.referring(&self.row.id))
     }
 
     /// The page of the thing, with the build's own half in front. A thing folded into another
     /// keeps the page that was written on it.
-    pub fn prose(&self) -> Result<String, MemoryError> {
+    pub fn prose(&self) -> String {
         let body = self
             .now
             .objects
@@ -334,7 +318,7 @@ impl<'m> Thing<'m> {
         let page = self
             .now
             .layered_prose(&self.object, body.map_or("", String::as_str));
-        Ok(mention::rendered(&self.now.kind_set(), &page, &**self.now))
+        mention::rendered(&self.now.kind_set(), &page, &**self.now)
     }
 
     pub fn has_prose(&self) -> bool {
@@ -368,7 +352,9 @@ impl<'m> Thing<'m> {
 
     /// The things of one kind filed directly under this one, by handle.
     pub fn children(&self, kind: EntityKind) -> Vec<Thing<'m>> {
-        let mut children = self.now.things(self.now.children_filed_under(&self.object));
+        let mut children = self
+            .now
+            .by_handle(self.now.children_filed_under(&self.object));
         children.retain(|child| child.is(kind));
         children
     }
@@ -379,7 +365,7 @@ impl<'m> Thing<'m> {
         let naming = self
             .now
             .links_into_key(&self.object, &KeyId("replaces".into()));
-        let mut naming = self.now.things(naming);
+        let mut naming = self.now.by_handle(naming);
         naming.retain(|thing| thing.is(EntityKind::DECISION));
         naming
             .into_iter()
@@ -402,8 +388,7 @@ impl<'m> Thing<'m> {
         let number = self.now.numbers_by(&self.object);
         let mut decisions = self.children(EntityKind::DECISION);
         decisions.sort_by_cached_key(|decision| {
-            let held = decision.fields().unwrap_or_default();
-            decision_order(number.as_deref(), &held, "").0
+            decision_order(number.as_deref(), &decision.fields(), "").0
         });
         decisions
     }
@@ -411,10 +396,6 @@ impl<'m> Thing<'m> {
     /// The number the next member of a numbered collection takes.
     pub fn next_number(&self) -> Option<u64> {
         let key = self.now.numbers_by(&self.object)?;
-        let members = self.now.members_below(&self.object);
-        let read = members
-            .iter()
-            .all(|member| self.now.readable(member).is_ok());
-        read.then(|| numbering::collection(self.now, &self.object, &key).next())
+        Some(numbering::collection(self.now, &self.object, &key).next())
     }
 }

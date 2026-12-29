@@ -17,28 +17,26 @@ impl Landed<'_> {
     /// unless `fact` is about a work item or a project and sets `status`. A word
     /// the five, the instance's columns or the governing project's columns hold
     /// is quiet, and so is a word mapped to a shipped one.
-    pub(super) fn status_word(&self, fact: &Fact) -> Result<Option<Layer>, MemoryError> {
+    pub(super) fn status_word(&self, fact: &Fact) -> Option<Layer> {
         let (subject, kind) = (&fact.subject, fact.subject.kind_token());
         let word = fact.fields.get(kinds::STATUS).map(|word| word.trim());
         let shipped = |word: &str| kinds::meaning_of(word, &Default::default()).is_some();
         let own = |word: &&str| kinds::holds_columns(kind) && !shipped(word);
-        let Some(word) = word.filter(own) else {
-            return Ok(None);
-        };
-        let instance = self.now.instance()?;
+        let word = word.filter(own)?;
+        let instance = self.now.instance();
         if kinds::meaning_of(word, instance).is_some() {
-            return Ok(None);
+            return None;
         }
         // The project whose columns govern it: the one it is filed under, or a project itself.
-        let filed = self.now.thing(subject)?.row.parent;
+        let filed = self.now.found(subject)?.row.parent;
         let project = |id: &EntityId| id.kind() == Some(EntityKind::PROJECT);
         let own = Some(subject.clone()).filter(project);
         let project = filed.filter(project).or(own);
         let board = project.as_ref();
-        let board = board.map(|board| self.now.fields_of(board));
-        let accepted = kinds::accepted_words(instance, board.transpose()?.as_ref());
+        let board = board.and_then(|board| self.now.fields_of(board).ok());
+        let accepted = kinds::accepted_words(instance, board.as_ref());
         if accepted.iter().any(|held| held == word) {
-            return Ok(None);
+            return None;
         }
         let record = crate::orientation::instance_zone::INSTANCE_RECORD;
         let board = project.map(|project| format!(" or on {project} (that board only)"));
@@ -52,6 +50,6 @@ impl Landed<'_> {
             kinds::STATUS_WORD,
             kinds::WORK_STATUSES.join(", "),
         );
-        Ok(Some(Layer::core("status_word_note", note)))
+        Some(Layer::core("status_word_note", note))
     }
 }

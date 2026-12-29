@@ -178,7 +178,7 @@ impl Jojobot {
         caller: &Caller,
         say: impl FnOnce(&mut Turn<'_>) -> Result<(T, String), Refused> + Send + 'static,
     ) -> Result<T, Refused> {
-        let job = self.capture_job(&Actor::Bot(caller.bot.clone()), Default::default());
+        let job = self.capture_job(&Actor::Bot(caller.bot.clone()));
         let said = self.decided(job, Some(caller.run.clone()), say).await?;
         self.renew_role_claims(&caller.bot, caller.sid.as_str(), self.clock().now())
             .await;
@@ -1174,7 +1174,6 @@ mod tests {
             !jojobot
                 .reads
                 .scan()
-                .expect("scan ok")
                 .iter()
                 .any(|doc| doc.title.trim() == "Journal"),
             "…and no shared Journal document was brought into being"

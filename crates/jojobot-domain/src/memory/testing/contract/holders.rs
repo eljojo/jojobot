@@ -127,7 +127,6 @@ struct Replaced {
 
 async fn replaced_by(store: &LogMemory, id: EntityId) -> Option<Replaced> {
     let now = crate::memory::testing::reads_of(store).moment(jiff::Timestamp::now(), None);
-    let now = now.expect("a moment of the memory");
     let old = now.thing(&id).expect("the decision is there");
     let direct = old.replacer()?;
     let standing = direct

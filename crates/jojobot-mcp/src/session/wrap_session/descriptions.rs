@@ -16,7 +16,7 @@ macro_rules! description {
             $crate::session::wrap_session::descriptions::central_resume_note!(),
             " THE FIRST WRAP ALSO HANDS BACK A `wrap_code`: start_here with it as resume reopens the run for {{wrap}} hours as a normal session, any write and the closing story included, with no second wrap needed; a second wrap or a newer run ends it early. ",
             $crate::session::wrap_session::descriptions::second_wrap_answer!(),
-            " THE ANSWER IS A RECEIPT: it omits the story; the chronology it hands back is the newest of the record, story included (`entry_count` is the whole length; `chronology_elided` and `entries_omitted` say how much is not here, and nothing was dropped). `closing_focus` holds the focus, unless the story repeats it. The receipt's `changed` lists changes, or is `nothing` or `not_read`. Pass your `sid`.",
+            " THE ANSWER IS A RECEIPT: it omits the story; the chronology it hands back is the newest of the record, story included (`entry_count` is the whole length; `chronology_elided` and `entries_omitted` say how much is not here, and nothing was dropped). `closing_focus` holds the focus, unless the story repeats it. The receipt's `changed` lists changes, or is `nothing`. Pass your `sid`.",
         )
     };
 }

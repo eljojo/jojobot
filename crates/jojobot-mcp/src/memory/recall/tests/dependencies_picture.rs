@@ -160,17 +160,13 @@ async fn picture_of(
             None => work_with(&jojobot, handle, &[("status", status)]).await,
         }
     }
-    let now = jojobot
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = jojobot.reads.moment(jiff::Timestamp::now(), None);
     crate::memory::needs::picture_of(
         &now,
         &jojobot_domain::memory::EntityId(chain[0].into()),
         bound,
     )
     .expect("the picture reads")
-    .expect("the root exists")
 }
 
 /// **A cut picture reads only what it enters, and finished work is read once and not walked
@@ -216,17 +212,13 @@ async fn a_finished_root_is_read_alone_and_unblocks_nothing() {
         )
         .await;
     }
-    let now = jojobot
-        .reads
-        .moment(jiff::Timestamp::now(), None)
-        .expect("a moment");
+    let now = jojobot.reads.moment(jiff::Timestamp::now(), None);
     let found = crate::memory::needs::unblocks_of(
         &now,
         &jojobot_domain::memory::EntityId("work:phi".into()),
         100,
     )
-    .expect("the walk reads")
-    .expect("the root exists");
+    .expect("the walk reads");
     assert!(found.nodes.is_empty(), "{found:?}");
 }
 
@@ -430,10 +422,10 @@ async fn ready_checks_only_the_named_dependencies() {
         "work:omega, work:sigma, work:alpha".to_string(),
     )]
     .into();
-    let now = bot.reads.moment(jiff::Timestamp::UNIX_EPOCH, None).unwrap();
-    let asked = now.found(&EntityId("work:tau".into())).unwrap().unwrap();
+    let now = bot.reads.moment(jiff::Timestamp::UNIX_EPOCH, None);
+    let asked = now.found(&EntityId("work:tau".into())).unwrap();
     State::reset_listings_examined();
-    let blockers = asked.blockers(&fields).unwrap();
+    let blockers = asked.blockers(&fields);
     assert_eq!(
         blockers,
         [

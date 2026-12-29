@@ -87,7 +87,6 @@ impl Shown<'_> {
         );
         let sections = |hits: &[Value]| hits.iter().any(|hit| hit.get("document").is_some());
         layers.push(document.when_page(sections));
-        layers.extend(saving.explain_layers());
         // A page with hits says once a run what was left out. One without them always does: there
         // it tells what is absent from what was not looked at.
         if total <= offset {
@@ -259,7 +258,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let entities = jojobot.reads.list_entities(Some(EntityKind::WORK)).unwrap();
+        let entities = jojobot.reads.list_entities(Some(EntityKind::WORK));
         assert!(sharing_a_word("atlas schedule rota budget", &entities).is_empty());
         let own = sharing_a_word("donut schedule rota budget", &entities);
         assert_eq!(own.len(), 1);
@@ -275,7 +274,7 @@ mod tests {
         ] {
             ensure(&jojobot, &format!("work:{slug}")).await;
         }
-        let mut entities = jojobot.reads.list_entities(Some(EntityKind::WORK)).unwrap();
+        let mut entities = jojobot.reads.list_entities(Some(EntityKind::WORK));
         for entity in &mut entities {
             entity.name = if entity.id.slug() == "tau" {
                 "Tau kwikmart".into()

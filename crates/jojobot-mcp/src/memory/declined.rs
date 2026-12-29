@@ -609,10 +609,7 @@ pub(crate) mod tests {
     fn stored_damage_names_the_damage_and_never_says_to_try_again() {
         let what = "the merge events in the store lead back to where they began: \
                     person:alpha, person:beta";
-        let damage = crate::answer::lane_error(MemoryError::StoredDamage {
-            what: what.into(),
-            things: Vec::new(),
-        });
+        let damage = crate::answer::lane_error(MemoryError::StoredDamage { what: what.into() });
         assert!(
             damage.message.contains("person:alpha") && damage.message.contains("person:beta"),
             "the damaged things are named: {}",
@@ -768,7 +765,6 @@ pub(crate) mod tests {
             (
                 "StoredDamage",
                 MemoryError::StoredDamage {
-                    things: Vec::new(),
                     what: s(
                         "the merge events in the store lead back to where they began: person:alpha, person:beta",
                     ),

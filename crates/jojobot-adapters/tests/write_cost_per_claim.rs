@@ -330,16 +330,13 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
             // The sort is stable, so the order within a holder is kept.
             let mut filed_under = std::collections::BTreeMap::new();
             for fact in &asked {
-                let key = folded
-                    .reads()
-                    .at(|state| {
-                        let object = state
-                            .resolve(fact.home.as_str())
-                            .expect("the holder is held");
-                        jojobot_domain::log::claims::lease_home::storage_key_in(state, object)
-                            .to_string()
-                    })
-                    .expect("the holder key reads");
+                let key = folded.reads().lent(|state| {
+                    let object = state
+                        .resolve(fact.home.as_str())
+                        .expect("the holder is held");
+                    jojobot_domain::log::claims::lease_home::storage_key_in(state, object)
+                        .to_string()
+                });
                 filed_under.insert(fact.home.to_string(), key);
             }
             asked.sort_by(|a, b| filed_under[a.home.as_str()].cmp(&filed_under[b.home.as_str()]));

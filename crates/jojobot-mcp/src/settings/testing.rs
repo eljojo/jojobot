@@ -17,7 +17,6 @@ impl TokenSaving {
     pub(crate) fn with_budget(budget: crate::answer::compose::Budget) -> Self {
         Self {
             budget,
-            readable: true,
             compositions: None,
         }
     }

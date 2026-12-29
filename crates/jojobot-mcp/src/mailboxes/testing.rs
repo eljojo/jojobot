@@ -80,7 +80,6 @@ pub(crate) async fn ensure_bot(jojobot: &Jojobot, bot: &str) {
     if jojobot
         .reads
         .list_entities(Some(EntityKind::BOT))
-        .expect("fixture identities read")
         .iter()
         .any(|entity| entity.id == id)
     {
@@ -133,15 +132,11 @@ pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &
     crate::memory::testing::ensure(jojobot, &handle).await;
     crate::memory::testing::ensure(jojobot, "topic:instance").await;
     if !jojobot
+        .reads
         .instance_fields()
-        .await
-        .expect("instance fields read")
         .contains_key("operator_posters")
     {
-        let bots = jojobot
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .expect("bots read");
+        let bots = jojobot.reads.list_entities(Some(EntityKind::BOT));
         let mut setting = build_new_fact(
             EntityId("topic:instance".into()),
             "fixture posting permission",

@@ -28,8 +28,8 @@ async fn post_message_says_before_the_post_that_a_folded_bots_mail_goes_to_its_s
 
 /// **A key a served answer carries is named in the text of the verb that
 /// carries it.** `list_runs` lists a run whose row cannot be read with
-/// `unreadable` and `fix_by`; the four write verbs carry `reads_left` when a read
-/// failed under their receipt. A client learns each from the text the verb is
+/// `unreadable` and `fix_by`; `recall` serves a thing whose merges name each other
+/// with `merge_loop`. A client learns each from the text the verb is
 /// served with, its description or its arguments', or not at all.
 #[tokio::test]
 async fn the_description_of_a_verb_names_the_keys_its_answer_can_carry() {
@@ -41,13 +41,11 @@ async fn the_description_of_a_verb_names_the_keys_its_answer_can_carry() {
             "list_runs names {key}: {list_runs}"
         );
     }
-    for verb in ["capture", "update_fact", "update_entity", "add_entity"] {
-        let description = s.served_text(verb).await;
-        assert!(
-            description.contains("reads_left"),
-            "{verb} names reads_left: {description}"
-        );
-    }
+    let recall = s.served_text("recall").await;
+    assert!(
+        recall.contains("merge_loop"),
+        "recall names merge_loop: {recall}"
+    );
 }
 
 /// **An override argument is published by the verbs whose refusal carries a token.**

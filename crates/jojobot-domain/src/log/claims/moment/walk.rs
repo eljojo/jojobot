@@ -16,23 +16,18 @@ pub enum Reached {
 impl<'m> Thing<'m> {
     /// **The things one hop away**, by handle, each with the link that leads there. A link
     /// that only archived claims draw is marked. One that leads to nothing is left out: a
-    /// value may name a handle nobody has made. A thing that cannot be read goes to `damaged`.
-    pub fn neighbours(
-        &self,
-        claims: &[&Fact],
-        follow: &Follow,
-        damaged: &mut Damaged,
-    ) -> Vec<(Via, Thing<'m>)> {
+    /// value may name a handle nobody has made.
+    pub fn neighbours(&self, claims: &[&Fact], follow: &Follow) -> Vec<(Via, Thing<'m>)> {
         let (id, inward) = (&self.row.id, follow.direction() == Direction::In);
         let pointing = match (&follow.along, inward) {
             (_, false) => Vec::new(),
-            (Along::Relation(_), _) => self.pointing(damaged),
+            (Along::Relation(_), _) => self.pointing(),
             _ => {
                 // One may name the thing only inside code, which [`Thing::drawn`] knows.
                 let view = self.now.view();
                 let (words, _) = self.now.index.at(view);
                 let named = words.claims_naming(view, &self.object);
-                self.now.claims_readable(self.now.served(&named), damaged)
+                self.now.claims_read(self.now.served(&named))
             }
         };
         let asked: Vec<&Fact> = if inward {
@@ -64,14 +59,10 @@ impl<'m> Thing<'m> {
             (to, a.link.token(), a.retracted).cmp(&(other, b.link.token(), b.retracted))
         });
         steps.dedup_by(|(a, to), (b, other)| to == other && a.link == b.link);
-        let mut reached = Vec::with_capacity(steps.len());
-        for (via, target) in steps {
-            match self.now.found(&target) {
-                Ok(found) => reached.extend(found.map(|thing| (via, thing))),
-                Err(damage) => damaged.extend(damage.named_from(target)),
-            }
-        }
-        reached
+        let steps = steps.into_iter();
+        steps
+            .filter_map(|(via, target)| Some((via, self.now.found(&target)?)))
+            .collect()
     }
 
     /// The links a claim draws: its edge, and in a walk that names no shape the things its
@@ -129,15 +120,15 @@ impl<'m> Thing<'m> {
     }
 
     /// Whether a walk keeps this thing, by what the thing holds and what one claim of it says.
-    pub fn kept_by(&self, follow: &Follow) -> Result<Reached, MemoryError> {
-        let holds = self.fields()?;
+    pub fn kept_by(&self, follow: &Follow) -> Reached {
+        let holds = self.fields();
         let fits = follow.fits_type.as_ref().is_none_or(|declared| {
             declared
                 .matched_by(&holds)
                 .is_some_and(|found| found.complete())
         });
         if !fits || !follow.holds(&holds) {
-            return Ok(Reached::Dropped);
+            return Reached::Dropped;
         }
         let (kinds, kind) = (self.now.kind_set(), Some(self.row.kind.as_token()));
         let refused = follow.keeping.iter().find_map(|asked| {
@@ -145,18 +136,11 @@ impl<'m> Thing<'m> {
             judged.err()
         });
         if let Some(because) = refused {
-            return Ok(Reached::Unlicensed(because));
+            return Reached::Unlicensed(because);
         }
-        let claims = if follow.filters_records() {
-            self.claims()?
-        } else {
-            Vec::new()
-        };
-        Ok(
-            match !follow.filters_records() || claims.iter().any(|claim| follow.keeps(claim)) {
-                true => Reached::Kept,
-                false => Reached::Dropped,
-            },
-        )
+        match !follow.filters_records() || self.claims().iter().any(|it| follow.keeps(it)) {
+            true => Reached::Kept,
+            false => Reached::Dropped,
+        }
     }
 }

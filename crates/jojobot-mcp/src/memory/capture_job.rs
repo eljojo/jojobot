@@ -14,7 +14,6 @@ use jojobot_domain::log::claims::job::{CaptureJob, SizeMeasure};
 use jojobot_domain::log::claims::turn::Turn;
 use jojobot_domain::log::claims::{self, Refuses};
 
-use super::reads_left::ReadsLeft;
 use super::*;
 
 /// The size of a claim as a read serves it, on the thing as the State holds it:
@@ -54,25 +53,19 @@ impl Jojobot {
     }
 
     /// The job of the captures one call makes, written by `actor`.
-    pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
+    pub(crate) fn capture_job(&self, actor: &Actor) -> CaptureJob {
         let (clock, skills) = (*self.clock(), self.skills);
-        let mut job = CaptureJob {
+        CaptureJob {
             actor: actor.clone(),
             size: size_measure(self.clock()),
-            boot: None,
-        };
-        job.boot = Some(Arc::new(move |view, bot| {
-            let floor = BootMeasure {
-                view,
-                clock,
-                skills,
-            }
-            .floor(bot);
-            if floor.is_none() {
-                Jojobot::floor_unmeasured(bot, &reads);
-            }
-            floor
-        }));
-        job
+            boot: Some(Arc::new(move |view, bot| {
+                let measure = BootMeasure {
+                    view,
+                    clock,
+                    skills,
+                };
+                measure.floor(bot)
+            })),
+        }
     }
 }

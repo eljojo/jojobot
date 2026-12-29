@@ -574,10 +574,9 @@ impl Jojobot {
         self.skills.iter().filter_map(offer).collect()
     }
 
-    /// Whether the run was told `lesson`. One that cannot be looked up counts as told.
+    /// Whether the run was told `lesson`.
     pub(crate) fn told(&self, caller: &Caller, lesson: &str) -> bool {
         self.seen(|view| view.teaching.told(&caller.run, lesson))
-            .unwrap_or(true)
     }
 
     /// **Keep that the run is told `lessons`, or none of them**, and answer the ones it was told

@@ -32,14 +32,12 @@ fn refuse_forged(text: &[&str]) -> Result<(), MemoryError> {
 /// sent. A caller that must recognise an entry it wrote compares with this, made
 /// of the two steps the session verbs take on a write and on a read.
 pub fn as_read(reads: &crate::log::claims::Reads, text: &str) -> Result<String, MemoryError> {
-    reads
-        .at(|claims| {
-            let kinds = claims.kind_set();
-            let stored = mention::resolved(&kinds, text, &Written(claims))
-                .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })?;
-            Ok(mention::rendered(&kinds, &stored, claims))
-        })
-        .and_then(|read| read)
+    reads.lent(|claims| {
+        let kinds = claims.kind_set();
+        let stored = mention::resolved(&kinds, text, &Written(claims))
+            .map_err(|_| MemoryError::KindsNeverLoaded { attempted: None })?;
+        Ok(mention::rendered(&kinds, &stored, claims))
+    })
 }
 
 /// **The text as it is stored**: each mention resolved to the badge its row wears.

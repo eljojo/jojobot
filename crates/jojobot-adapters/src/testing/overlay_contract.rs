@@ -66,7 +66,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
     reads: &Reads,
 ) {
     let id = EntityId("view:loops".into());
-    let before = reads.list_entities(None).expect("lists");
+    let before = reads.list_entities(None);
     assert_eq!(
         before.iter().find(|e| e.id == id).map(|e| e.name.as_str()),
         Some("The loops view"),
@@ -91,13 +91,12 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         other => panic!("the operator's name lands on a supplied record: {other:?}"),
     }
 
-    let listed = reads.list_entities(None).expect("lists");
+    let listed = reads.list_entities(None);
     let there = listed.iter().find(|e| e.id == id).expect("still listed");
     assert_eq!(there.name, "Weekly rounds", "the listing shows it");
     assert_eq!(there.aliases, vec!["Rounds".to_string()]);
     let document = reads
         .scan_entity(&id)
-        .expect("scan_entity reads")
         .expect("the supplied record has a document");
     assert_eq!(document.title, "Weekly rounds", "the document's title");
     assert_eq!(
@@ -105,7 +104,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         Some(vec!["Rounds".to_string()]),
         "the document's entity"
     );
-    let scanned = reads.scan().expect("scan reads");
+    let scanned = reads.scan();
     assert!(
         scanned.iter().any(|d| d
             .entity
@@ -184,7 +183,7 @@ pub async fn the_operator_names_a_supplied_record_and_every_read_shows_it(
         .expect("answers")
         .written()
         .expect("lands");
-    let again = reads.list_entities(None).expect("lists");
+    let again = reads.list_entities(None);
     let there = again.iter().find(|e| e.id == id).expect("listed");
     assert_eq!(
         (there.name.as_str(), there.aliases.clone()),

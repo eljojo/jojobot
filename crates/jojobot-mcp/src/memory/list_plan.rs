@@ -18,32 +18,31 @@ use super::*;
 /// out is counted, and the due view reads all of it.
 const SECTION_ROOM: usize = 25;
 
-/// **The plan block for a list that covers `from` to `to`.** A thing that cannot be read is
-/// named beside it, and every readable thing is planned (rule 130).
-pub(crate) fn plan_of(
-    now: &Moment,
-    covers: &str,
-    (from, to): (Date, Date),
-) -> Result<Value, MemoryError> {
-    let mut picked = now.pick(&Selection::default())?;
+/// **The plan block for a list that covers `from` to `to`.**
+pub(crate) fn plan_of(now: &Moment, covers: &str, (from, to): (Date, Date)) -> Value {
+    let every = now.pick(&Selection::default());
+    let mut picked = every.expect("a question that asks for nothing is sound");
     let passes = Passes {
         owed_on: Some(to),
         ..Passes::default()
     };
-    now.pass(&mut picked, &passes, None)?;
+    now.pass(&mut picked, &passes, None);
     let (mut due, mut overdue, mut ready) = (Vec::new(), Vec::new(), Vec::new());
-    for object in &picked.things {
-        let thing = now.one_of(object)?;
-        let holds = thing.fields()?;
+    for thing in picked
+        .things
+        .iter()
+        .filter_map(|object| now.standing(object))
+    {
+        let holds = thing.fields();
         let named = json!({ "handle": thing.row.id.as_str(), "name": thing.row.name });
         if matches!(thing.row.kind, EntityKind::WORK | EntityKind::PROJECT)
-            && thing.blockers(&holds)?.is_empty()
+            && thing.blockers(&holds).is_empty()
         {
             ready.push(named.clone());
         }
         let mut item = named;
         // One that cannot say by how much is late, loudly.
-        let late = match thing.owes(&holds)? {
+        let late = match thing.owes(&holds) {
             Owes::Due(day @ Due::On(on)) => {
                 item["due_on"] = on.to_string().into();
                 day.days_overdue(from)
@@ -75,8 +74,5 @@ pub(crate) fn plan_of(
         }
         plan[name] = items.into_iter().take(SECTION_ROOM).collect();
     }
-    if !picked.unreadable.is_empty() {
-        plan["unreadable"] = super::recall::unreadable_things_json(&picked.unreadable);
-    }
-    Ok(plan)
+    plan
 }

@@ -74,7 +74,6 @@ impl Harness {
             .handler
             .reads
             .list_entities(Some(EntityKind::BOT))
-            .map_err(err)?
             .iter()
             .any(|bot| bot.id == author)
         {
@@ -143,7 +142,7 @@ impl Harness {
                 let bot = crate::memory::parse::bot_id(&handle).map_err(err)?;
                 let written = self
                     .handler
-                    .set_charter_write(&actor, &bot, &charter, None, &Default::default())
+                    .set_charter_write(&actor, &bot, &charter, None)
                     .await;
                 accepted(crate::memory::Halt::split(written).map_err(err)?)?;
             }

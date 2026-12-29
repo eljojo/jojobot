@@ -87,9 +87,7 @@ impl Jojobot {
         // which runs, in what state on the caller's day, and two numbers about their
         // beats. The shared reader says who may read a bot's runs (rule 444).
         // Run totals reflect the last count flush.
-        let now = self
-            .moment(Some(&caller))
-            .map_err(crate::answer::lane_error)?;
+        let now = self.moment(Some(&caller));
         let asker = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
         // A bot asking for its own runs is never refused them.
         let read = jojobot_query_api::runs_of(&now, &asker, &caller.bot).unwrap_or_default();
@@ -400,9 +398,7 @@ mod tests {
             "a quiet run reads as the boot reads it: {body}"
         );
         assert_eq!(
-            jojobot
-                .seen(|view| view.sessions.run(&stale.0).expect("the run is held").state)
-                .expect("the State is lent"),
+            jojobot.seen(|view| view.sessions.run(&stale.0).expect("the run is held").state),
             SessionState::Active,
             "…and the record itself must be untouched"
         );
@@ -453,6 +449,31 @@ mod tests {
         );
         assert_eq!(body["count"], 1, "only gamma's one run: {body}");
         assert_eq!(body["runs"][0]["working_on"], "my own work");
+    }
+
+    /// **Two bots whose merges name each other read their own runs and no other's.**
+    #[tokio::test]
+    async fn bots_in_a_loop_of_merges_read_their_own_runs_and_no_other() {
+        let (jojobot, served) = with_sessions_port_and_memory();
+        let mut own = Vec::new();
+        for (nth, bot) in [(1, "gamma"), (2, "delta")] {
+            make_bot(&jojobot, bot).await;
+            let run = run(&jojobot, bot, nth, bot).await;
+            own.push((bot, as_run(&jojobot, bot, &SessionId(run.0))));
+        }
+        served.merge_past_the_guard("bot:gamma", "bot:delta");
+        served.merge_past_the_guard("bot:delta", "bot:gamma");
+        for (bot, sid) in own {
+            let asked = ListRunsArgs {
+                limit: None,
+                offset: None,
+                sid: Some(sid),
+            };
+            let read = jojobot.list_runs(Parameters(asked)).await;
+            let body = json_of(&read.expect("list_runs ok"));
+            assert_eq!(body["count"], 1, "{body}");
+            assert_eq!(body["runs"][0]["working_on"], bot, "{body}");
+        }
     }
 
     /// **A page of no runs is refused**, as `search` and `list_sent` refuse it.

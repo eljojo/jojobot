@@ -143,11 +143,7 @@ impl State {
             return error;
         };
         let number = Test::Equals(number.to_string());
-        let held = match self.keys_holding("card", &number, Some(EntityKind::WORK)) {
-            Ok(held) => held,
-            // Damage among the work cannot mean that nobody holds the number.
-            Err(damage) => return damage,
-        };
+        let held = self.keys_holding("card", &number, Some(EntityKind::WORK));
         nearest.retain(|candidate| !held.contains(&candidate.handle));
         let cards = held.iter().filter_map(|handle| self.entity(handle));
         let cards = cards.map(|card| guard::EntityMatch {

@@ -219,7 +219,6 @@ async fn merge_moves_the_fold_to_the_survivor() {
     let duplicate = world
         .reads
         .scan_entity(&alpha())
-        .expect("scan ok")
         .expect("the duplicate document");
     assert!(
         duplicate.facts.is_empty(),
@@ -244,7 +243,6 @@ async fn merge_moves_the_fold_to_the_survivor() {
         world
             .reads
             .scan_entity(&beta())
-            .expect("scan ok")
             .expect("the survivor document")
             .fields,
         "the folded answer must equal the scanned answer"

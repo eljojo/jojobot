@@ -228,7 +228,6 @@ pub struct CaptureArgs {
     /// (`recall` with `backing: true` names it) takes the key off the thing; on any
     /// other claim it takes the key off that claim only. Setting `status` to `now` on work your bot owns
     /// also points your bot's `working_on` at it.
-    /// A write whose status words could not be read from `topic:instance` still lands. Its receipt names each step it could not work out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or `status_word_note`, with the read named `instance_fields`.
     ///
     /// **A container numbers what it holds** when its `sets` carries `numbers_by`
     /// naming a key, `{numbers_by: "number"}`. Every thing under it, at any depth,
@@ -321,9 +320,7 @@ pub struct CaptureArgs {
     /// whether that work is still open: a tick says the list item is done, never
     /// that the work is, and the work's status is left as it was. A tick that
     /// changes nothing is refused, with the act that lands named in its place (see
-    /// `act`). When that work could not be read, the tick still landed and the
-    /// receipt carries `linked_unread` in place of `linked`: an absent `linked` is
-    /// not work with no state. A retried tick
+    /// `act`). A retried tick
     /// under one `request_id` lands once, so a rotation never turns twice. `recall` with `ticks` true reads the
     /// ticks. Refused on any subject that is not a list, beside `after`, and for
     /// an entry that is not an active entry of the list.

@@ -7,7 +7,7 @@ use serde_json::json;
 /// The refusal of `new` by the job every capture runs under, with nothing saved.
 async fn refused_for_size(jojobot: &Jojobot, new: NewFact) -> Option<MemoryError> {
     let by = jojobot_domain::actor::Actor::Operator;
-    let job = jojobot.capture_job(&by, Default::default());
+    let job = jojobot.capture_job(&by);
     let checked = jojobot.writes.check_capture(new);
     jojobot_domain::log::claims::job::within(job, checked)
         .await
@@ -133,27 +133,6 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
     assert!(
         over("person:mu", fits + 1).await,
         "and through the former one: both spellings are one thing, served under the current handle"
-    );
-}
-
-/// **A claim for a thing the State cannot read is refused with the read's own
-/// error, and never passes in silence** (rule 130). A thing whose merge chain is
-/// damaged is served by no read; a guard that takes that failed read for a thing it
-/// cannot find lets an oversized claim in, unmeasured.
-#[tokio::test]
-async fn a_claim_for_a_thing_the_state_cannot_read_is_not_waved_through() {
-    let (jojobot, served) = crate::harness::handler_staged();
-    ensure(&jojobot, "person:milhouse").await;
-    served.damage_the_merge_chain_of("person:milhouse");
-    let huge = build_new_fact(
-        EntityId("person:milhouse".into()),
-        "x".repeat(jojobot_domain::text::ANSWER_CEILING + 64),
-        jiff::civil::date(2026, 11, 7),
-    );
-    let refused = refused_for_size(&jojobot, huge).await;
-    assert!(
-        matches!(refused, Some(MemoryError::StoredDamage { .. })),
-        "the guard did not refuse over a thing it could not read: {refused:?}"
     );
 }
 

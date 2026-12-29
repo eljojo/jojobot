@@ -8,7 +8,7 @@
 //! from here (rule 498), so the two cannot teach it differently. Nothing is stored: the open state is read from the entries
 //! after the ticks landed.
 
-use jojobot_domain::log::claims::State;
+use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::entries::{self, Setting};
 
 use super::*;
@@ -24,20 +24,13 @@ const CARRY_LINE: &str = "To carry an open entry: if no next plan exists, add_en
 
 /// **The carry sentence for a list just ticked, or none.** None when the list covers no day or
 /// week, and when no entry reads open after the ticks.
-pub(super) fn carry_line(
-    now: &State,
-    list: &EntityId,
-) -> Result<Option<&'static str>, MemoryError> {
-    let fields = now.fields_of(list)?;
+pub(super) fn carry_line(now: &Moment, list: &EntityId) -> Option<&'static str> {
+    let list = now.found(list)?;
+    let fields = list.fields();
     let covers = fields.get("covers").map(|covers| covers.trim());
-    if covers
-        .and_then(jojobot_domain::memory::types::period_span)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let held = now.claims_of(list)?;
-    let seen = entries::view(&held, Setting::of(&fields));
+    covers.and_then(jojobot_domain::memory::types::period_span)?;
+    let claims = list.claims();
+    let seen = entries::view(&claims, Setting::of(&fields));
     let open = seen.states.values().any(|state| *state == entries::OPEN);
-    Ok(open.then_some(CARRY_LINE))
+    open.then_some(CARRY_LINE)
 }

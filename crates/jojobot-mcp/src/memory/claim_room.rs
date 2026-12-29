@@ -299,16 +299,6 @@ pub fn stored_records_over_the_ceiling(
     found
 }
 
-/// **Which failed reads refuse a write whose size they could not measure.** An
-/// outage and stored damage do: the thing may be over, and nothing says it is not
-/// (rule 130).
-pub(crate) fn refuses_on(error: &MemoryError) -> bool {
-    matches!(
-        error,
-        MemoryError::Store(_) | MemoryError::StoredDamage { .. }
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,7 +329,7 @@ mod tests {
                 .expect("the record lands")
                 .written()
                 .expect("not blocked");
-            let scan = memory.reads.scan().expect("the stored records read");
+            let scan = memory.reads.scan();
             let doc = scan
                 .iter()
                 .find(|doc| {
@@ -372,7 +362,7 @@ mod tests {
                 .expect("not blocked");
             addresses.push(fact.address().to_string());
         }
-        let scan = memory.reads.scan().expect("the stored records read");
+        let scan = memory.reads.scan();
         let doc = scan
             .iter()
             .find(|doc| {

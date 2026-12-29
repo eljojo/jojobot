@@ -64,7 +64,6 @@ impl Jojobot {
                 &bot,
                 &args.prose,
                 Some(call.caller.sid.as_str()),
-                &call.reads,
             )
             .await?;
         // **A receipt, not the charter.** The caller wrote this prose in the
@@ -105,7 +104,6 @@ impl Jojobot {
         bot: &EntityId,
         prose: &str,
         by_session: Option<&str>,
-        reads: &std::sync::Arc<super::reads_left::ReadsLeft>,
     ) -> Result<String, Halt> {
         // **A charter is a bot's to rewrite and the operator's.** An app is
         // granted none, and the operator and the system write none here yet.
@@ -115,7 +113,7 @@ impl Jojobot {
                 MemoryError::InvalidFact("this actor does not write charters".into()),
             ));
         }
-        let job = self.capture_job(actor, std::sync::Arc::clone(reads));
+        let job = self.capture_job(actor);
         let written = self.writes.set_prose(bot, prose, by_session);
         let written = jojobot_domain::log::claims::job::within(job, written);
         written.await.map_err(|e| Halt::declined("set_charter", e))

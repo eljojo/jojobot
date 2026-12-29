@@ -3,7 +3,6 @@
 
 use crate::harness::with_args;
 use crate::harness::*;
-use crate::memory::reads_left::ReadsLeft;
 use crate::memory::testing::*;
 use jojobot_domain::memory::{EntityId, NewFact};
 use jojobot_domain::testing::*;
@@ -31,7 +30,6 @@ pub(super) async fn a_bot_at_the_brink(jojobot: &crate::Jojobot, slug: &str) -> 
             .capture_boot_check(
                 &starred(jojobot, handle.as_str(), "x".repeat(middle)),
                 &handle,
-                &std::sync::Arc::new(ReadsLeft::default()),
             )
             .await
         {
@@ -99,7 +97,7 @@ async fn a_merge_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     );
 
     // **Nothing moved**: the duplicate is no folded thing, and its claims are its own.
-    let listed = jojobot.reads.list_entities(None).expect("lists");
+    let listed = jojobot.reads.list_entities(None);
     let delta = listed
         .iter()
         .find(|entity| entity.id.as_str() == "bot:delta")
@@ -158,7 +156,7 @@ async fn a_rename_that_takes_a_bots_boot_over_the_ceiling_is_refused() {
     );
 
     // **Nothing moved**: the old handle still answers and the new one names nothing.
-    let listed = jojobot.reads.list_entities(None).expect("lists");
+    let listed = jojobot.reads.list_entities(None);
     assert!(
         listed
             .iter()

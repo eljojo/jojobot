@@ -199,7 +199,7 @@ pub fn prepare_declare_type(
             let members = state.members_below(&scope.0);
             let read = std::iter::once(&scope.0).chain(&members);
             read.into_iter()
-                .try_for_each(|thing| state.readable(thing))?;
+                .try_for_each(|thing| state.writable(thing))?;
             let refused = compare(state, after, scope, &members, &Default::default(), EDITED);
             refused.map_or(Ok(()), Err)?;
         }

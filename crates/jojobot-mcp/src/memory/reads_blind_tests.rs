@@ -57,10 +57,7 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
             }
             assert_ne!(added["status"], "blocked", "{name}: {added}");
         }
-        let things = handler
-            .reads
-            .list_entities(Some(EntityKind::THING))
-            .unwrap();
+        let things = handler.reads.list_entities(Some(EntityKind::THING));
         assert_eq!(things.len(), size, "the fixture really doubles");
         let mut costs = Vec::new();
         for (sent, expected) in [
@@ -69,10 +66,7 @@ async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doub
             ("thing:omega", "thing:omega"),
         ] {
             State::reset_read_builds();
-            let answer = handler
-                .current_handle(&EntityId(sent.into()))
-                .await
-                .unwrap();
+            let answer = handler.current_handle(&EntityId(sent.into())).await;
             assert_eq!(answer.as_str(), expected);
             costs.push(State::read_builds());
         }

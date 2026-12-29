@@ -33,13 +33,13 @@ mod declare_type_describing_keys;
 pub mod declined;
 pub mod documents;
 pub mod due;
-#[cfg(test)]
-mod due_unread;
 mod edit;
 #[cfg(test)]
 mod former_parts_tests;
 #[cfg(test)]
 mod generation_witnesses;
+#[cfg(test)]
+mod kept_on_a_write_tests;
 #[cfg(test)]
 mod keys_kept_tests;
 pub mod left_out;
@@ -69,9 +69,6 @@ mod reach_missed_tests;
 pub mod read_document;
 #[cfg(test)]
 mod reads_blind_tests;
-pub(crate) mod reads_left;
-#[cfg(test)]
-mod reads_left_tests;
 pub mod ready;
 pub mod recall;
 #[cfg(test)]
@@ -113,7 +110,7 @@ pub mod update_fact;
 pub mod wire;
 pub mod working_on;
 #[cfg(test)]
-mod working_on_unread_status_tests;
+mod working_on_status_word_tests;
 pub(crate) mod writing;
 mod written;
 
@@ -173,11 +170,9 @@ impl Jojobot {
     /// on a rename, while the subject of a write is whatever the caller typed.
     /// A name nothing ever answered to comes back unchanged, so the write's
     /// own refusal for an unknown entity still speaks.
-    pub(crate) async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
-        Ok(self
-            .reads
-            .resolve(id)
-            .map_or_else(|| id.clone(), |(_, handle)| handle))
+    pub(crate) async fn current_handle(&self, id: &EntityId) -> EntityId {
+        let held = self.reads.resolve(id);
+        held.map_or_else(|| id.clone(), |(_, handle)| handle)
     }
 
     /// **The handle of the thing a write or a read of one thing starts from**: a
@@ -186,17 +181,17 @@ impl Jojobot {
     /// place a verb that took a handle from its caller canonicalises it before it
     /// measures or reads the thing as it stands; a gate that judges its kind asks
     /// [`Self::kind_now`], which is built on this.
-    pub(crate) async fn row_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
+    pub(crate) async fn row_handle(&self, id: &EntityId) -> EntityId {
         match jojobot_domain::memory::numbered::numbered_handle(id) {
             Some(_) => self.current_handle(id).await,
-            None => Ok(id.clone()),
+            None => id.clone(),
         }
     }
 
     /// **The kind the store holds for the thing a caller named**, for a gate that
     /// judges kind. A caller's spelling can carry the kind the thing had before a
     /// retype, so the kind is that of the handle the thing wears now.
-    pub(crate) async fn kind_now(&self, id: &EntityId) -> Result<Option<EntityKind>, MemoryError> {
-        Ok(self.current_handle(id).await?.kind())
+    pub(crate) async fn kind_now(&self, id: &EntityId) -> Option<EntityKind> {
+        self.current_handle(id).await.kind()
     }
 }

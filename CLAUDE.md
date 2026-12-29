@@ -24,8 +24,9 @@ the write, and then reads are answered from that copy. A write that the log
 refused changes nothing. When nobody knows whether the log took a write, the
 server ends and the next start reads the log. **No read falls back to the
 store**: until the server has ended, a read is answered from the State as it was
-before that write. A read is refused only when what it names is damaged in the
-log. ⚠️ A second writer of any kind —
+before that write. No read of a thing is refused for damage in the log: a thing
+whose merges lead back to where they began reads as itself, says so, and takes
+no write. ⚠️ A second writer of any kind —
 another worker, a restore, a migration tool, a person running SQL — makes the
 memory copy silently wrong. (Decision log 292.)
 

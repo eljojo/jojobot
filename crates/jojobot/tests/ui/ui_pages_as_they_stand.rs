@@ -55,20 +55,24 @@ async fn fold(board: &LogBoard, from: &str, into: &str) {
         .expect("the merge lands");
 }
 
-/// The page of a damaged thing is a 502. Its parent still lists it.
+/// The page of a thing whose merges name each other shows what it holds and says what is
+/// wrong with it. Its parent lists it as before.
 #[tokio::test]
-async fn a_damaged_things_own_page_is_a_bad_gateway_and_its_parent_still_lists_it() {
+async fn a_damaged_things_own_page_shows_it_and_says_what_is_wrong() {
     let board = seeded_log_board().await;
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let healthy = read(&client, addr, WIDGETS, &cookie).await;
     assert_eq!(healthy.status(), reqwest::StatusCode::OK);
+    assert!(!healthy.text().await.unwrap().contains("merge_loop"));
 
     board
         .damage_the_merge_chain_of(&EntityId("topic:widgets".into()))
         .await;
 
-    let damaged = read(&client, addr, WIDGETS, &cookie).await;
-    assert_eq!(damaged.status(), reqwest::StatusCode::BAD_GATEWAY);
+    let damaged = read_text(&client, addr, WIDGETS, &cookie).await;
+    for held in ["The widget stall runs on Thursdays", "merge_loop"] {
+        assert!(damaged.contains(held), "{held}: {damaged}");
+    }
     let parent = read(&client, addr, "/person:alpha/", &cookie).await;
     assert_eq!(parent.status(), reqwest::StatusCode::OK);
     let parent = parent.text().await.unwrap();
@@ -96,25 +100,6 @@ async fn one_damaged_thing_leaves_around_on_a_thing_it_does_not_touch() {
     assert_eq!(after.status(), reqwest::StatusCode::OK);
     let after = after.text().await.unwrap();
     assert_eq!(section(&after, "around"), section(&before, "around"));
-    ct.cancel();
-}
-
-/// One damaged bot adds the note about missing runs to the page of a work item
-/// that no bot declared.
-#[tokio::test]
-async fn a_damaged_bot_adds_the_missing_runs_note_to_a_work_page() {
-    let board = seeded_log_board().await;
-    add(&board, "work:sigma", "Sigma").await;
-    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
-    let before = read_text(&client, addr, "/work:sigma/", &cookie).await;
-    assert!(!before.contains("id=\"working-on-incomplete\""), "{before}");
-
-    board
-        .damage_the_merge_chain_of(&EntityId("bot:otto".into()))
-        .await;
-
-    let after = read_text(&client, addr, "/work:sigma/", &cookie).await;
-    assert!(after.contains("id=\"working-on-incomplete\""), "{after}");
     ct.cancel();
 }
 
@@ -235,7 +220,6 @@ async fn a_child_of_an_archived_parent_stands_on_its_kind_page_and_among_the_roo
         "{front}"
     );
     assert!(!front.contains("id=\"unreachable\""), "{front}");
-    assert!(!front.contains("id=\"unreadable-roots\""), "{front}");
     ct.cancel();
 }
 
@@ -431,34 +415,10 @@ async fn the_search_page_cuts_a_claim_before_it_escapes_it() {
     assert!(page.contains(&format!("<td>{kept}&lt;</td>")), "{page}");
 }
 
-/// While the instance's record cannot be read, every person's page says the
-/// mailbox could not be read, and a page of another kind does not.
+/// The front page dates a write in the instance's zone, also when the instance's record is
+/// damaged. It dates it in UTC when the zone is unknown.
 #[tokio::test]
-async fn an_unreadable_instance_record_shows_on_every_persons_page_and_no_other() {
-    let board = seeded_log_board().await;
-    with_an_operators_mail_over_the_log(&board).await;
-    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
-    let notice = "id=\"unreadable-the-instance-s-record\"";
-    let before = read_text(&client, addr, "/person:alpha/", &cookie).await;
-    assert!(!before.contains(notice), "{before}");
-
-    board
-        .damage_the_merge_chain_of(&EntityId("topic:instance".into()))
-        .await;
-
-    for path in ["/person:alpha/", "/person:milhouse/", "/person:lisa/"] {
-        let page = read_text(&client, addr, path, &cookie).await;
-        assert!(page.contains(notice), "{path}: {page}");
-    }
-    let topic = read_text(&client, addr, WIDGETS, &cookie).await;
-    assert!(!topic.contains(notice), "{topic}");
-    ct.cancel();
-}
-
-/// The front page dates a write in the instance's zone. It dates it in UTC when
-/// the zone is unknown, and when the instance's record cannot be read.
-#[tokio::test]
-async fn an_unknown_zone_or_an_unreadable_record_dates_the_front_page_in_utc() {
+async fn an_unknown_zone_dates_the_front_page_in_utc_and_a_damaged_record_keeps_its_zone() {
     let clock = jojobot_domain::clock::Clock::default();
     let utc = clock.today_in(&jiff::tz::TimeZone::UTC);
     let (zone, there) = ["Etc/GMT+12", "Pacific/Kiritimati"]
@@ -501,14 +461,14 @@ async fn an_unknown_zone_or_an_unreadable_record_dates_the_front_page_in_utc() {
     board
         .damage_the_merge_chain_of(&EntityId("topic:instance".into()))
         .await;
-    let unread = row().await;
-    assert!(unread.contains(&format!(">{utc}<")), "{unread}");
+    let damaged = row().await;
+    assert!(damaged.contains(&format!(">{there}<")), "{damaged}");
     ct.cancel();
 }
 
-/// While the instance's record cannot be read, a project's page shows no board.
+/// A project's page shows its board while the instance's record is damaged.
 #[tokio::test]
-async fn an_unreadable_instance_record_closes_a_projects_board() {
+async fn a_damaged_instance_record_leaves_a_projects_board() {
     let board = crate::ui_views::memory_with_a_board().await;
     let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
     let before = read_text(&client, addr, "/project:atlas/", &cookie).await;
@@ -519,8 +479,10 @@ async fn an_unreadable_instance_record_closes_a_projects_board() {
         .await;
 
     let after = read_text(&client, addr, "/project:atlas/", &cookie).await;
-    assert!(!after.contains("class=\"board\""), "{after}");
-    assert!(after.contains("id=\"unreadable-"), "{after}");
+    assert_eq!(
+        element(&after, "board", "section"),
+        element(&before, "board", "section")
+    );
     ct.cancel();
 }
 

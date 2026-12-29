@@ -5,7 +5,6 @@
 //! its own body. [`Writing::landed`] and [`Writing::receipt`] do the rest, so a
 //! verb cannot forget the beat, or say what changed in a shape of its own.
 
-use super::reads_left::ReadsLeft;
 use super::*;
 use crate::answer::compose::{Layer, Weight};
 use crate::changed::Changed;
@@ -65,10 +64,8 @@ pub(crate) struct Writing<'a> {
     /// The key the caller sent, for a call made inside this one.
     pub(crate) key: Option<&'a str>,
     pub(crate) caller: crate::caller::Caller,
-    /// What the answer could not work out because a read failed.
-    pub(crate) reads: std::sync::Arc<ReadsLeft>,
     /// Each watched thing as it stood before the write.
-    before: Vec<Result<Option<DocScan>, ()>>,
+    before: Vec<Option<DocScan>>,
 }
 
 impl Jojobot {
@@ -84,7 +81,6 @@ impl Jojobot {
             verb,
             key,
             caller: self.identified_for_write(key).await?,
-            reads: Default::default(),
             before: Vec::new(),
         })
     }
@@ -126,7 +122,7 @@ impl Writing<'_> {
         debug_assert_eq!(self.before.len(), after.len());
         let mut changed = Changed::default();
         for (before, after) in self.before.iter().zip(after) {
-            changed = changed.and(self.server.changed_on(before, after).await);
+            changed = changed.and(self.server.changed_on(before.as_ref(), after).await);
         }
         changed
     }
@@ -137,8 +133,7 @@ impl Writing<'_> {
         Layer::lesson(CLAIMS_DOMAIN, CLAIMS_DOMAIN, CLAIMS_TEACHING).weighing(Weight::Always)
     }
 
-    pub(crate) fn receipt(&self, mut body: serde_json::Value, layers: Vec<Layer>) -> Answer {
-        self.reads.note(&mut body);
+    pub(crate) fn receipt(&self, body: serde_json::Value, layers: Vec<Layer>) -> Answer {
         super::receipt::composed_receipt(body, layers)
     }
 }

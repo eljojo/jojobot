@@ -52,13 +52,6 @@ impl State {
         Some(document)
     }
 
-    /// The things a browse offers that a merge loop damaged.
-    pub fn declined_among(&self, kind: Option<memory::EntityKind>) -> Vec<EntityId> {
-        let browsed = self.browse(kind);
-        let damaged = browsed.filter(|(object, _)| self.readable(object).is_err());
-        damaged.map(|(_, handle)| EntityId(handle.into())).collect()
-    }
-
     /// The writes of every claim homed on a thing, by the claim's identity.
     pub fn claim_histories(
         &self,

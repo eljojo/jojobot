@@ -106,8 +106,7 @@ impl World {
     fn held(&self, thing: &str) -> BTreeMap<String, String> {
         self.jojobot
             .reads
-            .at(|state| state.fields_of(&EntityId(thing.into())))
-            .expect("the State")
+            .lent(|state| state.fields_of(&EntityId(thing.into())))
             .expect("the thing is held")
     }
 
@@ -228,7 +227,7 @@ async fn an_apps_creation_with_only_a_label_is_refused(world: World) {
         matches!(answer, crate::app_ops::Answer::Refused(_)),
         "{answer:?}"
     );
-    let made = world.jojobot.reads.list_entities(None).expect("the roster");
+    let made = world.jojobot.reads.list_entities(None);
     assert!(
         !made.iter().any(|thing| thing.id.as_str() == "thing:gamma"),
         "{answer:?}"
@@ -306,7 +305,7 @@ async fn c7_an_edit_or_a_creation_that_finishes_unmet_work_sends_to_a_verb_that_
 }
 
 #[tokio::test]
-async fn c8_a_journal_over_damaged_linked_data_leaves_working_on_as_it_was() {
+async fn c8_a_journal_moves_working_on_off_a_damaged_thing() {
     let (jojobot, served) = handler_staged();
     let world = World {
         jojobot,
@@ -341,21 +340,13 @@ async fn c8_a_journal_over_damaged_linked_data_leaves_working_on_as_it_was() {
             json!({"entry": "on sigma", "working_on": "work:sigma", "sid": sid}),
         )
         .await;
-    let held = world
-        .jojobot
-        .reads
-        .at(|state| state.fields_of(&EntityId("bot:otto".into())))
-        .expect("the State");
-    let holds = held.as_ref().ok().and_then(|held| held.get("working_on"));
-    assert_ne!(
-        holds.map(String::as_str),
-        Some("work:sigma"),
-        "{second} {held:?}"
-    );
+    assert_ne!(second["status"], "blocked", "{second}");
+    assert_eq!(world.held("bot:otto")["working_on"], "work:sigma");
 }
 
 #[tokio::test]
-async fn c9_a_merge_into_a_thing_with_an_edge_to_damaged_data_is_refused() {
+async fn c9_a_merge_into_a_thing_that_points_at_a_damaged_one_lands_and_one_into_the_damaged_one_is_refused()
+ {
     let (jojobot, served) = handler_staged();
     let world = World {
         jojobot,
@@ -368,62 +359,120 @@ async fn c9_a_merge_into_a_thing_with_an_edge_to_damaged_data_is_refused() {
     let linked = world
         .say(
             "capture",
-            json!({"subject": "thing:alpha", "content": "beside it", "shape": "connection", "object": "thing:gamma", "sid": sid}),
+            json!({"subject": "thing:alpha", "content": "beside it", "shape": "connection", "object": "thing:gamma",
+                   "sets": {"near": "thing:gamma"}, "sid": sid}),
         )
         .await;
     assert_ne!(linked["status"], "blocked", "{linked}");
     served.damage_the_merge_chain_of("thing:gamma");
-    let merged = json_of(&match world
-        .jojobot
-        .call(
-            "merge_entities",
-            json!({"duplicate": "thing:beta", "survivor": "thing:alpha", "sid": sid}),
-        )
-        .await
-    {
-        Ok(answer) => answer,
-        Err(failed) => {
-            println!("refused as a failure: {}", failed.message);
-            return;
-        }
-    });
-    assert_eq!(merged["status"], "blocked", "{merged}");
+    let merge = async |duplicate: &str, survivor: &str| {
+        let args = json!({"duplicate": duplicate, "survivor": survivor, "sid": sid});
+        world.jojobot.call("merge_entities", args).await
+    };
+    for (duplicate, survivor) in [("thing:beta", "thing:gamma"), ("thing:gamma", "thing:beta")] {
+        let refused = merge(duplicate, survivor).await;
+        let refused = refused.expect_err("a merge of a damaged thing says the damage");
+        let data = refused.data.expect("a refusal carries its code");
+        assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
+    }
+    let merged = json_of(&merge("thing:beta", "thing:alpha").await.expect("it lands"));
+    assert_ne!(merged["status"], "blocked", "{merged}");
 }
 
+/// **A thing whose merges lead back to it takes no write, whatever the verb**, and neither does
+/// either of two things merged into each other.
 #[tokio::test]
-async fn c9_a_merge_into_a_thing_with_a_link_to_damaged_data_is_refused() {
+async fn a_damaged_thing_takes_no_write_from_any_verb() {
     let (jojobot, served) = handler_staged();
-    let world = World {
-        jojobot,
-        _store: None,
-    };
-    for thing in ["bot:otto", "thing:alpha", "thing:beta", "thing:gamma"] {
-        ensure(&world.jojobot, thing).await;
+    let sid = writing_as(&jojobot);
+    for thing in [
+        "thing:alpha",
+        "thing:gamma",
+        "thing:sigma",
+        "thing:tau",
+        "document:beta",
+    ] {
+        ensure(&jojobot, thing).await;
     }
-    let sid = writing_as(&world.jojobot);
-    let linked = world
-        .say(
-            "capture",
-            json!({"subject": "thing:alpha", "content": "beside it", "sets": {"near": "thing:gamma"}, "sid": sid}),
-        )
-        .await;
-    assert_ne!(linked["status"], "blocked", "{linked}");
-    served.damage_the_merge_chain_of("thing:gamma");
-    let merged = json_of(&match world
-        .jojobot
-        .call(
+    make_bot(&jojobot, "marge").await;
+    let say = async |verb: &str, args: serde_json::Value| {
+        let answered = jojobot
+            .call(verb, with_args(args, json!({"sid": sid})))
+            .await;
+        json_of(&answered.expect("it lands before the damage"))
+    };
+    let claim = say(
+        "capture",
+        json!({"subject": "thing:alpha", "content": "a bent wheel"}),
+    )
+    .await;
+    let claim = claim["address"].as_str().expect("an address").to_string();
+    say(
+        "archive_entity",
+        json!({"handle": "thing:gamma", "reason": "put away"}),
+    )
+    .await;
+    for damaged in ["thing:alpha", "thing:gamma", "document:beta", "bot:marge"] {
+        served.damage_the_merge_chain_of(damaged);
+    }
+    served.merge_past_the_guard("thing:sigma", "thing:tau");
+    served.merge_past_the_guard("thing:tau", "thing:sigma");
+
+    let mut writes = vec![
+        (
+            "update_fact",
+            json!({"address": claim, "content": "a straight wheel"}),
+        ),
+        (
+            "retract",
+            json!({"address": claim, "reason": "it was straight"}),
+        ),
+        (
+            "archive_entity",
+            json!({"handle": "thing:gamma", "reason": "back in use", "restore": true}),
+        ),
+        (
+            "put_document",
+            json!({"document": "document:beta", "markdown": "# Beta"}),
+        ),
+        (
+            "set_charter",
+            json!({"bot": "marge", "prose": "Keep the shelf."}),
+        ),
+        (
             "merge_entities",
-            json!({"duplicate": "thing:beta", "survivor": "thing:alpha", "sid": sid}),
-        )
-        .await
-    {
-        Ok(answer) => answer,
-        Err(failed) => {
-            println!("refused as a failure: {}", failed.message);
-            return;
-        }
-    });
-    assert_eq!(merged["status"], "blocked", "{merged}");
+            json!({"duplicate": "thing:alpha", "survivor": "thing:tau"}),
+        ),
+    ];
+    for thing in ["thing:alpha", "thing:sigma", "thing:tau"] {
+        writes.extend([
+            (
+                "capture",
+                json!({"subject": thing, "content": "another wheel"}),
+            ),
+            (
+                "update_entity",
+                json!({"handle": thing, "name": "The wheel"}),
+            ),
+            (
+                "rename_entity",
+                json!({"handle": thing, "to": "thing:omega"}),
+            ),
+            (
+                "archive_entity",
+                json!({"handle": thing, "reason": "put away"}),
+            ),
+        ]);
+    }
+    for (verb, args) in writes {
+        let told = format!("{verb} {args}");
+        let answered = jojobot
+            .call(verb, with_args(args, json!({"sid": sid})))
+            .await;
+        let refused = answered.map(|landed| json_of(&landed)).expect_err(&told);
+        let data = refused.data.expect("a refusal carries its code");
+        assert_eq!(data["refusal_code"], "StoredDamage", "{told}: {data}");
+    }
 }
 
 #[tokio::test]
@@ -575,27 +624,27 @@ async fn c15_the_count_of_writes_tells_a_blocked_creation_from_a_refused_one() {
 }
 
 #[tokio::test]
-async fn c16_a_damaged_calling_bot_makes_nothing() {
+async fn c16_a_damaged_calling_bot_makes_a_thing_and_takes_no_claim() {
     let (jojobot, served) = handler_staged();
     for thing in ["bot:otto", "thing:alpha"] {
         ensure(&jojobot, thing).await;
     }
     let sid = writing_as(&jojobot);
     served.damage_the_merge_chain_of("bot:otto");
-    let answer = match jojobot
-        .call(
-            "add_entity",
-            json!({"kind": "thing", "handle": "omega", "name": "Omega",
-                   "source": "user-named", "sid": sid}),
-        )
-        .await
-    {
-        Ok(answer) => json_of(&answer).to_string(),
-        Err(failed) => format!("failed: {}", failed.message),
-    };
-    let made = served
-        .reads
-        .list_entities(None)
-        .map(|all| all.iter().any(|entity| entity.id.as_str() == "thing:omega"));
-    assert!(matches!(made, Ok(false) | Err(_)), "{answer} {made:?}");
+    let made = json_of(
+        &jojobot
+            .call(
+                "add_entity",
+                json!({"kind": "thing", "handle": "omega", "name": "Omega",
+                       "source": "user-named", "sid": sid}),
+            )
+            .await
+            .expect("add_entity answers"),
+    );
+    assert_ne!(made["status"], "blocked", "{made}");
+    let claim = json!({"subject": "bot:otto", "content": "a note on itself", "sid": sid});
+    let refused = jojobot.call("capture", claim).await;
+    let refused = refused.expect_err("a claim on the damaged bot says the damage");
+    let data = refused.data.expect("a refusal carries its code");
+    assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
 }

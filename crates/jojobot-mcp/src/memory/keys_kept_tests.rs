@@ -17,7 +17,6 @@ async fn a_receipt_lists_only_the_settings_that_reached_the_thing() {
     };
 
     let told = capture_ok(&healthy, write()).await;
-    assert!(told.get("reads_left").is_none(), "{told}");
     assert_eq!(
         told["reached_the_thing"],
         serde_json::json!(["favourite"]),

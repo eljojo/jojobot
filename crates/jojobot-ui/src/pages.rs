@@ -14,8 +14,8 @@ use jojobot_domain::log::claims::{Dropped, Moment, Reached, Thing};
 use jojobot_domain::mailbox::{Mailbox, box_name};
 use jojobot_domain::memory::view_inputs;
 use jojobot_domain::memory::{
-    Damaged, Entity, EntityId, EntityKind, Fact, FieldAges, FieldBacking, MemoryError, entries,
-    graph, kinds, mention, readiness, review,
+    Entity, EntityId, EntityKind, Fact, FieldAges, FieldBacking, entries, graph, kinds, mention,
+    readiness, review,
 };
 use jojobot_domain::text;
 use jojobot_query_api::{
@@ -34,22 +34,8 @@ pub(crate) async fn index(
     State(state): State<PageState>,
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
-    let read = state.queries.moment().and_then(|now| {
-        let picked = now.pick(&graph::Selection {
-            roots: true,
-            ..Default::default()
-        })?;
-        let roots = picked
-            .things
-            .iter()
-            .map(|object| now.one_of(object).map(|thing| thing.row))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((now.listed(None), roots, picked.unreadable, now))
-    });
-    let (entities, roots, unreadable_roots, now) = match read {
-        Ok(read) => read,
-        Err(err) => return unreadable(err),
-    };
+    let now = state.queries.moment();
+    let entities = now.listed(None);
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
 
     let mut unreachable: Vec<&Entity> = Vec::new();
@@ -66,8 +52,15 @@ pub(crate) async fn index(
     }
     unreachable.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let asked = graph::Selection {
+        roots: true,
+        ..Default::default()
+    };
+    let picked = now.pick(&asked).expect("the roots name no thing to miss");
+    let roots = now.things(picked.things);
     let roots = roots
         .iter()
+        .map(|root| &root.row)
         .filter(|root| {
             unreachable
                 .binary_search_by(|entity| entity.id.cmp(&root.id))
@@ -79,24 +72,6 @@ pub(crate) async fn index(
         home::body(&state, &now, &entities, roots, &sort)
     );
     body.push_str(&damaged(&unreachable, &by_id));
-    if !unreadable_roots.is_empty() {
-        let rows: Vec<_> = unreadable_roots
-            .iter()
-            .map(|(handle, why)| {
-                vec![
-                    ("p", escape(handle.as_str())),
-                    ("", escape(&why.to_string())),
-                ]
-            })
-            .collect();
-        body.push_str("<h2>Roots that could not be read</h2>\n");
-        body.push_str(&shell::row_table(
-            "unreadable-roots",
-            "fs",
-            &["root", "reason"],
-            &rows,
-        ));
-    }
 
     html(&shell::page("Index of /", "/", &body))
 }
@@ -225,11 +200,8 @@ pub(crate) async fn node(
     let Some(handles) = tree::segments(&path) else {
         return not_found();
     };
-    let read = state.queries.moment().map(|now| (now.listed(None), now));
-    let (entities, now) = match read {
-        Ok(read) => read,
-        Err(err) => return unreadable(err),
-    };
+    let now = state.queries.moment();
+    let entities = now.listed(None);
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
 
     let wanted = handles
@@ -256,24 +228,15 @@ pub(crate) async fn node(
         .collect();
     children.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let read = now
-        .thing(&entity.id)
-        .and_then(|thing| Ok((thing.fields()?, thing.claims()?, thing)));
-    let (mut held, mut facts, thing) = match read {
-        Ok(read) => read,
-        Err(err) => return unreadable(err),
+    let Some(thing) = now.found(&entity.id) else {
+        return not_found();
     };
+    let (mut held, mut facts) = (thing.fields(), thing.claims());
     held.retain(|key, _| !review::is_bookkeeping_key(key));
     facts.retain(|fact| {
         !review::is_review_mark(&fact.fields) && !review::is_release_notes_record(&fact.fields)
     });
-    let ages = thing.ages();
-    // **A part that cannot be read costs the page that part and nothing else**, and a section
-    // says which part it is.
-    let (backing, backing_unreadable) = match thing.backing() {
-        Ok(backing) => (backing, None),
-        Err(error) => (BTreeMap::new(), Some(error.to_string())),
-    };
+    let (ages, backing) = (thing.ages(), thing.backing());
     let working_on_unknown = thing.hides_working_on();
 
     let mut typed_page = String::new();
@@ -323,13 +286,6 @@ pub(crate) async fn node(
     generic.push_str(&fields_section(
         &held, &ages, &backing, &facts, &entity.id, &canonical,
     ));
-    if let Some(error) = &backing_unreadable {
-        generic.push_str(&blind(
-            "Where the fields come from",
-            "where the fields come from",
-            error,
-        ));
-    }
     generic.push_str(&around_section(&thing, &facts, &by_id));
     if working_on_unknown {
         generic.push_str(
@@ -380,19 +336,12 @@ pub(crate) async fn node(
 
     generic.push_str(&facts_table(&facts, &by_id, working_on_unknown));
 
-    match thing.prose() {
-        Err(error) => {
-            generic.push_str(&blind(
-                "Prose",
-                "the prose of this thing",
-                &error.to_string(),
-            ));
-        }
-        Ok(prose) if !prose.trim().is_empty() => generic.push_str(&format!(
+    let prose = thing.prose();
+    if !prose.trim().is_empty() {
+        generic.push_str(&format!(
             "<h2>Prose</h2>\n<pre>{}</pre>\n",
             linkify(&prose, &by_id)
-        )),
-        Ok(_) => {}
+        ));
     }
 
     // The records that are not entities hang off the one entity that owns
@@ -406,23 +355,12 @@ pub(crate) async fn node(
     } // **The operator's own box is on the operator's own page and nowhere else.**
     // Opening the page moves no mail: the listing is a GET, and a prefetch of it
     // must not mark anything seen.
-    if entity.kind == EntityKind::PERSON {
-        match mail.operator() {
-            Ok(OperatorIs::Person(operator)) if operator == entity.id => {
-                generic.push_str(&operators_mailbox_section(&state, &mail, &entity.id));
-            }
-            Ok(_) => {}
-            // A person's page cannot tell whether the box is theirs when the
-            // record naming the operator cannot be read; say so (rule 130).
-            Err(err) => {
-                generic.push_str(&blind("Mailbox", "the instance's record", &err.to_string()))
-            }
-        }
+    if mail.operator() == OperatorIs::Person(entity.id.clone()) {
+        generic.push_str(&operators_mailbox_section(&state, &mail, &entity.id));
     }
     // **The handle the record names as operator, when it is not a person**, says so
     // on its own page in the MCP side's words: no mail is finished from here.
-    if entity.kind != EntityKind::PERSON
-        && let Ok(OperatorIs::NotAPerson(held)) = mail.operator()
+    if let OperatorIs::NotAPerson(held) = mail.operator()
         && held == entity.id
     {
         generic.push_str(&format!(
@@ -459,16 +397,7 @@ fn working_on_section(
     thing: &Thing<'_>,
     by_id: &HashMap<&EntityId, &Entity>,
 ) -> String {
-    let (declarations, unread) = match declarations(thing.now, &thing.and_all_below()) {
-        Ok(found) => found,
-        Err(error) => {
-            return blind(
-                "Working on this",
-                "who is working on this",
-                &error.to_string(),
-            );
-        }
-    };
+    let declarations = declarations(thing.now, &thing.and_all_below());
     let day_of = home::day_of_in_the_instance_zone(state, thing.now);
     let link = |id: &EntityId| match by_id.get(id) {
         Some(found) => format!(
@@ -525,12 +454,6 @@ fn working_on_section(
         }
         out.push_str("</table>\n");
     }
-    if !unread.is_empty() {
-        out.push_str(
-            "<p id=\"working-on-incomplete\">The history of some bot's declarations could \
-             not be read whole, so this list may be missing runs.</p>\n",
-        );
-    }
     out
 }
 
@@ -552,9 +475,8 @@ fn mail_counted(held: &Mailbox) -> String {
 /// The mail of this bot, the newest first. **This read takes no delivery**: a window watches mail
 /// without changing it.
 fn mailbox_section(mail: &jojobot_query_api::MailPage, bot: &EntityId) -> String {
-    let (held, mut mail) = match mail.of(bot) {
-        Ok(found) => found,
-        Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
+    let Ok((held, mut mail)) = mail.of(bot) else {
+        return String::new();
     };
     let mut out = mail_counted(&held);
     if mail.is_empty() {
@@ -616,9 +538,8 @@ fn operators_mailbox_section(
             escape(crate::mail::WITHHELD)
         );
     }
-    let (held, mail) = match mail.of(operator) {
-        Ok(found) => found,
-        Err(err) => return blind("Mailbox", "the mail rail", &err.to_string()),
+    let Ok((held, mail)) = mail.of(operator) else {
+        return String::new();
     };
     let mut out = mail_counted(&held);
     if mail.is_empty() {
@@ -798,37 +719,6 @@ fn block(text: &str) -> String {
     )
 }
 
-/// A section that could not be read.
-///
-/// **It says so rather than rendering as empty.** "Nothing is here" and
-/// "jojobot could not look" are different claims, and the reader of this page
-/// is reading it to debug the instance it serves: the first sends them to the
-/// record, the second to the layer that would not answer. The store's own
-/// words go to the log, not to the page: this text names jojobot's vocabulary,
-/// never the storage product's furniture.
-pub(crate) fn blind(heading: &str, what: &str, err: &str) -> String {
-    tracing::warn!(error = %err, "the listing could not read {what}");
-    format!(
-        "<h2>{}</h2>\n<p id=\"{}\">jojobot could not read {}, so this section is missing \
-         rather than empty.</p>\n",
-        escape(heading),
-        unreadable_id(what),
-        escape(what),
-    )
-}
-
-/// **The id a section that could not be read carries**, made from what was not
-/// read: the same thing unread is the same id on every page, and a case pins
-/// the id and not the sentence beside it.
-fn unreadable_id(what: &str) -> String {
-    let words: Vec<String> = what
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(|word| word.to_ascii_lowercase())
-        .collect();
-    format!("unreadable-{}", words.join("-"))
-}
-
 /// The path as links, one per ancestor, so any level is a click away.
 fn trail(handles: &[EntityId]) -> String {
     let mut out = String::from("<p><a href=\"/\">/</a>");
@@ -963,7 +853,6 @@ fn around_section(
         .and_then(|parent| by_id.get(parent).copied())
         .map_or("—".to_string(), link);
     let mut rows = format!("<tr><td>parent</td><td>{parent}</td></tr>\n");
-    let mut damaged = Damaged::new();
     for (label, direction) in [
         ("points at", graph::Direction::Out),
         ("pointed at by", graph::Direction::In),
@@ -975,13 +864,9 @@ fn around_section(
         let claims: Vec<&Fact> = facts.iter().collect();
         let mut met = BTreeSet::from([thing.object.clone()]);
         let mut reached = Vec::new();
-        for (via, other) in thing.neighbours(&claims, &follow, &mut damaged) {
-            match other.kept_by(&follow) {
-                Ok(Reached::Kept) if met.insert(other.object.clone()) => {
-                    reached.push((via.retracted, other.row));
-                }
-                Ok(_) => {}
-                Err(damage) => damaged.extend(damage.named_from(other.row.id)),
+        for (via, other) in thing.neighbours(&claims, &follow) {
+            if matches!(other.kept_by(&follow), Reached::Kept) && met.insert(other.object.clone()) {
+                reached.push((via.retracted, other.row));
             }
         }
         let shown: Vec<String> = reached
@@ -1007,13 +892,6 @@ fn around_section(
             format!("{}{more}", shown.join(" · "))
         };
         rows.push_str(&format!("<tr><td>{label}</td><td>{cell}</td></tr>\n"));
-    }
-    if !damaged.is_empty() {
-        let named: Vec<_> = damaged.keys().map(|id| escape(id.as_str())).collect();
-        rows.push_str(&format!(
-            "<tr><td>cannot be read</td><td>{}</td></tr>\n",
-            named.join(" · ")
-        ));
     }
     format!("<h2>Around</h2>\n<table id=\"around\">\n{rows}</table>\n")
 }
@@ -1064,8 +942,12 @@ pub(crate) fn answer_named_view<'m>(
     sent: &BTreeMap<String, String>,
 ) -> Result<Answered<'m>, String> {
     const HEADING: &str = "What this view answers";
-    let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
-    let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock).map_err(unread)?;
+    let cannot = |form: &str, why: &str| {
+        let why = escape(why);
+        format!("<h2>{HEADING}</h2>\n{form}<p>This view cannot be run: {why}</p>\n")
+    };
+    let answer = run_view(now, &EntityId(handle.into()), sent, &state.clock)
+        .map_err(|error| cannot("", &error.to_string()))?;
     let form = inputs_form(&answer.inputs, sent, &now.listed(None));
     let (query, picked, dropped) = match answer.outcome {
         ViewOutcome::NeedsInputs => {
@@ -1073,49 +955,20 @@ pub(crate) fn answer_named_view<'m>(
                 "<h2>{HEADING}</h2>\n{form}<p>Fill in the inputs above to ask this view.</p>\n"
             ));
         }
-        ViewOutcome::Refused(words) => {
-            return Err(format!(
-                "<h2>{HEADING}</h2>\n{form}<p>This view cannot be run: {}</p>\n",
-                escape(&words)
-            ));
-        }
-        ViewOutcome::Unreadable(error) => return Err(unread(error)),
+        ViewOutcome::Refused(words) => return Err(cannot(&form, &words)),
         ViewOutcome::Answered(query, picked, dropped) => (query, picked, dropped),
     };
-    let unread = |error: MemoryError| blind(HEADING, "the records it selects", &error.to_string());
-    let damaged = picked
-        .unreadable
-        .keys()
-        .map(|thing| thing.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let not_read = match picked.unreadable.len() {
-        0 => String::new(),
-        count => left_out_line(
-            "unreadable-things",
-            count,
-            "things that could not be read are",
-            &escape(&damaged),
-        ),
-    };
-    let omitted = left_out_lines(&dropped, query.passes.ready) + &not_read;
-    let shown = |object| {
-        let thing = now.one_of(object)?;
-        let mut holds = thing.fields()?;
+    let omitted = left_out_lines(&dropped, query.passes.ready);
+    let shown = |thing: Thing<'m>| {
+        let mut holds = thing.fields();
         holds.retain(|key, _| !review::is_bookkeeping_key(key));
-        Ok(Found { holds, thing })
+        Found { holds, thing }
     };
-    let found = picked
-        .things
-        .iter()
-        .map(shown)
-        .collect::<Result<_, _>>()
-        .map_err(unread)?;
+    let found = now.things(picked.things).into_iter().map(shown).collect();
     Ok(Answered {
         form,
         found,
         omitted,
-        unread: not_read,
         shown: query.include.keys.unwrap_or_default(),
     })
 }
@@ -1125,10 +978,8 @@ pub(crate) fn answer_named_view<'m>(
 pub(crate) struct Answered<'m> {
     form: String,
     pub(crate) found: Vec<Found<'m>>,
-    /// What the view left out and what it could not read, as the lines a page ends with.
+    /// What the view left out, as the lines a page ends with.
     pub(crate) omitted: String,
-    /// What of that could not be read, for a box that counts what was found.
-    pub(crate) unread: String,
     /// The keys the view shows.
     shown: Vec<String>,
 }
@@ -1185,29 +1036,16 @@ fn answer_table(answer: &Answered<'_>, by_id: &HashMap<&EntityId, &Entity>) -> S
     out
 }
 
-/// What the ticks of a list come to, and the day of the last one. A list whose records cannot be
-/// read says so in both cells, where a list nobody ticked leaves them empty.
+/// What the ticks of a list come to, and the day of the last one.
 fn tick_cells(thing: &Thing<'_>, holds: &BTreeMap<String, String>) -> [String; 2] {
     if !thing.is(EntityKind::LIST) {
         return Default::default();
     }
-    match thing.claims() {
-        Ok(claims) => {
-            let ticks = TickRead::of(&claims, entries::Setting::of(holds));
-            [
-                escape(&ticks.ticked_in_words()),
-                escape(&ticks.last_ticked_day()),
-            ]
-        }
-        Err(error) => {
-            tracing::warn!(%error, list = %thing.row.id, "the ticks of a list could not be read");
-            [
-                "unreadable: load the page again; if it stays, the server log names this list"
-                    .into(),
-                "unreadable".into(),
-            ]
-        }
-    }
+    let ticks = TickRead::of(&thing.claims(), entries::Setting::of(holds));
+    [
+        escape(&ticks.ticked_in_words()),
+        escape(&ticks.last_ticked_day()),
+    ]
 }
 
 /// **The lines a view's page ends with when its questions left things out**, one
@@ -1580,14 +1418,6 @@ pub fn not_found() -> Response {
     crate::refuse(
         StatusCode::NOT_FOUND,
         "No entity has that handle. Nothing is filed at this path.",
-    )
-}
-
-pub(crate) fn unreadable(err: jojobot_domain::memory::MemoryError) -> Response {
-    tracing::warn!(error = %err, "the listing could not read the store");
-    crate::refuse(
-        StatusCode::BAD_GATEWAY,
-        "jojobot could not read its own store, so this page would be empty rather than accurate.",
     )
 }
 

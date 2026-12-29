@@ -6,7 +6,7 @@
 //! then A). A plain value never counts: a status word cycles the same way.
 //! Nothing is stored and the line is the receipt's `hint` (rules 456, 498).
 
-use jojobot_domain::log::claims::State;
+use jojobot_domain::log::claims::Moment;
 use jojobot_domain::memory::{Fact, FactStatus};
 
 use super::*;
@@ -19,21 +19,18 @@ const ROTATION_LINE: &str = "This key has come back to an earlier person, which 
 
 /// The rotation sentence for a claim just written, or none when it sets no key to a person who
 /// held it before.
-pub(super) fn rotation_line(
-    now: &State,
-    written: &Fact,
-) -> Result<Option<&'static str>, MemoryError> {
+pub(super) fn rotation_line(now: &Moment, written: &Fact) -> Option<&'static str> {
     // **Decided from the write alone first**: most captures set no person, and each would
     // otherwise read every claim of its thing.
     if !written.sets.iter().any(|key| sets_a_person(written, key)) {
-        return Ok(None);
+        return None;
     }
-    let held = now.claims_of(&written.subject)?;
+    let held = now.found(&written.subject)?.claims();
     let back = written
         .sets
         .iter()
         .any(|key| comes_back(&held, written, key));
-    Ok(back.then_some(ROTATION_LINE))
+    back.then_some(ROTATION_LINE)
 }
 
 /// Whether `written` sets `key` to a person that an earlier claim on the same thing set it

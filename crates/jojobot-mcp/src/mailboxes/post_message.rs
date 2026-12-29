@@ -115,10 +115,7 @@ impl Jojobot {
     /// **Nothing was written: nobody of that name has mail.** The names it may have meant come
     /// with it, by the screen a new name is held to.
     pub(crate) fn no_such_addressee(&self, addressee: &EntityId) -> Answer {
-        let bots = self
-            .reads
-            .list_entities(Some(EntityKind::BOT))
-            .unwrap_or_default();
+        let bots = self.reads.list_entities(Some(EntityKind::BOT));
         let nearby = guard::screen(addressee, &[addressee.slug()], &bots);
         let release_notes = format!("bot:{}", crate::release_notes::SYSTEM_SENDER);
         let why = if addressee.kind() == Some(EntityKind::PERSON) {
@@ -1429,55 +1426,25 @@ mod tests {
         );
     }
 
-    /// **An instance record that cannot be read refuses a post to the operator
-    /// with retry**, never as an instance with no operator (rule 130). Damage
-    /// to the instance's merge chain refuses the post and opens nothing; boot
-    /// names the unreadable record instead of asking to name an operator.
-    /// The same post in a healthy instance of the fixture lands.
-    /// Sabotage: take a failed read of the instance record as an instance that names no operator.
+    /// **A damaged instance record still names the operator**: it reads as itself, so a post to
+    /// them lands in their box, which no bot reads, and a start names them.
     #[tokio::test]
-    async fn a_post_to_the_operator_over_an_unreadable_instance_record_is_refused_with_retry() {
-        async fn operator_world() -> (Jojobot, crate::harness::Served) {
-            let world = crate::harness::Served::bare();
-            let healthy = crate::harness::handler_on(&world);
-            owning(&healthy, "epsilon").await;
-            name_the_operator(&healthy, "milhouse").await;
-            (healthy, world)
-        }
-        let (healthy, world) = operator_world().await;
+    async fn a_post_to_the_operator_lands_over_a_damaged_instance_record() {
+        let world = crate::harness::Served::bare();
+        let jojobot = crate::harness::handler_on(&world);
+        owning(&jojobot, "epsilon").await;
+        name_the_operator(&jojobot, "milhouse").await;
         world.damage_the_merge_chain_of("topic:instance");
 
-        let refused = json_of(
-            &healthy
-                .call("post_message", json!({"to": "person:milhouse","sid": as_bot(&healthy, "epsilon"),"body": "for the operator"}))
-                .await
-                .expect("a refusal is an answer"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(refused["wrote"], false, "{refused}");
-        assert_eq!(refused["fix_by"], "retry", "{refused}");
-        assert!(
-            crate::mailboxes::testing::mail_of(&healthy)
-                .of("person:milhouse")
-                .is_empty()
-        );
-
+        let id = send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
+        let held = crate::mailboxes::testing::mail_of(&jojobot).of("person:milhouse");
+        assert_eq!(held.len(), 1);
         let boot =
-            crate::harness::boot_answering_dated(&healthy, "epsilon", "new", None, None).await;
-        let said = boot["operator"].as_str().unwrap_or_default();
-        assert!(
-            said.contains("topic:instance") && !said.contains("add_entity"),
-            "the boot says the record could not be read: {boot}"
-        );
-
-        let (healthy, _) = operator_world().await;
-        send(&healthy, "person:milhouse", "epsilon", "for the operator").await;
-        assert_eq!(
-            crate::mailboxes::testing::mail_of(&healthy)
-                .of("person:milhouse")
-                .len(),
-            1
-        );
+            crate::harness::boot_answering_dated(&jojobot, "epsilon", "new", None, None).await;
+        assert_eq!(boot["operator"], "person:milhouse", "{boot}");
+        let read = json!({"message_id": id["id"], "sid": as_bot(&jojobot, "epsilon")});
+        let read = json_of(&jojobot.call("read_message", read).await.expect("an answer"));
+        assert_eq!(read["status"], "blocked", "no bot reads their box: {read}");
     }
 
     /// 🚨 **A post to a handle the instance names as operator is refused when

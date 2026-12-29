@@ -205,7 +205,7 @@ impl<'a> Turn<'a> {
     pub fn fact(&self, record: &RecordId) -> Result<memory::Fact, MemoryError> {
         let held = self.now.fact(record);
         let mut fact = held.ok_or_else(|| MemoryError::Store("no claim is held".into()))?;
-        mention::rendered_fact_after(&self.now, &mut fact)?;
+        mention::rendered_fact_after(&self.now, &mut fact);
         Ok(fact)
     }
 

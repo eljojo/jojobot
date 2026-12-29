@@ -61,10 +61,6 @@ pub(crate) const WORDS: &str = "words";
 /// The word `changed` holds when the call changed nothing.
 pub(crate) const NOTHING: &str = "nothing";
 
-/// The word `changed` holds when the server could not read what the call
-/// changed.
-pub(crate) const NOT_READ: &str = "not_read";
-
 /// **One thing the call changed.**
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct Change {
@@ -173,26 +169,13 @@ fn shown_len(value: &serde_json::Value) -> usize {
 #[derive(Debug, Default)]
 pub(crate) struct Changed {
     changes: Vec<Change>,
-    /// Set when what the call changed could not be read.
-    unread: bool,
 }
 
 impl Changed {
-    /// **What the server could not read.** Said as such, never as `nothing`:
-    /// a write that landed and a write that changed nothing read alike to a
-    /// caller who is told only that the list is empty.
-    pub(crate) fn not_read() -> Self {
-        Self {
-            changes: Vec::new(),
-            unread: true,
-        }
-    }
-
     /// One thing created: a message, a session entry.
     pub(crate) fn created(on: impl Into<String>) -> Self {
         Self {
             changes: vec![Change::on(on, "created")],
-            unread: false,
         }
     }
 
@@ -202,7 +185,6 @@ impl Changed {
     pub(crate) fn created_for(on: impl Into<String>, key: &str) -> Self {
         Self {
             changes: vec![Change::on(on, "created").keyed(Some(key))],
-            unread: false,
         }
     }
 
@@ -244,7 +226,6 @@ impl Changed {
         };
         Self {
             changes: (was != is).then_some(()).map(change).into_iter().collect(),
-            unread: false,
         }
     }
 
@@ -283,28 +264,22 @@ impl Changed {
         Self::moved(on, told(before), told(after)).and(Self::text(on, "must", None, was, is))
     }
 
-    /// **Both lists, in order.** What could not be read stays unread.
+    /// **Both lists, in order.**
     pub(crate) fn and(mut self, other: Changed) -> Self {
         self.changes.extend(other.changes);
-        self.unread |= other.unread;
         self
     }
 
     /// **What one call changed on one thing**, from the thing as it stood
-    /// before the call and as it stands after. `None` on a side is a thing
-    /// that was not there.
-    pub(crate) fn of_thing(before: Option<&DocScan>, after: Option<&DocScan>) -> Self {
-        let entity = |scan: Option<&DocScan>| scan.and_then(|scan| scan.entity.clone());
-        // **A write landed and its thing cannot be found.** An empty list would
-        // read as a call that changed nothing.
-        let Some(is) = entity(after) else {
-            return Self::not_read();
-        };
+    /// before the call and as it stands after. No thing before is one that the call made.
+    pub(crate) fn of_thing(before: Option<&DocScan>, after: &DocScan) -> Self {
+        let is = after.entity.as_ref().expect("a thing has a name");
         let on = is.id.as_str();
-        let named = match entity(before) {
+        let named = match before.and_then(|was| was.entity.as_ref()) {
             None => Self::created(on),
-            Some(was) => Self::moved(on, of_entity(&was), of_entity(&is)),
+            Some(was) => Self::moved(on, of_entity(was), of_entity(is)),
         };
+        let after = Some(after);
         let mut changed = named.and(Self::moved(on, held(before), held(after)));
         // A claim is told apart by its number: its address follows the name of its thing.
         let (was, mut is) = (kept_facts(before), kept_facts(after));
@@ -424,19 +399,10 @@ pub(crate) struct ReceiptChanges {
     pub(crate) changed: serde_json::Value,
     pub(crate) values: Vec<(String, serde_json::Value)>,
     pub(crate) left_out: usize,
-    pub(crate) unread: bool,
 }
 
 impl Changed {
     pub(crate) fn receipt(self) -> ReceiptChanges {
-        if self.unread {
-            return ReceiptChanges {
-                changed: NOT_READ.into(),
-                values: Vec::new(),
-                left_out: 0,
-                unread: true,
-            };
-        }
         let values = self
             .changes
             .iter()
@@ -457,20 +423,15 @@ impl Changed {
             changed,
             values,
             left_out,
-            unread: false,
         }
     }
 
     /// **The block a receipt carries**, whole under any budget. The list, or
-    /// `nothing`, or `not_read` with a line saying why; a list past
-    /// [`CHANGES_SHOWN`] is cut and says how many it left out.
+    /// `nothing`; a list past [`CHANGES_SHOWN`] is cut and says how many it left out.
     pub(crate) fn layers(self) -> Vec<crate::answer::compose::Layer> {
         use crate::answer::compose::Layer;
         let parts = self.receipt();
         let mut layers = vec![Layer::core("changed", parts.changed)];
-        if parts.unread {
-            layers.push(Layer::core("changed_note", CHANGE_NOT_READ));
-        }
         if parts.left_out > 0 {
             layers.push(Layer::core(
                 "changed_left_out",
@@ -521,36 +482,27 @@ impl ReceiptChanges {
     }
 }
 
-pub(crate) const CHANGE_NOT_READ: &str = "the write landed, and what it changed could not be read back; recall what \
-    it names to see where it stands";
 pub(crate) const CHANGES_HOW_TO_READ: &str = "recall each thing this call wrote on, with facts: true, to \
     read where the rest stand";
 
 impl crate::Jojobot {
-    /// **A thing as it stands, for one side of a `changed` block.** `Ok(None)`
-    /// is a thing that is not there; `Err` is a read that failed, which makes
-    /// the block `not_read` rather than a guess.
-    pub(crate) async fn as_it_stands(
-        &self,
-        id: &jojobot_domain::memory::EntityId,
-    ) -> Result<Option<DocScan>, ()> {
+    /// **A thing as it stands, for one side of a `changed` block**, or `None` when no thing wears
+    /// that handle.
+    pub(crate) async fn as_it_stands(&self, id: &EntityId) -> Option<DocScan> {
         // **A member's number is read as the member**: the store's scan answers
         // for a thing's own handle, and a write that was sent a number would
         // otherwise see no thing before it and report an edit as a creation.
-        let id = self.row_handle(id).await.map_err(|_| ())?;
-        self.reads.scan_entity(&id).map_err(|_| ())
+        self.reads.scan_entity(&self.row_handle(id).await)
     }
 
-    /// **What a call changed on one thing**, given its state before the call.
-    pub(crate) async fn changed_on(
-        &self,
-        before: &Result<Option<DocScan>, ()>,
-        after: &jojobot_domain::memory::EntityId,
-    ) -> Changed {
-        match (before, self.as_it_stands(after).await) {
-            (Ok(before), Ok(after)) => Changed::of_thing(before.as_ref(), after.as_ref()),
-            _ => Changed::not_read(),
-        }
+    /// **What a call changed on one thing**, given its state before the call. A thing that another
+    /// session renamed since is read by the handle it wears now.
+    pub(crate) async fn changed_on(&self, before: Option<&DocScan>, after: &EntityId) -> Changed {
+        let after = match self.as_it_stands(after).await {
+            Some(after) => Some(after),
+            None => self.reads.scan_entity(&self.current_handle(after).await),
+        };
+        after.map_or_else(Changed::default, |after| Changed::of_thing(before, &after))
     }
 }
 
@@ -905,52 +857,28 @@ mod tests {
         .served
     }
 
-    /// 🚨 **A write that landed and whose thing cannot be found afterwards is
-    /// `not_read`**, never `nothing`: an empty list reads as a call that
-    /// changed nothing. Two scans that differ are a list, which is the positive
-    /// the refusal to guess is held against.
+    /// **Two scans that differ are a list of what differs**, and a thing with no scan before the
+    /// write was made by it.
     #[tokio::test]
-    async fn a_thing_missing_after_the_write_is_not_read_and_two_scans_that_differ_are_a_list() {
-        use crate::changed::{Changed, NOT_READ};
+    async fn two_scans_that_differ_are_a_list_and_a_thing_with_none_before_was_made() {
+        use crate::changed::Changed;
         let jojobot = handler();
         writing_as(&jojobot);
         ensure(&jojobot, "person:lisa").await;
         let id = jojobot_domain::memory::EntityId("person:lisa".into());
-        let before = jojobot
-            .as_it_stands(&id)
-            .await
-            .expect("the read answers")
-            .expect("the thing is there");
+        let before = jojobot.as_it_stands(&id).await.expect("a scan");
         jojobot
             .call("update_entity", renaming("person:lisa", "Lisa Simpson"))
             .await
             .expect("update_entity answers");
-        let after = jojobot
-            .as_it_stands(&id)
-            .await
-            .expect("the read answers")
-            .expect("the thing is there");
+        let after = jojobot.as_it_stands(&id).await.expect("a scan");
 
-        for (side, changed) in [
-            ("no scan on either side", Changed::of_thing(None, None)),
-            (
-                "a thing before and none after",
-                Changed::of_thing(Some(&before), None),
-            ),
-        ] {
-            let body = receipt(changed);
-            assert_eq!(body["changed"], NOT_READ, "{side}: {body}");
-            assert!(body.get("changed_note").is_some(), "{side}: {body}");
-        }
-
-        let body = receipt(Changed::of_thing(Some(&before), Some(&after)));
+        let body = receipt(Changed::of_thing(Some(&before), &after));
         let list = body["changed"]
             .as_array()
             .unwrap_or_else(|| panic!("a list of changes: {body}"));
         assert!(list.iter().any(|c| c["what"] == "name"), "{body}");
-        assert!(body.get("changed_note").is_none(), "{body}");
-
-        let body = receipt(Changed::of_thing(None, Some(&after)));
+        let body = receipt(Changed::of_thing(None, &after));
         assert_eq!(body["changed"][0]["what"], "created", "{body}");
     }
 
@@ -1017,9 +945,7 @@ mod tests {
         );
     }
 
-    /// **A rename over a store that reads answers the list**, and the thing under its
-    /// new name. The `not_read` answer is held by
-    /// `a_thing_missing_after_the_write_is_not_read_and_two_scans_that_differ_are_a_list`.
+    /// **A new name answers the list**, and the thing under its new name.
     #[tokio::test]
     async fn a_rename_over_a_readable_thing_answers_the_list_and_the_new_name() {
         let jojobot = handler();

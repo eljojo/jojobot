@@ -218,11 +218,9 @@ fn build_app_with(
     // refused request is logged too, and a request's line covers its whole life.
     let (reads, clock) = (state.reads.clone(), state.clock);
     let whose_key = move |key: &str| {
-        let opened = reads.over(|view| {
-            let run = view.sessions.opened_by(key, clock.now())?;
-            Some((view.claims.called(&run.bot).0, run.run.0.clone()))
-        });
-        opened.ok().flatten()
+        let view = reads.now();
+        let run = view.sessions.opened_by(key, clock.now())?;
+        Some((view.claims.called(&run.bot).0, run.run.0.clone()))
     };
     let log = request_log::RequestLog::new(Arc::new(whose_key)).cut_by(cut);
     let mut mcp_router =

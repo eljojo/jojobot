@@ -20,10 +20,10 @@ pub(crate) fn plan_entry_move(
     address: &FactAddress,
     after: &str,
 ) -> Result<BTreeMap<String, String>, MemoryError> {
-    let entry = state.address_now(address)?;
+    let entry = state.address_now(address);
     let placement = match entries::parse_placement(Some(after)) {
         // An address from before a merge is followed to where its entry is now.
-        Ok(Placement::After(named)) => Placement::After(state.address_now(&named)?),
+        Ok(Placement::After(named)) => Placement::After(state.address_now(&named)),
         Ok(other) => other,
         Err(e) => return Err(refused(&entry.home, e)),
     };

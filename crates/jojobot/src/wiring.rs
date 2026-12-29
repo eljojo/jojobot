@@ -61,7 +61,7 @@ pub fn open_provisioned(reads: &Reads, supplied: Provisions) -> anyhow::Result<(
     // later build has come to share a name with.
     //
     // Only current stored addresses count; supply identities and former handles do not.
-    if let Err(e) = reads.at(|state| {
+    reads.lent(|state| {
         for (entity, _) in supplied.records().filter(|(entity, _)| {
             state
                 .address_object(&entity.id.0)
@@ -74,14 +74,7 @@ pub fn open_provisioned(reads: &Reads, supplied: Provisions) -> anyhow::Result<(
                  row answers there"
             );
         }
-    }) {
-        tracing::warn!(
-            error = %e,
-            "STORED ROWS UNDER SUPPLIED HANDLES NOT CHECKED — the store could not be read. Every \
-             read still answers a stored row before a supplied record, so nothing is served \
-             wrongly; a restart once the store is reachable names them."
-        );
-    }
+    });
     Ok(())
 }
 
@@ -147,16 +140,12 @@ fn renewals_failure(why: &jojobot_domain::memory::MemoryError) -> String {
 }
 
 /// **Read every word there is before anybody asks**, and say which stored records no answer can
-/// carry whole. A reading that fails is made again by the first question.
+/// carry whole.
 async fn read_words(reads: &jojobot_domain::log::claims::Reads) {
-    match timed("search", async { reads.read_words() }).await {
-        Ok(texts) => tracing::info!(texts, "search: every word of the memory is read"),
-        Err(e) => tracing::warn!(error = %e, "the words of the memory could not be read"),
-    }
-    match timed("stored-records", async { reads.scan() }).await {
-        Ok(scan) => report_stored_records_over_the_ceiling(&scan),
-        Err(e) => tracing::warn!(error = %e, "the stored records were not measured"),
-    }
+    let texts = timed("search", async { reads.read_words() }).await;
+    tracing::info!(texts, "search: every word of the memory is read");
+    let scan = timed("stored-records", async { reads.scan() }).await;
+    report_stored_records_over_the_ceiling(&scan);
 }
 
 /// **Say which stored records no answer can carry whole**, from the scan the boot
@@ -331,6 +320,16 @@ pub async fn boot_store_observed(
         );
         tracing::error!("{line}");
         anyhow::bail!("{line}");
+    }
+    // Each of these things reads as itself, and takes no claim until a person mends it.
+    let loops = writer.reads().lent(|claims| claims.merge_loops());
+    if !loops.is_empty() {
+        tracing::warn!(
+            count = loops.len(),
+            things = %loops.join(", "),
+            "MERGES THAT NAME EACH OTHER: the log says of each of these things that it was merged \
+             into another of them"
+        );
     }
     // The run is served all the same. What wrote it is what somebody has to find.
     for (run, shape) in claims_import::odd_runs(&writer) {

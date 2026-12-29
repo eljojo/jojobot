@@ -87,7 +87,7 @@ impl Asked {
         sent: &BTreeMap<String, String>,
         today: Date,
     ) -> Result<Asked, MemoryError> {
-        let (holds, claims, id, now) = (view.fields()?, view.claims()?, &view.row.id, view.now);
+        let (holds, claims, id, now) = (view.fields(), view.claims(), &view.row.id, view.now);
         // A caller never wrote a view's words, so one that cannot be asked is refused as the view's.
         let refused = |say: String| MemoryError::from(decline("AskedByName", id, say));
         let own = |error: MemoryError| match error {
@@ -292,9 +292,10 @@ impl Moment {
         let name = name.trim();
         let slug = name.strip_prefix("view:").unwrap_or(name);
         let handle = EntityId::new(EntityKind::VIEW, slug);
-        if let Some(view) = self.found(&handle)? {
-            // What a view that was folded into another asks is what the other one asks.
-            return self.one_of(self.survivor(&view.object));
+        // What a view that was folded into another asks is what the other one asks.
+        let view = self.found(&handle);
+        if let Some(view) = view.and_then(|view| self.standing(self.survivor(&view.object))) {
+            return Ok(view);
         }
         let known = self.listed(Some(EntityKind::VIEW));
         let known: Vec<_> = known.iter().map(|view| view.id.as_str()).collect();

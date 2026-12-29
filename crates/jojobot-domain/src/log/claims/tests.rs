@@ -693,11 +693,11 @@ fn a_state_holds_that_the_import_completed_from_its_event() {
     assert!(applied.import_completed());
 }
 
-/// **A merge that would close a loop of redirects changes nothing**: a self-merge
-/// and a merge of an object into one that already folded into it both leave
-/// every read answering, and the first merge still stands.
+/// **A merge that would close a loop of redirects leaves each thing itself**: a self-merge
+/// and a merge of an object into one that already folded into it both leave every read
+/// answering.
 #[test]
-fn a_merge_that_would_loop_the_redirects_is_ignored() {
+fn things_whose_merges_loop_each_stand_for_themselves() {
     let merged = |folded: &str, survivor: &str| ClaimEvent::ObjectsMerged {
         folded: object(folded),
         survivor: object(survivor),
@@ -723,7 +723,7 @@ fn a_merge_that_would_loop_the_redirects_is_ignored() {
     let (alpha, beta) = answer
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("a read of the claims state returns");
-    assert_eq!((alpha, beta), (object("alpha"), object("alpha")));
+    assert_eq!((alpha, beta), (object("alpha"), object("beta")));
 }
 
 /// **Links follow the write holding the key**: a cleared key points at nothing,

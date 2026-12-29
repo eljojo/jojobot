@@ -134,13 +134,9 @@ pub(crate) fn with_stored_entity(
     mut answer: serde_json::Value,
     part: &str,
 ) -> serde_json::Value {
-    let held = answer["id"].as_str().and_then(|id| {
-        jojobot
-            .reads
-            .scan_entity(&EntityId(id.into()))
-            .ok()
-            .flatten()
-    });
+    let held = answer["id"]
+        .as_str()
+        .and_then(|id| jojobot.reads.scan_entity(&EntityId(id.into())));
     let mut beside = held.and_then(|held| held.entity).map_or_else(
         || json!({}),
         |entity| crate::memory::wire::entity_json(&entity),
@@ -288,103 +284,6 @@ fn pair_over(
     let registry = seeded_registry();
     let on = |world: &crate::harness::Served| Jojobot::new(world.ports(), registry.clone());
     (on(first), on(second))
-}
-
-/// **The reads of `jojobot` with its read number `reads` failing and every other
-/// answering**: its rail turns uncertain for one read. The one read fault a `Reads`
-/// handle holds for the whole State, placed at a read of a case's choosing by counting
-/// the reads asked from here on.
-pub(crate) fn reads_failing_read(
-    jojobot: &Jojobot,
-    reads: usize,
-) -> jojobot_domain::log::claims::Reads {
-    reads_failing_read_with(jojobot, reads, || {
-        MemoryError::Store("the rail turned uncertain".into())
-    })
-}
-
-/// [`reads_failing_read`] with the fault of the failed read chosen: an outage, or a
-/// read the State does not serve.
-pub(crate) fn reads_failing_read_with(
-    jojobot: &Jojobot,
-    reads: usize,
-    fault: fn() -> MemoryError,
-) -> jojobot_domain::log::claims::Reads {
-    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    jojobot.reads.clone().with_read_fault(move |_| {
-        if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == reads {
-            Err(fault())
-        } else {
-            Ok(())
-        }
-    })
-}
-
-/// **Two handlers over one store, the second's State failing its read number `reads`
-/// and answering every other.** See [`reads_failing_read`].
-pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let gated = reads_failing_read(&healthy, reads);
-    (healthy, blind.with_reads(gated))
-}
-
-/// **Two handlers over one store, the second reading through a handle whose gate
-/// fails the reads `fails` names**, counted from zero across every read that handle
-/// makes. A fault in `Reads` is a State that cannot answer, which fails a whole
-/// call at its first read; this one fails the Nth read alone, or every read from
-/// the Nth on, so a read a verb makes AFTER its write landed can be the one that
-/// fails. The counter is the number of reads the handle has made.
-pub(crate) fn healthy_and_failing_reads(
-    fails: impl Fn(usize) -> bool + Send + Sync + 'static,
-) -> (Jojobot, Jojobot, Arc<std::sync::atomic::AtomicUsize>) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = reads.clone();
-    let blind = blind.with_reads(healthy.reads.clone().with_read_fault(move |_| {
-        match fails(counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
-            true => Err(jojobot_domain::memory::MemoryError::Store(
-                "a read fails".into(),
-            )),
-            false => Ok(()),
-        }
-    }));
-    (healthy, blind, reads)
-}
-
-/// **Two handlers over one store, the second reading through a handle that fails
-/// every read of ONE name**: the `Reads` method that asks (`list_entities`,
-/// `fields`), told to the handle by the method itself, so nothing depends on the
-/// call stack or on what the compiler inlines. This fails the listing and leaves the
-/// fields reads, or the reverse, which a count of reads cannot say without knowing
-/// a verb's order.
-pub(crate) fn healthy_and_failing_read_of(read: &'static str) -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let blind =
-        blind.with_reads(
-            healthy
-                .reads
-                .clone()
-                .with_read_fault(move |asked| match asked == read {
-                    true => Err(jojobot_domain::memory::MemoryError::Store(
-                        "a read fails".into(),
-                    )),
-                    false => Ok(()),
-                }),
-        );
-    (healthy, blind)
-}
-
-/// **The names a receipt's `reads_left` block says it could not work out**, or none
-/// when the receipt carries no such block.
-pub(crate) fn left_unworked(receipt: &serde_json::Value) -> Vec<String> {
-    receipt["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| {
-            left.iter()
-                .filter_map(|entry| entry["what"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// **A role claim taken at the boot door**, and the address of the record that
@@ -591,7 +490,7 @@ pub(crate) async fn claims_by_day(
     details: usize,
 ) {
     let home = EntityId(subject.into());
-    if jojobot.reads.scan_entity(&home).ok().flatten().is_none() {
+    if jojobot.reads.scan_entity(&home).is_none() {
         let name = home.slug().to_string();
         jojobot
             .writes

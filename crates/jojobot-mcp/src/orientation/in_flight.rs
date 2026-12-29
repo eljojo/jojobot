@@ -126,12 +126,12 @@ impl Jojobot {
         self.seen(|view| {
             let owner = view.claims.resolve(bot.as_str())?;
             Some(view.sessions.board(&view.claims, owner, now, today))
-        })?
+        })
     }
 
     /// **The bot's runs as the door would offer them, read without a sweep**,
     /// each with the moment a name can take it when it is still its sitting's
-    /// own. `None` when the board cannot be read: the refusal then stands as it
+    /// own. `None` for a bot nothing answers to: the refusal then stands as it
     /// was.
     async fn in_flight_of(&self, bot: &EntityId, wrapped: bool) -> Option<serde_json::Value> {
         let now = self.clock().now();

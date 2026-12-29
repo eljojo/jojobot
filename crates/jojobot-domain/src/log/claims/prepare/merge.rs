@@ -569,6 +569,7 @@ fn side_object(state: &State, side: &EntityId) -> Result<ObjectId, MemoryError> 
             nearest: candidates::of(state, &side.0),
         });
     };
+    state.writable(object)?;
     match state.redirects.get(object) {
         Some(into) => Err(memory::forwards_to(side, state.handle_worn_by(into))),
         None => Ok(object.clone()),

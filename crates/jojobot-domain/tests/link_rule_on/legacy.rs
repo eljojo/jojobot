@@ -7,8 +7,7 @@ use jojobot_domain::testing::*;
 pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
     let home = world
         .reads
-        .at(|state| state.resolve(holder.as_str()).unwrap().clone())
-        .unwrap();
+        .lent(|state| state.resolve(holder.as_str()).unwrap().clone());
     let day = jiff::civil::date(2026, 8, 1);
     let claim = build_claim_body("f99", home.clone(), "historical field cells", day);
     let mut rows = import::Rows::default();
@@ -21,10 +20,7 @@ pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
     });
     for (key, value) in fields {
         let key = KeyId((*key).to_string());
-        let ordinal = world
-            .reads
-            .at(|state| state.next_ordinal(&home, &key))
-            .unwrap();
+        let ordinal = world.reads.lent(|state| state.next_ordinal(&home, &key));
         rows.field_writes.push(import::FieldWriteRow {
             entity: home.clone(),
             key,

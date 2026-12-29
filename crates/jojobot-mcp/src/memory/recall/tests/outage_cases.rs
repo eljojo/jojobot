@@ -174,12 +174,11 @@ async fn a_list_counts_finished_work_beside_a_linked_dependency() {
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 }
 
-/// **A tick that landed is answered as landed when the linked work cannot be
-/// read afterwards** (rule 130): the receipt leaves `linked` off and does not
-/// fail the write. The healthy handler's receipt carries it.
+/// **A tick on an entry that links work names that work in its receipt**, again after the
+/// entry was opened again.
 #[tokio::test]
-async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
-    let (healthy, world) = crate::harness::handler_staged();
+async fn a_tick_names_the_work_its_entry_links() {
+    let (healthy, _) = crate::harness::handler_staged();
     a_list_of_three_linked_works(&healthy, Some("work:sigma")).await;
     let entries =
         recall_json(&healthy, recall_args("list:errands")).await["objects"][0]["entries"].clone();
@@ -207,29 +206,6 @@ async fn a_tick_that_landed_is_answered_when_the_linked_work_cannot_be_read() {
             .expect("capture ok"),
     );
     assert_eq!(other["ticked"]["linked"]["handle"], "work:delta", "{other}");
-    assert!(
-        other["ticked"]["linked_unread"].is_null(),
-        "a linked read that worked says nothing is unread: {other}"
-    );
-    capture_ok(&healthy, tick(&delta, "undone")).await;
-    // Admission reads the linked work. Its dependency is read only after the tick lands.
-    world.damage_the_merge_chain_of("work:sigma");
-    let landed = json_of(
-        &healthy
-            .call("capture", tick(&delta, "done"))
-            .await
-            .expect("capture ok"),
-    );
-    assert_ne!(landed["status"], "blocked", "{landed}");
-    assert_eq!(landed["ticked"]["act"], "done", "{landed}");
-    assert!(
-        landed["ticked"]["linked"].is_null(),
-        "the work could not be read, so the receipt names none: {landed}"
-    );
-    assert!(
-        landed["ticked"]["linked_unread"].is_string(),
-        "the receipt says the linked work could not be read: {landed}"
-    );
 }
 
 /// Ready and plan views answer with no instance record and with a declared status map.
@@ -312,8 +288,8 @@ async fn ready_and_plan_views_accept_absent_and_mapped_instance_words() {
 
 impl Jojobot {
     /// The plan of one day, over the memory as it stands.
-    fn plan_on(&self, day: jiff::civil::Date) -> Result<serde_json::Value, MemoryError> {
-        let now = self.reads.moment(self.clock().now(), None)?;
+    fn plan_on(&self, day: jiff::civil::Date) -> serde_json::Value {
+        let now = self.reads.moment(self.clock().now(), None);
         crate::memory::list_plan::plan_of(&now, &day.to_string(), (day, day))
     }
 }
@@ -324,9 +300,7 @@ async fn a_period_plan_names_its_start() {
     let healthy = crate::harness::handler_shipped();
     let _ = writing_as(&healthy);
     let day = jiff::civil::date(2026, 10, 20);
-    let plan = healthy
-        .plan_on(day)
-        .expect("the healthy handler works the plan out");
+    let plan = healthy.plan_on(day);
     assert_eq!(plan["from"], "2026-10-20", "{plan}");
 }
 
@@ -347,7 +321,7 @@ async fn a_plan_section_over_its_room_counts_what_it_left_out() {
             .expect("add ok");
     }
     let day = jiff::civil::date(2026, 10, 20);
-    let plan = healthy.plan_on(day).expect("the plan is worked out");
+    let plan = healthy.plan_on(day);
     assert_eq!(plan["due"].as_array().map(Vec::len), Some(25), "{plan}");
     assert_eq!(plan["due_left_out"]["count"], 2, "{plan}");
     assert!(
@@ -356,43 +330,6 @@ async fn a_plan_section_over_its_room_counts_what_it_left_out() {
         "a section names the call that reads it, not an offset: {plan}"
     );
     assert!(plan.get("overdue_left_out").is_none(), "{plan}");
-}
-
-/// **A plan whose owed work includes a thing that cannot be scanned names it and
-/// plans the rest** (rule 130). The shared walk keeps a failed scan beside the
-/// answer; the plan takes the unreadable thing out, names it under `unreadable`
-/// with the mark a recall serves, and plans every readable thing. **Paired**: the
-/// healthy handler names both.
-#[tokio::test]
-async fn a_plan_whose_owed_work_cannot_be_scanned_names_it_and_plans_the_rest() {
-    let world = crate::harness::Served::bare_supplying(&crate::provisions());
-    let healthy = crate::harness::handler_on(&world);
-    let _ = writing_as(&healthy);
-    healthy
-        .call("add_entity", add_args("project", "project:atlas", "Atlas"))
-        .await
-        .expect("add ok");
-    for slug in ["alpha", "gamma"] {
-        healthy
-            .call("add_entity", with_args(add_args("work", slug, slug), json!({"sets": {"status": "next", "runs_out": "2026-10-20"},"parent": "project:atlas"})))
-            .await
-            .expect("add ok");
-    }
-    let day = jiff::civil::date(2026, 10, 20);
-    let plan = healthy
-        .plan_on(day)
-        .expect("the healthy handler works the plan out");
-    assert!(plan.to_string().contains("work:gamma"), "{plan}");
-    assert!(plan.get("unreadable").is_none(), "{plan}");
-    world.damage_the_merge_chain_of("work:gamma");
-    let served = healthy
-        .plan_on(day)
-        .expect("a plan over work that cannot be scanned is still served");
-    let text = served["due"].to_string();
-    assert!(text.contains("work:alpha"), "{served}");
-    assert!(!text.contains("work:gamma"), "{served}");
-    assert_eq!(served["unreadable"][0]["handle"], "work:gamma", "{served}");
-    assert_eq!(served["unreadable"][0]["fix_by"], "person", "{served}");
 }
 
 /// Field backing serves the recorded instant of the claim that set the key.
@@ -423,54 +360,8 @@ async fn field_backing_serves_the_instant_of_its_setting() {
     );
 }
 
-/// **The ready view serves every readable piece of work when one cannot be read,
-/// and names the unreadable one**, as a recall over a kind does (rule 130).
-#[tokio::test]
-async fn the_ready_and_plan_views_serve_the_readable_work_and_name_the_unreadable_one() {
-    let world = crate::harness::Served::bare_supplying(&crate::provisions());
-    let healthy = crate::harness::handler_on(&world);
-    let _ = writing_as(&healthy);
-    for slug in ["alpha", "gamma", "delta"] {
-        healthy
-            .call(
-                "add_entity",
-                with_args(
-                    add_args("work", slug, slug),
-                    json!({"sets": {"status": "next"}}),
-                ),
-            )
-            .await
-            .expect("add ok");
-    }
-    let args = |view: &str| with_args(of_nothing(), json!({"view": view}));
-    for view in ["ready", "plan"] {
-        let whole = recall_json(&healthy, args(view)).await;
-        assert_eq!(whole["count"], 3, "{view}: {whole}");
-    }
-    world.damage_the_merge_chain_of("work:gamma");
-    for view in ["ready", "plan"] {
-        let served = recall_json(&healthy, args(view)).await;
-        let mut readable = handles(&served);
-        readable.sort();
-        assert_eq!(
-            readable,
-            vec!["work:alpha".to_string(), "work:delta".to_string()],
-            "{view}: {served}"
-        );
-        assert_eq!(
-            served["unreadable"][0]["handle"], "work:gamma",
-            "{view}: {served}"
-        );
-        assert_eq!(
-            served["unreadable"][0]["fix_by"], "person",
-            "{view}: {served}"
-        );
-    }
-}
-
 /// **An instance that maps `shipped` to done and `doing` to now**, written
-/// through the healthy handler: both handlers share the store, so the blind one
-/// holds the same record and cannot read it.
+/// through `healthy`.
 async fn an_instance_mapping_shipped_and_doing(healthy: &Jojobot) {
     let _ = writing_as(healthy);
     healthy
@@ -494,37 +385,6 @@ async fn set_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_json::Va
         ),
     )
     .await
-}
-
-/// **A word only the instance can explain refuses the write while its record cannot be read**
-/// (rule 130), and nothing is written. A shipped word means itself, so it lands and takes the due
-/// day off.
-/// Sabotage: judge the unread word as an unmapped one (the write lands and the day stays).
-#[tokio::test]
-async fn a_word_the_unread_instance_may_map_refuses_the_write_and_a_shipped_word_lands() {
-    let (healthy, world) = crate::harness::handler_staged();
-    an_instance_mapping_shipped_and_doing(&healthy).await;
-    for work in ["work:delta", "work:gamma"] {
-        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
-    }
-    set_status(&healthy, "work:delta", "shipped").await;
-    assert!(fields_of(&healthy, "work:delta").await["due_on"].is_null());
-
-    world.damage_the_merge_chain_of("topic:instance");
-    let before = fields_of(&healthy, "work:gamma").await;
-    let shipped = json!({"sets": {"status": "shipped"}});
-    let refused = with_args(capture_args("work:gamma", "moves the status"), shipped);
-    refuses(&healthy, "capture", refused).await;
-    assert_eq!(fields_of(&healthy, "work:gamma").await, before);
-    set_status(&healthy, "work:gamma", "done").await;
-    assert!(fields_of(&healthy, "work:gamma").await["due_on"].is_null());
-}
-
-/// `jojobot` does not land `args`.
-async fn refuses(jojobot: &Jojobot, verb: &str, args: serde_json::Value) {
-    if let Ok(answered) = jojobot.call(verb, args).await {
-        assert_eq!(json_of(&answered)["wrote"], false, "{answered:?}");
-    }
 }
 
 /// An edit of the claim at `address` that sets the status to `word`, through `jojobot`.
@@ -559,54 +419,40 @@ async fn relabelled_status(jojobot: &Jojobot, work: &str, word: &str) -> serde_j
     )
 }
 
-/// **An edit to a word only the instance can explain is refused while its record cannot be read,
-/// on both edit verbs** (rule 130), and the thing holds what it held.
-/// Sabotage: judge the unread word as an unmapped one.
+/// **A word the instance maps finishes work over a damaged record of the words**, on every verb
+/// that sets a status: the record reads as itself.
+/// Sabotage: judge a word of a damaged record as an unmapped one (the day stays).
 #[tokio::test]
-async fn an_edit_to_a_word_the_unread_instance_may_map_is_refused() {
+async fn a_word_of_a_damaged_instance_record_finishes_work_on_every_verb() {
     let (healthy, world) = crate::harness::handler_staged();
     an_instance_mapping_shipped_and_doing(&healthy).await;
     // The edit of a claim.
-    for work in ["work:delta", "work:gamma"] {
-        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
-    }
+    work_with(&healthy, "work:delta", &[("decide_by", "2031-11-01")]).await;
     let delta = set_status(&healthy, "work:delta", "next").await["address"]
         .as_str()
         .expect("the claim has an address")
         .to_string();
-    let gamma = set_status(&healthy, "work:gamma", "next").await["address"]
-        .as_str()
-        .expect("the claim has an address")
-        .to_string();
-    let landed = edited_status(&healthy, &delta, "shipped").await;
-    assert!(landed.get("reads_left").is_none(), "{landed}");
+    world.damage_the_merge_chain_of("topic:instance");
+    edited_status(&healthy, &delta, "shipped").await;
     assert!(fields_of(&healthy, "work:delta").await["due_on"].is_null());
     // The edit of a thing.
-    for work in ["work:omega", "work:kappa"] {
-        work_with(&healthy, work, &[("decide_by", "2031-11-01")]).await;
-    }
-    let landed = relabelled_status(&healthy, "work:omega", "shipped").await;
-    assert!(landed.get("reads_left").is_none(), "{landed}");
+    work_with(&healthy, "work:omega", &[("decide_by", "2031-11-01")]).await;
+    relabelled_status(&healthy, "work:omega", "shipped").await;
     assert!(fields_of(&healthy, "work:omega").await["due_on"].is_null());
-    world.damage_the_merge_chain_of("topic:instance");
-    let sets = json!({"sets": {"status": "shipped"}});
-    refuses(
-        &healthy,
-        "update_fact",
-        with_args(update_args(&gamma), sets),
-    )
-    .await;
-    let held = fields_of(&healthy, "work:gamma").await;
-    assert_eq!(
-        (&held["status"], &held["due_on"]),
-        (&json!("next"), &json!("2031-11-01"))
-    );
-
-    let sets = json!({"handle": "work:kappa", "sets": {"status": "shipped"}, "sid": TEST_SID});
-    refuses(&healthy, "update_entity", sets).await;
-    let held = fields_of(&healthy, "work:kappa").await;
-    assert_eq!(
-        (&held["status"], &held["due_on"]),
-        (&json!(null), &json!("2031-11-01"))
-    );
+    // A new claim, and a new thing.
+    let made = json!({"sets": {"decide_by": "2031-11-01", "status": "shipped"}});
+    work_with(&healthy, "work:gamma", &[("decide_by", "2031-11-01")]).await;
+    set_status(&healthy, "work:gamma", "shipped").await;
+    assert!(fields_of(&healthy, "work:gamma").await["due_on"].is_null());
+    let made = healthy
+        .call(
+            "add_entity",
+            with_args(add_args("work", "tau", "tau"), made),
+        )
+        .await
+        .expect("add ok");
+    assert_ne!(json_of(&made)["status"], "blocked", "{made:?}");
+    let held = fields_of(&healthy, "work:tau").await;
+    assert_eq!(held["status"], "shipped", "{held}");
+    assert!(held["due_on"].is_null(), "{held}");
 }

@@ -150,7 +150,6 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     let after_the_move = versions(&memory, moved.as_str()).await;
     let current = memory
         .list_entities(None)
-        .expect("a current read")
         .into_iter()
         .find(|entity| entity.id == moved)
         .expect("the entity is there");

@@ -54,13 +54,12 @@ fn picture(root: &str, board: &Board, bound: usize) -> Picture {
     super::picture(
         root,
         &mut |key| {
-            Ok(board
+            board
                 .thing(key)
-                .map(|s| Rc::new(Work::of(s, board.instance()))))
+                .map(|s| Rc::new(Work::of(s, board.instance())))
         },
         bound,
     )
-    .unwrap()
     .unwrap()
 }
 
@@ -73,14 +72,13 @@ fn unblocks(
     super::unblocks(
         root,
         &mut |key| {
-            Ok(board
+            board
                 .thing(key)
-                .map(|s| Rc::new(Work::of(s, board.instance()))))
+                .map(|s| Rc::new(Work::of(s, board.instance())))
         },
         reverse,
         bound,
     )
-    .unwrap()
     .unwrap()
 }
 

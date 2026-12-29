@@ -39,7 +39,6 @@ async fn link_rule_leftovers_search_and_walk_read_marked_own_and_held_fields() {
     let badge = world
         .reads
         .list_entities(None)
-        .unwrap()
         .into_iter()
         .find(|entity| entity.id == marked)
         .unwrap()
@@ -111,8 +110,7 @@ pub(super) async fn import_legacy_fields(
     use jojobot_domain::memory::WriteClass;
     let home = world
         .reads
-        .at(|state| state.resolve(holder.as_str()).unwrap().clone())
-        .unwrap();
+        .lent(|state| state.resolve(holder.as_str()).unwrap().clone());
     let claim = build_claim_body(
         "f2",
         home.clone(),
@@ -130,10 +128,7 @@ pub(super) async fn import_legacy_fields(
     });
     for (key, value) in fields {
         let key = KeyId((*key).into());
-        let ordinal = world
-            .reads
-            .at(|state| state.next_ordinal(&home, &key))
-            .unwrap();
+        let ordinal = world.reads.lent(|state| state.next_ordinal(&home, &key));
         rows.field_writes.push(import::FieldWriteRow {
             entity: home.clone(),
             key,
@@ -181,7 +176,7 @@ pub(super) async fn assert_log_links(
         memory.fields(holder).unwrap()["labels"],
         format!("kitchen, {marked}")
     );
-    let doc = memory.scan_entity(holder).unwrap().unwrap();
+    let doc = memory.scan_entity(holder).unwrap();
     assert_eq!(doc.field_links.get("labels"), Some(&vec![marked.clone()]));
     assert!(!doc.field_links.contains_key("owner_of"));
     let referring = memory.referring_to(marked).unwrap();

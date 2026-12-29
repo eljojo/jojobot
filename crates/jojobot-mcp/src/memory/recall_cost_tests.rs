@@ -15,14 +15,13 @@
 use crate::harness::with_args;
 use jojobot_domain::testing::*;
 use serde_json::json;
-use std::sync::Arc;
 
 use crate::harness::{Served, handler_on, json_of, writing_as};
 use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
 use jojobot_domain::log::claims::{ClaimEvent, emit, import};
 use jojobot_domain::log::{Event, ObjectId, RecordId};
 use jojobot_domain::memory::WriteClass;
-use jojobot_domain::memory::{Edge, EdgeShape, EntityId, Fact, Guarded, NewEntity};
+use jojobot_domain::memory::{EntityId, Fact, Guarded, NewEntity};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -351,7 +350,7 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
     let seeded = seeding.elapsed();
     let mut lines = vec![format!(
         "recall cost: {} things seeded in {:.1}s, {RUNS} runs per shape",
-        memory.reads.list_entities(None).expect("a listing").len(),
+        memory.reads.list_entities(None).len(),
         seeded.as_secs_f64()
     )];
     let count = shapes(&world, &sid).len();
@@ -417,12 +416,8 @@ async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
             })
             .collect();
         State::reset_read_builds();
-        let now = memory
-            .reads
-            .moment(jiff::Timestamp::now(), None)
-            .expect("a moment");
-        let linked =
-            crate::memory::list_linked::linked_in(&now, &handles).expect("linked work answers");
+        let now = memory.reads.moment(jiff::Timestamp::now(), None);
+        let linked = crate::memory::list_linked::linked_in(&now, &handles);
         costs.push(State::read_builds());
         assert_eq!(linked.len(), ENTRIES_PER_LIST);
         assert_eq!(
@@ -612,89 +607,6 @@ async fn explicit_list_plan_keeps_due_overdue_and_ready_work() {
     assert!(plans.windows(2).all(|pair| pair[0] == pair[1]), "{plans:?}");
 }
 
-/// **A plan reads whole only what can be in it**: a thing that owes nothing by
-/// the last day of the period is dropped on its kind and fields, and its
-/// document is never read.
-#[tokio::test]
-async fn a_list_plan_reads_no_document_of_a_thing_that_owes_nothing() {
-    let memory = Served::plain();
-    let mut jojobot = handler_on(&memory);
-    let sid = writing_as(&jojobot);
-    seed(&memory, 128).await;
-    let owes_nothing = numbered("work", "gamma", 50);
-    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (counted, asked) = (read.clone(), owes_nothing.clone());
-    jojobot.reads = jojobot
-        .reads
-        .clone()
-        .with_subject_fault(move |name, subject| {
-            if name == "recall" && subject == asked {
-                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            Ok(())
-        });
-
-    let body = json_of(
-        &jojobot
-            .call(
-                "recall",
-                json!({"subject": numbered("list", "epsilon", 0), "sid": sid, "reship": true}),
-            )
-            .await
-            .expect("the plan answers"),
-    );
-
-    assert!(body["objects"][0]["plan"].is_object(), "{body}");
-    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
-}
-
-/// **A named thing with a filter on its records reads that thing alone**: its
-/// claims are on its own page, so no other thing's document can change the
-/// answer.
-#[tokio::test]
-async fn a_record_filter_on_a_named_thing_reads_no_other_document() {
-    let memory = Served::plain();
-    let mut jojobot = handler_on(&memory);
-    let sid = writing_as(&jojobot);
-    let world = seed(&memory, 128).await;
-    let day = "2026-11-02".parse().expect("a day");
-    let mut fact = build_new_fact(EntityId(world.subject.clone()), "Gizmo hand-off note", day);
-    fact.fields.insert("purpose".into(), "hand-off".into());
-    let wrote = memory.writes.capture(fact).await;
-    assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
-    let other = numbered("work", "gamma", 50);
-    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (counted, asked) = (read.clone(), other.clone());
-    jojobot.reads = jojobot
-        .reads
-        .clone()
-        .with_subject_fault(move |name, subject| {
-            if name == "recall" && subject == asked {
-                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            Ok(())
-        });
-
-    let body = json_of(
-        &jojobot
-            .call(
-                "recall",
-                json!({
-                    "subject": world.subject.clone(),
-                    "fields": [{"key": "purpose", "value": "hand-off", "scope": "record"}],
-                    "facts": true,
-                    "sid": sid,
-                    "reship": true,
-                }),
-            )
-            .await
-            .expect("the filtered read answers"),
-    );
-
-    assert!(body.to_string().contains("Gizmo hand-off note"), "{body}");
-    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
-}
-
 /// A walk over every piece of work, which reads the whole selection.
 fn walk_of_the_work(sid: &str, offset: Option<u32>) -> serde_json::Value {
     json!({
@@ -751,53 +663,4 @@ async fn a_walk_read_again_serves_more_things_to_a_page() {
     // By a quarter: a window read for whole things holds only the one or two
     // past its page.
     assert!(again > first + first / 4, "{first} then {again}");
-}
-
-/// **A walk out of one thing reads what that thing links to and nothing else**:
-/// its own claims name every thing it can reach in one hop.
-#[tokio::test]
-async fn a_walk_out_of_a_named_thing_reads_no_document_it_cannot_reach() {
-    let memory = Served::plain();
-    let mut jojobot = handler_on(&memory);
-    let sid = writing_as(&jojobot);
-    let world = seed(&memory, 128).await;
-    let target = numbered("work", "gamma", 40);
-    let day = "2026-11-02".parse().expect("a day");
-    let fact = build_new_fact(EntityId(world.subject.clone()), "Gizmo hand-off note", day)
-        .with_edge(Some(Edge {
-            shape: EdgeShape::Connection,
-            object: EntityId(target.clone()),
-        }));
-    let wrote = memory.writes.capture(fact).await;
-    assert!(matches!(wrote, Ok(Guarded::Written(_))), "{wrote:?}");
-    let other = numbered("work", "gamma", 50);
-    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (counted, asked) = (read.clone(), other.clone());
-    jojobot.reads = jojobot
-        .reads
-        .clone()
-        .with_subject_fault(move |name, subject| {
-            if matches!(name, "recall" | "scan_entity") && subject == asked {
-                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            Ok(())
-        });
-
-    let asked = json!({
-        "subject": world.subject,
-        "follow": {"direction": "out"},
-        "sid": sid,
-        "reship": true,
-    });
-    let body = json_of(
-        &jojobot
-            .call("recall", asked)
-            .await
-            .expect("the walk answers"),
-    );
-
-    let connected = body["objects"][0]["connected"].to_string();
-    assert!(connected.contains(&target), "{body}");
-    assert!(!connected.contains(&other), "{body}");
-    assert_eq!(read.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

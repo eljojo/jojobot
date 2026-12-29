@@ -3090,7 +3090,7 @@ async fn a_supplied_record_does_not_refuse_a_write_that_walks_the_chart() {
     make_bot(&jojobot, "otto").await;
     // The case is not vacuous: the listing holds a record the build supplies, and the
     // answer for its fields is the one the guard meets.
-    let listed = jojobot.reads.list_entities(None).expect("listing");
+    let listed = jojobot.reads.list_entities(None);
     let supplied: Vec<_> = listed.iter().filter(|e| e.badge.is_none()).collect();
     assert!(!supplied.is_empty(), "the listing holds a supplied record");
     for record in &supplied {
