@@ -41,7 +41,7 @@ impl Shown<'_> {
     /// it waits for no room.
     pub(super) fn said(&self, total: usize, saving: &TokenSaving) -> (Value, Vec<Layer>) {
         let query = self.query;
-        let no_mail = self.no_mail();
+        let (no_mail, no_runs) = (self.no_mail(), self.no_runs());
         let by_event = query.clock == Some(RankClock::HappenedAt);
         let mut core = json!({
             "total": total,
@@ -52,7 +52,7 @@ impl Shown<'_> {
                 "searched": no_mail.is_none(),
                 "not_searched": no_mail.is_none().then_some(MAIL_NEVER_SEARCHED),
             },
-            "sessions": { "searched": query.asked_by.is_some() },
+            "sessions": { "searched": no_runs.is_none() },
         });
         let recovery = recovery(saving);
         let corpus = if query.include_history {
@@ -60,7 +60,6 @@ impl Shown<'_> {
         } else {
             CURRENT_WORDINGS
         };
-        let no_runs = query.asked_by.is_none().then_some(NO_SID_NO_RUNS);
         let looked_at = [
             ("mail", no_mail),
             ("sessions", no_runs),
@@ -199,6 +198,22 @@ impl Shown<'_> {
         parts.map(|(_, part)| part).collect()
     }
 
+    /// Why this search reached no past run: the first reason that holds.
+    fn no_runs(&self) -> Option<&'static str> {
+        let query = self.query;
+        let reasons = [
+            (query.asked_by.is_none(), NO_SID_NO_RUNS),
+            (query.is_fact_scoped(), RUNS_ARE_NO_CLAIM),
+            (matches!(query.typed, Some((_, true))), RUNS_FIT_NO_TYPE),
+            (query.typed.is_some(), RUNS_HAVE_NO_KEYS),
+            (query.kind.is_some(), RUNS_HAVE_NO_KIND),
+        ];
+        reasons
+            .into_iter()
+            .find(|(holds, _)| *holds)
+            .map(|(_, reason)| reason)
+    }
+
     /// Why this search reached no mail: the first reason that holds.
     fn no_mail(&self) -> Option<&'static str> {
         let query = self.query;
@@ -227,6 +242,15 @@ const NO_SID_NO_MAIL: &str = "mail was not searched, because this call sent no s
     is asking and there is no mail it may see. Send the sid that start_here returns.";
 const NO_SID_NO_RUNS: &str = "past runs were not searched, because this call sent no sid, and a \
     search reads only the runs of the bot that asks. Send the sid that start_here returns.";
+const RUNS_ARE_NO_CLAIM: &str = "past runs were not searched, because this query filters on a \
+    property only a fact has (status, provenance, standing, subject or edge), and a run is no \
+    fact. Drop the filter to search past runs too.";
+const RUNS_HAVE_NO_KEYS: &str = "past runs were not searched, because this query names a type \
+    with answers_type, and a run carries no keys. Drop answers_type to search past runs too.";
+const RUNS_FIT_NO_TYPE: &str = "past runs were not searched, because this query names a type \
+    with fits_type, and a run carries no keys. Drop fits_type to search past runs too.";
+const RUNS_HAVE_NO_KIND: &str = "past runs were not searched, because this query narrows to one \
+    entity kind, and a run belongs to no entity. Drop `kind` to search past runs too.";
 const MAIL_IS_NO_CLAIM: &str = "this query filters on a property only a fact has (status, \
     provenance, standing, subject or edge), so it is a question about facts — messages, entities \
     and prose are all out of it.";

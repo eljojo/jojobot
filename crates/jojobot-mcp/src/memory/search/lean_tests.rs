@@ -993,3 +993,24 @@ async fn a_search_with_no_sid_says_it_searched_no_mail_and_no_run() {
         assert!(with[part]["note"].is_null(), "{with}");
     }
 }
+
+/// **A search narrowed away from past runs says it read none, and names the argument.** A run
+/// is no claim, carries no keys and has no kind, so each of these reaches no run.
+#[tokio::test]
+async fn a_search_narrowed_away_from_past_runs_says_it_read_none() {
+    let jojobot = handler_shipped();
+    let sid = writing_as(&jojobot);
+    for (argument, value) in [
+        ("status", "active"),
+        ("answers_type", "trip"),
+        ("fits_type", "trip"),
+        ("kind", "person"),
+    ] {
+        let mut asked = json!({"query": "damper", "sid": sid.clone()});
+        asked[argument] = json!(value);
+        let answer = answer_args(&jojobot, with_args(search_args(), asked)).await;
+        assert_eq!(answer["sessions"]["searched"], false, "{answer}");
+        let said = answer["sessions"]["note"].as_str().unwrap_or_default();
+        assert!(said.contains(argument), "{answer}");
+    }
+}
