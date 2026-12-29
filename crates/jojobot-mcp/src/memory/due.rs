@@ -3,130 +3,51 @@
 use super::written::{Landed, SentKeys};
 use super::*;
 use crate::answer::compose::Layer;
-use jojobot_domain::attention;
+use jojobot_domain::attention::{self, FallsDue};
 
-/// **Which keys make a thing fall due, in words**, built from the carriers so a
-/// carrier added later is named with no edit here.
+/// Keys in words: each as code, the last one behind `last`.
+fn named(keys: &[&str], last: &str) -> String {
+    match keys.split_last() {
+        None => String::new(),
+        Some((only, [])) => format!("`{only}`"),
+        Some((tail, rest)) => format!("`{}` {last} `{tail}`", rest.join("`, `")),
+    }
+}
+
+/// **Which keys make a thing fall due, in words**, built from the keys the owed read asks, and
+/// from the kinds and the word that finish a piece of work.
 ///
-/// A carrier whose interface is one key is a date that is the day itself, and
-/// those are named together. A carrier of several keys sets the day from all of
-/// them, and each group is named as a group. The last sentence says what every
-/// other key is, because the whole text exists for the model that reads "a key
+/// **The bag is named in the first sentence**: a key sent under `fields` stays on its claim and
+/// moves nothing, so a caller told which keys act has to be told where they act. The last sentence
+/// says what every other key is, because the whole text exists for the model that reads "a key
 /// you invent is kept" and takes it to mean the key will be acted on.
-///
-/// Empty when there are no carriers: a sentence about no keys would teach
-/// nothing, and a caller that asks for one must not publish a stub.
-pub(crate) fn what_makes_a_thing_fall_due(carriers: &[&dyn attention::Carrier]) -> String {
-    fn named(keys: &[String], last: &str) -> String {
-        let quoted: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
-        match quoted.split_last() {
-            None => String::new(),
-            Some((only, [])) => only.clone(),
-            Some((tail, rest)) => format!("{} {last} {tail}", rest.join(", ")),
-        }
-    }
-    let groups = attention::due_key_groups(carriers);
-    if groups.iter().all(Vec::is_empty) {
-        return String::new();
-    }
-    // **A word a carrier reads beside its keys**, named where the keys are, so a
-    // caller is told which word acts on which thing: `ended` beside a date, and
-    // `outcome` beside a loop's schedule. A word that is the carrier's way to end
-    // ends it; any other changes it.
-    let reads = attention::due_group_reads(carriers);
-    let beside = |words: Vec<(String, bool)>, one: &str| -> String {
-        let mut shown: Vec<(String, bool)> = Vec::new();
-        for (word, ends) in words {
-            if !shown.iter().any(|(seen, _)| *seen == word) {
-                shown.push((word, ends));
-            }
-        }
-        shown
-            .iter()
-            .map(|(word, ends)| {
-                format!(
-                    "; `{word}` beside {one} {} it",
-                    if *ends { "ends" } else { "changes" }
-                )
-            })
-            .collect()
-    };
-    let dates: Vec<String> = groups
-        .iter()
-        .filter(|group| group.len() == 1)
-        .flatten()
-        .cloned()
-        .collect();
-    let mut sentences: Vec<String> = Vec::new();
-    if !dates.is_empty() {
-        // **The bag is named in the first sentence**: a key sent under `fields`
-        // stays on its claim and moves nothing, so a caller told which keys act
-        // has to be told where they act.
-        let single_reads: Vec<(String, bool)> = groups
-            .iter()
-            .zip(&reads)
-            .filter(|(group, _)| group.len() == 1)
-            .flat_map(|(_, words)| words.clone())
-            .collect();
-        sentences.push(format!(
-            "A date under {} in `sets` makes a thing fall due on that day{}.",
-            named(&dates, "or"),
-            beside(single_reads, "one"),
-        ));
-    }
-    for (group, words) in groups
-        .iter()
-        .zip(&reads)
-        .filter(|(group, _)| group.len() > 1)
-    {
-        sentences.push(format!(
-            "{} together set when a thing falls due{}.",
-            named(group, "and"),
-            beside(words.clone(), "them"),
-        ));
-    }
-    // **A finished piece of work is not owed**, so `status` on those kinds acts
-    // on what is owed. The kinds and the word come from the shipped kinds, the
-    // same source the owed read asks.
-    let finishing: Vec<String> = jojobot_domain::memory::kinds::finishing_kinds()
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    if !finishing.is_empty() {
-        sentences.push(format!(
-            "A {} whose `{}` is `{}` is not owed, and its dates stay on it.",
-            named(&finishing, "or"),
-            jojobot_domain::memory::kinds::STATUS,
-            jojobot_domain::memory::kinds::FINISHED,
-        ));
-    }
-    sentences.push(
-        "Every other key is kept as written and acts on nothing: it never makes a thing fall \
-         due or appear in what is owed."
-            .to_string(),
-    );
-    sentences.join(" ")
+pub(crate) fn what_makes_a_thing_fall_due() -> String {
+    use jojobot_domain::memory::kinds::{FINISHED, STATUS, finishing_kinds};
+    let days = attention::NAMED_DAYS.each_ref().map(|day| day.key);
+    format!(
+        "A date under {} in `sets` makes a thing fall due on that day; `{}` beside one ends it. {} \
+         together set when a thing falls due; `{}` beside them changes it. A {} whose `{STATUS}` \
+         is `{FINISHED}` is not owed, and its dates stay on it. Every other key is kept as written \
+         and acts on nothing: it never makes a thing fall due or appear in what is owed.",
+        named(&days, "or"),
+        attention::ENDED,
+        named(&attention::SCHEDULE_KEYS, "and"),
+        attention::OUTCOME,
+        named(&finishing_kinds(), "or"),
+    )
 }
 
 /// **The keys that describe their own claim, named for the model writing one.**
 /// They never fold onto the thing the claim is about, so the sentence also says
 /// how to read them back and how to find a claim by them. The names come from
 /// the shipped `record-labels` type, so a seventh is named with no edit.
-///
-/// Empty when there are none: a sentence about no keys would teach nothing.
-pub(crate) fn what_describes_its_claim(keys: &[String]) -> String {
-    let quoted: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
-    let Some((tail, rest)) = quoted.split_last() else {
-        return String::new();
-    };
-    let named = if rest.is_empty() {
-        tail.clone()
-    } else {
-        format!("{} and {tail}", rest.join(", "))
-    };
+pub(crate) fn what_describes_its_claim() -> String {
+    let keys = crate::seed::describing_keys();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     format!(
-        "{named} describe their own claim and never fold onto the thing: read them back with \
-         `facts: true`, and find by them with a `fields` filter with `scope: record`."
+        "{} describe their own claim and never fold onto the thing: read them back with \
+         `facts: true`, and find by them with a `fields` filter with `scope: record`.",
+        named(&keys, "and"),
     )
 }
 
@@ -220,7 +141,8 @@ impl Jojobot {
     /// **The keys a thing of this subject's kind, or a carrier, reads off the
     /// thing**: the keys its kind declares, and the keys that make it fall due.
     fn keys_read_off_a_thing(&self, subject: &EntityId) -> std::collections::BTreeSet<String> {
-        let mut keys = attention::read_keys(&attention::carriers());
+        let mut keys: std::collections::BTreeSet<String> =
+            attention::read_keys().into_iter().map(Into::into).collect();
         let of_kind = subject.kind();
         let of_kind = of_kind.map(|kind| jojobot_domain::memory::kinds::keys_of(kind.as_token()));
         keys.extend(of_kind.into_iter().flatten().map(|field| field.key));
@@ -238,7 +160,7 @@ impl Jojobot {
     /// `sent` and `cleared` are what the CALLER sent, taken before jojobot adds
     /// its own computed copy.
     ///
-    /// **A clear is let through when no carrier answers for the thing.** The
+    /// **A clear is let through when nothing makes the thing fall due.** The
     /// refusal tells the caller to clear the key the moment came from, and a
     /// thing holding a `due_on` with no such key has none to clear: the stored
     /// moment is a leftover of a write the deployed code once allowed, and the
@@ -259,23 +181,14 @@ impl Jojobot {
         if !writes && !cleared.iter().any(|k| k.trim() == key) {
             return None;
         }
-        let carriers = attention::carriers();
-        if !writes
-            && !carriers
-                .iter()
-                .any(|carrier| carrier.interface().matched_by(&held).is_some())
-        {
+        if !writes && attention::falls_due(&held).is_none() {
             return None;
         }
-        // **The carrier that answers for what the thing holds once this write
-        // lands**, so the way out named is the one that works for it.
+        // **What makes the thing fall due once this write lands**, so the way out
+        // named is the one that works for it.
         let mut projected = held;
         projected.extend(sent.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let ending = carriers
-            .iter()
-            .find(|carrier| carrier.interface().matched_by(&projected).is_some())
-            .and_then(|carrier| carrier.ending());
-        let setting = attention::due_keys(&carriers);
+        let setting: Vec<&str> = attention::due_keys().collect();
         let finished = if jojobot_domain::memory::kinds::holds_columns(subject.kind_token()) {
             format!(
                 " If the work is finished, set `{}` to `{}`: it keeps its dates and stops \
@@ -286,24 +199,23 @@ impl Jojobot {
         } else {
             String::new()
         };
-        let way_out = match ending {
+        let ended = attention::ENDED;
+        let way_out = match attention::falls_due(&projected) {
             // **The day is optional, so both routes work and only one keeps it.**
             // Ending is named first, because clearing the source erases the date.
-            Some(ending) if ending.any_word => format!(
-                "To end the owing and keep the day, write '{}' with a word saying how it \
+            Some(FallsDue::On(day)) if day.optional => format!(
+                "To end the owing and keep the day, write '{ended}' with a word saying how it \
                  ended, for example {}: the day stays on the thing and jojobot removes '{key}' \
                  with it. To remove it and erase the day too, clear the one it came from, and \
                  jojobot removes '{key}' with it.",
-                ending.key,
-                ending.words.join(", "),
+                day.ends.join(", "),
             ),
-            Some(ending) => format!(
-                "To remove it, write '{}' as one of {}: this one keeps its day, so ending it is \
-                 how it stops falling due, and jojobot removes '{key}' with it.",
-                ending.key,
-                ending.words.join(", "),
+            Some(FallsDue::On(day)) => format!(
+                "To remove it, write '{ended}' as one of {}: this one keeps its day, so ending it \
+                 is how it stops falling due, and jojobot removes '{key}' with it.",
+                day.ends.join(", "),
             ),
-            None => format!(
+            _ => format!(
                 "To remove it, clear the one it came from, and jojobot removes '{key}' with it."
             ),
         };
@@ -326,7 +238,6 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::with_args;
-    use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -389,8 +300,6 @@ mod tests {
         };
         let today = "2026-09-01".parse().unwrap();
         let replacement = "2026-10-01".parse().unwrap();
-        let shipped = attention::shipped();
-        let carriers: Vec<&dyn attention::Carrier> = shipped.iter().map(AsRef::as_ref).collect();
         let mut failures = Vec::new();
         for (source, due, held) in [
             (
@@ -424,7 +333,6 @@ mod tests {
             let moved = |incoming: &BTreeMap<String, String>, cleared: &[String]| {
                 attention::day_held_after(
                     "thing",
-                    &carriers,
                     &before,
                     &projected_due_fields(&held, incoming, cleared),
                     &BTreeMap::new(),
@@ -471,15 +379,12 @@ mod tests {
 
     /// **The text says which word acts beside which keys.** `ended` is named
     /// beside the dates it ends, `outcome` beside the loop's schedule, and a
-    /// word that is not the carrier's way to end is not said to end it. A
+    /// word that does not end a thing is not said to end it. A
     /// generator that listed the words together would name both and pass a
     /// bare containment check, so the position is read.
     #[test]
     fn each_word_is_named_beside_the_keys_it_acts_with() {
-        let shipped = attention::shipped();
-        let carriers: Vec<&dyn attention::Carrier> =
-            shipped.iter().map(std::convert::AsRef::as_ref).collect();
-        let text = what_makes_a_thing_fall_due(&carriers);
+        let text = what_makes_a_thing_fall_due();
         let at = |needle: &str| {
             text.find(needle)
                 .unwrap_or_else(|| panic!("{needle}: {text}"))
@@ -496,60 +401,6 @@ mod tests {
         );
     }
 
-    /// A carrier the build does not ship, with one date key of its own.
-    struct Pledges;
-
-    impl attention::Carrier for Pledges {
-        fn interface(&self) -> DeclaredType {
-            DeclaredType::new("pledged", vec![Field::new("pledged_for", ValueType::Date)])
-        }
-        fn due(&self, _: &BTreeMap<String, String>) -> attention::Due {
-            attention::Due::Never
-        }
-    }
-
-    /// **A carrier added later is named with no edit to the text.**
-    ///
-    /// The shipped carriers are named, the carrier the build does not ship is
-    /// named beside them, and a build with no carriers publishes nothing rather
-    /// than a sentence about no keys. Both halves, so a generator that ignored
-    /// its input and one that typed the shipped keys each fail.
-    #[test]
-    fn a_carrier_added_later_is_named_with_no_edit() {
-        let shipped = attention::shipped();
-        let mut carriers: Vec<&dyn attention::Carrier> =
-            shipped.iter().map(std::convert::AsRef::as_ref).collect();
-        let without = what_makes_a_thing_fall_due(&carriers);
-        assert!(
-            !without.is_empty() && !without.contains("`pledged_for`"),
-            "the shipped carriers alone name the shipped keys and no other: {without}",
-        );
-        carriers.push(&Pledges);
-        let with = what_makes_a_thing_fall_due(&carriers);
-        assert!(
-            with.contains("`pledged_for`"),
-            "a carrier added to the list is named in the text built from it: {with}",
-        );
-        for key in attention::due_keys(&carriers) {
-            assert!(
-                with.contains(&format!("`{key}`")),
-                "`{key}` is named: {with}"
-            );
-        }
-        // **The keys that change what is owed without setting a day are named
-        // too**, from the carriers and not typed here.
-        for key in ["ended", "outcome"] {
-            assert!(
-                with.contains(&format!("`{key}`")) && without.contains(&format!("`{key}`")),
-                "`{key}` changes what is owed, so the text names it: {with}",
-            );
-        }
-        assert_eq!(
-            what_makes_a_thing_fall_due(&[]),
-            "",
-            "no carriers, no sentence",
-        );
-    }
     #[tokio::test]
     async fn a_hand_written_due_moment_names_the_ending_for_its_kind() {
         let jojobot = crate::harness::handler();
@@ -582,6 +433,9 @@ mod tests {
             assert!(text.contains(key), "{text}");
             assert_eq!(text.contains("done"), finished, "{text}");
             assert!(text.contains("'ended'"), "{text}");
+            // A promise keeps its day, so clearing the day is offered for the others alone.
+            let clears = text.contains("clear the one it came from");
+            assert_eq!(clears, key != "promised_by", "{text}");
         }
     }
 

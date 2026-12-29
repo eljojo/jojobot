@@ -252,9 +252,7 @@ pub fn key_never_granted(key: &str) -> Option<&'static str> {
     {
         return Some("a key that labels a record");
     }
-    if crate::attention::due_keys(&crate::attention::carriers())
-        .iter()
-        .any(|k| k == key)
+    if crate::attention::due_keys().any(|due| due == key)
         || crate::attention::COMPUTED_KEYS.contains(&key)
         || key == crate::attention::ENDED
         || key == crate::attention::REGARDING

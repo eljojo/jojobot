@@ -95,13 +95,7 @@ const SENT_CONTINUATION: Pin = Pin::new(
 #[test]
 fn the_falls_due_paragraph_is_on_sets_and_says_so() {
     let tools = Jojobot::tool_router().list_all();
-    let carriers = jojobot_domain::attention::shipped();
-    let key = carriers
-        .iter()
-        .flat_map(|carrier| carrier.interface().fields)
-        .map(|field| field.key)
-        .next()
-        .expect("a carrier reads a key");
+    let key = jojobot_domain::attention::RUNS_OUT;
     for verb in ["capture", "update_fact"] {
         let tool = tools
             .iter()

@@ -245,7 +245,6 @@ async fn the_stored_due_moment_is_jojobots_and_a_promise_keeps_the_operators_wor
 /// is no longer owed, and the owed read says so.
 #[tokio::test]
 async fn a_promises_refusal_names_ended_and_ending_it_stops_it_falling_due() {
-    use jojobot_domain::attention::PromiseEnd;
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:ned-flanders", "Ned").await;
     s.add_under(
@@ -287,7 +286,7 @@ async fn a_promises_refusal_names_ended_and_ending_it_stops_it_falling_due() {
     // ── following it ends the promise, which keeps its day ──────────────────
     s.call(
         "update_fact",
-        json!({"address": address, "sets": {"ended": PromiseEnd::Delivered.as_token()}}),
+        json!({"address": address, "sets": {"ended": "delivered"}}),
     )
     .await;
     let held = s.recall("promise:return-the-wrench").await;

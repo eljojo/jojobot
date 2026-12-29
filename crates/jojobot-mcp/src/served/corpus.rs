@@ -571,7 +571,7 @@ pub(crate) async fn documents() -> Vec<(&'static str, Doc)> {
         Origin::Instructions,
         "Server instructions",
         "The instructions the server sends a client when it connects, with the keys that make a \
-         thing fall due built from the shipped carriers.",
+         thing fall due built from the keys the owed read asks.",
     );
     instructions_file.text(
         2,

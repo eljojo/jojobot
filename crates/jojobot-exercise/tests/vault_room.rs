@@ -1533,7 +1533,7 @@ async fn later_december(room: &Surface, sid: &str) {
     // The address has to be looked up: the piano's cadence was set by the
     // room's own furniture record, never by this driver.
     // **Dropping a loop means carrying NONE of the schedule interface, not
-    // clearing one key of it.** `Rhythms::interface` matches on any of
+    // clearing one key of it.** A thing is a loop when it holds any of
     // `cadence_days`/`advances_from`/`counts_from`; clearing only the first
     // leaves the thing "half-built" — matched, but `schedule_of` fails to
     // read it — which reads as `Due::Unreadable`, loudly OVERDUE, worse than

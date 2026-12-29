@@ -299,10 +299,7 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         "promise" => vec![
             Field::required(crate::attention::PROMISED_BY, ValueType::Date),
             Field::new(crate::attention::REGARDING, ValueType::Reference),
-            Field::one_of(
-                crate::attention::ENDED,
-                crate::attention::PromiseEnd::ALL.map(crate::attention::PromiseEnd::as_token),
-            ),
+            Field::one_of(crate::attention::ENDED, crate::attention::PROMISE_ENDS),
             needs_key(),
         ],
         // **Who a bot reports to**, the handle of its manager. A handle held in
@@ -870,7 +867,7 @@ mod tests {
 
     /// **The loop kind declares the day a snooze lasts until, as a date.** The
     /// kind is what licenses an ordering on it, so *which loops are put off
-    /// past the 20th* can be asked, and the key is one the loop carrier reads.
+    /// past the 20th* can be asked, and the key is one a loop's schedule reads.
     /// Optional: most loops are never snoozed.
     #[test]
     fn the_rhythm_kind_declares_the_snooze_day_as_an_optional_date() {

@@ -213,7 +213,7 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
 /// which says the read understands the key and the negative is no accident.
 #[test]
 fn a_deadline_written_as_an_own_field_does_not_make_the_thing_owed() {
-    use crate::attention::{RUNS_OUT, owed, shipped};
+    use crate::attention::{RUNS_OUT, owed};
 
     let mut state = shipped_state();
     for event in thing("thing:alpha") {
@@ -229,23 +229,20 @@ fn a_deadline_written_as_an_own_field_does_not_make_the_thing_owed() {
     applied(&mut state, events);
 
     let after = jiff::civil::date(2026, 6, 2);
-    let carriers = shipped();
-    let carriers: Vec<&dyn crate::attention::Carrier> =
-        carriers.iter().map(|carrier| carrier.as_ref()).collect();
     assert_eq!(
         state.fact(&record("new")).expect("the claim reads").fields[RUNS_OUT],
         "2026-06-01",
         "the claim keeps the deadline it was written with"
     );
     assert!(
-        owed(&carriers, &pairs(&[(RUNS_OUT, "2026-06-01")])).owed_on(after),
+        owed(&pairs(&[(RUNS_OUT, "2026-06-01")])).owed_on(after),
         "the owed read understands the key, so the answer below means something"
     );
     // The fold a read serves: the held fold under the State's own declarations.
     let declared = state.declared_types_shared();
     let folded = state.fields_served(&object("thing:alpha"), &declared);
     assert!(
-        !owed(&carriers, &folded).owed_on(after),
+        !owed(&folded).owed_on(after),
         "a thing is owed because one claim about it carries a deadline: {folded:?}"
     );
 }

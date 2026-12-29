@@ -5,7 +5,7 @@
 //! kind with no columns (promise, rhythm, thread).
 
 use super::kinds::{self, STATUS};
-use crate::attention::{self, Carrier};
+use crate::attention;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum Completion {
     Open,
     /// The status word maps to no shipped word, so it is not finished.
     UnmappedStatus(String),
-    /// No status and no carrier can ever finish it.
+    /// No status and no ending word can ever finish it.
     Never,
 }
 
@@ -35,16 +35,6 @@ pub fn completion(
     fields: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
 ) -> Completion {
-    completion_with(kind, fields, instance, &attention::carriers())
-}
-
-/// Over a caller's own carriers.
-pub fn completion_with(
-    kind: &str,
-    fields: &BTreeMap<String, String>,
-    instance: &BTreeMap<String, String>,
-    carriers: &[&dyn Carrier],
-) -> Completion {
     if kinds::holds_columns(kind) {
         if status_met(kind, fields, instance) {
             return Completion::Met;
@@ -56,7 +46,7 @@ pub fn completion_with(
             _ => Completion::Open,
         };
     }
-    match attention::ending_held(carriers, fields) {
+    match attention::ending_held(fields) {
         Some(true) => Completion::Met,
         Some(false) => Completion::Open,
         None => Completion::Never,

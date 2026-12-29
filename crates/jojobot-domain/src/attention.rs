@@ -33,12 +33,10 @@
 //! handed.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use jiff::civil::Date;
 
-use crate::memory::completion::{self, Completion, completion_with};
-use crate::memory::types;
+use crate::memory::completion::{self, Completion, completion};
 
 #[cfg(any(test, feature = "testing"))]
 mod testing;
@@ -104,13 +102,13 @@ pub const LAST_CHECK_IN: &str = "last_check_in";
 /// apart afterwards.
 pub const OUTCOME: &str = "outcome";
 
-/// **The day this carrier's thing is next due, computed once and stored** —
+/// **The day a thing is next due, computed once and stored** —
 /// never read arithmetic-first. A read trusts this key exactly as it trusts
 /// any other; the arithmetic that keeps it current runs at write time, on
-/// whichever write touched a key a carrier's [`Carrier::interface`] names.
+/// whichever write touched one of the [`read_keys`].
 /// See [`day_held_after`].
 ///
-/// **Holds a date while the carrier's own answer is [`Due::On`], and the day of
+/// **Holds a date while [`owed`] answers [`Due::On`], and the day of
 /// the write that left it unreadable while the answer is [`Due::Unreadable`].**
 /// A thing that is owed and cannot say when is late from the day it became so,
 /// and the owed read selects on this key alone, so a thing without it would never
@@ -577,12 +575,12 @@ fn read<T>(
     parse(held).ok_or_else(|| refuse(Some(held)))
 }
 
-/// **When one of these falls due, as this carrier computes it.**
+/// **When a thing falls due.**
 ///
 /// Three answers rather than two, and the third is the whole reason this is not
 /// a boolean. A thing that carries no due moment at all is not late — it is
-/// simply not that sort of thing, or not yet. A thing whose carrier says it
-/// SHOULD have one and cannot compute it is late and loud, because the
+/// simply not that sort of thing, or not yet. A thing that SHOULD have one and
+/// cannot say what it is is late and loud, because the
 /// alternative is a half-built loop that surfaces at no read ever and is never
 /// heard from again.
 ///
@@ -601,8 +599,8 @@ fn read<T>(
 /// before a cycle could possibly have elapsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Due {
-    /// **Nothing here falls due.** The thing carries none of what this carrier
-    /// computes a due moment from, so there is nothing to be late about.
+    /// **Nothing here falls due.** The thing carries none of the keys a due
+    /// moment comes from, so there is nothing to be late about.
     Never,
     /// The day it fell or falls due.
     On(Date),
@@ -663,250 +661,26 @@ impl Due {
     }
 }
 
-/// **How a SORT of thing says when one of its things falls due.**
-///
-/// The read asks what is owed and compares a moment to a day; it never knows
-/// how any particular sort of thing computes that moment. A loop's is its
-/// schedule; the next carrier's will be something else, and it lands by
-/// answering here rather than by the read growing a branch.
-///
-/// **Found by what a thing carries, never by its kind.** A carrier names a
-/// structural interface — the same [`types::DeclaredType`] shape
-/// `answers_type` already matches things against — rather than a kind token,
-/// so a thing of a kind this file has never heard of is still this carrier's
-/// business the moment its fields answer the interface. One matcher serves
-/// both questions (rule 51); a kind is what a write is refused for holding
-/// too little of, and a carrier's interface refuses nothing.
-pub trait Carrier: Send + Sync {
-    /// **The keys that make a thing this carrier's business.** Structural:
-    /// nothing here is asked what kind produced the fields, only what they
-    /// hold. See [`types::DeclaredType::matched_by`].
-    fn interface(&self) -> types::DeclaredType;
-    /// **Keys this carrier's answer reads that do not make a thing its
-    /// business.** A write naming one of them can move the due moment, so the
-    /// mover watches them beside the interface's own keys. They stay out of the
-    /// interface because that is what a thing is FOUND by: a key as common as
-    /// `outcome` there would make any thing carrying it a loop, and loudly
-    /// late. None by default.
-    fn also_reads(&self) -> &'static [&'static str] {
-        &[]
-    }
-    /// When this thing falls due, read off what it holds.
-    fn due(&self, fields: &BTreeMap<String, String>) -> Due;
-    /// **Whether the day [`Carrier::due`] answers is jojobot's own arithmetic.**
-    /// A carrier that copies a date the caller wrote answers `false`, so a
-    /// record carrying that date stays the caller's word. One that works the
-    /// day out from other keys answers `true`, and the record carrying it is a
-    /// derivation. `false` by default.
-    fn derives_due(&self) -> bool {
-        false
-    }
-    /// **The key that stops a thing falling due while it keeps its day**, and
-    /// the words it holds. A carrier whose day is required by its kind cannot
-    /// be told to forget it, so ending is the way out. None by default.
-    fn ending(&self) -> Option<Ending> {
-        None
-    }
-    /// **Why [`Carrier::due`] answers [`Due::Unreadable`]** for these fields,
-    /// when the carrier can say. None by default, and None for a thing it can
-    /// read.
-    fn unreadable_because(&self, _fields: &BTreeMap<String, String>) -> Option<Unreadable> {
-        None
-    }
-}
-
-/// **Why a carrier cannot say when a thing falls due**: the keys of its schedule
-/// the thing does not hold, and the keys it holds that will not parse.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Unreadable {
-    /// Keys the schedule needs and the thing does not hold.
-    pub lacks: Vec<&'static str>,
-    /// Keys the thing holds that the schedule cannot read.
-    pub will_not_parse: Vec<&'static str>,
-}
-
-/// **How a thing stops falling due without losing its day.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ending {
-    /// The key to write.
-    pub key: &'static str,
-    /// The words it holds.
-    pub words: Vec<&'static str>,
-    /// **Whether any word ends it.** `false` for a carrier whose key holds one of
-    /// `words` and whose day its kind requires, so ending is the only way out.
-    /// `true` for a carrier whose day is optional: `words` are then examples, and
-    /// clearing the source of the day is a second way out that erases the date.
-    pub any_word: bool,
-}
-
-/// **The loop carrier**: a rhythm falls due a cadence after the date its cycle
-/// counts from.
-pub struct Rhythms;
-
-impl Carrier for Rhythms {
-    /// **A loop's due day is a cadence after a basis**, worked out by jojobot
-    /// from keys that are not themselves a day anyone said.
-    fn derives_due(&self) -> bool {
-        true
-    }
-
-    /// **A cadence, a policy and a basis — none of them required here.** A
-    /// thing holding any one of the three is this carrier's business; which
-    /// of them it is missing, and whether that is a defect or simply not yet
-    /// opened, is [`Rhythms::due`]'s question, not this interface's.
-    fn interface(&self) -> types::DeclaredType {
-        types::DeclaredType::new(
-            "is-due",
-            vec![
-                types::Field::new(CADENCE_DAYS, types::ValueType::Number),
-                types::Field::new(RRULE, types::ValueType::Text),
-                types::Field::one_of(ADVANCES_FROM, AdvancesFrom::ALL.map(AdvancesFrom::as_token)),
-                types::Field::new(COUNTS_FROM, types::ValueType::Date),
-                types::Field::new(ANCHORED_ON, types::ValueType::Date),
-                types::Field::new(SNOOZED_UNTIL, types::ValueType::Date),
-            ],
-        )
-    }
-
-    /// **The outcome decides whether a held snooze day counts**, so a write
-    /// that changes only the outcome can move the due moment.
-    fn also_reads(&self) -> &'static [&'static str] {
-        &[OUTCOME]
-    }
-
-    /// **A loop carrying none of the schedule is not late.** It is a loop
-    /// somebody wrote down and has not put a schedule on — the fern, watered
-    /// when it looks dry — and nagging it would be inventing a promise nobody
-    /// made. A loop carrying SOME of the schedule is the half-built one, and
-    /// that is the case the loud answer exists for — unless the only thing
-    /// missing is the basis itself, which is the shape a declared, never
-    /// checked-in loop takes and not a defect. See [`Due::NotYetOpened`].
-    ///
-    /// **Never reached over none of the schedule** — [`owed`] screens that
-    /// through [`Carrier::interface`] before calling here, so this is the
-    /// half-built and the whole-built cases only.
-    fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        match schedule_of(fields) {
-            Ok(schedule) => Due::On(schedule.due_on()),
-            // **The one key a check-in derives, and only when nobody wrote
-            // it.** The same distinction `opens_the_loop` draws: a basis that
-            // is present and unreadable is a value to correct, not one this
-            // reads as merely unopened.
-            Err(why) if why.key == COUNTS_FROM && why.held.is_none() => Due::NotYetOpened,
-            Err(_) => Due::Unreadable,
-        }
-    }
-
-    /// **The keys a loop lacks or holds unreadably**, each of the three the
-    /// schedule needs asked on its own so the answer is every one and not only
-    /// the first. A held snooze day that will not parse is named too, when it
-    /// is the only thing in the way.
-    fn unreadable_because(&self, fields: &BTreeMap<String, String>) -> Option<Unreadable> {
-        if !matches!(self.due(fields), Due::Unreadable) {
-            return None;
-        }
-        let mut why = Unreadable::default();
-        let mut note = |failed: Result<(), NotSchedulable>| {
-            if let Err(not) = failed {
-                if not.held.is_none() {
-                    why.lacks.push(not.key);
-                } else {
-                    why.will_not_parse.push(not.key);
-                }
-            }
-        };
-        // The schedule stops at the first key it cannot read, and a loop with no
-        // cadence usually lacks its basis as well: the basis is asked on its own
-        // so the answer is every key and not only the first.
-        let first = schedule_of(fields).map(|_| ());
-        let stopped_at = first.as_ref().err().map(|not| not.key);
-        note(first);
-        if stopped_at != Some(COUNTS_FROM) {
-            note(read(fields, COUNTS_FROM, &[], |held| held.parse::<Date>().ok()).map(|_| ()));
-        }
-        if why.lacks.is_empty()
-            && why.will_not_parse.is_empty()
-            && let Err(not) = schedule_of(fields)
-        {
-            why.will_not_parse.push(not.key);
-        }
-        Some(why)
-    }
-}
+/// **The keys of a loop's schedule.** A thing that holds any one of them is a loop: which of them
+/// it lacks, and whether that is a defect or a loop that no check-in opened yet, is [`owed`]'s
+/// question.
+pub const SCHEDULE_KEYS: [&str; 6] = [
+    CADENCE_DAYS,
+    RRULE,
+    ADVANCES_FROM,
+    COUNTS_FROM,
+    ANCHORED_ON,
+    SNOOZED_UNTIL,
+];
 
 /// **The day a thing runs out** — a supply, a subscription, a membership,
 /// whatever a caller names it on. One key, one date: there is no cadence and
 /// no policy here, because running out is not a loop that repeats on its own.
 pub const RUNS_OUT: &str = "runs_out";
 
-/// **The runs-out carrier**: a thing falls due the day it names as the day it
-/// runs out.
-pub struct RunsOut;
-
-impl Carrier for RunsOut {
-    fn interface(&self) -> types::DeclaredType {
-        types::DeclaredType::new(
-            "runs-out",
-            vec![types::Field::new(RUNS_OUT, types::ValueType::Date)],
-        )
-    }
-
-    /// **How it ended decides whether the day still counts**, so a write that
-    /// names only that can move the due moment.
-    fn also_reads(&self) -> &'static [&'static str] {
-        &[ENDED]
-    }
-
-    /// **A thing that ran out and was dealt with keeps its day**: ending it is
-    /// how it stops falling due while `runs_out` stays on it. Any word ends it.
-    fn ending(&self) -> Option<Ending> {
-        Some(open_ending())
-    }
-
-    /// **A parse failure is loud, never silent** — the same shape every other
-    /// carrier in this file takes: a thing holding this key at all is this
-    /// carrier's business, and a value that will not parse is a defect to
-    /// report rather than a reason to look away. **An ended thing owes
-    /// nothing**, and the day stays where it was written.
-    fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        due_on_a_named_day(fields, RUNS_OUT)
-    }
-}
-
 /// **The day a decision has to be made by** — a project, a plan, an offer
 /// with a window. Same shape as [`RUNS_OUT`]: one key, one date, no cadence.
 pub const DECIDE_BY: &str = "decide_by";
-
-/// **The decide-by carrier**: a thing falls due the day it names as the day
-/// a decision is needed.
-pub struct DecideBy;
-
-impl Carrier for DecideBy {
-    fn interface(&self) -> types::DeclaredType {
-        types::DeclaredType::new(
-            "decide-by",
-            vec![types::Field::new(DECIDE_BY, types::ValueType::Date)],
-        )
-    }
-
-    /// **How it ended decides whether the day still counts**, as for a thing
-    /// that runs out.
-    fn also_reads(&self) -> &'static [&'static str] {
-        &[ENDED]
-    }
-
-    /// **A decision made keeps its day**: ending it is how it stops falling due
-    /// while `decide_by` stays on it. Any word ends it.
-    fn ending(&self) -> Option<Ending> {
-        Some(open_ending())
-    }
-
-    /// **An ended decision owes nothing**, and the day stays where it was
-    /// written.
-    fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        due_on_a_named_day(fields, DECIDE_BY)
-    }
-}
 
 /// **The day a promise has to be kept by.** One key, one date: a promise has
 /// no cadence and no policy, and nothing here is arithmetic.
@@ -915,20 +689,94 @@ pub const PROMISED_BY: &str = "promised_by";
 /// **What a promise is about**, when there is something to point at.
 pub const REGARDING: &str = "regarding";
 
-/// **How a promise ended**, one of [`PromiseEnd`]'s words. A promise carrying
-/// none is open.
+/// **How a thing that names its own day ended**: the thing owes nothing from then on, and its day
+/// stays where it was written. Any word ends it; a promise holds one of [`PROMISE_ENDS`], and one
+/// that carries none is open.
 pub const ENDED: &str = "ended";
 
-/// **When a thing that names its own day falls due.** An ended thing owes nothing,
-/// and a day that will not parse is reported as unreadable.
-fn due_on_a_named_day(fields: &BTreeMap<String, String>, key: &str) -> Due {
-    if has_ended(fields) {
-        return Due::Never;
+/// **The three ways a promise ends, told apart afterwards.** It was kept
+/// (`delivered`), it was let go by the one it was made to or by the one who
+/// made it (`withdrawn`), or something happened that made it moot
+/// (`overtaken`). Which of them it was is the question asked later — *which
+/// did I keep* is not *which stopped mattering* — so the record says which
+/// rather than saying only that it ended.
+pub const PROMISE_ENDS: [&str; 3] = ["delivered", "withdrawn", "overtaken"];
+
+/// **A day that a thing names itself.**
+#[derive(Debug, PartialEq, Eq)]
+pub struct NamedDay {
+    /// The key that holds the day.
+    pub key: &'static str,
+    /// The words that end it, for a caller that asks how.
+    pub ends: &'static [&'static str],
+    /// **Whether the day can be taken off.** `false` for a promise, whose kind requires its day,
+    /// so ending is the only way out. Otherwise `ends` are examples, and clearing the day is a
+    /// second way out that erases the date.
+    pub optional: bool,
+}
+
+const ENDS: &[&str] = &["kept", "renewed", "replaced", "cancelled"];
+
+/// **Every key that is a due day by itself**, in the order they are asked.
+pub const NAMED_DAYS: [NamedDay; 3] = [
+    NamedDay {
+        key: RUNS_OUT,
+        ends: ENDS,
+        optional: true,
+    },
+    NamedDay {
+        key: DECIDE_BY,
+        ends: ENDS,
+        optional: true,
+    },
+    NamedDay {
+        key: PROMISED_BY,
+        ends: &PROMISE_ENDS,
+        optional: false,
+    },
+];
+
+/// **What makes a thing fall due.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallsDue {
+    /// A cadence after a basis: jojobot works the day out.
+    OnASchedule,
+    /// The day the thing names.
+    On(&'static NamedDay),
+}
+
+/// **What makes this thing fall due**, by the keys it holds and never by its kind. A schedule wins
+/// over a named day, and every question about a thing is put here, so no two readers can pick
+/// different ones.
+pub fn falls_due(fields: &BTreeMap<String, String>) -> Option<FallsDue> {
+    if SCHEDULE_KEYS.iter().any(|key| fields.contains_key(*key)) {
+        return Some(FallsDue::OnASchedule);
     }
-    match fields.get(key).map(|held| held.trim().parse()) {
-        Some(Ok(day)) => Due::On(day),
-        Some(Err(_)) => Due::Unreadable,
+    let named = NAMED_DAYS.iter().find(|day| fields.contains_key(day.key));
+    named.map(FallsDue::On)
+}
+
+/// **What is owed.** A thing that holds none of the keys owes nothing: it is a person, a place, or
+/// a loop somebody wrote down and put no schedule on, and to nag about it would invent a promise
+/// that nobody made. **A day that will not parse is loud**, and so is half a schedule, unless only
+/// the basis is missing ([`Due::NotYetOpened`]).
+pub fn owed(fields: &BTreeMap<String, String>) -> Due {
+    match falls_due(fields) {
         None => Due::Never,
+        Some(FallsDue::OnASchedule) => match schedule_of(fields) {
+            Ok(schedule) => Due::On(schedule.due_on()),
+            // **The one key a check-in derives, and only when nobody wrote
+            // it.** The same distinction `opens_the_loop` draws: a basis that
+            // is present and unreadable is a value to correct, not one this
+            // reads as merely unopened.
+            Err(why) if why.key == COUNTS_FROM && why.held.is_none() => Due::NotYetOpened,
+            Err(_) => Due::Unreadable,
+        },
+        Some(FallsDue::On(_)) if has_ended(fields) => Due::Never,
+        Some(FallsDue::On(day)) => fields[day.key]
+            .trim()
+            .parse()
+            .map_or(Due::Unreadable, Due::On),
     }
 }
 
@@ -940,118 +788,35 @@ fn has_ended(fields: &BTreeMap<String, String>) -> bool {
         .is_some_and(|held| !held.trim().is_empty())
 }
 
-/// **The ending of a carrier whose day is optional** (a thing that runs out, a
-/// decision): any word ends it, and these are the examples a refusal gives.
-fn open_ending() -> Ending {
-    Ending {
-        key: ENDED,
-        words: vec!["kept", "renewed", "replaced", "cancelled"],
-        any_word: true,
+/// **Why a loop cannot say when it falls due**: the keys of its schedule
+/// it does not hold, and the keys it holds that will not parse.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Unreadable {
+    /// Keys the schedule needs and the thing does not hold.
+    pub lacks: Vec<&'static str>,
+    /// Keys the thing holds that the schedule cannot read.
+    pub will_not_parse: Vec<&'static str>,
+}
+
+/// **The keys a loop lacks or holds unreadably**, when it cannot say when it falls due. The
+/// schedule stops at the first key it cannot read, and a loop with no cadence usually lacks its
+/// basis as well, so the basis is asked on its own: the answer is every key and not only the first.
+pub fn unreadable_because(fields: &BTreeMap<String, String>) -> Option<Unreadable> {
+    let on_a_schedule = falls_due(fields) == Some(FallsDue::OnASchedule);
+    if !on_a_schedule || owed(fields) != Due::Unreadable {
+        return None;
     }
-}
-
-/// **The three ways a promise ends, told apart afterwards.** It was kept
-/// (`delivered`), it was let go by the one it was made to or by the one who
-/// made it (`withdrawn`), or something happened that made it moot
-/// (`overtaken`). Which of them it was is the question asked later — *which
-/// did I keep* is not *which stopped mattering* — so the record says which
-/// rather than saying only that it ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromiseEnd {
-    /// It was kept.
-    Delivered,
-    /// It was let go.
-    Withdrawn,
-    /// It was made moot by something else.
-    Overtaken,
-}
-
-impl PromiseEnd {
-    /// Every way a promise ends, for the key that holds one.
-    pub const ALL: [PromiseEnd; 3] = [
-        PromiseEnd::Delivered,
-        PromiseEnd::Withdrawn,
-        PromiseEnd::Overtaken,
-    ];
-
-    /// The word the key holds.
-    pub fn as_token(self) -> &'static str {
-        match self {
-            PromiseEnd::Delivered => "delivered",
-            PromiseEnd::Withdrawn => "withdrawn",
-            PromiseEnd::Overtaken => "overtaken",
+    let first = schedule_of(fields).err()?;
+    let basis = read(fields, COUNTS_FROM, &[], |held| held.parse::<Date>().ok()).err();
+    let basis = basis.filter(|_| first.key != COUNTS_FROM);
+    let mut why = Unreadable::default();
+    for not in [Some(first), basis].into_iter().flatten() {
+        match not.held {
+            None => why.lacks.push(not.key),
+            Some(_) => why.will_not_parse.push(not.key),
         }
     }
-}
-
-/// **The promise carrier**: a promise falls due the day it names, until it
-/// ends.
-pub struct Promises;
-
-impl Carrier for Promises {
-    fn interface(&self) -> types::DeclaredType {
-        types::DeclaredType::new(
-            "promised-by",
-            vec![types::Field::new(PROMISED_BY, types::ValueType::Date)],
-        )
-    }
-
-    /// **How it ended decides whether the day still counts**, so a write that
-    /// names only that can move the due moment.
-    fn also_reads(&self) -> &'static [&'static str] {
-        &[ENDED]
-    }
-
-    /// **A promise keeps its day** (its kind requires it), so ending it is how
-    /// it stops falling due.
-    fn ending(&self) -> Option<Ending> {
-        Some(Ending {
-            key: ENDED,
-            words: PromiseEnd::ALL.map(PromiseEnd::as_token).to_vec(),
-            any_word: false,
-        })
-    }
-
-    /// **An ended promise owes nothing**, whichever way it ended, and the
-    /// stored due moment is taken off with it — the read finds what is owed by
-    /// that key, so ending is a write the same mover already handles. **An
-    /// open one with a day that will not parse is loud**, as every carrier's
-    /// is: a thing holding the key at all is this carrier's business.
-    fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        due_on_a_named_day(fields, PROMISED_BY)
-    }
-}
-
-/// **The carrier that answers for these fields**, the first whose interface
-/// they match. Every question about which carrier owns a thing is put here, so
-/// no two readers can pick different ones.
-fn carrier_answering<'a>(
-    carriers: &[&'a dyn Carrier],
-    fields: &BTreeMap<String, String>,
-) -> Option<&'a dyn Carrier> {
-    carriers
-        .iter()
-        .copied()
-        .find(|carrier| carrier.interface().matched_by(fields).is_some())
-}
-
-/// **What is owed, over any carrier.** The read hands a thing's folded fields;
-/// a carrier is found by which of them it structurally answers to, never by
-/// what kind produced them, and a thing no carrier's interface matches owes
-/// nothing.
-pub fn owed(carriers: &[&dyn Carrier], fields: &BTreeMap<String, String>) -> Due {
-    carrier_answering(carriers, fields)
-        .map(|carrier| carrier.due(fields))
-        .unwrap_or(Due::Never)
-}
-
-/// **Why the carrier that answers for these fields cannot say when the thing
-/// falls due**, when it answers [`Due::Unreadable`] and can say why.
-pub fn unreadable_because(
-    carriers: &[&dyn Carrier],
-    fields: &BTreeMap<String, String>,
-) -> Option<Unreadable> {
-    carrier_answering(carriers, fields).and_then(|carrier| carrier.unreadable_because(fields))
+    Some(why)
 }
 
 /// **What a thing of this kind owes, and why it owes nothing when it owes
@@ -1060,117 +825,45 @@ pub fn unreadable_because(
 /// reason go through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owes {
-    /// A finished work item or project, or a thing whose carrier reads `ended`.
+    /// A finished work item or project, or a thing that names its day and has `ended`.
     /// Its date stays on the record; it is no longer asked for.
     Finished,
-    /// Anything else owes what its carrier says.
+    /// Anything else owes what its keys say.
     Due(Due),
 }
 
 /// **What a thing of this kind owes**: [`Owes::Finished`] for a finished work
-/// item or project and for a thing its carrier reads as ended, and [`owed`] for
+/// item or project and for a thing that has ended, and [`owed`] for
 /// every other thing.
 pub fn owes_as(
     kind: &str,
-    carriers: &[&dyn Carrier],
     fields: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
 ) -> Owes {
-    if completion_with(kind, fields, instance, carriers) == Completion::Met {
+    if completion(kind, fields, instance) == Completion::Met {
         return Owes::Finished;
     }
-    Owes::Due(owed(carriers, fields))
+    Owes::Due(owed(fields))
 }
 
-/// **Whether a carrier that can end these fields holds its ending word.**
-/// `None` when no carrier that can be ended answers for them: such a thing has
-/// no ending to hold, so it stays a thing with nothing that falls due. A carrier
-/// that holds its ending word has finished with the thing, whatever day it still
-/// holds.
-pub fn ending_held(carriers: &[&dyn Carrier], fields: &BTreeMap<String, String>) -> Option<bool> {
-    carrier_answering(carriers, fields)
-        .is_some_and(|carrier| carrier.ending().is_some())
-        .then(|| has_ended(fields))
+/// **Whether a thing that names its own day has ended.** `None` for every other thing: it has
+/// no ending to hold, so it stays a thing with nothing that falls due.
+pub fn ending_held(fields: &BTreeMap<String, String>) -> Option<bool> {
+    matches!(falls_due(fields), Some(FallsDue::On(_))).then(|| has_ended(fields))
 }
 
-/// **Whether the day a thing falls due is jojobot's own arithmetic**, read off
-/// the carrier that answers for these fields. A thing no carrier answers for
-/// derives nothing.
-pub fn due_is_derived(carriers: &[&dyn Carrier], fields: &BTreeMap<String, String>) -> bool {
-    carrier_answering(carriers, fields).is_some_and(|carrier| carrier.derives_due())
+/// **Every key that makes a thing fall due.**
+pub fn due_keys() -> impl Iterator<Item = &'static str> {
+    let named = NAMED_DAYS.iter().map(|day| day.key);
+    SCHEDULE_KEYS.into_iter().chain(named)
 }
 
-/// **The keys each carrier's interface names, one group per carrier, in the
-/// order the carriers are asked.** What a thing carries to fall due is read off
-/// the carriers and nowhere else, so every text that says which keys those are
-/// is built from this and never typed.
-pub fn due_key_groups(carriers: &[&dyn Carrier]) -> Vec<Vec<String>> {
-    carriers
-        .iter()
-        .map(|carrier| {
-            carrier
-                .interface()
-                .fields
-                .into_iter()
-                .map(|field| field.key)
-                .collect()
-        })
-        .collect()
-}
-
-/// **What each carrier reads beyond its interface, in carrier order, and
-/// whether reading it ends the owing.** One entry per carrier, aligned with
-/// [`due_key_groups`]: the words it reads that set no day, each with `true`
-/// when the carrier names that word as its way to end.
-pub fn due_group_reads(carriers: &[&dyn Carrier]) -> Vec<Vec<(String, bool)>> {
-    let setting = due_keys(carriers);
-    carriers
-        .iter()
-        .map(|carrier| {
-            let ending = carrier.ending().map(|ending| ending.key);
-            carrier
-                .also_reads()
-                .iter()
-                .filter(|key| !setting.iter().any(|set| set == **key))
-                .map(|key| ((*key).to_string(), ending == Some(*key)))
-                .collect()
-        })
-        .collect()
-}
-
-/// **Every key that makes a thing fall due**, once each, in carrier order.
-pub fn due_keys(carriers: &[&dyn Carrier]) -> Vec<String> {
-    let mut keys: Vec<String> = Vec::new();
-    for key in due_key_groups(carriers).into_iter().flatten() {
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    keys
-}
-
-/// **Every key a carrier reads off a thing**: the ones that set its day, and the words beside them.
-pub fn read_keys(carriers: &[&dyn Carrier]) -> BTreeSet<String> {
-    let beside = carriers.iter().flat_map(|carrier| carrier.also_reads());
-    let beside = beside.map(|key| key.to_string());
-    due_keys(carriers).into_iter().chain(beside).collect()
-}
-
-/// [`shipped`], as every question here takes them.
-pub fn carriers() -> Vec<&'static dyn Carrier> {
-    static SHIPPED: OnceLock<Vec<Box<dyn Carrier>>> = OnceLock::new();
-    let shipped = SHIPPED.get_or_init(shipped).iter();
-    shipped.map(AsRef::as_ref).collect()
-}
-
-/// The carriers this build ships.
-pub fn shipped() -> Vec<Box<dyn Carrier>> {
-    vec![
-        Box::new(Rhythms),
-        Box::new(RunsOut),
-        Box::new(DecideBy),
-        Box::new(Promises),
-    ]
+/// **Every key that can move a due day**: the ones that set it, and the two beside them. The
+/// outcome decides whether a held snooze day counts, and an ending whether a named day does. They
+/// make no thing fall due: a key as common as `outcome` would make any thing carrying it a loop,
+/// and loudly late.
+pub fn read_keys() -> BTreeSet<&'static str> {
+    due_keys().chain([OUTCOME, ENDED]).collect()
 }
 
 /// The day a thing holds under [`DUE_ON`].
@@ -1185,11 +878,10 @@ pub fn day_held(fields: &BTreeMap<String, String>) -> Option<Date> {
 /// **A schedule that cannot be read holds the day of the write that left it so**, because the owed
 /// read selects on the stored day and would never ask a thing without one whether it is overdue.
 /// That day is stamped once: stamped again at a later write, the thing would lose the days it has
-/// been overdue. **A day that no carrier answered for stays**: it is a leftover of a write the old
+/// been overdue. **A day that no key of the thing set stays**: it is a leftover of a write the old
 /// code allowed, nothing derived it, and a write that finishes nothing has no reason to erase it.
 pub fn day_held_after(
     kind: &str,
-    carriers: &[&dyn Carrier],
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
     instance: &BTreeMap<String, String>,
@@ -1199,12 +891,12 @@ pub fn day_held_after(
         return None;
     }
     let held = day_held(before);
-    match owed(carriers, after) {
+    match owed(after) {
         Due::On(day) => Some(day),
         Due::Unreadable => held
-            .filter(|_| matches!(owed(carriers, before), Due::Unreadable))
+            .filter(|_| matches!(owed(before), Due::Unreadable))
             .or(Some(today)),
-        _ => held.filter(|_| carrier_answering(carriers, before).is_none()),
+        _ => held.filter(|_| falls_due(before).is_none()),
     }
 }
 
@@ -1246,17 +938,8 @@ pub fn half_cleared_schedule(
     if !cleared_a_trigger_key {
         return None;
     }
-    let remaining: Vec<&'static str> = [
-        CADENCE_DAYS,
-        RRULE,
-        ADVANCES_FROM,
-        COUNTS_FROM,
-        ANCHORED_ON,
-        SNOOZED_UNTIL,
-    ]
-    .into_iter()
-    .filter(|key| current.contains_key(*key))
-    .collect();
+    let held = SCHEDULE_KEYS.into_iter();
+    let remaining: Vec<&'static str> = held.filter(|key| current.contains_key(*key)).collect();
     if remaining.is_empty() {
         return None;
     }
@@ -1515,7 +1198,7 @@ pub fn check_in(
             // in the key's history that nothing did.
             // **A consuming check-in spends a live snooze day**, and the outcome
             // it writes is what does it. The stored due moment is recomputed
-            // only by a write naming a key the loop carrier watches, which
+            // only by a write naming a key of the schedule, which
             // `outcome` is not, so the basis is written even when it did not
             // move: a day held back by a snooze must come off the due moment.
             let spends_a_snooze = schedule.snoozed_until.is_some() && moved.snoozed_until.is_none();
@@ -1595,11 +1278,10 @@ mod tests {
 
     fn owed_as(
         kind: &str,
-        carriers: &[&dyn Carrier],
         fields: &BTreeMap<String, String>,
         instance: &BTreeMap<String, String>,
     ) -> Due {
-        match owes_as(kind, carriers, fields, instance) {
+        match owes_as(kind, fields, instance) {
             Owes::Finished => Due::Never,
             Owes::Due(due) => due,
         }
@@ -1635,15 +1317,12 @@ mod tests {
         assert_eq!(schedule.due_on(), date(2026, 8, 8));
 
         assert!(
-            !Rhythms.due(&fields).owed_on(date(2026, 8, 7)),
+            !owed(&fields).owed_on(date(2026, 8, 7)),
             "the day before is not"
         );
+        assert!(owed(&fields).owed_on(date(2026, 8, 8)), "the day itself is");
         assert!(
-            Rhythms.due(&fields).owed_on(date(2026, 8, 8)),
-            "the day itself is"
-        );
-        assert!(
-            Rhythms.due(&fields).owed_on(date(2026, 8, 20)),
+            owed(&fields).owed_on(date(2026, 8, 20)),
             "and every day after"
         );
     }
@@ -1687,7 +1366,7 @@ mod tests {
     fn advancing_from_a_long_past_due_date_leaves_the_rhythm_still_overdue() {
         let fields = weekly(date(2026, 5, 1), AdvancesFrom::DueDate);
         let today = date(2026, 8, 18);
-        assert!(Rhythms.due(&fields).owed_on(today), "it starts overdue");
+        assert!(owed(&fields).owed_on(today), "it starts overdue");
 
         let moved = schedule_of(&fields)
             .expect("a whole schedule reads")
@@ -1726,20 +1405,20 @@ mod tests {
     fn a_snoozed_loop_falls_due_on_the_later_of_its_own_day_and_the_snooze_day() {
         // Due on the 8th, snoozed until the 20th.
         let later = snoozed_until("2026-08-20");
-        assert_eq!(Rhythms.due(&later), Due::On(date(2026, 8, 20)));
+        assert_eq!(owed(&later), Due::On(date(2026, 8, 20)));
         assert!(
-            !Rhythms.due(&later).owed_on(date(2026, 8, 19)),
+            !owed(&later).owed_on(date(2026, 8, 19)),
             "the day before the snooze day it is not owed, though its own day passed"
         );
         assert!(
-            Rhythms.due(&later).owed_on(date(2026, 8, 20)),
+            owed(&later).owed_on(date(2026, 8, 20)),
             "on the snooze day it is owed"
         );
 
         // Due on the 8th, snoozed until the 5th: the snooze never brings it
         // forward and never pushes it back.
         let earlier = snoozed_until("2026-08-05");
-        assert_eq!(Rhythms.due(&earlier), Due::On(date(2026, 8, 8)));
+        assert_eq!(owed(&earlier), Due::On(date(2026, 8, 8)));
     }
 
     /// **A snooze day that is blank is no snooze.** The reader treats a blank
@@ -1747,7 +1426,7 @@ mod tests {
     #[test]
     fn a_blank_snooze_day_is_no_snooze() {
         let blank = snoozed_until("  ");
-        assert_eq!(Rhythms.due(&blank), Due::On(date(2026, 8, 8)));
+        assert_eq!(owed(&blank), Due::On(date(2026, 8, 8)));
     }
 
     /// **A snooze day that does not read as a date is loud**, as every unread
@@ -1756,7 +1435,7 @@ mod tests {
     #[test]
     fn an_unreadable_snooze_day_is_loud() {
         let garbled = snoozed_until("after lunch");
-        assert_eq!(Rhythms.due(&garbled), Due::Unreadable);
+        assert_eq!(owed(&garbled), Due::Unreadable);
     }
 
     /// **The next cycle counts from the loop's own due day, never from the
@@ -1781,7 +1460,7 @@ mod tests {
     }
 
     /// **Writing a snooze day moves the stored due moment**, so the owed read
-    /// needs no arithmetic of its own: the key is one the loop carrier names.
+    /// needs no arithmetic of its own: the key is one of the schedule's.
     #[test]
     fn a_snooze_day_moves_the_stored_due_moment() {
         let before = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
@@ -1789,7 +1468,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&before, Some(date(2026, 8, 8))),
                 &projected,
                 &BTreeMap::new(),
@@ -1798,13 +1476,8 @@ mod tests {
             Some(date(2026, 8, 20)),
         );
         assert!(
-            Rhythms
-                .interface()
-                .fields
-                .iter()
-                .any(|field| field.key == SNOOZED_UNTIL),
-            "a write naming only the snooze day has to reach the mover, which asks the \
-             interface: {before:?}"
+            read_keys().contains(SNOOZED_UNTIL),
+            "a write naming only the snooze day has to reach the mover: {before:?}"
         );
     }
 
@@ -1892,14 +1565,14 @@ mod tests {
             let mut after = held.clone();
             after.extend(written);
             assert_eq!(
-                Rhythms.due(&after),
+                owed(&after),
                 Due::On(date(2026, 8, 28)),
                 "back on its own cadence, a week from the check-in"
             );
         }
 
         // **The stored due moment is recomputed by a write naming a key the
-        // loop carrier watches**, and `outcome` is not one. A run on the day the
+        // schedule reads**, and `outcome` is not one. A run on the day the
         // cycle already counts from moves nothing, yet it must still reach the
         // mover, or the due moment keeps the snooze day.
         let same_day = check_in(&held, Outcome::Ran, date(2026, 8, 1))
@@ -1941,14 +1614,14 @@ mod tests {
                     }
                 }
                 assert_eq!(
-                    Rhythms.due(&fields),
+                    owed(&fields),
                     Due::On(date(2026, 8, 8)),
                     "{day:?} beside {outcome:?}"
                 );
             }
         }
         assert_eq!(
-            Rhythms.due(&snoozed_until("2026-08-20")),
+            owed(&snoozed_until("2026-08-20")),
             Due::On(date(2026, 8, 20)),
             "the positive: beside a snooze it holds the loop back"
         );
@@ -2126,7 +1799,7 @@ mod tests {
 
         // And an unreadable schedule is loud rather than quiet: it surfaces as
         // overdue instead of vanishing from every answer for ever.
-        assert!(Rhythms.due(&fields).owed_on(date(2026, 8, 10)));
+        assert!(owed(&fields).owed_on(date(2026, 8, 10)));
     }
 
     /// **A loop carrying none of a schedule is not late, and one carrying half
@@ -2147,20 +1820,17 @@ mod tests {
     ///
     /// **`runs_out` and `decide_by` are found by the key they carry, not by
     /// any kind, and a bad value is loud rather than silent** — the same
-    /// contract every carrier in this file keeps.
+    /// contract every day in this file keeps.
     #[test]
     fn runs_out_and_decide_by_are_found_by_the_key_over_shipped() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
-
         let running_out: BTreeMap<String, String> =
             [(RUNS_OUT.to_string(), "2026-09-01".to_string())]
                 .into_iter()
                 .collect();
         assert_eq!(
-            owed(&asked, &running_out),
+            owed(&running_out),
             Due::On(date(2026, 9, 1)),
-            "a thing carrying runs_out was not found among the shipped carriers",
+            "a thing carrying runs_out was not found by its key",
         );
 
         let deciding: BTreeMap<String, String> =
@@ -2168,23 +1838,23 @@ mod tests {
                 .into_iter()
                 .collect();
         assert_eq!(
-            owed(&asked, &deciding),
+            owed(&deciding),
             Due::On(date(2026, 10, 15)),
-            "a thing carrying decide_by was not found among the shipped carriers",
+            "a thing carrying decide_by was not found by its key",
         );
 
         let garbled: BTreeMap<String, String> = [(RUNS_OUT.to_string(), "not a date".to_string())]
             .into_iter()
             .collect();
         assert_eq!(
-            owed(&asked, &garbled),
+            owed(&garbled),
             Due::Unreadable,
             "a runs_out value that will not parse is loud, not silently absent",
         );
 
         // A thing carrying neither key is nobody's business.
         assert_eq!(
-            owed(&asked, &BTreeMap::new()),
+            owed(&BTreeMap::new()),
             Due::Never,
             "a thing with no schedule of any kind owes nothing",
         );
@@ -2197,8 +1867,6 @@ mod tests {
     /// loses its stored moment and the one back at `now` gets it again.
     #[test]
     fn a_finished_work_item_or_project_is_not_owed_and_nothing_else_is_finished() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
         let held = |status: &str| -> BTreeMap<String, String> {
             [
                 (DECIDE_BY.to_string(), "2026-01-01".to_string()),
@@ -2212,28 +1880,27 @@ mod tests {
 
         for kind in ["work", "project"] {
             assert!(
-                owed_as(kind, &asked, &held("now"), &none).owed_on(past),
+                owed_as(kind, &held("now"), &none).owed_on(past),
                 "{kind} at now with a past decide_by is owed",
             );
             assert!(
-                !owed_as(kind, &asked, &held("done"), &none).owed_on(past),
+                !owed_as(kind, &held("done"), &none).owed_on(past),
                 "{kind} at done is not owed",
             );
             assert_eq!(
-                owed(&asked, &held("done")),
+                owed(&held("done")),
                 Due::On(date(2026, 1, 1)),
                 "the date stays on the record: only the kind-aware question leaves it out",
             );
         }
         assert!(
-            owed_as("thing", &asked, &held("done"), &none).owed_on(past),
+            owed_as("thing", &held("done"), &none).owed_on(past),
             "a status on a thing of another kind finishes nothing",
         );
 
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("done"),
                 &none,
@@ -2244,7 +1911,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&held("now"), None),
                 &held("now"),
                 &none,
@@ -2255,7 +1921,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "thing",
-                &asked,
                 &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("done"),
                 &none,
@@ -2273,8 +1938,6 @@ mod tests {
     /// mapping says. A mapping whose value is no shipped word maps nothing.
     #[test]
     fn a_mapped_status_word_behaves_as_its_shipped_word_and_an_unmapped_one_is_unfinished() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
         let fields = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
             pairs
                 .iter()
@@ -2290,39 +1953,38 @@ mod tests {
         ]);
 
         assert!(
-            owed_as("work", &asked, &held("considering"), &mapping).owed_on(past),
+            owed_as("work", &held("considering"), &mapping).owed_on(past),
             "a word mapped to an unfinished word is owed like it",
         );
         assert!(
-            !owed_as("work", &asked, &held("closed"), &mapping).owed_on(past),
+            !owed_as("work", &held("closed"), &mapping).owed_on(past),
             "a word mapped to done finishes the work",
         );
         assert!(
-            !owed_as("project", &asked, &held("closed"), &mapping).owed_on(past),
+            !owed_as("project", &held("closed"), &mapping).owed_on(past),
             "a project reads the mapping the same way",
         );
         assert!(
-            owed_as("work", &asked, &held("wrapped up"), &mapping).owed_on(past),
+            owed_as("work", &held("wrapped up"), &mapping).owed_on(past),
             "a word nobody mapped is not finished",
         );
         assert!(
-            owed_as("work", &asked, &held("vague"), &mapping).owed_on(past),
+            owed_as("work", &held("vague"), &mapping).owed_on(past),
             "a mapping to a word the software does not ship maps nothing",
         );
         assert!(
-            owed_as("thing", &asked, &held("closed"), &mapping).owed_on(past),
+            owed_as("thing", &held("closed"), &mapping).owed_on(past),
             "a status on a thing of another kind finishes nothing, mapped or not",
         );
         let hostile = fields(&[("status_word/done", "someday")]);
         assert!(
-            !owed_as("work", &asked, &held("done"), &hostile).owed_on(past),
+            !owed_as("work", &held("done"), &hostile).owed_on(past),
             "a shipped word means itself whatever a stored mapping says",
         );
 
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&held("now"), Some(date(2026, 1, 1))),
                 &held("closed"),
                 &mapping,
@@ -2334,7 +1996,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&held("closed"), None),
                 &held("considering"),
                 &mapping,
@@ -2346,15 +2007,13 @@ mod tests {
     }
 
     /// **A leftover stored moment is cleared only when finishing or when a
-    /// carrier used to answer.** A work item holding a `due_on` that no key
+    /// key used to set it.** A work item holding a `due_on` that no key
     /// derives, from a write the old code allowed, keeps it through a status
     /// write that does not finish it. The same write clears it when it finishes
     /// the work, and clears it when the key it came from is taken off in the
     /// same write.
     #[test]
-    fn a_leftover_due_moment_is_cleared_only_when_finishing_or_a_carrier_used_to_answer() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
+    fn a_leftover_due_moment_is_cleared_only_when_finishing_or_a_key_used_to_set_it() {
         let fields = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
             pairs
                 .iter()
@@ -2366,31 +2025,28 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&fields(&[("status", "now")]), leftover),
                 &fields(&[("status", "next")]),
                 &BTreeMap::new(),
                 date(2026, 9, 1),
             ),
             leftover,
-            "no carrier answered before or after, so the date was never jojobot's to clear",
+            "no key set it before or after, so the date was never jojobot's to clear",
         );
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(&fields(&[("status", "now")]), leftover),
                 &fields(&[("status", "done")]),
                 &BTreeMap::new(),
                 date(2026, 9, 1),
             ),
             None,
-            "finishing clears it whether or not a carrier answered",
+            "finishing clears it whether or not a key set it",
         );
         assert_eq!(
             day_held_after(
                 "work",
-                &asked,
                 &holding(
                     &fields(&[(DECIDE_BY, "2026-06-01"), ("status", "now")]),
                     leftover
@@ -2400,21 +2056,16 @@ mod tests {
                 date(2026, 9, 1),
             ),
             None,
-            "a carrier answered before and no longer does, so the stored date is stale",
+            "a key set it before and no longer does, so the stored date is stale",
         );
     }
 
-    /// **The empty case goes through [`owed`], not [`Rhythms::due`] alone.**
-    /// Screening out "carries none of the interface" is [`Carrier::interface`]
-    /// and [`owed`]'s job now, so [`Rhythms::due`] is only ever asked about a
-    /// thing that already answers to it — same as every other caller in this
-    /// build reaches it.
+    /// **A loop that holds none of the schedule is not late, and one that holds
+    /// a part of it is.**
     #[test]
     fn a_loop_with_no_schedule_is_not_late_and_half_a_schedule_is() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
         assert_eq!(
-            owed(&asked, &BTreeMap::new()),
+            owed(&BTreeMap::new()),
             Due::Never,
             "a loop nobody has scheduled owes nothing",
         );
@@ -2422,11 +2073,11 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(
-            Rhythms.due(&half),
+            owed(&half),
             Due::Unreadable,
             "a loop carrying part of a schedule cannot say when it is due, and says so",
         );
-        assert!(Rhythms.due(&half).owed_on(date(2026, 8, 18)));
+        assert!(owed(&half).owed_on(date(2026, 8, 18)));
     }
 
     /// **`staleness` orders the way a caller building "which has gone quiet
@@ -2464,20 +2115,12 @@ mod tests {
     /// whatever date it held before.
     #[test]
     fn the_stamp_for_an_unreadable_schedule_is_written_once() {
-        let asked: [&dyn Carrier; 1] = [&Rhythms];
         let none = BTreeMap::new();
         let half: BTreeMap<String, String> = [(ADVANCES_FROM.to_string(), "due_date".to_string())]
             .into_iter()
             .collect();
         let moved = |existing: Option<Date>, held: &BTreeMap<String, String>, today: Date| {
-            day_held_after(
-                "rhythm",
-                &asked,
-                &holding(held, existing),
-                &half,
-                &none,
-                today,
-            )
+            day_held_after("rhythm", &holding(held, existing), &half, &none, today)
         };
 
         // The write that leaves it unreadable stamps its day.
@@ -2503,7 +2146,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &asked,
                 &holding(&half, Some(date(2026, 9, 1))),
                 &weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate),
                 &none,
@@ -2533,44 +2175,42 @@ mod tests {
     fn a_declared_loop_with_no_check_in_yet_is_not_late_and_a_garbled_basis_still_is() {
         let declared = unopened(AdvancesFrom::CheckInDate);
         assert_eq!(
-            Rhythms.due(&declared),
+            owed(&declared),
             Due::NotYetOpened,
             "a cadence and a policy with no basis yet is what creating the loop leaves \
              behind, not a defect",
         );
         assert!(
-            !Rhythms.due(&declared).owed_on(date(2026, 8, 1)),
+            !owed(&declared).owed_on(date(2026, 8, 1)),
             "…so it is not late on the day it was declared",
         );
 
         let mut garbled = declared.clone();
         garbled.insert(COUNTS_FROM.to_string(), "sometime".to_string());
         assert_eq!(
-            Rhythms.due(&garbled),
+            owed(&garbled),
             Due::Unreadable,
             "a basis that is there and unreadable stays loud, unlike one that was never written",
         );
-        assert!(Rhythms.due(&garbled).owed_on(date(2026, 8, 1)));
+        assert!(owed(&garbled).owed_on(date(2026, 8, 1)));
     }
 
-    /// **Something carrying none of any carrier's keys owes nothing**, which
+    /// **Something carrying none of the keys owes nothing**, which
     /// is what this whole shape is for: a person carries none of a loop's
     /// schedule, and a check that reads "cannot compute" as "late" marks
     /// every one of them.
     #[test]
-    fn something_carrying_no_carriers_keys_owes_nothing() {
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
+    fn something_carrying_none_of_the_keys_owes_nothing() {
         assert_eq!(
-            owed(&asked, &BTreeMap::new()),
+            owed(&BTreeMap::new()),
             Due::Never,
             "nobody computes a due moment over an empty set of fields",
         );
-        // The positive in the same read: the carrier that IS there answers.
+        // The positive in the same read: a loop that IS there answers.
         let whole = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
         assert!(
-            matches!(owed(&asked, &whole), Due::On(_)),
-            "and the loop carrier does compute one",
+            matches!(owed(&whole), Due::On(_)),
+            "and a loop does compute one",
         );
     }
 
@@ -2580,166 +2220,48 @@ mod tests {
     /// ended halves, and one that ignored `ended` would pass the dated half.
     #[test]
     fn a_promise_is_owed_on_its_day_until_it_ends() {
-        let carriers: Vec<&dyn Carrier> = vec![&Promises];
         let mut open = BTreeMap::new();
         open.insert(PROMISED_BY.to_string(), "2026-07-01".to_string());
-        assert_eq!(owed(&carriers, &open), Due::On(date(2026, 7, 1)));
+        assert_eq!(owed(&open), Due::On(date(2026, 7, 1)));
 
-        for end in PromiseEnd::ALL {
+        for end in PROMISE_ENDS {
             let mut ended = open.clone();
-            ended.insert(ENDED.to_string(), end.as_token().to_string());
+            ended.insert(ENDED.to_string(), end.to_string());
             assert_eq!(
-                owed(&carriers, &ended),
+                owed(&ended),
                 Due::Never,
-                "a promise that ended {} still owes",
-                end.as_token()
+                "a promise that ended {end} still owes",
             );
         }
-        // A day that will not read is loud, as every carrier's is.
+        // A day that will not read is loud, as every named day's is.
         let mut garbled = BTreeMap::new();
         garbled.insert(PROMISED_BY.to_string(), "soon".to_string());
-        assert_eq!(owed(&carriers, &garbled), Due::Unreadable);
+        assert_eq!(owed(&garbled), Due::Unreadable);
         // A thing with none of its keys owes nothing.
-        assert_eq!(owed(&carriers, &BTreeMap::new()), Due::Never);
+        assert_eq!(owed(&BTreeMap::new()), Due::Never);
     }
 
-    /// **A carrier is found by the keys a thing carries, never by its kind.**
-    ///
-    /// `Pledges` here claims no kind at all — there is nothing left on
-    /// [`Carrier`] to claim one with — and it is still found, purely because
-    /// the fields it is handed carry its interface's key. This is the case
-    /// that proves the point of routing through the structural matcher: a
-    /// carrier registered for one kind's business, asked about a thing of a
-    /// kind nobody wrote a line of code to name, still answers.
-    ///
-    /// Paired with the same negative as above, under this carrier instead of
-    /// the shipped one: carrying none of its key still owes nothing.
+    /// **A thing that holds a schedule and a day of its own is asked as a loop, by every
+    /// question.** The day it names lies before the loop's own, and its ending word would finish
+    /// it, so a question put to the named day changes its answer. Without the schedule the same
+    /// day and word answer all four, which is what the first half rests on.
     #[test]
-    fn a_carrier_the_read_never_named_a_kind_for_is_still_found_by_its_keys() {
-        struct Pledges;
-        impl Carrier for Pledges {
-            fn interface(&self) -> types::DeclaredType {
-                types::DeclaredType::new(
-                    "promises",
-                    vec![types::Field::new("promised_for", types::ValueType::Date)],
-                )
-            }
-            fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-                match fields.get("promised_for").map(|held| held.trim().parse()) {
-                    Some(Ok(day)) => Due::On(day),
-                    Some(Err(_)) => Due::Unreadable,
-                    None => Due::Never,
-                }
-            }
-        }
-
-        let pledges = Pledges;
-        let carriers: Vec<&dyn Carrier> = vec![&pledges];
-
-        let mut promised = BTreeMap::new();
-        promised.insert("promised_for".to_string(), "2026-08-01".to_string());
-        assert_eq!(
-            owed(&carriers, &promised),
-            Due::On(date(2026, 8, 1)),
-            "found by the key it carries, with no kind named anywhere in this call",
-        );
-        assert_eq!(
-            owed(&carriers, &BTreeMap::new()),
-            Due::Never,
-            "…and carrying none of it still owes nothing",
-        );
-    }
-
-    /// **When two carriers answer for one thing, every question about it is put
-    /// to the same one.** The due day, the reason it cannot be said, whether it is
-    /// derived and whether the thing has ended each read off the carrier that
-    /// answers for the fields. The carriers differ on all four, so a question put
-    /// to another carrier than the rest changes its answer. Asked in the other
-    /// order, the other carrier answers all four, which is the positive the first
-    /// order's answers rest on.
-    #[test]
-    fn every_question_about_a_thing_is_put_to_the_one_carrier_that_answers_for_it() {
-        struct Pledges {
-            day: Date,
-            derives: bool,
-            ends: bool,
-            lacks: Option<&'static str>,
-        }
-        impl Carrier for Pledges {
-            fn interface(&self) -> types::DeclaredType {
-                types::DeclaredType::new(
-                    "pledges",
-                    vec![types::Field::new("promised_for", types::ValueType::Date)],
-                )
-            }
-            fn due(&self, _: &BTreeMap<String, String>) -> Due {
-                Due::On(self.day)
-            }
-            fn derives_due(&self) -> bool {
-                self.derives
-            }
-            fn ending(&self) -> Option<Ending> {
-                self.ends.then(open_ending)
-            }
-            fn unreadable_because(&self, _: &BTreeMap<String, String>) -> Option<Unreadable> {
-                self.lacks.map(|key| Unreadable {
-                    lacks: vec![key],
-                    will_not_parse: Vec::new(),
-                })
-            }
-        }
-
-        let ending = Pledges {
-            day: date(2026, 8, 1),
-            derives: true,
-            ends: true,
-            lacks: Some("schedule"),
-        };
-        let lasting = Pledges {
-            day: date(2026, 9, 1),
-            derives: false,
-            ends: false,
-            lacks: None,
-        };
-        let held: BTreeMap<String, String> = [
-            ("promised_for".to_string(), "2026-08-01".to_string()),
-            (ENDED.to_string(), "kept".to_string()),
-        ]
-        .into_iter()
-        .collect();
+    fn a_schedule_wins_over_a_named_day_for_every_question() {
+        let mut held = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
+        held.insert(RUNS_OUT.to_string(), "2026-07-01".to_string());
+        held.insert(ENDED.to_string(), "kept".to_string());
         let none = BTreeMap::new();
-        let answers = |asked: &[&dyn Carrier]| {
-            (
-                owed(asked, &held),
-                unreadable_because(asked, &held),
-                due_is_derived(asked, &held),
-                owes_as("thing", asked, &held, &none),
-            )
-        };
+        let due = Due::On(date(2026, 8, 8));
+        assert_eq!(owed(&held), due);
+        assert_eq!(falls_due(&held), Some(FallsDue::OnASchedule));
+        assert_eq!(ending_held(&held), None);
+        assert_eq!(owes_as("thing", &held, &none), Owes::Due(due));
 
-        assert_eq!(
-            answers(&[&ending, &lasting]),
-            (
-                Due::On(date(2026, 8, 1)),
-                Some(Unreadable {
-                    lacks: vec!["schedule"],
-                    will_not_parse: Vec::new(),
-                }),
-                true,
-                Owes::Finished,
-            ),
-            "the carrier asked first answers all four",
-        );
-        assert_eq!(
-            answers(&[&lasting, &ending]),
-            (
-                Due::On(date(2026, 9, 1)),
-                None,
-                false,
-                Owes::Due(Due::On(date(2026, 9, 1))),
-            ),
-            "asked in the other order, the other carrier answers all four",
-        );
+        held.retain(|key, _| !SCHEDULE_KEYS.contains(&key.as_str()));
+        assert_eq!(owed(&held), Due::Never);
+        assert_eq!(falls_due(&held), Some(FallsDue::On(&NAMED_DAYS[0])));
+        assert_eq!(ending_held(&held), Some(true));
+        assert_eq!(owes_as("thing", &held, &none), Owes::Finished);
     }
 
     /// **The case that matters most: an input changes with no check-in, and
@@ -2758,7 +2280,7 @@ mod tests {
     #[test]
     fn a_cadence_changed_with_no_check_in_moves_the_stored_due_moment() {
         let existing = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
-        let existing_due_on = match Rhythms.due(&existing) {
+        let existing_due_on = match owed(&existing) {
             Due::On(day) => Some(day),
             other => panic!("the fixture is expected to already be due somewhere: {other:?}"),
         };
@@ -2770,7 +2292,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&existing, existing_due_on),
                 &changed_cadence,
                 &BTreeMap::new(),
@@ -2784,7 +2305,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&existing, existing_due_on),
                 &existing,
                 &BTreeMap::new(),
@@ -2799,7 +2319,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &declared,
                 &declared,
                 &BTreeMap::new(),
@@ -2821,7 +2340,7 @@ mod tests {
             .expect("clearing cadence_days leaves two keys behind — that is exactly the case");
         assert_eq!(remaining, vec![ADVANCES_FROM, COUNTS_FROM]);
         assert_eq!(
-            Rhythms.due(&current),
+            owed(&current),
             Due::Unreadable,
             "the fixture must actually read unreadable, or this case tests nothing: {current:?}",
         );
@@ -2835,7 +2354,7 @@ mod tests {
     fn clearing_a_checked_in_rule_loop_names_anchored_on_and_snoozed_until() {
         let mut current: BTreeMap<String, String> = BTreeMap::new();
         current.insert(ANCHORED_ON.to_string(), "2026-08-01".to_string());
-        assert_eq!(Rhythms.due(&current), Due::Unreadable, "{current:?}");
+        assert_eq!(owed(&current), Due::Unreadable, "{current:?}");
         let cleared = [RRULE, ADVANCES_FROM, COUNTS_FROM].map(str::to_string);
         assert_eq!(
             half_cleared_schedule(&cleared, &current),
@@ -2860,7 +2379,7 @@ mod tests {
             half_cleared_schedule(&[ADVANCES_FROM.to_string()], &current),
             None
         );
-        assert_ne!(Rhythms.due(&current), Due::Unreadable, "{current:?}");
+        assert_ne!(owed(&current), Due::Unreadable, "{current:?}");
         assert_eq!(
             schedule_of(&current).expect("reads").advances_from,
             AdvancesFrom::CheckInDate,
@@ -3011,7 +2530,7 @@ mod tests {
             None,
             "clearing counts_from alone reaches NotYetOpened, which is already right",
         );
-        assert_eq!(Rhythms.due(&current), Due::NotYetOpened);
+        assert_eq!(owed(&current), Due::NotYetOpened);
     }
 
     /// **Clearing every schedule key together already finishes the job.**
@@ -3030,12 +2549,7 @@ mod tests {
             None,
             "the finishing act is already done, so there is nothing left to name",
         );
-        // `Rhythms::due` alone is never reached over none of the schedule —
-        // `owed` is what screens that, exactly as the module's other
-        // empty-fields cases go through it rather than the carrier directly.
-        let carriers: Vec<Box<dyn Carrier>> = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
-        assert_eq!(owed(&asked, &current), Due::Never);
+        assert_eq!(owed(&current), Due::Never);
     }
 
     /// **A write that clears something other than a schedule key is not this
@@ -3061,19 +2575,18 @@ mod tests {
     #[test]
     fn a_schedule_that_stops_being_computable_clears_the_stored_due_moment() {
         let existing = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
-        let existing_due_on = match Rhythms.due(&existing) {
+        let existing_due_on = match owed(&existing) {
             Due::On(day) => Some(day),
             other => panic!("the fixture is expected to already be due somewhere: {other:?}"),
         };
 
         // counts_from is gone — the half-opened shape, not an absent
-        // schedule — so the carrier's answer is `NotYetOpened` now.
+        // schedule — so the answer is `NotYetOpened` now.
         let mut counts_from_cleared = existing.clone();
         counts_from_cleared.remove(COUNTS_FROM);
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&existing, existing_due_on),
                 &counts_from_cleared,
                 &BTreeMap::new(),
@@ -3089,7 +2602,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &existing,
                 &counts_from_cleared,
                 &BTreeMap::new(),
@@ -3114,21 +2626,13 @@ mod tests {
         let readable = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
 
         assert_eq!(
-            day_held_after(
-                "rhythm",
-                &[&Rhythms],
-                &readable,
-                &broken,
-                &BTreeMap::new(),
-                today
-            ),
+            day_held_after("rhythm", &readable, &broken, &BTreeMap::new(), today),
             Some(today),
             "late from the day it became unreadable",
         );
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&broken, Some(today)),
                 &broken,
                 &BTreeMap::new(),
@@ -3140,7 +2644,6 @@ mod tests {
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&readable, Some(date(2026, 8, 8))),
                 &broken,
                 &BTreeMap::new(),
@@ -3151,14 +2654,13 @@ mod tests {
         );
         let none: BTreeMap<String, String> = BTreeMap::new();
         assert_eq!(
-            day_held_after("rhythm", &[&Rhythms], &none, &none, &BTreeMap::new(), today),
+            day_held_after("rhythm", &none, &none, &BTreeMap::new(), today),
             None,
             "a thing with no schedule at all is not late",
         );
         assert_eq!(
             day_held_after(
                 "rhythm",
-                &[&Rhythms],
                 &holding(&broken, Some(today)),
                 &readable,
                 &BTreeMap::new(),
@@ -3177,29 +2679,25 @@ mod tests {
         broken.insert(CADENCE_DAYS.to_string(), "often".to_string());
         broken.remove(ADVANCES_FROM);
         assert_eq!(
-            Rhythms.unreadable_because(&broken),
+            unreadable_because(&broken),
             Some(Unreadable {
                 lacks: vec![],
                 will_not_parse: vec![CADENCE_DAYS],
             }),
         );
         let readable = weekly(date(2026, 8, 1), AdvancesFrom::CheckInDate);
-        assert_eq!(Rhythms.unreadable_because(&readable), None);
-        assert_eq!(
-            unreadable_because(&[&Rhythms], &broken).map(|why| why.will_not_parse),
-            Some(vec![CADENCE_DAYS]),
-            "asked through the carrier that answers for the fields",
-        );
-        assert_eq!(RunsOut.unreadable_because(&broken), None);
+        assert_eq!(unreadable_because(&readable), None);
+        let garbled = BTreeMap::from([(RUNS_OUT.to_string(), "soon".to_string())]);
+        assert_eq!(owed(&garbled), Due::Unreadable);
+        assert_eq!(unreadable_because(&garbled), None, "it holds one key");
     }
 
     /// **A thing that runs out, or needs a decision, stops being owed when it
     /// carries any ending word, and keeps its day.**
     ///
     /// Paired in one read: the same fields without the word are owed on the day
-    /// they name, an empty word ends nothing, and a promise still takes only
-    /// its three words. A carrier that ignored the word would pass the first
-    /// half alone.
+    /// they name, and an empty word ends nothing. A read that ignored the word
+    /// would pass the first half alone.
     #[test]
     fn a_thing_that_ended_owes_nothing_and_keeps_its_day() {
         let held = |key: &str, ended: Option<&str>| {
@@ -3209,36 +2707,23 @@ mod tests {
             }
             fields
         };
-        let carriers: [(&dyn Carrier, &str); 2] = [(&RunsOut, RUNS_OUT), (&DecideBy, DECIDE_BY)];
-        for (carrier, key) in carriers {
+        for key in [RUNS_OUT, DECIDE_BY] {
             assert_eq!(
-                carrier.due(&held(key, None)),
+                owed(&held(key, None)),
                 Due::On(date(2026, 3, 8)),
                 "{key} is owed until it ends"
             );
-            assert_eq!(carrier.due(&held(key, Some("kept"))), Due::Never, "{key}");
+            assert_eq!(owed(&held(key, Some("kept"))), Due::Never, "{key}");
             assert_eq!(
-                carrier.due(&held(key, Some("  "))),
+                owed(&held(key, Some("  "))),
                 Due::On(date(2026, 3, 8)),
                 "a blank word ends nothing"
             );
-            assert_eq!(carrier.also_reads(), [ENDED]);
-            let ending = carrier
-                .ending()
-                .expect("a date that can end names its word");
-            assert_eq!(ending.key, ENDED);
-            assert!(ending.any_word, "any word ends it, so clearing stays a way");
         }
-        assert!(
-            !Promises.ending().expect("a promise ends").any_word,
-            "a promise's day is required, so its words are a closed list"
-        );
 
         let mut recurring = weekly(date(2026, 3, 1), AdvancesFrom::CheckInDate);
         recurring.insert(ENDED.to_string(), "kept".to_string());
-        let carriers = shipped();
-        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
-        let due = owed_as("rhythm", &asked, &recurring, &BTreeMap::new());
+        let due = owed_as("rhythm", &recurring, &BTreeMap::new());
         assert_eq!(
             due,
             Due::On(date(2026, 3, 8)),

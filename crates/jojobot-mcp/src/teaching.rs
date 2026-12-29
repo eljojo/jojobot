@@ -1275,7 +1275,7 @@ mod tests {
     /// **The kind check is load-bearing, not decorative.** A cadence is
     /// fields, and fields are not restricted to a rhythm — a thing answers
     /// whatever keys it carries whether or not anybody declared a type for
-    /// them, and `carriers()` names no kind either. So a non-rhythm thing
+    /// them, and `falls_due` names no kind either. So a non-rhythm thing
     /// holding a due moment is not a hypothetical this product forbids; it
     /// is exactly what the model permits, and the teaching's own words —
     /// "a rhythm's cadence" — would be wrong about it.

@@ -126,11 +126,11 @@ pub fn shipped_types() -> Vec<DeclaredType> {
                 Field::new("tier", ValueType::Text),
             ],
         ),
-        // **The same keys the `RunsOut` and `DecideBy` carriers already
-        // match structurally** (see `jojobot_domain::attention`), named here
+        // **Two of the days a thing names itself** (see
+        // `jojobot_domain::attention`), named here
         // so `answers_type`/`fits_type` can ask for them the way any other
-        // declared type is asked for. Declaring buys the name; the carrier
-        // itself is what makes a thing carrying the key answer `overdue`.
+        // declared type is asked for. Declaring buys the name; the key
+        // itself is what makes a thing carrying it answer `overdue`.
         DeclaredType::shipped(
             "runs-out",
             vec![Field::new(
@@ -465,7 +465,7 @@ mod tests {
             "the seed declares no type called trip",
         );
 
-        // The same keys `RunsOut` and `DecideBy` match structurally, now
+        // A day that a thing names itself is
         // nameable the way every other declared type is.
         let runs_out = stored(&memory, "runs-out").await;
         assert_eq!(

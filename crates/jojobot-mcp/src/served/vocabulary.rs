@@ -1082,33 +1082,29 @@ fn the_orientation_says_a_kind_holds_a_thing_and_a_type_does_not() {
     }
 }
 
-/// **Every key a shipped carrier reads is named where a write is described.**
+/// **Every key that makes a thing fall due is named where a write is described.**
 ///
 /// At the moment a model writes, everything it reads says a key it invents is
 /// kept as written. Nothing said which keys make a thing fall due, so a model
-/// wrote a key no carrier reads and told the operator the thing would come up.
-/// The two write verbs' `fields` descriptions and the served instructions name
-/// the keys, and they are built from the shipped carriers, so a carrier added
-/// later is named with no edit here.
-///
-/// ⚠️ **It fails when the corpus comes back empty**, because a sweep over
-/// nothing reports success: the keys are counted before they are looked for.
+/// wrote a key nothing reads and told the operator the thing would come up.
+/// The two write verbs' `sets` descriptions and the served instructions name
+/// the keys. They are written out here, because the text is built from the same
+/// lists the owed read asks.
 #[test]
-fn every_key_a_shipped_carrier_reads_is_named_where_a_write_is_described() {
-    // **Read off each carrier's own interface, never through the function the
-    // published text is built with**: a key that function dropped would then be
-    // missing from the corpus too, and the sweep would agree with the bug.
-    let keys: Vec<String> = jojobot_domain::attention::shipped()
-        .iter()
-        .flat_map(|carrier| carrier.interface().fields)
-        .map(|field| field.key)
-        .collect();
-    assert!(
-        keys.len() >= 7,
-        "the shipped carriers name {} keys, which is too few to be the carriers — the corpus is \
-         not being read: {keys:?}",
-        keys.len(),
-    );
+fn every_key_that_makes_a_thing_fall_due_is_named_where_a_write_is_described() {
+    let keys = [
+        "cadence_days",
+        "rrule",
+        "advances_from",
+        "counts_from",
+        "anchored_on",
+        "snoozed_until",
+        "runs_out",
+        "decide_by",
+        "promised_by",
+    ];
+    let falls_due: Vec<&str> = jojobot_domain::attention::due_keys().collect();
+    assert_eq!(falls_due, keys);
 
     let tools = Jojobot::tool_router().list_all();
     let mut places: Vec<(String, String)> = vec![(
@@ -1133,7 +1129,7 @@ fn every_key_a_shipped_carrier_reads_is_named_where_a_write_is_described() {
         for key in &keys {
             assert!(
                 text.contains(&format!("`{key}`")),
-                "{place} does not name `{key}`, a key a shipped carrier reads: {text}",
+                "{place} does not name `{key}`, a key that makes a thing fall due: {text}",
             );
         }
     }

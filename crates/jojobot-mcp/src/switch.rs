@@ -11,8 +11,8 @@
 //! **The computed keys are not listed here.** Each case does what a caller does,
 //! then takes the keys the record holds that the caller did not send: whatever
 //! jojobot added. A new computed key lands in that difference without an edit
-//! to this file, and the case fails if it stays on the record. The carriers and
-//! the role keys come from the code that declares them.
+//! to this file, and the case fails if it stays on the record. The role keys
+//! come from the code that declares them.
 //!
 //! Test-only, and declared by `lib.rs`.
 
@@ -20,9 +20,7 @@ use super::*;
 use crate::harness::with_args;
 use crate::harness::*;
 use crate::memory::testing::*;
-use jojobot_domain::attention;
 use jojobot_domain::memory::capacity::ENGINE_RECORD;
-use jojobot_domain::memory::types::ValueType;
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -58,18 +56,6 @@ async fn record_and_thing(
     (held, keys(&object["fields"]))
 }
 
-/// A value a field of this type accepts, generated from the declaration.
-fn sample(field: &jojobot_domain::memory::types::Field) -> String {
-    if let Some(allowed) = &field.one_of {
-        return allowed.first().cloned().expect("a set names a value");
-    }
-    match field.holds {
-        ValueType::Date => "2026-10-01".to_string(),
-        ValueType::Number => "7".to_string(),
-        _ => "a value".to_string(),
-    }
-}
-
 /// **The control: a key sent as an own field stays on its record here.** It
 /// pairs the cases below, which would pass over a store that never switched.
 #[tokio::test]
@@ -102,37 +88,24 @@ async fn a_key_sent_as_an_own_field_stays_on_the_record_in_a_switched_store() {
     assert!(thing.contains("size"), "a setting did not reach: {thing:?}");
 }
 
-/// **Every shipped carrier's computed keys reach the thing.** One thing per
-/// carrier, given every key the carrier reads under `sets`; whatever the record
+/// **Every key jojobot computes for a due day reaches the thing.** One thing per
+/// way of falling due, given every key of it under `sets`; whatever the record
 /// then holds beyond what was sent is jojobot's, and has to be on the thing.
 #[tokio::test]
-async fn every_key_a_carrier_computes_reaches_its_thing() {
+async fn every_key_computed_for_a_due_day_reaches_its_thing() {
     let jojobot = handler();
-    // One roster handle per carrier; the case fails if there are more carriers
-    // than handles, which is the moment to add a handle.
-    let handles = [
-        "thing:dinners",
-        "thing:jukebox",
-        "thing:shelf",
-        "thing:the-couch",
-        "thing:the-fern",
-        "thing:the-gutter",
-    ];
-    let carriers = attention::shipped();
-    assert!(
-        carriers.len() <= handles.len(),
-        "{} carriers and only {} handles",
-        carriers.len(),
-        handles.len()
-    );
+    let day = "2026-10-01";
+    let schedule = json!({
+        "cadence_days": "7", "rrule": "a value", "advances_from": "due_date",
+        "counts_from": day, "anchored_on": day, "snoozed_until": day,
+    });
     let mut computed_somewhere = false;
-    for (carrier, handle) in carriers.iter().zip(handles) {
-        let interface = carrier.interface();
-        let sent: std::collections::BTreeMap<String, String> = interface
-            .fields
-            .iter()
-            .map(|field| (field.key.clone(), sample(field)))
-            .collect();
+    for (handle, sent) in [
+        ("thing:dinners", schedule),
+        ("thing:jukebox", json!({"runs_out": day})),
+        ("thing:shelf", json!({"decide_by": day})),
+        ("thing:the-couch", json!({"promised_by": day})),
+    ] {
         ensure(&jojobot, handle).await;
         let wrote = capture_ok(
             &jojobot,
@@ -146,22 +119,21 @@ async fn every_key_a_carrier_computes_reaches_its_thing() {
             record_and_thing(&jojobot, handle, wrote["address"].as_str().unwrap()).await;
         let computed: BTreeSet<String> = record
             .iter()
-            .filter(|key| !sent.contains_key(*key))
+            .filter(|key| sent.get(key).is_none())
             .cloned()
             .collect();
         computed_somewhere |= !computed.is_empty();
         for key in &computed {
             assert!(
                 thing.contains(key),
-                "{handle} ({}): jojobot computed '{key}' and it stayed on the record; the thing \
+                "{handle}: jojobot computed '{key}' and it stayed on the record; the thing \
                  holds {thing:?}",
-                interface.name
             );
         }
     }
     assert!(
         computed_somewhere,
-        "no carrier computed a key, so this case checked nothing"
+        "no key was computed, so this case checked nothing"
     );
 }
 

@@ -101,7 +101,7 @@ pub enum Why {
     /// is not finished.
     UnmappedStatus,
     /// Nothing about the dependency can ever finish it: its kind holds no
-    /// status and no carrier ends it. Waiting on a person is `waiting_on`.
+    /// status and no ending word ends it. Waiting on a person is `waiting_on`.
     Never,
 }
 

@@ -290,7 +290,7 @@ mod tests {
     /// opens with the convention, and every paragraph that tells a caller to write
     /// one of the loop keys names `sets`.
     ///
-    /// **The keys are the carriers' own**, read off the shipped interfaces, so a
+    /// **The keys are the ones the owed read asks**, so a
     /// key added to a loop is covered with no edit here.
     #[test]
     fn the_rhythms_skill_says_which_bag_a_loops_keys_go_in() {
@@ -308,12 +308,8 @@ mod tests {
             first.contains("`sets`"),
             "the section does not open with the bag: {first}"
         );
-        let carriers = jojobot_domain::attention::shipped();
-        let keys: Vec<String> = carriers
-            .iter()
-            .flat_map(|carrier| carrier.interface().fields)
-            .map(|field| field.key)
-            .chain(["ended".to_string()])
+        let keys: Vec<&str> = jojobot_domain::attention::due_keys()
+            .chain(["ended"])
             .collect();
         assert!(
             keys.len() >= 7,

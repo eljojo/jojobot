@@ -17,7 +17,7 @@ use super::job::{self, BootMeasure, CaptureJob};
 use super::prepare::{self, limits};
 use super::{ClaimEvent, FieldValue, KeyId, RunBots, State};
 use crate::actor::Actor;
-use crate::attention::{self, DUE_ON};
+use crate::attention::{self, DUE_ON, FallsDue};
 use crate::log::projection::{Member, Memory};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
@@ -307,8 +307,7 @@ impl<'a> Turn<'a> {
     /// nothing sets any more.
     fn falls_due(&mut self, was: &State, from: usize) -> Result<(), MemoryError> {
         self.worked_out = false;
-        let carriers = attention::carriers();
-        let read = attention::read_keys(&carriers);
+        let read = attention::read_keys();
         let finishes = |subject: &ObjectId, key: &str| {
             key == memory::kinds::STATUS
                 && memory::kinds::holds_columns(self.now.called(subject).kind_token())
@@ -321,7 +320,7 @@ impl<'a> Turn<'a> {
                 key,
                 class,
                 ..
-            } => ((read.contains(&key.0) || finishes(subject, &key.0))
+            } => ((read.contains(key.0.as_str()) || finishes(subject, &key.0))
                 && memory::reaches_the_thing(*class))
             .then(|| (record.clone(), subject.clone())),
             _ => None,
@@ -335,7 +334,6 @@ impl<'a> Turn<'a> {
             .fields_of(&EntityId(memory::INSTANCE_RECORD.into()));
         let day = attention::day_held_after(
             thing.kind_token(),
-            &carriers,
             &before,
             &after,
             &words.unwrap_or_default(),
@@ -344,7 +342,7 @@ impl<'a> Turn<'a> {
         match day {
             day if day == attention::day_held(&before) => {}
             Some(day) => {
-                self.worked_out = attention::due_is_derived(&carriers, &after);
+                self.worked_out = attention::falls_due(&after) == Some(FallsDue::OnASchedule);
                 let held = prepare::patch::held_classes(&self.now, &record).remove(DUE_ON);
                 let class = held.filter(|class| memory::reaches_the_thing(*class));
                 let class = class.unwrap_or(WriteClass::Sets);

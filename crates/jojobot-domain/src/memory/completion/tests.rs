@@ -123,8 +123,6 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
             }]
         );
     }
-    let shipped = crate::attention::shipped();
-    let carriers: Vec<&dyn crate::attention::Carrier> = shipped.iter().map(AsRef::as_ref).collect();
     let before = bag(&[
         ("status", "parked"),
         ("runs_out", "2026-12-01"),
@@ -132,7 +130,6 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
     ]);
     let held = crate::attention::day_held_after(
         "work",
-        &carriers,
         &before,
         &bag(&parked),
         &none,

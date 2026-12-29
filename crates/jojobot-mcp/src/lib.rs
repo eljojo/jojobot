@@ -295,22 +295,17 @@ impl Jojobot {
     /// key it invents is kept, and nothing there said which keys are acted on, or
     /// where. A date sent under `fields` stays on the claim and moves nothing, so
     /// the falls-due paragraph belongs to the bag that acts. The text is built
-    /// from the shipped carriers, so it cannot name a key no carrier reads or miss
-    /// one that does.
+    /// from the keys the owed read asks, so it cannot name a key that does nothing
+    /// or miss one that acts.
     fn publishing_what_falls_due(mut router: ToolRouter<Self>) -> ToolRouter<Self> {
-        let carriers = jojobot_domain::attention::carriers();
-        let labels = seed::describing_keys();
-        let on_sets = memory::due::what_makes_a_thing_fall_due(&carriers);
-        let on_fields = memory::due::what_describes_its_claim(&labels);
+        let on_sets = memory::due::what_makes_a_thing_fall_due();
+        let on_fields = memory::due::what_describes_its_claim();
         for verb in ["capture", "update_fact"] {
             let Some(route) = router.map.get_mut(verb) else {
                 continue;
             };
             let schema = Arc::make_mut(&mut route.attr.input_schema);
             for (property, text) in [("sets", &on_sets), ("fields", &on_fields)] {
-                if text.is_empty() {
-                    continue;
-                }
                 let Some(described) = schema
                     .get_mut("properties")
                     .and_then(|properties| properties.get_mut(property))
@@ -482,13 +477,9 @@ pub(crate) const SERVER_NAME: &str = "jojobot";
 pub(crate) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// **What the server tells a client at connection**: the written instructions,
-/// then the keys that make a thing fall due, built from the shipped carriers.
+/// then the keys that make a thing fall due.
 pub(crate) fn instructions() -> String {
-    let carriers = jojobot_domain::attention::carriers();
-    let falls_due = memory::due::what_makes_a_thing_fall_due(&carriers);
-    if falls_due.is_empty() {
-        return INSTRUCTIONS.to_string();
-    }
+    let falls_due = memory::due::what_makes_a_thing_fall_due();
     format!("{INSTRUCTIONS}\n\n**WHAT FALLS DUE.** {falls_due}")
 }
 
