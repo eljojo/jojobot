@@ -41,8 +41,6 @@ design page in [`pm/feature-briefs/`](./pm/feature-briefs).
 ● works ·
 [Memory](./pm/feature-briefs/memory.md) ·
 [Provenance and standing](./pm/feature-briefs/provenance-and-standing.md) ·
-[Finding things](./pm/feature-briefs/finding-things.md) ·
-[Kinds](./pm/feature-briefs/kinds.md) ·
 [Mailboxes](./pm/feature-briefs/mailboxes.md) ·
 [Bots and identity](./pm/feature-briefs/bots-and-identity.md) ·
 [Sessions](./pm/feature-briefs/sessions.md) ·
@@ -56,24 +54,27 @@ design page in [`pm/feature-briefs/`](./pm/feature-briefs).
 [Entitlements](./pm/feature-briefs/entitlements.md) ·
 [Budgets](./pm/feature-briefs/budgets.md) ·
 [Carried state](./pm/feature-briefs/carried-state.md) ·
-[The web UI](./pm/feature-briefs/the-web-ui.md) ·
+[Finding your way](./pm/feature-briefs/finding-your-way.md) ·
 [How jojobot is proven](./pm/feature-briefs/how-jojobot-is-proven.md)
 
-◐ partly ·
-[The app API](./pm/feature-briefs/app-api.md) ·
-[Finding your way](./pm/feature-briefs/finding-your-way.md) ·
-[Role claims](./pm/feature-briefs/role-claims.md) ·
-[What you have already been shown](./pm/feature-briefs/what-you-have-already-been-shown.md) ·
-[Synthesis](./pm/feature-briefs/synthesis.md) ·
-[Containers](./pm/feature-briefs/containers.md) ·
-[Rules](./pm/feature-briefs/rules.md) ·
-[The chain of trust](./pm/feature-briefs/chain-of-trust.md) ·
-[Documents](./pm/feature-briefs/documents.md) ·
-[Lists](./pm/feature-briefs/lists.md) ·
-[Defrag](./pm/feature-briefs/defrag.md)
+◐ partly, with what is missing:
+
+- [Finding things](./pm/feature-briefs/finding-things.md): a sum across several things, and a comparison of two results.
+- [Kinds](./pm/feature-briefs/kinds.md): an instance cannot declare a kind of its own or extend a shipped one, and no kind declares an interface.
+- [The web UI](./pm/feature-briefs/the-web-ui.md): a page of what every bot is doing now, a view drawn by the shape of its answer, and a view bound to a kind of page.
+- [The app API](./pm/feature-briefs/app-api.md): an app cannot declare what it brings, hold a change feed, answer a live field or own the keys it writes, and few operations are served.
+- [Role claims](./pm/feature-briefs/role-claims.md): a claim asks for no voucher, and the activity a runtime reports renews no lease.
+- [What you have already been shown](./pm/feature-briefs/what-you-have-already-been-shown.md): documents, mail and runs ship whole again.
+- [Synthesis](./pm/feature-briefs/synthesis.md): no shipped skill says when to make a shape.
+- [Containers](./pm/feature-briefs/containers.md): nothing stops a decision from being reworded in place.
+- [Rules](./pm/feature-briefs/rules.md): a hedge records no condition, and a session other than the operator can settle it with a check.
+- [The chain of trust](./pm/feature-briefs/chain-of-trust.md): no act is refused for want of a voucher, a bot cannot issue one to a bot below it, and nothing is held in escrow.
+- [Documents](./pm/feature-briefs/documents.md): an edit need not name the version it expects.
+- [Lists](./pm/feature-briefs/lists.md): a plan reads nothing from a calendar.
+- [Defrag](./pm/feature-briefs/defrag.md): the method as a shipped skill, its rhythm and its four moves.
+- [Lines](./pm/feature-briefs/lines.md): the service that starts and stops agents, a change feed, the recovery policy, the enhanced stamp, attested identity and wake on mail. The request and its observed status are built.
 
 ○ not built ·
-[Lines](./pm/feature-briefs/lines.md) ·
 [Fronting a layer](./pm/feature-briefs/fronting-a-layer.md) ·
 [Inbound mail](./pm/feature-briefs/inbound-mail.md)
 
