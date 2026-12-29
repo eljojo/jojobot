@@ -32,6 +32,26 @@ async fn thing(world: &LogHarness, handle: &str, name: &str) -> EntityId {
     id
 }
 
+/// The merge events the log holds. A redirect cannot show a second one: an accepted pair sent
+/// again moves nothing and leaves the same redirect.
+async fn merge_events(world: &LogHarness) -> usize {
+    world
+        .log()
+        .read_from(Position(0), 10_000)
+        .await
+        .expect("the log reads")
+        .iter()
+        .flat_map(|batch| batch.members().to_vec())
+        .filter_map(|bytes| crate::claims_log::codec::decode_own(&bytes).expect("decodes"))
+        .filter(|event| {
+            matches!(
+                event.payload,
+                jojobot_domain::log::claims::ClaimEvent::ObjectsMerged { .. }
+            )
+        })
+        .count()
+}
+
 /// What a store shows of what was written: the batches the log holds and the entities listed.
 async fn shown(world: &LogHarness) -> (usize, Vec<jojobot_domain::memory::Entity>) {
     let batches = world
@@ -361,6 +381,7 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
             .any(|e| e.id == second && e.merged_into.is_none()),
         "the refused merge folded nothing"
     );
+    assert_eq!(merge_events(&world).await, 1, "one event under the one id");
     world
         .writes
         .merge(&third, &survivor, None, day(), &bot, None)
@@ -372,6 +393,7 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
             .any(|e| e.id == third && e.merged_into.as_ref() == Some(&survivor)),
         "the merge that landed folded third"
     );
+    assert_eq!(merge_events(&world).await, 2, "the count sees a new merge");
 }
 
 /// **An edit with a claim whose request id was spent leaves no claim, and no drop of a

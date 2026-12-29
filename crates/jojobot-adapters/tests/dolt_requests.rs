@@ -1145,6 +1145,28 @@ async fn two_merges_under_one_id_leave_one_event() {
             .any(|e| e.id == second && e.merged_into.is_none()),
         "the refused merge folded nothing"
     );
+
+    // A redirect cannot show a second event for one pair, so the events are counted.
+    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("the log reads");
+    let events = payloads
+        .iter()
+        .flat_map(|payload| jojobot_adapters::testing::stored_members(payload))
+        .filter_map(|bytes| {
+            jojobot_adapters::claims_log::codec::decode_own(&bytes).expect("decodes")
+        })
+        .filter(|event| {
+            matches!(
+                event.payload,
+                jojobot_domain::log::claims::ClaimEvent::ObjectsMerged { .. }
+            )
+        })
+        .count();
+    assert_eq!(events, 1, "one merge event under the one id");
 }
 
 /// **A log that holds a kind of the ledger's own family this build does not know
