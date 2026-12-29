@@ -157,14 +157,18 @@ async fn an_unresolved_declaration_narrows_once_its_kinds_load() {
     assert!(!answers.1, "a held set refuses a kind outside it");
 }
 
-/// **A member that no build can read stops the start, which names its position.** No
-/// State that lacks it is served, and no write is taken over one.
+/// **A member that no build can read stops the start, which names its position**: a claim
+/// with a fold no build names, and a ledger kind no build has. No State that lacks it is
+/// served, and no write is taken over one.
 #[tokio::test]
 async fn a_member_that_cannot_be_read_stops_the_start_and_names_its_position() {
     let _kinds = KINDS.lock().await;
-    let refused = open_over(declaration_unreadable()).await.map(drop);
-    assert!(
-        matches!(&refused, Err(why) if why.to_string().contains("position")),
-        "{refused:?}"
-    );
+    let unknown_ledger = br#"{"event_kind":"LedgerFuture","meaning_version":1}"#.to_vec();
+    for member in [declaration_unreadable(), unknown_ledger] {
+        let refused = open_over(member).await.map(drop);
+        assert!(
+            matches!(&refused, Err(why) if why.to_string().contains("position")),
+            "{refused:?}"
+        );
+    }
 }

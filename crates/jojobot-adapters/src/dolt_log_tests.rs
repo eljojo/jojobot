@@ -869,3 +869,41 @@ fn the_name_of_the_lock_is_short_and_is_one_for_each_database() {
         jojobot_domain::request::digest_of("jojobot-owned-writer:")
     );
 }
+
+/// **The end of the log is read once, when the log opens**, and not before each append.
+#[tokio::test]
+async fn the_end_of_the_log_is_read_at_open_and_not_before_an_append() {
+    use tracing::instrument::WithSubscriber;
+    let (_scratch, mut server, pool, first) = fixture().await;
+    drop(first);
+    let captured = crate::log_capture::Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(captured.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    let count = |needle: &str| {
+        let said = captured.text();
+        said.lines().filter(|line| line.contains(needle)).count()
+    };
+    async {
+        let log = DoltLog::open(pool.clone()).await.expect("the log opens");
+        assert_eq!(count("summary=\"SELECT MAX(last_position)"), 1, "the open");
+        for (id, head) in [("one", 0), ("two", 1), ("three", 2)] {
+            appended(&log, Position(head), &batch(id, head, &[b"a"])).await;
+        }
+        assert_eq!(
+            count("summary=\"INSERT INTO event_log"),
+            3,
+            "the appends are seen"
+        );
+        assert_eq!(
+            count("summary=\"SELECT MAX(last_position)"),
+            1,
+            "no more reads"
+        );
+    }
+    .with_subscriber(subscriber)
+    .await;
+    server.stop().await;
+}
