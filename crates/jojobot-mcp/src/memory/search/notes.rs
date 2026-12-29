@@ -199,6 +199,7 @@ impl Shown<'_> {
         let reasons = [
             (query.mail.is_none(), MAIL_NOT_ASKED),
             (query.is_fact_scoped(), MAIL_IS_NO_CLAIM),
+            (matches!(query.typed, Some((_, true))), MAIL_FITS_NO_TYPE),
             (query.typed.is_some(), MAIL_HAS_NO_KEYS),
             (query.kind.is_some(), MAIL_HAS_NO_KIND),
         ];
@@ -218,6 +219,9 @@ const MAIL_IS_NO_CLAIM: &str = "this query filters on a property only a fact has
 const MAIL_HAS_NO_KEYS: &str = "this query names a type with answers_type, which asks which \
     THINGS carry its keys — and a message is not a thing and carries none, so mail was left out \
     of it. Drop answers_type to search messages too.";
+const MAIL_FITS_NO_TYPE: &str = "this query names a type with fits_type, which asks which THINGS \
+    carry all its keys — and a message is not a thing and carries none, so mail was left out of \
+    it. Drop fits_type to search messages too.";
 const MAIL_HAS_NO_KIND: &str = "this query narrows to one entity kind, and a message belongs to \
     no entity, so mail was left out of it. Drop `kind` to search messages too.";
 /// Said whenever mail was looked at: silence would read as no message says that.

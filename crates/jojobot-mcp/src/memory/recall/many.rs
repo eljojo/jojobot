@@ -100,7 +100,10 @@ impl Show<'_> {
             offset = 0;
         }
         let (mut rows, mut shown) = (Vec::new(), Vec::new());
-        let mut lineage = Left::default();
+        let mut lineage = Left {
+            unlicensed: picked.unlicensed.clone(),
+            ..Left::default()
+        };
         let built_on = self.built_on(&mut lineage);
         let mut room = Room::new(self.shelf.map(|shelf| &**shelf));
         for at in (offset..total).take(limit) {
@@ -123,14 +126,7 @@ impl Show<'_> {
                 .into_iter()
                 .map(|row| (Value::Object(row.out), row.left))
                 .unzip();
-            let unlicensed = picked.unlicensed.clone();
-            let all = lefts.iter().fold(
-                Left {
-                    unlicensed,
-                    ..lineage.clone()
-                },
-                Left::and,
-            );
+            let all = lefts.iter().fold(lineage.clone(), Left::and);
             let mut layers = self.said_once(&all, &things);
             layers.extend(self.a_narrower_read(&things));
             let frame = move |frame: &mut Map<String, Value>, shown: &[&Value]| {

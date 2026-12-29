@@ -957,3 +957,20 @@ async fn an_archived_claim_hit_does_not_spend_the_teaching_about_claims() {
         "{answer}"
     );
 }
+
+/// **A typed search that leaves mail out names the argument the call sent.** Each of the two
+/// type arguments is asked, so a note that always names one of them fails.
+#[tokio::test]
+async fn a_typed_search_that_leaves_mail_out_names_the_argument_it_was_sent() {
+    let jojobot = handler_shipped();
+    let sid = writing_as(&jojobot);
+    for (sent, other) in [("answers_type", "fits_type"), ("fits_type", "answers_type")] {
+        let mut asked = json!({"include_mail": true, "sid": sid.clone()});
+        asked[sent] = json!("trip");
+        let answer = answer_args(&jojobot, with_args(search_args(), asked)).await;
+        let mail = answer["mail"].to_string();
+        assert_eq!(answer["mail"]["searched"], false, "{answer}");
+        assert!(mail.contains(sent), "{answer}");
+        assert!(!mail.contains(other), "{answer}");
+    }
+}

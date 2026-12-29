@@ -51,6 +51,42 @@ async fn a_call_naming_no_kind_counts_what_a_kind_without_a_licence_left_out() {
     );
 }
 
+/// **An answer of one thing read in parts counts what a kind without a licence left out.**
+/// One place matches and its claims are asked for, so the answer is read by its records.
+#[tokio::test]
+async fn an_answer_of_one_thing_counts_what_a_kind_without_a_licence_left_out() {
+    let jojobot = crate::harness::handler_declaring(&[DeclaredType::new(
+        "place",
+        vec![Field::new("due", ValueType::Date)],
+    )]);
+    let sid = writing_as(&jojobot);
+    for handle in ["place:daredevil-gorge", "person:milhouse"] {
+        ensure(&jojobot, handle).await;
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args(handle, "due long ago"),
+                json!({"sid": sid.clone(),"sets": {"due": "2026-10-01"}}),
+            ),
+        )
+        .await;
+    }
+
+    let answer = recall_json(
+        &jojobot,
+        json!({"sid": sid.clone(),"where": "due < 2026-10-15","facts": true}),
+    )
+    .await;
+
+    assert!(
+        listed_object(&answer, "place:daredevil-gorge")["facts"].is_array(),
+        "{answer}"
+    );
+    let left_out = &answer["left_out_unlicensed"];
+    assert_eq!(left_out[0]["kind"], "person", "{answer}");
+    assert_eq!(left_out[0]["count"], 1, "{answer}");
+}
+
 /// **A walk's `keeping` counts what a kind without a licence dropped, as a `where` does.**
 /// The things that name `person:milhouse` as their owner are reached inbound; the one whose
 /// kind licenses a date on `due` is kept, and the one whose kind does not is left out and
