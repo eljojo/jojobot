@@ -48,6 +48,7 @@ enum Place {
 type FrameFn = dyn Fn(&mut Map<String, Value>, &[&Value]) + Send + Sync;
 type When = dyn Fn(&[Value]) -> bool + Send + Sync;
 type PartFn = dyn Fn(usize) -> Value + Send + Sync;
+type NameFn = dyn Fn(&mut Map<String, Value>, &[&Value], usize) + Send + Sync;
 
 /// A part of an answer that can be left out.
 #[derive(Clone)]
@@ -244,6 +245,8 @@ pub(crate) struct Rows {
     frame: Option<Arc<FrameFn>>,
     /// How many parts the first row has, and the row with only the first so many of them.
     parts: Option<(usize, Arc<PartFn>)>,
+    /// How many items can be named beside the rows, and what says the first so many of them.
+    names: Option<(usize, Arc<NameFn>)>,
 }
 
 impl Rows {
@@ -273,6 +276,7 @@ impl Rows {
             counted: false,
             frame: None,
             parts: None,
+            names: None,
         }
     }
 
@@ -307,12 +311,22 @@ impl Rows {
         self
     }
 
+    /// Name, beside the rows, as many of `of` items as fit with the first row.
+    pub(crate) fn naming(
+        mut self,
+        of: usize,
+        frame: impl Fn(&mut Map<String, Value>, &[&Value], usize) + Send + Sync + 'static,
+    ) -> Self {
+        self.names = Some((of, Arc::new(frame)));
+        self
+    }
+
     pub(crate) fn under_object(mut self, key: &'static str) -> Self {
         self.within = Some(key);
         self
     }
 
-    fn write_into(&self, root: &mut Map<String, Value>, kept: &[&Value]) {
+    fn write_into(&self, root: &mut Map<String, Value>, kept: &[&Value], named: usize) {
         let (offset, total, what) = (self.offset, self.total, self.what);
         let mut own = Map::new();
         own.insert(self.key.into(), kept.iter().copied().cloned().collect());
@@ -332,6 +346,9 @@ impl Rows {
         }
         if let Some(frame) = &self.frame {
             frame(&mut own, kept);
+        }
+        if let Some((_, frame)) = &self.names {
+            frame(&mut own, kept, named);
         }
         let object = within(root, self.within);
         for (key, value) in own {
@@ -445,11 +462,11 @@ pub(crate) fn compose(
 
     // The answer with the rows in `kept`, and of the optional layers those that fit their
     // allowance, `most` at most. In `short`, what it leaves out is named in the smaller form.
-    let made = |most: usize, kept: &[&Value], short: bool| {
+    let made = |most: usize, kept: &[&Value], short: bool, ids: usize| {
         let mut out = answer.core.clone();
         let rows = answer.rows.as_ref();
         if let Some(rows) = rows {
-            rows.write_into(&mut out, kept);
+            rows.write_into(&mut out, kept, ids);
         }
         let shown = rows.map_or_else(Vec::new, |rows| {
             let shown = within(&mut out, rows.within).get(rows.key);
@@ -502,13 +519,20 @@ pub(crate) fn compose(
     });
     let whole: Vec<_> = offered.iter().map(|(row, _)| row).collect();
     let fits = |composed: &Composed| composed.size <= budget.ceiling;
-    let (best, taken) = made(usize::MAX, &whole, false);
+    let names = rows.and_then(|rows| rows.names.as_ref());
+    let all = names.map_or(0, |(of, _)| *of);
+    let (best, taken) = made(usize::MAX, &whole, false, all);
     if fits(&best) {
         return best;
     }
     // Rows go before optional layers: as many whole ones as fit, and then row by row, whole or
     // in short. The first ships in any case.
-    let bare = |kept: &[&Value]| fits(&made(0, kept, true).0);
+    // Where the items to name do not all fit beside the first row, the rest are not named.
+    let first = offered
+        .first()
+        .map(|(row, short)| short.as_ref().unwrap_or(row));
+    let ids = most(all, |ids| fits(&made(0, first.as_slice(), true, ids).0));
+    let bare = |kept: &[&Value]| fits(&made(0, kept, true, ids).0);
     let low = most(whole.len(), |most| bare(&whole[..most]));
     let parts = rows.and_then(|rows| rows.parts.as_ref());
     let parts = parts.filter(|_| low == 0);
@@ -534,9 +558,9 @@ pub(crate) fn compose(
     }
     let fewer = (0..=taken).rev();
     let fewer = fewer.flat_map(|most| [(most, false), (most, true)]);
-    let mut fewer = fewer.map(|(most, short)| made(most, &kept, short).0);
+    let mut fewer = fewer.map(|(most, short)| made(most, &kept, short, ids).0);
     fewer.find(fits).unwrap_or_else(|| {
-        let mut over = made(0, &kept, true).0;
+        let mut over = made(0, &kept, true, ids).0;
         over.served[OVER_BUDGET_KEY] = over.size.into();
         over
     })

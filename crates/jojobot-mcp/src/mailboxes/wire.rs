@@ -504,7 +504,13 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
         unreachable!("a delivery lists its messages")
     };
     // A saved delivery may already name mail beyond this page.
-    let beyond = previous.and_then(|mut more| more["ids"].as_array_mut().map(std::mem::take));
+    let mut unlisted = 0;
+    let beyond = previous.and_then(|mut more| {
+        let count = more["count"].as_u64().unwrap_or(0) as usize;
+        let ids = more["ids"].as_array_mut().map(std::mem::take)?;
+        unlisted = count.saturating_sub(ids.len());
+        Some(ids)
+    });
     let ids = messages.iter().map(|message| message["id"].clone());
     let ids: Vec<_> = ids.chain(beyond.unwrap_or_default()).collect();
     let shortened = |body: serde_json::Value| {
@@ -517,12 +523,12 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
     let messages = messages.into_iter().map(shortened);
     crate::answer::compose::Rows::with_short_forms("messages", "messages", messages)
         .counted()
-        .with_frame(move |fields, kept| {
+        .naming(ids.len(), move |fields, kept, named| {
             let rest = &ids[kept.len()..];
             if !rest.is_empty() {
                 let more = serde_json::json!({
-                    "count": rest.len(),
-                    "ids": rest,
+                    "count": rest.len() + unlisted,
+                    "ids": &rest[..rest.len().min(named)],
                     "how_to_proceed": HOW_TO_READ_THE_REST,
                 });
                 fields.insert("not_shown".into(), more);
@@ -533,8 +539,8 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
         })
 }
 
-const HOW_TO_READ_THE_REST: &str = "these were taken with the rest and are owed like them: \
-    read_message returns one by id, and the next read_mailbox names them as leftovers";
+const HOW_TO_READ_THE_REST: &str =
+    "a box is read oldest first: finish the ones listed, then read again";
 
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \

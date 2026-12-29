@@ -912,6 +912,51 @@ mod tests {
         assert!(cut_at > 5, "the sweep never made the fill cut: {cut_at}");
     }
 
+    /// **A read of a very full box names the oldest left-out ids that fit, and
+    /// counts every one.** Closing what it listed, the next read starts at the
+    /// oldest message still owed.
+    #[tokio::test]
+    async fn a_very_full_box_names_the_oldest_ids_that_fit_and_counts_the_rest() {
+        let jojobot = mailbox_handler();
+        let sid = owning(&jojobot, "theta").await;
+        let mut sent = Vec::new();
+        for n in 0..2000 {
+            let posted = send(&jojobot, "theta", "epsilon", &format!("note {n}")).await;
+            sent.push(posted["id"].as_str().expect("an id").to_string());
+        }
+        let id_of = |value: &serde_json::Value| value.as_str().expect("an id").to_string();
+        let first = served_delivery(&jojobot, &sid).await;
+        let size = crate::answer::served_len(&first);
+        assert!(size <= jojobot_domain::text::ANSWER_CEILING, "{size}");
+        assert!(first.get("over_budget").is_none(), "{size}");
+        let carried = first["messages"].as_array().expect("messages").len();
+        let listed = first["not_shown"]["ids"].as_array().expect("ids");
+        assert!(carried > 0, "the oldest message is carried");
+        assert_eq!(first["not_shown"]["count"], 2000 - carried);
+        let listed: Vec<String> = listed.iter().map(id_of).collect();
+        let done = carried + listed.len();
+        assert!(done < 2000, "not every id fits");
+        assert!(
+            size > jojobot_domain::text::ANSWER_CEILING - 100,
+            "and no more of them would: {size}"
+        );
+        assert_eq!(listed, sent[carried..done]);
+
+        for some in sent[..done].chunks(200) {
+            jojobot
+                .call("mark_processed", json!({"sid": sid, "message_ids": some}))
+                .await
+                .expect("closed");
+        }
+        let next = json_of(
+            &jojobot
+                .call("read_mailbox", json!({"sid": sid, "new_only": false}))
+                .await
+                .expect("read ok"),
+        );
+        assert_eq!(next["messages"][0]["id"], sent[done].as_str(), "{next}");
+    }
+
     /// **A delivery counts its own envelope against the ceiling.** The messages
     /// are sized so that twenty whole bodies come to just under the ceiling and
     /// nineteen leave room for everything else the answer carries; a delivery
