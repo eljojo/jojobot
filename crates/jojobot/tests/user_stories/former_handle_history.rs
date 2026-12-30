@@ -121,6 +121,12 @@ async fn the_writes_of_a_claim_are_the_same_by_an_address_under_a_former_handle(
     by_new.number("/objects/0/record_history/count", 2);
     by_old.number("/objects/0/record_history/count", 2);
     assert_eq!(
+        by_old.json()["objects"][0]["record_history"]["record"],
+        json!(under_new(&first)),
+        "the claim is named by the address it is served at now: {}",
+        by_old.raw()
+    );
+    assert_eq!(
         by_old.json()["objects"][0]["record_history"]["writes"],
         by_new.json()["objects"][0]["record_history"]["writes"],
         "the claim's writes differ by the address asked with: {}",
