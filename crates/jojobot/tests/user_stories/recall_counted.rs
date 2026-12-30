@@ -113,7 +113,8 @@ async fn on_every_page(s: &Session, question: Value) -> [Value; 3] {
 }
 
 /// A project with three live cards, two archived ones and one merged away.
-/// One live card says which day its claim happened; the others do not.
+/// One live card says which day its claim happened; the others do not. The claim of that
+/// card and of one archived card says a mood; the other archived card says none.
 async fn a_board_with_cards_left_out(s: &Session) {
     s.add(BOARD, "Counted story board").await;
     for (handle, colour) in [
@@ -135,6 +136,9 @@ async fn a_board_with_cards_left_out(s: &Session) {
                                "provenance": "testimony", "sets": {"colour": colour}});
         if handle == CARD {
             claim["happened_at"] = json!("2026-10-10");
+        }
+        if handle == CARD || handle == GONE_CARD {
+            claim["fields"] = json!({"mood": "glad"});
         }
         s.call("capture", claim).await;
     }
@@ -168,6 +172,15 @@ async fn what_a_browse_left_out_is_counted_the_same_on_every_page() {
     red["where"] = json!("colour = red");
     for answer in on_every_page(&s, red).await {
         assert_eq!(answer["archived_excluded"], 1, "{answer}");
+    }
+
+    let mut glad = cards.clone();
+    glad["fields"] = json!([{"key": "mood", "value": "glad", "scope": "record"}]);
+    for answer in on_every_page(&s, glad).await {
+        assert_eq!(
+            answer["archived_excluded"], 1,
+            "the archived card with an answering claim is counted, and the other is not: {answer}"
+        );
     }
 
     let mut near = cards;
