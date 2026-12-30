@@ -42,7 +42,7 @@ Reading and search:
 - A `recall` with `history_record` set to the handle of a merged thing also answers its versions, under `entity_history`.
 
 Writing:
-- A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
+- A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet. `wrap_session` is the exception: once its save has begun, it waits for the save to end and answers with its `wrap_code`.
 - A resend of a `request_id` that release 9.3.6 left half written is refused, and the refusal names what landed. jojobot keeps a `request_id` for 72 hours, so a later resend can write the whole call again.
 - A retry of a `journal` entry whose focus did not save before the upgrade is refused.
 - A thing is not moved under a thing that sits under it.
