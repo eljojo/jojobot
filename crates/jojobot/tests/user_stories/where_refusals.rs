@@ -398,10 +398,13 @@ async fn a_walks_keeping_is_checked_for_its_keys() {
 
     // A key nothing among the things the walk reaches holds is refused, naming the
     // keys held; spelt as held, the same walk answers.
+    // The keys are judged against every thing the store holds, so the refusal
+    // claims no selection.
     s.refused("recall", walk("statuz != done"))
         .await
         .says("statuz")
-        .says("status");
+        .says("status")
+        .never_says("selected");
     let fixed = s.call("recall", walk("status != done")).await;
     fixed.says("thing:fix-the-gate");
 }
