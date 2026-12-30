@@ -66,6 +66,7 @@ Bots and roles:
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.
 - The thought of an archived bot no longer holds the ceilings of a thread.
 - A `start_here` that collides with another write is refused whole. Send it again.
+- After a restart, a run is not given the lesson about the run name again. A compaction report still asks for the lessons again.
 
 Mail:
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
@@ -80,6 +81,7 @@ Mail:
 - When a bot that you managed answers to somebody else, you are no longer told what became of its mail.
 - A reply to a message that is not yours, and that you did not write, no longer says that it was set aside. The bot above its reader is not told either. `read_message` still tells it.
 - `list_sent` says `private` where it said `private or withheld`.
+- A request for a code no longer takes delivery of the waiting mail of the bot that it names. Before, that mail moved to `read` and no session received it.
 
 Apps and the web:
 - A deploy event gets 503, not 422, when the outcome of its save is not known. Send the same call again.
