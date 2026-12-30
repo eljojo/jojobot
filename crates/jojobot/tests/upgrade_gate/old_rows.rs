@@ -6,7 +6,7 @@
 use super::*;
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::ObjectId;
-use jojobot_domain::log::mail::{Letter, MailEvent, Post, PushEnd, Sender, State};
+use jojobot_domain::log::mail::{Due, Letter, MailEvent, Post, PushEnd, Sender, State};
 use jojobot_domain::log::sessions as family;
 use jojobot_domain::mailbox::{MessageEventKind, MessageState, StateCounts, box_name};
 use jojobot_domain::memory::testing::resolve_handle;
@@ -768,8 +768,8 @@ pub(super) async fn a_pending_push_ends_after_its_window(pool: &sqlx::MySqlPool)
         let decided = reads.mail(|post| post.push_start(&message, at, &policy));
         let decided = decided.expect("the push is decided");
         assert!(
-            decided.answer.is_none(),
-            "a push whose window has passed is not sent"
+            matches!(decided.answer, Some(Due::Over(PushEnd::Abandoned))),
+            "a push whose window has passed is given up on, not sent"
         );
         let over = |event: &MailEvent| {
             matches!(
