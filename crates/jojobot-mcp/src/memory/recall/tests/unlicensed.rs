@@ -124,3 +124,76 @@ async fn a_walks_keeping_counts_what_a_kind_without_a_licence_dropped() {
     assert_eq!(left_out[0]["kind"], "thing", "{walked}");
     assert_eq!(left_out[0]["count"], 1, "{walked}");
 }
+
+/// **The browse's licence count is the same on every page.** Two people hold a date that
+/// no declaration licenses for their kind. A page of one and a page past the end count
+/// both, as the whole answer does.
+#[tokio::test]
+async fn the_licence_count_is_the_same_on_every_page() {
+    let jojobot = crate::harness::handler_declaring(&[DeclaredType::new(
+        "place",
+        vec![Field::new("due", ValueType::Date)],
+    )]);
+    let sid = writing_as(&jojobot);
+    for handle in ["place:daredevil-gorge", "person:milhouse", "person:bart"] {
+        ensure(&jojobot, handle).await;
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args(handle, "due long ago"),
+                json!({"sid": sid.clone(),"sets": {"due": "2026-10-01"}}),
+            ),
+        )
+        .await;
+    }
+
+    for page in [json!({}), json!({"limit": 1}), json!({"offset": 50})] {
+        let mut call = json!({"sid": sid.clone(),"where": "due < 2026-10-15"});
+        for (key, value) in page.as_object().expect("a page is an object") {
+            call[key] = value.clone();
+        }
+        let answer = recall_json(&jojobot, call).await;
+        let left_out = &answer["left_out_unlicensed"];
+        assert_eq!(left_out[0]["kind"], "person", "{page}: {answer}");
+        assert_eq!(left_out[0]["count"], 2, "{page}: {answer}");
+    }
+}
+
+/// **A walk's licence count is of distinct things.** One thing is owned by two people and
+/// a second by one of them. Both roots reach the first, and the count is two things, not
+/// three arrivals.
+#[tokio::test]
+async fn a_walks_licence_count_takes_a_thing_two_roots_reach_once() {
+    let jojobot = crate::harness::handler_declaring(&[DeclaredType::new(
+        "place",
+        vec![Field::new("due", ValueType::Date)],
+    )]);
+    let sid = writing_as(&jojobot);
+    for person in ["person:milhouse", "person:bart"] {
+        ensure(&jojobot, person).await;
+    }
+    for (handle, owner) in [
+        ("thing:epsilon", "person:milhouse,person:bart"),
+        ("thing:sweep-the-porch", "person:bart"),
+    ] {
+        ensure(&jojobot, handle).await;
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args(handle, "owned, due long ago"),
+                json!({"sid": sid.clone(),"sets": {"due": "2026-10-01", "owner": owner}}),
+            ),
+        )
+        .await;
+    }
+
+    let walked = recall_json(
+        &jojobot,
+        json!({"sid": sid.clone(),"kind": "person","follow": {"direction": "in","keeping": "due < 2026-10-15"}}),
+    )
+    .await;
+
+    let left_out = &walked["left_out_unlicensed"];
+    assert_eq!(left_out[0]["kind"], "thing", "{walked}");
+    assert_eq!(left_out[0]["count"], 2, "{walked}");
+}
