@@ -217,23 +217,15 @@ fn without_the_write_day(before: &mut Value, after: &mut Value) {
     }
 }
 
-/// **A folded thing's write history trades its empty `held` block for the writes of its row**
-/// (path 4, line 24). Both are taken off only when the thing says it was merged and only the two
-/// moved.
+/// **A folded thing's write history also serves the writes of its row** (path 4, line 24).
+/// They are taken off only when the thing says it was merged and the release served none.
 fn without_the_row_writes(before: &mut Value, after: &mut Value) {
-    let (was, now) = (&before["objects"][0], &after["objects"][0]);
-    let traded = was["status"] == "merged"
-        && was["held"]["count"] == 0
-        && was.get("entity_history").is_none()
-        && now.get("held").is_none()
-        && now.get("entity_history").is_some();
-    if !traded {
+    let was = &before["objects"][0];
+    if was["status"] != "merged" || was.get("entity_history").is_some() {
         return;
     }
-    for (answer, block) in [(before, "held"), (after, "entity_history")] {
-        if let Some(thing) = answer["objects"][0].as_object_mut() {
-            thing.remove(block);
-        }
+    if let Some(thing) = after["objects"][0].as_object_mut() {
+        thing.remove("entity_history");
     }
 }
 
@@ -543,11 +535,11 @@ fn a_record_may_list_each_new_note_that_this_build_ships() {
     }
 }
 
-/// **The write history of a folded thing serves the writes of its row and no empty `held`
-/// block** (path 4, line 24). Only that is allowed: a thing that was not folded keeps both, and a
-/// history that lost its writes is a difference.
+/// **The write history of a folded thing also serves the writes of its row** (path 4, line 24).
+/// Only that is allowed: a thing that was not folded gains nothing, the `held` block stays, and
+/// a history that lost its writes is a difference.
 #[test]
-fn a_folded_things_history_may_trade_an_empty_held_block_for_its_row_writes() {
+fn a_folded_things_history_may_gain_its_row_writes_and_keeps_its_held_block() {
     let history = |object: Value| {
         Answers::from([(
             "thing-history/thing:alpha".into(),
@@ -556,24 +548,32 @@ fn a_folded_things_history_may_trade_an_empty_held_block_for_its_row_writes() {
     };
     let held = json!({"count": 0, "items": []});
     let writes = json!({"count": 2});
-    let folded = |block: &str, value: &Value| {
-        history(json!({"id": "thing:alpha", "status": "merged", block: value}))
+    let folded = |blocks: Value| {
+        let mut thing = json!({"id": "thing:alpha", "status": "merged"});
+        let into = thing.as_object_mut().expect("a thing");
+        into.extend(blocks.as_object().expect("blocks").clone());
+        history(thing)
     };
-    let was = folded("held", &held);
-    assert_eq!(
-        differences(&was, &folded("entity_history", &writes)),
-        Vec::<String>::new()
-    );
+    let was = folded(json!({"held": held}));
+    let both = folded(json!({"held": held, "entity_history": writes}));
+    assert_eq!(differences(&was, &both), Vec::<String>::new());
     // The writes were there and are gone.
-    let lost = differences(&folded("entity_history", &writes), &was);
+    let lost = differences(&both, &was);
     assert_eq!(lost.len(), 1, "{lost:?}");
-    // The thing is not folded.
-    let live = |block: &str, value: &Value| history(json!({"id": "thing:alpha", block: value}));
-    let found = differences(&live("held", &held), &live("entity_history", &writes));
+    // The block was there and is gone.
+    let found = differences(&was, &folded(json!({"entity_history": writes})));
     assert_eq!(found.len(), 1, "{found:?}");
-    // The block held something.
-    let full = json!({"count": 1, "items": ["thing:beta"]});
-    let found = differences(&folded("held", &full), &folded("entity_history", &writes));
+    // The thing is not folded.
+    let live = |blocks: Value| {
+        let mut thing = json!({"id": "thing:alpha"});
+        let into = thing.as_object_mut().expect("a thing");
+        into.extend(blocks.as_object().expect("blocks").clone());
+        history(thing)
+    };
+    let found = differences(
+        &live(json!({"held": held})),
+        &live(json!({"held": held, "entity_history": writes})),
+    );
     assert_eq!(found.len(), 1, "{found:?}");
 }
 

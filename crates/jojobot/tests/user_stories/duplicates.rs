@@ -168,6 +168,8 @@ async fn an_address_held_from_before_a_merge_still_reaches_its_claim() {
         writes[0]["content"], "reads the sleeve notes",
         "the held address reads the claim it named: {history}"
     );
+    // A merged thing carries the block every object of this read carries.
+    assert_eq!(history["objects"][0]["held"]["count"], 0, "{history}");
 
     // The verb that did the merge still names a verb the held address works with.
     let said = s.description("merge_entities").await;

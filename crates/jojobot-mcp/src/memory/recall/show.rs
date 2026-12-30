@@ -224,6 +224,17 @@ impl<'s> Show<'s> {
                 };
                 self.list(&known, &mut row);
             }
+            // Every object of a read that ships the block carries it, and nothing points
+            // at a thing that was folded away.
+            if hops == 0
+                && ships_held(
+                    self.args.held,
+                    self.query.include.facts,
+                    names_keys(self.keys),
+                )
+            {
+                row.put("held", held_json(&[], self.day));
+            }
             return row;
         }
         let known = Known {
