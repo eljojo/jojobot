@@ -591,7 +591,12 @@ impl Landed<'_> {
         let mut body = self.opens(&entity.id, &changed, derived, &left.dropped, left.body);
         body["address"] = fact.map(|fact| fact.address().to_string()).into();
         // An edit of an archived thing says so, with why, when and how it comes back.
-        body["archived"] = super::wire::entity_json(entity)["archived"].take();
+        let mut served = super::wire::entity_json(entity);
+        body["archived"] = served["archived"].take();
+        // The other names a merged thing answers to, which the caller did not send.
+        if let Some(names) = served.get_mut("foldedNames") {
+            body["foldedNames"] = names.take();
+        }
         let written_over = left.revised.is_some();
         layers.extend(left.revised);
         layers.extend(changes_left_out(&changed, &mut body));

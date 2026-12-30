@@ -35,11 +35,13 @@ async fn an_edit_sent_to_a_folded_handle_names_the_survivor_and_the_survivor_tak
     .says(SURVIVOR);
 
     // ── the survivor takes the same edit ─────────────────────────────────────
+    // The receipt says which other names the survivor answers to.
     s.call(
         "update_entity",
         json!({"handle": SURVIVOR, "name": "Kettle Mk Two"}),
     )
-    .await;
+    .await
+    .says("\"foldedNames\":[\"Handcart\"]");
     s.call("recall", json!({"subject": SURVIVOR}))
         .await
         .says("Kettle Mk Two");
