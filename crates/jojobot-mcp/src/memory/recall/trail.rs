@@ -102,7 +102,8 @@ impl Show<'_> {
                 let hidden = writes.iter().filter(|w| w.details.is_some() && !whole);
                 row.left.account.details += hidden.count();
                 let writes = writes.iter().map(|w| claim_write(w, whole)).collect();
-                let head = json!({ "record": address.to_string() });
+                // A caller may hold the address under a former handle.
+                let head = json!({ "record": self.now.address_now(address).to_string() });
                 Some(Trail::new("record_history", "writes", head, writes))
             }
             Some(graph::Trace::Entity(name)) if is(name) => {
