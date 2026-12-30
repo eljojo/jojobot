@@ -130,17 +130,19 @@ impl<'m> Thing<'m> {
         if !fits || !follow.holds(&holds) {
             return Reached::Dropped;
         }
+        // The claims are asked before the licence, so only a thing that would have matched is
+        // counted as unlicensed, as a selection counts its own.
+        if follow.filters_records() && !self.claims().iter().any(|it| follow.keeps(it)) {
+            return Reached::Dropped;
+        }
         let (kinds, kind) = (self.now.kind_set(), Some(self.row.kind.as_token()));
         let refused = follow.keeping.iter().find_map(|asked| {
             let judged = asked.filter.validate(&kinds, self.now.declared(), kind);
             judged.err()
         });
-        if let Some(because) = refused {
-            return Reached::Unlicensed(because);
-        }
-        match !follow.filters_records() || self.claims().iter().any(|it| follow.keeps(it)) {
-            true => Reached::Kept,
-            false => Reached::Dropped,
+        match refused {
+            Some(because) => Reached::Unlicensed(because),
+            None => Reached::Kept,
         }
     }
 }

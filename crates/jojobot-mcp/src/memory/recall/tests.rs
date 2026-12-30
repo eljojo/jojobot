@@ -3315,3 +3315,60 @@ async fn recall_related_stays_off_a_walk_and_a_view() {
         assert!(body.get("related").is_none(), "{more}: {body}");
     }
 }
+
+/// A walk that keeps by one claim leaves out as unlicensed only a thing that has such a claim.
+/// A thing with no such claim is dropped, as a selection drops it.
+#[tokio::test]
+async fn a_walk_counts_as_unlicensed_only_what_would_have_matched() {
+    let jojobot = crate::harness::handler();
+    let sid = writing_as(&jojobot);
+    for id in [
+        "thing:gamma",
+        "thing:delta",
+        "thing:omicron",
+        "place:leftorium",
+    ] {
+        ensure(&jojobot, id).await;
+    }
+    for reached in ["thing:delta", "thing:omicron", "place:leftorium"] {
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args("thing:gamma", &format!("by {reached}")),
+                json!({"sid": sid.clone(), "shape": "connection", "object": reached}),
+            ),
+        )
+        .await;
+    }
+    // Only a promise declares `promised_by` a date. One of these two days is before the one
+    // asked, and the place holds none.
+    for (id, day) in [
+        ("thing:delta", "2020-01-01"),
+        ("thing:omicron", "2030-01-01"),
+    ] {
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args(id, "promised"),
+                json!({"sid": sid.clone(), "sets": {"promised_by": day}}),
+            ),
+        )
+        .await;
+    }
+    let body = recall_json(
+        &jojobot,
+        with_args(
+            recall_args("thing:gamma"),
+            json!({"sid": sid.clone(), "follow": {"keeping": [{"key": "promised_by",
+                "value": "2027-01-01", "compare": "before", "scope": "record"}]}}),
+        ),
+    )
+    .await;
+    let left_out: Vec<_> = body["left_out_unlicensed"]
+        .as_array()
+        .expect("something is left out")
+        .iter()
+        .map(|one| (one["kind"].clone(), one["count"].clone()))
+        .collect();
+    assert_eq!(left_out, [(json!("thing"), json!(1))], "{body}");
+}
