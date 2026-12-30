@@ -228,6 +228,40 @@ impl Story {
             .await;
     }
 
+    /// **A fold between the two objects that wore these handles**, merge not
+    /// followed, that no verb can make: a second fold of a folded thing, or the
+    /// fold that closes a loop behind a merge. It moves no claim.
+    pub async fn fold_between_wearers(&self, folded: &str, survivor: &str) {
+        use jojobot_domain::log::claims::ClaimEvent;
+        use jojobot_domain::log::claims::import::live;
+
+        let harness = &self
+            .stack
+            .as_ref()
+            .expect("a story over the log stages its claims")
+            .harness;
+        let (folded, survivor) = harness.read_claims(|state| {
+            let worn = state.wearer_of(folded);
+            let into = state.wearer_of(survivor);
+            (
+                worn.expect("the thing to fold again is there").clone(),
+                into.expect("the new survivor is there").clone(),
+            )
+        });
+        harness
+            .submit_events(vec![live(
+                ClaimEvent::ObjectsMerged {
+                    folded,
+                    survivor,
+                    records: Vec::new(),
+                    writes: Vec::new(),
+                },
+                jiff::Timestamp::now(),
+                None,
+            )])
+            .await;
+    }
+
     /// **A claim of `handle` filed under `run`, as an old store holds it**, with
     /// the bot the write recorded beside the run, or none where it recorded none.
     pub async fn claim_filed_under_run(

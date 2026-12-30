@@ -315,3 +315,163 @@ async fn a_need_that_can_never_finish_is_named_beside_a_damaged_one() {
     let hint = landed["hint"].to_string();
     assert!(hint.contains("person:milhouse"), "{landed}");
 }
+
+/// **Every read of a damaged document says it is damaged.** Two documents are
+/// folded into each other. Each read of either one says that a person must repair
+/// it: an answer carries the line, and a claim address that no longer resolves is
+/// refused as stored damage.
+#[tokio::test]
+async fn every_read_of_a_damaged_document_says_so() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("document:gamma", "Gamma manual").await;
+    otto.add("document:theta", "Theta manual").await;
+    otto.call(
+        "put_document",
+        json!({"document": "document:gamma", "markdown": "# Manual\n\nalpha\n"}),
+    )
+    .await;
+    let whole = otto
+        .call("read_document", json!({"document": "document:gamma"}))
+        .await
+        .json();
+    let section = whole["addresses"][0]
+        .as_str()
+        .unwrap_or_else(|| panic!("a section to read by its address: {whole}"))
+        .to_string();
+    story.merge_loop("document:gamma", "document:theta").await;
+
+    let mut reads = vec![
+        ("recall", json!({"history_record": section})),
+        ("recall", json!({"records": [section]})),
+    ];
+    for document in ["document:gamma", "document:theta"] {
+        reads.push(("read_document", json!({"document": document})));
+        reads.push(("recall", json!({"subject": document, "prose": true})));
+    }
+    let mut silent = Vec::new();
+    for (tool, args) in &reads {
+        let answer = otto.refusal_body(tool, args.clone()).await;
+        let damaged = answer["refusal_code"] == "StoredDamage";
+        if !damaged && !answer.to_string().contains("merge_loop") {
+            silent.push(format!("{tool} {args}: {answer}"));
+        }
+    }
+    assert_eq!(silent, Vec::<String>::new());
+}
+
+/// **A manual whose section a merge moved to a second one**, with the old
+/// address that still reads it. A third and a fourth manual stand by.
+async fn a_section_a_merge_moved() -> (Story, Session, String) {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    for (handle, name) in [
+        ("document:gamma", "Gamma manual"),
+        ("document:theta", "Theta manual"),
+        ("document:omega", "Omega manual"),
+        ("document:sigma", "Sigma manual"),
+    ] {
+        otto.add(handle, name).await;
+    }
+    otto.call(
+        "put_document",
+        json!({"document": "document:gamma", "markdown": "# Manual\n\nalpha\n"}),
+    )
+    .await;
+    let whole = otto
+        .call("read_document", json!({"document": "document:gamma"}))
+        .await
+        .json();
+    let section = whole["addresses"][0]
+        .as_str()
+        .unwrap_or_else(|| panic!("a section to read by its address: {whole}"))
+        .to_string();
+    merge(&otto, "document:gamma", "document:theta").await;
+    let moved = otto
+        .refusal_body("recall", json!({"records": [section]}))
+        .await;
+    assert!(
+        moved["records"][0]["content"].is_string(),
+        "the merge moved the section, and its old address reads it: {moved}"
+    );
+    (story, otto, section)
+}
+
+async fn merge(who: &Session, duplicate: &str, survivor: &str) {
+    who.call(
+        "merge_entities",
+        json!({"duplicate": duplicate, "survivor": survivor,
+               "reason": "one manual under two names"}),
+    )
+    .await;
+}
+
+/// **A loop behind a real merge**: `first` is merged into `second`, which moves
+/// its claims, and a planted fold leads `second` back to `first`.
+async fn a_loop_behind_a_merge(story: &Story, who: &Session, first: &str, second: &str) {
+    merge(who, first, second).await;
+    story.fold_between_wearers(second, first).await;
+}
+
+/// **A claim read by an old address says the damage of the thing it stands on**,
+/// though its old handle now leads to a healthy thing.
+#[tokio::test]
+async fn an_old_address_says_the_loop_of_the_thing_its_claim_stands_on() {
+    let (story, otto, section) = a_section_a_merge_moved().await;
+    story
+        .fold_between_wearers("document:gamma", "document:omega")
+        .await;
+    a_loop_behind_a_merge(&story, &otto, "document:theta", "document:sigma").await;
+
+    let answer = otto
+        .refusal_body("recall", json!({"records": [section]}))
+        .await;
+
+    assert!(answer.to_string().contains("merge_loop"), "{answer}");
+}
+
+/// The same claim is healthy when only the thing its old handle leads to is looped.
+#[tokio::test]
+async fn an_old_address_of_a_healthy_claim_says_no_loop() {
+    let (story, otto, section) = a_section_a_merge_moved().await;
+    story
+        .fold_between_wearers("document:gamma", "document:omega")
+        .await;
+    a_loop_behind_a_merge(&story, &otto, "document:omega", "document:sigma").await;
+
+    let answer = otto
+        .refusal_body("recall", json!({"records": [section], "reship": true}))
+        .await;
+
+    assert!(answer.to_string().contains("# Manual"), "{answer}");
+    assert!(!answer.to_string().contains("merge_loop"), "{answer}");
+}
+
+/// **The history of a claim that a merge moved says that its survivor is damaged**,
+/// though the old handle reads as a merged thing.
+#[tokio::test]
+async fn the_history_of_a_moved_claim_says_its_survivor_is_damaged() {
+    let (story, otto, section) = a_section_a_merge_moved().await;
+    a_loop_behind_a_merge(&story, &otto, "document:theta", "document:sigma").await;
+
+    let answer = otto
+        .refusal_body("recall", json!({"history_record": section}))
+        .await;
+
+    assert!(
+        answer["refusal_code"] == "StoredDamage" || answer.to_string().contains("merge_loop"),
+        "{answer}"
+    );
+}
+
+/// **An address that resolves to no claim is damage when the survivor is damaged**,
+/// and not the plain answer that the thing was merged.
+#[tokio::test]
+async fn an_address_of_no_claim_on_a_damaged_survivor_is_refused_as_damage() {
+    let (story, otto, _) = a_section_a_merge_moved().await;
+    a_loop_behind_a_merge(&story, &otto, "document:theta", "document:sigma").await;
+
+    let answer = otto
+        .refusal_body("recall", json!({"history_record": "document:gamma#f99"}))
+        .await;
+
+    assert_eq!(answer["refusal_code"], "StoredDamage", "{answer}");
+}

@@ -1001,6 +1001,36 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     ct.cancel();
 }
 
+/// **The page of a damaged document says it is damaged.** Two documents are
+/// folded into each other, and the page of each carries the line.
+#[tokio::test]
+async fn the_page_of_a_damaged_document_says_so() {
+    let board = seeded_log_board().await;
+    let gamma = EntityId("document:gamma".into());
+    let theta = EntityId("document:theta".into());
+    for (id, name) in [(&gamma, "Gamma manual"), (&theta, "Theta manual")] {
+        board
+            .stack
+            .harness
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "the fixture roster"))
+            .await
+            .expect("add_entity ok")
+            .written()
+            .expect("nothing blocks the fixture");
+    }
+    board.merge_into_each_other(&gamma, &theta).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+
+    for path in ["/document:gamma/", "/document:theta/"] {
+        let page = read(&client, addr, path, &cookie).await;
+        assert_eq!(page.status().as_u16(), 200, "{path}");
+        let body = page.text().await.unwrap();
+        assert!(body.contains("merge_loop"), "{path}: {body}");
+    }
+    ct.cancel();
+}
+
 /// **A thing keeps its place when the thing above it is damaged**: the path is made of
 /// handles, and the handle of a damaged thing still stands.
 #[tokio::test]

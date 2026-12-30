@@ -1084,11 +1084,12 @@ fn recall_records(
                 Some(newest) => record_json(&address, newest, writes.len(), details_asked, account),
                 None => missing_record(asked, "the record holds no write"),
             },
-            // What is not there, or was merged away, is named where it was asked. A looped chain
-            // is stored damage and still refuses the call.
+            // What is not there, was merged away or is lost to damage is named where it was asked.
             Err(miss)
-                if matches!(miss, MemoryError::UnknownEntity { .. })
-                    || miss.is("UnknownFact")
+                if matches!(
+                    miss,
+                    MemoryError::UnknownEntity { .. } | MemoryError::StoredDamage { .. }
+                ) || miss.is("UnknownFact")
                     || miss.is("AlreadyMerged") =>
             {
                 missing_record(asked, &miss.to_string())
@@ -1100,6 +1101,13 @@ fn recall_records(
     if let Some(keys) = &args.record_keys {
         for (record, account) in answered.iter_mut().zip(&mut omitted) {
             wire::narrow_record(record, keys, &mut account.keys);
+        }
+    }
+    // Said after the narrowing, so no choice of keys drops it.
+    for (asked, record) in addresses.iter().zip(&mut answered) {
+        let address = FactAddress::parse(asked).ok();
+        if let Some(damage) = address.and_then(|address| now.merge_loop_at(&address)) {
+            record[jojobot_domain::log::claims::MERGE_LOOP] = damage.into();
         }
     }
     Ok(records_answer(

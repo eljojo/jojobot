@@ -192,6 +192,12 @@ impl<'s> Show<'s> {
         row.trail = self.trail(&thing, &mut row);
         if let Some(survivor) = &thing.row.merged_into {
             row.put("status", "merged");
+            // A moved claim's history is read through this row, so it says the damage too.
+            if let Some(graph::Trace::Record(address)) = &self.query.history
+                && let Some(damage) = self.now.merge_loop_at(address)
+            {
+                row.put(jojobot_domain::log::claims::MERGE_LOOP, damage);
+            }
             row.put("merged_into", survivor.as_str());
             row.put("how_to_proceed", format!(
                 "{} was folded into {survivor} and holds nothing of its own. Recall {survivor} to \

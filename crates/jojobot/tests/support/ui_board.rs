@@ -319,6 +319,29 @@ impl LogBoard {
         self.stack.harness.submit_events(vec![event]).await;
     }
 
+    /// **Two things folded into each other**, as a log can hold them: the first
+    /// merge is made, and the second leads back to where it began.
+    pub async fn merge_into_each_other(&self, first: &EntityId, second: &EntityId) {
+        let (first, second) = self.stack.harness.read_claims(|state| {
+            let of = |entity: &EntityId| {
+                let key = state.resolve(entity.as_str()).cloned();
+                key.expect("the thing is in the State")
+            };
+            (of(first), of(second))
+        });
+        let fold = |folded, survivor| {
+            jojobot_domain::log::claims::emit::merge(
+                folded,
+                survivor,
+                Vec::new(),
+                Vec::new(),
+                &Default::default(),
+            )
+        };
+        let events = vec![fold(first.clone(), second.clone()), fold(second, first)];
+        self.stack.harness.submit_events(events).await;
+    }
+
     /// **The seeded roster plus one thing whose parent names nothing.** It is staged as events
     /// because that is the only way this state arises: `add_entity` refuses a parent that is
     /// not there, so a record holding one came from a hand edit outside jojobot rather than

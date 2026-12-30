@@ -6,6 +6,7 @@
 use super::documents::{facts_as_of, live_sections, section_text};
 use super::*;
 use crate::answer::compose::{Answer, Rows};
+use jojobot_domain::log::claims::MERGE_LOOP;
 use jojobot_domain::memory::document;
 
 /// Arguments to `read_document`.
@@ -91,9 +92,9 @@ impl Jojobot {
             };
             let page = state.page_of(&subject, false);
             let page = page.ok_or_else(|| state.unknown_entity(&subject))?;
-            Ok::<_, MemoryError>((as_of, facts, page))
+            Ok::<_, MemoryError>((as_of, facts, page, state.merge_loop_of(&subject)))
         });
-        let (as_of, facts, thing) = match read {
+        let (as_of, facts, thing, damage) = match read {
             Ok(read) => read,
             Err(e) => return memory_declined("read_document", e),
         };
@@ -113,12 +114,16 @@ impl Jojobot {
             "sections": live.len(),
             "archived_sections_left_out": (archived > 0).then_some(archived),
         });
-        let fields: serde_json::Map<String, serde_json::Value> = thing
+        let mut fields: serde_json::Map<String, serde_json::Value> = thing
             .fields
             .iter()
             .filter(|(key, _)| ["one_liner", "stale_after", "resource"].contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), serde_json::Value::from(value.as_str())))
             .collect();
+        // A damaged document says so, as every read of a damaged thing does.
+        if let Some(damage) = damage {
+            fields.insert(MERGE_LOOP.into(), damage.into());
+        }
         if !fields.is_empty() {
             body["fields"] = fields.into();
         }

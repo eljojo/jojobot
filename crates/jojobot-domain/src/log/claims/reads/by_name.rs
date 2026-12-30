@@ -37,6 +37,18 @@ impl State {
         ))
     }
 
+    /// [`State::merge_loop`] of the thing a name stands for.
+    pub fn merge_loop_of(&self, name: &EntityId) -> Option<String> {
+        self.merge_loop(self.resolved_object(name)?)
+    }
+
+    /// [`State::merge_loop`] of the thing an address stands on, past the merges that moved its
+    /// claim. Its handle can lead to another thing.
+    pub fn merge_loop_at(&self, address: &FactAddress) -> Option<String> {
+        let (home, _) = self.standing_at(address)?;
+        self.merge_loop(home)
+    }
+
     /// The handles of the things whose merges lead back to where they began.
     pub fn merge_loops(&self) -> Vec<String> {
         let looped = self.merge_damage.keys();
@@ -178,6 +190,8 @@ impl State {
         if let Some(record) = self.record_named(address) {
             return Ok(record);
         }
+        // A claim that a damaged thing no longer serves is damage, and no plain miss.
+        self.writable(thing)?;
         if let Some(merged) = self.already_merged(address.home.as_str()) {
             return Err(merged);
         }
