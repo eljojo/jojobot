@@ -578,7 +578,52 @@ async fn move_the_holder_row(
             .await
             .expect("the holder run's entry moment is moved");
         }
+        // **Each wording of those entries moves by the same amount.** An entry and its
+        // newest wording hold one stamp, and the build under test keeps the later of the two.
+        let wordings: Vec<(String, i64, Option<String>, String)> = sqlx::query_as(
+            "SELECT w.entry, CAST(w.ordinal AS SIGNED), w.touched, w.written_at
+             FROM journal_entry_write w
+             JOIN session s ON s.id = w.session WHERE s.sid = ?",
+        )
+        .bind(holder_sid)
+        .fetch_all(pool)
+        .await
+        .expect("the holder run's wordings read");
+        for (entry, ordinal, touched, written_at) in &wordings {
+            sqlx::query(
+                "UPDATE journal_entry_write SET touched = ?, written_at = ?
+                 WHERE entry = ? AND ordinal = ?
+                   AND session = (SELECT id FROM session WHERE sid = ?)",
+            )
+            .bind(touched.as_deref().map(moved))
+            .bind(moved(written_at))
+            .bind(entry)
+            .bind(ordinal)
+            .bind(holder_sid)
+            .execute(pool)
+            .await
+            .expect("the holder run's wording moments are moved");
+        }
     }
+    // **The deployed build writes one stamp to an entry and to its newest wording**, so a
+    // move that leaves them apart makes a store no build wrote.
+    let apart: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM journal_entry j
+         JOIN session s ON s.id = j.session
+         JOIN journal_entry_write w ON w.session = j.session AND w.entry = j.id
+         WHERE s.sid = ? AND NOT (w.touched <=> j.touched)
+           AND w.ordinal = (SELECT MAX(n.ordinal) FROM journal_entry_write n
+                            WHERE n.session = j.session AND n.entry = j.id)",
+    )
+    .bind(holder_sid)
+    .fetch_one(pool)
+    .await
+    .expect("the holder run's wordings read");
+    assert_eq!(
+        apart, 0,
+        "the holder run in the fixture recorded at {git_ref} has an entry whose newest \
+         wording holds another stamp"
+    );
     // **Stated here so the fixture's age cannot hide.** The sweep measures a run
     // by its newest entry, or its start when it has none; the holder must read as
     // recent whatever day the gate runs on.
