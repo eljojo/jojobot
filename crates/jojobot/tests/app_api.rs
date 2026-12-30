@@ -310,6 +310,47 @@ async fn a_save_with_an_unknown_outcome_asks_for_a_retry_that_writes_one_event()
     assert_eq!(text.lines().filter(warned).count(), 2, "{text}");
 }
 
+/// **The log says how each deploy event ended**: recorded, sent again, sent again with another
+/// body, or blocked by the guard, which warns.
+#[tokio::test]
+async fn the_log_says_how_each_deploy_event_ended() {
+    let (app, token) = enrolled("springfield-ci", false);
+    let lost_token = mint_token();
+    let mut lost = spec("shelbyville-ci", false);
+    lost.thread = "thread:omega".into();
+    let lost = AppPrincipal::from_spec(&lost, &hash_token(&lost_token)).expect("a grant");
+    let served = serve(vec![app, lost], false).await;
+    let (logged, _guard) = capture_logs();
+
+    for (body, status) in [
+        (deploy("run-1", "host-alpha"), 201),
+        (deploy("run-1", "host-alpha"), 200),
+        (deploy("run-1", "host-beta"), 409),
+    ] {
+        let (answered, said) = post_event(&served, &token, body).await;
+        assert_eq!(answered.as_u16(), status, "{said}");
+    }
+    // No thing wears the thread this grant names, so the guard blocks the event.
+    let (answered, said) = post_event(&served, &lost_token, deploy("run-2", "host-alpha")).await;
+    assert_eq!(answered.as_u16(), 409, "{said}");
+
+    let text = logged.text();
+    let lines = |level: &str, needle: &str| {
+        let holds = |line: &&str| line.contains(level) && line.contains(needle);
+        text.lines().filter(holds).count()
+    };
+    assert_eq!(lines("INFO", "outcome=\"recorded\""), 1, "{text}");
+    assert_eq!(lines("INFO", "outcome=\"repeat\""), 1, "{text}");
+    assert_eq!(lines("INFO", "outcome=\"conflict\""), 1, "{text}");
+    let warned =
+        |line: &str| line.contains("outcome=\"blocked\"") && line.contains("shelbyville-ci");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("WARN") && warned(line)),
+        "{text}"
+    );
+}
+
 /// A buffer a subscriber writes into, read back by the case that installed it.
 #[derive(Clone, Default)]
 struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);

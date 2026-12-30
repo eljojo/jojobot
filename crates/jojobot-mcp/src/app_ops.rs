@@ -149,6 +149,11 @@ fn mistaken(error: rmcp::model::ErrorData) -> Answer {
 
 /// **Run one operation as the app.**
 pub async fn run(op: Op, call: Call) -> Answer {
+    // **Only an object names its arguments.** A list would fill an input's fields by their places,
+    // and the grant would be judged over no argument.
+    if !call.body.is_object() {
+        return Answer::Invalid("the body of an app call is a JSON object".into());
+    }
     match op {
         Op::Recall => recall(call).await,
         Op::Capture => capture(call).await,
@@ -417,22 +422,32 @@ pub async fn record_deploy_event(
     let blocked = |words: &str| Answer::Refused(json!({ "error": words }));
     match done.and_then(|done| done) {
         Ok(AppOutcome::Landed(landed)) => match *landed {
-            Guarded::Written((entity, fact)) => Answer::Created(json!({
-                "handle": entity.id.to_string(),
-                "address": fact.address().to_string(),
-                "repeat": false,
-            })),
-            Guarded::Blocked { .. } => blocked("the write was blocked and nothing was written"),
+            Guarded::Written((entity, fact)) => {
+                tracing::info!(app = %app.id, outcome = "recorded", "app write landed");
+                Answer::Created(json!({
+                    "handle": entity.id.to_string(),
+                    "address": fact.address().to_string(),
+                    "repeat": false,
+                }))
+            }
+            Guarded::Blocked { .. } => {
+                tracing::warn!(app = %app.id, outcome = "blocked", "app write blocked by the guard");
+                blocked("the write was blocked and nothing was written")
+            }
         },
         Ok(AppOutcome::Repeat(landed)) => match serde_json::from_str::<AppReceipt>(&landed) {
-            Ok(receipt) => Answer::Done(json!({
-                "handle": receipt.handle,
-                "address": receipt.address,
-                "repeat": true,
-            })),
+            Ok(receipt) => {
+                tracing::info!(app = %app.id, outcome = "repeat", "app write repeated");
+                Answer::Done(json!({
+                    "handle": receipt.handle,
+                    "address": receipt.address,
+                    "repeat": true,
+                }))
+            }
             Err(_) => store_down(),
         },
         Ok(AppOutcome::Conflict) => {
+            tracing::info!(app = %app.id, outcome = "conflict", "app attempt reused");
             blocked("this attempt_id already recorded an event with a different body")
         }
         Err(MemoryError::Conflict) => {
@@ -442,9 +457,13 @@ pub async fn record_deploy_event(
         // The event may be saved, so the text must not say that it is not. The
         // attempt id makes a second send safe.
         Err(MemoryError::Indeterminate) => {
+            tracing::warn!(app = %app.id, outcome = "unknown", "app write outcome unknown");
             down("the outcome of the save is unknown; send the same call again")
         }
-        Err(other) => Answer::Invalid(other.to_string()),
+        Err(other) => {
+            tracing::warn!(app = %app.id, error = %other, "app write refused by the store");
+            Answer::Invalid(other.to_string())
+        }
     }
 }
 

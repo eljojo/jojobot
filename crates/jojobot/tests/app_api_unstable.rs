@@ -335,6 +335,46 @@ async fn unstable_an_app_posts_to_the_operators_box_from_itself_and_to_no_other(
     );
 }
 
+/// **A body that is no object is refused by every operation.** A list in the order of an input's
+/// fields would fill them with no name sent, so the arguments a grant is judged by would be empty.
+#[tokio::test]
+async fn unstable_a_body_that_is_no_object_is_refused_and_writes_nothing() {
+    let (app, token) = enrolled(
+        "springfield-watch",
+        vec![
+            op("recall", &[], &[]),
+            op("capture", &["role"], &["watch_state"]),
+            op("add_entity", &["thing"], &["watch_state"]),
+            op("post_message", &[], &[]),
+            op("mailbox_counts", &[], &[]),
+        ],
+    );
+    let served = serve(vec![app]).await;
+    let things = served.memory.list_entities(None).len();
+    // The first fills `kind` and `order` by their places.
+    let bodies = [
+        json!([null, "work", null, null, null, null, null, {"key": "due"}]),
+        json!([]),
+        json!("work"),
+        json!(7),
+        json!(null),
+    ];
+    for operation in Op::ALL {
+        for body in &bodies {
+            let (status, refused) = call(&served, &token, operation.name(), body.clone()).await;
+            let name = operation.name();
+            assert_eq!(status, 422, "{name} {body}: {refused}");
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .is_some_and(|error| error.contains("JSON object")),
+                "{name} {body}: {refused}"
+            );
+        }
+    }
+    assert_eq!(served.memory.list_entities(None).len(), things);
+}
+
 #[tokio::test]
 async fn unstable_set_charter_is_no_operation_of_an_app() {
     let (app, token) = watcher();
