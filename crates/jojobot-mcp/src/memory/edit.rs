@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::update_fact::{UpdateFactArgs, text_edit_of};
+use super::update_fact::UpdateFactArgs;
 use super::writing::Halt;
 use super::written::*;
 use super::*;
@@ -32,50 +32,9 @@ struct Asked {
 
 impl Asked {
     fn of(args: &mut UpdateFactArgs, today: jiff::civil::Date) -> Result<Self, Halt> {
-        let address = |raw: &String| FactAddress::parse(raw).map_err(crate::answer::lane_error);
-        let edge = parse_edge(args.shape.as_deref(), args.object.as_deref())??;
-        let bags = [args.sets.as_ref(), args.fields.as_ref()];
-        if let Some(why) = super::capture::sent_padded_twice(bags) {
-            return Err(Halt::declined("update_fact", why));
-        }
-        let patch = FactPatch {
-            content: args.content.take(),
-            details: args.details.take(),
-            text_edit: text_edit_of(args).map_err(|e| Halt::declined("update_fact", e))?,
-            recorded_at: parse_date(args.recorded_at.as_deref())?,
-            happened_at: parse_date(args.happened_at.as_deref())?,
-            clear_happened_at: args.clear_happened_at == Some(true),
-            happened_through: parse_date(args.happened_through.as_deref())?,
-            clear_happened_through: args.clear_happened_through == Some(true),
-            status: args.status.as_deref().map(parse_status).transpose()?,
-            provenance: (args.provenance.as_deref())
-                .map(parse_one_provenance)
-                .transpose()?,
-            standing: args.standing.as_deref().map(parse_standing).transpose()?,
-            receipt: (args.receipt.as_ref())
-                .map(super::receipt::parse_receipt)
-                .transpose()?,
-            confirmed_by_user: args.confirmed_by_user == Some(true),
-            fields: trimmed_keys(args.fields.take().unwrap_or_default()),
-            clear_fields: (args.clear_fields.take().unwrap_or_default().iter())
-                .map(|key| key.trim().to_string())
-                .collect(),
-            stale_after: parse_date(args.stale_after.as_deref())?,
-            clear_stale_after: args.clear_stale_after == Some(true),
-            derived_from: args.derived_from.as_ref().map(address).transpose()?,
-            clear_derived_from: args.clear_derived_from == Some(true),
-            stands_for: (args.stands_for.as_ref())
-                .map(|named| named.iter().map(address).collect())
-                .transpose()?,
-            clear_stands_for: args.clear_stands_for == Some(true),
-            clear_edge: args.clear_edge == Some(true),
-            edge,
-            expected_revision: args.expected_revision.map(|revision| revision as usize),
-            ..Default::default()
-        };
         Ok(Asked {
-            address: address(&args.address)?,
-            patch,
+            patch: args.claim()?,
+            address: parse_address(&args.address)?,
             sets: trimmed_keys(args.sets.take().unwrap_or_default()),
             add: (args.sets_add.take().filter(|keys| !keys.is_empty())).map(trimmed_keys),
             remove: (args.sets_remove.take().filter(|keys| !keys.is_empty())).map(trimmed_keys),

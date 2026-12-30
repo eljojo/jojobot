@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::clauses::{happened_at_clause, stale_after_clause};
+use super::written::trimmed_keys;
 pub(crate) mod descriptions;
 
 use super::*;
@@ -375,6 +376,40 @@ pub struct CaptureArgs {
     /// kept on the claim.
     #[serde(default)]
     pub(crate) override_reason: Option<String>,
+}
+
+impl CaptureArgs {
+    /// What the call says of its claim, in the types the rules read.
+    pub(super) fn claim(&mut self, today: jiff::civil::Date) -> Result<FactPatch, Halt> {
+        let bags = [self.sets.as_ref(), self.fields.as_ref()];
+        if let Some(why) = sent_padded_twice(bags) {
+            return Err(Halt::declined("capture", why));
+        }
+        Ok(FactPatch {
+            provenance: Some(parse_provenance(self.provenance.as_deref())?),
+            standing: self.standing.as_deref().map(parse_standing).transpose()?,
+            happened_at: parse_date(self.happened_at.as_deref())?,
+            happened_through: parse_date(self.happened_through.as_deref())?,
+            stale_after: parse_date(self.stale_after.as_deref())?,
+            fields: trimmed_keys(self.fields.take().unwrap_or_default()),
+            refs: (self.refs.iter().flatten())
+                .map(|r| EntityId::person(r.trim()))
+                .collect(),
+            derived_from: self
+                .derived_from
+                .as_deref()
+                .map(parse_address)
+                .transpose()?,
+            receipt: (self.receipt.as_ref())
+                .map(super::receipt::parse_receipt)
+                .transpose()?,
+            drop: self.drop.as_deref().map(parse_address).transpose()?,
+            drop_because: self.drop_because.take(),
+            borrow: self.borrow == Some(true),
+            recorded_at: Some(parse_date(self.recorded_at.as_deref())?.unwrap_or(today)),
+            ..Default::default()
+        })
+    }
 }
 
 impl super::declined::AcceptsOverride for CaptureArgs {

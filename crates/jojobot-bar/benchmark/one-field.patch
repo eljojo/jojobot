@@ -1,8 +1,8 @@
 diff --git a/crates/jojobot-adapters/src/claims_log/codec_tests.rs b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
-index c4146f6..e9d8b75 100644
+index 30c1cbd..72f08fe 100644
 --- a/crates/jojobot-adapters/src/claims_log/codec_tests.rs
 +++ b/crates/jojobot-adapters/src/claims_log/codec_tests.rs
-@@ -64,6 +64,7 @@ fn claim() -> ClaimBody {
+@@ -106,6 +106,7 @@ fn claim() -> ClaimBody {
          .with_attributes(ClaimAttributes {
              happened_at: Some(date(2026, 11, 1)),
              happened_through: Some(date(2026, 11, 2)),
@@ -10,7 +10,7 @@ index c4146f6..e9d8b75 100644
              stale_after: Some(date(2026, 12, 1)),
          })
          .with_edge(Some(("about".into(), object("k2"))))
-@@ -636,6 +637,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
+@@ -677,6 +678,7 @@ fn the_stored_payload_of_every_shape_is_pinned() {
          "content": "likes donuts", "derived_from": "r0", "details": "since the wedding",
          "edge": ["about", "k2"], "happened_at": "2026-11-01", "happened_through": "2026-11-02",
          "home": "k1", "inserted_at": "2026-11-05T01:00:00Z", "label": "f1",
@@ -18,7 +18,7 @@ index c4146f6..e9d8b75 100644
          "provenance": "testimony",
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
-@@ -852,8 +854,8 @@ const STORED_BYTES: [&str; 18] = [
+@@ -893,8 +895,8 @@ const STORED_BYTES: [&str; 18] = [
      r##"{"event_kind":"ClaimsObjectRedirected","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectRedirected","folded":"k2","survivor":"k1"}}"##,
      r##"{"event_kind":"ClaimsMergeNumbersLeftEmpty","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"MergeNumbersLeftEmpty","count":2}}"##,
      r##"{"event_kind":"ClaimsImportCompleted","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ImportCompleted","events":7}}"##,
@@ -29,8 +29,23 @@ index c4146f6..e9d8b75 100644
      r##"{"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":2,"class":"sets","write":"3","targets":["k3"]}}"##,
      r##"{"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}"##,
      r##"{"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}"##,
+diff --git a/crates/jojobot-adapters/src/codec_frozen.json b/crates/jojobot-adapters/src/codec_frozen.json
+index 4a30f23..69f51ea 100644
+--- a/crates/jojobot-adapters/src/codec_frozen.json
++++ b/crates/jojobot-adapters/src/codec_frozen.json
+@@ -14,8 +14,8 @@
+ {"event_kind":"ClaimsObjectRedirected","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectRedirected","folded":"k2","survivor":"k1"}}
+ {"event_kind":"ClaimsMergeNumbersLeftEmpty","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"MergeNumbersLeftEmpty","count":2}}
+ {"event_kind":"ClaimsImportCompleted","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ImportCompleted","events":7}}
+-{"event_kind":"ClaimsRecordCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordCreated","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordCreated","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+ {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":2,"class":"sets","write":"3","targets":["k3"]}}
+ {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}
+ {"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}
 diff --git a/crates/jojobot-domain/src/memory/claim.rs b/crates/jojobot-domain/src/memory/claim.rs
-index 9d67549..e263a98 100644
+index 68a3764..2414a95 100644
 --- a/crates/jojobot-domain/src/memory/claim.rs
 +++ b/crates/jojobot-domain/src/memory/claim.rs
 @@ -167,6 +167,9 @@ pub struct FactPatch {
@@ -43,7 +58,7 @@ index 9d67549..e263a98 100644
      /// New provenance. Promoting a claim to testimony additionally requires
      /// [`FactPatch::confirmed_by_user`].
      pub provenance: Option<Provenance>,
-@@ -1132,6 +1135,9 @@ pub fn apply_fact_patch(
+@@ -1033,6 +1036,9 @@ pub fn apply_fact_patch(
      } else if let Some(day) = patch.happened_through {
          claim.attributes.happened_through = Some(day);
      }
@@ -53,7 +68,7 @@ index 9d67549..e263a98 100644
      if let Some(provenance) = patch.provenance {
          claim.provenance = provenance;
      }
-@@ -1319,6 +1325,9 @@ pub struct ClaimAttributes {
+@@ -1217,6 +1223,9 @@ pub struct ClaimAttributes {
      /// It is the caller's, exactly as `happened_at` is: never derived, never
      /// defaulted.
      pub happened_through: Option<Date>,
@@ -64,10 +79,10 @@ index 9d67549..e263a98 100644
      ///
      /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
-index f139cbf..d27a3cb 100644
+index 5275c54..e2001d3 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs
 +++ b/crates/jojobot-mcp/src/memory/capture.rs
-@@ -187,6 +187,9 @@ pub struct CaptureArgs {
+@@ -188,6 +188,9 @@ pub struct CaptureArgs {
      /// nobody can read.
      #[serde(default)]
      pub(crate) happened_through: Option<String>,
@@ -77,35 +92,19 @@ index f139cbf..d27a3cb 100644
      #[doc = descriptions::thought_shape!()]
      #[serde(default)]
      pub(crate) shape: Option<String>,
-diff --git a/crates/jojobot-mcp/src/memory/edit.rs b/crates/jojobot-mcp/src/memory/edit.rs
-index 0e1403e..be17107 100644
---- a/crates/jojobot-mcp/src/memory/edit.rs
-+++ b/crates/jojobot-mcp/src/memory/edit.rs
-@@ -61,6 +61,7 @@ impl Asked {
-                 .map(|key| key.trim().to_string())
-                 .collect(),
-             stale_after: parse_date(args.stale_after.as_deref())?,
-+            kiln_label: args.kiln_label.take(),
-             clear_stale_after: args.clear_stale_after == Some(true),
-             derived_from: args.derived_from.as_ref().map(address).transpose()?,
-             clear_derived_from: args.clear_derived_from == Some(true),
-diff --git a/crates/jojobot-mcp/src/memory/say.rs b/crates/jojobot-mcp/src/memory/say.rs
-index 29b5b35..e374771 100644
---- a/crates/jojobot-mcp/src/memory/say.rs
-+++ b/crates/jojobot-mcp/src/memory/say.rs
-@@ -161,6 +161,7 @@ impl Asked {
-             happened_at: parse_date(args.happened_at.as_deref())?,
-             happened_through: parse_date(args.happened_through.as_deref())?,
-             stale_after: parse_date(args.stale_after.as_deref())?,
-+            kiln_label: args.kiln_label.take(),
-             fields: trimmed_keys(args.fields.take().unwrap_or_default()),
-             refs: (args.refs.iter().flatten())
+@@ -391,6 +394,7 @@ impl CaptureArgs {
+             happened_at: parse_date(self.happened_at.as_deref())?,
+             happened_through: parse_date(self.happened_through.as_deref())?,
+             stale_after: parse_date(self.stale_after.as_deref())?,
++            kiln_label: self.kiln_label.take(),
+             fields: trimmed_keys(self.fields.take().unwrap_or_default()),
+             refs: (self.refs.iter().flatten())
                  .map(|r| EntityId::person(r.trim()))
 diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/src/memory/update_fact.rs
-index 276aa97..daa85ed 100644
+index 302d698..75efb80 100644
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
-@@ -87,6 +87,10 @@ pub struct UpdateFactArgs {
+@@ -88,6 +88,10 @@ pub struct UpdateFactArgs {
      /// one, alongside `clear_happened_at`) rather than a span.
      #[serde(default)]
      pub clear_happened_through: Option<bool>,
@@ -116,8 +115,16 @@ index 276aa97..daa85ed 100644
      #[doc = descriptions::status!()]
      #[serde(default)]
      pub(crate) status: Option<String>,
+@@ -377,6 +381,7 @@ impl UpdateFactArgs {
+                 .map(|key| key.trim().to_string())
+                 .collect(),
+             stale_after: parse_date(self.stale_after.as_deref())?,
++            kiln_label: self.kiln_label.take(),
+             clear_stale_after: self.clear_stale_after == Some(true),
+             derived_from: self
+                 .derived_from
 diff --git a/crates/jojobot-mcp/src/memory/wire.rs b/crates/jojobot-mcp/src/memory/wire.rs
-index c138aa5..a8b2875 100644
+index 1311a92..3370e66 100644
 --- a/crates/jojobot-mcp/src/memory/wire.rs
 +++ b/crates/jojobot-mcp/src/memory/wire.rs
 @@ -45,12 +45,14 @@ pub(crate) fn attribute_values(
@@ -135,18 +142,6 @@ index c138aa5..a8b2875 100644
          ("stale_after", day(stale_after)),
      ]
  }
-diff --git a/crates/jojobot-mcp/src/orientation/floor.rs b/crates/jojobot-mcp/src/orientation/floor.rs
-index 3bef920..c41a73d 100644
---- a/crates/jojobot-mcp/src/orientation/floor.rs
-+++ b/crates/jojobot-mcp/src/orientation/floor.rs
-@@ -57,6 +57,7 @@ pub(crate) fn prospective_fact(
-             happened_at: new.happened_at,
-             happened_through: new.happened_through,
-             stale_after: new.stale_after,
-+            kiln_label: new.kiln_label.clone(),
-         },
-         edge: new.edge.clone(),
-         fields: new.fields.clone(),
 diff --git a/crates/jojobot/tests/user_stories/kiln_label.rs b/crates/jojobot/tests/user_stories/kiln_label.rs
 new file mode 100644
 index 0000000..3cc4dd6
@@ -193,18 +188,3 @@ index 0000000..3cc4dd6
 +        .says("\"kiln_label\":\"second-glaze\"")
 +        .never_says("first-glaze");
 +}
-diff --git a/crates/jojobot-adapters/src/codec_frozen.json b/crates/jojobot-adapters/src/codec_frozen.json
-index 2e547e797d..6316dd409e 100644
---- a/crates/jojobot-adapters/src/codec_frozen.json
-+++ b/crates/jojobot-adapters/src/codec_frozen.json
-@@ -14,8 +14,8 @@
- {"event_kind":"ClaimsObjectRedirected","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectRedirected","folded":"k2","survivor":"k1"}}
- {"event_kind":"ClaimsMergeNumbersLeftEmpty","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"MergeNumbersLeftEmpty","count":2}}
- {"event_kind":"ClaimsImportCompleted","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ImportCompleted","events":7}}
--{"event_kind":"ClaimsRecordCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordCreated","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
--{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
-+{"event_kind":"ClaimsRecordCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordCreated","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
-+{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
- {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":2,"class":"sets","write":"3","targets":["k3"]}}
- {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}
- {"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}

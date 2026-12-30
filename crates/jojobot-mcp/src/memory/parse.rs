@@ -240,6 +240,11 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
     })
 }
 
+/// The address of a claim a call names.
+pub(crate) fn parse_address(raw: &str) -> Result<FactAddress, McpError> {
+    FactAddress::parse(raw).map_err(crate::answer::lane_error)
+}
+
 /// **The day a caller named on a write**, or nothing when it named none.
 ///
 /// 🚨 **An empty string is naming none, and this is the only place that is

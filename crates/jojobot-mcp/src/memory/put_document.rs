@@ -286,21 +286,23 @@ impl Jojobot {
             new.fields.extend(asked.read_fields.clone());
             new
         };
+        let measured = |room: &RecordRoom, piece: &Section| {
+            self.section_size_and_room(room, &record_of(piece, &widest), ordinal)
+        };
         let mut chunks: Vec<Section> = Vec::new();
         let sections_in_all = sections.len();
         for (at, section) in sections.into_iter().enumerate() {
             let pieces = match &room {
                 Some(room) => document::fit(section.clone(), &mut |piece| {
-                    self.record_passes(room, &record_of(piece, &widest), ordinal)
+                    let (size, most) = measured(room, piece);
+                    size <= most
                 }),
                 None => Ok(vec![section.clone()]),
             };
             let pieces = pieces.map_err(|too_big| {
                 let sizes = room
                     .as_ref()
-                    .map(|room| {
-                        self.record_size_and_room(room, &record_of(&too_big.unit, &widest), ordinal)
-                    })
+                    .map(|room| measured(room, &too_big.unit))
                     .unwrap_or_default();
                 section_too_big(
                     &asked.document,

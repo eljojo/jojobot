@@ -14,7 +14,6 @@
 use super::*;
 use jojobot_domain::log::claims::Moment;
 pub(crate) use jojobot_domain::log::claims::{PURPOSE_FILING_MAX, widest_stamp};
-use jojobot_domain::memory::{ClaimAttributes, FactStatus, Standing};
 
 pub(crate) struct BootMeasure<'a> {
     pub(crate) view: &'a jojobot_domain::log::projection::Memory,
@@ -23,46 +22,6 @@ pub(crate) struct BootMeasure<'a> {
 }
 
 pub(crate) use jojobot_domain::log::claims::BootSize as Floor;
-
-/// **The claim a write would add, as the boot would serve it once stored.**
-/// `inserted_at` is the moment the store stamps at the append; the boot serializes
-/// it beside the claim, so a claim measured without it is measured short by the
-/// width of a timestamp.
-pub(crate) fn prospective_fact(
-    thing: &EntityId,
-    new: &FactPatch,
-    ordinal: usize,
-    inserted_at: Option<jiff::Timestamp>,
-) -> Fact {
-    let provenance = new.provenance.unwrap_or_default();
-    Fact {
-        app_stamp: None,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: jojobot_domain::memory::FactId(format!("f{ordinal}")),
-        home: thing.clone(),
-        subject: thing.clone(),
-        content: new.content.clone().unwrap_or_default(),
-        details: new.details.clone(),
-        provenance,
-        standing: new.standing.unwrap_or(Standing::default_for(provenance)),
-        status: FactStatus::Active,
-        recorded_at: new.recorded_at.unwrap_or_default(),
-        attributes: ClaimAttributes {
-            happened_at: new.happened_at,
-            happened_through: new.happened_through,
-            stale_after: new.stale_after,
-        },
-        edge: new.edge.clone(),
-        fields: new.fields.clone(),
-        refs: new.refs.clone(),
-        derived_from: new.derived_from.clone(),
-        stands_for: Vec::new(),
-        inserted_at,
-        receipt: None,
-    }
-}
 
 fn json_len(value: &serde_json::Value) -> usize {
     value.to_string().chars().count()
@@ -173,7 +132,22 @@ pub(super) mod tests {
 
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::{self, BootFloor, ClaimEvent, State, job};
-    use jojobot_domain::memory::{NewFact, rules_in_force};
+    use jojobot_domain::memory::{NewFact, Standing, rules_in_force};
+
+    /// The claim `new` adds, as the boot serves it once stored.
+    fn prospective_fact(
+        new: &NewFact,
+        ordinal: usize,
+        inserted_at: Option<jiff::Timestamp>,
+    ) -> Fact {
+        let id = jojobot_domain::memory::FactId(format!("f{ordinal}"));
+        let standing = new.standing;
+        build_fact(id, new.subject.clone(), &*new.content, new.recorded_at)
+            .with_provenance(new.provenance)
+            .with_standing(standing.unwrap_or(Standing::default_for(new.provenance)))
+            .with_fields(new.fields.clone())
+            .with_inserted_at(inserted_at)
+    }
 
     fn capture_plan(
         state: &State,
@@ -431,8 +405,7 @@ pub(super) mod tests {
             .expect("the boot before the capture");
         let mut after_claims = current.clone();
         after_claims.push(prospective_fact(
-            &new.subject,
-            &new.clone().said(),
+            &new,
             current.len() + 1,
             Some(widest_stamp(now)),
         ));
@@ -855,7 +828,7 @@ pub(super) mod tests {
         );
         let floor_of = |content: usize, stamp: jiff::Timestamp| {
             let new = starred("x".repeat(content));
-            let fact = prospective_fact(&new.subject, &new.clone().said(), 1, Some(stamp));
+            let fact = prospective_fact(&new, 1, Some(stamp));
             let jojobot = &jojobot;
             let bot = &bot;
             async move {
@@ -1004,12 +977,7 @@ pub(super) mod tests {
         let stamp = widest_stamp(jojobot.clock().now());
         let floor_of = |content: usize, stamped: bool| {
             let new = starred("x".repeat(content));
-            let fact = prospective_fact(
-                &new.subject,
-                &new.clone().said(),
-                1,
-                stamped.then_some(stamp),
-            );
+            let fact = prospective_fact(&new, 1, stamped.then_some(stamp));
             let jojobot = &jojobot;
             let bot = &bot;
             async move {
@@ -1047,84 +1015,5 @@ pub(super) mod tests {
                 .is_none(),
             "a rule that fits with its timestamp is accepted"
         );
-    }
-
-    /// **A claim written with no standing is measured with the standing the
-    /// store gives it**, for each of the three provenances. The floor builds the
-    /// claim a write would add before the write happens; a standing of its own
-    /// choosing measures a claim the store will not serve. The standing is read
-    /// off a claim the store really wrote, not off the function the fix calls,
-    /// and the sizes are the floors of the two claims at the same stamp.
-    /// **Paired** inside the loop: the provenances that already agreed pass
-    /// whichever way the floor decides, so the one that did not is the case.
-    #[tokio::test]
-    async fn a_claim_with_no_standing_is_measured_with_the_standing_it_is_stored_with() {
-        use jojobot_domain::memory::{Provenance, Standing};
-        let jojobot = mailbox_handler().on_clock(jojobot_domain::clock::Clock::stating(
-            "2026-06-01".parse().expect("a day"),
-        ));
-        make_bot(&jojobot, "gamma").await;
-        make_bot(&jojobot, "delta").await;
-        let day = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
-        for (provenance, standing) in [
-            (Provenance::Testimony, Standing::Settled),
-            (Provenance::Observation, Standing::Settled),
-            (Provenance::Inference, Standing::Open),
-        ] {
-            let mut new = build_new_fact(EntityId("bot:delta".into()), "a claim".to_string(), day);
-            new.provenance = provenance;
-            // An observation has to name where it was read.
-            new.fields = [("read_from".to_string(), "a ledger".to_string())].into();
-            assert!(
-                new.standing.is_none(),
-                "this case is about no standing given"
-            );
-
-            let stored = jojobot
-                .writes
-                .capture(new.clone())
-                .await
-                .expect("capture ok")
-                .written()
-                .expect("not blocked");
-            assert_eq!(
-                stored.standing, standing,
-                "the store's own answer for {provenance:?}"
-            );
-
-            let ordinal: usize = stored
-                .id
-                .0
-                .trim_start_matches('f')
-                .parse()
-                .expect("f<number>");
-            let measured = prospective_fact(
-                &new.subject,
-                &new.clone().said(),
-                ordinal,
-                stored.inserted_at,
-            );
-            assert_eq!(
-                measured.standing, stored.standing,
-                "the floor measures a {provenance:?} claim with the wrong standing"
-            );
-
-            let bot = EntityId("bot:gamma".into());
-            let floor_of = |fact: jojobot_domain::memory::Fact| {
-                let jojobot = &jojobot;
-                let bot = &bot;
-                async move {
-                    jojobot
-                        .expected_boot(bot, &[fact], None)
-                        .expect("the floor")
-                        .total
-                }
-            };
-            assert_eq!(
-                floor_of(measured).await,
-                floor_of(stored).await,
-                "the floor's size for a {provenance:?} claim is not the stored claim's size"
-            );
-        }
     }
 }

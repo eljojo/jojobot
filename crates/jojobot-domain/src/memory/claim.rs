@@ -1369,10 +1369,9 @@ pub struct Fact {
 
 impl Fact {
     /// **A claim that says `content` about `home` and nothing more**, as a fixture
-    /// states one. A case names only what it is about, so a new field of the claim
-    /// is not an edit to it. The projections that fill a claim from a stored one
-    /// name every field instead, so none is dropped in silence.
-    #[cfg(any(test, feature = "testing"))]
+    /// and a section of a document state one. Each names only what it is about, so a
+    /// new field of the claim is not an edit to it. The projections that fill a claim
+    /// from a stored one name every field instead, so none is dropped in silence.
     pub fn about(
         id: FactId,
         home: EntityId,

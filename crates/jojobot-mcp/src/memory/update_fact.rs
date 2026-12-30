@@ -6,6 +6,7 @@
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 
 use super::clauses::{happened_at_clause, stale_after_clause};
+use super::written::trimmed_keys;
 mod descriptions;
 
 use super::*;
@@ -343,6 +344,86 @@ pub struct UpdateFactArgs {
     pub(crate) override_reason: Option<String>,
 }
 
+impl UpdateFactArgs {
+    /// What the call says of its claim, in the types the rules read.
+    pub(super) fn claim(&mut self) -> Result<FactPatch, Halt> {
+        let edge = parse_edge(self.shape.as_deref(), self.object.as_deref())??;
+        let bags = [self.sets.as_ref(), self.fields.as_ref()];
+        if let Some(why) = super::capture::sent_padded_twice(bags) {
+            return Err(Halt::declined("update_fact", why));
+        }
+        Ok(FactPatch {
+            content: self.content.take(),
+            details: self.details.take(),
+            text_edit: self
+                .text_edit()
+                .map_err(|e| Halt::declined("update_fact", e))?,
+            recorded_at: parse_date(self.recorded_at.as_deref())?,
+            happened_at: parse_date(self.happened_at.as_deref())?,
+            clear_happened_at: self.clear_happened_at == Some(true),
+            happened_through: parse_date(self.happened_through.as_deref())?,
+            clear_happened_through: self.clear_happened_through == Some(true),
+            status: self.status.as_deref().map(parse_status).transpose()?,
+            provenance: (self.provenance.as_deref())
+                .map(parse_one_provenance)
+                .transpose()?,
+            standing: self.standing.as_deref().map(parse_standing).transpose()?,
+            receipt: (self.receipt.as_ref())
+                .map(super::receipt::parse_receipt)
+                .transpose()?,
+            confirmed_by_user: self.confirmed_by_user == Some(true),
+            fields: trimmed_keys(self.fields.take().unwrap_or_default()),
+            clear_fields: (self.clear_fields.take().unwrap_or_default().iter())
+                .map(|key| key.trim().to_string())
+                .collect(),
+            stale_after: parse_date(self.stale_after.as_deref())?,
+            clear_stale_after: self.clear_stale_after == Some(true),
+            derived_from: self
+                .derived_from
+                .as_deref()
+                .map(parse_address)
+                .transpose()?,
+            clear_derived_from: self.clear_derived_from == Some(true),
+            stands_for: (self.stands_for.as_ref())
+                .map(|named| named.iter().map(|one| parse_address(one)).collect())
+                .transpose()?,
+            clear_stands_for: self.clear_stands_for == Some(true),
+            clear_edge: self.clear_edge == Some(true),
+            edge,
+            expected_revision: self.expected_revision.map(|revision| revision as usize),
+            ..Default::default()
+        })
+    }
+
+    /// **The find/replace this call asks for, or the refusal of a call that asks for
+    /// half of one.** `find`, `replace` and `field` go together; `field` names the
+    /// text and has no default, and a whole replacement of that same text in the
+    /// same call is two edits to one text.
+    fn text_edit(&self) -> Result<Option<TextEdit>, MemoryError> {
+        let (Some(find), Some(replace), Some(field)) = (&self.find, &self.replace, &self.field)
+        else {
+            if self.find.is_none() && self.replace.is_none() && self.field.is_none() {
+                return Ok(None);
+            }
+            return Err(MemoryError::InvalidFact(
+                "`find`, `replace` and `field` go together: send all three, or none. `replace` \
+                 may be an empty string, which deletes the found words"
+                    .into(),
+            ));
+        };
+        let Some(field) = TextField::parse(field) else {
+            return Err(MemoryError::InvalidFact(format!(
+                "`field` is '{field}', and it is `content` or `details`: the text `find` searches"
+            )));
+        };
+        Ok(Some(TextEdit {
+            field,
+            find: find.clone(),
+            replace: replace.clone(),
+        }))
+    }
+}
+
 impl super::declined::AcceptsOverride for UpdateFactArgs {
     fn override_token(&self) -> Option<&str> {
         self.override_token.as_deref()
@@ -372,33 +453,6 @@ impl Jojobot {
     ) -> Result<Answer, McpError> {
         Halt::settle(Box::pin(self.edit(args, Default::default())).await)
     }
-}
-
-/// **The find/replace this call asks for, or the refusal of a call that asks for
-/// half of one.** `find`, `replace` and `field` go together; `field` names the
-/// text and has no default, and a whole replacement of that same text in the
-/// same call is two edits to one text.
-pub(super) fn text_edit_of(args: &UpdateFactArgs) -> Result<Option<TextEdit>, MemoryError> {
-    let (Some(find), Some(replace), Some(field)) = (&args.find, &args.replace, &args.field) else {
-        if args.find.is_none() && args.replace.is_none() && args.field.is_none() {
-            return Ok(None);
-        }
-        return Err(MemoryError::InvalidFact(
-            "`find`, `replace` and `field` go together: send all three, or none. `replace` \
-             may be an empty string, which deletes the found words"
-                .into(),
-        ));
-    };
-    let Some(field) = TextField::parse(field) else {
-        return Err(MemoryError::InvalidFact(format!(
-            "`field` is '{field}', and it is `content` or `details`: the text `find` searches"
-        )));
-    };
-    Ok(Some(TextEdit {
-        field,
-        find: find.clone(),
-        replace: replace.clone(),
-    }))
 }
 
 #[cfg(test)]

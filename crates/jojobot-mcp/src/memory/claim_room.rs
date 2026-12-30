@@ -12,9 +12,9 @@
 //! envelope, the first-read teaching, and the record rendered at its widest.
 
 use super::*;
-use crate::orientation::floor::{prospective_fact, widest_stamp};
+use crate::orientation::floor::widest_stamp;
 use jojobot_domain::memory::search::DocScan;
-use jojobot_domain::memory::{Fact, FactPatch, FactStatus, Provenance, Standing};
+use jojobot_domain::memory::{Fact, FactId, FactPatch, FactStatus, Provenance, Standing};
 
 /// The room a record has in one answer beside the rest of it and the pointer to what is left.
 fn record_room(rest: usize, skeleton: usize, widest_pointer: usize) -> usize {
@@ -97,45 +97,25 @@ impl Jojobot {
         })
     }
 
-    /// **Whether a record about to be created passes the write guard** beside
-    /// the thing in `room`, given that the thing holds `held` records once the
-    /// whole write has landed. The arithmetic is the guard's own, not a copy:
-    /// a record that passes here is a record the guard lets in.
-    pub(crate) fn record_passes(&self, room: &RecordRoom, new: &FactPatch, held: usize) -> bool {
-        let (size, room) = self.record_size_and_room(room, new, held);
-        size <= room
-    }
-
-    /// **The same measurement as [`Self::record_passes`], as the two numbers it
-    /// compares**: the record as a read serves it and the most characters one
-    /// record on the thing can carry.
-    pub(crate) fn record_size_and_room(
+    /// **A section of a document about to land beside the thing in `room`**, as its record number
+    /// `held`: its size as a read serves it, and the most characters one record there can carry.
+    /// The arithmetic is the write guard's own, so a section that fits here is one it lets in.
+    pub(crate) fn section_size_and_room(
         &self,
         room: &RecordRoom,
         new: &FactPatch,
         held: usize,
     ) -> (usize, usize) {
-        let fact = prospective_fact(
-            &room.entity.id,
-            new,
-            held,
-            Some(widest_stamp(self.clock().now())),
-        );
-        let measured = self.measured_beside(&fact, &room.entity, room.folded.clone());
-        (measured.size, measured.room)
-    }
-
-    /// **The record measured beside a thing the caller supplies**, as the thing
-    /// will read once the write has landed.
-    fn measured_beside(&self, fact: &Fact, entity: &Entity, folded: Fold) -> Measured {
-        // A claim written through a former spelling is served under the current
-        // handle, in its address and its subject, so it is measured as that.
-        let served = Fact {
-            home: entity.id.clone(),
-            subject: entity.id.clone(),
-            ..fact.clone()
+        let (id, home) = (FactId(format!("f{held}")), room.entity.id.clone());
+        let words = new.content.clone().unwrap_or_default();
+        let fact = Fact {
+            details: new.details.clone(),
+            fields: new.fields.clone(),
+            ..Fact::about(id, home, words, new.recorded_at.unwrap_or_default())
         };
-        measure_record(&served, entity, folded, self.clock().now())
+        let folded = room.folded.clone();
+        let measured = measure_record(&fact, &room.entity, folded, self.clock().now());
+        (measured.size, measured.room)
     }
 }
 

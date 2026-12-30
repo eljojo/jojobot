@@ -140,7 +140,6 @@ impl Item {
 
 impl Asked {
     fn of(args: &mut CaptureArgs, today: jiff::civil::Date) -> Result<Self, Halt> {
-        let address = |raw: &String| FactAddress::parse(raw).map_err(crate::answer::lane_error);
         let (items, form) = Item::all(args)?;
         // A word that names no outcome is a call the schema does not allow.
         if let Some(word) = args.check_in.as_deref()
@@ -151,30 +150,7 @@ impl Asked {
                 .join(", ");
             return Err(crate::answer::malformed(format!("check_in takes one of: {words}")).into());
         }
-        let bags = [args.sets.as_ref(), args.fields.as_ref()];
-        if let Some(why) = super::capture::sent_padded_twice(bags) {
-            return Err(Halt::declined("capture", why));
-        }
-        let new = FactPatch {
-            provenance: Some(parse_provenance(args.provenance.as_deref())?),
-            standing: args.standing.as_deref().map(parse_standing).transpose()?,
-            happened_at: parse_date(args.happened_at.as_deref())?,
-            happened_through: parse_date(args.happened_through.as_deref())?,
-            stale_after: parse_date(args.stale_after.as_deref())?,
-            fields: trimmed_keys(args.fields.take().unwrap_or_default()),
-            refs: (args.refs.iter().flatten())
-                .map(|r| EntityId::person(r.trim()))
-                .collect(),
-            derived_from: args.derived_from.as_ref().map(address).transpose()?,
-            receipt: (args.receipt.as_ref())
-                .map(super::receipt::parse_receipt)
-                .transpose()?,
-            drop: args.drop.as_ref().map(address).transpose()?,
-            drop_because: args.drop_because.take(),
-            borrow: args.borrow == Some(true),
-            recorded_at: Some(parse_date(args.recorded_at.as_deref())?.unwrap_or(today)),
-            ..Default::default()
-        };
+        let new = args.claim(today)?;
         Ok(Asked {
             subject: EntityId::person(&args.subject),
             new,
