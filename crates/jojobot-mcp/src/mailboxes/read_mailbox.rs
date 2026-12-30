@@ -121,6 +121,10 @@ impl Jojobot {
         let delivery = taking.await.map_err(crate::answer::lane_error)?;
         let (delivery, leftovers) = split_leftovers(delivery, new_only);
         let mut rendered = delivery_json(&delivery, new_only);
+        // Said beside the mail too: what cannot be read is in no delivery.
+        if !own.quarantined.is_empty() {
+            rendered["quarantined"] = quarantined_json(&own);
+        }
         if delivery.messages.is_empty() && leftovers.is_empty() {
             let (counts, unreadable) = (own.counts, own.quarantined.len());
             let mut left_out = vec![format!("processed mail ({})", counts.processed)];
@@ -1031,6 +1035,32 @@ mod tests {
         };
         assert!(marked("a message a run posted"), "{delivery}");
         assert!(!marked("a message with no run recorded"), "{delivery}");
+    }
+
+    /// **A delivery says what on the box cannot be read**, beside the mail it hands over.
+    #[tokio::test]
+    async fn a_delivery_with_mail_names_what_cannot_be_read() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "theta").await;
+        let bad = send(&jojobot, "theta", "epsilon", "a bad count").await;
+        jojobot
+            .call(
+                "mark_processed",
+                json!({"message_id": bad["id"], "sid": reader, "quarantine": "not to be trusted"}),
+            )
+            .await
+            .expect("set aside");
+        send(&jojobot, "theta", "epsilon", "the kiln is warm").await;
+
+        let delivery = json_of(
+            &jojobot
+                .call("read_mailbox", json!({"sid": reader}))
+                .await
+                .expect("read ok"),
+        );
+        assert_eq!(delivery["count"], 1, "{delivery}");
+        assert_eq!(delivery["quarantined"]["count"], 1, "{delivery}");
+        assert_eq!(delivery["quarantined"]["ids"][0], bad["id"], "{delivery}");
     }
 }
 
