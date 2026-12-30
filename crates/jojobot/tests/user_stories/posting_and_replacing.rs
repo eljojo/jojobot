@@ -251,3 +251,51 @@ async fn a_newer_word_on_a_thread_closes_only_that_senders_read_messages() {
 
     otto.wrap("heard from both").await;
 }
+
+/// **A new post is found by a search and delivered once**, to a box that the
+/// release notes of a start already hold mail in.
+#[tokio::test]
+async fn a_post_behind_the_release_notes_is_found_and_delivered_once() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+
+    // ── the assistant has dealt with the release notes the start left it ────
+    // They come first in the box and fill the answer ceiling, so the message
+    // this story is about would otherwise be named in `not_shown` and not carried.
+    let assistant = story.as_bot("bot:assistant").await;
+    let notes = assistant.drain().await.json();
+    let left_out = notes["not_shown"]["ids"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for note in notes["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(&left_out)
+    {
+        let id = note["id"].as_str().or(note.as_str()).expect("a note id");
+        assistant.processed(id, "read").await;
+    }
+
+    let id = s
+        .post(
+            "assistant",
+            "the kiln",
+            "the kiln is lit and the glaze is ready",
+        )
+        .await;
+    assert!(!id.is_empty(), "the post hands back its id");
+
+    // ── a search over mail finds it ─────────────────────────────────────────
+    let found = s.find_including_mail("glaze").await;
+    found
+        .says("\"hit\":\"message\"")
+        .says(&format!("\"id\":\"{id}\""));
+
+    // ── and the one it was sent to takes delivery of it, once ───────────────
+    assistant.drain().await.says("the kiln").says(&id);
+    assistant.drain().await.never_says("the glaze is ready");
+
+    s.wrap("posted behind the release notes, and found and read once")
+        .await;
+}

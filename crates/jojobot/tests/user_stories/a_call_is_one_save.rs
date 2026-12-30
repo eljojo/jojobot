@@ -799,3 +799,29 @@ async fn a_receipt_tells_of_its_own_save_when_two_edits_land_together() {
         );
     }
 }
+
+/// **A write whose save failed lands when it is sent again after a restart**, under
+/// the same request id, and the bot is told of it.
+#[tokio::test]
+async fn a_restart_between_the_two_calls_still_finishes_the_write() {
+    let (story, gamma) = Story::begin_with_session("bot:gamma").await;
+    gamma.add("bot:delta", "Delta").await;
+    let delta = story.as_bot("bot:delta").await;
+    let args = json!({ "bot": "bot:gamma", "prose": "Holds the plan and does not implement.", "request_id": "charter-2" });
+
+    story.fails_the_next_whole_commit();
+    delta.refused("set_charter", args.clone()).await;
+
+    let restarted = story.restarted().await;
+    let delta = restarted.as_bot("bot:delta").await;
+    let finished = delta.call("set_charter", args).await.json();
+    assert!(finished.get("repeat").is_none(), "{finished}");
+    let gamma = restarted.as_bot("bot:gamma").await;
+    let told = gamma.call("list_entities", json!({ "kind": "bot" })).await;
+    assert_eq!(
+        told.json()["status_bar"]["charter_changed"]["by"],
+        "bot:delta",
+        "{}",
+        told.raw()
+    );
+}

@@ -144,3 +144,26 @@ async fn a_store_holding_a_topic_named_defrag_still_boots_defrag_and_keeps_why()
         "with no neighbour there was nothing to be told apart from: {plain}"
     );
 }
+
+/// **A shipped bot that the store held before the start takes mail.**
+#[tokio::test]
+async fn a_defrag_the_store_already_held_takes_mail_at_the_start() {
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    let story = Story::begin_over_a_prefilled_store(
+        "bot:otto",
+        vec![NewEntity::new(
+            EntityId("bot:defrag".into()),
+            "Defrag",
+            "jojobot",
+        )],
+    )
+    .await;
+    // The page is read before any boot of defrag, which would hide a failed start.
+    story.page("bot:defrag").await.says("<h2>Mailbox ");
+    let (before, _, _) = story.box_counts_on_the_page("bot:defrag").await;
+
+    let s = story.session().await;
+    s.post("defrag", "A first note", "the box takes it").await;
+    let (after, _, _) = story.box_counts_on_the_page("bot:defrag").await;
+    assert_eq!(after, before + 1, "the box took the note");
+}
