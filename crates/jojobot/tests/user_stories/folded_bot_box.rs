@@ -401,3 +401,15 @@ async fn a_boot_opens_no_box_for_a_folded_bot_and_one_for_an_unfolded_bot() {
         "delta's healed box is empty and readable"
     );
 }
+
+/// **A letter waits for a bot that the store held with no box.** The bot starts
+/// later and takes delivery of it.
+#[tokio::test]
+async fn a_bot_the_store_held_with_no_box_starts_later_and_reads_what_waited() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    without_a_box(&story, "bot:lisa", "Lisa").await;
+    let id = s.post("lisa", "the damper", "the damper is stuck").await;
+
+    let lisa = story.as_bot("bot:lisa").await;
+    lisa.drain().await.says("the damper is stuck").says(&id);
+}
