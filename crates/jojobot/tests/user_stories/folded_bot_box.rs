@@ -251,3 +251,73 @@ async fn the_bot_that_stays_finds_by_search_the_mail_the_folded_bot_sent() {
         "the sent message is among the results: {found}"
     );
 }
+
+/// **The bot that stays may take the folded bot's name, and loses none of its mail.** What
+/// was left for Lisa is still Marge's, and what Lisa sent has a sender with a name.
+#[tokio::test]
+async fn the_bot_that_stays_keeps_the_mail_when_it_takes_the_folded_name() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:marge", "Marge").await;
+    s.add("bot:lisa", "Lisa").await;
+    let post = |to: &str| json!({"to": to, "body": "the damper is stuck"});
+    let lisa = story.as_bot("bot:lisa").await;
+    let sent = lisa.call("post_message", post("bot:otto")).await.json();
+    let left = story.as_bot("bot:marge").await;
+    let left = left.call("post_message", post("bot:lisa")).await.json();
+    let head = story.as_bot("bot:assistant").await;
+    head.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
+        .await;
+    head.call(
+        "rename_entity",
+        json!({"handle": "bot:marge", "to": "bot:lisa"}),
+    )
+    .await;
+
+    assert_eq!(box_as::counts_as(&story, "bot:lisa").await, (1, 0, 0));
+    let own = story.as_bot("bot:lisa").await;
+    let read = own.call("read_mailbox", json!({})).await.json();
+    assert_eq!(read["messages"][0]["id"], left["id"], "{read}");
+    let read = s.call("read_mailbox", json!({})).await.json();
+    assert_eq!(read["messages"][0]["id"], sent["id"], "{read}");
+    assert_eq!(read["messages"][0]["sender"], "bot:lisa", "{read}");
+    let found = own
+        .call("search", json!({"query": "damper", "include_mail": true}))
+        .await
+        .json();
+    let found = found["results"].as_array().expect("a list of results");
+    assert_eq!(found.len(), 2, "both letters are found: {found:?}");
+    let listed = s
+        .call("list_sent", json!({"sender": "bot:lisa"}))
+        .await
+        .json();
+    let mut listed = listed["messages"].as_array().expect("a list").iter();
+    assert!(listed.any(|message| message["id"] == sent["id"]));
+}
+
+/// **What a thing of another kind sent is not that bot's.** Lisa sent a letter as a bot, became a
+/// person and was folded into one. The person that stays takes the name and becomes a bot.
+#[tokio::test]
+async fn a_bot_does_not_list_what_was_sent_by_a_person_folded_into_it() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:lisa", "Lisa").await;
+    s.add("person:marge", "Marge").await;
+    let lisa = story.as_bot("bot:lisa").await;
+    lisa.call(
+        "post_message",
+        json!({"to": "bot:otto", "body": "the damper is stuck"}),
+    )
+    .await;
+    let head = story.as_bot("bot:assistant").await;
+    let rename = async |from: &str, to: &str| {
+        head.call("rename_entity", json!({"handle": from, "to": to}))
+            .await;
+    };
+    rename("bot:lisa", "person:lisa").await;
+    head.merge_entities("person:lisa", "person:marge", "one, twice", None)
+        .await;
+    rename("person:marge", "person:lisa").await;
+    rename("person:lisa", "bot:kappa").await;
+
+    let listed = s.call("list_sent", json!({"sender": "bot:kappa"})).await;
+    assert_eq!(listed.json()["messages"], json!([]));
+}

@@ -104,18 +104,23 @@ impl<'a> Post<'a> {
     }
 
     fn kind_of(&self, owner: &ObjectId) -> Option<EntityKind> {
-        self.claims.own_handle(owner)?.kind()
+        // A folded bot has no handle of its own once the one that stays takes it. Its own record
+        // says its kind, and `State::object` would answer with the one that stays.
+        let recorded = || EntityKind::from_token(&self.claims.objects.get(owner)?.kind.0);
+        let worn = self.claims.own_handle(owner);
+        worn.map_or_else(recorded, |handle| handle.kind())
     }
 
     fn is(&self, owner: &ObjectId, kind: EntityKind) -> bool {
         self.kind_of(owner) == Some(kind)
     }
 
-    /// The handle an owner of mail wears now.
-    fn worn(&self, owner: &ObjectId) -> EntityId {
-        self.claims
-            .own_handle(owner)
-            .unwrap_or_else(|| EntityId(owner.0.clone()))
+    /// The handle an owner or a sender of mail wears now, or the one that has its mail.
+    fn worn(&self, one: &ObjectId) -> EntityId {
+        let own = |one| self.claims.own_handle(one);
+        own(one)
+            .or_else(|| own(self.keeper(one)))
+            .unwrap_or_else(|| EntityId(one.0.clone()))
     }
 
     /// The name an answer gives to an owner's mail.
@@ -126,10 +131,7 @@ impl<'a> Post<'a> {
     /// A bot keeps the name it holds itself: a fold leaves what it sent under its own.
     pub fn sender_name(&self, sender: &Sender) -> String {
         match sender {
-            Sender::Object(id) => self
-                .claims
-                .own_handle(id)
-                .map_or_else(|| id.0.clone(), |handle| handle.to_string()),
+            Sender::Object(id) => self.worn(id).to_string(),
             Sender::App(id) => format!("app/{id}"),
             Sender::Jojobot => "jojobot".into(),
         }
@@ -234,12 +236,20 @@ impl<'a> Post<'a> {
         }
     }
 
-    /// What this one sent that can be read, oldest first, each beside whose mail it is.
+    /// What this one sent that can be read, oldest first, each beside whose mail it is. A folded
+    /// bot whose handle it took has no list of its own.
     pub fn sent_by(&self, sender: &str) -> Vec<(EntityId, &'a Letter)> {
         let readable = |letter: &&Letter| self.mail.state_of(letter).is_some();
         let sender = self.sender(sender);
+        let folded = sender.iter().flat_map(|sender| match sender {
+            Sender::Object(id) => (self.claims.folded_into(id))
+                .filter(|one| self.keeper(one) == id && self.claims.own_handle(one).is_none())
+                .collect(),
+            _ => Vec::new(),
+        });
+        let nameless: Vec<_> = folded.cloned().map(Sender::Object).collect();
         self.mail
-            .from(&sender)
+            .from(sender.iter().chain(&nameless))
             .into_iter()
             .filter(readable)
             .map(|letter| (self.worn(self.owner_of(letter)), letter))
