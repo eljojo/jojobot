@@ -523,6 +523,7 @@ pub(super) fn facts_as_of(
         fact.status = write.status;
         fact.provenance = write.provenance;
         fact.standing = write.standing;
+        fact.attributes = write.attributes.clone();
         for (key, held) in &held {
             match held.get(&fact.id) {
                 Some(value) => fact.fields.insert(key.to_string(), value.clone()),
