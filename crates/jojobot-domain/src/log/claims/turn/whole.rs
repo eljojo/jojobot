@@ -10,7 +10,8 @@ use super::*;
 use crate::log::claims::Room;
 use crate::log::claims::entity_write::app_owned;
 use crate::log::mail::Post;
-use crate::memory::{EntityKind, Shown, capacity, document, review, seats};
+use crate::memory::{EntityKind, Shown, Writer, capacity, document, review, seats};
+use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
 #[cfg(test)]
 mod tests;
@@ -194,11 +195,6 @@ impl Turn<'_> {
         if !left {
             return Ok(());
         }
-        if !is(from, EntityKind::ROLE) {
-            // A lease is claimed, and nothing else brings one to a role.
-            let brings = was.fields_served(object, &declared);
-            laid::told(memory::refuses_role_fields(to, brings.keys()))?;
-        }
         let holds = now.fields_served(into, &declared);
         let mut held = was.fields_served(into, &declared);
         if !act.folded {
@@ -209,6 +205,12 @@ impl Turn<'_> {
                 .iter()
                 .all(|side| side.kind().is_some_and(columns));
             held.retain(|key, _| one_rule && key == memory::kinds::STATUS);
+        }
+        if !is(from, EntityKind::ROLE) {
+            // A lease is claimed: what was no role gives a role none, and ends none.
+            let lease = [ROLE_HOLDER, ROLE_CLAIMED_AT].map(String::from);
+            let moved = lease.iter().filter(|key| holds.get(*key) != held.get(*key));
+            laid::told(memory::refuses_role_fields(to, moved))?;
         }
         let sent = kind::Sent {
             said: &holds,
@@ -223,9 +225,9 @@ impl Turn<'_> {
 
     /// **A guarded key does not come along where the caller may not write it.** It is asked under
     /// the kind the thing leaves and under the one it joins. In a merge the thing that stays is the
-    /// one written on, and a key that does not outlive the merge is taken off the other. The own
-    /// keys of a request are judged on the request, whatever it is folded into, so none that holds
-    /// its number is folded.
+    /// one written on, and a ceiling that does not outlive the merge is taken off the other. The
+    /// own keys of a request are judged on the request, whatever it is folded into, so none that
+    /// holds its number is folded.
     fn keys_come_along(
         &self,
         act: &Act<'_>,
@@ -236,7 +238,12 @@ impl Turn<'_> {
         let (state, from, to) = (&self.before.claims, &act.from, &act.to);
         let mut held = was.held_by(act.object);
         let (had, stands) = (held.clone(), now.held_by(act.into));
-        let lost = |key| had.get(key).is_some_and(|had| stands.get(key) != Some(had));
+        let lost = |row: &memory::Row| {
+            let had = had
+                .get(row.key)
+                .filter(|_| matches!(row.writer, Writer::Ceiling(_)));
+            had.is_some_and(|had| stands.get(row.key) != Some(had))
+        };
         if act.folded {
             // The two histories interleave, and the last write of a key may be a clear. The
             // placeholder names no manager and still counts as held.
@@ -263,8 +270,7 @@ impl Turn<'_> {
         let mut barred = Vec::new();
         for row in memory::KEYS.iter().filter(|row| held.contains_key(row.key)) {
             let own = a_request && !memory::binds(row.key);
-            let leaving = own || !act.folded || lost(row.key);
-            let on_leaving = leaving.then(|| leaves.bars(row, caller));
+            let on_leaving = (own || !act.folded || lost(row)).then(|| leaves.bars(row, caller));
             let on_joining = (!own || !act.folded).then(|| joins.bars(row, caller));
             match on_leaving.flatten().or(on_joining.flatten()) {
                 // A change that would invert the chart is the chart's own refusal.

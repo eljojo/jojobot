@@ -175,6 +175,17 @@ async fn a_lease_of_a_role_does_not_come_along() {
     stays(&story, &s, "merge_entities", fold, lease).await;
     let into = json!({"handle": "topic:theta", "to": "role:theta", "parent": "bot:otto"});
     stays(&story, &s, "rename_entity", into, lease).await;
+
+    // A blank does not end the lease of the run that holds the role.
+    let claim = json!({"bot": "otto", "brief": true, "claim": "kappa", "resume": "new"});
+    let (held, _) = story.call("start_here", claim).await;
+    let held = held.json();
+    assert_eq!(held["session"]["claim"]["status"], "taken", "{held}");
+    s.add("topic:sigma", "Sigma").await;
+    let blank = json!({"holder": "", "claimed_at": ""});
+    sets(&s, "topic:sigma", blank).await;
+    let fold = folding("topic:sigma", "role:kappa");
+    stays(&story, &s, "merge_entities", fold, lease).await;
 }
 
 #[tokio::test]
