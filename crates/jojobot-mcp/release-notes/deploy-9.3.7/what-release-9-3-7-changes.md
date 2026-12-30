@@ -17,6 +17,7 @@ Reading and search:
 - A `search` with no `sid`, or one narrowed to claims, types or kinds, says that it searched no past run.
 - A topic or a thread names what replaced an archived decision, also when the replacement is filed elsewhere.
 - A `recall` by `needed_by` finds every thing that other work needs.
+- A `recall` that filters on what a claim says counts in `archived_excluded` only the archived things that the filter keeps. It counted them before the filter.
 - A number that a collection does not hold answers with the nearest five and the next free one.
 - `list_runs` and the board show the runs of a bot that merged into yours.
 - A `recall` with `built_on` lists the claims oldest first.
