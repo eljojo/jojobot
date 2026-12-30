@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{FORMER, Key, NAME, Text, Words, hits, name_forms, stems};
+use super::{FORMER, Key, NAME, Text, Words, class, hits, name_forms, stems};
 use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
 use crate::log::mail::Post;
@@ -164,7 +164,18 @@ impl Words {
                 terms.len().div_ceil(2)
             };
             let terms: Vec<_> = terms.iter().map(|term| (term.as_str(), 1.0)).collect();
-            self.holding(&terms, wanted, query.include_history, let_in);
+            // A hit's class counts in its score: the fewer the texts of a class, the more
+            // one of them scores, so a thing stands before a claim that mentions its name.
+            let weight = self.classes.map(|texts| self.rarity(texts));
+            let mut let_in = let_in;
+            self.holding(
+                &terms,
+                wanted,
+                query.include_history,
+                |number, places, score| {
+                    let_in(number, places, score + weight[class(self.key(number))]);
+                },
+            );
         }
         found
     }

@@ -12,6 +12,7 @@ use crate::mailbox::MessageId;
 use crate::memory::EntityKind;
 use crate::memory::search::{Found, Hit, SearchQuery};
 use crate::session::EntryId;
+use crate::testing::build_claim_body;
 
 fn holding(handles: &[&'static str]) -> Memory {
     let things = handles.iter().map(|handle| Thing {
@@ -208,4 +209,100 @@ fn a_text_that_was_written_again_is_one_hit_of_a_search_that_has_no_word() {
     };
     let page = words.page(&held, &query).expect("the search answers");
     assert_eq!(page.total, 2, "the thing and its one claim");
+}
+
+/// Gives a thing a name of its own, as a record has, in place of its handle.
+fn named(held: &mut Memory, handle: &str, name: &str) {
+    let object = ObjectId(handle.into());
+    let mut body = held.claims.object(&object).expect("held").clone();
+    body.name = name.into();
+    apply(
+        &mut held.claims,
+        &ClaimEvent::ObjectRevised { object, body },
+    );
+}
+
+/// These things, and on each of the first `told` of them a claim with each of `said`.
+fn telling(handles: &[&'static str], told: usize, said: &[&str]) -> Memory {
+    let mut held = holding(handles);
+    for home in handles.iter().take(told) {
+        for (at, content) in said.iter().enumerate() {
+            let label = format!("f{}", at + 2);
+            let claim = build_claim_body(
+                &label,
+                ObjectId((*home).into()),
+                *content,
+                jiff::civil::date(2026, 3, 1),
+            );
+            let record = RecordId(format!("{home}#{label}"));
+            apply(
+                &mut held.claims,
+                &ClaimEvent::RecordCreated { record, claim },
+            );
+        }
+    }
+    held
+}
+
+/// What the first five hits of a search for `word` are: each thing by its handle, each claim
+/// by its address.
+fn first_five(held: &Memory, word: &str) -> Vec<String> {
+    let index = Index::default();
+    let (words, _) = index.at(held);
+    let page = words
+        .page(
+            held,
+            &SearchQuery {
+                limit: Some(5),
+                ..SearchQuery::text(word)
+            },
+        )
+        .expect("the search answers");
+    let called = |hit: &Hit| match &hit.found {
+        Found::Thing(thing) => thing.id.to_string(),
+        Found::Claim(fact) => fact.address().to_string(),
+        other => panic!("a thing or a claim: {other:?}"),
+    };
+    page.hits.iter().map(called).collect()
+}
+
+/// A claim that says a word twice scores above a handle that holds it once, on the words alone.
+/// The class of a hit counts too, and things are fewer than claims.
+#[test]
+fn a_thing_whose_name_holds_the_word_stands_before_a_claim_that_mentions_it() {
+    let held = telling(
+        &["list:homer-chores", "thing:alpha"],
+        2,
+        &[
+            "chores",
+            "chores chores",
+            "chores chores chores",
+            "the chores",
+        ],
+    );
+    let first = first_five(&held, "chores");
+    assert_eq!(first[0], "list:homer-chores", "{first:?}");
+}
+
+/// The page of every thing of a kind stays among the hits for the kind's word, though one of
+/// them has many claims that carry the word in their own handle.
+#[test]
+fn a_thing_with_few_claims_is_among_the_first_five_for_the_word_of_its_kind() {
+    let mut held = telling(
+        &["person:alpha", "person:beta"],
+        1,
+        &[
+            "person",
+            "person person",
+            "person person person",
+            "a person",
+            "person, a person",
+        ],
+    );
+    named(&mut held, "person:alpha", "Alpha");
+    named(&mut held, "person:beta", "Beta");
+    let first = first_five(&held, "person");
+    for thing in ["person:alpha", "person:beta"] {
+        assert!(first.contains(&thing.to_string()), "{thing}: {first:?}");
+    }
 }

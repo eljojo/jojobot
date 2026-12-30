@@ -71,6 +71,8 @@ pub struct Words {
     /// Where each word is, in the order of the texts.
     places: Vec<Vec<Place>>,
     length: u64,
+    /// How many texts there are of each class, by [`class`].
+    classes: [usize; 5],
     /// The claims taken back as never true.
     taken_back: HashSet<RecordId>,
 }
@@ -86,6 +88,17 @@ struct Read {
 
 /// **The one index, shared by the questions.** The first question after a write brings it level
 /// alone, and those that find it level read it side by side.
+/// The class of the hit a text is: a thing, its page, a claim, a message or a line of a run.
+fn class(key: &Key) -> usize {
+    match key {
+        Key::Thing(_) => 0,
+        Key::Page(_) => 1,
+        Key::Claim(_) => 2,
+        Key::Letter(_) => 3,
+        Key::Beat(..) => 4,
+    }
+}
+
 #[derive(Default)]
 pub struct Index {
     words: RwLock<Words>,
@@ -248,6 +261,7 @@ impl Words {
         };
         let text = std::mem::take(&mut self.texts[number as usize].1);
         self.length -= u64::from(text.length);
+        self.classes[class(key)] -= 1;
         for word in text.words {
             let places = &mut self.places[word as usize];
             let from = places.partition_point(|place| place.0 < number);
@@ -282,6 +296,7 @@ impl Words {
             length,
             bookkeeping: read.bookkeeping,
         };
+        self.classes[class(&key)] += 1;
         self.numbers.insert(key.clone(), number);
         self.texts.push((key, text));
     }
