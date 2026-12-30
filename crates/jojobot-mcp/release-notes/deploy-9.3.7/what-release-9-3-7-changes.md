@@ -25,6 +25,7 @@ Reading and search:
 - `list_runs` shows `calls: 1` and `refused: 0` for a run that started again and wrote nothing.
 - A history of a claim, of a key or of a thing reads in parts, newest first. `not_shown` names how to read on.
 - Which objects come back as `unchanged since served` is not the same as before.
+- A `recall` with a `clock` under `near` that does not exist answers `blocked` and says what to send. It was a protocol error.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
