@@ -321,3 +321,31 @@ async fn a_bot_does_not_list_what_was_sent_by_a_person_folded_into_it() {
     let listed = s.call("list_sent", json!({"sender": "bot:kappa"})).await;
     assert_eq!(listed.json()["messages"], json!([]));
 }
+
+/// **What was left for a thing of another kind is not that bot's either**, in a state that a log
+/// written before the guards can hold: a rename to another kind is refused now while there is mail.
+#[tokio::test]
+async fn a_bot_does_not_read_what_was_left_for_a_person_folded_into_it() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:lisa", "Lisa").await;
+    s.add("person:marge", "Marge").await;
+    let letter = json!({"to": "bot:lisa", "body": "the damper is stuck"});
+    s.call("post_message", letter).await;
+    story.rename_past_the_guard("bot:lisa", "person:lisa").await;
+    s.merge_entities("person:lisa", "person:marge", "one, twice", None)
+        .await;
+    for (from, to) in [
+        ("person:marge", "person:lisa"),
+        ("person:lisa", "bot:kappa"),
+    ] {
+        story.rename_past_the_guard(from, to).await;
+    }
+
+    assert_eq!(box_as::counts_as(&story, "bot:kappa").await, (0, 0, 0));
+    let own = story.as_bot("bot:kappa").await;
+    let read = own.call("read_mailbox", json!({})).await.json();
+    assert_eq!(read["messages"], json!([]), "{read}");
+    let asked = json!({"query": "damper", "include_mail": true});
+    let found = own.call("search", asked).await.json();
+    assert_eq!(found["results"], json!([]), "{found}");
+}

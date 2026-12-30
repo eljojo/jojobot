@@ -149,8 +149,8 @@ impl Story {
             .await;
     }
 
-    /// **A new handle within a kind**, planted past the verbs: the old handle is
-    /// retired and the new one bound, whatever the verb would answer.
+    /// **A new handle**, planted past the verbs: the row says the kind of the new handle, the old
+    /// handle is retired and the new one bound, whatever the verb would answer.
     pub async fn rename_past_the_guard(&self, from: &str, to: &str) {
         use jojobot_domain::log::claims::ClaimEvent;
         use jojobot_domain::log::claims::import::live;
@@ -160,12 +160,19 @@ impl Story {
             .as_ref()
             .expect("a story over the log stages its claims")
             .harness;
-        let object = harness.read_claims(|state| {
-            state
-                .resolve(from)
-                .unwrap_or_else(|| panic!("the thing to rename is there: {from}"))
-                .clone()
+        let (object, mut body) = harness.read_claims(|state| {
+            let object = state.resolve(from);
+            let object = object.unwrap_or_else(|| panic!("the thing to rename is there: {from}"));
+            (
+                object.clone(),
+                state.object(object).expect("its row").clone(),
+            )
         });
+        body.kind.0 = to.split_once(':').expect("a handle").0.into();
+        let revised = ClaimEvent::ObjectRevised {
+            object: object.clone(),
+            body,
+        };
         let retired = ClaimEvent::AddressRetired {
             object: object.clone(),
             address: from.to_string(),
@@ -179,7 +186,11 @@ impl Story {
         };
         let at = jiff::Timestamp::now();
         harness
-            .submit_events(vec![live(retired, at, None), live(bound, at, None)])
+            .submit_events(
+                [revised, retired, bound]
+                    .map(|event| live(event, at, None))
+                    .into(),
+            )
             .await;
     }
 
