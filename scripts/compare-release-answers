@@ -41,6 +41,26 @@ MOST_MORE_RECORDINGS = 8
 COMPARISON = "dsl::answers::the_release_and_this_build_answer_alike"
 TEST = ["cargo", "test", "--locked", "-p", "jojobot", "--test", "user_stories"]
 # The tag's app route answers, as a release built before the recorder wrote them.
+# This build's stories write their bot's posting permission as they start. The
+# tag's have to make the same call, or every later call and number is off by one.
+STOOD_UP = """        assert_ne!(made["status"], "blocked", "the story's bot: {made}");
+"""
+PERMITTED = STOOD_UP + """        let head = jojobot_mcp::seed::DEFAULT_BOT;
+        let mut posters = head.to_string();
+        if head.strip_prefix("bot:") != Some(bot) {
+            posters = format!("{posters},bot:{bot}");
+        }
+        let allowed = call(
+            &client,
+            "capture",
+            json!({
+                "subject": "topic:instance", "content": "who may post to the operator",
+                "sets": {"operator_posters": posters}, "sid": sid,
+            }),
+        )
+        .await;
+        assert_ne!(allowed["status"], "blocked", "the story's bot may post: {allowed}");
+"""
 ANSWERED = """        (
             status,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -139,6 +159,9 @@ def wire(tree):
         Client::new(served)
 """),
         ])
+    harness = (tree / STORIES / "dsl.rs").read_text()
+    if "fn stand_up_the_bot" in harness and "who may post to the operator" not in harness:
+        replace("dsl.rs", [(STOOD_UP, PERMITTED)])
     for name, call in (
         ("dsl.rs", 'recorder::posted("app/deploy-events", &body, (status, answered))'),
         ("dsl/serving_apps.rs", "super::recorder::posted(operation, &body, (status, answered))"),

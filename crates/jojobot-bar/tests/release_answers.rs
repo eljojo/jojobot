@@ -306,3 +306,27 @@ fn the_times_alternate_and_report_median_and_p95_per_tool() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Calls are compared by their number and answers by what the store holds, so
+/// the release's stories start with the permission this build's stories write.
+#[test]
+fn the_release_grants_posting_at_the_start_as_this_build_does() {
+    let dir = repository("jojobot-answers-posting");
+    let setup = "fn stand_up_the_bot()\n        assert_ne!(made[\"status\"], \"blocked\", \"the story's bot: {made}\");\n";
+    fs::write(
+        dir.join(STORIES).join("dsl.rs"),
+        format!("mod recorder; recorder::posted self.world.clone()\n{setup}"),
+    )
+    .unwrap();
+    git(&dir, &["commit", "-qam", "setup"]);
+    git(&dir, &["tag", "deploy-9.2.4"]);
+    let kept = format!(
+        r#"case "$into" in */release) cp {STORIES}/dsl.rs "{}" ;; esac"#,
+        dir.join("wired").display()
+    );
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, &kept);
+    assert!(out.status.success(), "{out:?}");
+    let wired = fs::read_to_string(dir.join("wired")).unwrap();
+    assert!(wired.contains("operator_posters"), "{wired}");
+    fs::remove_dir_all(dir).unwrap();
+}
