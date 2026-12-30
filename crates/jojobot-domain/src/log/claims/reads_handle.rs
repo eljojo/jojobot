@@ -151,10 +151,10 @@ impl Reads {
 }
 
 impl State {
-    /// What the instance's record holds, a merged one read as what it was folded into.
+    /// What the instance's settings record holds.
     pub(in crate::log::claims) fn instance_record_fields(&self) -> BTreeMap<String, String> {
-        let object = self.resolved_object(&EntityId(memory::INSTANCE_RECORD.into()));
-        object.map_or_else(BTreeMap::new, |object| self.fields_read(object))
+        let record = self.settings_record();
+        record.map_or_else(BTreeMap::new, |record| self.fields_read(record))
     }
 
     /// The session that last wrote the claim behind each bot's `working_on`, read while a batch

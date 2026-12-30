@@ -112,47 +112,6 @@ async fn the_operators_mail_is_on_the_operators_page_and_no_other() {
     ct.cancel();
 }
 
-/// **A merged instance record still names the operator**, so the page shows the box the
-/// mail actions accept.
-#[tokio::test]
-async fn a_merged_instance_record_leaves_the_operators_box_on_their_page() {
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let board = seeded_log_board().await;
-    let mail = with_an_operators_mail_over_the_log(&board).await;
-    let writes = &board.stack.harness.writes;
-    let survivor = EntityId("topic:omega".into());
-    writes
-        .add_entity(NewEntity::new(
-            survivor.clone(),
-            "Omega",
-            "the fixture roster",
-        ))
-        .await
-        .expect("the survivor is added");
-    writes
-        .merge(
-            &EntityId("topic:instance".into()),
-            &survivor,
-            None,
-            Date::constant(2026, 3, 2),
-            &EntityId("bot:otto".into()),
-            None,
-        )
-        .await
-        .expect("the record is merged");
-    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-
-    let page = read_text(&client, addr, "/person:lisa/", &cookie).await;
-    assert!(
-        section(&page, "mailbox").contains(mail.to_the_operator.as_str()),
-        "the operator's page shows their box: {page}"
-    );
-    ct.cancel();
-}
-
 /// **A message the sender replaced shows as replaced on the operator's page, and
 /// names its replacement.** The mistake keeps its row and its state, and has no
 /// button: it is superseded, a final state, so marking it processed would write
