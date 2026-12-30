@@ -130,7 +130,8 @@ impl Landed<'_> {
             .and_then(|query| query.sound(&self.now))
         {
             Err(MemoryError::Declined(why)) if why.code == "ViewNarrowsNothing" => {
-                Some(Layer::core("narrows_nothing_note", why.say))
+                let say = format!("{}. Asked as it is, the view is refused.", why.say);
+                Some(Layer::core("narrows_nothing_note", say))
             }
             _ => None,
         }

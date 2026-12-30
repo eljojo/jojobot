@@ -127,7 +127,8 @@ enum KeyOpens {
     Run(Caller),
     /// The run it opened until it was taken away, how, and when.
     Closed(Caller, RetiredBy, jiff::Timestamp),
-    Nothing,
+    /// No run, and whether the key is known to be that of a run that never wrote.
+    Nothing(bool),
 }
 
 /// The caller a run is, read off the view that holds it.
@@ -339,15 +340,22 @@ impl Jojobot {
             }
             match view.sessions.closed_to(raw, now) {
                 Some((held, by, at)) => KeyOpens::Closed(caller_of(view, held), by, at),
-                None => KeyOpens::Nothing,
+                None => KeyOpens::Nothing(view.sessions.never_wrote(raw)),
             }
         });
         // **Nothing the caller sent is repeated in any refusal here**: a refusal names no session.
-        match found {
+        let never_wrote = match found {
             KeyOpens::Run(run) => return Ok(Some(run)),
             KeyOpens::Closed(run, by, at) => return Err(retired_key_declined(&run, by, at)),
-            KeyOpens::Nothing => {}
-        }
+            KeyOpens::Nothing(never_wrote) => never_wrote,
+        };
+        // A run that never wrote has nothing that a later boot can offer back.
+        let kept = if jojobot_domain::session::is_key(raw) && !never_wrote {
+            " The work on the board is untouched, and it will be offered back by what it was \
+             working on."
+        } else {
+            ""
+        };
         let how = if jojobot_domain::session::is_key(raw) {
             "That key opens no session: jojobot is not holding it."
         } else if sid::is_readable(raw) {
@@ -360,7 +368,7 @@ impl Jojobot {
         };
         Err(handle_declined(
             "",
-            format!("{NOTHING_RAN}. {how} {ROUTE_TO_A_SID}"),
+            format!("{NOTHING_RAN}. {how} {ROUTE_TO_A_SID}{kept}"),
         ))
     }
 

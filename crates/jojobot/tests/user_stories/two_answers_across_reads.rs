@@ -60,6 +60,7 @@ async fn two_answers_capture_on_a_broad_view_names_the_refusal() {
         !note.trim().is_empty() && !note.contains(['\n', '\r']) && !note.contains("  "),
         "{receipt}"
     );
+    assert!(note.contains("refused"), "{receipt}");
 }
 
 /// A root whose claim names a damaged thing stands among the roots of both reads, and so does

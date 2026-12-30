@@ -707,3 +707,30 @@ async fn the_1025th_replaced_key_drops_none() {
     let next = probe.refused("recall", ask(&second)).await;
     assert!(next.json()["in_flight"].is_object(), "{}", next.raw());
 }
+
+/// **The refusal of a key jojobot does not hold says the work comes back**,
+/// because jojobot cannot tell that no run with writes stands behind it. **It
+/// does not say so for a run that never wrote**, which nothing offers back.
+#[tokio::test]
+async fn an_unheld_key_is_promised_its_work_unless_its_run_never_wrote() {
+    let story = Story::begin_pretending_it_is("bot:otto", "2026-03-01").await;
+    let s = story.session().await;
+    s.add("bot:gamma", "Gamma").await;
+    s.add("bot:delta", "Delta").await;
+    let written = story.as_bot("bot:gamma").await;
+    written.journal("working").await;
+    let unwritten = story.as_bot("bot:delta").await;
+
+    // Past the week a note of a run that never wrote is kept.
+    let again = story.restarted_pretending_it_is("2026-03-20").await;
+    let probe = again.as_bot("bot:otto").await;
+    let ask = |sid: String| json!({"subject": "bot:gamma", "sid": sid});
+    probe
+        .refused("recall", ask(jojobot_domain::session::mint_key()))
+        .await
+        .says("untouched");
+    probe
+        .refused("recall", ask(unwritten.sid().to_string()))
+        .await
+        .never_says("untouched");
+}

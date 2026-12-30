@@ -340,6 +340,14 @@ impl State {
         run.ended.map(|(by, at)| (run, by, at))
     }
 
+    /// Whether `key` was handed to a run that never wrote. Its note stays past the week in
+    /// which the key opens it.
+    pub fn never_wrote(&self, key: &str) -> bool {
+        let run = self.verifiers.get(&Verifier::of(key));
+        run.and_then(|run| self.runs.get(run))
+            .is_some_and(|run| !run.wrote)
+    }
+
     /// The wrapped run that `code` reopens, once.
     pub fn offered_to(&self, code: &str) -> Option<&Run> {
         let offered = Window::Offered(Verifier::of(code));
