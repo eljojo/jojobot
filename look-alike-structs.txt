@@ -35,7 +35,6 @@ held: CaptureArgs + ClaimBody
 held: CaptureArgs + DeclareTypeArgs
 held: CaptureArgs + EntryItem::Full
 held: CaptureArgs + Fact
-held: CaptureArgs + FactPatch
 held: CaptureArgs + RenameEntityArgs
 held: CaptureArgs + UpdateFactArgs
 held: ClaimBody + ClaimWrite
