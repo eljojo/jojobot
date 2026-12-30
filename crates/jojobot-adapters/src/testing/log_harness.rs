@@ -64,11 +64,12 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
         role: &jojobot_domain::memory::EntityId,
         moment: jiff::Timestamp,
         kept_at: jiff::Timestamp,
-    ) {
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
         let mut rows = self.rows.lock().expect("the rows");
         rows.insert(role.to_string(), (moment, kept_at));
         self.renewals
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 }
 

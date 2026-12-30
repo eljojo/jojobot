@@ -257,7 +257,8 @@ async fn an_edit_over_the_real_store_spends_its_id_and_reads_back() {
 /// **A role's claim and its renewals over the rows of the real heartbeat table.** The claim leaves
 /// no row; a renewal keeps one under the key the role is filed under, and the next replaces it;
 /// the boot's load of the table resolves that key and serves the renewed moment over a claim hours
-/// old. **A renewal whose row cannot be written is a renewal all the same**: the memory holds it.
+/// old. **A renewal whose row cannot be written is refused and not served**: a start would not
+/// load it.
 #[tokio::test]
 async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_its_key() {
     let world = world("serial-role").await;
@@ -307,12 +308,9 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .execute(&world.pool)
         .await
         .expect("the table is gone");
-    world
-        .writes
-        .renew_leases("delta", after(30))
-        .await
-        .expect("the renewal lands without its row");
-    assert_eq!(served(), Some(after(30).to_string()));
+    let refused = world.writes.renew_leases("delta", after(30)).await;
+    assert_eq!(served(), Some(after(20).to_string()), "{refused:?}");
+    assert!(refused.is_err(), "the renewal says that it failed");
     world.finish().await;
 }
 

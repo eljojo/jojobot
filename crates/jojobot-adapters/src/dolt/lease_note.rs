@@ -3,7 +3,6 @@
 
 use crate::dolt_log::beside_the_log;
 use jiff::Timestamp;
-use jojobot_domain::log::LogError;
 use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::command::queued;
 use jojobot_domain::log::projection::Keeper;
@@ -63,20 +62,24 @@ impl HeartbeatHome {
 
 #[async_trait::async_trait]
 impl LeaseHome for HeartbeatHome {
-    async fn keep(&self, role: &EntityId, moment: Timestamp, kept_at: Timestamp) {
+    async fn keep(
+        &self,
+        role: &EntityId,
+        moment: Timestamp,
+        kept_at: Timestamp,
+    ) -> Result<(), MemoryError> {
         let row = sqlx::query(
             "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
         )
         .bind(role.as_str().to_string())
         .bind(moment.to_string())
         .bind(kept_at.to_string());
+        let unkept = |why: &dyn std::fmt::Display| {
+            MemoryError::Store(format!("the row of a renewal was not written: {why}"))
+        };
         let kept = beside_the_log(&self.pool, |connection| Box::pin(row.execute(connection)));
-        let kept = kept
-            .await
-            .and_then(|row| row.map_err(|e| LogError::Store(e.to_string())));
-        if let Err(error) = kept {
-            tracing::warn!(%role, %error, "the row of a renewal was not written; the memory holds the renewal until the server ends");
-        }
+        let kept = kept.await.map_err(|why| unkept(&why))?;
+        kept.map(|_| ()).map_err(|why| unkept(&why))
     }
 }
 
@@ -97,7 +100,8 @@ mod tests {
         let at = |text: &str| text.parse::<Timestamp>().expect("a timestamp");
         for moment in ["2026-11-25T01:00:00Z", "2026-11-25T01:30:00Z"] {
             home.keep(&role, at(moment), at("2026-11-25T02:00:00Z"))
-                .await;
+                .await
+                .expect("the row is written");
             assert_eq!(
                 home.renewals().await.expect("the rows read"),
                 [(

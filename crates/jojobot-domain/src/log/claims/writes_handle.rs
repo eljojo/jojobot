@@ -468,8 +468,8 @@ impl Writes {
 /// The verbs on claims.
 impl Writes {
     /// **Renew the lease on every role `run` holds**, where the last renewal is old enough to
-    /// spend a write on. A renewal is a heartbeat and stays off the log (rule 743): the memory
-    /// holds it, and its row keeps it for the next start.
+    /// spend a write on. A renewal is a heartbeat and stays off the log (rule 743): its row
+    /// keeps it for the next start, and the memory holds it once the row is written.
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
         if self.now().claims.leases_due(run, at).is_empty() {
             return Ok(());
@@ -479,11 +479,11 @@ impl Writes {
             // Asked again in the queue: the run may have given a role up since.
             let (now, kept_at) = (me.now(), me.clock().now());
             for role in now.claims.leases_due(&run, at) {
-                let row = storage_key_in(&now.claims, &role);
-                now.claims.note_lease(role, &at.to_string(), kept_at);
                 if let Some(home) = &me.lease_home {
-                    home.keep(&row, at, kept_at).await;
+                    let row = storage_key_in(&now.claims, &role);
+                    home.keep(&row, at, kept_at).await?;
                 }
+                now.claims.note_lease(role, &at.to_string(), kept_at);
             }
             Ok(())
         });
