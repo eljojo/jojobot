@@ -71,6 +71,14 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
+
+    async fn renewal(
+        &self,
+        role: &jojobot_domain::memory::EntityId,
+    ) -> Result<Option<jiff::Timestamp>, jojobot_domain::memory::MemoryError> {
+        let rows = self.rows.lock().expect("the rows");
+        Ok(rows.get(role.as_str()).map(|(moment, _)| *moment))
+    }
 }
 
 /// **The runtime of every harness's queue**, for the whole process: a case can wait for a write

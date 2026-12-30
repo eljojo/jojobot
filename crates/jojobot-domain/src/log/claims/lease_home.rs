@@ -26,6 +26,10 @@ pub trait LeaseHome: Send + Sync {
         moment: Timestamp,
         kept_at: Timestamp,
     ) -> Result<(), MemoryError>;
+
+    /// The moment the row of `role` holds, or none when it has no row. It is how a write whose
+    /// answer was lost is told apart from one that did not land.
+    async fn renewal(&self, role: &EntityId) -> Result<Option<Timestamp>, MemoryError>;
 }
 
 /// **The key the rows file a State object under.** A stored thing is filed under its

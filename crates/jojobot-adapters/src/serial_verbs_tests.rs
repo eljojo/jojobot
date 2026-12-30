@@ -9,9 +9,10 @@ use std::sync::Arc;
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
+use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::log::projection::Keeper;
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -311,6 +312,125 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
     let refused = world.writes.renew_leases("delta", after(30)).await;
     assert_eq!(served(), Some(after(20).to_string()), "{refused:?}");
     assert!(refused.is_err(), "the renewal says that it failed");
+    world.finish().await;
+}
+
+/// A heartbeat home over the real one that loses answers.
+struct Lossy {
+    home: HeartbeatHome,
+    /// How many of the next renewals reach no row.
+    unkept: std::sync::atomic::AtomicUsize,
+    /// Whether the answer of a row that was written is lost.
+    silent: bool,
+}
+
+#[async_trait::async_trait]
+impl LeaseHome for Lossy {
+    async fn keep(
+        &self,
+        role: &EntityId,
+        moment: jiff::Timestamp,
+        kept_at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let lost = || MemoryError::Store("the reply was lost".into());
+        if self
+            .unkept
+            .fetch_update(SeqCst, SeqCst, |left| left.checked_sub(1))
+            .is_ok()
+        {
+            return Err(lost());
+        }
+        self.home.keep(role, moment, kept_at).await?;
+        match self.silent {
+            true => Err(lost()),
+            false => Ok(()),
+        }
+    }
+
+    async fn renewal(&self, role: &EntityId) -> Result<Option<jiff::Timestamp>, MemoryError> {
+        self.home.renewal(role).await
+    }
+}
+
+impl World {
+    /// The write verbs over a heartbeat home that loses answers.
+    fn writes_over_lossy(&self, unkept: usize, silent: bool) -> Writes {
+        self.writer
+            .writes(Clock::Real)
+            .with_lease_home(Arc::new(Lossy {
+                home: self.home.clone(),
+                unkept: unkept.into(),
+                silent,
+            }))
+    }
+
+    /// The moment the State serves on a role.
+    fn claimed_at(&self, role: &EntityId) -> Option<String> {
+        let fields = self.reads().fields(role).expect("the role reads");
+        fields.get(ROLE_CLAIMED_AT).cloned()
+    }
+}
+
+/// **A renewal whose row was written and whose reply was lost is served**: a start loads the row,
+/// so the memory that kept the old moment would let a second run claim a role the row holds.
+#[tokio::test]
+async fn a_renewal_written_with_a_lost_reply_is_served() {
+    let world = world("serial-lost-reply").await;
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    let renewed = claimed + jiff::SignedDuration::from_mins(10);
+    world.claims_the_role("delta", claimed).await;
+
+    let writes = world.writes_over_lossy(0, true);
+    writes
+        .renew_leases("delta", renewed)
+        .await
+        .expect("the row holds the renewal");
+    assert_eq!(world.claimed_at(&world.role), Some(renewed.to_string()));
+    world.finish().await;
+}
+
+/// **A renewal that fails does not take the other roles of the run with it.**
+#[tokio::test]
+async fn a_failed_renewal_leaves_the_other_roles_of_the_run_renewed() {
+    let world = world("serial-two-roles").await;
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    let renewed = claimed + jiff::SignedDuration::from_mins(10);
+    world.claims_the_role("delta", claimed).await;
+    let second = EntityId("role:beta".into());
+    world
+        .writes
+        .add_entity(NewEntity {
+            parent: Some(world.bot.clone()),
+            ..NewEntity::new(second.clone(), "beta", "contract-fixture")
+        })
+        .await
+        .expect("add")
+        .written()
+        .expect("written");
+    let claim = build_new_fact(second.clone(), "claims the role", date(2026, 11, 1))
+        .with_fields(fields_at("delta", claimed))
+        .with_derived(fields_at("delta", claimed).into_keys().collect());
+    world
+        .writes
+        .capture(claim)
+        .await
+        .expect("the claim commits")
+        .written()
+        .expect("not blocked");
+
+    let writes = world.writes_over_lossy(1, false);
+    let answer = writes.renew_leases("delta", renewed).await;
+    assert!(answer.is_err(), "the failure is said");
+    let served = [world.claimed_at(&world.role), world.claimed_at(&second)];
+    let held = served
+        .iter()
+        .filter(|at| **at == Some(renewed.to_string()))
+        .count();
+    assert_eq!(
+        held, 1,
+        "one role was not written, the other renewed: {served:?}"
+    );
     world.finish().await;
 }
 

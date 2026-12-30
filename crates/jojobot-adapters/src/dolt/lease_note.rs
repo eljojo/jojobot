@@ -81,6 +81,23 @@ impl LeaseHome for HeartbeatHome {
         let kept = kept.await.map_err(|why| unkept(&why))?;
         kept.map(|_| ()).map_err(|why| unkept(&why))
     }
+
+    async fn renewal(&self, role: &EntityId) -> Result<Option<Timestamp>, MemoryError> {
+        let row = sqlx::query_scalar::<_, String>(
+            "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
+        )
+        .bind(role.as_str().to_string());
+        let unread = |why: &dyn std::fmt::Display| {
+            MemoryError::Store(format!("the row of a renewal was not read: {why}"))
+        };
+        let held = beside_the_log(&self.pool, |connection| {
+            Box::pin(row.fetch_optional(connection))
+        });
+        let held = held.await.map_err(|why| unread(&why))?;
+        let held = held.map_err(|why| unread(&why))?;
+        held.map(|moment| moment.parse().map_err(|why| unread(&why)))
+            .transpose()
+    }
 }
 
 #[cfg(test)]
