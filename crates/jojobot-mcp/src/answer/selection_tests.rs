@@ -486,6 +486,8 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
     .await;
     let sent = crate::mailboxes::testing::send(&handler, "otto", "gamma", "Alpha.").await;
     let id = sent["id"].as_str().unwrap();
+    // A batch of counts that is still on its way would read the log during a call below.
+    handler.counting.settle().await;
     tokio::time::pause();
     // The writer of this world runs on another runtime, so this one is idle while it waits for
     // an answer. A blocking task that is out stops the paused clock from moving then.
