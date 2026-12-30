@@ -72,14 +72,18 @@ impl Words {
             .filter_map(|(word, times)| {
                 // Everyone's word is known by the first text too many.
                 let most = HOLDERS.end() + 1;
-                let held = self
+                let holders: Vec<u32> = self
                     .holders(&word, false)
                     .filter(|holder| !matches!(self.key(*holder), Key::Letter(_) | Key::Beat(..)))
                     .take(most)
-                    .count();
-                HOLDERS
-                    .contains(&held)
-                    .then(|| (times as f32 * self.rarity(held), word))
+                    .collect();
+                // A word that leads to no offer takes no place among the words asked for.
+                let leads = holders.iter().any(|holder| {
+                    self.offers(claims, *holder, |said| *said == word)
+                        .is_some_and(|home| !joined.contains(&home))
+                });
+                (leads && HOLDERS.contains(&holders.len()))
+                    .then(|| (times as f32 * self.rarity(holders.len()), word))
             })
             .collect();
         rare.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -108,20 +112,12 @@ impl Words {
         let mut offered = Vec::new();
         let all = alike.len();
         for number in self.best(view, alike, all) {
-            let home = match self.key(number) {
-                Key::Claim(record) => claims
-                    .record(record)
-                    .filter(|held| held.claim.status == FactStatus::Active)
-                    .map(|held| claims.survivor(&held.claim.home)),
-                // A page with shipped text is alike by the words the instance wrote.
-                Key::Page(object) => written_half(claims, object)
-                    .is_none_or(|text| stems::of(&text).any(|(word, _)| is_rare(&word)))
-                    .then_some(object),
-                _ => None,
-            };
-            let entity = home.and_then(|home| claims.entity(&claims.called(home)));
+            let home = self.offers(claims, number, is_rare);
+            let entity = home
+                .as_ref()
+                .and_then(|home| claims.entity(&claims.called(home)));
             if let Some((home, entity)) = home.zip(entity.filter(|thing| thing.browsable()))
-                && joined.insert(home.clone())
+                && joined.insert(home)
             {
                 offered.push(entity);
             }
@@ -130,6 +126,26 @@ impl Words {
             }
         }
         offered
+    }
+
+    /// The thing that a text can offer as alike, when `says` picks the words it shares.
+    fn offers(
+        &self,
+        claims: &Claims,
+        number: u32,
+        says: impl Fn(&String) -> bool,
+    ) -> Option<ObjectId> {
+        match self.key(number) {
+            Key::Claim(record) => claims
+                .record(record)
+                .filter(|held| held.claim.status == FactStatus::Active)
+                .map(|held| claims.survivor(&held.claim.home).clone()),
+            // A page with shipped text is alike by the words the instance wrote.
+            Key::Page(object) => written_half(claims, object)
+                .is_none_or(|text| stems::of(&text).any(|(word, _)| says(&word)))
+                .then(|| object.clone()),
+            _ => None,
+        }
     }
 }
 

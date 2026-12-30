@@ -441,9 +441,12 @@ async fn an_investigation_keeps_what_it_ruled_out() {
     .await;
     // It survived the round trip as written, which a narrowing that did not fit
     // its column could not do.
+    // The read also offers the two hosts that stopped with it and are not linked to it.
     s.recall("machine:sigma")
         .await
-        .says("\"part_of\":\"project:jojobot-server\"");
+        .says("\"part_of\":\"project:jojobot-server\"")
+        .says("\"id\":\"machine:tau\"")
+        .says("\"id\":\"machine:phi\"");
 
     // GAP work:q-decisions-carry-tradeoffs — it lands as a fact about a project, and a decision CAN have a
     // shape of its own: a declared type names the keys one carries, and a

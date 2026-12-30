@@ -282,3 +282,32 @@ async fn of_two_things_alike_in_the_same_degree_the_newer_one_is_offered_first()
         .collect();
     assert_eq!(offered, ["person:gamma", "person:alpha"], "{read}");
 }
+
+/// **A word that no other thing can be offered for is not asked for.** A thing's
+/// own claims repeat words, and a thing that it already points at shares words.
+/// Neither takes the place of a word that an unlinked thing shares.
+#[tokio::test]
+async fn words_that_lead_to_no_offer_do_not_use_up_the_words_a_read_asks_for() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let own = "quuxwort zarbleflux mimblewort plonkett drizzlecog";
+    let joined = "snurfle gribblet vorpalin squeedle";
+    things(
+        &s,
+        &[
+            ("thing:alpha", own),
+            ("thing:gamma", "trundlefax"),
+            ("thing:delta", joined),
+        ],
+    )
+    .await;
+    s.fact("thing:alpha", &format!("{own} again")).await;
+    s.fact_about(
+        "thing:alpha",
+        &format!("{joined} {joined} trundlefax"),
+        "about",
+        "thing:delta",
+    )
+    .await;
+
+    assert_eq!(offered(&s, "thing:alpha").await, ["thing:gamma"]);
+}
