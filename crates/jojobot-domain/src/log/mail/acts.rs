@@ -486,10 +486,12 @@ impl<'a> Post<'a> {
                 .iter()
                 .any(|done| done.message == *id && done.to == To::Processed)
         });
-        let not_closed = new
-            .in_reply_to
-            .as_ref()
-            .and_then(|answered| self.not_closed(answered));
+        // Another bot may name a message that it may not read, and learns nothing of it.
+        let told = answers.is_none_or(|held| {
+            mine == Some(self.owner_of(held)) || self.author(held) == posted.sender
+        });
+        let not_closed = new.in_reply_to.as_ref().filter(|_| told);
+        let not_closed = not_closed.and_then(|answered| self.not_closed(answered));
         let owed = push_at.filter(|_| self.is(to, EntityKind::PERSON));
         let letter = Letter::from(posted.clone());
         let mut events = vec![MailEvent::MessagePosted(Box::new(posted))];

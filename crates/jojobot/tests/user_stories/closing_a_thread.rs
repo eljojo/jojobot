@@ -142,6 +142,36 @@ async fn a_reply_to_a_message_set_aside_says_why_it_stays_open() {
     otto.wrap("sent one message twice").await;
 }
 
+/// **That a message was set aside is told to its reader and its author alone.** Gamma sets aside
+/// what Otto sent. Otto answers it and is told why it stays open. Delta, who may not read it,
+/// answers it too, and the receipt says nothing of it.
+#[tokio::test]
+async fn a_reply_by_a_stranger_does_not_learn_that_a_message_was_set_aside() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("bot:gamma", "Gamma").await;
+    otto.add("bot:delta", "Delta").await;
+    let gamma = story.as_bot("bot:gamma").await;
+    let delta = story.as_bot("bot:delta").await;
+    let stray = otto.post("gamma", "Twice", "Posted by mistake.").await;
+    let aside = json!({"message_id": &stray, "quarantine": "posted twice"});
+    gamma.call("mark_processed", aside).await;
+
+    let authors = reply(&otto, "gamma", "Leave that one.", &stray).await;
+    assert_eq!(
+        authors["closed"]["not_closed"]["id"],
+        stray.as_str(),
+        "{authors}"
+    );
+    let strangers = reply(&delta, "gamma", "What was that one?", &stray).await;
+    assert_eq!(strangers["state"], "new", "the reply lands: {strangers}");
+    assert!(!strangers.to_string().contains("aside"), "{strangers}");
+    assert!(
+        strangers["closed"].get("not_closed").is_none(),
+        "{strangers}"
+    );
+    otto.wrap("sent one message twice").await;
+}
+
 /// A form that sends every argument sends empty ones for those it does not use.
 #[tokio::test]
 async fn a_blank_reply_or_replacement_id_is_read_as_none() {
