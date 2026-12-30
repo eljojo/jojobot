@@ -357,40 +357,67 @@ fn a_full_page_names_each_call_once_and_keeps_its_rows() {
 }
 
 /// **Two parts of one answer never write one key**, under their own name or among the fields.
+/// A build with debug assertions panics at it. A build without them, which the shipped one is,
+/// serves what was written first, and the last lines of each case say what that is.
 #[test]
-#[should_panic(expected = "two parts of an answer write detail")]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "two parts of an answer write detail")
+)]
 fn two_layers_of_one_key_are_a_defect() {
-    within_room(&answer(vec![note("detail", 30), note("detail", 40)]), 2_400);
+    let notes = vec![note("detail", 30), note("detail", 40)];
+    let served = within_room(&answer(notes), 2_400).served;
+    let first = 30 - served_len(&json!({"detail": ""}));
+    assert_eq!(served["detail"], json!("x".repeat(first)));
 }
 
 #[test]
-#[should_panic(expected = "two parts of an answer write id")]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "two parts of an answer write id")
+)]
 fn a_field_that_the_core_has_is_a_defect() {
     let fields = Layer::note("more", json!({"id": "thing:teapot"})).merged();
-    within_room(&answer(vec![fields]), 2_400);
+    let served = within_room(&answer(vec![fields]), 2_400).served;
+    assert_eq!(served["id"], json!("thing:kettle"));
 }
 
 #[test]
-#[should_panic(expected = "two parts of an answer write id")]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "two parts of an answer write id")
+)]
 fn rows_under_a_key_of_the_core_are_a_defect() {
-    under(
+    let served = under(
         &answer(Vec::new()).with_rows(Rows::new("id", "rows", rows(&[10]))),
         28_000,
     );
+    assert_eq!(served["id"], json!("thing:kettle"));
 }
 
 #[test]
-#[should_panic(expected = "two parts of an answer write id")]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "two parts of an answer write id")
+)]
 fn a_frame_that_writes_a_key_of_the_core_is_a_defect() {
     let list = Rows::new("rows", "rows", rows(&[10])).with_frame(|object, _| {
         object.insert("id".into(), "thing:teapot".into());
     });
-    under(&answer(Vec::new()).with_rows(list), 28_000);
+    let served = under(&answer(Vec::new()).with_rows(list), 28_000);
+    assert_eq!(served["id"], json!("thing:kettle"));
 }
 
 #[test]
-#[should_panic(expected = "two parts of an answer write not_shown")]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "two parts of an answer write not_shown")
+)]
 fn a_layer_beside_rows_that_were_cut_does_not_replace_what_they_say() {
-    let list = Rows::new("rows", "rows", rows(&[10; 3])).page(0, 1, 3);
-    within_room(&answer(vec![note("not_shown", 30)]).with_rows(list), 2_400);
+    let list = || Rows::new("rows", "rows", rows(&[10; 3])).page(0, 1, 3);
+    let page = answer(vec![note("not_shown", 30)]).with_rows(list());
+    let served = within_room(&page, 2_400).served;
+    let alone = within_room(&answer(Vec::new()).with_rows(list()), 2_400).served;
+    assert!(!alone["not_shown"].is_null());
+    assert_eq!(served["not_shown"], alone["not_shown"]);
 }
