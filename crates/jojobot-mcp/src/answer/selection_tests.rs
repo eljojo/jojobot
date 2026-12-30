@@ -513,6 +513,8 @@ async fn perf1_unchanged_served_reads_run_no_writer_jobs_or_log_io() {
         args["sid"] = json!(sid);
         // The priming call leaves a count pending: usage reads must not flush it.
         super::delivery_tests::served_either(&handler, verb, args.clone()).await;
+        // The writer saves a lesson that this call told after the answer has gone out.
+        world.writer().drain().await;
         let before = (world.writer().submitted_jobs(), log.reads());
         let refused = args["message_id"] == "alpha";
         let answer = super::delivery_tests::served_either(&handler, verb, args).await;
