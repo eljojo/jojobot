@@ -202,8 +202,11 @@ fn operator_rows() -> Vec<Row> {
         row(
             "OperatorPostNotAllowed",
             vec![a_colleague(), a_person(), names_the_operator()],
-            post("person:milhouse"),
-            Some(json!("bot:otto")),
+            marge(
+                "post_message",
+                json!({"to": "person:milhouse", "body": "the kiln is cold"}),
+            ),
+            Some(json!("bot:marge")),
         ),
         row(
             "PrivateBox",

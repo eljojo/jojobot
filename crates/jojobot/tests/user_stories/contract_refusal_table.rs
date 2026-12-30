@@ -92,7 +92,7 @@ pub async fn check(rows: Vec<Row>) {
 }
 
 async fn check_row(row: Row) -> Result<(), String> {
-    let (story, one) = Story::begin_without_posting_permission("bot:otto").await;
+    let (story, one) = Story::begin_with_session("bot:otto").await;
     let two = story.session().await;
     // `bot:marge` boots at the first call that is its own, and is added first
     // when no earlier call of the row added it.

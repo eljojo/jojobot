@@ -13,8 +13,8 @@ const NEEDLE: &str = "wiggum";
 
 const FIGURE: &str = "the secret figure is wiggum";
 
-/// `person` is the operator and `poster` may write to them.
-async fn the_operator_is(story: &Story, s: &Session, person: &str, poster: &str) {
+/// `person` is the operator.
+async fn the_operator_is(s: &Session, person: &str) {
     s.event_with(
         "topic:instance",
         "who the operator is",
@@ -22,7 +22,6 @@ async fn the_operator_is(story: &Story, s: &Session, person: &str, poster: &str)
         &[],
     )
     .await;
-    story.permit_operator_posts(poster).await;
 }
 
 /// The answer to a call that is not expected to show anything of the mail.
@@ -46,7 +45,7 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
         json!({"handle": "bot:kappa", "to": "person:kappa"}),
     )
     .await;
-    the_operator_is(&story, &s, "person:kappa", "bot:otto").await;
+    the_operator_is(&s, "person:kappa").await;
     let id = s.post("person:kappa", "the figure", FIGURE).await;
     assert_eq!(story.mail_held_by("person:kappa").await, (1, 0, 0));
 
@@ -93,7 +92,6 @@ async fn a_damaged_message_to_the_operator_tells_no_bot_anything() {
     s.add("bot:sigma", "Sigma").await;
     s.add("bot:marge", "Marge").await;
     s.names_lisa_the_operator().await;
-    story.permit_operator_posts("bot:sigma").await;
     let sigma = story.as_bot("bot:sigma").await;
     let marge = story.as_bot("bot:marge").await;
     // A card neither box can read, planted in each.
@@ -122,16 +120,15 @@ async fn a_damaged_message_to_the_operator_tells_no_bot_anything() {
 
 #[tokio::test]
 async fn the_status_bar_counts_no_bot_the_operators_waiting_mail() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:sigma", "Sigma").await;
-    s.add("bot:marge", "Marge").await;
-    s.names_lisa_the_operator().await;
-    story.permit_operator_posts("bot:sigma").await;
-    let sigma = story.as_bot("bot:sigma").await;
+    let (story, sigma) = Story::begin_with_session("bot:sigma").await;
+    sigma.add("bot:otto", "Otto").await;
+    sigma.add("bot:marge", "Marge").await;
+    sigma.names_lisa_the_operator().await;
+    let otto = story.as_bot("bot:otto").await;
     let marge = story.as_bot("bot:marge").await;
     sigma.post("person:lisa", "the figure", FIGURE).await;
 
-    for bot in [&s, &sigma, &marge] {
+    for bot in [&otto, &sigma, &marge] {
         let pinged = told(bot, "ping", json!({})).await;
         assert!(pinged["status_bar"]["mail_waiting"].is_null(), "{pinged}");
     }
@@ -145,7 +142,6 @@ async fn the_status_bar_counts_no_bot_the_operators_waiting_mail() {
 async fn the_writers_own_receipt_names_the_message_and_says_it_is_private() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
-    story.permit_operator_posts("bot:otto").await;
     let id = s.post("person:lisa", "the figure", FIGURE).await;
 
     for args in [json!({}), json!({"include_bodies": true})] {
@@ -176,7 +172,7 @@ async fn a_bot_an_old_log_folded_a_person_into_is_handed_none_of_their_mail() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.add("bot:marge", "Marge").await;
-    the_operator_is(&story, &s, "person:milhouse", "bot:otto").await;
+    the_operator_is(&s, "person:milhouse").await;
     let private = s.post("person:milhouse", "the figure", FIGURE).await;
     s.post("bot:marge", "a note", "the flue is cold").await;
     // The operator changes, so the person left with the mail can be folded.

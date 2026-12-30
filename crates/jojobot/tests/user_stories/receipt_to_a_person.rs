@@ -10,12 +10,9 @@ use super::dsl::Story;
 
 #[tokio::test]
 async fn the_writer_of_a_message_to_the_operator_reads_its_receipt_and_another_bot_does_not() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.names_lisa_the_operator().await;
-    s.add("bot:sigma", "Sigma").await;
-    s.add("bot:marge", "Marge").await;
-    story.permit_operator_posts("bot:sigma").await;
-    let sigma = story.as_bot("bot:sigma").await;
+    let (story, sigma) = Story::begin_with_session("bot:sigma").await;
+    sigma.names_lisa_the_operator().await;
+    sigma.add("bot:marge", "Marge").await;
     let marge = story.as_bot("bot:marge").await;
 
     let id = sigma
@@ -57,5 +54,4 @@ async fn the_writer_of_a_message_to_the_operator_reads_its_receipt_and_another_b
 
     marge.wrap("asked for a sibling's mail").await;
     sigma.wrap("wrote to the operator").await;
-    s.wrap("stood two bots up").await;
 }
