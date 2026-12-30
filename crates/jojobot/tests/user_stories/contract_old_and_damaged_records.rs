@@ -475,3 +475,23 @@ async fn an_address_of_no_claim_on_a_damaged_survivor_is_refused_as_damage() {
 
     assert_eq!(answer["refusal_code"], "StoredDamage", "{answer}");
 }
+
+/// **A merged thing recalled by its own handle says that its survivor is damaged.**
+/// Its row holds nothing, and the reader would go on to the survivor.
+#[tokio::test]
+async fn a_merged_thing_recalled_by_its_handle_says_its_survivor_is_damaged() {
+    let (story, otto, _) = a_section_a_merge_moved().await;
+    a_loop_behind_a_merge(&story, &otto, "document:theta", "document:sigma").await;
+
+    let answer = otto
+        .refusal_body(
+            "recall",
+            json!({"subject": "document:gamma", "reship": true}),
+        )
+        .await;
+
+    assert!(
+        answer["refusal_code"] == "StoredDamage" || answer.to_string().contains("merge_loop"),
+        "{answer}"
+    );
+}

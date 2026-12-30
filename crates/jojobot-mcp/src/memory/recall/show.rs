@@ -192,10 +192,13 @@ impl<'s> Show<'s> {
         row.trail = self.trail(&thing, &mut row);
         if let Some(survivor) = &thing.row.merged_into {
             row.put("status", "merged");
-            // A moved claim's history is read through this row, so it says the damage too.
-            if let Some(graph::Trace::Record(address)) = &self.query.history
-                && let Some(damage) = self.now.merge_loop_at(address)
-            {
+            // The reader goes on from this row to the survivor, so it says the damage. A
+            // moved claim's history is read here too, and it follows the claim.
+            let damage = match &self.query.history {
+                Some(graph::Trace::Record(address)) => self.now.merge_loop_at(address),
+                _ => self.now.merge_loop_of(&thing.row.id),
+            };
+            if let Some(damage) = damage {
                 row.put(jojobot_domain::log::claims::MERGE_LOOP, damage);
             }
             row.put("merged_into", survivor.as_str());
