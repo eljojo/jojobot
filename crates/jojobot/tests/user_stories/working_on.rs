@@ -663,3 +663,133 @@ async fn the_page_of_a_bot_says_working_on_is_unknown_after_its_writer_was_aband
     page.never_says("history=working_on");
     page.says("working-on-unknown");
 }
+
+/// **Two bots that each said what they work on, one whose writer then wrapped.**
+/// Otto's stored value sorts before Alpha's, so an order that read it would put
+/// Otto first. The claim on the thread names both, so a walk reaches both.
+async fn a_stale_bot_beside_a_live_one() -> (Story, Session) {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    otto.add("bot:alpha", "Alpha").await;
+    otto.add("thread:gamma", "Gamma").await;
+    otto_frames_the_walls(&otto).await;
+    otto.add("work:pour-the-slab", "Pour the slab").await;
+    let alpha = story.as_bot("bot:alpha").await;
+    alpha
+        .call(
+            "journal",
+            json!({"entry": "picked up the slab", "working_on": "work:pour-the-slab"}),
+        )
+        .await;
+    otto.call(
+        "capture",
+        json!({"subject": "thread:gamma", "content": "both are on the site",
+               "refs": ["bot:alpha", "bot:otto"]}),
+    )
+    .await;
+    otto_wraps_up(&otto).await;
+    let reader = story.as_bot("bot:assistant").await;
+    (story, reader)
+}
+
+#[tokio::test]
+async fn a_filter_on_the_working_on_key_leaves_out_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let found = bots_answering(&reader, json!({"fields": [{"key": "working_on"}]})).await;
+    assert_eq!(found, ["bot:alpha"]);
+}
+
+/// **A value asked under any key does not match a value the answer would hide.**
+#[tokio::test]
+async fn a_filter_on_a_value_under_any_key_does_not_match_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let stale = bots_answering(
+        &reader,
+        json!({"fields": [{"value": "work:frame-the-walls"}]}),
+    )
+    .await;
+    assert_eq!(stale, Vec::<String>::new());
+    let live = bots_answering(
+        &reader,
+        json!({"fields": [{"value": "work:pour-the-slab"}]}),
+    )
+    .await;
+    assert_eq!(live, ["bot:alpha"]);
+}
+
+#[tokio::test]
+async fn a_where_membership_on_working_on_leaves_out_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let found = bots_answering(
+        &reader,
+        json!({"where": "working_on in (work:frame-the-walls, work:pour-the-slab)"}),
+    )
+    .await;
+    assert_eq!(found, ["bot:alpha"]);
+}
+
+/// **A type whose key is `working_on` is answered by the gated value.**
+#[tokio::test]
+async fn a_type_on_working_on_is_not_answered_by_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    reader
+        .call(
+            "declare_type",
+            json!({"name": "busy", "fields": [{"key": "working_on", "holds": "text"}]}),
+        )
+        .await;
+    let found = bots_answering(&reader, json!({"answers_type": "busy"})).await;
+    assert_eq!(found, ["bot:alpha"]);
+}
+
+#[tokio::test]
+async fn an_order_by_working_on_sorts_a_stale_bot_as_holding_none() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let found = bots_answering(&reader, json!({"order": {"key": "working_on"}})).await;
+    assert_eq!(
+        found.first().map(String::as_str),
+        Some("bot:alpha"),
+        "{found:?}"
+    );
+    assert!(found.iter().any(|bot| bot == "bot:otto"), "{found:?}");
+}
+
+#[tokio::test]
+async fn the_values_of_working_on_do_not_count_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let answer = reader
+        .call("recall", json!({"kind": "bot", "values": "working_on"}))
+        .await;
+    let in_use = answer.json()["values"]["in_use"].to_string();
+    assert!(in_use.contains("work:pour-the-slab"), "{in_use}");
+    assert!(!in_use.contains("work:frame-the-walls"), "{in_use}");
+}
+
+/// **A walk keeps by the gated value.** Without the filter it reaches both bots.
+#[tokio::test]
+async fn a_walk_kept_by_working_on_does_not_keep_a_stale_bot() {
+    let (_story, reader) = a_stale_bot_beside_a_live_one().await;
+    let reached = |keeping: serde_json::Value| {
+        let reader = &reader;
+        async move {
+            let answer = reader
+                .call(
+                    "recall",
+                    json!({"subject": "thread:gamma",
+                           "follow": {"direction": "out", "keeping": keeping}}),
+                )
+                .await;
+            let mut ids: Vec<String> = answer.json()["objects"][0]["connected"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|one| one["id"].as_str())
+                .filter(|id| id.starts_with("bot:"))
+                .map(str::to_string)
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    assert_eq!(reached(json!([])).await, ["bot:alpha", "bot:otto"]);
+    assert_eq!(reached(json!([{"key": "working_on"}])).await, ["bot:alpha"]);
+}
