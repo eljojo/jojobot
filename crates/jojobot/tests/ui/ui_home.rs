@@ -617,3 +617,150 @@ async fn equal_write_times_either_side_of_the_instances_midnight_keep_day_and_ha
         assert!(found.is_sorted(), "{path}: {found:?}: {table}");
     }
 }
+
+/// **A keeper that runs one act after the `left`th moment it hands out.** The page holds its
+/// moment already, so the act lands between that read and the next one.
+struct Between {
+    inner: std::sync::Arc<dyn jojobot_domain::log::projection::Keeper>,
+    left: std::sync::atomic::AtomicUsize,
+    act: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::Keeper for Between {
+    fn now(&self) -> std::sync::Arc<jojobot_domain::log::projection::Memory> {
+        let held = self.inner.now();
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            let act = self.act.lock().unwrap().take();
+            if let Some(act) = act {
+                act();
+            }
+        }
+        held
+    }
+
+    fn queued(
+        &self,
+        work: jojobot_domain::log::projection::Work,
+    ) -> jojobot_domain::log::projection::Work {
+        self.inner.queued(work)
+    }
+
+    async fn submit(
+        &self,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(members, at).await
+    }
+}
+
+/// **Which worlds a page speaks of**: a link to the old handle, a link to the new one and the
+/// claim the second caller adds.
+fn page_marks(page: &str) -> String {
+    [
+        "/place:shelbyville/",
+        "/place:capital-city/",
+        "the stall moved",
+    ]
+    .iter()
+    .map(|mark| if page.contains(mark) { '1' } else { '0' })
+    .collect()
+}
+
+/// **A page speaks of one world** (rule 806), wherever a second caller lands among the moments
+/// it takes: the one before the write, or the one the page asked again reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_stopped_between_its_reads() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let uri = "/person:alpha/topic:widgets/";
+    let mut stops = 0;
+    for read in 1.. {
+        let mut board = seeded_log_board().await;
+        let between = std::sync::Arc::new(Between {
+            inner: board.stack.harness.port(),
+            left: usize::MAX.into(),
+            act: Default::default(),
+        });
+        let writes = board.stack.harness.writes.clone();
+        board.stack.harness.reads = jojobot_domain::log::claims::Reads::new(between.clone());
+        let idp = support::TestIdp::new();
+        let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+        let (addr, ct) = spawn_log_jojobot_clocked(
+            endpoints,
+            &[READER],
+            &idp,
+            &board,
+            "http",
+            None,
+            "",
+            Clock::Real,
+        )
+        .await;
+        let client = browser();
+        let cookie = log_in(&client, addr, "/").await;
+        let ask = || async {
+            let page = client
+                .get(format!("http://{addr}{uri}"))
+                .header(reqwest::header::COOKIE, &cookie)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(page.status(), reqwest::StatusCode::OK);
+            page_marks(&page.text().await.unwrap())
+        };
+        let earlier = ask().await;
+        *between.act.lock().unwrap() = Some(Box::new(move || {
+            std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(move_the_stall(&writes));
+            })
+            .join()
+            .expect("the second caller writes");
+        }));
+        between.left.store(read, SeqCst);
+        let stopped = ask().await;
+        let never_reached = between.act.lock().unwrap().is_some();
+        if never_reached {
+            ct.cancel();
+            break;
+        }
+        let next = ask().await;
+        ct.cancel();
+        assert_ne!(next, earlier, "the second caller shows");
+        assert!(
+            stopped == earlier || stopped == next,
+            "stopped after moment {read}: {stopped}, neither {earlier} nor {next}"
+        );
+        stops += 1;
+    }
+    assert!(stops > 0, "the page was never stopped");
+}
+
+/// **What the second caller does**: renames the place the page links to and adds a claim.
+async fn move_the_stall(writes: &Writes) {
+    writes
+        .rename_entity(
+            &EntityId("place:shelbyville".into()),
+            &EntityId("place:capital-city".into()),
+            None,
+            Date::constant(2026, 3, 7),
+            Default::default(),
+            None,
+        )
+        .await
+        .expect("the rename lands")
+        .written()
+        .expect("the rename is not blocked");
+    writes
+        .capture(build_new_fact(
+            EntityId("topic:widgets".into()),
+            "the stall moved",
+            Date::constant(2026, 3, 7),
+        ))
+        .await
+        .expect("the claim lands");
+}

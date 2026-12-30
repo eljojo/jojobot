@@ -35,6 +35,8 @@ pub mod documents;
 pub mod due;
 mod edit;
 #[cfg(test)]
+mod edition_tests;
+#[cfg(test)]
 mod former_parts_tests;
 #[cfg(test)]
 mod generation_witnesses;

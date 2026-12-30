@@ -462,6 +462,11 @@ impl Served {
             .collect()
     }
 
+    /// The keeper this world's reads and writes go to, for a case that wraps it.
+    pub(crate) fn port(&self) -> Arc<dyn jojobot_domain::log::projection::Keeper> {
+        self.harness.port()
+    }
+
     /// **Damage the merge chain of a thing as a log can hold it**: a merge whose folded and
     /// surviving objects are one. No verb writes one, so a case stages it here.
     pub(crate) fn damage_the_merge_chain_of(&self, handle: &str) {
