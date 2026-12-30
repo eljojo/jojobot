@@ -87,8 +87,21 @@ pub(crate) async fn beside_the_log<T>(
     pool: &MySqlPool,
     work: impl for<'c> FnOnce(&'c mut MySqlConnection) -> BoxFuture<'c, T>,
 ) -> Result<T, LogError> {
-    let ends = tokio::time::Instant::now() + ANSWERS_WITHIN;
-    let mut connection = within(pool.acquire()).await?;
+    beside_the_log_by(pool, tokio::time::Instant::now() + ANSWERS_WITHIN, work).await
+}
+
+/// [`beside_the_log`] for a statement that shares `ends` with others of its job. One whose time
+/// has passed is not sent.
+pub(crate) async fn beside_the_log_by<T>(
+    pool: &MySqlPool,
+    ends: tokio::time::Instant,
+    work: impl for<'c> FnOnce(&'c mut MySqlConnection) -> BoxFuture<'c, T>,
+) -> Result<T, LogError> {
+    if tokio::time::Instant::now() >= ends {
+        return Err(failed(NO_ANSWER));
+    }
+    let acquired = tokio::time::timeout_at(ends, within(pool.acquire())).await;
+    let mut connection = acquired.map_err(|_| failed(NO_ANSWER))??;
     let answered = tokio::time::timeout_at(ends, work(&mut connection)).await;
     answered.map_err(|_| {
         connection.close_on_drop();

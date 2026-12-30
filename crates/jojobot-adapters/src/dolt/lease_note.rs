@@ -1,13 +1,14 @@
 //! **The rows a role's renewals are kept in** (HEARTBEAT, rule 743). A renewal is no event: the
 //! memory holds it, and one row for each role keeps it for the next start.
 
-use crate::dolt_log::beside_the_log;
+use crate::dolt_log::{ANSWERS_WITHIN, beside_the_log_by};
 use jiff::Timestamp;
 use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::command::queued;
 use jojobot_domain::log::projection::Keeper;
 use jojobot_domain::memory::{EntityId, MemoryError};
 use sqlx::MySqlPool;
+use std::time::Instant;
 
 #[derive(Clone)]
 pub struct HeartbeatHome {
@@ -62,11 +63,16 @@ impl HeartbeatHome {
 
 #[async_trait::async_trait]
 impl LeaseHome for HeartbeatHome {
+    fn deadline(&self) -> Instant {
+        Instant::now() + ANSWERS_WITHIN
+    }
+
     async fn keep(
         &self,
         role: &EntityId,
         moment: Timestamp,
         kept_at: Timestamp,
+        by: Instant,
     ) -> Result<(), MemoryError> {
         let row = sqlx::query(
             "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
@@ -77,12 +83,18 @@ impl LeaseHome for HeartbeatHome {
         let unkept = |why: &dyn std::fmt::Display| {
             MemoryError::Store(format!("the row of a renewal was not written: {why}"))
         };
-        let kept = beside_the_log(&self.pool, |connection| Box::pin(row.execute(connection)));
+        let kept = beside_the_log_by(&self.pool, by.into(), |connection| {
+            Box::pin(row.execute(connection))
+        });
         let kept = kept.await.map_err(|why| unkept(&why))?;
         kept.map(|_| ()).map_err(|why| unkept(&why))
     }
 
-    async fn renewal(&self, role: &EntityId) -> Result<Option<Timestamp>, MemoryError> {
+    async fn renewal(
+        &self,
+        role: &EntityId,
+        by: Instant,
+    ) -> Result<Option<Timestamp>, MemoryError> {
         let row = sqlx::query_scalar::<_, String>(
             "SELECT moment FROM role_lease_heartbeat WHERE role = ?",
         )
@@ -90,7 +102,7 @@ impl LeaseHome for HeartbeatHome {
         let unread = |why: &dyn std::fmt::Display| {
             MemoryError::Store(format!("the row of a renewal was not read: {why}"))
         };
-        let held = beside_the_log(&self.pool, |connection| {
+        let held = beside_the_log_by(&self.pool, by.into(), |connection| {
             Box::pin(row.fetch_optional(connection))
         });
         let held = held.await.map_err(|why| unread(&why))?;
@@ -116,9 +128,14 @@ mod tests {
         let role = EntityId("badge-r".into());
         let at = |text: &str| text.parse::<Timestamp>().expect("a timestamp");
         for moment in ["2026-11-25T01:00:00Z", "2026-11-25T01:30:00Z"] {
-            home.keep(&role, at(moment), at("2026-11-25T02:00:00Z"))
-                .await
-                .expect("the row is written");
+            home.keep(
+                &role,
+                at(moment),
+                at("2026-11-25T02:00:00Z"),
+                home.deadline(),
+            )
+            .await
+            .expect("the row is written");
             assert_eq!(
                 home.renewals().await.expect("the rows read"),
                 [(

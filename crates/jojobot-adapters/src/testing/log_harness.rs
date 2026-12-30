@@ -59,11 +59,16 @@ impl MapLeaseHome {
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
+    fn deadline(&self) -> std::time::Instant {
+        std::time::Instant::now() + std::time::Duration::from_secs(5)
+    }
+
     async fn keep(
         &self,
         role: &jojobot_domain::memory::EntityId,
         moment: jiff::Timestamp,
         kept_at: jiff::Timestamp,
+        _by: std::time::Instant,
     ) -> Result<(), jojobot_domain::memory::MemoryError> {
         let mut rows = self.rows.lock().expect("the rows");
         rows.insert(role.to_string(), (moment, kept_at));
@@ -75,6 +80,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for MapLeaseHome {
     async fn renewal(
         &self,
         role: &jojobot_domain::memory::EntityId,
+        _by: std::time::Instant,
     ) -> Result<Option<jiff::Timestamp>, jojobot_domain::memory::MemoryError> {
         let rows = self.rows.lock().expect("the rows");
         Ok(rows.get(role.as_str()).map(|(moment, _)| *moment))

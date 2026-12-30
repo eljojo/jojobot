@@ -470,7 +470,8 @@ impl Writes {
     /// **Renew the lease on every role `run` holds**, where the last renewal is old enough to
     /// spend a write on. A renewal is a heartbeat and stays off the log (rule 743): its row
     /// keeps it for the next start, and the memory holds it once the row is written. A write
-    /// that answers an error is read back, and each role is judged by its own row.
+    /// that answers an error is read back, and each role is judged by its own row. The whole
+    /// job has one deadline, and a role that is not confirmed by then is due at the next call.
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
         if self.now().claims.leases_due(run, at).is_empty() {
             return Ok(());
@@ -480,11 +481,12 @@ impl Writes {
             // Asked again in the queue: the run may have given a role up since.
             let (now, kept_at) = (me.now(), me.clock().now());
             let mut unkept = None;
+            let by = me.lease_home.as_ref().map(|home| home.deadline());
             for role in now.claims.leases_due(&run, at) {
-                if let Some(home) = &me.lease_home {
+                if let Some((home, by)) = me.lease_home.as_ref().zip(by) {
                     let row = storage_key_in(&now.claims, &role);
-                    if let Err(error) = home.keep(&row, at, kept_at).await
-                        && !matches!(home.renewal(&row).await, Ok(Some(held)) if held == at)
+                    if let Err(error) = home.keep(&row, at, kept_at, by).await
+                        && !matches!(home.renewal(&row, by).await, Ok(Some(held)) if held == at)
                     {
                         unkept.get_or_insert(error);
                         continue;

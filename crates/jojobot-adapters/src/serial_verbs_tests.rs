@@ -326,11 +326,16 @@ struct Lossy {
 
 #[async_trait::async_trait]
 impl LeaseHome for Lossy {
+    fn deadline(&self) -> std::time::Instant {
+        self.home.deadline()
+    }
+
     async fn keep(
         &self,
         role: &EntityId,
         moment: jiff::Timestamp,
         kept_at: jiff::Timestamp,
+        by: std::time::Instant,
     ) -> Result<(), MemoryError> {
         use std::sync::atomic::Ordering::SeqCst;
         let lost = || MemoryError::Store("the reply was lost".into());
@@ -341,15 +346,19 @@ impl LeaseHome for Lossy {
         {
             return Err(lost());
         }
-        self.home.keep(role, moment, kept_at).await?;
+        self.home.keep(role, moment, kept_at, by).await?;
         match self.silent {
             true => Err(lost()),
             false => Ok(()),
         }
     }
 
-    async fn renewal(&self, role: &EntityId) -> Result<Option<jiff::Timestamp>, MemoryError> {
-        self.home.renewal(role).await
+    async fn renewal(
+        &self,
+        role: &EntityId,
+        by: std::time::Instant,
+    ) -> Result<Option<jiff::Timestamp>, MemoryError> {
+        self.home.renewal(role, by).await
     }
 }
 
@@ -363,6 +372,30 @@ impl World {
                 unkept: unkept.into(),
                 silent,
             }))
+    }
+
+    /// A second role of the same bot, claimed by `holder`.
+    async fn claims_a_second_role(&self, holder: &str, claimed: jiff::Timestamp) -> EntityId {
+        let second = EntityId("role:beta".into());
+        self.writes
+            .add_entity(NewEntity {
+                parent: Some(self.bot.clone()),
+                ..NewEntity::new(second.clone(), "beta", "contract-fixture")
+            })
+            .await
+            .expect("add")
+            .written()
+            .expect("written");
+        let claim = build_new_fact(second.clone(), "claims the role", date(2026, 11, 1))
+            .with_fields(fields_at(holder, claimed))
+            .with_derived(fields_at(holder, claimed).into_keys().collect());
+        self.writes
+            .capture(claim)
+            .await
+            .expect("the claim commits")
+            .written()
+            .expect("not blocked");
+        second
     }
 
     /// The moment the State serves on a role.
@@ -397,27 +430,7 @@ async fn a_failed_renewal_leaves_the_other_roles_of_the_run_renewed() {
     let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
     let renewed = claimed + jiff::SignedDuration::from_mins(10);
     world.claims_the_role("delta", claimed).await;
-    let second = EntityId("role:beta".into());
-    world
-        .writes
-        .add_entity(NewEntity {
-            parent: Some(world.bot.clone()),
-            ..NewEntity::new(second.clone(), "beta", "contract-fixture")
-        })
-        .await
-        .expect("add")
-        .written()
-        .expect("written");
-    let claim = build_new_fact(second.clone(), "claims the role", date(2026, 11, 1))
-        .with_fields(fields_at("delta", claimed))
-        .with_derived(fields_at("delta", claimed).into_keys().collect());
-    world
-        .writes
-        .capture(claim)
-        .await
-        .expect("the claim commits")
-        .written()
-        .expect("not blocked");
+    let second = world.claims_a_second_role("delta", claimed).await;
 
     let writes = world.writes_over_lossy(1, false);
     let answer = writes.renew_leases("delta", renewed).await;
@@ -474,5 +487,49 @@ async fn a_heartbeat_the_store_never_answers_does_not_hold_the_writer() {
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     world.a_write_behind_lands().await;
     let _ = renewal.await.expect("the renewal ends");
+    world.finish().await;
+}
+
+/// What a write behind one renewal job may wait: the one deadline of the job, and its own time.
+const ONE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// **The renewal of every role of a run has one deadline**, so a quiet store holds the writer for
+/// no longer than for one statement, and a role that was not confirmed is tried again.
+#[tokio::test]
+async fn a_quiet_store_holds_the_writer_for_one_deadline_over_every_role() {
+    let hushes = Hushes::default();
+    let world = world_behind("serial-quiet-roles", hushes.clone()).await;
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    let renewed = claimed + jiff::SignedDuration::from_mins(10);
+    world.claims_the_role("delta", claimed).await;
+    let second = world.claims_a_second_role("delta", claimed).await;
+    *hushes.lock().unwrap() = Some("role_lease_heartbeat");
+    let writes = world.writes.clone();
+    let renewal = tokio::spawn(async move { writes.renew_leases("delta", renewed).await });
+    // The renewal is in the queue before the write that waits behind it.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let behind = build_new_fact(world.homer.clone(), "likes jam", date(2026, 11, 1));
+    tokio::time::timeout(ONE_DEADLINE, world.writes.capture(behind))
+        .await
+        .expect("the writer is held for one deadline")
+        .expect("the claim commits");
+    assert!(renewal.await.expect("the renewal ends").is_err());
+    let served = [world.claimed_at(&world.role), world.claimed_at(&second)];
+    assert_eq!(
+        served,
+        [Some(claimed.to_string()), Some(claimed.to_string())]
+    );
+
+    *hushes.lock().unwrap() = None;
+    world
+        .writes
+        .renew_leases("delta", renewed)
+        .await
+        .expect("the next call renews them");
+    let served = [world.claimed_at(&world.role), world.claimed_at(&second)];
+    assert_eq!(
+        served,
+        [Some(renewed.to_string()), Some(renewed.to_string())]
+    );
     world.finish().await;
 }

@@ -9,6 +9,8 @@
 //! event, and a renewal older than the write that holds the moment is not served, whether the
 //! memory or a row held it.
 
+use std::time::Instant;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 
@@ -18,6 +20,10 @@ use crate::memory::{EntityId, MemoryError};
 /// it over a map.
 #[async_trait]
 pub trait LeaseHome: Send + Sync {
+    /// **When a renewal that starts now has to have ended**: one deadline for every role and
+    /// every statement of it, so a quiet store holds the writer no longer than one write does.
+    fn deadline(&self) -> Instant;
+
     /// Keep `moment` as the renewal of the role filed under `role`, replacing its row. An error
     /// says that nobody knows the row holds it, and then the renewal is not served.
     async fn keep(
@@ -25,11 +31,13 @@ pub trait LeaseHome: Send + Sync {
         role: &EntityId,
         moment: Timestamp,
         kept_at: Timestamp,
+        by: Instant,
     ) -> Result<(), MemoryError>;
 
     /// The moment the row of `role` holds, or none when it has no row. It is how a write whose
     /// answer was lost is told apart from one that did not land.
-    async fn renewal(&self, role: &EntityId) -> Result<Option<Timestamp>, MemoryError>;
+    async fn renewal(&self, role: &EntityId, by: Instant)
+    -> Result<Option<Timestamp>, MemoryError>;
 }
 
 /// **The key the rows file a State object under.** A stored thing is filed under its
