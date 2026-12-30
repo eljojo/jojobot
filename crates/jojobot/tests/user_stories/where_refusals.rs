@@ -479,3 +479,102 @@ async fn a_view_and_a_caller_combine_without_silence() {
         .says("==");
     s.call("add_entity", declare("status = next")).await;
 }
+
+/// A thing under `parent` (or at the root) that holds `colour`, when one is given.
+async fn a_thing_under(s: &Session, handle: &str, parent: Option<&str>, colour: Option<&str>) {
+    let (kind, slug) = handle.split_once(':').expect("a handle is kind:slug");
+    let mut add = json!({"kind": kind, "handle": slug, "name": slug, "source": "user-named"});
+    match parent {
+        Some(parent) => add["parent"] = json!(parent),
+        None => add["root"] = json!(true),
+    }
+    s.call("add_entity", add).await;
+    if let Some(colour) = colour {
+        s.event_with(handle, "painted", json!({"colour": colour}), &[])
+            .await;
+    }
+}
+
+/// **A key an archived thing holds is a real question.** The answer is empty,
+/// because the thing is archived, and a misspelt key is still refused.
+#[tokio::test]
+async fn an_unknown_key_is_not_one_only_an_archived_thing_holds() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    a_thing_under(&s, "thing:alpha", None, Some("red")).await;
+    a_thing_under(&s, "thing:beta", None, None).await;
+    let asked = json!({"kind": "thing", "where": "colour = red"});
+    assert_eq!(s.call("recall", asked.clone()).await.ids(), ["thing:alpha"]);
+
+    s.call(
+        "archive_entity",
+        json!({"handle": "thing:alpha", "reason": "a mistaken filing"}),
+    )
+    .await;
+
+    let after = s.call("recall", asked).await;
+    assert_eq!(after.ids(), Vec::<String>::new(), "{}", after.raw());
+    s.refused("recall", json!({"kind": "thing", "where": "colur = red"}))
+        .await
+        .says("colur");
+}
+
+/// **A key held only outside the named parent is refused**, and the same
+/// question with no parent answers.
+#[tokio::test]
+async fn an_unknown_key_is_one_held_only_outside_the_named_parent() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    a_thing_under(&s, "project:atlas", None, None).await;
+    a_thing_under(&s, "thing:alpha", Some("project:atlas"), None).await;
+    a_thing_under(&s, "thing:beta", None, Some("red")).await;
+
+    s.refused(
+        "recall",
+        json!({"kind": "thing", "parent": "project:atlas", "where": "colour = red"}),
+    )
+    .await
+    .says("colour");
+
+    let wide = s
+        .call("recall", json!({"kind": "thing", "where": "colour = red"}))
+        .await;
+    assert_eq!(wide.ids(), ["thing:beta"], "{}", wide.raw());
+}
+
+/// **A call with an unknown key in its term and in its order is refused for the
+/// term.**
+#[tokio::test]
+async fn an_unknown_key_in_a_term_is_named_before_one_in_the_order() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    a_board(&s).await;
+    let refusal = s
+        .refused(
+            "recall",
+            json!({"kind": "thing", "where": "statuz = done", "order": {"key": "duedate"}}),
+        )
+        .await;
+    let advice = advice(&refusal);
+    assert!(advice.contains("statuz"), "{advice}");
+    assert!(!advice.contains("duedate"), "{advice}");
+}
+
+/// **A call with an unknown key in a walk's `keeping` and in its own term is
+/// refused for the walk.**
+#[tokio::test]
+async fn an_unknown_key_in_a_walk_is_named_before_one_in_a_term() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    a_board(&s).await;
+    let refusal = s
+        .refused(
+            "recall",
+            json!({"kind": "thing", "where": "statuz = done",
+                   "follow": {"direction": "out", "keeping": "ownr = person:milhouse"}}),
+        )
+        .await;
+    let advice = advice(&refusal);
+    assert!(advice.contains("ownr"), "{advice}");
+    assert!(!advice.contains("statuz"), "{advice}");
+}
