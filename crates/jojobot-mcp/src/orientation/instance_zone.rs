@@ -47,7 +47,7 @@ impl InstanceZone {
 
 /// **What the instance's record holds for its zone**, asked of a Memory
 /// directly so a reader that is not a [`Jojobot`] can ask too.
-pub(crate) async fn instance_zone_of(reads: &Reads) -> InstanceZone {
+pub(crate) fn instance_zone_of(reads: &Reads) -> InstanceZone {
     instance_zone_from(&reads.instance_fields())
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn instance_zone_from(fields: &BTreeMap<String, String>) -> InstanceZ
 /// when the instance holds none or one this build cannot resolve, because a
 /// day-grained call must still be answered. One answer for every unzoned read, public so the operator's window reads the day
 /// the same way the verbs do.
-pub async fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
+pub fn unzoned_frame(reads: &Reads) -> jiff::tz::TimeZone {
     frame_of_fields(&reads.instance_fields())
 }
 
@@ -73,13 +73,13 @@ pub use jojobot_query_api::words::{frame_of_fields, operator_is_not_a_person};
 
 impl Jojobot {
     /// **What the instance's record holds for its zone.**
-    pub(crate) async fn instance_zone(&self) -> InstanceZone {
-        instance_zone_of(&self.reads).await
+    pub(crate) fn instance_zone(&self) -> InstanceZone {
+        instance_zone_of(&self.reads)
     }
 
     /// The frame an unzoned read is answered in; see [`unzoned_frame`].
-    pub(crate) async fn unzoned_frame(&self) -> jiff::tz::TimeZone {
-        unzoned_frame(&self.reads).await
+    pub(crate) fn unzoned_frame(&self) -> jiff::tz::TimeZone {
+        unzoned_frame(&self.reads)
     }
 }
 
@@ -416,7 +416,7 @@ mod tests {
         let zone = a_zone_whose_day_is_not_utcs();
         the_operator_sets_the_zone(&jojobot, zone).await;
 
-        let day = jojobot.dated_as(None, None).await.expect("a day");
+        let day = jojobot.dated_as(None, None).expect("a day");
         assert_eq!(day.to_string(), day_in(zone));
     }
     /// 🚨 **A record that names something other than a person as operator is

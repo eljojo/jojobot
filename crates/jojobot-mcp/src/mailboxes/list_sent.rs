@@ -108,10 +108,10 @@ impl Jojobot {
                  twenty newest, or send a larger limit.",
             ));
         }
-        Halt::settle(self.sent(args, caller).await)
+        Halt::settle(self.sent(args, caller))
     }
 
-    async fn sent(&self, args: ListSentArgs, caller: Option<Caller>) -> Result<Answer, Halt> {
+    fn sent(&self, args: ListSentArgs, caller: Option<Caller>) -> Result<Answer, Halt> {
         let given = |name: Option<String>| {
             name.map(|name| name.trim().to_string())
                 .filter(|name| !name.is_empty())
@@ -122,7 +122,7 @@ impl Jojobot {
         // **The same refusal posting gives.** This verb answers "did my report land", so a typo
         // answered with a confident zero makes the sender write it again.
         let to = match given(args.to) {
-            Some(to) => Some(self.addressee(&to).await?.addressee),
+            Some(to) => Some(self.addressee(&to)?.addressee),
             None => None,
         };
         let bodies = args.include_bodies.unwrap_or(false);

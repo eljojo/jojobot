@@ -90,7 +90,7 @@ impl Jojobot {
             );
             return memory_declined("journal", MemoryError::InvalidSubject(how));
         }
-        let today = self.dated_as(Some(&caller), None).await?;
+        let today = self.dated_as(Some(&caller), None)?;
         let (moved, headline) = (focus.map(str::to_string), display_line(&args.entry));
         let said = Said {
             entry: args.entry,

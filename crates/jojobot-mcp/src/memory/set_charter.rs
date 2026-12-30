@@ -55,7 +55,7 @@ impl Jojobot {
     }
 
     async fn set_charter_call(&self, args: SetCharterArgs) -> Result<Answer, Halt> {
-        let mut call = self.writing("set_charter", args.sid.as_deref()).await?;
+        let mut call = self.writing("set_charter", args.sid.as_deref())?;
         let bot = bot_id(&args.bot)?;
         call.watch(&bot).await;
         let stored = self

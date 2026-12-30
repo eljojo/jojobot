@@ -34,16 +34,16 @@ impl Recipient {
 
 impl Jojobot {
     /// Who a post is for, once its title is one that can be shown.
-    pub(crate) async fn message_recipient(&self, args: &MessageWrite) -> Result<Recipient, Halt> {
+    pub(crate) fn message_recipient(&self, args: &MessageWrite) -> Result<Recipient, Halt> {
         if let Err(e) = mailbox::validate_subject(args.subject.as_deref()) {
             return Err(memory_declined("post_message", e).into());
         }
-        self.addressee(&args.to).await
+        self.addressee(&args.to)
     }
 
     /// **Who mail to this name goes to**, or why nobody of it has mail. Among people only the
     /// operator has.
-    pub(crate) async fn addressee(&self, to: &str) -> Result<Recipient, Halt> {
+    pub(crate) fn addressee(&self, to: &str) -> Result<Recipient, Halt> {
         let named = bot_handle(to);
         if let Err(e) = jojobot_domain::memory::validate_subject_in(&self.reads.kind_set(), &named)
         {
@@ -110,11 +110,7 @@ impl Jojobot {
 
     /// **Who may write to the operator**: the bots their record names, or else the heads of the
     /// chart. Any other is sent to its manager.
-    async fn may_write_to_the_operator(
-        &self,
-        actor: &Actor,
-        operator: &EntityId,
-    ) -> Result<(), Halt> {
+    fn may_write_to_the_operator(&self, actor: &Actor, operator: &EntityId) -> Result<(), Halt> {
         let Some(bot) = actor.bot() else {
             return Ok(());
         };
@@ -151,8 +147,8 @@ impl Jojobot {
         let to = &recipient.addressee;
         let mut body = args.body;
         if recipient.is_the_operator() {
-            self.may_write_to_the_operator(actor, to).await?;
-            body = self.quotes_expanded(&body).await.map_err(declined)?;
+            self.may_write_to_the_operator(actor, to)?;
+            body = self.quotes_expanded(&body).map_err(declined)?;
         }
         let Some(sender) = actor.sender() else {
             let why = "this actor does not send messages yet";

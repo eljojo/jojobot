@@ -174,9 +174,9 @@ impl Jojobot {
         sent: Map<String, Value>,
     ) -> Result<Answer, Halt> {
         let sid = args.sid.take();
-        let call = self.writing("capture", sid.as_deref()).await?;
+        let call = self.writing("capture", sid.as_deref())?;
         let slot = super::declined::TokenSlot::from(&args);
-        let today = call.day(None).await?;
+        let today = call.day(None)?;
         let asked = Asked::of(&mut args, today)?;
         let (me, form) = (self.clone(), asked.form);
         let said = self.landed(&call, &sent, today, move |turn| me.said(turn, asked));

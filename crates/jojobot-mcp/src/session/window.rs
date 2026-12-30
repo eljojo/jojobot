@@ -11,14 +11,14 @@ use crate::*;
 impl Jojobot {
     /// **When a window ends, in the run's own zone** (the instance's when the run
     /// stated none, UTC when the instance holds none), with the zone's name.
-    pub(crate) async fn window_end_in_words(
+    pub(crate) fn window_end_in_words(
         &self,
         timezone: Option<&str>,
         ends: jiff::Timestamp,
     ) -> String {
         let zone = match timezone.and_then(|name| jiff::tz::TimeZone::get(name).ok()) {
             Some(zone) => zone,
-            None => self.unzoned_frame().await,
+            None => self.unzoned_frame(),
         };
         format!(
             "{} {}",
@@ -30,10 +30,8 @@ impl Jojobot {
     /// **The one sentence that says what a window is**, for every answer that
     /// hands a code back, takes one or refuses one: until when, what the run may
     /// do, and what ends it sooner.
-    pub(crate) async fn window_sentence(&self, session: &Run, ends: jiff::Timestamp) -> String {
-        let until = self
-            .window_end_in_words(session.timezone.as_deref(), ends)
-            .await;
+    pub(crate) fn window_sentence(&self, session: &Run, ends: jiff::Timestamp) -> String {
+        let until = self.window_end_in_words(session.timezone.as_deref(), ends);
         let hours = crate::windows::fill(crate::windows::WRAP);
         format!(
             "Until {until}, {hours} hours after the wrap, this run is a normal \

@@ -107,7 +107,7 @@ impl Jojobot {
         // **The code is handed out once, on the wrap that opens a window.** A second wrap closes
         // the window the first one opened.
         if let Some(ends) = after.window_ends_at() {
-            let window = self.window_sentence(&after, ends).await;
+            let window = self.window_sentence(&after, ends);
             layers.push(Layer::core("wrap_code", code));
             let reopen = format!(
                 "To reopen this run, call start_here with bot set to this bot and resume set to \

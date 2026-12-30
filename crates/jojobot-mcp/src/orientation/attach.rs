@@ -89,7 +89,7 @@ impl Jojobot {
         let mut block = match (how, &record) {
             (How::Reopened, Some(run)) => {
                 let window = match run.window_ends_at() {
-                    Some(ends) => self.window_sentence(run, ends).await,
+                    Some(ends) => self.window_sentence(run, ends),
                     None => String::new(),
                 };
                 boot_block::reopened_block(run, bot, key, name, &window)

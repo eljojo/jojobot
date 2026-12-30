@@ -147,7 +147,7 @@ impl Jojobot {
     /// names no run is counted under the bot the call named**, when the call
     /// landed: the offer to resume names a bot and no run. A refused call counts
     /// under no bot it named, because the name may be one nobody created.
-    pub(crate) async fn count_call(
+    pub(crate) fn count_call(
         &self,
         verb: String,
         resolved: Option<Caller>,

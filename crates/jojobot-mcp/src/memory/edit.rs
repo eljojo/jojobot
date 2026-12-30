@@ -53,9 +53,9 @@ impl Jojobot {
         sent: Map<String, Value>,
     ) -> Result<Answer, Halt> {
         let sid = args.sid.take();
-        let call = self.writing("update_fact", sid.as_deref()).await?;
+        let call = self.writing("update_fact", sid.as_deref())?;
         let slot = super::declined::TokenSlot::from(&args);
-        let today = call.day(None).await?;
+        let today = call.day(None)?;
         let asked = Asked::of(&mut args, today)?;
         let me = self.clone();
         let done = self.landed(&call, &sent, today, move |turn| me.edited(turn, asked));

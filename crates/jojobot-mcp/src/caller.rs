@@ -239,7 +239,7 @@ impl Jojobot {
     /// The refusal names the run by its public name. It is a guard against
     /// accidents: it stops a key from being stored in a place others read, and
     /// it does not make a secret out of a value that was already shown.
-    pub(crate) async fn refuse_a_live_secret(
+    pub(crate) fn refuse_a_live_secret(
         &self,
         arguments: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Option<Answer> {
@@ -393,7 +393,7 @@ impl Jojobot {
     /// fallback zone: whether such a call is allowed is decided before this, by
     /// [`Jojobot::caller`], never here. A call that is counted after its verb ran holds the caller
     /// it resolved before, because the verb may have voided the handle.
-    pub(crate) async fn dated_as(
+    pub(crate) fn dated_as(
         &self,
         caller: Option<&Caller>,
         named: Option<&str>,
@@ -416,7 +416,7 @@ impl Jojobot {
             (None, None) => {
                 let zone = match caller.and_then(Caller::zone) {
                     Some(zone) => zone,
-                    None => self.unzoned_frame().await,
+                    None => self.unzoned_frame(),
                 };
                 Ok(self.clock().today_in(&zone))
             }
@@ -447,7 +447,7 @@ impl Jojobot {
     /// a wrapped sid on their own, through the store's own close/append
     /// check, but nothing stopped a memory write or a mailbox post from
     /// landing on a session whose story was already told.
-    pub(crate) async fn identified_for_write(&self, sid: Option<&str>) -> Result<Caller, Answer> {
+    pub(crate) fn identified_for_write(&self, sid: Option<&str>) -> Result<Caller, Answer> {
         let caller = self.identified(sid)?;
         match self.write_refused_if_wrapped(&caller) {
             Some(refused) => Err(refused),
@@ -459,7 +459,7 @@ impl Jojobot {
     /// verbs that take an optional `sid` and write anyway: a carried handle
     /// must still be good, and a carried WRAPPED handle is no better than a
     /// dead one for a write, even though carrying none at all remains fine.
-    pub(crate) async fn attributable_for_write(
+    pub(crate) fn attributable_for_write(
         &self,
         sid: Option<&str>,
     ) -> Result<Option<Caller>, Answer> {
@@ -501,7 +501,7 @@ impl Jojobot {
     /// what you sent, and a handle that arrived upcased, truncated or quoted
     /// still addresses a live session once the string is fixed. Answering that
     /// one `gone` abandons a run the caller could have walked back into.
-    pub(crate) async fn standing(&self, sid: Option<&str>) -> crate::answer::compose::Layer {
+    pub(crate) fn standing(&self, sid: Option<&str>) -> crate::answer::compose::Layer {
         let raw = sid.map(str::trim).filter(|s| !s.is_empty());
         let standing = |raw: &str| {
             if !jojobot_domain::session::is_key(raw) {

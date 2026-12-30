@@ -59,7 +59,7 @@ impl Jojobot {
             now: &now,
             args: &args,
             query: &query,
-            as_of: self.dated_as(caller, None).await?,
+            as_of: self.dated_as(caller, None)?,
         };
         let rows: Vec<Value> = hits.iter().map(|hit| shown.row(hit)).collect();
         let saving = self.call_budget(caller);

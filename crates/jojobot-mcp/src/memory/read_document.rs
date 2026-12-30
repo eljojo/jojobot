@@ -75,7 +75,7 @@ impl Jojobot {
         }
         let asked_of = match args.as_of.as_deref() {
             None => None,
-            Some(asked) => match self.moment_of(asked, caller.as_ref()).await {
+            Some(asked) => match self.moment_of(asked, caller.as_ref()) {
                 Ok(moment) => Some((asked.trim(), moment)),
                 Err(e) => return memory_declined("read_document", e),
             },

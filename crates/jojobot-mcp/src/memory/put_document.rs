@@ -129,11 +129,11 @@ impl Jojobot {
     }
 
     async fn put_document_call(&self, args: PutDocumentArgs) -> Result<Answer, Halt> {
-        let call = self.writing("put_document", args.sid.as_deref()).await?;
+        let call = self.writing("put_document", args.sid.as_deref())?;
         match (args.markdown.as_deref(), args.restore_to.as_deref()) {
             (Some(markdown), None) => self.put_markdown(&call, &args, markdown).await,
             (None, Some(asked)) => {
-                let day = call.day(args.recorded_at.as_deref()).await?;
+                let day = call.day(args.recorded_at.as_deref())?;
                 let confirmed = args.confirmed_by_user.unwrap_or(false);
                 self.restore_document(&call, &args.document, asked, confirmed, day)
                     .await
@@ -179,7 +179,7 @@ impl Jojobot {
             after,
             provenance,
             read_fields,
-            recorded_at: call.day(args.recorded_at.as_deref()).await?,
+            recorded_at: call.day(args.recorded_at.as_deref())?,
         };
         let me = self.clone();
         let put = self

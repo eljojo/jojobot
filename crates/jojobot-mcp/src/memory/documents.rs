@@ -543,7 +543,7 @@ impl Jojobot {
     /// **The instant a caller's `as_of` names.** A day means the end of that
     /// day, in the zone the asking run works in, else the instance's: the
     /// document as it stood when that day was over. An instant is taken as given.
-    pub(crate) async fn moment_of(
+    pub(crate) fn moment_of(
         &self,
         asked: &str,
         caller: Option<&crate::caller::Caller>,
@@ -552,7 +552,7 @@ impl Jojobot {
         if let Ok(day) = asked.parse::<jiff::civil::Date>() {
             let zone = match caller.and_then(crate::caller::Caller::zone) {
                 Some(zone) => zone,
-                None => self.unzoned_frame().await,
+                None => self.unzoned_frame(),
             };
             return day
                 .at(23, 59, 59, 999_999_999)
@@ -590,7 +590,7 @@ impl Jojobot {
         confirmed: bool,
         day: Date,
     ) -> Result<Answer, Halt> {
-        let moment = match self.moment_of(asked, Some(&call.caller)).await {
+        let moment = match self.moment_of(asked, Some(&call.caller)) {
             Ok(moment) => moment,
             Err(e) => return Err(call.declined(e)),
         };

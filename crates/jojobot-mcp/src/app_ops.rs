@@ -336,7 +336,7 @@ async fn post_message(call: Call) -> Answer {
         Err(answer) => return answer,
     };
     let handler = &call.handler;
-    let recipient = match Halt::split(handler.message_recipient(&args).await) {
+    let recipient = match Halt::split(handler.message_recipient(&args)) {
         Ok(Ok(recipient)) => recipient,
         Ok(Err(refused)) => return refusal(&refused),
         Err(e) => return mistaken(e),
@@ -476,7 +476,7 @@ impl Jojobot {
     /// filed under, so a write taken late in the evening is not dated the next
     /// UTC day.
     async fn instance_today(&self) -> jiff::civil::Date {
-        let frame = crate::orientation::instance_zone::unzoned_frame(&self.reads).await;
+        let frame = crate::orientation::instance_zone::unzoned_frame(&self.reads);
         self.clock().today_in(&frame)
     }
 }

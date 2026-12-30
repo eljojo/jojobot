@@ -57,16 +57,16 @@ impl Jojobot {
 
     async fn archive_entity_call(&self, mut args: ArchiveEntityArgs) -> Result<Answer, Halt> {
         let sid = args.sid.take();
-        let call = self.writing("archive_entity", sid.as_deref()).await?;
+        let call = self.writing("archive_entity", sid.as_deref())?;
         let restore = match args.restore.unwrap_or(false) {
             false => None,
             true => {
-                let day = call.day(None).await?;
+                let day = call.day(None)?;
                 // **The same frame as `day`**: the run's zone, else the instance's. The
                 // restore day and the archive day sit in one sentence of one claim.
                 let zone = match call.caller.zone() {
                     Some(zone) => zone,
-                    None => self.unzoned_frame().await,
+                    None => self.unzoned_frame(),
                 };
                 Some(RestoreHistory {
                     reason: args.reason.clone(),

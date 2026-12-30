@@ -413,7 +413,7 @@ async fn instance(zone: Option<&str>) -> LogHarness {
 /// The day the page would give a run at `moment`, on an instance in `zone`.
 async fn dated(zone: Option<&str>, moment: &str) -> String {
     let memory = instance(zone).await;
-    let frame = unzoned_frame(&memory.reads).await;
+    let frame = unzoned_frame(&memory.reads);
     Clock::default()
         .day_of(moment.parse::<Timestamp>().expect("a moment"), &frame)
         .to_string()

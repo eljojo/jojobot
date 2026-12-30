@@ -128,8 +128,8 @@ async fn a_note_that_shares_a_thing_with_one_being_told_is_left_whole_for_later(
     let note = first["possible_subject_note"].as_str().expect("the note");
     assert!(note.contains("person:marge"), "{note}");
     assert!(second.get("possible_subject_note").is_none(), "{second}");
-    assert!(!jojobot.untaught(&marge, &caller).await);
-    assert!(jojobot.untaught(&lisa, &caller).await, "{second}");
+    assert!(!jojobot.untaught(&marge, &caller));
+    assert!(jojobot.untaught(&lisa, &caller), "{second}");
 
     let next = a_batch_naming_both(&jojobot).await;
     let note = next["possible_subject_note"].as_str().expect("the note");
@@ -152,5 +152,5 @@ async fn a_batch_leaves_out_the_thing_the_run_was_told_of() {
     let note = batch["possible_subject_note"].as_str().expect("the note");
     assert!(note.contains("person:lisa"), "{note}");
     assert!(!note.contains("person:marge"), "{note}");
-    assert!(!jojobot.untaught(&lisa, &caller).await);
+    assert!(!jojobot.untaught(&lisa, &caller));
 }

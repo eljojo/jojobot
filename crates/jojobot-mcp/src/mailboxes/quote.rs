@@ -43,7 +43,7 @@ impl Jojobot {
     /// `body` with every quoted address expanded, or the refusal that names the
     /// first address that cannot be quoted. A body with no address comes back as
     /// it was.
-    pub(crate) async fn quotes_expanded(&self, body: &str) -> Result<String, MemoryError> {
+    pub(crate) fn quotes_expanded(&self, body: &str) -> Result<String, MemoryError> {
         let kinds = self.reads.kind_set();
         let quoted = quoted_addresses(&kinds, body);
         if quoted.is_empty() {

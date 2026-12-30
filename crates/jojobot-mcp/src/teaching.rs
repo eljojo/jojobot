@@ -605,7 +605,7 @@ impl Jojobot {
             .is_empty()
     }
 
-    pub(crate) async fn untaught(&self, lesson: &str, caller: &Caller) -> bool {
+    pub(crate) fn untaught(&self, lesson: &str, caller: &Caller) -> bool {
         !self.told(caller, lesson)
     }
 }
@@ -1598,7 +1598,7 @@ mod tests {
                 "{first}"
             );
             let caller = jojobot.caller(Some(&sid)).expect("caller").expect("bound");
-            assert!(jojobot.untaught(CLAIMS_DOMAIN, &caller).await);
+            assert!(jojobot.untaught(CLAIMS_DOMAIN, &caller));
         }
 
         let second = searched(
@@ -1794,7 +1794,7 @@ mod tests {
             .expect("the sid resolves")
             .expect("a caller");
         assert!(
-            jojobot.untaught("answer-today", &caller).await,
+            jojobot.untaught("answer-today", &caller),
             "the spend is recorded under the literal domain"
         );
     }

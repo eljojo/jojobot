@@ -173,7 +173,7 @@ impl Jojobot {
         Parameters(args): Parameters<PostMessageArgs>,
     ) -> Result<Answer, McpError> {
         // The sender is derived, never declared: the key says who is asking.
-        let caller = match self.identified_for_write(Some(&args.sid)).await {
+        let caller = match self.identified_for_write(Some(&args.sid)) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
@@ -197,7 +197,7 @@ impl Jojobot {
             in_reply_to,
             supersedes,
         };
-        let recipient = self.message_recipient(&args).await?;
+        let recipient = self.message_recipient(&args)?;
         let actor = jojobot_domain::actor::Actor::Bot(caller.bot.clone());
         let posting = self
             .post_message_write(&actor, args, &recipient, Some(caller))
@@ -273,9 +273,8 @@ impl Jojobot {
             } else {
                 let (delivery, leftovers) = split_leftovers(delivery, true);
                 let mut rendered = delivery_json(&delivery, true);
-                self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
-                    .await;
-                self.mark_replaces_seen(&mut rendered, &delivery).await;
+                self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref());
+                self.mark_replaces_seen(&mut rendered, &delivery);
                 if delivery.messages.is_empty() {
                     drop_the_envelope_of_an_empty_delivery(&mut rendered);
                 }

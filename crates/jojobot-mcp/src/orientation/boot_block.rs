@@ -432,7 +432,7 @@ impl Jojobot {
                     .to_string(),
             ),
             Refused::WrapCodeLate { at, zone } => {
-                let closed = self.window_end_in_words(zone.as_deref(), at).await;
+                let closed = self.window_end_in_words(zone.as_deref(), at);
                 code(format!(
                     "The window for that run closed at {closed}: a wrap code reopens a run for \
                      {hours} hours after the wrap."

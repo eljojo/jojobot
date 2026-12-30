@@ -129,7 +129,7 @@ impl Harness {
                 }
                 "post_message" => {
                     let args = decode(args)?;
-                    let to = self.handler.message_recipient(&args).await;
+                    let to = self.handler.message_recipient(&args);
                     let to = accepted(crate::memory::Halt::split(to).map_err(err)?)?;
                     let posted = self
                         .handler

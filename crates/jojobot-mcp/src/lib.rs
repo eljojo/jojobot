@@ -566,8 +566,7 @@ impl ServerHandler for Jojobot {
             .await
             .unwrap_or_else(|late| (Err(answer::lane_error(late)), true));
         if counted {
-            self.count_call(verb.clone(), caller, named_bot, &result)
-                .await;
+            self.count_call(verb.clone(), caller, named_bot, &result);
         }
         self.observe_call(&verb, recall_shape, &result, started.elapsed());
         result
@@ -737,7 +736,7 @@ impl Jojobot {
         // **A live secret written into text is refused before any verb reads
         // it**, so no verb has to remember to, including the next one somebody
         // writes. The arguments are read once, here.
-        if let Some(refused) = self.refuse_a_live_secret(request.arguments.as_ref()).await {
+        if let Some(refused) = self.refuse_a_live_secret(request.arguments.as_ref()) {
             return (Ok(self.finish_answer(refused, call).await.into()), true);
         }
         let aliases = arguments::aliases::accept_names(&mut request);

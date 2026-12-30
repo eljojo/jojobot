@@ -149,7 +149,7 @@ impl Jojobot {
         sent: Map<String, Value>,
     ) -> Result<Answer, Halt> {
         let sid = args.sid.take();
-        let call = self.writing("add_entity", sid.as_deref()).await?;
+        let call = self.writing("add_entity", sid.as_deref())?;
         if args.root == Some(true) && args.parent.is_some() {
             return Err(crate::caller::handle_declined(
                 call.verb,
@@ -160,7 +160,7 @@ impl Jojobot {
             .into());
         }
         let (at_the_root, insists) = (args.root == Some(true), args.override_token.is_some());
-        let today = call.day(None).await?;
+        let today = call.day(None)?;
         let mut asked = Asked::made(&self.reads.kind_set(), &mut args, today)?;
         let mut floors = None;
         if let Act::Make {
@@ -195,8 +195,8 @@ impl Jojobot {
         sent: Map<String, Value>,
     ) -> Result<Answer, Halt> {
         let sid = args.sid.take();
-        let call = self.writing("update_entity", sid.as_deref()).await?;
-        let today = call.day(None).await?;
+        let call = self.writing("update_entity", sid.as_deref())?;
+        let today = call.day(None)?;
         let handle = EntityId::person(&args.handle);
         if args
             .reviewed

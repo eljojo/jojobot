@@ -472,7 +472,9 @@ async fn the_day_of_this_boot(
     reads: &jojobot_domain::log::claims::Reads,
     clock: &Clock,
 ) -> jiff::civil::Date {
-    clock.today_in(&jojobot_mcp::orientation::instance_zone::unzoned_frame(reads).await)
+    clock.today_in(&jojobot_mcp::orientation::instance_zone::unzoned_frame(
+        reads,
+    ))
 }
 
 /// **What the boot says when the claims import stops**, for the log and for the

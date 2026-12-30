@@ -84,7 +84,7 @@ impl Jojobot {
     }
 
     async fn retract_call(&self, args: RetractArgs) -> Result<Answer, Halt> {
-        let call = self.writing("retract", args.sid.as_deref()).await?;
+        let call = self.writing("retract", args.sid.as_deref())?;
         let address = match FactAddress::parse(&args.address) {
             Ok(address) => address,
             Err(e) => {
@@ -92,7 +92,7 @@ impl Jojobot {
                 return Err(refused.map_or_else(|| crate::answer::lane_error(e).into(), Halt::from));
             }
         };
-        let date = call.day(args.recorded_at.as_deref()).await?;
+        let date = call.day(args.recorded_at.as_deref())?;
         let (named, reason) = (address.clone(), args.reason.clone());
         let decide = move |turn: &mut Turn<'_>| {
             let home = turn.now.address_now(&named).home;

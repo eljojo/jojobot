@@ -140,9 +140,8 @@ impl Jojobot {
             );
             rendered["searched"] = searched.into();
         }
-        self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
-            .await;
-        self.mark_replaces_seen(&mut rendered, &delivery).await;
+        self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref());
+        self.mark_replaces_seen(&mut rendered, &delivery);
         let page = delivery_layer(&mut rendered);
         Ok(Answer::new(rendered, leftovers_layers(&leftovers)).with_rows(page))
     }

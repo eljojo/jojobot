@@ -1023,13 +1023,11 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
     bulk_review_receipt(&body, &["changed", "postcondition", "reviewed"]);
     let caller = handler.caller(Some(&sid)).unwrap().unwrap();
     assert!(
-        handler.untaught("claims", &caller).await,
+        handler.untaught("claims", &caller),
         "a bulk mark teaches nothing: {body}"
     );
     assert!(
-        handler
-            .untaught("receipt-note:revision_note", &caller)
-            .await,
+        handler.untaught("receipt-note:revision_note", &caller),
         "an unsent single-claim note stays unspent: {body}"
     );
 }

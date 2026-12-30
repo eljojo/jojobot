@@ -111,8 +111,7 @@ impl Jojobot {
                 }
                 rendered["seen_before"] = (message.state != mailbox::MessageState::New).into();
                 rendered["taken"] = false.into();
-                self.mark_other_run(&mut rendered, &message, caller.card.as_ref())
-                    .await;
+                self.mark_other_run(&mut rendered, &message, caller.card.as_ref());
                 return Ok(Answer::new(rendered, Vec::new()));
             }
             self.renew_role_claims_after_answer(Some(&caller));
@@ -123,8 +122,7 @@ impl Jojobot {
         {
             Ok(delivered) => {
                 let mut rendered = delivered_json(&delivered);
-                self.mark_other_run(&mut rendered, &delivered.message, caller.card.as_ref())
-                    .await;
+                self.mark_other_run(&mut rendered, &delivered.message, caller.card.as_ref());
                 Ok(Answer::new(rendered, Vec::new()))
             }
             Err(e) => memory_declined("read_message", e),

@@ -670,9 +670,7 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     }
     let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
     assert_eq!(
-        !jojobot
-            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
-            .await,
+        !jojobot.untaught(crate::teaching::CLAIMS_DOMAIN, &caller),
         claims_shipped
     );
     let explicit_false = answer_args(
@@ -793,9 +791,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
     assert_eq!(first["results"][0]["hit"], "prose", "{first}");
     assert_eq!(first["not_shown"]["offset"], 1, "{first}");
     assert!(
-        jojobot
-            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
-            .await,
+        jojobot.untaught(crate::teaching::CLAIMS_DOMAIN, &caller),
         "a cut claim spent its teaching: {first}"
     );
 
@@ -822,9 +818,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
         "{next}"
     );
     assert!(
-        !jojobot
-            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
-            .await,
+        !jojobot.untaught(crate::teaching::CLAIMS_DOMAIN, &caller),
         "the served teaching was not spent: {next}"
     );
 }
@@ -951,9 +945,7 @@ async fn an_archived_claim_hit_does_not_spend_the_teaching_about_claims() {
     );
     assert!(!answer.to_string().contains("claims_note"), "{answer}");
     assert!(
-        jojobot
-            .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
-            .await,
+        jojobot.untaught(crate::teaching::CLAIMS_DOMAIN, &caller),
         "{answer}"
     );
 }

@@ -44,8 +44,8 @@ impl Jojobot {
     }
 
     async fn rename_entity_call(&self, args: RenameEntityArgs) -> Result<Answer, Halt> {
-        let call = self.writing("rename_entity", args.sid.as_deref()).await?;
-        let day = call.day(args.recorded_at.as_deref()).await?;
+        let call = self.writing("rename_entity", args.sid.as_deref())?;
+        let day = call.day(args.recorded_at.as_deref())?;
         let slot = TokenSlot::from(&args);
         let request = RenameRequest {
             from: EntityId::person(&args.handle),

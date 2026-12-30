@@ -60,7 +60,7 @@ impl Jojobot {
     }
 
     async fn merge_entities_call(&self, args: MergeArgs) -> Result<Answer, Halt> {
-        let mut call = self.writing("merge_entities", args.sid.as_deref()).await?;
+        let mut call = self.writing("merge_entities", args.sid.as_deref())?;
         let duplicate = EntityId(args.duplicate.trim().to_string());
         let survivor = EntityId(args.survivor.trim().to_string());
         // **A voucher is issued, never folded into another thing or made the
@@ -70,7 +70,7 @@ impl Jojobot {
                 return Err(call.declined(refused));
             }
         }
-        let date = call.day(args.recorded_at.as_deref()).await?;
+        let date = call.day(args.recorded_at.as_deref())?;
 
         // **A merge into the caller's own bot carries the duplicate's ceiling
         // onto it, and the store decides that in the same act as the merge.**

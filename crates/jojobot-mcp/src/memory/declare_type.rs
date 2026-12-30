@@ -242,7 +242,7 @@ impl Jojobot {
         // nothing and a wrapped run are all refused before anything is written.
         let sid = args.sid.take();
         let declared = async {
-            let call = self.writing("declare_type", sid.as_deref()).await?;
+            let call = self.writing("declare_type", sid.as_deref())?;
             let receipt = self
                 .declare_type_write(args, Some(call.caller.sid.as_str()))
                 .await?;

@@ -84,7 +84,7 @@ impl Jojobot {
     ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::caller`].
-        let caller = match self.attributable_for_write(args.sid.as_deref()).await {
+        let caller = match self.attributable_for_write(args.sid.as_deref()) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };

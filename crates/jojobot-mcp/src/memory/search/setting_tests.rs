@@ -45,14 +45,10 @@ async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
     }
     let repeated = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert!(repeated["teaching"].is_null(), "{repeated}");
-    assert!(
-        jojobot
-            .untaught(
-                crate::teaching::CLAIMS_DOMAIN,
-                &jojobot.caller(Some(&sid)).unwrap().unwrap()
-            )
-            .await
-    );
+    assert!(jojobot.untaught(
+        crate::teaching::CLAIMS_DOMAIN,
+        &jojobot.caller(Some(&sid)).unwrap().unwrap()
+    ));
     let request = serde_json::from_value(serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "capture", "arguments": {

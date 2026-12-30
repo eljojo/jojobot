@@ -71,7 +71,7 @@ impl Jojobot {
                 // turned away a handle would fail exactly the caller whose handle
                 // has stopped working, which is the one calling. See
                 // [`Jojobot::standing`].
-                self.standing(args.sid.as_deref()).await,
+                self.standing(args.sid.as_deref()),
             ],
         );
         Ok(answer)

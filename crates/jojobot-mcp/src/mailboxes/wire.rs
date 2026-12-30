@@ -216,7 +216,7 @@ impl Jojobot {
     /// of every run a bot has had. `None` when the message carries no stamp
     /// at all, or the stamp names `viewer` itself: neither is "a different
     /// run", and both must read the same as the other.
-    async fn other_run(
+    fn other_run(
         &self,
         message: &Message,
         viewer: Option<&SessionId>,
@@ -236,7 +236,7 @@ impl Jojobot {
     /// posted.** `rendered` must be [`delivery_json`]'s own output, whose
     /// `messages` array sits in the same order as `delivery.messages` — the
     /// pairing this walks by zipping the two.
-    pub(crate) async fn mark_other_runs(
+    pub(crate) fn mark_other_runs(
         &self,
         rendered: &mut serde_json::Value,
         delivery: &Delivery,
@@ -246,7 +246,7 @@ impl Jojobot {
             return;
         };
         for (json, delivered) in messages.iter_mut().zip(&delivery.messages) {
-            if let Some((run, ended)) = self.other_run(&delivered.message, viewer).await {
+            if let Some((run, ended)) = self.other_run(&delivered.message, viewer) {
                 note_written_by_other_run(json, &run, ended);
             }
         }
@@ -260,11 +260,7 @@ impl Jojobot {
     ///
     /// `rendered` must be [`delivery_json`]'s own output, paired with
     /// `delivery.messages` by position, as for [`Jojobot::mark_other_runs`].
-    pub(crate) async fn mark_replaces_seen(
-        &self,
-        rendered: &mut serde_json::Value,
-        delivery: &Delivery,
-    ) {
+    pub(crate) fn mark_replaces_seen(&self, rendered: &mut serde_json::Value, delivery: &Delivery) {
         let Some(messages) = rendered.get_mut("messages").and_then(|m| m.as_array_mut()) else {
             return;
         };
@@ -294,13 +290,13 @@ impl Jojobot {
     /// The single-message form [`read_message`] and [`post_message`]'s own
     /// receipt need, over a rendered message JSON rather than a whole
     /// delivery.
-    pub(crate) async fn mark_other_run(
+    pub(crate) fn mark_other_run(
         &self,
         rendered: &mut serde_json::Value,
         message: &Message,
         viewer: Option<&SessionId>,
     ) {
-        if let Some((run, ended)) = self.other_run(message, viewer).await {
+        if let Some((run, ended)) = self.other_run(message, viewer) {
             note_written_by_other_run(rendered, &run, ended);
         }
     }

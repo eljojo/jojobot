@@ -198,7 +198,7 @@ impl Jojobot {
         }
         // Other handles are answered at the door, including a key this
         // instance never met. See [`Jojobot::standing`].
-        let carried = self.standing(args.sid.as_deref()).await.body;
+        let carried = self.standing(args.sid.as_deref()).body;
         let resume = args
             .resume
             .as_deref()
@@ -373,7 +373,7 @@ impl Jojobot {
                 Some(bare) if !bare.is_empty() => bare,
                 _ => c,
             });
-        let instance_zone = self.instance_zone().await;
+        let instance_zone = self.instance_zone();
         // **The operator's code**: asked for on one call, which starts no
         // session, and presented on the boot that follows. See
         // [`crate::session::challenge`].

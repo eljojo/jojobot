@@ -61,7 +61,7 @@ impl Harness {
         let bot = crate::memory::parse::bot_id(bot).map_err(|error| error.to_string())?;
         let today = crate::memory::parse::parse_day(arguments["today"].as_str())
             .map_err(|error| error.to_string())?;
-        let instance_zone = self.handler.instance_zone().await;
+        let instance_zone = self.handler.instance_zone();
         let zone = crate::memory::parse::parse_zone(
             arguments["timezone"]
                 .as_str()

@@ -187,7 +187,7 @@ async fn a_teaching_note_ships_ranked_and_is_spent_by_the_receipt_that_served_it
     );
     for domain in ["owner-test:low", "owner-test:high"] {
         assert!(
-            !jojobot.untaught(domain, &caller).await,
+            !jojobot.untaught(domain, &caller),
             "{domain} is spent by the receipt that served it"
         );
     }
@@ -229,7 +229,7 @@ async fn a_note_another_receipt_spent_first_is_not_served() {
     .await;
     assert_eq!(served["teaching"], json!(["free note"]), "{served}");
     assert!(
-        !jojobot.untaught("owner-test:free", &caller).await,
+        !jojobot.untaught("owner-test:free", &caller),
         "the note that shipped is spent"
     );
 }
@@ -275,9 +275,7 @@ async fn a6b_concurrent_receipts_select_and_spend_their_final_domains_once() {
     }
     assert!(shipped("hint") <= 1, "{receipts:?}");
     assert_eq!(
-        jojobot
-            .untaught(crate::memory::list_carry::PLAN_CARRY_DOMAIN, &caller)
-            .await,
+        jojobot.untaught(crate::memory::list_carry::PLAN_CARRY_DOMAIN, &caller),
         shipped("hint") == 0,
         "the hint's lesson is spent by the receipt that carried it: {receipts:?}"
     );
@@ -302,7 +300,7 @@ async fn a_possible_subject_note_that_ships_spends_its_rows() {
         ("thing:the-air-filter", "possible-subject:two"),
     ]);
     for key in ["possible-subject:one", "possible-subject:two"] {
-        assert!(jojobot.untaught(key, &caller).await, "{key} is fresh");
+        assert!(jojobot.untaught(key, &caller), "{key} is fresh");
     }
     let served = select(
         &jojobot,
@@ -312,7 +310,7 @@ async fn a_possible_subject_note_that_ships_spends_its_rows() {
     let note = served["possible_subject_note"].as_str().expect("the note");
     assert!(note.contains("thing:the-furnace") && note.contains("thing:the-air-filter"));
     for key in ["possible-subject:one", "possible-subject:two"] {
-        assert!(!jojobot.untaught(key, &caller).await, "{key} is spent");
+        assert!(!jojobot.untaught(key, &caller), "{key} is spent");
     }
 }
 
@@ -336,7 +334,7 @@ async fn a_thing_whose_row_another_receipt_spent_first_is_not_named() {
     let served = select(&jojobot, answer).await;
     assert!(served.get("possible_subject_note").is_none(), "{served}");
     assert!(
-        jojobot.untaught("possible-subject:free", &caller).await,
+        jojobot.untaught("possible-subject:free", &caller),
         "a note that did not ship spends no row"
     );
 }
@@ -410,7 +408,7 @@ async fn a_receipt_over_the_budget_keeps_its_teaching_and_drops_the_suggestion()
         "the core and the account fit: {served}"
     );
     assert!(
-        !jojobot.untaught("owner-test:one", &caller).await,
+        !jojobot.untaught("owner-test:one", &caller),
         "the teaching that shipped is spent"
     );
 }
@@ -484,7 +482,7 @@ async fn a_note_ahead_of_a_lost_note_stays_served_and_spent() {
     )
     .await;
     assert_eq!(served["teaching"], json!(["free note"]), "{served}");
-    assert!(!jojobot.untaught("owner-test:free", &caller).await);
+    assert!(!jojobot.untaught("owner-test:free", &caller));
 }
 
 /// **A part spent in one pass stays spent when another part is lost in the
@@ -514,7 +512,7 @@ async fn a_part_spent_before_a_loss_stays_served() {
     .await;
     assert!(served.get("possible_subject_note").is_some(), "{served}");
     assert!(served.get("teaching").is_none(), "{served}");
-    assert!(!jojobot.untaught("possible-subject:free", &caller).await);
+    assert!(!jojobot.untaught("possible-subject:free", &caller));
 }
 
 /// **An answer does not wait until its lesson is saved**, so a save that fails takes nothing off
@@ -537,11 +535,7 @@ async fn s7_a_lesson_whose_save_fails_is_served_and_stays_told() {
 
     assert_eq!(served["teaching"], json!(["a note"]), "{served}");
     assert!(world.lessons_written().is_empty());
-    assert!(
-        !jojobot
-            .untaught("owner-test:failed-commit", &the_caller())
-            .await
-    );
+    assert!(!jojobot.untaught("owner-test:failed-commit", &the_caller()));
 }
 
 /// A failed write of the lessons leaves only the core: no undelivered teaching,

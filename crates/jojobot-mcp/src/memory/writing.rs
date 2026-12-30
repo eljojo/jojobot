@@ -71,7 +71,7 @@ pub(crate) struct Writing<'a> {
 impl Jojobot {
     /// **Open a write.** A missing key, a dead one and a wrapped run are refused
     /// here, before anything is written.
-    pub(crate) async fn writing<'a>(
+    pub(crate) fn writing<'a>(
         &'a self,
         verb: &'static str,
         key: Option<&'a str>,
@@ -80,7 +80,7 @@ impl Jojobot {
             server: self,
             verb,
             key,
-            caller: self.identified_for_write(key).await?,
+            caller: self.identified_for_write(key)?,
             before: Vec::new(),
         })
     }
@@ -92,8 +92,8 @@ impl Writing<'_> {
     }
 
     /// The day this write is about, in the caller's frame.
-    pub(crate) async fn day(&self, named: Option<&str>) -> Result<jiff::civil::Date, McpError> {
-        self.server.dated_as(Some(&self.caller), named).await
+    pub(crate) fn day(&self, named: Option<&str>) -> Result<jiff::civil::Date, McpError> {
+        self.server.dated_as(Some(&self.caller), named)
     }
 
     /// **Read a thing before the write**, for the receipt's account of what the
