@@ -13,7 +13,7 @@ Reading and search:
 - A thing whose merges lead back to where they began carries `merge_loop`, on every read of it and of its claims.
 - When the one that stays after a merge takes the name of the merged one, a search for a nickname still finds it.
 - A `search` with no words and `include_mail` puts mail first, newest first.
-- Search hits of equal score come in the same order each time: things by their handle, then claims by the handle of their thing and then by their number, then pages by their handle, then mail and lines of a run, the oldest first.
+- Search hits of equal score come in the same order each time: things by their handle, then claims by the handle of their thing and then by their number, then pages by their handle, then mail and lines of a run, the oldest first; long texts of near-equal length can change order, because this build counts length exactly where the release rounded it.
 - A `search` with no `sid`, or one narrowed to claims, types or kinds, says that it searched no past run.
 - A topic or a thread names what replaced an archived decision, also when the replacement is filed elsewhere.
 - A `recall` by `needed_by` finds every thing that other work needs.
