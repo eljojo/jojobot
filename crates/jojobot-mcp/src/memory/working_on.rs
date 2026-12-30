@@ -71,7 +71,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use jojobot_domain::log::RunId;
-    use jojobot_domain::memory::{EntityId, kinds};
+    use jojobot_domain::memory::capacity::takes_no_slot;
+    use jojobot_domain::memory::{EntityId, FactStatus, kinds};
     use serde_json::json;
 
     use crate::harness::*;
@@ -112,5 +113,46 @@ mod tests {
             assert_eq!(found[0].on, EntityId("work:sigma".into()), "{found:?}");
             assert_eq!(found[0].run, carded.then_some(name), "{found:?}");
         }
+    }
+
+    /// **A declaration the bot's ceiling refuses saves nothing.** The bot is filled exactly and
+    /// holds no working-on record yet, so its record would be one claim over. The entry lands,
+    /// and the answer says that `working_on` did not.
+    #[tokio::test]
+    async fn a_refused_declaration_leaves_the_bot_as_it_was() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        ensure(&jojobot, "work:sigma").await;
+        // The boot writes on the bot too, so the claims that take a place are counted after it.
+        let key = booted(&jojobot, "gamma").await;
+        let bot = EntityId("bot:gamma".into());
+        let active = || {
+            let claims = jojobot.reads.recall(&bot).expect("the bot reads");
+            let live = claims
+                .into_iter()
+                .filter(|c| c.status == FactStatus::Active)
+                .filter(|c| !c.fields.keys().any(|key| takes_no_slot(key)));
+            live.collect::<Vec<_>>()
+        };
+        let room = (active().len() + 1).to_string();
+        let full = json!({"subject": "bot:gamma", "content": "the ceiling",
+            "sets": {"record_capacity": room}, "sid": writing_as(&jojobot)});
+        jojobot.call("capture", full).await.expect("capture");
+        let before = active();
+        assert_eq!(before.len().to_string(), room, "filled exactly: {before:?}");
+
+        let said = json!({"entry": "working", "working_on": "work:sigma", "sid": key});
+        let answer = json_of(&jojobot.call("journal", said).await.expect("journal"));
+
+        assert_eq!(answer["status"], "partial", "{answer}");
+        assert_eq!(answer["not_recorded"], "working_on", "{answer}");
+        let after = active();
+        assert_eq!(
+            after.len(),
+            before.len(),
+            "a refused claim was saved: {after:?}"
+        );
+        let held = jojobot.reads.fields(&bot).expect("fields");
+        assert_eq!(held.get(kinds::WORKING_ON), None, "{held:?}");
     }
 }

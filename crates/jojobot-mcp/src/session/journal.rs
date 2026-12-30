@@ -107,8 +107,10 @@ impl Jojobot {
             if let Some(at) = pointed {
                 let at = Some(EntityId(at)).filter(|at| !at.0.is_empty());
                 at.as_ref().map(|at| turn.thing(at)).transpose()?;
+                // A refusal leaves what was decided before it, so it is taken back.
+                let start = turn.mark();
                 let marked = crate::memory::working_on::point(turn, &bot, at.as_ref(), today);
-                unpointed = marked.err();
+                unpointed = marked.inspect_err(|_| turn.back_to(&start)).err();
             }
             let entry = jojobot_domain::request::json_text(told.entry.id.as_str());
             Ok::<_, Refused>(((told, unpointed), format!("{{\"entry\":{entry}}}")))
