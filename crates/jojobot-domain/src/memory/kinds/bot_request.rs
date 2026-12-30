@@ -52,21 +52,22 @@ pub static WAYS: Ways = Ways {
 
 fn says(say: Say<'_>) -> String {
     match say {
-        Say::Numbered(request) => format!(
-            "no one writes it: jojobot works it out from each write of the spec of '{request}'"
-        ),
-        Say::OnlyTheApp(request) => format!(
-            "no bot writes it: only the app named in the bound_app of '{request}' does, through \
-             its own grant"
-        ),
-        Say::OnlyAbove(request) => {
-            format!("only a bot above the target of '{request}' may write it")
-        }
-        Say::NobodyAbove(request) => format!(
-            "no bot is recorded above the target of '{request}' to write it, or the request \
-             already holds its target_bot, which is fixed once set. Name a target_bot that has a \
-             manager recorded, or place that bot under a manager first"
-        ),
+        Say::Whose(row, request, listed) => match row.writer {
+            Generation => format!(
+                "no one writes it: jojobot works it out from each write of the spec of '{request}'"
+            ),
+            BoundApp => format!(
+                "no bot writes it: only the app named in the bound_app of '{request}' does, \
+                 through its own grant"
+            ),
+            Spec if listed => format!("only a bot above the target of '{request}' may write it"),
+            Spec => format!(
+                "no bot is recorded above the target of '{request}' to write it, or the request \
+                 already holds its target_bot, which is fixed once set. Name a target_bot that has \
+                 a manager recorded, or place that bot under a manager first"
+            ),
+            _ => String::new(),
+        },
         Say::StaysPut(from, to, keys) => format!(
             "'{from}' is a bot request and carries {keys}, which no bot may move onto '{to}': its \
              target_bot is fixed, jojobot writes its generation and the bound app its status. \

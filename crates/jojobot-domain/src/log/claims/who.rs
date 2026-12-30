@@ -121,21 +121,18 @@ impl Asked<'_> {
                 let Some(ways) = kinds::owner(thing, row) else {
                     return anyone();
                 };
+                let says = |listed| (ways.says)(Say::Whose(row, thing, listed));
+                if writer != Writer::Spec {
+                    return (Who::NoBot, says(false));
+                }
                 // A bot above the target, and the target never moves.
-                let above = |lineage: Lineage| match ways.stands_for {
+                let lineage = self.lineage();
+                let above = match ways.stands_for {
                     Some(target) if !self.holds(target) => lineage.above_named,
                     Some(target) if key == target => Vec::new(),
                     _ => lineage.above,
                 };
-                match writer {
-                    Writer::Generation => (Who::NoBot, (ways.says)(Say::Numbered(thing))),
-                    Writer::BoundApp => (Who::NoBot, (ways.says)(Say::OnlyTheApp(thing))),
-                    _ => only(
-                        above(self.lineage()),
-                        (ways.says)(Say::OnlyAbove(thing)),
-                        (ways.says)(Say::NobodyAbove(thing)),
-                    ),
-                }
+                only(above, says(true), says(false))
             }
             // `copied_read_key` drops or `server_written_key` refuses what a caller sends of
             // jojobot's own. The rest is whoever's the claim is.

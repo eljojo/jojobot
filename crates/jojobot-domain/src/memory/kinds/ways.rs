@@ -27,12 +27,10 @@ pub struct Ways {
 /// **Every sentence that a kind says for itself.** The one match that answers them does not compile
 /// without all of them.
 pub enum Say<'a> {
-    /// Why nobody writes the number, and why no bot writes what the bound app does.
-    Numbered(&'a EntityId),
-    OnlyTheApp(&'a EntityId),
-    /// Who writes the spec: the bots listed after the sentence, or none.
-    OnlyAbove(&'a EntityId),
-    NobodyAbove(&'a EntityId),
+    /// Who writes the own key of the row on this thing: the bots listed after the sentence, or,
+    /// when there are none, nobody. A kind words it for each sort of writer that its keys have, and
+    /// a case sees one that it leaves out.
+    Whose(&'a Row, &'a EntityId, bool),
     /// The own keys of the first thing do not go to the second.
     StaysPut(&'a EntityId, &'a EntityId, &'a str),
     /// Why an app does not write this key: another app does, or no app.

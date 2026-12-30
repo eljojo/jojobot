@@ -107,3 +107,22 @@ fn the_shipped_kinds_round_trip_and_the_set_is_closed() {
         );
     }
 }
+
+/// **A kind says who writes each of its own keys**, in words, whether a bot may or none does. The
+/// compiler does not see a sort of writer that the sentences of a kind leave out.
+#[test]
+fn a_kind_says_who_writes_each_of_its_own_keys() {
+    for (kind, ways) in kinds::with_ways() {
+        let thing = EntityId(format!("{}:kappa", kind.token));
+        for row in ways.keys {
+            for listed in [true, false] {
+                let said = (ways.says)(kinds::Say::Whose(row, &thing, listed));
+                assert!(
+                    !said.is_empty(),
+                    "{thing} does not say who writes {}",
+                    row.key
+                );
+            }
+        }
+    }
+}
