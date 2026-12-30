@@ -252,3 +252,54 @@ async fn everything_the_last_deployed_build_served_reads_the_same() {
         found.join("\n")
     );
 }
+
+/// **The snapshot of the deployed build never loads into another shape**, on the store as that
+/// build left it. The first boot loads its snapshot, or says that the State's shape changed
+/// and replays the log. The boot after it loads the snapshot that this build saved.
+///
+/// The restore runs none of this build's code over the store: a writer of this build saves a
+/// snapshot of its own shape, and the boot would then load that one.
+#[tokio::test]
+async fn the_deployed_snapshot_loads_or_its_shape_is_said_to_have_changed() {
+    let directory = std::path::PathBuf::from(fixture_dir());
+    let git_ref = std::fs::read_to_string(directory.join("ref.txt")).expect("the recorded ref");
+    let git_ref = git_ref.trim();
+    let (scratch, port) = upgrade_sweep::restore(&directory.join("doltdump.sql"), "snapshot").await;
+    let mut store = open_the_store(&scratch.0, port).await;
+    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM log_snapshot")
+        .fetch_one(store.pool())
+        .await
+        .expect("the store counts its snapshots");
+    store.stop().await;
+    assert_eq!(
+        held, 1,
+        "recorded at {git_ref}: the recording holds the snapshot the deployed build left"
+    );
+
+    let booted = boot_current(&scratch.0, port, git_ref).await;
+    let first = event_log_boot(&booted.log);
+    assert!(
+        first.contains("from_snapshot=true")
+            || booted
+                .log
+                .iter()
+                .any(|line| line.contains("reason=\"fingerprint\"")),
+        "recorded at {git_ref}: the first boot did not use the snapshot for a reason other \
+         than the State's shape: {first}"
+    );
+    booted.stop().await;
+    let again = boot_current(&scratch.0, port, git_ref).await;
+    let second = event_log_boot(&again.log);
+    assert!(
+        second.contains("from_snapshot=true"),
+        "recorded at {git_ref}: the second boot did not load this build's snapshot: {second}"
+    );
+    again.stop().await;
+}
+
+/// The line in which a boot says how it read the event log.
+fn event_log_boot(log: &[String]) -> &str {
+    log.iter()
+        .find(|line| line.contains("event log boot"))
+        .unwrap_or_else(|| panic!("the boot says how it read the event log: {log:?}"))
+}
