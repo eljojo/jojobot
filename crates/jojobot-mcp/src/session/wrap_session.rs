@@ -52,6 +52,7 @@ impl Jojobot {
             let wrapped = turn.wrap(&bot, &story, &headline, day, &handed)?;
             Ok::<_, Refused>((wrapped, String::new()))
         };
+        jojobot_domain::request::a_wrap_is_awaited();
         let wrapped = self.decided(job, Some(caller.run.clone()), decide).await;
         let Wrapped {
             story,

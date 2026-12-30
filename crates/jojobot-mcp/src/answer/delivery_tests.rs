@@ -181,6 +181,70 @@ async fn a_write_that_lands_late_keeps_its_receipt() {
     written_once(&served(&handler, "recall", recall).await);
 }
 
+/// **A wrap that has begun answers its caller, however late.** Its receipt carries the only copy
+/// of the code that reopens the run, and the wrap retires the key the caller could ask with.
+#[tokio::test]
+async fn a_wrap_that_lands_late_still_hands_out_its_code() {
+    let gate = Arc::new(crate::memory::testing::ListingPause::default());
+    let world = crate::harness::Served::plain()
+        .over(crate::harness::HoldsTheNextCommit::wrapping(gate.clone()));
+    let handler = crate::harness::handler_on(&world);
+    crate::harness::make_bot(&handler, "otto").await;
+    let sid = crate::harness::booted(&handler, "otto").await;
+    served(&handler, "journal", json!({"entry": "started", "sid": sid})).await;
+    gate.arm();
+    let wrapping = {
+        let handler = handler.clone();
+        tokio::spawn(async move {
+            let args = json!({"story": "done for today", "sid": sid});
+            served(&handler, "wrap_session", args).await
+        })
+    };
+    gate.reached().await;
+    // Longer than a call waits for its answer.
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    gate.release();
+
+    let receipt = wrapping.await.expect("the wrap ran");
+    let code = receipt["wrap_code"].as_str().expect("the code of the wrap");
+    let reopened = crate::harness::boot_answering(&handler, "otto", code).await;
+    assert!(crate::harness::sid_of(&reopened).is_some(), "{reopened}");
+}
+
+/// **A wrap that waits behind another write ends as any write does.** It has not begun, so it
+/// is refused and the run stays open.
+#[tokio::test]
+async fn a_wrap_that_cannot_begin_in_time_writes_nothing() {
+    let gate = Arc::new(crate::memory::testing::ListingPause::default());
+    let world = crate::harness::Served::plain()
+        .over(crate::harness::HoldsTheNextCommit::wrapping(gate.clone()));
+    let handler = crate::harness::handler_on(&world);
+    crate::harness::make_bot(&handler, "otto").await;
+    let sid = crate::harness::booted(&handler, "otto").await;
+    served(&handler, "journal", json!({"entry": "started", "sid": sid})).await;
+    ensure(&handler, "person:alpha").await;
+    gate.arm();
+    let holding = {
+        let handler = handler.clone();
+        tokio::spawn(async move { replied(&handler, "capture", under_alpha()).await })
+    };
+    gate.reached().await;
+
+    let args = json!({"story": "done for today", "sid": sid});
+    let refused = replied(&handler, "wrap_session", args).await;
+    gate.release();
+    holding.await.expect("the capture ran");
+
+    assert!(refused["error"].is_object(), "{refused}");
+    let after = served(
+        &handler,
+        "journal",
+        json!({"entry": "still here", "sid": sid}),
+    )
+    .await;
+    assert!(after["wrap_code"].is_null(), "{after}");
+}
+
 /// **The answer to a run's first write is charged to the run.** The write opens
 /// the run's card, so the caller that was resolved before the verb has none.
 #[tokio::test]

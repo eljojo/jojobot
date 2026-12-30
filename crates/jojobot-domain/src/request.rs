@@ -184,6 +184,8 @@ tokio::task_local! {
     static CURRENT: Option<Arc<Scope>>;
     /// Whether a write of the call has begun, or false once none of them ever will.
     static BEGUN: Arc<OnceLock<bool>>;
+    /// Set by a wrap: its caller waits for the answer once the write has begun.
+    static AWAITED: Arc<OnceLock<()>>;
 }
 
 /// **What `call` answers, once its caller has waited no longer than it may.** A call that waits
@@ -193,7 +195,9 @@ pub async fn in_time<T: Send + 'static>(
     call: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, MemoryError> {
     let begun = Arc::new(OnceLock::new());
-    let mut call = Box::pin(BEGUN.scope(begun.clone(), call));
+    let awaited = Arc::new(OnceLock::new());
+    let call = BEGUN.scope(begun.clone(), call);
+    let mut call = Box::pin(AWAITED.scope(awaited.clone(), call));
     if let Ok(answer) = tokio::time::timeout(ANSWERED_WITHIN, &mut call).await {
         return Ok(answer);
     }
@@ -201,8 +205,19 @@ pub async fn in_time<T: Send + 'static>(
         let why = "the writes before this call did not end in time, so it did not begin";
         return Err(MemoryError::Store(why.into()));
     }
+    if awaited.get().is_some() {
+        return Ok(call.await);
+    }
     tokio::spawn(call);
     Err(MemoryError::Indeterminate)
+}
+
+/// **The wrap in flight answers its caller however late, once its write has begun.** Its receipt
+/// holds the only copy of the wrap code, and the wrap retires the key that could ask for it again.
+/// Only `wrap_session` says this. A wrap that has not begun ends as any call does.
+pub fn a_wrap_is_awaited() {
+    // Outside `in_time` nothing limits the wait.
+    let _ = AWAITED.try_with(|awaited| awaited.set(()));
 }
 
 /// Run `look`, a queued job that only reads, without it counting as the begun write of its

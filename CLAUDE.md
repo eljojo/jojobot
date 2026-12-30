@@ -25,6 +25,8 @@ refused changes nothing. When nobody knows whether the log took a write, the
 server ends and the next start reads the log. **A call waits six seconds at
 most**: one whose write has not begun writes nothing, and one whose write has
 begun is told that nobody knows yet how it ends, while the write goes on.
+The one exception is `wrap_session`: once its write has begun, its caller
+waits for the answer, which holds the only copy of the wrap code.
 **A read of the State cannot fail, and none falls back to the store**: until
 the server has ended, a read is answered from the State as it was before a
 write that has not landed. No read of a thing is refused for damage in the
