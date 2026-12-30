@@ -177,3 +177,24 @@ async fn what_a_browse_left_out_is_counted_the_same_on_every_page() {
         assert_eq!(answer["near_unplaced"], 4, "{answer}");
     }
 }
+
+#[tokio::test]
+async fn another_bots_runs_are_withheld_the_same_on_every_page() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    let runs = json!({"kind": "session"});
+    let before = s.call("recall", runs.clone()).await.json()["withheld"]
+        .as_u64()
+        .expect("a count");
+    s.add("bot:alpha", "Alpha").await;
+    let alpha = story.as_bot("bot:alpha").await;
+    alpha.add("thing:epsilon", "Epsilon").await;
+
+    let mut none_match = runs.clone();
+    none_match["fields"] = json!([{"key": "colour", "value": "green"}]);
+    for question in [runs, none_match] {
+        for answer in on_every_page(&s, question).await {
+            assert_eq!(answer["withheld"], before + 1, "{answer}");
+        }
+    }
+}
