@@ -64,6 +64,7 @@ Mail:
 - After the upgrade, the bot that stays also reads the old mail of a bot that merged into it earlier.
 - The bot that stays after a merge can now take the name of the merged bot. The mail of that bot stays in the box, and each letter shows who sent it.
 - A very full box names the oldest left-out ids that fit, and counts the rest.
+- A full box says that the mail left out was taken and is owed, and how to read it.
 - A read names unreadable mail also when it hands you other mail.
 - A reply to a note to the operator that you did not send is refused as an unknown id.
 - `read_message` with `history` shows the present name of the box on each step.
