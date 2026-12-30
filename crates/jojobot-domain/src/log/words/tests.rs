@@ -367,3 +367,28 @@ fn a_message_in_a_quiet_box_stands_before_one_that_says_the_same_in_a_full_box()
         .collect();
     assert_eq!(found, ["m2", "m1"], "{found:?}");
 }
+
+/// A search with a kind and no word scores a hit by its class too. Here things are fewer than
+/// claims, so they come first.
+#[test]
+fn a_search_of_one_kind_with_no_word_puts_the_things_before_their_claims() {
+    let held = telling(
+        &["person:alpha", "person:beta"],
+        1,
+        &["one", "two", "three", "four", "five"],
+    );
+    let index = Index::default();
+    let (words, _) = index.at(&held);
+    let query = SearchQuery {
+        kind: Some(EntityKind::PERSON),
+        ..SearchQuery::default()
+    };
+    let page = words.page(&held, &query).expect("the search answers");
+    let things: Vec<_> = page
+        .hits
+        .iter()
+        .take(2)
+        .map(|hit| matches!(hit.found, Found::Thing(_)))
+        .collect();
+    assert_eq!(things, [true, true], "{:?}", page.hits);
+}

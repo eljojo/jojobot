@@ -74,16 +74,15 @@ impl Words {
         Ok(RankedPage { hits, total })
     }
 
-    /// **The score of a text in a search that has no word**: mail, then a page, then a claim,
-    /// then a thing. The score ranks before the day, so a claim's day does not put it ahead of
-    /// a page.
+    /// **The score of a text in a search that has no word**: mail first, then the rarity of the
+    /// text's class, as in a search for words. A line of a run is last. The score ranks before
+    /// the day, so a claim's day does not decide between two classes.
     fn without_words(&self, number: u32) -> f32 {
-        match self.key(number) {
-            Key::Page(_) => 3.0,
-            Key::Claim(_) => 2.0,
-            Key::Thing(_) => 1.0,
-            Key::Letter(_) => 4.0,
+        let key = self.key(number);
+        match key {
+            Key::Letter(_) => f32::MAX,
             Key::Beat(..) => 0.0,
+            Key::Thing(_) | Key::Page(_) | Key::Claim(_) => self.rarity(self.classes[class(key)]),
         }
     }
 
