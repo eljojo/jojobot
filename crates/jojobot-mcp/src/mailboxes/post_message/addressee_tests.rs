@@ -118,3 +118,33 @@ async fn posting_to_a_name_nothing_answers_to_names_a_move_that_works() {
         );
     }
 }
+
+/// **A reply tells a bot nothing about mail of the operator that the bot did not send.** A
+/// reply to such a message is refused as a reply to no message is. The bot that sent it may
+/// still reply to it.
+#[tokio::test]
+async fn a_reply_to_another_bots_note_to_the_operator_is_refused_as_an_unknown_id_is() {
+    let jojobot = mailbox_handler();
+    let writer = owning(&jojobot, "alpha").await;
+    let other = owning(&jojobot, "beta").await;
+    let person = a_persons_box(&jojobot, "sigma").await;
+    let post = |sid: &str, to: &str, answered: Option<&str>| {
+        let jojobot = jojobot.clone();
+        let args = json!({"to": to, "sid": sid, "body": "the kiln is warm",
+            "in_reply_to": answered});
+        async move { json_of(&jojobot.call("post_message", args).await.expect("answered")) }
+    };
+    let note = post(&writer, &person, None).await;
+    let id = note["id"].as_str().expect("the note landed").to_string();
+
+    let unknown = post(&other, "alpha", Some("0000000000000000")).await;
+    let hidden = post(&other, "alpha", Some(&id)).await;
+    assert_eq!(unknown["status"], "blocked", "{unknown}");
+    assert_eq!(
+        hidden.to_string().replace(&id, "0000000000000000"),
+        unknown.to_string(),
+    );
+
+    let own = post(&writer, &person, Some(&id)).await;
+    assert_eq!(own["in_reply_to"], id.as_str(), "{own}");
+}

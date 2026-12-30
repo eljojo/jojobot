@@ -429,6 +429,14 @@ impl<'a> Post<'a> {
                 return Err(no_such_message(answered));
             }
         }
+        // A note to a person is told to its sender alone: to another it is no message.
+        if let Some(answered) = &new.in_reply_to
+            && let Some(held) = self.mail.letter(answered)
+            && self.is(self.owner_of(held), EntityKind::PERSON)
+            && self.author(held) != sender
+        {
+            return Err(no_such_message(answered));
+        }
         new.supersedes
             .as_ref()
             .map(|old| self.replaces(old, to, &sender))
