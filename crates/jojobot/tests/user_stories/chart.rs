@@ -212,6 +212,50 @@ async fn the_chart_is_guarded_the_same_through_a_merge() {
     s.wrap("tried the other doors to the chart").await;
 }
 
+/// **The right to merge a bot is not the right to place one.** The bot that
+/// heads the chart may merge both bots here, and the manager that the
+/// duplicate carries does not sit below it, so the merge is refused for the
+/// chart and writes nothing.
+#[tokio::test]
+async fn a_bot_that_may_merge_two_bots_is_still_held_to_who_may_place_the_survivor() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    for (handle, name) in [
+        ("bot:sigma", "Sigma"),
+        ("bot:omega", "Omega"),
+        ("bot:epsilon", "Epsilon"),
+        ("bot:psi", "Psi"),
+    ] {
+        s.add(handle, name).await;
+    }
+    // Sigma heads the chart: the assistant reports to it.
+    let sigma = story.as_bot("bot:sigma").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    assistant
+        .call("capture", reporting_to("bot:assistant", "bot:sigma"))
+        .await;
+    // Epsilon reports to omega, which sigma is not above.
+    assistant
+        .call("capture", reporting_to("bot:epsilon", "bot:omega"))
+        .await;
+
+    sigma
+        .refused(
+            "merge_entities",
+            json!({"duplicate": "bot:epsilon", "survivor": "bot:psi",
+                   "reason": "the same bot, filed twice"}),
+        )
+        .await
+        .says("MergeCarriesGuardedKeys")
+        .says("reports_to");
+    s.call("recall", json!({"subject": "bot:psi"}))
+        .await
+        .never_says("\"reports_to\":\"bot:omega\"");
+    s.call("recall", json!({"subject": "bot:epsilon"}))
+        .await
+        .never_says("\"status\":\"merged\"");
+}
+
 /// **A key a bot cannot write about itself is refused in the settings of an
 /// update, as it is in a capture.** The settings of `update_entity` become a
 /// claim about the thing, and a key that binds the thing is judged by the same
