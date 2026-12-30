@@ -1569,3 +1569,22 @@ fn memory_latency_turns_the_recorded_read_regression_red() {
         assert!(said.contains(percentiles), "{said}");
     }
 }
+
+/// **The day's log is uploaded to the disk of the live server, so it is cut.**
+/// Its beginning and its end stay, and the verdict is read from it whole.
+#[test]
+fn memory_day_keeps_the_ends_of_a_log_that_is_over_its_limit() {
+    let dir = bundle(&format!(
+        "echo first-line; yes 'a line the server logged during the day' | head -n 800000; \
+         echo last-line; {PASSED}"
+    ));
+    let out = run(&dir, "60");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    let kept = fs::read_to_string(dir.join("target/bar/memory.log")).unwrap();
+    assert!(kept.len() <= 10_000_000, "{}", kept.len());
+    for needle in ["first-line", "last-line", "test result: ok.", "cut:"] {
+        assert!(kept.contains(needle), "{needle}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

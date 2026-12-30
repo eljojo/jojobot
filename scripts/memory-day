@@ -183,6 +183,25 @@ def comparison(lines):
     return f"store sized to production's bytes read {day}"
 
 
+# The log is uploaded to the disk of the live server.
+MOST_LOG_BYTES = 10_000_000
+LOG_BEGINNING_BYTES = 1_000_000
+LOG_END_BYTES = 8_000_000
+
+
+def cut_to_its_ends(log):
+    """Keep the beginning and the end of a log that is over its limit."""
+    size = log.stat().st_size
+    if size <= MOST_LOG_BYTES:
+        return
+    with log.open("rb") as whole:
+        beginning = whole.read(LOG_BEGINNING_BYTES)
+        whole.seek(size - LOG_END_BYTES)
+        end = whole.read()
+    dropped = size - len(beginning) - len(end)
+    log.write_bytes(beginning + f"\ncut: {dropped} bytes of the log are not kept\n".encode() + end)
+
+
 def main():
     BAR.mkdir(parents=True, exist_ok=True)
     log = BAR / "memory.log"
@@ -201,6 +220,7 @@ def main():
             code = 124
     wall = round(time.monotonic() - began)
     text = log.read_text(errors="replace")
+    cut_to_its_ends(log)
     # What the case measured, in the job's own log: the rest is in memory.log.
     lines = report_lines(measures, start)
     for line in lines:
