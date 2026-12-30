@@ -11,6 +11,7 @@ Release 9.3.7 rebuilds the inside of jojobot and keeps every feature. Each line 
 Reading and search:
 - Every read answers, also over damaged data. An answer has no `unreadable` list any more.
 - A thing whose merges lead back to where they began carries `merge_loop`, on every read of it and of its claims.
+- After two things merge, a search for a nickname of the merged one finds the one that stayed, also when it took the old name.
 - A `search` with no words and `include_mail` puts mail first, newest first.
 - Search hits of equal score come in one fixed order, and claims of one thing by their numbers.
 - A `search` with no `sid`, or one narrowed to claims, types or kinds, says that it searched no past run.
@@ -46,11 +47,15 @@ Bots and roles:
 - To merge a bot you need the right to archive it and the bot that stays.
 - The settings record cannot be renamed, moved, merged or archived.
 - The chart decides which bot may archive or restore a bot.
+- A handle that a bot has had is not given to anything else. The bot itself may take it back.
+- `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
+- A thing is not given another kind, or merged, to get around who may write it. The refusal names who may.
 - The thought of an archived bot no longer holds the ceilings of a thread.
 
 Mail:
 - The bot that stays after a merge reads and lists the mail that the merged bot sent.
 - After the upgrade, the bot that stays also reads the old mail of a bot that merged into it earlier.
+- When the bot that stays takes the name of the merged bot, the mail of the merged bot stays in the box, and each letter shows who sent it.
 - A post to a former handle of a bot is refused.
 - A post to a bot in a merge loop is refused.
 - A very full box names the oldest left-out ids that fit, and counts the rest.
@@ -63,6 +68,7 @@ Apps and the web:
 - An app call whose body is not an object is refused.
 
 For the operator:
+- An app cannot be granted a key that only jojobot writes, and the server does not start with such a grant.
 - A start needs a store that release 9.3.6 has started over.
 - A start that finds a missing log batch stops and names the positions.
 - The server exits when its store process ends, so that the service manager starts both again.
