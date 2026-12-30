@@ -21,7 +21,6 @@ Reading and search:
 - `list_runs` and the board show the runs of a bot that merged into yours.
 - A `recall` with `built_on` lists the claims oldest first.
 - The search page on the web says how many hits lie past the ones that it lists.
-- A read of history offers no `related` things.
 - `list_runs` shows `calls: 1` and `refused: 0` for a run that started again and wrote nothing.
 - A history of a claim, of a key or of a thing reads in parts, newest first. `not_shown` names how to read on.
 - Which objects come back as `unchanged since served` is not the same as before.

@@ -46,6 +46,33 @@ async fn a_read_of_the_fair_offers_the_college_until_the_fair_points_at_it() {
         .never_says("\"id\":\"org:quahog-community-college\"");
 }
 
+/// **A history read of one thing offers what a read of it offers.** The read of a
+/// claim by its address alone names no thing and offers nothing.
+#[tokio::test]
+async fn a_history_read_of_one_thing_offers_what_shares_its_words() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let claims = things(
+        &s,
+        &[
+            ("thing:alpha", "quuxwort"),
+            ("thing:gamma", "quuxwort again"),
+        ],
+    )
+    .await;
+    for asked in [
+        serde_json::json!({"subject": "thing:alpha", "history": "state"}),
+        serde_json::json!({"subject": "thing:alpha", "history_record": claims[0]}),
+    ] {
+        let read = s.call("recall", asked.clone()).await.json();
+        assert_eq!(read["related"][0]["id"], "thing:gamma", "{asked}: {read}");
+    }
+    let read = s
+        .call("recall", serde_json::json!({"history_record": claims[0]}))
+        .await
+        .json();
+    assert!(read["related"].is_null(), "{read}");
+}
+
 /// **A claim that is no longer current still joins the two things it linked.**
 #[tokio::test]
 async fn a_thing_that_an_archived_claim_points_from_is_not_offered() {

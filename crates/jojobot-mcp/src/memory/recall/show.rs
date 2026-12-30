@@ -136,12 +136,10 @@ impl<'s> Show<'s> {
             Some(name) => now.just(&now.thing(name)?),
             None => now.pick(select)?,
         })?;
-        // `related` belongs to the read of one thing by its handle: a walk and a view ask
-        // something else.
-        let reads_now = self.named.is_some()
-            && self.query.history.is_none()
-            && self.query.follow.is_none()
-            && self.args.view.is_none();
+        // `related` belongs to the read of one thing by its handle, its history included: a walk
+        // and a view ask something else.
+        let reads_now =
+            self.args.subject.is_some() && self.query.follow.is_none() && self.args.view.is_none();
         if reads_now && !parts.shown.is_empty() {
             put_related(now, &mut parts);
         }
