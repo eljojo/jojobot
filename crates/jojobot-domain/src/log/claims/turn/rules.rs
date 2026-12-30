@@ -212,7 +212,8 @@ impl Rules<'_> {
         }
         let (held, quiet) = (was.all_shown(&room.live), room.quiet.len());
         let edit = laid.before.is_some();
-        Err(memory::room_is_full(&laid.handle, held, room.limit, quiet, edit).into())
+        let borrow = laid.patch.borrow;
+        Err(memory::room_is_full(&laid.handle, held, room.limit, quiet, edit, borrow).into())
     }
 
     /// The archive of the thought at `address`, when the room holds it and it holds no key that

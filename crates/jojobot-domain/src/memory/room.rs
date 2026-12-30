@@ -45,6 +45,7 @@ pub fn room_is_full(
     capacity: usize,
     aged_out: usize,
     edit: bool,
+    borrow: bool,
 ) -> Box<Declined> {
     let (live, archive) = (room.len(), room.len() + 1 - capacity);
     let must = edit || live > capacity;
@@ -54,7 +55,7 @@ pub fn room_is_full(
                   (why it no longer earns its slot), or let this one go unwritten for now."
             .to_string(),
     };
-    if !edit && live > capacity {
+    if borrow && !edit && live > capacity {
         way += " A borrow is not on offer while the room is over its capacity.";
     }
     way += match (edit, live == capacity) {

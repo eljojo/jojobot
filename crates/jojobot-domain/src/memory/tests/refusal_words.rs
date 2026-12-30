@@ -55,7 +55,7 @@ fn a_thought_over_its_cap_is_told_to_move_its_substance() {
 /// size nought has nothing to give up, so it is told that its capacity has to move first.
 #[test]
 fn a_full_room_names_the_moves_that_work_in_it() {
-    let said = |live: usize, capacity, edit| {
+    let said = |live: usize, capacity, edit, borrow| {
         let gamma = handle("bot:gamma");
         let thought = build_fact(
             FactId("f1".into()),
@@ -63,14 +63,15 @@ fn a_full_room_names_the_moves_that_work_in_it() {
             "a thought",
             jiff::civil::date(2026, 4, 10),
         );
-        let refused = room_is_full(&gamma, vec![thought; live], capacity, 0, edit);
+        let refused = room_is_full(&gamma, vec![thought; live], capacity, 0, edit, borrow);
         MemoryError::from(refused).to_string()
     };
-    //   (live, capacity, an edit, what it says, what it does not)
+    //   (live, capacity, an edit, a borrow sent, what it says, what it does not)
     let rows = [
         (
             3,
             3,
+            false,
             false,
             &["deliberate", "drop", "borrow", "go unwritten"][..],
             &["Archive"][..],
@@ -79,6 +80,15 @@ fn a_full_room_names_the_moves_that_work_in_it() {
             4,
             3,
             false,
+            false,
+            &["deliberate", "Archive 2"],
+            &["borrow", "naming drop"],
+        ),
+        (
+            4,
+            3,
+            false,
+            true,
             &["deliberate", "Archive 2", "borrow is not on offer"],
             &["borrow: true", "naming drop"],
         ),
@@ -86,6 +96,7 @@ fn a_full_room_names_the_moves_that_work_in_it() {
             3,
             3,
             true,
+            false,
             &["deliberate", "Archive 1", "through capture"],
             &["naming drop"],
         ),
@@ -93,12 +104,13 @@ fn a_full_room_names_the_moves_that_work_in_it() {
             0,
             0,
             false,
+            false,
             &["thought_capacity above 0"],
             &["deliberate", "naming drop"],
         ),
     ];
-    for (live, capacity, edit, says, never) in rows {
-        let said = said(live, capacity, edit);
+    for (live, capacity, edit, borrow, says, never) in rows {
+        let said = said(live, capacity, edit, borrow);
         for word in says {
             assert!(said.contains(word), "{live} of {capacity}, {word}: {said}");
         }
