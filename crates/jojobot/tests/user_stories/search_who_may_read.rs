@@ -54,7 +54,6 @@ async fn a_message_to_the_operator_is_found_by_nobody() {
                "sets": {"operator": "person:milhouse"}}),
     )
     .await;
-    story.permit_operator_posts("bot:otto").await;
     post(&otto, "person:milhouse", "the kiln is cold").await;
     let assistant = story.as_bot("bot:assistant").await;
     otto.add("bot:omega", "Omega").await;

@@ -209,7 +209,6 @@ async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
                "sets": {"operator": "person:milhouse"}}),
     )
     .await;
-    story.permit_operator_posts("bot:otto").await;
     s.call(
         "post_message",
         json!({"to": "person:milhouse", "body": "for you alone"}),

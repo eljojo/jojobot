@@ -68,6 +68,19 @@ async fn a_bot_asking_by_id_for_a_message_above_it_is_given_nothing_of_it() {
         .says("wiggum");
 }
 
+/// Only the head of the chart says who may post: a bot under it can neither write the list
+/// nor blank it.
+async fn may_not_change_who_posts(bot: &Session) {
+    for posters in ["bot:marge", ""] {
+        bot.refused(
+            "capture",
+            json!({"subject": "topic:instance", "content": "who may post to the operator",
+                   "sets": {"operator_posters": posters}}),
+        )
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn the_operators_record_says_who_may_post_to_the_operator() {
     let (story, s) = Story::begin_without_posting_permission("bot:otto").await;
@@ -79,7 +92,34 @@ async fn the_operators_record_says_who_may_post_to_the_operator() {
     let marge = story.as_bot("bot:marge").await;
 
     // ── no list: the head of the chart, and nobody else ─────────────────────
-    may_not_page(&marge, "person:lisa").await;
+    may_not_change_who_posts(&marge).await;
+    let refused = marge
+        .refused(
+            "post_message",
+            json!({"to": "person:lisa", "body": "kilnreport"}),
+        )
+        .await
+        .json();
+    assert_eq!(refused["wrote"], false, "{refused}");
+    assert_eq!(
+        refused["refusal_code"], "OperatorPostNotAllowed",
+        "{refused}"
+    );
+    assert!(
+        refused["how_to_proceed"]
+            .as_str()
+            .is_some_and(|how| how.contains("bot:otto")),
+        "the refusal names the manager: {refused}"
+    );
+    // ── the report goes through the manager, who gets it ────────────────────
+    let report = marge.post("bot:otto", "Kiln", "kilnreport").await;
+    let inbox = s.call("read_mailbox", json!({})).await.json();
+    assert!(
+        inbox["messages"].as_array().is_some_and(|messages| messages
+            .iter()
+            .any(|message| message["id"] == report && message["body"] == "kilnreport")),
+        "{inbox}"
+    );
     may_not_page(&s, "person:lisa").await;
     head.post("person:lisa", "from the head", "kilnreport")
         .await;
@@ -91,17 +131,23 @@ async fn the_operators_record_says_who_may_post_to_the_operator() {
         .post("person:lisa", "from the listed", "kilnreport")
         .await;
     may_not_page(&head, "person:lisa").await;
+    story.page("person:lisa").await.says("from the listed");
 
     // ── taken off the list: refused on the next call ────────────────────────
     s.add("bot:sigma", "Sigma").await;
     story.permit_operator_posts("bot:sigma").await;
+    may_not_change_who_posts(&marge).await;
     may_not_page(&marge, "person:lisa").await;
+    let sigma = story.as_bot("bot:sigma").await;
+    sigma
+        .post("person:lisa", "the list stands", "kilnreport")
+        .await;
 
     // ── an empty list: nobody ───────────────────────────────────────────────
     on_the_instance(&head, json!({"operator_posters": ""})).await;
     may_not_page(&head, "person:lisa").await;
     may_not_page(&marge, "person:lisa").await;
-    assert_eq!(story.mail_held_by("person:lisa").await, (2, 0, 0));
+    assert_eq!(story.mail_held_by("person:lisa").await, (3, 0, 0));
 }
 
 #[tokio::test]

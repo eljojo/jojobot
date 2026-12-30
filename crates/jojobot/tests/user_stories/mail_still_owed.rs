@@ -176,7 +176,7 @@ async fn mail_from_another_run_says_whether_that_run_has_ended() {
 /// The first post to the operator teaches how to quote them, once in a run.
 #[tokio::test]
 async fn the_first_post_to_the_operator_teaches_quoting_once() {
-    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    let (_story, otto) = Story::begin_with_session("bot:otto").await;
     otto.add("person:lisa", "Lisa").await;
     otto.event_with(
         "topic:instance",
@@ -186,7 +186,6 @@ async fn the_first_post_to_the_operator_teaches_quoting_once() {
     )
     .await;
     otto.add("bot:gamma", "Gamma").await;
-    story.permit_operator_posts("bot:otto").await;
 
     let to_a_bot = otto
         .call("post_message", json!({"to": "gamma", "body": "Room four."}))

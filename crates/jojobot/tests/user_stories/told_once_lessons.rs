@@ -172,7 +172,6 @@ async fn force_past_the_guard(who: &Session, kind: &str, handle: &str, name: &st
 #[tokio::test]
 async fn how_to_quote_the_operator_is_told_on_the_first_post_to_the_operator() {
     let (story, setup) = Story::begin_with_session("bot:otto").await;
-    story.permit_operator_posts("bot:otto").await;
     setup.add("bot:gamma", "Gamma").await;
     setup.names_lisa_the_operator().await;
     let s = story.as_bot("bot:otto").await;

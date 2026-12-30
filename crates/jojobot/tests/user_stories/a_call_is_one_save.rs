@@ -710,7 +710,6 @@ async fn an_entity_edit_that_ends_what_is_owed_is_written_whole_by_sending_it_ag
 async fn a_call_whose_save_failed_wrote_nothing_and_lands_whole_when_sent_again() {
     let (story, s) = Story::begin_with_session("bot:gamma").await;
     s.names_lisa_the_operator().await;
-    story.permit_operator_posts("bot:gamma").await;
     s.add("bot:delta", "Delta").await;
     s.add("topic:flea", "Flea").await;
     s.numbers_its_members("topic:flea").await;

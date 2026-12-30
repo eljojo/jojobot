@@ -90,7 +90,7 @@ async fn push_outbox(window: Option<&str>) {
         .must(
             "capture",
             json!({"subject": "topic:instance", "content": "who the operator is",
-                   "provenance": "testimony", "sets": {"operator": "person:ned-flanders", "operator_posters": "bot:assistant"},
+                   "provenance": "testimony", "sets": {"operator": "person:ned-flanders"},
                    "sid": sid}),
         )
         .await
