@@ -589,9 +589,85 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
 }
 
 /// What `restored` says of the snapshot the log holds now: none when it is used.
+/// **A log that ends before its own snapshot refuses the start**, and keeps the snapshot: a
+/// restore from a backup of the log leaves the newer snapshot beside it. A snapshot of another
+/// shape is a snapshot all the same. A snapshot of another generation of the log says nothing
+/// about where this one ended, so the start reads the log as it does for any snapshot it skips.
+#[tokio::test]
+async fn a_log_shorter_than_its_snapshot_refuses_the_start_and_keeps_the_snapshot() {
+    let _counting = FINGERPRINT_SKIPS.lock().await;
+    let longer = InMemoryLog::default();
+    prefix(&longer, "homer").await;
+    tail(&longer).await;
+    let covered = take_snapshot(&longer, jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .unwrap();
+    let held = longer.load_snapshot().await.unwrap().unwrap();
+    let validity = longer.validity().await.unwrap();
+    let shorter = InMemoryLog::default();
+    prefix(&shorter, "homer").await;
+    let end = boot(&shorter).await.unwrap().0.position;
+    assert!(end < covered);
+
+    type Break = fn(&mut ValidatedSnapshot, &mut Validity);
+    let table: [(&str, Break, bool); 7] = [
+        ("as taken", |_, _| {}, true),
+        (
+            "another shape",
+            |snapshot, _| snapshot.projection_version ^= 1,
+            true,
+        ),
+        (
+            "another format",
+            |snapshot, _| snapshot.snapshot_format_version += 1,
+            true,
+        ),
+        ("damaged", |snapshot, _| snapshot.blob[0] ^= 1, true),
+        (
+            "another log",
+            |snapshot, _| snapshot.log_identity.push('x'),
+            false,
+        ),
+        (
+            "another epoch",
+            |_, validity| validity.representation_epoch += 1,
+            false,
+        ),
+        (
+            "erased",
+            |_, validity| {
+                validity.erasure_epoch += 1;
+                validity.earliest_affected_position = Some(Position(1));
+            },
+            false,
+        ),
+    ];
+    for (row, broken, refuses) in table {
+        let (mut snapshot, mut validity) = (held.clone(), validity.clone());
+        broken(&mut snapshot, &mut validity);
+        shorter.set_validity(validity);
+        shorter.replace_snapshot(Some(snapshot.clone()));
+        let started = boot(&shorter).await;
+        let kept = shorter.load_snapshot().await.unwrap();
+        if !refuses {
+            assert_eq!(started.unwrap().0.position, end, "{row} starts");
+            continue;
+        }
+        let Err(LogError::Store(why)) = started else {
+            panic!("{row}: a shortened log started");
+        };
+        for position in [end, covered] {
+            let said = format!("position {}", position.0);
+            assert!(why.contains(&said), "{row}: {why}");
+        }
+        assert_eq!(kept, Some(snapshot), "{row}: the snapshot is kept");
+    }
+}
+
 async fn reason_of(log: &InMemoryLog) -> Option<Skip> {
     let validity = log.validity().await.unwrap();
-    restored(log, &validity).await.unwrap().err()
+    let held = log.load_snapshot().await.unwrap();
+    restored(log, &validity, held.as_ref()).await.unwrap().err()
 }
 
 /// **A snapshot of a State that holds a declaration of a retired kind is read
@@ -638,7 +714,8 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
         .await
         .expect("a snapshot of the State is published");
     let validity = log.validity().await.unwrap();
-    let restored = restored(&log, &validity)
+    let held = log.load_snapshot().await.unwrap();
+    let restored = restored(&log, &validity, held.as_ref())
         .await
         .unwrap()
         .expect("the snapshot is used");
@@ -987,12 +1064,16 @@ async fn the_boundary_check_asks_for_a_checksum_and_reads_no_member() {
     assert_ne!(good.covered_position, Position(0));
     let log = ChecksumsOnly(log);
     let validity = log.validity().await.unwrap();
-    assert_eq!(restored(&log, &validity).await.unwrap().err(), None);
+    let held = Some(good.clone());
+    let skipped = restored(&log, &validity, held.as_ref()).await.unwrap();
+    assert_eq!(skipped.err(), None);
     let mut untied = good;
     untied.batch_checksum[0] ^= 1;
-    log.0.replace_snapshot(Some(untied));
     assert_eq!(
-        restored(&log, &validity).await.unwrap().err(),
+        restored(&log, &validity, Some(&untied))
+            .await
+            .unwrap()
+            .err(),
         Some(Skip::Boundary)
     );
 }

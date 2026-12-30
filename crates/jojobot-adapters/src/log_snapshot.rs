@@ -138,6 +138,23 @@ pub(crate) fn is_this_builds(snapshot: &ValidatedSnapshot) -> bool {
     snapshot.projection_version == PROJECTION_FINGERPRINT
 }
 
+/// Whether an erasure since `snapshot` was taken reaches what it covers.
+fn erasure_reaches(snapshot: &ValidatedSnapshot, validity: &Validity) -> bool {
+    let erased_after = snapshot.erasure_epoch < validity.erasure_epoch
+        && validity
+            .earliest_affected_position
+            .is_some_and(|first| snapshot.covered_position < first);
+    snapshot.erasure_epoch != validity.erasure_epoch && !erased_after
+}
+
+/// **Whether the positions of `snapshot` are positions of this log**, whatever shape it has and
+/// whether or not its blob reads.
+fn counts_this_log(snapshot: &ValidatedSnapshot, validity: &Validity) -> bool {
+    snapshot.log_identity == validity.log_identity
+        && snapshot.representation_epoch == validity.representation_epoch
+        && !erasure_reaches(snapshot, validity)
+}
+
 /// **The reason `snapshot` cannot be used against `validity`**, or none when it
 /// can. The checks run in a fixed order, so one defect has one name.
 fn refusal(snapshot: &ValidatedSnapshot, validity: &Validity) -> Option<Skip> {
@@ -154,11 +171,7 @@ fn refusal(snapshot: &ValidatedSnapshot, validity: &Validity) -> Option<Skip> {
     if snapshot.representation_epoch != validity.representation_epoch {
         return Some(Skip::Epoch);
     }
-    let erased_after = snapshot.erasure_epoch < validity.erasure_epoch
-        && validity
-            .earliest_affected_position
-            .is_some_and(|first| snapshot.covered_position < first);
-    if snapshot.erasure_epoch != validity.erasure_epoch && !erased_after {
+    if erasure_reaches(snapshot, validity) {
         return Some(Skip::Erasure);
     }
     if snapshot.serialized_length != snapshot.blob.len() as u64 {
@@ -174,11 +187,12 @@ fn refusal(snapshot: &ValidatedSnapshot, validity: &Validity) -> Option<Skip> {
 async fn restored(
     log: &dyn LogStore,
     validity: &Validity,
+    held: Option<&ValidatedSnapshot>,
 ) -> Result<Result<(Memory, [u8; 32]), Skip>, LogError> {
-    let Some(snapshot) = log.load_snapshot().await? else {
+    let Some(snapshot) = held else {
         return Ok(Err(Skip::NoneHeld));
     };
-    if let Some(skip) = refusal(&snapshot, validity) {
+    if let Some(skip) = refusal(snapshot, validity) {
         return Ok(Err(skip));
     }
     // One bounded read of a checksum ties the snapshot to a completed batch. It does
@@ -204,10 +218,14 @@ async fn restored(
 /// **The memory a start serves**, and the last event the newest snapshot holds. It is the
 /// snapshot the log holds and the events after it, or the whole log when that snapshot cannot be
 /// used, which is said and counted. A start that read the whole log leaves a snapshot.
+///
+/// **A log that ends before its snapshot refuses the start**, and the snapshot is kept: the log
+/// lost events, and a new snapshot would remove what still holds them.
 pub async fn boot(log: &dyn LogStore) -> Result<(Memory, Position), LogError> {
     let began = std::time::Instant::now();
     let validity = log.validity().await?;
-    let (mut memory, mut checksum, skip) = match restored(log, &validity).await? {
+    let held = log.load_snapshot().await?;
+    let (mut memory, mut checksum, skip) = match restored(log, &validity, held.as_ref()).await? {
         Ok((memory, checksum)) => (memory, checksum, None),
         Err(skip) => (Memory::default(), [0; 32], Some(skip)),
     };
@@ -224,6 +242,15 @@ pub async fn boot(log: &dyn LogStore) -> Result<(Memory, Position), LogError> {
         for batch in &batches {
             crate::writer::read_into(&mut memory, batch).map_err(LogError::Store)?;
         }
+    }
+    if let Some(held) = held.filter(|held| counts_this_log(held, &validity))
+        && held.covered_position > memory.position
+    {
+        return Err(LogError::Store(format!(
+            "the log ends at position {} and its snapshot covers position {}: the log lost \
+             events, so the start is refused and the snapshot is kept",
+            memory.position.0, held.covered_position.0
+        )));
     }
     memory.refresh_working_on_writers();
     if let Some(skip) = skip {

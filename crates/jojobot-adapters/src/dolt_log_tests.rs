@@ -354,6 +354,49 @@ async fn put(pool: &MySqlPool, snapshot: &ValidatedSnapshot) {
     tx.commit().await.unwrap();
 }
 
+/// **A store whose log was put back to an earlier end refuses the start**, and the snapshot of
+/// the longer log stays in the store.
+#[tokio::test]
+async fn a_store_with_a_shortened_log_refuses_the_start_and_keeps_its_snapshot() {
+    let (_scratch, mut server, pool, log) = fixture().await;
+    for head in [0, 1] {
+        let lesson = jojobot_domain::log::projection::Member::Teaching(
+            jojobot_domain::teaching::events::TeachingEvent::Recorded {
+                run: jojobot_domain::log::RunId("homer".into()),
+                domain: format!("claims-{head}"),
+                taught_at: jiff::Timestamp::UNIX_EPOCH,
+            },
+        );
+        let next = batch(
+            &format!("lesson-{head}"),
+            head,
+            &[&crate::codec::encode(&lesson)],
+        );
+        appended(&log, Position(head), &next).await;
+    }
+    crate::log_snapshot::take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .unwrap();
+    let held = log.load_snapshot().await.unwrap();
+    drop(log);
+    sqlx::query("DELETE FROM event_log WHERE last_position = 2 AND first_position IS NOT NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let started = crate::writer::Writer::over(&pool).await;
+    let Err(LogError::Store(why)) = started else {
+        panic!("a shortened log started");
+    };
+    assert!(
+        why.contains("position 1") && why.contains("position 2"),
+        "{why}"
+    );
+    let log = DoltLog::open(pool.clone()).await.unwrap();
+    assert_eq!(log.load_snapshot().await.unwrap(), held);
+    server.stop().await;
+}
+
 /// A store that accepts a connection and never answers it, so a connection
 /// that is opened waits for the whole of its time.
 async fn a_store_that_never_answers() -> (MySqlPool, tokio::task::JoinHandle<()>) {
