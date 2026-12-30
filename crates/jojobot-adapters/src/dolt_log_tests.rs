@@ -361,6 +361,18 @@ async fn put(pool: &MySqlPool, snapshot: &ValidatedSnapshot) {
 /// the longer log stays in the store.
 #[tokio::test]
 async fn a_store_with_a_shortened_log_refuses_the_start_and_keeps_its_snapshot() {
+    a_shortened_log_refuses(None).await;
+}
+
+/// **A snapshot row that cannot be decoded still says how far its log went**, so a shortened log
+/// refuses the start and does not replace it.
+#[tokio::test]
+async fn a_shortened_log_keeps_a_snapshot_whose_row_does_not_decode() {
+    a_shortened_log_refuses(Some("UPDATE log_snapshot SET created_at = 'yesterday'")).await;
+}
+
+/// A log of two batches under a snapshot of both, put back to one batch and damaged by `damage`.
+async fn a_shortened_log_refuses(damage: Option<&'static str>) {
     let (_scratch, mut server, pool, log) = fixture().await;
     for head in [0, 1] {
         let lesson = jojobot_domain::log::projection::Member::Teaching(
@@ -386,17 +398,26 @@ async fn a_store_with_a_shortened_log_refuses_the_start_and_keeps_its_snapshot()
         .execute(&pool)
         .await
         .unwrap();
+    if let Some(damage) = damage {
+        sqlx::query(damage).execute(&pool).await.unwrap();
+    }
 
     let started = crate::writer::Writer::over(&pool).await;
     let Err(LogError::Store(why)) = started else {
         panic!("a shortened log started");
     };
     assert!(
-        why.contains("position 1") && why.contains("position 2"),
+        why.contains("position 1") && why.contains("position 2") && why.contains("restore"),
         "{why}"
     );
-    let log = DoltLog::open(pool.clone()).await.unwrap();
-    assert_eq!(log.load_snapshot().await.unwrap(), held);
+    let kept: (i64, String) =
+        sqlx::query_as("SELECT CAST(covered_position AS SIGNED), created_at FROM log_snapshot")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let held = held.expect("a snapshot was taken");
+    let stamp = damage.map_or(held.created_at.to_string(), |_| "yesterday".to_string());
+    assert_eq!(kept, (2, stamp));
     server.stop().await;
 }
 

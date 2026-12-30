@@ -525,7 +525,7 @@ impl LogStore for DoltLog {
         Ok(row.map(|row| {
             decode_snapshot(&row).unwrap_or_else(|error| {
                 tracing::warn!(%error, "a stored snapshot cannot be decoded; it is not used");
-                unreadable_snapshot()
+                unreadable_snapshot(&row)
             })
         }))
     }
@@ -542,15 +542,16 @@ impl LogStore for DoltLog {
 }
 
 /// **What a snapshot nobody can decode stands for.** Format 0 is no format any
-/// build reads, so the boot refuses it by name and nothing else of it is looked at.
-fn unreadable_snapshot() -> ValidatedSnapshot {
+/// build reads, so the boot refuses it by name and does not use it. It keeps which log the row
+/// counts and how far, so a log that ends before it still refuses the start.
+fn unreadable_snapshot(row: &sqlx::mysql::MySqlRow) -> ValidatedSnapshot {
     ValidatedSnapshot {
         snapshot_format_version: 0,
         projection_version: 0,
-        log_identity: String::new(),
-        representation_epoch: 0,
-        erasure_epoch: 0,
-        covered_position: Position(0),
+        log_identity: row.try_get("log_identity").unwrap_or_default(),
+        representation_epoch: row.try_get("representation_epoch").unwrap_or_default(),
+        erasure_epoch: row.try_get("erasure_epoch").unwrap_or_default(),
+        covered_position: Position(row.try_get("covered_position").unwrap_or_default()),
         batch_checksum: [0; 32],
         created_at: jiff::Timestamp::UNIX_EPOCH,
         checksum: [0; 32],
