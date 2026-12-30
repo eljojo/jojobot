@@ -332,13 +332,15 @@ fn merging(state: &State) -> Result<super::MergePlan, MemoryError> {
             survivor: handle("beta"),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     )
 }
 
 fn refused(result: Result<super::MergePlan, MemoryError>) -> MemoryError {
+    no(result.map(drop))
+}
+
+fn no(result: Result<(), MemoryError>) -> MemoryError {
     match result {
         Err(error) => error,
         other => panic!("expected a refusal, got {other:?}"),
@@ -544,8 +546,6 @@ fn a_merge_that_breaks_numbering_and_placement_is_refused_for_the_numbering() {
                 survivor: EntityId("document:beta".into()),
                 reason: None,
                 day: date(2026, 4, 10),
-                caller: EntityId("bot:alpha".into()),
-                runs: Default::default(),
             },
         )
     };
@@ -663,8 +663,6 @@ fn a_placed_section_is_served_after_the_survivors_last_once_a_stamped_merge_has_
             survivor: EntityId("document:beta".into()),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -754,8 +752,6 @@ fn a_placed_tick_names_the_new_id_of_its_entry_once_a_stamped_merge_has_landed()
             survivor: EntityId("list:beta".into()),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -841,8 +837,6 @@ fn a_placed_chunk_continues_the_new_id_of_its_heading_once_a_stamped_merge_has_l
             survivor: EntityId("document:beta".into()),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     )
     .expect("the merge lands");
@@ -1020,8 +1014,6 @@ fn a_merge_naming_a_thing_in_a_chain_of_folds_names_the_one_hop() {
         survivor: handle(survivor),
         reason: None,
         day: date(2026, 4, 10),
-        caller: EntityId("bot:alpha".into()),
-        runs: Default::default(),
     };
     let mut at = 0;
     for (folded, survivor) in [("alpha", "beta"), ("beta", "gamma")] {
@@ -1066,8 +1058,6 @@ fn the_staged_events_of_a_merge_create_the_account_on_the_survivor() {
         survivor: handle("beta"),
         reason: Some("the same thing".into()),
         day: date(2026, 4, 10),
-        caller: EntityId("bot:alpha".into()),
-        runs: Default::default(),
     };
     let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
     let staged = super::merge_staged_events(
@@ -1122,8 +1112,6 @@ fn a_plan_that_places_what_the_duplicate_does_not_hold_stages_nothing() {
         survivor: handle("beta"),
         reason: None,
         day: date(2026, 4, 10),
-        caller: EntityId("bot:alpha".into()),
-        runs: Default::default(),
     };
     let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
     let section = crate::memory::document::Relocated {
@@ -1157,6 +1145,9 @@ fn a_plan_that_places_what_the_duplicate_does_not_hold_stages_nothing() {
     }
 }
 
+/// Who may fold any bot.
+const HEAD: &str = crate::memory::ASSISTANT;
+
 /// A bot object, and the address it answers to.
 fn bot(slug: &str) -> Vec<ClaimEvent> {
     let id = format!("bot:{slug}");
@@ -1172,55 +1163,29 @@ fn bot(slug: &str) -> Vec<ClaimEvent> {
     ]
 }
 
-/// **A thought another bot's run wrote takes no seat in the survivor's room.** The
-/// duplicate's thought names the run that first wrote it and no bot; the request says
-/// which bot the run belongs to, and only then is the thought read as another's. The
-/// same merge with the run unnamed counts it, and the survivor's room of one is full.
+/// **A thought another bot wrote takes no seat in the survivor's room.** The same merge with a
+/// thought of no known writer counts it, and the survivor's room of one is full.
 #[test]
-fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivors_room() {
+fn a_duplicates_thought_written_by_another_bot_takes_no_seat_in_the_survivors_room() {
     let thought = |label: &str, home: &str| {
         claim(label, home, "the kettle needs descaling", 1)
             .with_edge(Some(("connection".into(), object("thing:kettle"))))
     };
-    let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
-    let own = EntityId("bot:beta".into());
-    state.apply(&under(
-        Some(Actor::Bot(own.clone())),
-        None,
-        created("r-own", thought("f1", "bot:beta")),
-    ));
-    apply(
-        &mut state,
-        &write("r-own", "bot:beta", "thought_capacity", 1, "1"),
-    );
-    state.apply(&under(
-        None,
-        Some("run-a"),
-        created("r-theirs", thought("f1", "bot:eta")),
-    ));
-    let asking = |runs: BTreeMap<crate::log::RunId, EntityId>| {
-        prepare_merge(
-            &state,
-            &[],
-            &MergeRequest {
-                folded: EntityId("bot:eta".into()),
-                survivor: own.clone(),
-                reason: None,
-                day: date(2026, 4, 10),
-                caller: own.clone(),
-                runs,
-            },
-        )
+    let merged = |writer: Option<&str>| {
+        let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
+        apply(&mut state, &created("r-own", thought("f1", "bot:beta")));
+        apply(
+            &mut state,
+            &write("r-own", "bot:beta", "thought_capacity", 1, "1"),
+        );
+        let writer = writer.map(|bot| Actor::Bot(EntityId(bot.into())));
+        let theirs = created("r-theirs", thought("f1", "bot:eta"));
+        state.apply(&under(writer, None, theirs));
+        asked_by(HEAD, &state, "bot:eta", "bot:beta")
     };
-    let named = BTreeMap::from([(
-        crate::log::RunId("run-a".into()),
-        EntityId("bot:lisa".into()),
-    )]);
-    asking(named).expect("another bot's thought takes no seat, so the merge lands");
-    {
-        let refused = refused(asking(BTreeMap::new()));
-        assert!(refused.says_no("MergeOverfillsRoom", &[]), "{refused:?}");
-    }
+    merged(Some("bot:lisa")).expect("another bot's thought takes no seat, so the merge lands");
+    let refused = merged(None);
+    assert!(refused.says_no("MergeOverfillsRoom", &[]), "{refused:?}");
 }
 
 /// **A merge brings the duplicate's thoughts into the survivor's room, and the
@@ -1243,10 +1208,10 @@ fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
             apply(&mut state, &created("r-own", thought("bot:beta", "held")));
         }
         apply(&mut state, &created("r-new", thought("bot:eta", arriving)));
-        folding(&state, "bot:eta", "bot:beta")
+        asked_by(HEAD, &state, "bot:eta", "bot:beta")
     };
     {
-        let refused = refused(merged("thought_capacity", "1", true, "arriving"));
+        let refused = no(merged("thought_capacity", "1", true, "arriving"));
         assert!(
             refused.says_no(
                 "MergeOverfillsRoom",
@@ -1260,7 +1225,7 @@ fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
     }
     merged("thought_capacity", "1", false, "arriving").expect("a free slot takes it");
     {
-        let refused = refused(merged("thought_body_cap", "5", false, "abcdef"));
+        let refused = no(merged("thought_body_cap", "5", false, "abcdef"));
         assert!(
             refused.says_no(
                 "MergeThoughtTooLong",
@@ -1296,21 +1261,38 @@ fn a_quiet_thought_of_the_survivor_counts_in_a_merge() {
         room.expect("a room").live.is_empty(),
         "the thought is quiet"
     );
-    let refused = refused(folding(&state, "bot:eta", "bot:beta"));
+    let refused = no(asked_by(HEAD, &state, "bot:eta", "bot:beta"));
     let words = ["holds 1 of", "brings 1 more"];
     assert!(refused.says_no("MergeOverfillsRoom", &words), "{refused:?}");
 }
 
-/// **A merge is held to the lower of the two numbers of claims**, so the merged thing never ends
-/// over a number it folds to. At the number it lands, and one past it is refused.
+/// **A number that a merge brings refuses nothing that stood there**: the survivor had two thoughts
+/// and no number, and the duplicate brings the number one and no thought.
 #[test]
-fn a_merge_is_held_to_the_lower_of_the_two_numbers_of_claims() {
+fn a_number_that_a_merge_brings_refuses_no_thought_of_the_survivor() {
+    let mut state = replay(&[bot("beta"), bot("eta")].concat());
+    for label in ["f1", "f2"] {
+        let thought = claim(label, "bot:beta", "held", 1)
+            .with_edge(Some(("connection".into(), object("thing:kettle"))));
+        apply(&mut state, &created(&format!("r-{label}"), thought));
+    }
+    let brought = claim("f1", "bot:eta", "a limit", 1);
+    apply(&mut state, &created("r-key", brought));
+    let number = write("r-key", "bot:eta", "thought_capacity", 1, "1");
+    apply(&mut state, &number);
+    asked_by(HEAD, &state, "bot:eta", "bot:beta").expect("the merge brings no thought");
+}
+
+/// **A merge is held to the number the merged thing folds to**: the survivor's own, else the one
+/// the duplicate brings. At the number it lands, and one past it is refused.
+#[test]
+fn a_merge_is_held_to_the_number_of_claims_that_the_merged_thing_folds_to() {
     //   (the kind, the survivor's number, the duplicate's, the number the merge is held to)
     for (kind, own, brought, held_to) in [
-        ("thread", Some("4"), Some("3"), Some(3)),
+        ("thread", Some("4"), Some("3"), Some(4)),
         ("thread", Some("4"), Some("9"), Some(4)),
         ("thread", Some("4"), None, Some(4)),
-        ("thread", None, Some("9"), Some(3)),
+        ("thread", None, Some("9"), Some(9)),
         ("thread", None, Some("2"), Some(2)),
         ("thread", Some("4"), Some("many"), Some(4)),
         ("topic", None, Some("4"), Some(4)),
@@ -1339,13 +1321,14 @@ fn a_merge_is_held_to_the_lower_of_the_two_numbers_of_claims() {
                 }
             }
             let (folded, survivor) = (format!("{kind}:eta"), format!("{kind}:beta"));
-            let answer = folding(&replay(&events), &folded, &survivor);
+            let answer = asked_by(HEAD, &replay(&events), &folded, &survivor);
             let row = format!("{kind} {own:?} {brought:?} +{over}: {answer:?}");
             match held_to.filter(|_| over == 1) {
                 Some(number) => {
+                    let held = format!("holds {number} live");
                     let ceiling = format!("ceiling is {number} ");
-                    let refused = refused(answer);
-                    assert!(refused.says_no("OverCapacity", &[&ceiling]), "{row}");
+                    let words = [&*held, &ceiling, "brings 1 more"];
+                    assert!(answer.says_no("OverCapacity", &words), "{row}");
                 }
                 None => assert!(answer.is_ok(), "{row}"),
             }
@@ -1374,8 +1357,6 @@ fn a_chained_merge_leaves_each_key_one_write_to_a_place() {
             survivor: handle(survivor),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         };
         let plan = prepare_merge(&state, &[], &request).expect("the merge lands");
         let mut events = super::merge_staged_events(
@@ -1433,10 +1414,23 @@ fn folding(state: &State, folded: &str, survivor: &str) -> Result<super::MergePl
             survivor: EntityId(survivor.into()),
             reason: None,
             day: date(2026, 10, 4),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     )
+}
+
+/// The merge as `caller` asks for it, with the questions of the finished turn.
+fn asked_by(caller: &str, state: &State, folded: &str, survivor: &str) -> Result<(), MemoryError> {
+    let request = MergeRequest {
+        folded: EntityId(folded.into()),
+        survivor: EntityId(survivor.into()),
+        reason: None,
+        day: date(2026, 10, 4),
+    };
+    let (by, at) = (
+        Actor::Bot(EntityId(caller.into())),
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    crate::log::claims::tried(state, by, at, |turn| turn.merge(&request)).map(drop)
 }
 
 /// **A merge names a side that does not exist, folds a thing into itself, or folds a
@@ -1498,40 +1492,25 @@ fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a
 /// holds none merges.
 #[test]
 fn a_duplicates_ceiling_is_refused_when_the_survivor_is_the_callers_own_bot() {
-    let own = EntityId("bot:beta".into());
-    let merging_into_own = |state: &State, duplicate: &str| {
-        prepare_merge(
-            state,
-            &[],
-            &MergeRequest {
-                folded: EntityId(format!("bot:{duplicate}")),
-                survivor: own.clone(),
-                reason: None,
-                day: date(2026, 4, 10),
-                caller: own.clone(),
-                runs: Default::default(),
-            },
-        )
-    };
-    let mut state = replay(&[bot("beta"), bot("eta"), bot("lisa")].concat());
-    merging_into_own(&state, "eta").expect("the control: a duplicate with no ceiling merges");
+    let own = |state: &State, duplicate| asked_by("bot:beta", state, duplicate, "bot:beta");
+    let duplicates = [of_kind("topic", "eta"), of_kind("topic", "omega")].concat();
+    let mut state = replay(&[bot("beta"), duplicates].concat());
+    own(&state, "topic:eta").expect("the control: a duplicate with no ceiling merges");
 
     apply(
         &mut state,
-        &created("r-ceiling", claim("f1", "bot:eta", "a ceiling", 1)),
+        &created("r-ceiling", claim("f1", "topic:eta", "a ceiling", 1)),
     );
     apply(
         &mut state,
-        &write("r-ceiling", "bot:eta", "thought_capacity", 1, "5"),
+        &write("r-ceiling", "topic:eta", "thought_capacity", 1, "5"),
     );
-    {
-        let refused = refused(merging_into_own(&state, "eta"));
-        assert!(
-            refused.says_no("MergeCarriesGuardedKeys", &["thought_capacity"]),
-            "{refused:?}"
-        );
-    }
-    merging_into_own(&state, "lisa").expect("a duplicate that holds none still merges");
+    let refused = own(&state, "topic:eta");
+    assert!(
+        refused.says_no("MergeCarriesGuardedKeys", &["thought_capacity"]),
+        "{refused:?}"
+    );
+    own(&state, "topic:omega").expect("a duplicate that holds none still merges");
 }
 
 /// One claim of `slug` filed as `record` under `label`, as `body` shapes it.
@@ -1868,14 +1847,14 @@ fn a_merge_that_removes_the_day_a_promise_requires_is_refused() {
     let mut state = crate::log::claims::tests::shipped_state();
     apply_stamped(&mut state, &events, 0);
     {
-        let refused = folding(&state, "thing:omega", "promise:alpha");
+        let refused = asked_by(HEAD, &state, "thing:omega", "promise:alpha");
         assert!(
             refused.says_no("BreaksFit", &["promise", "promised_by"]),
             "{refused:?}"
         );
     }
     assert!(
-        folding(&state, "thing:sigma", "promise:alpha").is_ok(),
+        asked_by(HEAD, &state, "thing:sigma", "promise:alpha").is_ok(),
         "a duplicate that never wrote the key leaves the day alone"
     );
 }
@@ -1923,8 +1902,6 @@ fn empty_collection_collision(withdrawn: bool, reverse: bool) {
             survivor: handle(survivor),
             reason: None,
             day: date(2026, 4, 10),
-            caller: EntityId("bot:alpha".into()),
-            runs: Default::default(),
         },
     ));
     if !reverse && !withdrawn {

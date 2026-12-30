@@ -12,20 +12,18 @@ use jiff::{Timestamp, civil::Date};
 
 use super::capture_write::jobless_job;
 use super::entity_write::{ProseRequest, prepare_set_prose};
-use super::import::live;
 use super::lease_home::{LeaseHome, storage_key_in};
-use super::prepare::refuses_a_merge_of_bots_without_the_right;
-use super::turn::{Change, Draw, Turn, fits_an_answer};
+use super::turn::{Change, Draw, Turn};
 use super::type_change::{self, FoldOverride, TypeDeclaration};
-use super::{ClaimEvent, MergeRequest, State, job, prepare_merge};
+use super::{ClaimEvent, MergeRequest, State, job};
 use crate::actor::Actor;
 use crate::app::{AppEvent, AppOutcome};
 use crate::clock::Clock;
+use crate::log::RunId;
 use crate::log::command::{Prepared, queued};
 use crate::log::mail::{MailEvent, Post};
 use crate::log::projection::{Keeper, Member, Memory};
 use crate::log::watch::{End, Operation, Rail, Watched};
-use crate::log::{Event, RunId};
 use crate::memory::{
     self as memory, Entity, EntityId, Fact, Guarded, MemoryError, Merge, NewEntity, mention, types,
 };
@@ -302,7 +300,7 @@ impl Writes {
             let mut turn = Turn::new(&now, by, run.map(RunId), at, job, draw, self.pushes);
             let (answer, landed) = decide(&mut turn)?;
             turn.starts_still_fit()?;
-            turn.settings_record_stays()?;
+            turn.stays_licensed()?;
             (answer, landed, turn.change)
         };
         self.save(change, landed, at).await?;
@@ -418,71 +416,20 @@ impl Writes {
         caller: &EntityId,
         session: Option<&str>,
     ) -> Result<Merge, MemoryError> {
-        let (folded, survivor, caller) = (folded.clone(), survivor.clone(), caller.clone());
-        let (reason, run) = (reason.map(str::to_string), session.map(str::to_string));
         let landed = format!(
             "{{\"folded\":{},\"survivor\":{}}}",
             json_text(folded.as_str()),
             json_text(survivor.as_str())
         );
-        self.decide(Actor::Bot(caller.clone()), run.clone(), move |turn| {
-            let reason = mention::prepared_reason(&turn.now, reason.as_deref(), true)?;
-            let mut runs = turn.runs(&folded);
-            runs.extend(turn.runs(&survivor));
-            let request = MergeRequest {
-                runs,
-                folded,
-                survivor,
-                reason,
-                day: date,
-                caller,
-            };
-            let (plan, events) = merge_decided(&turn.now, &request, run, turn.at)?;
-            let into = turn
-                .now
-                .handle(&plan.survivor)
-                .unwrap_or_else(|| request.survivor.clone());
-            if turn
-                .now
-                .is_the_operator(&request.folded, &turn.now.declared_types())
-            {
-                let say = format!(
-                    "'{}' is the instance's operator, a person of their own, so folding it into \
-                     another thing would leave the instance with none. Merge the other one into \
-                     it, or name another person as operator first",
-                    request.folded
-                );
-                let code = "MergeWouldUnseatTheOperator";
-                return Err(memory::decline(code, request.survivor, say).into());
-            }
-            if Post::from(turn.before).changes_readers(&request.folded, &into) {
-                let mail = mail_of(&request.folded);
-                let say =
-                    format!("{mail}. Merge it into one of its own kind, or leave both as they are");
-                let code = "MergeWouldChangeWhoMayReadMail";
-                return Err(memory::decline(code, request.survivor, say).into());
-            }
-            let declared = turn.now.declared_types();
-            refuses_a_merge_of_bots_without_the_right(&turn.now, &declared, &request)?;
-            let was = turn.now.clone();
-            turn.numbered(|turn| {
-                turn.push(events);
-                Ok(())
-            })?;
-            let account = super::import::record_id(&plan.survivor, &plan.account.0);
-            let survivor = turn.now.handle(&plan.survivor);
-            let survivor = survivor.and_then(|handle| turn.now.entity(&handle));
-            let merged = Merge {
-                survivor: survivor.ok_or_else(|| MemoryError::Store("no survivor".into()))?,
-                folded: request.folded,
-                record: turn.fact(&account)?,
-                rehomed: plan.moves.len(),
-            };
-            turn.fits(&was, &merged.survivor.id)?;
-            fits_an_answer(turn.job.size.as_ref(), &turn.now, &merged.record, None)?;
-            Ok((merged, landed))
-        })
-        .await
+        let request = MergeRequest {
+            folded: folded.clone(),
+            survivor: survivor.clone(),
+            reason: reason.map(str::to_string),
+            day: date,
+        };
+        let (by, run) = (Actor::Bot(caller.clone()), session.map(str::to_string));
+        self.decide(by, run, move |turn| Ok((turn.merge(&request)?, landed)))
+            .await
     }
 
     /// **The prose of a thing replaced**, answered as a reader is served it.
@@ -657,51 +604,4 @@ fn app_event(turn: &mut Turn<'_>, event: &AppEvent) -> Result<(AppOutcome, Strin
         AppOutcome::Landed(Box::new(Guarded::Written((entity, fact)))),
         landed,
     ))
-}
-
-/// **The plan of a merge and its events**, decided over `state`. The bot that made the fold
-/// is the event's actor, filed under the id it is stored by, as every claim write names its
-/// bot.
-fn merge_decided(
-    state: &State,
-    request: &MergeRequest,
-    session: Option<String>,
-    at: jiff::Timestamp,
-) -> Result<(super::MergePlan, Vec<Event<ClaimEvent>>), MemoryError> {
-    let plan = prepare_merge(state, &state.declared_types(), request)?;
-    let staged = super::merge_staged_events(state, &plan, request, at)?;
-    let caller = state.resolve(request.caller.as_str());
-    let actor = caller.map_or_else(
-        || request.caller.clone(),
-        |object| EntityId(state.survivor(object).0.clone()),
-    );
-    let origin = super::emit::Origin {
-        actor: Some(crate::actor::Actor::Bot(actor)),
-        run: session,
-        written_at: Some(at),
-    };
-    let merged = super::emit::merge(
-        plan.folded.clone(),
-        plan.survivor.clone(),
-        plan.records.clone(),
-        plan.writes.clone(),
-        &origin,
-    );
-    let events = staged
-        .into_iter()
-        .map(|payload| Event {
-            actor: origin.actor.clone(),
-            ..live(payload, at, origin.run.clone())
-        })
-        .chain([merged])
-        .collect();
-    Ok((plan, events))
-}
-
-/// Why a thing with mail stays in its kind.
-pub(super) fn mail_of(who: &EntityId) -> String {
-    format!(
-        "'{who}' has mail, and who may read mail goes by the kind of the one it was left for: a \
-         person's is private, a bot's is read by that bot, and nothing else has any"
-    )
 }

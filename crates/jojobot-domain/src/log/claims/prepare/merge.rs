@@ -15,16 +15,15 @@ use jiff::civil::Date;
 use super::super::entity_write::is_supplied_handle;
 use super::super::import::record_id;
 use super::super::{
-    ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, ObjectId, Room, RunBots,
-    State, emit,
+    ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, ObjectId, RunBots, State,
+    emit,
 };
 use super::candidates;
 use super::chart::Chart;
 use crate::log::RecordId;
-use crate::log::claims::who::{Asked, Barred};
 use crate::memory::merge::ServedWrite;
 use crate::memory::types::DeclaredType;
-use crate::memory::{self, EntityId, FactId, MemoryError, Shown, WriteClass, capacity};
+use crate::memory::{self, EntityId, FactId, MemoryError, WriteClass};
 
 #[cfg(test)]
 mod tests;
@@ -41,12 +40,6 @@ pub struct MergeRequest {
     pub reason: Option<String>,
     /// The day the account of the merge is dated.
     pub day: Date,
-    /// Who folds.
-    pub caller: EntityId,
-    /// **The bot each run that first wrote a claim of the duplicate belongs to**,
-    /// for the claims that name a run and no bot: a thought the survivor's bot
-    /// did not write takes no seat in its room. A run absent here names nobody.
-    pub runs: RunBots,
 }
 
 /// **What a merge was admitted as**: the two objects it folds, the id each claim of
@@ -254,12 +247,6 @@ pub fn prepare_merge(
     let kinds = state.kind_set();
     memory::validate_write_subject_in(&kinds, folded)?;
     memory::validate_write_subject_in(&kinds, survivor)?;
-    let chart = Chart::new(state, declared, &request.runs);
-    for side in [folded, survivor] {
-        if let Some(refused) = chart.refuses_role_change(side, &request.caller, "merge it") {
-            return Err(refused);
-        }
-    }
     if folded == survivor {
         let say = format!(
             "'{folded}' cannot be folded into itself: name a survivor that differs from it"
@@ -285,7 +272,10 @@ pub fn prepare_merge(
         return Err(refused);
     }
     memory::merge_account(folded, request.reason.as_deref(), request.day)?;
-    refuses_what_the_duplicate_brings(state, &chart, request, &folded_object, &survivor_object)?;
+    let above = Chart::new(state, declared, &RunBots::new()).chain_above(survivor);
+    if let Some(refused) = memory::refuses_merge_below_the_duplicate(survivor, folded, &above) {
+        return Err(refused);
+    }
     // **The place of the folded records is decided before the writes are placed**, and
     // refused only after the merge has been judged: a merge that breaks a rule is
     // told that rule and not the place of a section.
@@ -293,7 +283,7 @@ pub fn prepare_merge(
     let placement = place_the_folded_records(state, &first, folded);
     // The merge is judged over the State its event leaves, and the writes the
     // placement appends are not in that State yet.
-    refuses_what_the_merge_leaves(state, declared, &first)?;
+    refuses_what_the_merge_leaves(state, &first)?;
     let (placed, ticks) = placement?;
     let mut plan = plan_of(
         state,
@@ -303,24 +293,6 @@ pub fn prepare_merge(
     );
     (plan.placed, plan.ticks) = (placed, ticks);
     Ok(plan)
-}
-
-/// **A merge of a bot takes the right to archive it, and the same right over the survivor.** It
-/// ends the folded bot and hands its mail to the survivor. It is asked of a merge that would
-/// otherwise land, so one refused for another reason keeps that reason.
-pub fn refuses_a_merge_of_bots_without_the_right(
-    state: &State,
-    declared: &[DeclaredType],
-    request: &MergeRequest,
-) -> Result<(), MemoryError> {
-    if request.folded.kind() != Some(memory::EntityKind::BOT) {
-        return Ok(());
-    }
-    let chart = Chart::new(state, declared, &request.runs);
-    let mut sides = [&request.folded, &request.survivor].into_iter();
-    let refused =
-        sides.find_map(|side| chart.refuses_archive_or_restore(side, &request.caller, "merge it"));
-    refused.map_or(Ok(()), Err)
 }
 
 /// **The events a merge appends before its own event**, in the order they are
@@ -465,11 +437,7 @@ pub fn merge_staged_events(
 /// is**: the done rule over the lists it holds or the fold moves under it, and the
 /// numbering of the collections the fold reaches. Asked of the State the planned
 /// event leaves, so the survivor serves what the duplicate held.
-fn refuses_what_the_merge_leaves(
-    state: &State,
-    declared: &[DeclaredType],
-    plan: &MergePlan,
-) -> Result<(), MemoryError> {
+fn refuses_what_the_merge_leaves(state: &State, plan: &MergePlan) -> Result<(), MemoryError> {
     let mut after = state.clone();
     after.apply(&emit::merge(
         plan.folded.clone(),
@@ -479,21 +447,6 @@ fn refuses_what_the_merge_leaves(
         &emit::Origin::default(),
     ));
     let survivor = &plan.survivor;
-    let holds = after.fields_served(survivor, declared);
-    if let Some(refused) = super::kind::refuses_a_kind_change(
-        &after,
-        declared,
-        survivor,
-        &state.fields_served(survivor, declared),
-        &holds,
-        super::kind::Sent {
-            said: &holds,
-            status_reaches: true,
-            overriding: None,
-        },
-    ) {
-        return Err(refused);
-    }
     let children = state.members_below(&plan.folded);
     let mut touched = vec![survivor.clone()];
     touched.extend(children.iter().cloned());
@@ -572,183 +525,5 @@ fn side_object(state: &State, side: &EntityId) -> Result<ObjectId, MemoryError> 
     match state.redirects.get(object) {
         Some(into) => Err(memory::forwards_to(side, state.handle_worn_by(into))),
         None => Ok(object.clone()),
-    }
-}
-
-/// **A merge cannot carry a guarded key onto a thing the caller may not write it on**: it folds
-/// everything the duplicate holds onto the survivor, and so would set the key through another door.
-/// A request's own keys are judged on the request, whatever the survivor is, so no request that
-/// holds its number is folded.
-fn refuses_the_keys_it_brings(
-    chart: &Chart<'_>,
-    request: &MergeRequest,
-    judged: &BTreeMap<String, String>,
-    folded_object: &ObjectId,
-    survivor_object: &ObjectId,
-) -> Option<MemoryError> {
-    let (folded, survivor, caller) = (&request.folded, &request.survivor, &request.caller);
-    let on = |thing, home, named| Asked {
-        chart,
-        thing,
-        home,
-        named,
-        creating: false,
-    };
-    let from = on(folded, folded_object, None);
-    let onto = on(
-        survivor,
-        survivor_object,
-        memory::named_in(survivor, judged),
-    );
-    let side = |key: &str| match memory::bot_request::is_request(folded) && !memory::binds(key) {
-        true => &from,
-        false => &onto,
-    };
-    let mut barred = Vec::new();
-    for row in (memory::KEYS.iter()).filter(|row| judged.contains_key(row.key)) {
-        match side(row.key).bars(row, caller) {
-            // A merge that would invert the chart is the chart's own refusal.
-            Some(Barred::Cycle(manager)) => {
-                return Some(memory::chart_cycle(survivor, &manager, true));
-            }
-            Some(Barred::NotYours { who, say, .. }) => barred.push((row, who, say)),
-            None => {}
-        }
-    }
-    let (first, allowed, who) = barred.first()?;
-    // **The route of taking the keys off the duplicate is named only when it
-    // opens**: the clear meets the same licence, asked of the duplicate.
-    let clear_opens = (barred.iter()).all(|(row, ..)| from.bars(row, caller).is_none());
-    let keys: Vec<_> = barred.iter().map(|(row, ..)| row.key).collect();
-    let keys = keys.join(", ");
-    let ask = match allowed.is_empty() {
-        true if first.writer == memory::Writer::Chart => ". Then merge again",
-        true => "",
-        false => ". Ask one who may to make this merge",
-    };
-    let mut say = format!(
-        "'{folded}' carries {keys}, and merging it into '{survivor}' would write that there: \
-         {who}{ask}"
-    );
-    if side(first.key).thing == folded {
-        say = format!(
-            "'{folded}' is a bot request and carries {keys}, which no bot may move onto \
-             '{survivor}': its target_bot is fixed, jojobot writes its generation and the bound app \
-             its status. Leave '{folded}' where it is, or make a new request for the bot"
-        );
-    } else if clear_opens {
-        // Archived and not cleared: the merge judges every key a claim wrote, and a clear is a
-        // write.
-        say += &format!(
-            ". Or archive the claim that sets {keys} on '{folded}' first: update_fact it with \
-             status archived, then merge again"
-        );
-    }
-    let refused = memory::decline("MergeCarriesGuardedKeys", folded, say);
-    let allowed = allowed.iter().map(ToString::to_string).collect();
-    Some(
-        refused
-            .showing("who_may", memory::Shown::Words(allowed))
-            .into(),
-    )
-}
-
-/// **The guards over what the duplicate carries, in their one order, each asked only
-/// after the one before it let the merge through.** Its keys are weighed against the
-/// caller; then the survivor must not sit above the duplicate in the chart; then its
-/// thoughts must fit the survivor's room, and its records the survivor's ceiling.
-fn refuses_what_the_duplicate_brings(
-    state: &State,
-    chart: &Chart<'_>,
-    request: &MergeRequest,
-    folded_object: &ObjectId,
-    survivor_object: &ObjectId,
-) -> Result<(), MemoryError> {
-    let (folded, survivor) = (&request.folded, &request.survivor);
-    let carried = chart.held_by(folded_object);
-    // **The guards judge the keys the duplicate wrote**, so a key it set and
-    // cleared stands beside the keys it holds: the merge interleaves the whole
-    // history, and the last write of the key on the survivor may be the duplicate's
-    // clear. The placeholder is no handle and is not blank, so it names no manager
-    // and still counts as held.
-    let mut judged = carried.clone();
-    for record in state.active_records(folded_object) {
-        for (_, key) in state.streams_written_by(record) {
-            judged.entry(key.0).or_insert_with(|| "-".to_string());
-        }
-    }
-    if let Some(refused) =
-        refuses_the_keys_it_brings(chart, request, &judged, folded_object, survivor_object)
-    {
-        return Err(refused);
-    }
-    let above = chart.chain_above(survivor);
-    if let Some(refused) = memory::refuses_merge_below_the_duplicate(survivor, folded, &above) {
-        return Err(refused);
-    }
-    let incoming = state.live_claims(folded_object);
-    if incoming.is_empty() {
-        return Ok(());
-    }
-    // **Read against the survivor**: the duplicate's claims are thoughts of the
-    // survivor's only if the survivor's bot wrote them, whoever wrote them on the
-    // duplicate.
-    let claims = incoming.iter().filter_map(|record| state.record(record));
-    let claims = claims.filter(|held| state.is_thought(survivor_object, held, &request.runs));
-    let arriving: Vec<_> = claims.map(|held| &held.claim).collect();
-    for thought in &arriving {
-        if let Some((len, cap)) = state.over_its_cap(survivor_object, thought) {
-            let (thought, deliberate) = (
-                format!("{folded}#{}", thought.label),
-                memory::CAP_IS_DELIBERATE,
-            );
-            let say = format!(
-                "'{survivor}' would hold the thought {thought}, {len} characters long and over its \
-                 cap of {cap}. Move the substance of {thought} onto the thing it points at with \
-                 capture, archive {thought} with update_fact (status: archived, details saying \
-                 where the substance went), and capture a pointer at or under {cap} characters \
-                 with {thought} as its derived_from. Then merge again. {deliberate}"
-            );
-            return Err(memory::decline("MergeThoughtTooLong", survivor, say).into());
-        }
-    }
-    // The request names the runs of the duplicate's claims only. A quiet thought counts in a merge.
-    let room = state.thought_room(survivor_object, &RunBots::new(), None);
-    if let Some(Room { limit, live, .. }) = room
-        && !arriving.is_empty()
-        && live.len() + arriving.len() > limit
-    {
-        let (held, incoming) = (live.len(), arriving.len());
-        let archive = held + incoming - limit;
-        let way = memory::make_room(survivor, limit, archive);
-        let say = format!(
-            "'{survivor}'s room holds {held} of {limit}, and this merge brings {incoming} more \
-             thoughts. {way}"
-        );
-        let mut refused = memory::decline("MergeOverfillsRoom", survivor, say)
-            .showing("room", Shown::Claims(state.all_shown(&live)))
-            .showing("incoming", Shown::Count(incoming));
-        if limit > 0 {
-            refused = refused.showing("archive_needed", Shown::Count(archive));
-        }
-        return Err(refused.into());
-    }
-    // **Against the lower of the two numbers.** The merged thing folds to whichever was
-    // written last, and a merge that fits one and not the other would leave it over its
-    // number with no way to write to it.
-    let brought = state.limit(folded_object, capacity::RECORD_CAPACITY, 1);
-    let brought = brought.map(|limit| Room {
-        limit,
-        set: true,
-        live: state.live_claims(survivor_object),
-        quiet: Vec::new(),
-    });
-    let rooms = state.claim_room(survivor_object).into_iter().chain(brought);
-    match rooms.min_by_key(|room| room.limit) {
-        Some(room) if room.live.len() + incoming.len() > room.limit => {
-            let (held, adding) = (state.all_shown(&room.live), incoming.len());
-            Err(capacity::past_its_ceiling(survivor, &room, held, adding, true).into())
-        }
-        _ => Ok(()),
     }
 }

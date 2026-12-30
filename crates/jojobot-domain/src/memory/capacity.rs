@@ -77,10 +77,7 @@ pub fn past_its_ceiling(
     };
     let brings = match adding {
         0 => "this change would make it a thread holding that many".to_string(),
-        more if merging => format!(
-            "this merge brings {more} more. The merged thing folds to the lower of the two \
-             things' own numbers, and the ceiling named here is that one"
-        ),
+        more if merging => format!("this merge brings {more} more"),
         more => format!("this call brings {more} more"),
     };
     let borrow = match !merging && adding == 1 && live == limit {

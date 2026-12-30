@@ -48,7 +48,6 @@ impl Jojobot {
         let day = call.day(args.recorded_at.as_deref()).await?;
         let slot = TokenSlot::from(&args);
         let request = RenameRequest {
-            caller: Some(call.caller.bot.clone()),
             from: EntityId::person(&args.handle),
             // **Always fully qualified — no bare-slug convenience here.** A
             // capture's subject reads a bare slug as `person:` because that is

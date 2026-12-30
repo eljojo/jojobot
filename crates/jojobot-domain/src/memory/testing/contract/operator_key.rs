@@ -207,13 +207,10 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
     let err = store
         .merge(&second, &record, None, date(2026, 10, 5), &other, None)
         .await
-        .expect_err("only the head merges a named operator onto a named record");
+        .expect_err("nobody merges anything into the settings record");
     assert!(
-        err.says_no(
-            "MergeCarriesGuardedKeys",
-            &["carries operator", "only the bot that heads the chart"]
-        ),
-        "expected MergeCarriesGuardedKeys for the operator key, got {err:?}"
+        err.says_no("SettingsRecordStays", &[crate::memory::INSTANCE_RECORD]),
+        "expected SettingsRecordStays, got {err:?}"
     );
     assert!(
         store
@@ -257,8 +254,7 @@ pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_th
 
     // ── the head's own merge onto the record is refused too ─────────────────
     //
-    // Both records hold the key. The refusal above is for a bot that does not
-    // head the chart; the head has that right, and the record still stays.
+    // Both records hold the key, and the head may write it. The record still stays.
     capture(
         store,
         state(

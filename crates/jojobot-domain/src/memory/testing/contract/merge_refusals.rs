@@ -6,7 +6,7 @@
 
 use super::support::{add, capture, other_caller, state};
 use super::*;
-use crate::memory::{REPORTS_TO, THOUGHT_CAPACITY};
+use crate::memory::REPORTS_TO;
 use crate::testing::*;
 
 /// Fold `folded` into `survivor` as a caller who owns neither.
@@ -251,12 +251,11 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
 }
 
 /// **A fold that earns two refusals is refused for the first guard in the
-/// order**, in every store. The caller is the survivor, and the duplicate both
-/// carries a ceiling the caller may not take onto its own bot and sits above
-/// the survivor in the chart. The ceiling is weighed first, so the refusal names
-/// the ceiling; the loop the chart would make is the second. **Paired**: with the
-/// ceiling gone the same fold is refused for the loop, so the first refusal was
-/// the order and not the only thing wrong.
+/// order**, in every store. The caller is the survivor, and the duplicate sits
+/// above it in the chart: the fold would put the survivor above itself, and the
+/// survivor may not fold a bot above it. The loop is asked first. **Paired**:
+/// with the loop gone the same fold is refused for the right, so the first
+/// refusal was the order and not the only thing wrong.
 pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store: &LogMemory) {
     let carrier = EntityId("bot:contract-order-carrier".into());
     let keeper = EntityId("bot:contract-order-keeper".into());
@@ -266,19 +265,8 @@ pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store
     ] {
         add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
     }
-    capture(
-        store,
-        state(
-            build_new_fact(carrier.clone(), "capacity is five", date(2026, 10, 1)).with_fields(
-                [(THOUGHT_CAPACITY.to_string(), "5".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-        ),
-    )
-    .await;
     // The survivor reports to the duplicate.
-    capture(
+    let below = capture(
         store,
         state(
             build_new_fact(keeper.clone(), "reports to the carrier", date(2026, 10, 1))
@@ -296,24 +284,24 @@ pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store
         .await
         .expect_err("a fold that earns two refusals is refused");
     assert!(
-        refused.says_no("MergeCarriesGuardedKeys", &[]),
-        "the ceiling is weighed before the chart: {refused:?}"
+        refused.says_no("ChartCycle", &[]),
+        "the loop is asked before the right: {refused:?}"
     );
 
-    // Somebody else folds it: the ceiling is no longer in the way, and the loop is.
-    let refused = store
-        .merge(
-            &carrier,
-            &keeper,
-            None,
-            date(2026, 10, 2),
-            &other_caller(),
-            None,
-        )
+    // The survivor reports to nobody: the loop is gone, and the right is still missing.
+    let unplaced = build_fact_patch().with_clear_fields(vec![REPORTS_TO.to_string()]);
+    store
+        .update_fact(&below.address(), unplaced, &carrier)
         .await
-        .expect_err("the chart refuses the loop");
+        .expect("the manager lets it go")
+        .written()
+        .expect("nothing blocks its manager");
+    let refused = store
+        .merge(&carrier, &keeper, None, date(2026, 10, 2), &keeper, None)
+        .await
+        .expect_err("a bot folds no bot that it is not above");
     assert!(
-        refused.says_no("ChartCycle", &[]),
-        "with the ceiling out of the way the loop is the refusal: {refused:?}"
+        refused.says_no("HandleDeclined", &["may merge it", carrier.as_str()]),
+        "with the loop out of the way the right is the refusal: {refused:?}"
     );
 }

@@ -173,11 +173,13 @@ fn write_rows() -> Vec<Row> {
         row(
             "MergeCarriesGuardedKeys",
             vec![
-                add("bot", "gamma", "Gamma"),
-                sets("bot:gamma", json!({"thought_capacity": "5"})),
+                add("topic", "gamma", "Gamma"),
+                add("thread", "theta", "Theta"),
+                sets("topic:gamma", json!({"thought_capacity": "9"})),
+                sets("thread:theta", json!({"mood": "calm"})),
             ],
-            merge("bot:gamma", "bot:otto"),
-            Some(json!("bot:gamma")),
+            merge("topic:gamma", "thread:theta"),
+            Some(json!("topic:gamma")),
         ),
     ]
 }

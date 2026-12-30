@@ -554,8 +554,8 @@ async fn a_replaced_key_in_text_is_taken() {
         .says("topic:widgets");
 }
 
-/// **A renamed bot keeps its runs, and a new bot under the old handle reads
-/// none of them.**
+/// **A renamed bot keeps its runs**, and a bot that got its old handle in an old log reads none of
+/// them. No verb gives that handle away now.
 #[tokio::test]
 async fn a_bot_that_takes_an_old_handle_reads_none_of_its_runs() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -567,7 +567,8 @@ async fn a_bot_that_takes_an_old_handle_reads_none_of_its_runs() {
         json!({"handle": "bot:gamma", "to": "bot:epsilon"}),
     )
     .await;
-    s.add_over_the_screen("bot:gamma", "Delta").await;
+    s.add("bot:delta", "Delta").await;
+    story.rename_past_the_guard("bot:delta", "bot:gamma").await;
 
     let renamed = story.as_bot("bot:epsilon").await;
     let kept = renamed.call("list_runs", json!({})).await.json();

@@ -271,11 +271,10 @@ fn numbered(home: &EntityId, content: &str, number: &str) -> NewFact {
         .with_sets([RECORD_CAPACITY.to_string()].into_iter().collect())
 }
 
-/// **A merge is judged against the lower of the two numbers.** The merged thing
-/// folds to the survivor's number or the duplicate's, whichever was written
-/// last, so a merge that fits only one of them is refused, and a refusal moves
-/// nothing. The same merge lands where the duplicate's number is the higher.
-pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogMemory) {
+/// **A merge is judged against the number that the merged thing has.** That is the survivor's or
+/// the duplicate's, whichever was written last, here the duplicate's. A merge past it is refused,
+/// and a refusal moves nothing. The same merge lands where that number is high enough.
+pub async fn a_merge_is_held_to_the_record_number_that_stands_after_it(store: &LogMemory) {
     let survivor = EntityId("thread:contract-records-lower".into());
     let low = EntityId("topic:contract-records-lower-low".into());
     let high = EntityId("topic:contract-records-lower-high".into());
@@ -292,7 +291,7 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogM
     capture(store, numbered(&high, "one of two", "30")).await;
     capture(store, note(&high, "two of two")).await;
 
-    // 5 and 3 make 8: the survivor's 20 holds them and the duplicate's 3 does not.
+    // 5 and 3 make 8: the survivor's 20 holds them, and the duplicate's 3, written later, does not.
     let refused = store
         .merge(
             &low,
@@ -303,7 +302,7 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogM
             None,
         )
         .await
-        .expect_err("a merge past the lower number is refused");
+        .expect_err("a merge past the number it brings is refused");
     assert!(
         refused.says_no(
             "OverCapacity",
@@ -317,7 +316,7 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogM
         "a refused merge moved nothing"
     );
 
-    // 5 and 2 make 7: both numbers hold them.
+    // 5 and 2 make 7, and the duplicate brings 30.
     store
         .merge(
             &high,
@@ -328,7 +327,7 @@ pub async fn a_merge_is_held_to_the_lower_of_the_two_record_numbers(store: &LogM
             None,
         )
         .await
-        .expect("a merge that fits both numbers lands");
+        .expect("a merge that fits the number it brings lands");
     let after = store.recall(&survivor).await.expect("recall ok");
     assert!(
         after.iter().any(|f| f.content == "two of two"),
@@ -503,7 +502,7 @@ pub async fn run_all_record_capacity(store: &LogMemory) {
     a_thread_holds_three_live_records_and_refuses_a_fourth(store).await;
     a_threads_own_record_number_replaces_the_default(store).await;
     a_merge_cannot_bring_a_thread_over_its_record_ceiling(store).await;
-    a_merge_is_held_to_the_lower_of_the_two_record_numbers(store).await;
+    a_merge_is_held_to_the_record_number_that_stands_after_it(store).await;
     a_merge_at_the_ceiling_leaves_the_survivor_at_the_ceiling(store).await;
     a_retype_cannot_make_a_thread_past_its_record_ceiling(store).await;
     the_review_mark_takes_no_slot_under_the_record_ceiling(store).await;

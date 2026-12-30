@@ -245,7 +245,7 @@ pub fn key_not_yours(
 /// (decision log 381). A write names the manager, and a merge brings the one the duplicate had.
 pub fn chart_cycle(subject: &EntityId, manager: &str, merging: bool) -> MemoryError {
     let way = match merging {
-        true => "Move",
+        true => "Archive the claim that sets reports_to on the one that is merged away, or move",
         false => "Name a manager that is not at or below it, or move",
     };
     let say = format!(

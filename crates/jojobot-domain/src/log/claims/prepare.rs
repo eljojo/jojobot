@@ -36,10 +36,7 @@ mod rename;
 use super::{ClaimEvent, ObjectId, State};
 use crate::memory::{self, Edge, EntityId, FactPatch, MemoryError, Writer, types::DeclaredType};
 pub use limits::{BootFloor, BootSize, ClaimSize, PURPOSE_FILING_MAX, refuses_boot, widest_stamp};
-pub use merge::{
-    MergePlan, MergeRequest, merge_staged_events, prepare_merge,
-    refuses_a_merge_of_bots_without_the_right,
-};
+pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
 pub use rename::{RenameRequest, prepare_rename};
 
 pub type Admitted = Vec<ClaimEvent>;

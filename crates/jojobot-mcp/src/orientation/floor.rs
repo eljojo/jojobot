@@ -286,7 +286,6 @@ pub(super) mod tests {
                 let mut state = view.claims.clone();
                 let bot = if let Some(renamed) = renamed {
                     let request = claims::RenameRequest {
-                        caller: None,
                         from: bot.clone(),
                         to: renamed.id.clone(),
                         parent: None,
@@ -294,8 +293,7 @@ pub(super) mod tests {
                         token: None,
                         reason: None,
                     };
-                    let events =
-                        claims::prepare_rename(&state, &state.declared_types(), &request).ok()?;
+                    let events = claims::prepare_rename(&state, &request).ok()?;
                     state = jojobot_domain::log::projection::stage_claims(
                         &state,
                         events

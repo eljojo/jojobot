@@ -70,15 +70,19 @@ pub const ORGANIZING_POINTER: &str =
 
 /// **A star into full seats (rule 591).** No rule is pushed off by itself, and the seated rules
 /// ride on the refusal, so the choice costs no second read.
-pub fn seats_are_full(subject: &EntityId, seats: usize, seated: Vec<Fact>) -> Box<Declined> {
+pub fn seats_are_full(
+    subject: &EntityId,
+    seats: usize,
+    seated: Vec<Fact>,
+    over: usize,
+) -> Box<Declined> {
     let starred = seated.len();
     let say = format!(
         "'{subject}' has {seats} seats and {starred} starred rules, and a star never pushes a \
-         rule off by itself. Unstar {} of the starred rules above with update_fact on its address \
+         rule off by itself. Unstar {over} of the starred rules above with update_fact on its address \
          and fields {{starred: \"false\"}}, then send this call again. A seat is for a rule that \
          binds on every turn; a rule that binds at one moment belongs where that moment is. \
-         {ORGANIZING_POINTER}",
-        starred + 1 - seats
+         {ORGANIZING_POINTER}"
     );
     decline("SeatsFull", subject, say)
         .showing("seats", Shown::Count(seats))

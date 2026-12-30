@@ -171,7 +171,8 @@ impl Rules<'_> {
         let stood = std::mem::replace(&mut room.live, now.live);
         told(room.full_for(&stood, &laid.record).map(|room| {
             let seated = self.was.all_shown(&room.live);
-            seats::seats_are_full(&laid.handle, room.limit, seated)
+            let over = seated.len() + 1 - room.limit;
+            seats::seats_are_full(&laid.handle, room.limit, seated, over)
         }))
     }
 

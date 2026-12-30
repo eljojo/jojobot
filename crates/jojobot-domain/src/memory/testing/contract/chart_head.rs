@@ -123,7 +123,8 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
 
     // A merge that would carry a manager onto another head: a second chart,
     // headed by `second`, with `follower` reporting to it. The twin carries a
-    // manager. A stranger merging it in is refused, naming the head alone.
+    // manager. A stranger to the head merging it in is refused, naming the bots
+    // that may merge into the head.
     capture(
         store,
         state(
@@ -149,8 +150,8 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
         .await
         .expect_err("no other bot places a head by merging a manager onto it");
     assert!(
-        names_only(&err, &second),
-        "expected a refusal naming the head alone, got {err:?}"
+        err.says_no("HandleDeclined", &["may merge it", second.as_str()]),
+        "expected a refusal naming who may merge into the head, got {err:?}"
     );
     // The head of the chart is the top of the assistant's chain, and it may merge a
     // bot that reports to another.

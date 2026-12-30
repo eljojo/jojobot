@@ -348,7 +348,7 @@ async fn a_bot_whose_handle_spells_the_operators_box_name_reads_none_of_it() {
 async fn a_post_to_a_bot_that_is_renamed_to_a_thing_under_it_finds_no_reader() {
     let (story, sender) = Story::begin_with_session("bot:otto").await;
     sender.add("bot:marge", "Marge").await;
-    let other = story.as_bot("bot:otto").await;
+    let other = story.as_bot("bot:assistant").await;
 
     let held = story.holds_the_next_write();
     let (refused, ()) = tokio::join!(

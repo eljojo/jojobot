@@ -10,6 +10,7 @@ use super::super::{ClaimBody, ClaimEvent, State};
 use super::merge::{MergeRequest, prepare_merge};
 use super::{Door, PatchRequest, prepare_patch};
 use crate::actor::Actor;
+use crate::log::claims::tried;
 use crate::memory::{
     ASSISTANT, EntityId, FactPatch, FactStatus, MemoryError, Provenance, REPORTS_TO, Standing,
 };
@@ -184,7 +185,6 @@ fn merge(
     state: &State,
     folded: &str,
     survivor: &str,
-    caller: &str,
 ) -> Result<super::merge::MergePlan, MemoryError> {
     prepare_merge(
         state,
@@ -194,8 +194,6 @@ fn merge(
             survivor: bot(survivor),
             reason: None,
             day: jiff::civil::date(2026, 10, 2),
-            caller: EntityId(caller.to_string()),
-            runs: Default::default(),
         },
     )
 }
@@ -211,7 +209,7 @@ fn the_chain_goes_on_through_a_folded_manager() {
             ("gamma", "f1", Some("kappa")),
         ],
     );
-    let plan = merge(&state, "kappa", "theta", "bot:alpha").expect("the fold lands");
+    let plan = merge(&state, "kappa", "theta").expect("the fold lands");
     apply(
         &mut state,
         &ClaimEvent::ObjectsMerged {
@@ -248,12 +246,15 @@ fn a_merge_is_judged_against_the_chart() {
     );
     // A merge names no manager, so none of its refusals sends for another one.
     let other_way = ["Merge 'bot:sigma' into 'bot:kappa' instead"];
-    assert!(merge(&state, "kappa", "sigma", "bot:sigma").says_no("ChartCycle", &other_way));
-    let out = ["in the chart. Move 'bot:sigma' out from under 'bot:lambda' first"];
-    assert!(merge(&state, "zeta", "lambda", "bot:kappa").says_no("ChartCycle", &out));
-    merge(&state, "omega", "rho", "bot:rho").expect("two bots on no chain merge");
-    assert!(merge(&state, "tau", "rho", "bot:delta").says_no("MergeCarriesGuardedKeys", &[]));
-    merge(&state, "tau", "rho", ASSISTANT).expect("the assistant adopts by merging");
+    assert!(merge(&state, "kappa", "sigma").says_no("ChartCycle", &other_way));
+    let out = [
+        "reports_to",
+        "move 'bot:sigma' out from under 'bot:lambda' first",
+    ];
+    // The turn asks this one: the manager comes along with the claims of the duplicate.
+    assert!(fold(&state, "bot:zeta", "bot:lambda", "bot:kappa").says_no("ChartCycle", &out));
+    merge(&state, "omega", "rho").expect("two bots on no chain merge");
+    fold(&state, "bot:tau", "bot:rho", ASSISTANT).expect("the assistant adopts by merging");
 }
 
 use crate::memory::bot_request::{DESIRED, GENERATION, OBSERVED_STATE, TARGET_BOT};
@@ -508,24 +509,19 @@ fn with_topic(state: &mut State, slug: &str, writes: &[(&str, Option<&str>)]) {
     }
 }
 
-fn fold(
-    state: &State,
-    folded: &str,
-    survivor: &str,
-    caller: &str,
-) -> Result<super::merge::MergePlan, MemoryError> {
-    prepare_merge(
-        state,
-        &[],
-        &MergeRequest {
-            folded: EntityId(folded.to_string()),
-            survivor: EntityId(survivor.to_string()),
-            reason: None,
-            day: jiff::civil::date(2026, 10, 4),
-            caller: EntityId(caller.to_string()),
-            runs: Default::default(),
-        },
-    )
+/// The merge as `caller` asks for it, with the questions of the finished turn.
+fn fold(state: &State, folded: &str, survivor: &str, caller: &str) -> Result<(), MemoryError> {
+    let request = MergeRequest {
+        folded: EntityId(folded.to_string()),
+        survivor: EntityId(survivor.to_string()),
+        reason: None,
+        day: jiff::civil::date(2026, 10, 4),
+    };
+    let (by, at) = (
+        Actor::Bot(EntityId(caller.to_string())),
+        jiff::Timestamp::UNIX_EPOCH,
+    );
+    tried(state, by, at, |turn| turn.merge(&request)).map(drop)
 }
 
 /// **A request's spec does not move onto another thing by a merge.** The survivor
@@ -583,7 +579,10 @@ fn a_merge_that_nobody_may_make_yet_says_what_comes_first() {
         &[(REPORTS_TO, Some("alpha")), (REPORTS_TO, None)],
     );
     let refused = fold(&state, "topic:gamma", "bot:beta", "bot:alpha");
-    let words = ["write reports_to on it with the handle", "Then merge again"];
+    let words = [
+        "write reports_to on it with the handle",
+        "Then send this call again",
+    ];
     assert!(
         refused.says_no("MergeCarriesGuardedKeys", &words),
         "{refused:?}"

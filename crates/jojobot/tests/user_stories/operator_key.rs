@@ -202,7 +202,7 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
         .await
         .says("\"operator\":\"person:lisa\"");
 
-    // ── a merge cannot carry the key onto the record either ─────────────────
+    // ── the settings record takes no merge, from the head either ────────────
     nelson
         .call(
             "capture",
@@ -212,22 +212,16 @@ async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_ch
             }),
         )
         .await;
-    nelson
-        .refused(
-            "merge_entities",
-            json!({"duplicate": "topic:widgets", "survivor": "topic:instance"}),
-        )
-        .await
-        .says("operator");
-    // The settings record takes no merge, from the head either.
-    let said = marge
-        .refused(
-            "merge_entities",
-            json!({"duplicate": "topic:widgets", "survivor": "topic:instance"}),
-        )
-        .await
-        .json();
-    assert_eq!(said["refusal_code"], "SettingsRecordStays", "{said}");
+    for bot in [&nelson, &marge] {
+        let said = bot
+            .refused(
+                "merge_entities",
+                json!({"duplicate": "topic:widgets", "survivor": "topic:instance"}),
+            )
+            .await
+            .json();
+        assert_eq!(said["refusal_code"], "SettingsRecordStays", "{said}");
+    }
 
     // ── on an ordinary record the key is nobody's business ──────────────────
     //

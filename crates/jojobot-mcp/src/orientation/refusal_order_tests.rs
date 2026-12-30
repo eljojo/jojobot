@@ -68,7 +68,7 @@ async fn landed(jojobot: &Jojobot, args: Value) {
 }
 
 #[tokio::test]
-async fn a_role_owner_is_judged_before_a_voucher_destination() {
+async fn a_voucher_destination_is_judged_before_a_role_owner() {
     let jojobot = mailbox_handler();
     make_bot(&jojobot, "alpha").await;
     make_bot(&jojobot, "beta").await;
@@ -87,13 +87,15 @@ async fn a_role_owner_is_judged_before_a_voucher_destination() {
     let both = rename("role:alpha", "voucher:beta", &other);
     assert_eq!(
         told(&jojobot, "rename_entity", both).await.0,
-        "HandleDeclined"
+        "VoucherIssued"
     );
-    let owner = as_bot(&jojobot, "alpha");
-    let second = rename("role:alpha", "voucher:beta", &owner);
+    let second = with_args(
+        rename("role:alpha", "role:alpha", &other),
+        json!({"parent": "bot:beta"}),
+    );
     assert_eq!(
         told(&jojobot, "rename_entity", second).await.0,
-        "VoucherIssued"
+        "HandleDeclined"
     );
 }
 
@@ -125,7 +127,7 @@ async fn who_may_read_the_mail_is_judged_before_the_operator() {
 }
 
 #[tokio::test]
-async fn who_may_read_the_mail_is_judged_before_a_handle_that_is_held() {
+async fn a_handle_that_is_held_is_judged_before_who_may_read_the_mail() {
     let jojobot = mailbox_handler();
     make_bot(&jojobot, "alpha").await;
     make_bot(&jojobot, "beta").await;
@@ -134,12 +136,12 @@ async fn who_may_read_the_mail_is_judged_before_a_handle_that_is_held() {
     // `bot:alpha` holds the name, and a person's mail is read by other people
     // than a bot's.
     let both = rename("bot:beta", "person:alpha", &sid);
+    assert_eq!(told(&jojobot, "rename_entity", both).await.0, "NearName");
+    let second = rename("bot:beta", "person:omicron", &sid);
     assert_eq!(
-        told(&jojobot, "rename_entity", both).await.0,
+        told(&jojobot, "rename_entity", second).await.0,
         "MailboxRenameWouldChangeWhoMayRead"
     );
-    let second = rename("bot:beta", "bot:alpha", &sid);
-    assert_eq!(told(&jojobot, "rename_entity", second).await.0, "NearName");
 }
 
 #[tokio::test]

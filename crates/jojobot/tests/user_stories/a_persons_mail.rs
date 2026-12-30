@@ -40,7 +40,8 @@ async fn a_key_that_has_come_to_name_a_person_reads_nothing_of_their_mail() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:kappa", "Kappa").await;
     let kappa = story.as_bot("bot:kappa").await;
-    s.call(
+    let head = story.as_bot("bot:assistant").await;
+    head.call(
         "rename_entity",
         json!({"handle": "bot:kappa", "to": "person:kappa"}),
     )

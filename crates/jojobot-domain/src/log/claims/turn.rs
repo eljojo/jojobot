@@ -37,6 +37,7 @@ mod start;
 #[cfg(test)]
 pub(super) mod testing;
 mod thing;
+mod whole;
 mod wrap;
 pub use code::{Asked, Word, challenge_of};
 pub use journal::{Said, Told};
@@ -537,34 +538,6 @@ impl<'a> Turn<'a> {
     /// The words of every claim this write is about to hold, so that each is read beside the rest.
     pub fn holds_together(&mut self, words: Vec<String>) {
         self.beside = words;
-    }
-
-    /// **The record that holds the instance's settings stays as it is**: its handle, its place,
-    /// live, and no merge in either direction. Asked once of the whole change, so no verb and no
-    /// app event is a way round it. A restore of it passes.
-    pub(super) fn settings_record_stays(&self) -> Result<(), MemoryError> {
-        let (was, now) = (&self.before.claims, &self.now);
-        let Some(record) = was.settings_record() else {
-            return Ok(());
-        };
-        let parent = |state: &State| state.object(record).and_then(|body| body.parent.clone());
-        let archived = |state: &State| state.object(record).is_some_and(|body| body.archived);
-        let stays = was.handle(record) == now.handle(record)
-            && parent(was) == parent(now)
-            && (archived(was) || !archived(now))
-            && now.survivor(record) == record
-            && was.folded_into(record).count() == now.folded_into(record).count();
-        if stays {
-            return Ok(());
-        }
-        let handle = was
-            .handle(record)
-            .unwrap_or_else(|| EntityId(memory::INSTANCE_RECORD.into()));
-        let say = format!(
-            "'{handle}' holds the instance's settings, so it is not renamed, moved under a \
-             thing, merged or archived"
-        );
-        Err(memory::decline("SettingsRecordStays", &handle, say).into())
     }
 
     /// **No bot grows past what a start can carry**, asked once of the whole change.

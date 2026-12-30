@@ -3360,10 +3360,9 @@ mod tests {
     }
 
     /// **An offer belongs to the bot it was made for, not to the handle that bot
-    /// wore.** The code follows its bot through a rename, so the bot that now
-    /// wears the old handle cannot spend it. **Paired**: the bot that was
-    /// renamed spends the same code under its new handle and gets the short
-    /// answer.
+    /// wore.** The code follows its bot through a rename: another bot cannot spend
+    /// it, and the bot that was renamed spends it under its new handle and gets the
+    /// short answer.
     #[tokio::test]
     async fn an_offer_follows_its_bot_through_a_rename_and_not_the_handle() {
         let jojobot = with_sessions();
@@ -3372,15 +3371,11 @@ mod tests {
         let code = the_offer_code(&boot(&jojobot, "gamma").await);
 
         rename_bot(&jojobot, "bot:gamma", "bot:sigma").await;
-        rename_bot(&jojobot, "bot:delta", "bot:gamma").await;
 
-        let former_delta = answer_the_offer_of(&jojobot, "gamma", "new", None, Some(&code)).await;
-        assert!(former_delta["orientation"].is_string(), "{former_delta}");
-        assert!(
-            former_delta["snapshot"]["entities"].is_object(),
-            "{former_delta}"
-        );
-        assert!(former_delta.get("left_out").is_none(), "{former_delta}");
+        let another = answer_the_offer_of(&jojobot, "delta", "new", None, Some(&code)).await;
+        assert!(another["orientation"].is_string(), "{another}");
+        assert!(another["snapshot"]["entities"].is_object(), "{another}");
+        assert!(another.get("left_out").is_none(), "{another}");
 
         let renamed = answer_the_offer_of(&jojobot, "sigma", "new", None, Some(&code)).await;
         assert!(renamed["snapshot"].is_null(), "{renamed}");

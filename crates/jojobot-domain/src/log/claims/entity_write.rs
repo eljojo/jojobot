@@ -116,7 +116,7 @@ fn unwritable(state: &State, spelling: &str) -> Result<(), MemoryError> {
 }
 
 /// What a writer that is not `app` is told of a thing bound to it.
-fn app_owned(handle: &EntityId, app: &crate::app::AppId) -> MemoryError {
+pub(super) fn app_owned(handle: &EntityId, app: &crate::app::AppId) -> MemoryError {
     MemoryError::InvalidEntity(format!(
         "{handle} is bound to the app {app}, and only that app changes it"
     ))
@@ -132,16 +132,6 @@ fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), MemoryErr
     }
 }
 
-/// Put away or bring back an object only with its chart licence.
-fn licensed_to_archive(state: &State, found: &Found<'_>, by: &Actor) -> Result<(), MemoryError> {
-    let (declared, runs) = (state.declared_types(), Default::default());
-    let chart = super::prepare::chart::Chart::new(state, &declared, &runs);
-    let refused = by.bot().and_then(|caller| {
-        chart.refuses_archive_or_restore(&found.handle, caller, "archive or restore it")
-    });
-    refused.map_or(Ok(()), Err)
-}
-
 /// **Decide an archive.** The object is rewritten archived, with the reason and
 /// the moment; nothing else of it changes.
 pub fn prepare_archive(
@@ -153,7 +143,6 @@ pub fn prepare_archive(
     memory::validate_field("reason", &request.reason)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
-    licensed_to_archive(state, &found, &request.actor)?;
     if found.body.archived {
         let say = format!(
             "'{}' is already archived, as you asked for, and there was nothing left to write. \
@@ -184,7 +173,6 @@ pub fn prepare_restore(
     unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
-    licensed_to_archive(state, &found, actor)?;
     if !found.body.archived {
         let say = format!(
             "'{}' is not archived: it is already in every default read, and there was nothing to \

@@ -105,13 +105,8 @@ impl State {
     /// **The claims a thing holds of the ones it may**, or none for a thing that is not bound. A
     /// thread is bound without a number of its own.
     pub fn claim_room(&self, thing: &ObjectId) -> Option<Room> {
-        self.claim_room_as(thing, EntityKind::from_token(&self.object(thing)?.kind.0))
-    }
-
-    /// [`Self::claim_room`], were the thing of this kind.
-    pub(super) fn claim_room_as(&self, thing: &ObjectId, kind: Option<EntityKind>) -> Option<Room> {
         let own = self.limit(thing, capacity::RECORD_CAPACITY, 1);
-        let thread = kind == Some(EntityKind::THREAD);
+        let thread = self.object(thing)?.kind.0 == EntityKind::THREAD.as_token();
         Some(Room {
             limit: own.or(thread.then_some(capacity::THREAD_RECORDS))?,
             set: own.is_some(),

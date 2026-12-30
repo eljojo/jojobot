@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::contract_refusal_table::{Call, Row, check, first, marge, second};
+use super::contract_refusal_table::{Call, Row, assistant, check, first, marge, second};
 
 fn thing(handle: &str, name: &str) -> Call {
     first(
@@ -443,8 +443,9 @@ fn marge_thinks(content: &str) -> Call {
     )
 }
 
+/// The assistant folds `bot:marge` into `bot:otto`: a bot that is above neither may not.
 fn marge_is_folded() -> Call {
-    first(
+    assistant(
         "merge_entities",
         json!({"duplicate": "bot:marge", "survivor": "bot:otto"}),
     )

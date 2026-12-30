@@ -5,12 +5,13 @@ use crate::log::claims::entity_write::{
     ArchiveRequest, entity_named, prepare_add_entity, prepare_archive, prepare_overlay_edit,
     prepare_restore, prepare_update_entity, written_about,
 };
+use crate::log::claims::import::record_id;
 use crate::log::claims::writes_handle::handle_of_revision;
-use crate::log::claims::writes_handle::mail_of;
-use crate::log::claims::{RenameRequest, prepare_rename};
-use crate::log::mail::Post;
+use crate::log::claims::{
+    MergeRequest, RenameRequest, merge_staged_events, prepare_merge, prepare_rename,
+};
 use crate::memory::restore_history::RestoreHistory;
-use crate::memory::{self, Archived, Entity, EntityPatch, Fact, NewEntity, guard};
+use crate::memory::{self, Archived, Entity, EntityPatch, Fact, Merge, NewEntity, guard};
 
 /// How many draws a new key may take before the write gives up.
 const KEY_ATTEMPTS: usize = 64;
@@ -152,18 +153,10 @@ impl Turn<'_> {
     }
 
     /// **A handle renamed**, with the claim that keeps the reason for a name that resembles
-    /// another. A rename that would change who may read a message is refused.
+    /// another.
     pub fn rename(&mut self, request: &RenameRequest) -> Result<Entity, MemoryError> {
-        let (from, to) = (&request.from, &request.to);
-        if Post::from(self.before).changes_readers(from, to) {
-            let say = format!(
-                "{}. Rename it within its kind, or leave it as it is",
-                mail_of(from)
-            );
-            let code = "MailboxRenameWouldChangeWhoMayRead";
-            return Err(memory::decline(code, to, say).into());
-        }
-        let events = prepare_rename(&self.now, &self.now.declared_types(), request)?;
+        let to = &request.to;
+        let events = prepare_rename(&self.now, request)?;
         self.admit(events);
         let lifted = memory::Override::new(request.token.as_deref(), request.reason.as_deref());
         if let Some(reason) = lifted.kept_reason() {
@@ -181,6 +174,37 @@ impl Turn<'_> {
                 })?;
         }
         entity_named(&self.now, to.as_str())
+    }
+
+    /// **A duplicate folded into the thing it duplicates**, with the dated account of it.
+    pub fn merge(&mut self, request: &MergeRequest) -> Result<Merge, MemoryError> {
+        let was = self.now.clone();
+        let request = &MergeRequest {
+            reason: mention::prepared_reason(&was, request.reason.as_deref(), true)?,
+            ..request.clone()
+        };
+        let plan = prepare_merge(&was, &was.declared_types(), request)?;
+        let mut events = merge_staged_events(&was, &plan, request, self.at)?;
+        let (survivor, rehomed) = (plan.survivor, plan.moves.len());
+        events.push(ClaimEvent::ObjectsMerged {
+            folded: plan.folded,
+            survivor: survivor.clone(),
+            records: plan.records,
+            writes: plan.writes,
+        });
+        self.numbered(|turn| {
+            turn.admit(events);
+            Ok(())
+        })?;
+        let merged = Merge {
+            survivor: entity_named(&self.now, self.now.called(&survivor).as_str())?,
+            folded: request.folded.clone(),
+            record: self.fact(&record_id(&survivor, &plan.account.0))?,
+            rehomed,
+        };
+        self.fits(&was, &merged.survivor.id)?;
+        fits_an_answer(self.job.size.as_ref(), &self.now, &merged.record, None)?;
+        Ok(merged)
     }
 
     /// **A read can carry the thing's own row whole**, or the row is no bigger than it was.

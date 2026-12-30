@@ -226,7 +226,7 @@ async fn a_merge_that_would_hand_mail_to_other_readers_is_refused() {
         "MergeWouldChangeWhoMayReadMail",
     );
     for (duplicate, survivor, code) in [
-        ("person:milhouse", "bot:theta", unseats),
+        ("person:milhouse", "bot:theta", hands_over),
         ("person:milhouse", "person:lisa", unseats),
         ("bot:marge", "person:milhouse", hands_over),
         ("bot:marge", "thing:gamma", hands_over),

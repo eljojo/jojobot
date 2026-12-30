@@ -39,7 +39,6 @@ impl Writes {
         session: Option<&str>,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let request = RenameRequest {
-            caller: None,
             from: from.clone(),
             to: to.clone(),
             parent,
@@ -49,10 +48,6 @@ impl Writes {
         };
         let run = session.map(str::to_string);
         let renamed = self.decide(job::current_actor(), run, move |turn| {
-            let request = RenameRequest {
-                caller: turn.bot().cloned(),
-                ..request
-            };
             let entity = turn.rename(&request)?;
             let landed = landed(Some(&request.to), None);
             Ok((entity, landed))
@@ -300,6 +295,7 @@ pub fn tried<T>(
     let view = &held;
     let mut turn = Turn::new(view, by, None, at, job, draw, false);
     act(&mut turn)?;
+    turn.stays_licensed()?;
     Ok(turn
         .change
         .events

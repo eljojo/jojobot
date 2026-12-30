@@ -8,25 +8,22 @@
 //! Everything that points at the thing holds its permanent id, and a read serves
 //! the handle it wears now, so no claim, field or document is rewritten.
 //!
-//! The context guards run first. The entity then faces the store's checks:
-//! the handle named, a forwarding row, a rename to itself, the new spelling,
-//! the name and parent screens, a missing badge, the ceiling of a retyped kind,
-//! and the numbering of the collections a move leaves and joins.
+//! The entity faces the store's checks: a kind only jojobot writes, the handle named, a
+//! forwarding row, a rename to itself, the new spelling, the name and parent screens, a missing
+//! badge, and the numbering of the collections a move leaves and joins. Who may name, move or
+//! retype it, and what a retype leaves behind, is asked of the finished turn.
 
 use jiff::civil::Date;
 
-use super::super::{ClaimEvent, ObjectId, Room, State};
+use super::super::{ClaimEvent, ObjectId, State};
 use super::{candidates, numbering};
 use crate::memory::guard::{self, Decision};
-use crate::memory::types::DeclaredType;
-use crate::memory::{self, Entity, EntityId, MemoryError, capacity};
+use crate::memory::{self, Entity, EntityId, MemoryError};
 
 /// **One rename, as the caller asks it.** Every name is a spelling the caller
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameRequest {
-    /// The bot that asks, when one does.
-    pub caller: Option<EntityId>,
     pub from: EntityId,
     pub to: EntityId,
     /// The new parent, when the call names one.
@@ -50,74 +47,11 @@ impl RenameRequest {
             .member_numbered(&self.from)
             .and_then(|object| state.handle(object))
     }
-
-    /// The admission that precedes the stored entity's own shape and name guards.
-    pub fn check_context(
-        &self,
-        state: &State,
-        declared: &[DeclaredType],
-    ) -> Result<(), MemoryError> {
-        use crate::memory::EntityKind;
-        let numbered = self.numbered_source(state);
-        let (from, to) = (numbered.as_ref().unwrap_or(&self.from), &self.to);
-        if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
-            return Err(refused);
-        }
-        if let Some(caller) = &self.caller
-            && let Some(refused) = super::chart::Chart::new(state, declared, &Default::default())
-                .refuses_role_change(
-                    from,
-                    caller,
-                    match self.parent {
-                        Some(_) => "move it to another bot",
-                        None => "rename or retype it",
-                    },
-                )
-        {
-            return Err(refused);
-        }
-        if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
-            return Err(refused);
-        }
-        if to.kind() != Some(EntityKind::PERSON) && state.is_the_operator(from, declared) {
-            let say = format!(
-                "'{from}' is the instance's operator, and the operator is a person, so moving it out \
-                 of the person kind would leave the instance with none. Rename it within the \
-                 person kind, or name another person as operator first"
-            );
-            return Err(memory::decline("RenameWouldUnseatTheOperator", to, say).into());
-        }
-        Ok(())
-    }
-}
-
-impl State {
-    /// **Whether `who`, by any name they wear or wore, is the person the instance names as its
-    /// operator.**
-    pub(in crate::log::claims) fn is_the_operator(
-        &self,
-        who: &EntityId,
-        declared: &[DeclaredType],
-    ) -> bool {
-        let Some(instance) = self.settings_record() else {
-            return false;
-        };
-        let held = self.fields_served(instance, declared);
-        let held = crate::memory::with_manager_served(&held, |stored| {
-            self.handle(&ObjectId(stored.to_string()))
-                .unwrap_or_else(|| stored.clone())
-        });
-        let now = self.canonical_handle(who.as_str());
-        let now = now.unwrap_or_else(|| who.clone());
-        held.get(crate::memory::OPERATOR)
-            .is_some_and(|operator| operator.trim() == now.as_str())
-    }
 }
 
 /// **Decide one rename over the state.**
 pub fn prepare_rename(
     state: &State,
-    declared: &[DeclaredType],
     request: &RenameRequest,
 ) -> Result<Vec<ClaimEvent>, MemoryError> {
     let numbered = request.numbered_source(state).map(|from| RenameRequest {
@@ -126,7 +60,12 @@ pub fn prepare_rename(
     });
     let request = numbered.as_ref().unwrap_or(request);
     let (from, to) = (&request.from, &request.to);
-    request.check_context(state, declared)?;
+    if let Some(refused) = [from, to]
+        .into_iter()
+        .find_map(crate::voucher::refuses_engine_only_write)
+    {
+        return Err(refused);
+    }
     memory::validate_write_subject_in(&state.kind_set(), from)?;
     let Some(object) = state.address_object(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is
@@ -154,16 +93,6 @@ pub fn prepare_rename(
         let now = state.canonical_handle(&from.0);
         return Err(moved(from, &now.unwrap_or_else(|| from.clone())));
     };
-    // An object bound to an app stays in its kind: the app declared it as one.
-    if let Some(owner) = state
-        .object(&object)
-        .and_then(|held| held.bound_to.as_ref())
-        && from.kind() != to.kind()
-    {
-        return Err(MemoryError::InvalidEntity(format!(
-            "{from} is bound to the app {owner}, and stays the kind it is"
-        )));
-    }
     let parent = request.parent.as_ref().map(|spelled| {
         state
             .member_numbered(spelled)
@@ -205,9 +134,6 @@ pub fn prepare_rename(
              record holds one",
             entity.id
         )));
-    }
-    if renamed.kind != entity.kind {
-        retype_fits(state, &object, to, &renamed)?;
     }
     let events = events(state, &object, request, &renamed);
     if let Some(parent) = &parent {
@@ -294,23 +220,6 @@ fn not_below(state: &State, moved: &EntityId, parent: &EntityId) -> Result<(), M
 fn moved(from: &EntityId, now: &EntityId) -> MemoryError {
     let say = format!("'{from}' was renamed to '{now}': send the call again with '{now}'");
     memory::decline("HandleMoved", from, say).into()
-}
-
-/// **A retype faces the ceiling of the kind it becomes.**
-fn retype_fits(
-    state: &State,
-    object: &ObjectId,
-    to: &EntityId,
-    renamed: &Entity,
-) -> Result<(), MemoryError> {
-    let room = state.claim_room_as(object, Some(renamed.kind));
-    match room.filter(Room::over) {
-        Some(room) => {
-            let held = state.all_shown(&room.live);
-            Err(capacity::past_its_ceiling(to, &room, held, 0, false).into())
-        }
-        None => Ok(()),
-    }
 }
 
 /// **A move faces the numbering of the collections it leaves and joins**: the

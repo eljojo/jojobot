@@ -112,7 +112,7 @@ impl<'a> Chart<'a> {
     /// **Who archives or restores, and who merges a bot.** A bot: itself, a bot above it or the
     /// head of the chart, and the assistant where nobody is above it. Anything else answers to
     /// the role rule. `act` is what the refusal says was tried.
-    pub(in crate::log::claims) fn refuses_archive_or_restore(
+    pub(in crate::log::claims) fn refuses_an_end(
         &self,
         handle: &EntityId,
         caller: &EntityId,
