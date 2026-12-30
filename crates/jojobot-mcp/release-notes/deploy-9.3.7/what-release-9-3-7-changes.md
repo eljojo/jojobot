@@ -26,6 +26,7 @@ Reading and search:
 - A history of a claim, of a key or of a thing reads in parts, newest first. `not_shown` names how to read on.
 - Which objects come back as `unchanged since served` is not the same as before.
 - A `recall` with a `clock` under `near` that does not exist answers `blocked` and says what to send. It was a protocol error.
+- A read that names one usage record says `withheld: 0`. It also counted the weeks of other bots, which the read did not ask for. A browse of usage still counts them.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
@@ -42,6 +43,7 @@ Writing:
 - A member whose number was taken back can leave its collection.
 - A `view` that names several owners in `where` finds the work of all of them.
 - `update_entity` on a missing setting target says that the thing is unknown. It wrongly called this a name collision.
+- A receipt of a batch or of a tick gives what jojobot stored for you under `derived`.
 - An `update_fact` receipt lists only what that call changed.
 - A setting that you send again with the same value rewrites its claim in place, and the answer says that nothing changed.
 - `update_entity` no longer sends the lesson about `subject` and `purpose`. `capture` still sends it.
