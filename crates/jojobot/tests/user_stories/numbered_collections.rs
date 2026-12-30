@@ -204,21 +204,23 @@ async fn a_number_stays_with_its_member_through_a_fold_and_a_move_and_a_retracti
     s.add(OUTSIDER, "Someone elsewhere").await;
 
     // ── folding a numbered member into a thing outside the collection ───────
-    s.refused(
-        "merge_entities",
-        json!({"duplicate": PARKING, "survivor": OUTSIDER, "reason": "the same ordinance"}),
-    )
-    .await
-    .says(PARKING)
-    .says(&format!("{COLLECTION}/2"));
+    let folded = s
+        .refused(
+            "merge_entities",
+            json!({"duplicate": PARKING, "survivor": OUTSIDER, "reason": "the same ordinance"}),
+        )
+        .await;
+    folded.says(PARKING).says(&format!("{COLLECTION}/2"));
+    assert_eq!(folded.json()["wrote"], false, "{}", folded.raw());
     // ── moving it out ───────────────────────────────────────────────────────
-    s.refused(
-        "rename_entity",
-        json!({"handle": PARKING, "to": PARKING, "parent": OUTSIDER}),
-    )
-    .await
-    .says(PARKING)
-    .says(&format!("{COLLECTION}/2"));
+    let moved = s
+        .refused(
+            "rename_entity",
+            json!({"handle": PARKING, "to": PARKING, "parent": OUTSIDER}),
+        )
+        .await;
+    moved.says(PARKING).says(&format!("{COLLECTION}/2"));
+    assert_eq!(moved.json()["wrote"], false, "{}", moved.raw());
     // Nothing moved: 2 still names parking, and the next number is where it was.
     s.recall(&format!("{COLLECTION}/2")).await.says(PARKING);
     let collection = s.recall(COLLECTION).await.json();
@@ -359,6 +361,53 @@ async fn a_merge_refused_for_a_number_is_told_the_two_ways_that_work_and_each_wo
     )
     .await;
     s.recall(&format!("{COLLECTION}/4")).await.says(FIREWORKS);
+}
+
+/// **A member whose number was retracted leaves its collection by a merge and
+/// by a move alike**, and the number it had names nothing afterwards.
+#[tokio::test]
+async fn a_member_with_a_retracted_number_is_merged_out_and_moved_out_alike() {
+    const OUTSIDER: &str = "decision:contract-ordinance-story-outsider";
+    let story = Story::begin("bot:otto").await;
+    let s = story.session().await.asking_whole();
+    a_numbering_collection(&s).await;
+    numbered_members(&s, &[(CURFEW, "Curfew", "1"), (PARKING, "Parking", "2")]).await;
+    numbered_members(&s, &[(SIGNS, "Sign height", "3")]).await;
+    s.add(OUTSIDER, "Someone elsewhere").await;
+    for member in [PARKING, SIGNS] {
+        let read = s.recall(member).await.json();
+        let gives = read["objects"][0]["facts"][0]["address"]
+            .as_str()
+            .expect("the member's first claim has an address")
+            .to_string();
+        s.call(
+            "retract",
+            json!({"address": gives, "reason": "written in error"}),
+        )
+        .await;
+    }
+
+    s.merge_entities(PARKING, OUTSIDER, "the same ordinance", None)
+        .await;
+    s.call(
+        "rename_entity",
+        json!({"handle": SIGNS, "to": SIGNS, "parent": OUTSIDER}),
+    )
+    .await;
+
+    for gone in ["2", "3"] {
+        let miss = s
+            .refused("recall", json!({"subject": format!("{COLLECTION}/{gone}")}))
+            .await;
+        miss.says(&format!("{COLLECTION}/1"))
+            .never_says(OUTSIDER)
+            .never_says(PARKING)
+            .never_says(SIGNS);
+        assert!(miss.json()["objects"].is_null(), "{}", miss.raw());
+    }
+    // The pair: the number that stands still names its member.
+    s.recall(&format!("{COLLECTION}/1")).await.says(CURFEW);
+    assert_eq!(next_number(&s, COLLECTION).await, 4);
 }
 
 /// **A move refused for a number is told the member can stay or be archived,

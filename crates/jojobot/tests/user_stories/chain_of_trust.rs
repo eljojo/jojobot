@@ -353,6 +353,31 @@ pub(super) async fn ask_and_read(story: &Story, bot: &str) -> (String, String) {
     (handle, code)
 }
 
+/// "I asked for a code. Is the mail that waits for that bot still there?"
+///
+/// **A request for a code takes delivery of nothing.** The bot's waiting mail
+/// stays new, and its own session is the one that receives it.
+#[tokio::test]
+async fn a_request_for_a_code_leaves_the_bots_waiting_mail_new() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    an_instance_with_an_operator(&s).await;
+    s.call(
+        "post_message",
+        json!({"to": "marge", "body": "count the widgets"}),
+    )
+    .await;
+
+    ask_and_read(&story, "marge").await;
+
+    let marge = story.as_bot("bot:marge").await;
+    let counted = marge
+        .call("read_mailbox", json!({"counts_only": true}))
+        .await
+        .json();
+    assert_eq!(counted["counts"]["new"], 1, "{counted}");
+    assert_eq!(counted["counts"]["read"], 0, "{counted}");
+}
+
 /// "I started a helper by hand. How does it get the right to be that bot?"
 ///
 /// **The session asks for a code for the bot it names; the code goes to the

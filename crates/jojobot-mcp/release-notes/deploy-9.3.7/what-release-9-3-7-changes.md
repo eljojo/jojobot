@@ -53,7 +53,7 @@ Writing:
 - A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
 - A `journal` call writes its entry and its `working_on` together, or neither.
 - A `mark_processed` that changes nothing writes no line in the chronology of the run.
-- A `capture` warning about a full room or a full record has other words.
+- A `capture` warning about a full room or a full record has other words.\n- A member whose number was retracted may be merged out of its collection. The number stays retired.
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
