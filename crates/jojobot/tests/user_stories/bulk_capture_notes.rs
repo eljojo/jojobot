@@ -208,6 +208,26 @@ async fn a_batch_too_big_for_the_budget_names_its_dropped_note_and_spends_nothin
     );
 }
 
+/// **A batch that names only some of its changes says how to read the rest**, in
+/// a session that was already told how to read back a single claim.
+#[tokio::test]
+async fn a_long_batch_says_how_to_read_the_changes_it_leaves_out() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
+    s.past_first_contact().await;
+
+    let words: Vec<String> = (1..=50).map(|n| format!("item {n}")).collect();
+    let batch = s
+        .call(
+            "capture",
+            json!({"subject": "list:packing", "provenance": "testimony", "entries": words}),
+        )
+        .await;
+    let left_out = batch.json()["changed_left_out"].clone();
+    assert!(left_out["count"].is_u64(), "{}", batch.raw());
+    assert!(left_out["how_to_read"].is_string(), "{}", batch.raw());
+}
+
 /// Copied placement keys are named even when the entries were sent as a group.
 #[tokio::test]
 async fn a_batch_names_the_placement_keys_it_dropped() {

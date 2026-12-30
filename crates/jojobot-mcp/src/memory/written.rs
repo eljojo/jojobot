@@ -230,7 +230,8 @@ pub(super) fn changes_left_out(changed: &ReceiptChanges, body: &mut Value) -> Op
     }
     body["changed_left_out"] = json!({"count": changed.left_out});
     let how = json!({"how_to_read": crate::changed::CHANGES_HOW_TO_READ});
-    let note = crate::answer::receipt_note("how_to_read", how);
+    // Its own lesson: the note of a claim is also `how_to_read` and says another thing.
+    let note = crate::answer::receipt_note("changes_how_to_read", how);
     Some(note.merged().under_object("changed_left_out"))
 }
 
@@ -546,7 +547,10 @@ impl Landed<'_> {
             .into();
         body["warnings"] = any(std::mem::take(&mut done.warnings));
         let mut layers: Vec<Layer> = changes_left_out(&changed, &mut body).into_iter().collect();
-        layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+        // A cut change list says how to read, so the claim's note waits for a later receipt.
+        if layers.is_empty() {
+            layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+        }
         if fact.is_stale(self.today) {
             body["stale"] = true.into();
             let note = crate::answer::receipt_note("stale_note", super::wire::STALE);
@@ -602,7 +606,9 @@ impl Landed<'_> {
         layers.extend(changes_left_out(&changed, &mut body));
         layers.extend(self.view_narrows_nothing(&entity.id));
         if let Some(fact) = fact {
-            layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+            if changed.left_out == 0 {
+                layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+            }
             // An edit that writes over a claim answers what an edit of that claim answers.
             if written_over {
                 let sets = self.sent.get("sets").and_then(Value::as_object);
