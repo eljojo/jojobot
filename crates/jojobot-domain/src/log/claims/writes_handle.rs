@@ -366,12 +366,12 @@ impl Writes {
         id: &RequestId,
     ) -> Result<Option<Commit>, MemoryError> {
         let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
-        self.run(Rail::Requests, Operation::Lookup, async move {
+        let lookup = self.run(Rail::Requests, Operation::Lookup, async move {
             let (now, at) = (me.now(), me.clock().now());
             let bot = now.claims.wearer_of(bot.as_str());
             Ok(bot.and_then(|bot| now.ledger.lookup(bot, &id, at)).cloned())
-        })
-        .await
+        });
+        crate::request::looking(lookup).await
     }
 
     /// Keep what a call was answered, for when it is sent again.

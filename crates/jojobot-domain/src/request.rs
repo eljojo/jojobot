@@ -35,7 +35,7 @@ use crate::memory::{EntityId, MemoryError};
 pub mod events;
 pub use crate::log::RequestId;
 
-pub(crate) const INDETERMINATE_WRITE: &str = "the write outcome is indeterminate; if this call used a request_id, retry with that same id; otherwise read before writing again";
+pub(crate) const INDETERMINATE_WRITE: &str = "the write outcome is indeterminate; if this call used a request_id, retry with that same id within 72 hours; otherwise read before writing again";
 
 /// **How long a caller waits for its answer when the store says nothing.** The log refuses a write
 /// after five seconds of that, so a call that takes longer waits behind another write, or for one
@@ -205,6 +205,12 @@ pub async fn in_time<T: Send + 'static>(
     Err(MemoryError::Indeterminate)
 }
 
+/// Run `look`, a queued job that only reads, without it counting as the begun write of its
+/// call. The call can then still be given up before its write.
+pub(crate) async fn looking<F: Future>(look: F) -> F::Output {
+    BEGUN.scope(Arc::new(OnceLock::new()), look).await
+}
+
 /// Run `work` with `scope` visible to every save it makes.
 pub async fn within<F: Future>(scope: Arc<Scope>, work: F) -> F::Output {
     CURRENT.scope(Some(scope), work).await
@@ -279,6 +285,13 @@ mod tests {
         ] {
             assert!(RequestId::parse(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    /// The advice to send the same id again is good only while the id is kept.
+    #[test]
+    fn the_advice_to_reuse_an_id_names_how_long_it_is_kept() {
+        let kept = format!("{} hours", KEPT_FOR.as_hours());
+        assert!(INDETERMINATE_WRITE.contains(&kept), "{INDETERMINATE_WRITE}");
     }
 
     #[test]

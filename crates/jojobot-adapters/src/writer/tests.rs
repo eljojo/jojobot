@@ -550,3 +550,39 @@ async fn the_served_memory_is_what_a_start_builds_from_the_log() {
     let held = |writer: &Writer| serde_json::to_value(&*writer.now()).expect("it serialises");
     assert_eq!(held(&started), held(&serving));
 }
+
+/// Put a job on the queue that keeps the writer busy for four seconds.
+fn busy(writer: &Writer) {
+    // The sleep starts when the job runs, so two jobs take eight seconds.
+    let work = Box::pin(async { tokio::time::sleep(Duration::from_secs(4)).await });
+    drop(jojobot_domain::log::projection::Keeper::queued(
+        writer, work,
+    ));
+}
+
+/// **A lookup of a request id is no write of the call.** A call that looked its id up and then
+/// waits past its deadline writes nothing, and is told so.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_only_looked_up_its_id_does_not_begin_late() {
+    let (writer, writes) = over(&started().await).await;
+    add(&writes, "bot:gamma").await.expect("the bot");
+    busy(&writer);
+    let (again, looked) = (writes.clone(), Arc::new(Notify::new()));
+    let looking = looked.clone();
+    let call = tokio::spawn(jojobot_domain::request::in_time(async move {
+        let bot = EntityId("bot:gamma".into());
+        let id = jojobot_domain::request::RequestId::parse("alpha").expect("an id");
+        looking.notify_one();
+        again.spent(&bot, &id).await.expect("the lookup");
+        add(&again, "person:homer").await
+    }));
+    looked.notified().await;
+    // The second long job stands behind the lookup and before the write.
+    tokio::task::yield_now().await;
+    busy(&writer);
+
+    let answer = call.await.expect("the call ends");
+    assert!(matches!(answer, Err(MemoryError::Store(_))), "{answer:?}");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!holds(&writer, "person:homer"));
+}
