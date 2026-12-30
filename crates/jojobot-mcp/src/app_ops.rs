@@ -420,7 +420,12 @@ pub async fn record_deploy_event(
     let today = handler.instance_today().await;
     let event = write.into_event(RECORD_DEPLOY_EVENT, received_at, today);
     let writes = handler.writes.clone();
-    let done = in_time(async move { writes.record_app_event(event).await }).await;
+    // The job is what holds the claim to the room one answer has (rule 684).
+    let job = handler.capture_job(&Actor::App(app.id.clone()));
+    let done = in_time(async move {
+        jojobot_domain::log::claims::job::within(job, writes.record_app_event(event)).await
+    })
+    .await;
     let down = |words: &str| Answer::Unavailable(words.to_string());
     let store_down = || down("the store could not be reached; send the same call again");
     let blocked = |words: &str| Answer::Refused(json!({ "error": words }));
@@ -655,5 +660,45 @@ mod tests {
             "{}",
             crate::answer::served_len(&answer)
         );
+    }
+
+    /// **An app's event is held to the room one answer has**, as every claim is (rule 684). The
+    /// grant says how many keys an app may send, so short values alone can pass that room. A
+    /// refused event writes nothing and leaves its attempt id free.
+    #[tokio::test]
+    async fn an_app_event_too_large_to_read_back_is_refused() {
+        let (_world, handler) = world();
+        let added = handler
+            .call(
+                "add_entity",
+                serde_json::json!({"kind": "thread", "handle": "deploys-alpha",
+                    "name": "deploys-alpha", "source": "test",
+                    "sid": crate::harness::writing_as(&handler)}),
+            )
+            .await
+            .expect("add_entity");
+        assert_ne!(json_of(&added)["status"], "blocked", "{}", json_of(&added));
+        let keys: Vec<String> = (0..300).map(|n| format!("unit_{n}")).collect();
+        let spec = serde_json::from_value(serde_json::json!({
+            "name": "alpha", "operation": "record_deploy_event",
+            "thread": "thread:deploys-alpha", "kind": "event", "keys": keys
+        }))
+        .unwrap();
+        let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).unwrap();
+        let event = |keys: &[String]| DeployEvent {
+            attempt_id: "run-1".into(),
+            fields: keys
+                .iter()
+                .map(|key| (key.clone(), "a".repeat(64)))
+                .collect(),
+        };
+
+        let large = record_deploy_event(&handler, &app, event(&keys)).await;
+        assert!(
+            matches!(large, Answer::Invalid(_) | Answer::Refused(_)),
+            "the caller is not told to send less: {large:?}"
+        );
+        let small = record_deploy_event(&handler, &app, event(&keys[..2])).await;
+        assert!(matches!(small, Answer::Created(_)), "{small:?}");
     }
 }
