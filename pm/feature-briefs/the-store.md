@@ -30,10 +30,11 @@
 
 ## A store that says nothing
 
-**A store that stops answering must not hold a session.** A call waits six seconds at most, and what it is told depends on how far it got:
+**A store that stops answering must not hold a session.** A call waits six seconds at most, except a wrap whose save has begun, and what it is told depends on how far it got:
 
 * **Its write had not begun**, because writes before it were still waiting. It is refused and writes nothing, then or later, so sending it again writes once.
 * **Its write had begun.** It is told that nobody knows yet how it ends. The writer goes on, and the same request id says later what became of it.
+* **The exception is a wrap whose save has begun.** `wrap_session` is awaited to its end, because the answer to the first wrap of a run holds the only copy of its wrap code. A second wrap of that run closes the window and hands out no code.
 
 **The log gets five seconds to answer.** A store that is quiet before it took the write took nothing, so the write is refused and can be sent again. A store that goes quiet after it is asked again on another connection. **A write whose end nobody can learn ends the server**, and the next start reads what the log holds. Until then reads answer from the memory, so no session reads a write that may not be there.
 
