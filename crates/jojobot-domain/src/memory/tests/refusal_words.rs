@@ -79,8 +79,8 @@ fn a_full_room_names_the_moves_that_work_in_it() {
             4,
             3,
             false,
-            &["deliberate", "Archive 2"],
-            &["borrow", "naming drop"],
+            &["deliberate", "Archive 2", "borrow is not on offer"],
+            &["borrow: true", "naming drop"],
         ),
         (
             3,

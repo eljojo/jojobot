@@ -54,6 +54,9 @@ pub fn room_is_full(
                   (why it no longer earns its slot), or let this one go unwritten for now."
             .to_string(),
     };
+    if !edit && live > capacity {
+        way += " A borrow is not on offer while the room is over its capacity.";
+    }
     way += match (edit, live == capacity) {
         (false, true) => " Or, once and only once, borrow: true lands this one over the ceiling.",
         (true, true) if capacity > 0 => {
