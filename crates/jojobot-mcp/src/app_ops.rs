@@ -166,6 +166,8 @@ pub async fn run(op: Op, call: Call) -> Answer {
 /// The most objects one app read returns when the call names no limit, and the most it may name.
 const RECALL_DEFAULT_LIMIT: usize = 50;
 const RECALL_MOST: usize = 200;
+/// What an answer needs beside one card for its other keys and the count of blockers left out.
+const ROOM_FOR_THE_ENVELOPE: usize = 1_000;
 
 /// **`recall` for an app**: the verb's own question, prepared with no asker, so the
 /// app reads what nobody owns and never a run, a usage record or a bot's own
@@ -237,7 +239,9 @@ async fn recall(call: Call) -> Answer {
     // **A card that is blocked says so and what stops it**, by the words the verb uses.
     for (served, blockers) in view.objects.iter_mut().zip(view.blockers) {
         if let Some(blockers) = blockers {
-            crate::memory::ready::render(served, &blockers, crate::memory::ready::BLOCKED_BY_ROOM);
+            let beside = crate::answer::served_len(served) + ROOM_FOR_THE_ENVELOPE;
+            let room = jojobot_domain::text::ANSWER_CEILING.saturating_sub(beside);
+            crate::memory::ready::render(served, &blockers, room);
         }
     }
     let mut body = json!({ "objects": view.objects, "left_out": view.left_out });
@@ -545,5 +549,111 @@ mod tests {
             Answer::Unavailable(_) => {}
             other => panic!("a store failure was answered {other:?}"),
         }
+    }
+
+    /// The shipped world, and a handler over it.
+    fn world() -> (crate::harness::Served, Jojobot) {
+        let served = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
+        let handler = crate::harness::handler_on(&served);
+        (served, handler)
+    }
+
+    async fn recalled(handler: &Jojobot, body: serde_json::Value) -> serde_json::Value {
+        let spec = serde_json::from_value(serde_json::json!({
+            "name": "alpha", "operations": [{"operation": "recall"}]
+        }))
+        .unwrap();
+        let app = AppPrincipal::from_spec(&spec, &"a".repeat(64)).unwrap();
+        let call = Call {
+            handler: handler.clone(),
+            app,
+            stamp: AppStamp {
+                app: "alpha".into(),
+                grant: "recall".into(),
+                received_at: "2026-09-01T00:00:00Z".into(),
+            },
+            body,
+        };
+        let Answer::Done(answer) = run(Op::Recall, call).await else {
+            panic!("the recall was not served");
+        };
+        answer
+    }
+
+    async fn work(handler: &Jojobot, slug: &str, sets: serde_json::Value) {
+        let added = handler
+            .call(
+                "add_entity",
+                serde_json::json!({"kind": "work", "handle": slug, "name": slug,
+                    "source": "test", "sets": sets,
+                    "sid": crate::harness::writing_as(handler)}),
+            )
+            .await
+            .expect("add_entity");
+        assert_ne!(json_of(&added)["status"], "blocked", "{}", json_of(&added));
+    }
+
+    /// **An app's recall leaves out the keys jojobot keeps for itself**, unless the call names
+    /// one.
+    #[tokio::test]
+    async fn an_apps_recall_leaves_out_the_keys_jojobot_keeps_for_itself() {
+        let (world, handler) = world();
+        work(&handler, "sigma", serde_json::json!({"status": "next"})).await;
+        world.fields_past_the_guard(
+            "work:sigma",
+            &[
+                ("defragged_at", "2026-09-01"),
+                ("release_notes_told", "rho"),
+            ],
+        );
+        let all = recalled(&handler, serde_json::json!({"subject": "work:sigma"})).await;
+        let fields = &all["objects"][0]["fields"];
+        assert_eq!(fields["status"], "next", "{all}");
+        assert!(fields.get("defragged_at").is_none(), "{all}");
+        assert!(fields.get("release_notes_told").is_none(), "{all}");
+        let named = recalled(
+            &handler,
+            serde_json::json!({"subject": "work:sigma", "keys": ["defragged_at"]}),
+        )
+        .await;
+        assert_eq!(
+            named["objects"][0]["fields"]["defragged_at"], "2026-09-01",
+            "{named}"
+        );
+    }
+
+    /// **The blockers of a blocked card take only the room the rest of the card leaves.**
+    #[tokio::test]
+    async fn an_apps_blocked_card_stays_under_the_answer_ceiling() {
+        let (world, handler) = world();
+        let mut waits = Vec::new();
+        for slug in ["milhouse-kite", "otto-bus", "nelson-laugh", "lenny-ladder"] {
+            work(&handler, slug, serde_json::json!({"status": "next"})).await;
+            waits.push(format!("work:{slug}"));
+        }
+        work(
+            &handler,
+            "phi",
+            serde_json::json!({"status": "next", "depends_on": waits.join(", ")}),
+        )
+        .await;
+        let room = jojobot_domain::text::ANSWER_CEILING - 900;
+        world.fields_past_the_guard("work:phi", &[("notes", &"n".repeat(room))]);
+        let answer = recalled(
+            &handler,
+            serde_json::json!({"view": "ready", "subject": "work:phi"}),
+        )
+        .await;
+        let card = &answer["objects"][0];
+        assert_eq!(card["ready"], false, "{card}");
+        let shown = card["blocked_by"].as_array().expect("blockers").len();
+        let left_out = card["blocked_by_left_out"]["count"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(shown + left_out, 4, "{card}");
+        assert!(shown < 4, "{card}");
+        assert!(
+            crate::answer::served_len(&answer) <= jojobot_domain::text::ANSWER_CEILING,
+            "{}",
+            crate::answer::served_len(&answer)
+        );
     }
 }

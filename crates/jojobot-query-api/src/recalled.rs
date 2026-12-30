@@ -7,6 +7,7 @@ use jojobot_domain::log::claims::{Moment, Thing};
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::graph::GraphQuery;
 use jojobot_domain::memory::readiness::Blocker;
+use jojobot_domain::memory::review::is_bookkeeping_key;
 use serde_json::{Value, json};
 
 /// What an app's read served.
@@ -64,7 +65,11 @@ fn served(
     keys: Option<&[String]>,
     backed: bool,
 ) -> Value {
-    let kept = |key: &String| keys.is_none_or(|keys| keys.contains(key));
+    // The keys jojobot keeps for itself come back only by name.
+    let kept = |key: &String| match keys {
+        Some(keys) => keys.contains(key),
+        None => !is_bookkeeping_key(key),
+    };
     holds.retain(|key, _| kept(key));
     let mut served = json!({
         "handle": thing.row.id.as_str(),
