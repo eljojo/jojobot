@@ -3,6 +3,8 @@
 use super::*;
 #[path = "everything.rs"]
 mod everything;
+#[path = "freeze.rs"]
+mod freeze;
 #[path = "recorded_answers.rs"]
 mod recorded_answers;
 #[path = "rewritten_claim.rs"]

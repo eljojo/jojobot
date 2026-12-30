@@ -155,10 +155,72 @@ pub(super) async fn record(binary: &str, fixture_dir: &Path, sink_url: &str) {
     let (child, surface) = serve(binary, &scratch.0, port, sink_url).await;
     let answers = upgrade_sweep::sweep(&surface.surface, &today, &seeds).await;
     stop(child, surface).await;
+    record_freeze(binary, fixture_dir, &grown, sink_url).await;
     std::fs::write(
         fixture_dir.join("everything.json"),
         serde_json::to_vec_pretty(&json!({"today": today, "seeds": seeds, "answers": answers}))
             .expect("the answers are JSON"),
     )
     .expect("the answers are recorded beside the dump");
+}
+
+/// Record `proofs_dump.sql` and `proofs.json`: what the freeze proofs read, in a store of
+/// their own, so that the comparison of everything does not move.
+///
+/// It holds a bot with unread mail that is folded into another bot, and one request that
+/// writes in two parts. **The request is the last write**, so that a case can cut the log
+/// between the parts, which is what a stop between them leaves.
+async fn record_freeze(binary: &str, fixture_dir: &Path, grown: &Path, sink_url: &str) {
+    let (scratch, port) = upgrade_sweep::restore(grown, "freeze").await;
+    let (child, surface) = serve(binary, &scratch.0, port, sink_url).await;
+    let booted = surface
+        .must(
+            "start_here",
+            json!({"bot": "assistant", "brief": true, "resume": "new"}),
+        )
+        .await
+        .expect("a session for the freeze proofs");
+    let sid = booted["session"]["sid"].clone();
+    for (handle, name) in [("rho", "A Folded Bot"), ("tau", "A Surviving Bot")] {
+        super::add_screened(
+            &surface,
+            json!({"kind": "bot", "handle": handle, "name": name, "source": "test",
+                   "sid": sid}),
+        )
+        .await
+        .expect("a bot for the fold");
+    }
+    let posted = surface
+        .must(
+            "post_message",
+            json!({"to": "rho", "body": "sigma waits", "sid": sid}),
+        )
+        .await
+        .expect("a message the folded bot does not read");
+    surface
+        .must(
+            "merge_entities",
+            json!({"duplicate": "bot:rho", "survivor": "bot:tau", "sid": sid}),
+        )
+        .await
+        .expect("the bot with unread mail is folded");
+    let halved = json!({"entry": "omicron", "focus": "upsilon", "sid": sid,
+                        "request_id": "upgrade-fixture-halved"});
+    surface
+        .must("journal", halved.clone())
+        .await
+        .expect("a beat that writes in two parts");
+    stop(child, surface).await;
+    let dump = dump_the_store(&scratch.0).await;
+    std::fs::copy(dump, fixture_dir.join("proofs_dump.sql")).expect("the proofs dump is kept");
+    std::fs::write(
+        fixture_dir.join("proofs.json"),
+        serde_json::to_vec_pretty(&json!({
+            "survivor": "tau",
+            "message_id": posted["id"],
+            "halved": halved,
+        }))
+        .expect("the proofs are JSON"),
+    )
+    .expect("the proofs are recorded beside the dump");
 }

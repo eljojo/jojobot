@@ -165,6 +165,8 @@ def prepare(tag, output):
             "unrecorded_change_listing.json",
             "everything_dump.sql",
             "everything.json",
+            "proofs_dump.sql",
+            "proofs.json",
         ):
             if (cache / name).is_file():
                 shutil.copyfile(cache / name, output / name)
