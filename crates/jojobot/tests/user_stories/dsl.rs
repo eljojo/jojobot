@@ -945,9 +945,7 @@ impl Story {
     }
 
     /// Stand the story's bot up. With `may_post`, the head of the chart also
-    /// writes that this bot can post to the operator, with the call a real
-    /// instance makes. The list names the head too: a list that is present is
-    /// the whole permission.
+    /// makes the [`setup_calls`].
     async fn stand_up(&self, may_post: bool) {
         let story = self;
         let bot = self.bot.as_str();
@@ -979,24 +977,14 @@ impl Story {
         .await;
         assert_ne!(made["status"], "blocked", "the story's bot: {made}");
         if may_post {
-            let head = jojobot_mcp::seed::DEFAULT_BOT;
-            let mut posters = head.to_string();
-            if head.strip_prefix("bot:") != Some(bot) {
-                posters = format!("{posters},bot:{bot}");
+            for (verb, mut arguments) in setup_calls(bot) {
+                arguments["sid"] = sid.clone().into();
+                let answered = call(&client, verb, arguments).await;
+                assert_ne!(
+                    answered["status"], "blocked",
+                    "the story's setup: {answered}"
+                );
             }
-            let allowed = call(
-                &client,
-                "capture",
-                json!({
-                    "subject": "topic:instance", "content": "who may post to the operator",
-                    "sets": {"operator_posters": posters}, "sid": sid,
-                }),
-            )
-            .await;
-            assert_ne!(
-                allowed["status"], "blocked",
-                "the story's bot may post: {allowed}"
-            );
         }
         client.cancel().await.unwrap();
     }
@@ -3041,4 +3029,26 @@ fn address_of(body: &Value) -> String {
         .or_else(|| body["fact"]["address"].as_str())
         .unwrap_or_else(|| panic!("a captured fact must hand back its address: {body}"))
         .to_string()
+}
+
+/// The calls that stand a story's bot up after it is made, each a verb and its
+/// arguments without a `sid`: the head of the chart writes that this bot can
+/// post to the operator, with the call that a real instance makes. The list
+/// names the head too, because a list that is present is the whole permission.
+///
+/// The answer comparison copies this function into the release's stories, so it
+/// names nothing of this harness.
+fn setup_calls(bot: &str) -> Vec<(&'static str, serde_json::Value)> {
+    let head = jojobot_mcp::seed::DEFAULT_BOT;
+    let mut posters = head.to_string();
+    if head.strip_prefix("bot:") != Some(bot) {
+        posters = format!("{posters},bot:{bot}");
+    }
+    vec![(
+        "capture",
+        serde_json::json!({
+            "subject": "topic:instance", "content": "who may post to the operator",
+            "sets": {"operator_posters": posters},
+        }),
+    )]
 }

@@ -26,7 +26,7 @@ fn repository(name: &str) -> PathBuf {
     for (file, holds) in [
         (
             "dsl.rs",
-            "mod recorder; recorder::posted self.world.clone()",
+            "mod recorder; recorder::posted self.world.clone()\nfn setup_calls(bot: &str) {\n}\n",
         ),
         ("dsl/serving_apps.rs", "recorder::posted"),
         ("dsl/recorder.rs", "the recorder"),
@@ -307,28 +307,66 @@ fn the_times_alternate_and_report_median_and_p95_per_tool() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// Calls are compared by their number and answers by what the store holds, so
-/// the release's stories start with the permission this build's stories write.
-#[test]
-fn the_release_grants_posting_at_the_start_as_this_build_does() {
-    let dir = repository("jojobot-answers-posting");
-    let setup = "fn stand_up_the_bot()\n        assert_ne!(made[\"status\"], \"blocked\", \"the story's bot: {made}\");\n";
-    fs::write(
-        dir.join(STORIES).join("dsl.rs"),
-        format!("mod recorder; recorder::posted self.world.clone()\n{setup}"),
+/// The line of a harness that the setup calls run after.
+const PLACE: &str =
+    "        assert_ne!(made[\"status\"], \"blocked\", \"the story's bot: {made}\");\n";
+
+fn setup_of(key: &str) -> String {
+    format!(
+        "fn setup_calls(bot: &str) -> Vec<(&str, Value)> {{\n    vec![(\"{key}\", json!(bot))]\n}}\n"
     )
-    .unwrap();
-    git(&dir, &["commit", "-qam", "setup"]);
+}
+
+/// Tag a release whose harness is `released`, give this checkout `ours`, and
+/// run the comparison. Answers the run and the harness that the release ran.
+fn wired_release(name: &str, released: &str, ours: &str) -> (Output, String) {
+    let dir = repository(name);
+    let harness = dir.join(STORIES).join("dsl.rs");
+    let recorded = "mod recorder; recorder::posted self.world.clone()\n";
+    fs::write(&harness, format!("{recorded}{released}")).unwrap();
+    git(&dir, &["commit", "-qam", "released"]);
     git(&dir, &["tag", "deploy-9.2.4"]);
+    fs::write(&harness, format!("{recorded}{ours}")).unwrap();
     let kept = format!(
         r#"case "$into" in */release) cp {STORIES}/dsl.rs "{}" ;; esac"#,
         dir.join("wired").display()
     );
     let out = compare_with(&dir, &[], "ok. 1 passed", 0, &kept);
-    assert!(out.status.success(), "{out:?}");
-    let wired = fs::read_to_string(dir.join("wired")).unwrap();
-    assert!(wired.contains("operator_posters"), "{wired}");
+    let wired = fs::read_to_string(dir.join("wired")).unwrap_or_default();
     fs::remove_dir_all(dir).unwrap();
+    (out, wired)
+}
+
+/// Calls are compared by their number and answers by what the store holds, so
+/// the release's stories start with the calls this build's stories start with.
+#[test]
+fn the_release_is_given_the_setup_calls_of_this_checkout() {
+    let ours = format!("{PLACE}{}", setup_of("quuxwort_key"));
+    let (out, wired) = wired_release("jojobot-answers-setup-added", PLACE, &ours);
+    assert!(out.status.success(), "{out:?}");
+    assert!(wired.contains("quuxwort_key"), "{wired}");
+    assert!(wired.contains("in setup_calls(bot)"), "{wired}");
+}
+
+/// A release that has the setup calls already runs them where it runs its own.
+#[test]
+fn the_setup_calls_a_release_has_are_replaced_and_not_added_twice() {
+    let released = format!("{PLACE}{}", setup_of("zarbleflux_key"));
+    let ours = format!("{PLACE}{}", setup_of("quuxwort_key"));
+    let (out, wired) = wired_release("jojobot-answers-setup-replaced", &released, &ours);
+    assert!(out.status.success(), "{out:?}");
+    assert!(wired.contains("quuxwort_key"), "{wired}");
+    assert!(!wired.contains("zarbleflux_key"), "{wired}");
+    assert_eq!(wired.matches("fn setup_calls(").count(), 1, "{wired}");
+}
+
+#[test]
+fn a_release_with_no_place_for_the_setup_calls_refuses_the_comparison() {
+    let ours = setup_of("quuxwort_key");
+    let (out, _) = wired_release("jojobot-answers-setup-homeless", "", &ours);
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("setup_calls"), "{said}");
 }
 
 #[test]

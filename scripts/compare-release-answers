@@ -52,25 +52,17 @@ MOST_LISTED = 20_000_000
 COMPARISON = "dsl::answers::the_release_and_this_build_answer_alike"
 TEST = ["cargo", "test", "--locked", "-p", "jojobot", "--test", "user_stories"]
 # The tag's app route answers, as a release built before the recorder wrote them.
-# This build's stories write their bot's posting permission as they start. The
-# tag's have to make the same call, or every later call and number is off by one.
-STOOD_UP = """        assert_ne!(made["status"], "blocked", "the story's bot: {made}");
+# The calls that this build's stories make to start are in one function of its
+# story harness, setup_calls. The tag's stories have to make the same calls, or
+# every later call and number is off by one.
+SETUP_CALLS = re.compile(r"^fn setup_calls\(.*?^\}\n", re.MULTILINE | re.DOTALL)
+SETUP_PLACE = """        assert_ne!(made["status"], "blocked", "the story's bot: {made}");
 """
-PERMITTED = STOOD_UP + """        let head = jojobot_mcp::seed::DEFAULT_BOT;
-        let mut posters = head.to_string();
-        if head.strip_prefix("bot:") != Some(bot) {
-            posters = format!("{posters},bot:{bot}");
+SETUP_LOOP = """        for (verb, mut arguments) in setup_calls(bot) {
+            arguments["sid"] = sid.clone().into();
+            let answered = call(&client, verb, arguments).await;
+            assert_ne!(answered["status"], "blocked", "the story's setup: {answered}");
         }
-        let allowed = call(
-            &client,
-            "capture",
-            json!({
-                "subject": "topic:instance", "content": "who may post to the operator",
-                "sets": {"operator_posters": posters}, "sid": sid,
-            }),
-        )
-        .await;
-        assert_ne!(allowed["status"], "blocked", "the story's bot may post: {allowed}");
 """
 ANSWERED = """        (
             status,
@@ -186,9 +178,7 @@ def wire(tree):
         Client::new(served)
 """),
         ])
-    harness = (tree / STORIES / "dsl.rs").read_text()
-    if "fn stand_up_the_bot" in harness and "who may post to the operator" not in harness:
-        replace("dsl.rs", [(STOOD_UP, PERMITTED)])
+    give_setup_calls(tree / STORIES / "dsl.rs")
     for name, call in (
         ("dsl.rs", 'recorder::posted("app/deploy-events", &body, (status, answered))'),
         ("dsl/serving_apps.rs", "super::recorder::posted(operation, &body, (status, answered))"),
@@ -196,6 +186,21 @@ def wire(tree):
         if "recorder::posted" not in (tree / STORIES / name).read_text():
             replace(name, [(ANSWERED, "        let answered = serde_json::from_str(&text)"
                             f".unwrap_or(Value::String(text));\n        {call}\n")])
+
+
+def give_setup_calls(path):
+    """Put this checkout's setup calls into the tag's story harness."""
+    ours = SETUP_CALLS.search((ROOT / STORIES / "dsl.rs").read_text())
+    if not ours:
+        refused("this checkout's dsl.rs holds no setup_calls function")
+    theirs = path.read_text()
+    if SETUP_CALLS.search(theirs):
+        path.write_text(SETUP_CALLS.sub(lambda _: ours[0], theirs, count=1))
+    elif theirs.count(SETUP_PLACE) == 1:
+        placed = theirs.replace(SETUP_PLACE, SETUP_PLACE + SETUP_LOOP)
+        path.write_text(f"{placed}\n{ours[0]}")
+    else:
+        refused("the tag's dsl.rs holds no setup_calls function and no place for one")
 
 
 def recording(into, story):
