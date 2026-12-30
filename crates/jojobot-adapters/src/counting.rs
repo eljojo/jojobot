@@ -385,7 +385,7 @@ mod tests {
     #[tokio::test]
     async fn a_count_still_queued_at_a_fold_lands_on_the_bot_that_stays() {
         use jojobot_domain::log::{RunId, sessions::testing::Begin};
-        use jojobot_domain::memory::{EntityId, NewEntity};
+        use jojobot_domain::memory::{ASSISTANT, EntityId, NewEntity};
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let lisa = EntityId("bot:lisa".into());
         let marge = EntityId("bot:marge".into());
@@ -440,7 +440,8 @@ mod tests {
         let queued = writer.submitted_jobs();
         let fold = tokio::spawn({
             let (writes, lisa, marge) = (world.writes.clone(), lisa.clone(), marge.clone());
-            async move { writes.merge(&lisa, &marge, None, day, &marge, None).await }
+            let by = EntityId(ASSISTANT.into());
+            async move { writes.merge(&lisa, &marge, None, day, &by, None).await }
         });
         while writer.submitted_jobs() == queued {
             tokio::task::yield_now().await;

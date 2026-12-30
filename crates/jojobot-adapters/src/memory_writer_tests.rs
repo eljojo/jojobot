@@ -452,7 +452,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &survivor,
             None,
             date(2026, 10, 11),
-            &EntityId("bot:sigma".into()),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
             None,
         )
         .await
@@ -463,7 +463,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &middle,
             None,
             date(2026, 10, 12),
-            &EntityId("bot:sigma".into()),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
             None,
         )
         .await
@@ -474,7 +474,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &survivor,
             None,
             date(2026, 10, 13),
-            &EntityId("bot:sigma".into()),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
             None,
         )
         .await
@@ -547,7 +547,7 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
             &survivor,
             None,
             date(2026, 10, 9),
-            &EntityId("bot:sigma".into()),
+            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
             None,
         )
         .await

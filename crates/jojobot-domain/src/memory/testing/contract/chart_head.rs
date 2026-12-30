@@ -152,6 +152,20 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
         names_only(&err, &second),
         "expected a refusal naming the head alone, got {err:?}"
     );
+    // The head of the chart is the top of the assistant's chain, and it may merge a
+    // bot that reports to another.
+    let under = capture(
+        store,
+        state(
+            build_new_fact(
+                assistant.clone(),
+                "the assistant reports to second",
+                date(2026, 10, 3),
+            )
+            .with_fields(reporting(&second)),
+        ),
+    )
+    .await;
     store
         .merge(&twin, &second, None, date(2026, 10, 3), &second, None)
         .await
@@ -171,4 +185,15 @@ pub async fn the_head_of_a_chart_places_itself(store: &LogMemory) {
             .any(|entity| entity.id == twin && entity.merged_into.is_some()),
         "the twin was folded into the head"
     );
+
+    // The cases after this one share the store, so the assistant reports to
+    // nobody again.
+    let unplaced =
+        build_fact_patch().with_clear_fields(vec![crate::memory::REPORTS_TO.to_string()]);
+    store
+        .update_fact(&under.address(), unplaced, &second)
+        .await
+        .expect("the head takes the assistant's manager off")
+        .written()
+        .expect("nothing blocks the head");
 }
