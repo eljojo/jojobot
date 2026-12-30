@@ -539,8 +539,9 @@ pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::com
         })
 }
 
-const HOW_TO_READ_THE_REST: &str =
-    "a box is read oldest first: finish the ones listed, then read again";
+const HOW_TO_READ_THE_REST: &str = "these were taken too and are still owed: read_message returns \
+    one by id. When the list does not name them all, mark the listed ones processed, then call \
+    read_mailbox with new_only false";
 
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \

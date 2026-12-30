@@ -945,6 +945,12 @@ mod tests {
             "and no more of them would: {size}"
         );
         assert_eq!(listed, sent[carried..done]);
+        // The mail not carried is taken too, so the advice names the two calls that return it.
+        let advice = first["not_shown"]["how_to_proceed"]
+            .as_str()
+            .expect("advice");
+        assert!(advice.contains("read_message"), "{advice}");
+        assert!(advice.contains("new_only false"), "{advice}");
 
         for some in sent[..done].chunks(200) {
             jojobot
