@@ -25,10 +25,10 @@
 `new` → `read` → `processed`.
 
 * **Reading your own box is taking delivery.** A read moves messages out of `new` and they become yours to finish, so no owner sees a body in its own box without owing it. **Counting is the separate, free question:** a caller may ask what is waiting and take delivery of none of it, which is what makes checking a box cheaper than deciding whether to check.
-* `**read**` **is not** `**processed**`**.** Reading takes delivery; processing means you acted.
+* `**read**` **is not** `**processed**`**.** Reading takes delivery; processing means you acted. ⚠️ A message left out of an answer for size is `read` too, and a later reply from its sender on the same thread closes it, so it can close unread.
 * `**processed**` **is terminal — an archive, never a deletion.** Nothing on the surface deletes.
 
-**A delivery that was interrupted comes back.** Messages a previous read already handed over return flagged, still counted and still owed, with their bodies left out because they were shipped once already. That is what makes the box trustworthy to a consumer that crashed.
+**A delivery that was interrupted is still owed.** A later read counts the messages that an earlier read handed over and names the oldest five ids. `read_mailbox` with `new_only: false` returns them flagged, with their bodies, and `read_message` returns one by id. That serves a consumer that crashed, for as long as no reply on the thread has closed the message.
 
 **A message jojobot cannot read is reported apart, never dropped.** A box that quietly omits what it cannot parse hands back a count that is a lie, and being countable is the one property a mailbox cannot do without.
 
@@ -52,7 +52,7 @@ One function does the processed transition for all of them, so a closed message 
 
 ## Posting takes delivery
 
-**When a bot posts, it receives whatever is waiting for it, in the same call.**
+**When a bot posts, it receives whatever is waiting for it, in the same call.** A post into its own box is the exception: it delivers nothing, and the note waits for a later read.
 
 It is aimed at two bots corresponding, each holding a reply it has not seen (*The status bar — telling a caller what it did not ask about* carries why). **The moment a bot posts is precisely when a reply is most likely to be waiting**, because posting is what it does at the end of a piece of work.
 

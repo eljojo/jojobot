@@ -38,7 +38,7 @@
 
 ## A plan is a list that says what it covers
 
-**A day or week plan is an ordinary list carrying the period it covers: one calendar day, or one ISO week, in the instance's zone.** It needs no day entity: the list is already the thing with an address and a history. What is due, overdue, ready or on the calendar for that period is read when the plan is read, never stored as the plan. **Carrying an unfinished entry into the next plan is an explicit act that records where it came from**; nothing rolls over silently, so a past week's plan still says what was chosen and what was done that week.
+**A day or week plan is an ordinary list carrying the period it covers: one calendar day, or one ISO week, in the instance's zone.** It needs no day entity: the list is already the thing with an address and a history. What falls due in that period, what was already late when it began and is still owed, and which of that work is ready are worked out when the plan is read, never stored as the plan. **Carrying an unfinished entry into the next plan is an explicit act that records where it came from**; nothing rolls over silently, so a past week's plan still says what was chosen and what was done that week.
 
 ## What a bot is working on
 

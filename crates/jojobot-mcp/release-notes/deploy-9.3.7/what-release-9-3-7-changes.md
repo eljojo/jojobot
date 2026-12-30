@@ -38,10 +38,12 @@ Reading and search:
 - A bot listed under `connected` carries `charter_elided: false`.
 - `narrowed.left_out_keys` no longer names the record of the release notes that a bot was told.
 - A claim history that you ask for by a former handle names the claim at its address of now.
+- The `related` suggestions of a read are the same each time. They can differ from those of release 9.3.6 when rare words tie.
+- A `recall` with `history_record` set to the handle of a merged thing also answers its versions, under `entity_history`.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
-- A resend of a `request_id` that release 9.3.6 left half written is refused, and the refusal names what landed.
+- A resend of a `request_id` that release 9.3.6 left half written is refused, and the refusal names what landed. jojobot keeps a `request_id` for 72 hours, so a later resend can write the whole call again.
 - A retry of a `journal` entry whose focus did not save before the upgrade is refused.
 - A thing is not moved under a thing that sits under it.
 - One write refuses two spellings of one key that differ only in space.
@@ -51,7 +53,7 @@ Writing:
 - A session whose key the store refused at the start keeps it from its first write.
 - A date that you edit in an old claim now moves the due day.
 - A section that `restore_to` brings back as a new claim keeps its days.
-- A member whose number was taken back can leave its collection.
+- A member whose number was taken back can leave its collection. The number stays retired.
 - A `view` that names several owners in `where` finds the work of all of them.
 - `update_entity` on a missing setting target says that the thing is unknown. It wrongly called this a name collision.
 - A receipt of a batch or of a tick gives what jojobot stored for you under `derived`.
@@ -65,10 +67,11 @@ Writing:
 - A `journal` call writes its entry and its `working_on` together, or neither.
 - A `mark_processed` that changes nothing writes no line in the chronology of the run.
 - A `capture` warning about a full room or a full record has other words.
-- A member whose number was retracted may be merged out of its collection. The number stays retired.
 - A `capture` refused for a full room no longer sends `ageing`, the setting and its default. A read of the bot says `ages_after_runs` in its `room` when a thought has aged out or the room is over its capacity.
 - An `update_fact` that clears a key which another claim still holds says so in `warnings`.
 - The `left_out` of a `capture` is a list of `{call, layer}`.
+- A starred `capture` on a former handle of a renamed bot can be refused for the boot budget of that bot.
+- `put_document` accepts `@<collection>/<N>/<M>` in one section when another section of the same call has `@<collection>/<N>` alone. It refused the call.
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
@@ -84,10 +87,11 @@ Bots and roles:
 - After a restart, a run is not given the lesson about the run name again. A compaction report still asks for the lessons again.
 - A `start_here` of a bot with no mailbox no longer says `healed`, or that jojobot opened the box. The answer still names the box.
 - The orientation says that each bot has a box. It spoke of named boxes.
+- A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
-- The bot that stays after a merge lists the mail that the merged bot sent.
+- The bot that stays after a merge lists the mail that the merged bot sent, when `list_sent` names the merged bot as `sender`. The list without `sender` does not show that mail while the merged bot keeps its handle.
 - After the upgrade, the bot that stays also reads the old mail of a bot that merged into it earlier.
 - The bot that stays after a merge can now take the name of the merged bot. The mail of that bot stays in the box, and each letter shows who sent it.
 - A very full box names the oldest left-out ids that fit, and counts the rest.
@@ -113,6 +117,7 @@ For the operator:
 - The server exits when its store process ends, so that the service manager starts both again.
 - A start asks again for a log page that is slow or lost.
 - The call metrics also count calls at 200 ms and 500 ms.
+- The call metrics also count and time each app call, as `app_<operation>`.
 
 Speed: many reads and writes do less work.
 

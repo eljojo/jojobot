@@ -49,7 +49,7 @@
 
 ## Schema
 
-**Migrations are ordered and versioned. The server applies them. The database records what has run.** Nobody applies one by hand. The start reads the ledger and infers nothing from the shape it finds, because a table nobody marked is never assumed to be its own. It records the baseline unapplied on a store already at the cut the baseline covers, refuses an earlier or partial ledger and names the release to run first, applies the baseline to an empty store, and refuses unmarked tables under an empty ledger. A begun marker says a start died inside a migration: inside the baseline, the next start drops every table and applies it again; inside a later one, it finishes that one.
+**Migrations are ordered and versioned. The server applies them. The database records what has run.** Nobody applies one by hand. The start reads what has run from the ledger and never guesses it from the tables it finds, because a table nobody marked is never assumed to be its own. It records the baseline unapplied on a store already at the cut the baseline covers, refuses an earlier or partial ledger and names the release to run first, applies the baseline to an empty store, and refuses unmarked tables under an empty ledger. A begun marker says a start died inside a migration: inside the baseline, the next start drops every table and applies it again; inside a later one, it looks for the change, records it if it is there and applies it if it is not.
 
 **A migration that somebody has pushed has run somewhere, and it is frozen.** Editing one creates a new migration. *Pushed* is the test because it is the question anybody can answer. The repository does not know which instances are live.
 

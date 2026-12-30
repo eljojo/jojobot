@@ -30,7 +30,7 @@
 
 **Apps do not speak the tool protocol bots use.** That surface is a rendering for models, with teaching and budgets, and an app's token is refused there. Each verb's decision and write lives in one function beneath its tool handler, taking the actor as data, and apps reach those same functions over typed HTTP, in two tiers:
 
-- **The unstable tier** serves every operation that exists, generated from each one's typed input and output and never hand-written, so it is complete and cannot drift from what bots get. It is always unstable and promised to no one: it is for prototyping.
+- **The unstable tier** serves five operations: `recall`, `capture`, `add_entity`, `post_message` and the counts of a mailbox. It is always unstable and promised to no one: it is for prototyping.
 - **The stable tier** is versioned and designed object by object, in the terms an app thinks in: its objects, its live fields, its channel. Each endpoint is a curated shape over the same operations and adds no behaviour of its own.
 
 Both tiers pass through the same check, so a guard written once binds both.
