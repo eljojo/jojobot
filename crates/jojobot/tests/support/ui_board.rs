@@ -531,7 +531,7 @@ pub const OPERATOR_BODY: &str = "the operator-only figure is 4242";
 pub const OPERATOR_SUBJECT: &str = "A report for the operator";
 
 /// **The operator's box and two messages**: one to the operator and one to a bot.
-async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
+pub async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
     let post = |to: EntityId, subject: &str, body: &str| {
         build_new_message(to, body.to_string(), "bot:otto".to_string(), FIXED_INSTANT)
             .with_subject(Some(subject.to_string()))
@@ -557,6 +557,12 @@ async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
 /// The seeded board plus an operator: the operator and the instance record are written
 /// through the writes of the stack.
 pub async fn with_an_operators_mail_over_the_log(board: &LogBoard) -> OperatorMail {
+    name_the_operator_over_the_log(board).await;
+    operator_mail(&board.mailboxes, &EntityId("person:lisa".into())).await
+}
+
+/// An operator named by the instance record, and no mail for them.
+pub async fn name_the_operator_over_the_log(board: &LogBoard) {
     let operator = EntityId("person:lisa".into());
     let writes = &board.stack.harness.writes;
     for new in [
@@ -585,7 +591,6 @@ pub async fn with_an_operators_mail_over_the_log(board: &LogBoard) -> OperatorMa
         .insert("operator".to_string(), "person:lisa".to_string());
     naming.sets.insert("operator".to_string());
     writes.capture(naming).await.expect("the operator is named");
-    operator_mail(&board.mailboxes, &operator).await
 }
 
 /// The Open button's POST the way the page's own form sends it.

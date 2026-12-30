@@ -526,6 +526,11 @@ fn operators_mailbox_section(state: &PageState, now: &Moment, operator: &EntityI
     let Ok((held, mail)) = MailPage::of(now, operator) else {
         return String::new();
     };
+    if mail.is_empty() && held.quarantined.is_empty() {
+        return "<h2>Mailbox</h2>\n<p id=\"mailbox-unwritten\">Nobody has written to this person \
+                yet.</p>\n"
+            .to_string();
+    }
     let mut out = mail_counted(&held);
     if mail.is_empty() {
         out.push_str("<p>Nothing has been left here.</p>\n");

@@ -996,3 +996,28 @@ async fn an_instance_with_no_operator_opens_no_mail_until_one_is_recorded() {
     assert!(opened.status().is_redirection(), "{}", opened.status());
     ct.cancel();
 }
+
+/// **An operator that nobody wrote to is told so**, with no box of zero counts. A first
+/// message takes the sentence away.
+#[tokio::test]
+async fn an_operator_nobody_wrote_to_is_told_so() {
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let board = seeded_log_board().await;
+    name_the_operator_over_the_log(&board).await;
+    let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+
+    let page = read_text(&client, addr, "/person:lisa/", &cookie).await;
+    assert!(page.contains("id=\"mailbox-unwritten\""), "{page}");
+    assert!(!page.contains("0 processed"), "{page}");
+
+    operator_mail(&board.mailboxes, &EntityId("person:lisa".into())).await;
+    let page = read_text(&client, addr, "/person:lisa/", &cookie).await;
+    assert!(
+        !page.contains("id=\"mailbox-unwritten\"") && page.contains(OPERATOR_SUBJECT),
+        "{page}"
+    );
+    ct.cancel();
+}
