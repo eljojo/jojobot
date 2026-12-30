@@ -222,7 +222,7 @@ fn elide_rule_details(rule: &mut serde_json::Value) -> Option<serde_json::Value>
         "details_note".into(),
         format!(
             "this rule's own reasoning is not in this boot — recall {subject} with facts: true \
-             to read it whole"
+             and details: true to read it whole"
         )
         .into(),
     );
@@ -976,8 +976,11 @@ mod tests {
             "{oldest}"
         );
         let note = oldest["details_note"].as_str().expect("a note");
+        // `recall` leaves details off unless it is asked, so the note names both.
         assert!(
-            note.contains("recall") && note.contains("facts"),
+            note.contains("recall")
+                && note.contains("facts: true")
+                && note.contains("details: true"),
             "the way back is named: {note}"
         );
 
