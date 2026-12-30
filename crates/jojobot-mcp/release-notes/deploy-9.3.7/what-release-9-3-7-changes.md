@@ -23,6 +23,8 @@ Reading and search:
 - The search page on the web says how many hits lie past the ones that it lists.
 - A read of history offers no `related` things.
 - `list_runs` shows `calls: 1` and `refused: 0` for a run that started again and wrote nothing.
+- A history of a claim, of a key or of a thing reads in parts, newest first. `not_shown` names how to read on.
+- Which objects come back as `unchanged since served` is not the same as before.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
@@ -46,6 +48,9 @@ Writing:
 - The room numbers in a size refusal moved a little.
 - Some refusals of `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
 - A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
+- A `journal` call writes its entry and its `working_on` together, or neither.
+- A `mark_processed` that changes nothing writes no line in the chronology of the run.
+- A `capture` warning about a full room or a full record has other words.
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
@@ -57,6 +62,7 @@ Bots and roles:
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.
 - The thought of an archived bot no longer holds the ceilings of a thread.
+- A `start_here` that collides with another write is refused whole. Send it again.
 
 Mail:
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
