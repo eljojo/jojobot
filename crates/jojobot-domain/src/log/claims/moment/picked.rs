@@ -10,6 +10,10 @@ use crate::memory::FactStatus;
 use crate::memory::filter::{Ordered, Test};
 use crate::memory::graph::{Days, FieldFilter, Follow, Scope, Selection};
 
+/// The things a selection is asked among, as its refusal names them. A walk is judged against
+/// every thing, so its refusal does not claim a selection.
+const SELECTED: &str = "this call selected";
+
 /// Things left out because their kind does not declare a key as a test needs it, and what to
 /// declare.
 pub type Unlicensed = BTreeMap<EntityKind, (BTreeSet<ObjectId>, String)>;
@@ -189,6 +193,7 @@ impl Moment {
         self.know_the_keys(
             terms(&follow.keeping),
             &all,
+            "this walk could reach",
             "keeping by it could only drop everything",
         )
     }
@@ -206,11 +211,13 @@ impl Moment {
         self.know_the_keys(
             terms(&select.fields),
             among,
+            SELECTED,
             "asking about it could only answer empty",
         )?;
         self.know_the_keys(
             of_order.collect(),
             among,
+            SELECTED,
             "ordering by it would leave them in handle order",
         )
     }
@@ -245,6 +252,7 @@ impl Moment {
         &self,
         mut asked: Vec<(String, Option<Scope>)>,
         among: &dyn Fn() -> Among<'m>,
+        which: &str,
         so: &str,
     ) -> Result<(), MemoryError> {
         asked.retain(|(key, _)| {
@@ -283,21 +291,21 @@ impl Moment {
                     }
                 };
                 return Err(MemoryError::InvalidQuery(format!(
-                    "no {} among the {among} this call selected holds a key named '{key}' in the \
+                    "no {} among the {among} {which} holds a key named '{key}' in the \
                      scope the question is asked in, but {advice}",
                     scope.as_token(),
                 )));
             }
             let keys = keys();
             let in_use = match keys.is_empty() {
-                true => "none of the things this call selected holds any key".to_string(),
+                true => format!("none of the things {which} holds any key"),
                 false => format!(
                     "the keys held among them are: {}",
                     keys.into_iter().collect::<Vec<_>>().join(", ")
                 ),
             };
             return Err(MemoryError::InvalidQuery(format!(
-                "no thing among the {among} this call selected holds a key named '{key}', and no \
+                "no thing among the {among} {which} holds a key named '{key}', and no \
                  type declares one, so {so}. Check the spelling: {in_use}"
             )));
         }
