@@ -37,13 +37,15 @@ jobs:
         env:
           START: ${{ forgejo.event.inputs.start }}
         run: nix develop -c python3 scripts/compare-release-answers target/answers ${START:+"$START"}
-      - name: Keep the recordings
+      # The recordings are over a gigabyte and stay on the runner. The script
+      # cuts the list at its limit.
+      - name: Keep the list of differences
         if: ${{ !cancelled() }}
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
         with:
           name: answers
-          path: target/answers
-          retention-days: 7
+          path: target/answers/list
+          retention-days: 2
           if-no-files-found: warn
 
   # Median and p95 of each tool on both builds. It waits for the comparison, so

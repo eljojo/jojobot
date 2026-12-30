@@ -943,5 +943,23 @@
     "story": "contract_fact_path_checks::a_displaced_record_is_not_rewritten_by_the_next_write_of_its_key",
     "allow": "ignored",
     "reason": "Deploy-9.3.6.1 has no such story."
+  },
+  {
+    "reason": "This build ships one more release-note letter than 9.3.6.1, so a box that holds them counts five where the release counts four.",
+    "at": "status_bar.mail_waiting",
+    "was": "4",
+    "now": "5"
+  },
+  {
+    "reason": "This build ships one more release-note letter than 9.3.6.1, so a box that holds them counts five where the release counts four.",
+    "at": "owned_mailbox.counts.new",
+    "was": "4",
+    "now": "5"
+  },
+  {
+    "reason": "This build ships one more release-note letter than 9.3.6.1, so a box that holds them counts five where the release counts four.",
+    "at": "owned_mailbox.counts.total",
+    "was": "4",
+    "now": "5"
   }
 ]

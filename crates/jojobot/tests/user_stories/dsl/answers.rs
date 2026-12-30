@@ -447,6 +447,8 @@ struct Allowed {
     reworded: Vec<(String, String)>,
     /// Keys whose value is not compared.
     ignored: Vec<String>,
+    /// A place, and the one pair of values that is equal there.
+    counted: Vec<(String, String, String)>,
     /// The whole story is not compared.
     skipped: bool,
     /// Calls of the story whose answer is not compared.
@@ -462,6 +464,7 @@ impl Allowed {
         let mut allowed = Allowed {
             reworded: Vec::new(),
             ignored: Vec::new(),
+            counted: Vec::new(),
             skipped: false,
             unanswered: Vec::new(),
             tied: Vec::new(),
@@ -482,6 +485,13 @@ impl Allowed {
                     call.parse().expect("a call's number"),
                     tied.split(", ").map(String::from).collect(),
                 ));
+                continue;
+            }
+            if let Some(at) = has("at") {
+                let (was, now) = has("was")
+                    .zip(has("now"))
+                    .expect("a counted pair names what was and what is");
+                allowed.counted.push((at.into(), was.into(), now.into()));
                 continue;
             }
             match (has("was"), has("now"), has("allow"), has("key")) {
@@ -528,6 +538,12 @@ impl Allowed {
             && was != "<absent>"
             && now != "<absent>"
         {
+            return;
+        }
+        let pair = (was.to_string(), now.to_string());
+        if self.counted.iter().any(|(at, counted_was, counted_now)| {
+            path.ends_with(at.as_str()) && (counted_was, counted_now) == (&pair.0, &pair.1)
+        }) {
             return;
         }
         match (was, now) {
@@ -690,6 +706,89 @@ struct Verdict {
     unstable: Vec<String>,
     /// The stories with a difference nothing accounts for.
     stories: BTreeSet<String>,
+    /// The stories both sides hold, and those of them that differ.
+    shared: usize,
+    unlike: usize,
+    /// The first difference of a call, as its story and the call's number.
+    astray: Option<(String, String)>,
+}
+
+/// From how many shared stories on nearly all of them differing means the two
+/// sides do not run the same calls.
+const ENOUGH_STORIES: usize = 20;
+/// The differences the job log gets, the classes it totals, and how wide a line is.
+const SHOWN: usize = 100;
+const CLASSES: usize = 50;
+const WIDTH: usize = 300;
+
+/// The full list of differences, beside the recordings.
+const LIST: &str = "differences.txt";
+/// Says to the script that there is nothing to record again.
+const OUT_OF_STEP: &str = "out_of_step";
+
+impl Verdict {
+    /// What to say alone when nine shared stories in ten differ.
+    fn out_of_step(&self) -> Option<String> {
+        let (story, call) = self.astray.as_ref()?;
+        (self.shared >= ENOUGH_STORIES && self.unlike * 10 >= self.shared * 9)
+            .then(|| format!("the two sides are out of step at call {call} of story {story}"))
+    }
+}
+
+fn cut(line: &str) -> String {
+    match line.char_indices().nth(WIDTH) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
+}
+
+/// The tool and the place of one difference, without the story and the values.
+fn class(line: &str) -> String {
+    let said = line.split_once(", ").map_or(line, |(_, rest)| rest);
+    let Some((call, rest)) = said.split_once("): ") else {
+        return cut(said);
+    };
+    let tool = call.split_once('(').map_or(call, |(_, tool)| tool);
+    let place = rest.split_once(": ").map_or(rest, |(place, _)| place);
+    let mut index = false;
+    let place: String = place
+        .chars()
+        .filter(|c| {
+            let digit = index && c.is_ascii_digit();
+            index = *c == '[' || digit;
+            !digit
+        })
+        .collect();
+    cut(&format!("{tool} {place}"))
+}
+
+/// **The differences in a bounded number of lines**: how many of each class, the
+/// first of them, and how many more the full list holds.
+fn told(differs: &[String]) -> String {
+    let mut totals: BTreeMap<String, usize> = BTreeMap::new();
+    for line in differs {
+        *totals.entry(class(line)).or_default() += 1;
+    }
+    let mut totals: Vec<(String, usize)> = totals.into_iter().collect();
+    totals.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut said = vec![format!("by class, {} classes:", totals.len())];
+    said.extend(
+        totals
+            .iter()
+            .take(CLASSES)
+            .map(|(class, count)| format!("{count} {class}")),
+    );
+    if totals.len() > CLASSES {
+        said.push(format!("and {} more classes", totals.len() - CLASSES));
+    }
+    said.extend(differs.iter().take(SHOWN).map(|line| cut(line)));
+    if differs.len() > SHOWN {
+        said.push(format!(
+            "and {} more differences; {LIST} holds them all",
+            differs.len() - SHOWN
+        ));
+    }
+    said.join("\n")
 }
 
 fn compare_story(allowed: &Allowed, release: &Calls, again: &[&Calls], build: &Calls) -> Verdict {
@@ -874,8 +973,21 @@ fn compare(directory: &Path, list: &str) -> Verdict {
                 ..Verdict::default()
             },
         };
+        if release.contains_key(story) && build.contains_key(story) {
+            verdict.shared += 1;
+            verdict.unlike += usize::from(!one.differs.is_empty());
+        }
         if !one.differs.is_empty() {
             verdict.stories.insert(story.clone());
+        }
+        if verdict.astray.is_none()
+            && let Some((call, _)) = one
+                .differs
+                .first()
+                .and_then(|line| line.strip_prefix("call "))
+                .and_then(|rest| rest.split_once(' '))
+        {
+            verdict.astray = Some((story.clone(), call.trim_end_matches(':').to_string()));
         }
         let named = |line: String| format!("story {story}, {line}");
         verdict.differs.extend(one.differs.into_iter().map(named));
@@ -894,23 +1006,42 @@ fn the_release_and_this_build_answer_alike() {
         Some(_) => (WANTED_FROM_START, "wanted_answer_changes_start.json"),
         None => (WANTED, "wanted_answer_changes.json"),
     };
-    let verdict = compare(&directory, list);
-    for line in &verdict.unstable {
-        println!("served as another release recording did: {line}");
+    if let Err(said) = judge(&directory, list, name) {
+        panic!("{said}");
+    }
+}
+
+/// **One comparison, and what it says.** `Err` is the text the job log gets.
+fn judge(directory: &Path, list: &str, name: &str) -> Result<(), String> {
+    let verdict = compare(directory, list);
+    let write = |file: &str, text: String| {
+        std::fs::write(directory.join(file), text).expect("the comparison writes beside its runs");
+    };
+    if let Some(said) = verdict.out_of_step() {
+        write(OUT_OF_STEP, format!("{said}\n"));
+        return Err(said);
     }
     println!(
         "places the release differs from itself: {}",
         verdict.unstable.len()
     );
     let stories: String = verdict.stories.iter().map(|s| format!("{s}\n")).collect();
-    std::fs::write(directory.join("differs"), stories).expect("the stories that differ");
-    assert!(
-        verdict.differs.is_empty(),
+    write("differs", stories);
+    let unstable = verdict
+        .unstable
+        .iter()
+        .map(|line| format!("served as another release recording did: {line}\n"));
+    let differing = verdict.differs.iter().map(|line| format!("{line}\n"));
+    write(LIST, differing.chain(unstable).collect());
+    if verdict.differs.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
         "{} differences from the earlier build. A wanted change goes in \
          crates/jojobot/tests/user_stories/{name} with its reason.\n{}",
         verdict.differs.len(),
-        verdict.differs.join("\n")
-    );
+        told(&verdict.differs)
+    ))
 }
 
 #[cfg(test)]
@@ -1219,6 +1350,74 @@ mod tests {
             was,
             json!({"say": "open http://127.0.0.1:512/mail now"})
         ));
+    }
+
+    /// Recordings of forty stories, of which this build answers `unlike` another way,
+    /// each in `places` places.
+    fn recordings(name: &str, unlike: usize, places: usize) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jojobot-{name}-{}", std::process::id()));
+        let answer = |word: &str| {
+            let body: serde_json::Map<String, Value> = (0..places)
+                .map(|at| (format!("k{at}"), json!(word.repeat(1_000))))
+                .collect();
+            let call = json!({"n": 1, "tool": "capture", "answer": served(Value::Object(body))});
+            format!("{call}\n")
+        };
+        for side in ["release", "again", "build"] {
+            std::fs::create_dir_all(dir.join(side)).unwrap();
+            for story in 0..40 {
+                let word = if side == "build" && story < unlike {
+                    "mail "
+                } else {
+                    "box "
+                };
+                let file = dir.join(side).join(format!("alpha.s{story:02}.jsonl"));
+                std::fs::write(file, answer(word)).unwrap();
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn many_thousand_differences_say_a_bounded_number_of_lines() {
+        let dir = recordings("many", 20, 500);
+        let said = judge(&dir, "[]", "list.json").expect_err("the builds differ");
+        assert!(said.lines().count() <= 200, "{}", said.lines().count());
+        let widest = said.lines().map(|line| line.chars().count()).max();
+        assert!(widest <= Some(400), "{widest:?}");
+        assert!(
+            said.contains("10000") && said.contains("9900"),
+            "the total and what was left out are said"
+        );
+        let full = std::fs::read_to_string(dir.join("differences.txt")).unwrap();
+        assert_eq!(full.lines().count(), 10_000);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_sides_out_of_step_say_one_line_and_no_list() {
+        let dir = recordings("astray", 40, 500);
+        let said = judge(&dir, "[]", "list.json").expect_err("the builds differ");
+        assert_eq!(
+            said,
+            "the two sides are out of step at call 1 of story alpha::s00"
+        );
+        assert!(dir.join("out_of_step").is_file());
+        assert!(!dir.join("differences.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_counted_pair_is_equal_at_its_place_only() {
+        let list = r#"[{"reason": "r", "at": "status_bar.mail_waiting", "was": "4", "now": "5"}]"#;
+        let differs = |was: Value, now: Value| compared(list, served(was), served(now)).is_some();
+        let waiting = |count: u64| json!({"status_bar": {"mail_waiting": count}});
+        assert!(!differs(waiting(4), waiting(5)));
+        assert!(differs(waiting(5), waiting(4)));
+        assert!(differs(waiting(4), waiting(6)));
+        assert!(differs(waiting(1), waiting(2)));
+        assert!(differs(waiting(4), json!({"status_bar": {}})));
+        assert!(differs(json!({"ticks": 4}), json!({"ticks": 5})));
     }
 
     #[test]

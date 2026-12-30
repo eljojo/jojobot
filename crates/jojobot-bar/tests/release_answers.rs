@@ -330,3 +330,73 @@ fn the_release_grants_posting_at_the_start_as_this_build_does() {
     assert!(wired.contains("operator_posters"), "{wired}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_run_that_prints_without_end_reaches_the_log_as_a_bounded_part_of_it() {
+    let dir = repository("jojobot-answers-loud");
+    let loud = "case \"$into\" in */build)
+                    head -c 100000 /dev/zero | tr '\\0' x; echo
+                    seq 1 1000000 ;; esac";
+    let out = compare_with(&dir, &[], "ok. 1 passed", 0, loud);
+    assert!(out.status.success(), "{:?}", out.status);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.len() < 3_000_000, "{}", said.len());
+    let widest = said.lines().map(str::len).max();
+    assert!(widest <= Some(2_100), "{widest:?}");
+    // The verdict of the run is still shown after the part that was left out.
+    let after = said.rsplit_once("\n500\n").map(|(_, after)| after);
+    assert!(
+        after.is_some_and(|after| after.contains("test result: ok.")),
+        "the end of the run is said"
+    );
+    assert!(said.contains("lines of output are not shown"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sides_out_of_step_are_not_recorded_again() {
+    let dir = repository("jojobot-answers-astray");
+    let out = compare_with(
+        &dir,
+        &[],
+        "ok. 1 passed",
+        99,
+        "case \"$into\" in */build) : > \"${into%/*}/out_of_step\" ;; esac",
+    );
+    assert_eq!(out.status.code(), Some(101), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("runs")).unwrap(),
+        "release\nagain\nbuild\ncompared\n"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn unpacked(path: &Path) -> String {
+    let out = support::output_fenced(Command::new("gzip").arg("-dc").arg(path)).unwrap();
+    assert!(out.status.success(), "{path:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn the_full_list_is_kept_compressed_and_cut_at_its_limit() {
+    let dir = repository("jojobot-answers-list");
+    let listing = |lines: u32| {
+        format!(
+            "case \"$into\" in */build) seq -f 'difference %099.0f' 1 {lines} > \
+             \"${{into%/*}}/differences.txt\" ;; esac"
+        )
+    };
+    let small = compare_with(&dir, &[], "ok. 1 passed", 0, &listing(3));
+    assert!(small.status.success(), "{:?}", small.status);
+    let kept = unpacked(&dir.join("out/list/differences.txt.gz"));
+    assert_eq!(kept.lines().count(), 3, "{kept}");
+
+    let large = compare_with(&dir, &[], "ok. 1 passed", 0, &listing(300_000));
+    assert!(large.status.success(), "{:?}", large.status);
+    let kept = unpacked(&dir.join("out/list/differences.txt.gz"));
+    assert!(kept.len() <= 20_000_200, "{}", kept.len());
+    let last = kept.lines().last().unwrap_or_default();
+    assert!(last.starts_with("cut:"), "{last}");
+    assert!(kept.lines().nth(1).is_some_and(|line| line.ends_with('2')));
+    fs::remove_dir_all(dir).unwrap();
+}

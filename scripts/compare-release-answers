@@ -19,10 +19,16 @@ run ROUNDS times each, one story at a time, the side that goes first changing
 each round. DIR/times.tsv holds the median and the p95 of each tool on both
 sides, over the stories whose tool calls are the same on both.
 
+The job log is on the live server's disk, so every command's output is cut to
+MOST_PRINTED characters. The list of differences is kept compressed in
+DIR/list, up to MOST_LISTED characters. When the two sides are out of step,
+dsl/answers.rs says so in one line and nothing is recorded again.
+
 A story that fails in one of the release's first two runs is left out and named.
 It needs a card. More than MOST_LEFT_OUT of them fail the comparison. A story
 that fails on this build refuses it, and is never left out.
 """
+import gzip
 import math
 import os
 from pathlib import Path
@@ -38,6 +44,11 @@ ROOT = Path(__file__).resolve().parent.parent
 STORIES = "crates/jojobot/tests/user_stories"
 MOST_LEFT_OUT = 3
 MOST_MORE_RECORDINGS = 8
+WIDEST_LINE = 2_000
+MOST_PRINTED = 2_000_000
+# Verdict lines shown after MOST_PRINTED is spent.
+MOST_VERDICTS = 200
+MOST_LISTED = 20_000_000
 COMPARISON = "dsl::answers::the_release_and_this_build_answer_alike"
 TEST = ["cargo", "test", "--locked", "-p", "jojobot", "--test", "user_stories"]
 # The tag's app route answers, as a release built before the recorder wrote them.
@@ -77,13 +88,29 @@ def git(*args):
 
 
 def run(directory, command):
-    """Run `command` in the dev shell of `directory`, printing and returning its output."""
+    """Run `command` in the dev shell of `directory`.
+
+    Returns its output whole, and prints a bounded part of it.
+    """
     lines = []
+    printed = hidden = verdicts = 0
     with subprocess.Popen(["nix", "develop", "-c", *command], cwd=directory, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         for line in child.stdout:
-            print(line, end="", flush=True)
             lines.append(line)
+            shown = line.rstrip("\n")
+            if len(shown) > WIDEST_LINE:
+                shown = shown[:WIDEST_LINE] + "…"
+            if printed + len(shown) > MOST_PRINTED:
+                verdict = shown.startswith("test result") or shown.endswith(" FAILED")
+                if not verdict or verdicts >= MOST_VERDICTS:
+                    hidden += 1
+                    continue
+                verdicts += 1
+            printed += len(shown) + 1
+            print(shown, flush=True)
+    if hidden:
+        print(f"{hidden} lines of output are not shown", flush=True)
     return child.returncode, "".join(lines)
 
 
@@ -189,6 +216,23 @@ def compare(output, failed, start):
     if "test result:" not in said or (not code and "1 passed" not in said):
         refused("the comparison did not run")
     return code
+
+
+def keep_list(output):
+    """Keep the list of differences, compressed and cut at its limit."""
+    full = output / "differences.txt"
+    if not full.is_file():
+        return
+    (output / "list").mkdir(exist_ok=True)
+    kept = 0
+    with full.open() as lines, gzip.open(output / "list/differences.txt.gz", "wt") as into:
+        for line in lines:
+            if kept + len(line) > MOST_LISTED:
+                more = 1 + sum(1 for _ in lines)
+                into.write(f"cut: the list is over its limit, {more} more lines are not kept\n")
+                break
+            kept += len(line)
+            into.write(line)
 
 
 def p95(taken):
@@ -306,7 +350,7 @@ def main():
                 refused(f"stories fail on this build: {' '.join(sorted(broken))}")
             code = compare(output, failed, start)
             for more in range(2, 2 + MOST_MORE_RECORDINGS):
-                if not code:
+                if not code or (output / "out_of_step").is_file():
                     break
                 # Only a story the release has can be recorded from it.
                 only = [story for story in (output / "differs").read_text().split()
@@ -317,6 +361,7 @@ def main():
                 for story in record(tree, output / f"again{more}", target, only):
                     recording(output / f"again{more}", story).unlink(missing_ok=True)
                 code = compare(output, failed, start)
+            keep_list(output)
             if today() == day:
                 break
             print("the UTC day changed during the runs: recording again", flush=True)
