@@ -3,6 +3,7 @@
 //! the same.
 use super::super::*;
 use crate::{same_everything, upgrade_sweep};
+use std::io::Write;
 
 /// What the last deployed build served, as the recorder kept it.
 fn recorded() -> (serde_json::Value, upgrade_sweep::Answers) {
@@ -215,6 +216,11 @@ fn each_allowance_on_the_recorded_answers_has_a_limit() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
+/// **It is also the first start after the upgrade.** The store keeps the snapshot that the
+/// deployed build left. This build loads it, or says once that the State's shape changed and
+/// replays the log. The start after it loads the snapshot that this build saved. The case
+/// writes what the first start cost: the batches it replayed, its time and the server's peak
+/// memory.
 #[tokio::test]
 async fn everything_the_last_deployed_build_served_reads_the_same() {
     let directory = std::path::PathBuf::from(fixture_dir());
@@ -232,13 +238,52 @@ async fn everything_the_last_deployed_build_served_reads_the_same() {
 
     let (scratch, port) =
         upgrade_sweep::restore(&directory.join("everything_dump.sql"), "new").await;
+    let mut store = open_the_store(&scratch.0, port).await;
+    let snapshots: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM log_snapshot")
+        .fetch_one(store.pool())
+        .await
+        .expect("the store counts its snapshots");
+    store.stop().await;
+    assert_eq!(
+        snapshots, 1,
+        "the store holds the snapshot the deployed build left"
+    );
+
     let booted = boot_current(&scratch.0, port, git_ref.trim()).await;
+    let first = event_log_boot(&booted.log);
+    let changed = booted
+        .log
+        .iter()
+        .filter(|line| line.contains("reason=\"fingerprint\""))
+        .count();
+    let loaded = first.contains("from_snapshot=true");
+    assert_eq!(changed, usize::from(!loaded), "{first}: {:?}", booted.log);
+    // The shape of the State changed after this release, so its snapshot is not trusted.
+    let tag = std::fs::read_to_string(directory.join("tag.txt")).expect("the recorded tag");
+    if tag.trim() == "deploy-9.3.6.1" {
+        assert!(!loaded, "{first}");
+    }
+    writeln!(
+        std::io::stderr(),
+        "upgrade first start over {}: {}; server {}",
+        tag.trim(),
+        &first[first.find("event log boot").expect("the boot line")..],
+        peak_memory(&booted)
+    )
+    .expect("the cost of the first start is written");
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
         .await
         .expect("connecting to the current binary");
     let new = upgrade_sweep::sweep(&surface, today, &seeds).await;
     surface.finish().await;
     booted.stop().await;
+    let again = boot_current(&scratch.0, port, git_ref.trim()).await;
+    let second = event_log_boot(&again.log);
+    assert!(
+        second.contains("from_snapshot=true") && second.contains("tail_batches=0"),
+        "the second start did not load this build's snapshot alone: {second}"
+    );
+    again.stop().await;
 
     let found = same_everything::differences(&old, &new);
     assert!(
@@ -253,53 +298,23 @@ async fn everything_the_last_deployed_build_served_reads_the_same() {
     );
 }
 
-/// **The snapshot of the deployed build never loads into another shape**, on the store as that
-/// build left it. The first boot loads its snapshot, or says that the State's shape changed
-/// and replays the log. The boot after it loads the snapshot that this build saved.
-///
-/// The restore runs none of this build's code over the store: a writer of this build saves a
-/// snapshot of its own shape, and the boot would then load that one.
-#[tokio::test]
-async fn the_deployed_snapshot_loads_or_its_shape_is_said_to_have_changed() {
-    let directory = std::path::PathBuf::from(fixture_dir());
-    let git_ref = std::fs::read_to_string(directory.join("ref.txt")).expect("the recorded ref");
-    let git_ref = git_ref.trim();
-    let (scratch, port) = upgrade_sweep::restore(&directory.join("doltdump.sql"), "snapshot").await;
-    let mut store = open_the_store(&scratch.0, port).await;
-    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM log_snapshot")
-        .fetch_one(store.pool())
-        .await
-        .expect("the store counts its snapshots");
-    store.stop().await;
-    assert_eq!(
-        held, 1,
-        "recorded at {git_ref}: the recording holds the snapshot the deployed build left"
-    );
-
-    let booted = boot_current(&scratch.0, port, git_ref).await;
-    let first = event_log_boot(&booted.log);
-    assert!(
-        first.contains("from_snapshot=true")
-            || booted
-                .log
-                .iter()
-                .any(|line| line.contains("reason=\"fingerprint\"")),
-        "recorded at {git_ref}: the first boot did not use the snapshot for a reason other \
-         than the State's shape: {first}"
-    );
-    booted.stop().await;
-    let again = boot_current(&scratch.0, port, git_ref).await;
-    let second = event_log_boot(&again.log);
-    assert!(
-        second.contains("from_snapshot=true"),
-        "recorded at {git_ref}: the second boot did not load this build's snapshot: {second}"
-    );
-    again.stop().await;
-}
-
 /// The line in which a boot says how it read the event log.
 fn event_log_boot(log: &[String]) -> &str {
     log.iter()
         .find(|line| line.contains("event log boot"))
         .unwrap_or_else(|| panic!("the boot says how it read the event log: {log:?}"))
+}
+
+/// The most memory the server has held, as the kernel says it.
+fn peak_memory(booted: &Booted) -> String {
+    let pid = booted.child.id().expect("the server runs");
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        })
+        .unwrap_or_else(|| "VmHWM unread".to_string())
 }
