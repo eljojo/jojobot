@@ -21,6 +21,8 @@ Reading and search:
 - `list_runs` and the board show the runs of a bot that merged into yours.
 - A `recall` with `built_on` lists the claims oldest first.
 - The search page on the web says how many hits lie past the ones that it lists.
+- A read of history offers no `related` things.
+- `list_runs` shows `calls: 1` and `refused: 0` for a run that started again and wrote nothing.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
@@ -36,6 +38,14 @@ Writing:
 - A section that `restore_to` brings back as a new claim keeps its days.
 - A member whose number was taken back can leave its collection.
 - A `view` that names several owners in `where` finds the work of all of them.
+- `update_entity` on a missing setting target says that the thing is unknown. It wrongly called this a name collision.
+- An `update_fact` receipt lists only what that call changed.
+- A setting that you send again with the same value rewrites its claim in place, and the answer says that nothing changed.
+- `update_entity` no longer sends the lesson about `subject` and `purpose`. `capture` still sends it.
+- The writes of one call share one time, so bulk marks and run times number differently.
+- The room numbers in a size refusal moved a little.
+- Some refusals of `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
+- A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
@@ -57,13 +67,16 @@ Mail:
 - A read names unreadable mail also when it hands you other mail.
 - A reply to a note to the operator that you did not send is refused as an unknown id.
 - `read_message` with `history` shows the present name of the box on each step.
+- When a bot that you managed answers to somebody else, you are no longer told what became of its mail.
+- A reply to a message that is not yours, and that you did not write, no longer says that it was set aside. The bot above its reader is not told either. `read_message` still tells it.
+- `list_sent` says `private` where it said `private or withheld`.
 
 Apps and the web:
 - A deploy event gets 503, not 422, when the outcome of its save is not known. Send the same call again.
 - An app call whose body is a list is refused.
 
 For the operator:
-- An app cannot be granted `archive_reason`, `defragged_at`, `engine_record`, `release_notes_told`, `review_mark` or `settings_record`, which only jojobot writes. The server does not start with such a grant.
+- An app cannot be granted `archive_reason`, `defragged_at`, `engine_record`, `review_mark`, `settings_record` or the record of the release notes that a bot was told, which only jojobot writes. The server does not start with such a grant.
 - A start needs a store that release 9.3.6 has started over.
 - A start that finds a missing log batch stops and names the positions.
 - The server exits when its store process ends, so that the service manager starts both again.
