@@ -1,5 +1,5 @@
 use super::base::{add_over_the_screen, read_back, read_entity, thing_fields};
-use super::support::{add, assistant, capture, edit, other_caller, state};
+use super::support::{add, capture, edit, other_caller, state};
 use super::*;
 use crate::memory::{READ_FROM, READ_REF};
 use crate::testing::*;
@@ -488,7 +488,7 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMe
             &spare_survivor,
             None,
             date(2026, 10, 2),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await

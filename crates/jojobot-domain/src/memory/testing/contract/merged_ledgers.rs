@@ -5,7 +5,7 @@
 //! record holds, so a real write is never taken for a ledger by sharing an id with
 //! one, and the folded bot's ledger is not taken for a change.
 
-use super::support::{add, assistant, capture, edit};
+use super::support::{add, capture, edit};
 use super::*;
 use crate::memory::RELEASE_NOTES_TOLD;
 use crate::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
@@ -68,7 +68,7 @@ pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_l
             &delta,
             Some("one bot under two names"),
             date(2026, 10, 3),
-            &assistant(),
+            &crate::testing::bot_merger(),
             Some("session-merge"),
         )
         .await

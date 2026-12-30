@@ -104,7 +104,7 @@ async fn a_record_of_a_folded_bots_run_names_the_survivor() {
         .says("record_capacity");
 
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .call(
             "merge_entities",

@@ -5,7 +5,7 @@
 //! merged so a build that rewrote every answer cannot pass.
 
 use super::base::thing_fields;
-use super::support::{add, assistant, capture, other_caller, state, state_patch};
+use super::support::{add, capture, other_caller, state, state_patch};
 use super::*;
 use crate::testing::*;
 
@@ -157,7 +157,7 @@ pub async fn a_bot_that_reported_to_a_folded_bot_reports_to_the_survivor(store: 
             &survivor,
             None,
             date(2026, 10, 2),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await
@@ -248,7 +248,7 @@ pub async fn a_manager_folded_through_a_long_chain_is_the_bot_it_became(store: &
                 &pair[1],
                 None,
                 date(2026, 10, 2),
-                &assistant(),
+                &crate::testing::bot_merger(),
                 None,
             )
             .await

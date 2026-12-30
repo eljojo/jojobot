@@ -35,6 +35,13 @@ impl SaysNo for Option<crate::memory::MemoryError> {
     }
 }
 
+/// **The bot that a case merges bots as**, when the case is not about who may merge. A merge of
+/// two bots takes a right, and a case that names its own caller has to change each time that
+/// right does.
+pub fn bot_merger() -> crate::memory::EntityId {
+    crate::memory::EntityId(crate::memory::ASSISTANT.into())
+}
+
 /// A numbering refusal in one line: which it is, the holder and the number.
 pub fn numbering_said(refused: &crate::memory::MemoryError) -> String {
     let said = refused.to_string();

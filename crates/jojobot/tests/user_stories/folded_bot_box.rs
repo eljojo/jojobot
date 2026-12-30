@@ -62,7 +62,7 @@ async fn a_folded_bot_boots_with_its_own_charter_and_the_survivors_rules_seats_a
         )
         .await;
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -95,7 +95,7 @@ async fn mail_to_a_folded_bot_reaches_the_survivor_and_the_receipt_names_the_fol
     s.add("bot:marge", "Marge").await;
     without_a_box(&story, "bot:lisa", "Lisa").await;
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -144,7 +144,7 @@ async fn a_folded_bot_keeps_the_mail_it_sent_apart_from_the_survivors() {
         sent.push(posted["id"].clone());
     }
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -186,7 +186,7 @@ async fn the_bot_that_stays_reads_the_mail_left_for_the_folded_bot() {
         .await
         .json();
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -232,7 +232,7 @@ async fn the_bot_that_stays_finds_by_search_the_mail_the_folded_bot_sent() {
         .await
         .json();
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;

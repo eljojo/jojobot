@@ -145,7 +145,7 @@ async fn a_folded_things_page_does_not_carry_the_links_of_the_one_it_was_folded_
     )
     .await;
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .call(
             "merge_entities",

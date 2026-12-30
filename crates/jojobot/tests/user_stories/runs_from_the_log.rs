@@ -387,7 +387,7 @@ async fn a_folded_bots_runs_are_in_the_survivors_weeks_and_list() {
         marge.push(run);
     }
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -441,7 +441,7 @@ async fn a_run_of_a_folded_bot_answers_as_the_survivor_at_once() {
     let run = story.as_bot("bot:lisa").await;
     run.journal("working").await;
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
@@ -661,7 +661,7 @@ async fn a_folded_bots_runs_stay_in_the_survivors_list_after_a_restart() {
     marge.journal("working").await;
     story.settle_counts().await;
     story
-        .as_bot("bot:assistant")
+        .as_bot_merger()
         .await
         .merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;

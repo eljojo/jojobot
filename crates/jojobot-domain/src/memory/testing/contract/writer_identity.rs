@@ -7,7 +7,7 @@
 //! its own through any number of renames, and a run no session row answers to
 //! still counts as a writer of the thread it filled.
 
-use super::support::{assistant, capture, ensure, state};
+use super::support::{capture, ensure, state};
 use super::*;
 use crate::memory::capacity::RECORD_CAPACITY;
 use crate::memory::testing::LogMemory;
@@ -208,7 +208,7 @@ pub async fn a_bot_folded_into_another_reads_as_the_survivor_in_a_claims_history
             &survivor,
             None,
             date(2026, 10, 9),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await
@@ -280,7 +280,7 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
             &survivor,
             None,
             date(2026, 10, 11),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await
@@ -291,7 +291,7 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
             &middle,
             None,
             date(2026, 10, 12),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await
@@ -302,7 +302,7 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
             &survivor,
             None,
             date(2026, 10, 13),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await
@@ -315,7 +315,7 @@ pub async fn a_nested_merge_keeps_a_foreign_thoughts_author_when_the_cap_is_judg
             &survivor,
             None,
             date(2026, 10, 14),
-            &assistant(),
+            &crate::testing::bot_merger(),
             None,
         )
         .await

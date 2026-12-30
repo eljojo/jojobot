@@ -1371,6 +1371,11 @@ pub(crate) fn as_bot(jojobot: &Jojobot, bot: &str) -> String {
     key_of_a_run(jojobot, EntityId::new(EntityKind::BOT, bot).as_str())
 }
 
+/// A key of the bot that a case merges bots as: `jojobot_domain::testing::bot_merger`.
+pub(crate) fn as_bot_merger(jojobot: &Jojobot) -> String {
+    key_of_a_run(jojobot, jojobot_domain::testing::bot_merger().as_str())
+}
+
 /// Stand up a bot the way an operator would: an entity of kind `bot`, its
 /// charter as prose, its rules as facts.
 ///

@@ -140,12 +140,11 @@ async fn a_fold_from_before_events_reaches_the_survivor_after_its_rename() {
     assert_eq!(waiting(&counts(&jojobot, "delta").await), 2);
 }
 
-/// Fold `duplicate` into `survivor`, as the assistant: it holds the archive right a merge of
-/// bots takes.
+/// Fold `duplicate` into `survivor`.
 async fn fold(jojobot: &Jojobot, duplicate: &str, survivor: &str) {
     let landed = json_of(
         &jojobot
-            .call("merge_entities", json!({"duplicate": duplicate,"survivor": survivor,"sid": as_bot(jojobot, "assistant")}))
+            .call("merge_entities", json!({"duplicate": duplicate,"survivor": survivor,"sid": crate::harness::as_bot_merger(jojobot)}))
             .await
             .expect("merge ok"),
     );

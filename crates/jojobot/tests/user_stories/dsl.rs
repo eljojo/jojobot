@@ -1240,6 +1240,13 @@ impl Story {
         (story, session)
     }
 
+    /// A session of the bot that a story merges bots as, when the story is not about who may
+    /// merge.
+    pub async fn as_bot_merger(&self) -> Session {
+        self.as_bot(jojobot_domain::testing::bot_merger().as_str())
+            .await
+    }
+
     /// [`begin_with_session`](Story::begin_with_session) with no posting
     /// permission written, for a story about who may post to the operator.
     pub async fn begin_without_posting_permission(bot: &str) -> (Self, Session) {

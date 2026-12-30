@@ -137,7 +137,7 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
             &survivor,
             Some("filed twice"),
             date(2026, 9, 2),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            &jojobot_domain::testing::bot_merger(),
             Some("run-a"),
         )
         .await
@@ -452,7 +452,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &survivor,
             None,
             date(2026, 10, 11),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            &jojobot_domain::testing::bot_merger(),
             None,
         )
         .await
@@ -463,7 +463,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &middle,
             None,
             date(2026, 10, 12),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            &jojobot_domain::testing::bot_merger(),
             None,
         )
         .await
@@ -474,7 +474,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
             &survivor,
             None,
             date(2026, 10, 13),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            &jojobot_domain::testing::bot_merger(),
             None,
         )
         .await
@@ -547,7 +547,7 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
             &survivor,
             None,
             date(2026, 10, 9),
-            &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+            &jojobot_domain::testing::bot_merger(),
             None,
         )
         .await

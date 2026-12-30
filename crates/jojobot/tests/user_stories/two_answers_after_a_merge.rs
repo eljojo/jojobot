@@ -27,7 +27,7 @@ async fn two_answers_survivor_reads_the_folded_run_consistently() {
         ask
     };
     // Its run is one more run withheld once it has written, so it writes before the first count.
-    let head = story.as_bot("bot:assistant").await;
+    let head = story.as_bot_merger().await;
     head.journal("working").await;
     let before = survivor.call("recall", recall(None)).await.json();
     head.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)

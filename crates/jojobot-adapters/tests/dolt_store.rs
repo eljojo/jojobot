@@ -753,8 +753,7 @@ async fn a_merge_that_would_leave_a_bot_above_itself_is_refused_in_every_shape()
                 &EntityId("bot:sigma".into()),
                 None,
                 date(2026, 8, 2),
-                // A merge of two bots takes the right to archive both.
-                &EntityId(jojobot_domain::memory::ASSISTANT.into()),
+                &jojobot_domain::testing::bot_merger(),
                 None,
             )
             .await;
