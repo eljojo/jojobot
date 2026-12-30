@@ -322,6 +322,8 @@ struct Lossy {
     unkept: std::sync::atomic::AtomicUsize,
     /// Whether the answer of a row that was written is lost.
     silent: bool,
+    /// Whether that answer comes only when the time the write was given has passed.
+    late: bool,
 }
 
 #[async_trait::async_trait]
@@ -347,7 +349,10 @@ impl LeaseHome for Lossy {
             return Err(lost());
         }
         self.home.keep(role, moment, kept_at, by).await?;
-        match self.silent {
+        if self.late {
+            tokio::time::sleep_until(by.into()).await;
+        }
+        match self.silent || self.late {
             true => Err(lost()),
             false => Ok(()),
         }
@@ -365,12 +370,17 @@ impl LeaseHome for Lossy {
 impl World {
     /// The write verbs over a heartbeat home that loses answers.
     fn writes_over_lossy(&self, unkept: usize, silent: bool) -> Writes {
+        self.writes_over(unkept, silent, false)
+    }
+
+    fn writes_over(&self, unkept: usize, silent: bool, late: bool) -> Writes {
         self.writer
             .writes(Clock::Real)
             .with_lease_home(Arc::new(Lossy {
                 home: self.home.clone(),
                 unkept: unkept.into(),
                 silent,
+                late,
             }))
     }
 
@@ -415,6 +425,24 @@ async fn a_renewal_written_with_a_lost_reply_is_served() {
     world.claims_the_role("delta", claimed).await;
 
     let writes = world.writes_over_lossy(0, true);
+    writes
+        .renew_leases("delta", renewed)
+        .await
+        .expect("the row holds the renewal");
+    assert_eq!(world.claimed_at(&world.role), Some(renewed.to_string()));
+    world.finish().await;
+}
+
+/// **A renewal whose row was written and whose reply comes after its time is served**: the job
+/// keeps a part of its deadline for reading the row back.
+#[tokio::test]
+async fn a_renewal_written_with_a_late_reply_is_served() {
+    let world = world("serial-late-reply").await;
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    let renewed = claimed + jiff::SignedDuration::from_mins(10);
+    world.claims_the_role("delta", claimed).await;
+
+    let writes = world.writes_over(0, false, true);
     writes
         .renew_leases("delta", renewed)
         .await

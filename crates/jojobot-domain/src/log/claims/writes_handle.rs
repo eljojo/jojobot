@@ -472,6 +472,7 @@ impl Writes {
     /// keeps it for the next start, and the memory holds it once the row is written. A write
     /// that answers an error is read back, and each role is judged by its own row. The whole
     /// job has one deadline, and a role that is not confirmed by then is due at the next call.
+    /// The writes end [`READ_BACK`] before it, so a row whose reply is late is still read.
     pub async fn renew_leases(&self, run: &str, at: Timestamp) -> Result<(), MemoryError> {
         if self.now().claims.leases_due(run, at).is_empty() {
             return Ok(());
@@ -485,7 +486,7 @@ impl Writes {
             for role in now.claims.leases_due(&run, at) {
                 if let Some((home, by)) = me.lease_home.as_ref().zip(by) {
                     let row = storage_key_in(&now.claims, &role);
-                    if let Err(error) = home.keep(&row, at, kept_at, by).await
+                    if let Err(error) = home.keep(&row, at, kept_at, by - READ_BACK).await
                         && !matches!(home.renewal(&row, by).await, Ok(Some(held)) if held == at)
                     {
                         unkept.get_or_insert(error);
@@ -499,6 +500,9 @@ impl Writes {
         renewed.await
     }
 }
+
+/// The part of a renewal job's deadline that its writes leave for reading a row back.
+const READ_BACK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The app's events and the declarations.
 impl Writes {
