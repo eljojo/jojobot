@@ -392,3 +392,80 @@ fn a_search_of_one_kind_with_no_word_puts_the_things_before_their_claims() {
         .collect();
     assert_eq!(things, [true, true], "{:?}", page.hits);
 }
+
+/// What a box adds to a message is cut down by how few of the texts are messages. A page that
+/// holds the word once then stands before a message that does, in the box that holds most mail.
+#[test]
+fn a_page_stands_before_a_message_in_the_box_that_holds_most_mail() {
+    let mut held = telling(
+        &["thing:beta", "bot:alpha", "bot:gamma"],
+        1,
+        &[
+            "one", "two", "three", "four", "five", "six", "seven", "eight",
+        ],
+    );
+    let object = ObjectId("thing:beta".into());
+    let mut body = held.claims.object(&object).expect("held").clone();
+    body.metadata.insert(
+        "prose".into(),
+        "the kiln stands in the yard behind the shed".into(),
+    );
+    apply(
+        &mut held.claims,
+        &ClaimEvent::ObjectRevised { object, body },
+    );
+    let bot = |held: &Memory, handle: &str| {
+        held.claims
+            .resolve(handle)
+            .expect("the bot is there")
+            .clone()
+    };
+    let (other, reader) = (bot(&held, "bot:alpha"), bot(&held, "bot:gamma"));
+    let letters = [
+        ("m1", &reader, "the kiln"),
+        ("m2", &reader, "the flue"),
+        ("m3", &reader, "the flue"),
+        ("m4", &reader, "the flue"),
+        ("m5", &reader, "the flue"),
+        ("m6", &other, "the flue"),
+    ];
+    for (at, (id, to, body)) in letters.into_iter().enumerate() {
+        let posted = MailEvent::MessagePosted(Box::new(Posted {
+            message: MessageId(id.into()),
+            sender: Sender::Object(other.clone()),
+            recipient: to.clone(),
+            subject: None,
+            body: body.into(),
+            in_reply_to: None,
+            thread_root: MessageId(id.into()),
+            supersedes: None,
+            sent_at: jiff::Timestamp::from_second(at as i64).expect("an instant"),
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+        }));
+        held.mail
+            .apply_in_run(&posted, None)
+            .expect("the message goes out");
+    }
+    let index = Index::default();
+    let (words, _) = index.at(&held);
+    let query = SearchQuery {
+        mail: Some(MailReader::Bot {
+            caller: EntityId("bot:gamma".into()),
+            below: Default::default(),
+            above: Default::default(),
+        }),
+        ..SearchQuery::text("kiln")
+    };
+    let page = words.page(&held, &query).expect("the search answers");
+    let found: Vec<_> = page
+        .hits
+        .iter()
+        .map(|hit| match &hit.found {
+            Found::Page(thing) => thing.id.to_string(),
+            Found::Letter(message) => message.id.to_string(),
+            other => panic!("a page or a message: {other:?}"),
+        })
+        .collect();
+    assert_eq!(found, ["thing:beta", "m1"], "{found:?}");
+}

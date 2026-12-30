@@ -188,6 +188,9 @@ impl Words {
     /// **What its box adds to the score of a message**: the fewer the messages, the more. It is
     /// added for reading the box, and again, with the rarity of the sender, for having sent the
     /// message. A grader reads every box and no box counts for it.
+    ///
+    /// Only a message names a box and a sender, so both count for less the fewer of the texts
+    /// are messages, as the last release counted a word of a field that few texts have.
     fn for_its_box(
         &self,
         asked: &Asked<'_>,
@@ -204,6 +207,10 @@ impl Words {
         let Some(message) = post.message(letter) else {
             return 0.0;
         };
+        // The place of a message in the counts by [`class`].
+        let letters = self.classes[class(&Key::Letter(id.clone()))];
+        let texts_to_one = self.numbers.len() as f32 / letters.max(1) as f32;
+        let among_all = 2.2 / (1.3 + 0.9 * texts_to_one);
         let mut rarity_of = |object: &ObjectId, sent: bool| {
             *counted.entry((object.clone(), sent)).or_insert_with(|| {
                 let mark = mark_of(object);
@@ -216,7 +223,7 @@ impl Words {
                     true => matches!(&letter.posted.sender, Sender::Object(by) if by == object),
                     false => letter.posted.recipient == *object,
                 });
-                self.rarity(theirs.count())
+                among_all * self.rarity(theirs.count())
             })
         };
         let in_box = rarity_of(&letter.posted.recipient, false);
