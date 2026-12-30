@@ -12,9 +12,13 @@ on:
         description: 'A commit to compare with instead of the last deployed release'
         required: false
         default: ''
+      times:
+        description: 'Rounds of timing on each side; empty takes no times'
+        required: false
+        default: ''
 
 concurrency:
-  group: answers-${{ forgejo.ref }}-${{ forgejo.event.inputs.start }}
+  group: answers-${{ forgejo.ref }}-${{ forgejo.event.inputs.start }}-${{ forgejo.event.inputs.times }}
   cancel-in-progress: true
 
 jobs:
@@ -39,5 +43,33 @@ jobs:
         with:
           name: answers
           path: target/answers
+          retention-days: 7
+          if-no-files-found: warn
+
+  # Median and p95 of each tool on both builds. It waits for the comparison, so
+  # the two never run on one host at once.
+  times:
+    needs: answers
+    if: ${{ !cancelled() && forgejo.event.inputs.times != '' }}
+    runs-on: nix
+    timeout-minutes: 180
+    steps:
+      - name: Runner cleanup
+        run: |
+          [ -z "${JOJOBOT_PRE_JOB:-}" ] || "$JOJOBOT_PRE_JOB"
+      - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Time the calls
+        env:
+          START: ${{ forgejo.event.inputs.start }}
+          TIMES: ${{ forgejo.event.inputs.times }}
+        run: nix develop -c python3 scripts/compare-release-answers --times "$TIMES" target/times ${START:+"$START"}
+      - name: Keep the times
+        if: ${{ !cancelled() }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: times
+          path: target/times/*.tsv
           retention-days: 7
           if-no-files-found: warn

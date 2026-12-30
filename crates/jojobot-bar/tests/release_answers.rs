@@ -69,6 +69,19 @@ fn compare_from(
     differing: usize,
     recorded: &str,
 ) -> Output {
+    run_script(dir, &[], start, failing, comparison, differing, recorded)
+}
+
+/// The same, with `flags` before the directory.
+fn run_script(
+    dir: &Path,
+    flags: &[&str],
+    start: Option<&str>,
+    failing: &[&str],
+    comparison: &str,
+    differing: usize,
+    recorded: &str,
+) -> Output {
     let _ = fs::remove_file(dir.join("runs"));
     let failed: String = failing
         .iter()
@@ -88,6 +101,11 @@ for word; do
 done
 for word; do
     case "$word" in
+        --no-run)
+            echo built >> "{log}"
+            exit 0 ;;
+        ANSWERS_TIMES=*)
+            times="${{word#ANSWERS_TIMES=}}" ;;
         ANSWERS_START=1)
             echo starting >> "{log}" ;;
         ANSWERS_RECORD=*)
@@ -118,6 +136,7 @@ exit 9
     support::output_fenced(
         Command::new("python3")
             .arg(dir.join("scripts/compare-release-answers"))
+            .args(flags)
             .arg(dir.join("out"))
             .args(start)
             .current_dir(dir)
@@ -262,5 +281,28 @@ fn a_named_start_has_its_own_list_and_leaves_no_story_out() {
     assert!(!failed.status.success(), "{failed:?}");
     let runs = fs::read_to_string(dir.join("runs")).unwrap();
     assert!(!runs.contains("compared"), "{runs}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Each side runs first in turn, a tool's times come from both rounds, and a
+/// story whose calls differ between the sides is in neither side's figures.
+#[test]
+fn the_times_alternate_and_report_median_and_p95_per_tool() {
+    let dir = repository("jojobot-answers-times");
+    let timed = r#"side="${into##*/}"
+            case "$side" in release*) took=1000; other=ping ;; *) took=3000; other=recall ;; esac
+            printf 'alpha::same\t1\tsearch\t%s\nalpha::same\t2\tsearch\t%s\n' "$took" "$((took * 3))" > "$times"
+            printf 'alpha::edited\t1\t%s\t900000\n' "$other" >> "$times""#;
+    let out = run_script(&dir, &["--times", "2"], None, &[], "ok. 1 passed", 0, timed);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join("runs")).unwrap(),
+        "built\nbuilt\nrelease0\nbuild0\nbuild1\nrelease1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("out/times.tsv")).unwrap(),
+        "tool\tcalls\tmedian_release_ms\tmedian_build_ms\tp95_release_ms\tp95_build_ms\n\
+         search\t4\t2.000\t6.000\t3.000\t9.000\n"
+    );
     fs::remove_dir_all(dir).unwrap();
 }

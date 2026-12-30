@@ -1,6 +1,7 @@
 //! **Every call a story makes and the answer it got**, over the tool surface and
 //! the app routes, written down when `ANSWERS_RECORD` names a directory, so
-//! another build's run of the same story can be compared with it.
+//! another build's run of the same story can be compared with it. When
+//! `ANSWERS_TIMES` names a file, each tool call's time goes there.
 //!
 //! The recording step lays this file over the last deployed release, so it may
 //! use only what that release's test crate already has.
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientInfo, ListToolsResult};
 use rmcp::service::{RunningService, ServiceError};
@@ -17,6 +18,9 @@ use serde_json::{Value, json};
 
 /// Names the directory a run writes its exchanges to.
 const RECORD: &str = "ANSWERS_RECORD";
+
+/// Names the file a run writes its calls' times to.
+const TIMES: &str = "ANSWERS_TIMES";
 
 /// How many calls each story has started.
 static CALLS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
@@ -43,7 +47,9 @@ impl Client {
         let tool = params.name.to_string();
         let args = json!(params.arguments);
         let number = begin(&self.story);
+        let sent = Instant::now();
         let answered = self.inner.call_tool(params).await;
+        took(&self.story, number, &tool, sent.elapsed());
         let answer = match &answered {
             Ok(result) => json!(result),
             Err(ServiceError::McpError(error)) => json!({ "error": error }),
@@ -92,6 +98,20 @@ fn begin(story: &str) -> usize {
     let count = calls.entry(story.to_string()).or_default();
     *count += 1;
     *count
+}
+
+/// Story, call, tool and microseconds, one line written at once.
+fn took(story: &str, number: usize, tool: &str, time: Duration) {
+    let Some(file) = std::env::var_os(TIMES) else {
+        return;
+    };
+    let line = format!("{story}\t{number}\t{tool}\t{}\n", time.as_micros());
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .expect("the time writes");
 }
 
 fn end(story: &str, number: usize, tool: &str, args: Value, answer: Value) {

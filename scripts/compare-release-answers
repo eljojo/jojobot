@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the answers this checkout's user stories get with the last deployed release's.
 
-    scripts/compare-release-answers DIR [START]
+    scripts/compare-release-answers [--times ROUNDS] DIR [START]
 
 With START, a commit, that commit stands where the deployed tag stands below,
 the list is wanted_answer_changes_start.json, and no story is left out: a story
@@ -14,14 +14,21 @@ comparison in dsl/answers.rs does not compare a place where the release's own
 runs differ. It does not make days equal, so all runs are made on one UTC day,
 and made again when the day changes under them.
 
+With --times, nothing is compared. Both builds are built in release mode, then
+run ROUNDS times each, one story at a time, the side that goes first changing
+each round. DIR/times.tsv holds the median and the p95 of each tool on both
+sides, over the stories whose tool calls are the same on both.
+
 A story that fails in one of the release's first two runs is left out and named.
 It needs a card. More than MOST_LEFT_OUT of them fail the comparison. A story
 that fails on this build refuses it, and is never left out.
 """
+import math
 import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -60,13 +67,15 @@ def run(directory, command):
     return child.returncode, "".join(lines)
 
 
-def record(directory, into, settings=(), only=()):
+def record(directory, into, settings=(), only=(), flags=(), harness=()):
     """Run the stories of `directory`, or `only` those, into `into`.
 
     Answers the stories that failed.
     """
-    chosen = ["--", "--exact", *only] if only else []
-    code, said = run(directory, ["env", *settings, f"ANSWERS_RECORD={into}", *TEST, *chosen])
+    chosen = ["--exact", *only] if only else []
+    chosen = ["--", *harness, *chosen] if harness or chosen else []
+    command = ["env", *settings, f"ANSWERS_RECORD={into}", *TEST, *flags, *chosen]
+    code, said = run(directory, command)
     failed = set(re.findall(r"^test (\S+) \.\.\. FAILED$", said, re.MULTILINE))
     if "test result:" not in said or (code and not failed):
         refused(f"the stories of {directory} did not run to their end; exit {code}")
@@ -159,6 +168,75 @@ def compare(output, failed, start):
     return code
 
 
+def p95(taken):
+    return sorted(taken)[math.ceil(len(taken) * 0.95) - 1]
+
+
+def timed(path):
+    """The calls of one run: for each story, the tool and the time of each call."""
+    stories = {}
+    for line in path.read_text().splitlines():
+        story, number, tool, took = line.split("\t")
+        stories.setdefault(story, {})[int(number)] = (tool, int(took))
+    return stories
+
+
+def report(output, rounds, failed):
+    """Write the median and p95 of each tool on both sides."""
+    runs = {side: [timed(output / f"{side}{at}.tsv") for at in range(rounds)]
+            for side in ("release", "build")}
+    every = runs["release"] + runs["build"]
+
+    def calls(run_, story):
+        return [(number, call[0]) for number, call in sorted(run_.get(story, {}).items())]
+
+    same = [story for story in sorted(every[0])
+            if story not in failed and all(calls(run_, story) == calls(every[0], story)
+                                           for run_ in every)]
+    if not same:
+        refused("no story made the same calls on both sides")
+    print(f"timed {len(same)} stories of {len(every[0])} the release ran", flush=True)
+    taken = {}
+    for side, sided in runs.items():
+        for run_ in sided:
+            for story in same:
+                for tool, took in run_[story].values():
+                    taken.setdefault(tool, {}).setdefault(side, []).append(took / 1000)
+    lines = ["tool\tcalls\tmedian_release_ms\tmedian_build_ms\tp95_release_ms\tp95_build_ms"]
+    for tool, sides in sorted(taken.items()):
+        figures = [statistic(sides[side]) for statistic in (statistics.median, p95)
+                   for side in ("release", "build")]
+        lines.append("\t".join([tool, str(len(sides["build"])),
+                                *(f"{figure:.3f}" for figure in figures)]))
+    text = "".join(f"{line}\n" for line in lines)
+    (output / "times.tsv").write_text(text)
+    print(text, end="", flush=True)
+
+
+def time_rounds(tree, output, target, rounds):
+    """Run both sides in turn, `rounds` times each, and report the tools' times."""
+    sides = {"release": (tree, target), "build": (ROOT, ())}
+    # Both are built before the first clock runs.
+    for directory, settings in sides.values():
+        code, _ = run(directory, ["env", *settings, *TEST, "--release", "--no-run"])
+        if code:
+            refused(f"the stories of {directory} did not build; exit {code}")
+    shutil.rmtree(output, ignore_errors=True)
+    output.mkdir(parents=True)
+    failed = set()
+    for at in range(rounds):
+        for side in ("release", "build") if at % 2 == 0 else ("build", "release"):
+            directory, settings = sides[side]
+            load = " ".join(f"{figure:.2f}" for figure in os.getloadavg())
+            print(f"round {at + 1}, {side}: load {load} on {os.cpu_count()} cpus", flush=True)
+            times = (f"ANSWERS_TIMES={output / f'{side}{at}.tsv'}",)
+            failed |= record(directory, output / f"{side}{at}", settings + times,
+                             flags=("--release",), harness=("--test-threads=1",))
+    for story in sorted(failed):
+        print(f"not timed, it failed: {story}", flush=True)
+    report(output, rounds, failed)
+
+
 def today():
     return time.strftime("%Y-%m-%d", time.gmtime())
 
@@ -166,8 +244,15 @@ def today():
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         refused("old releases are built only in CI")
-    output = Path(sys.argv[1]).resolve()
-    start = sys.argv[2] if len(sys.argv) > 2 else ""
+    arguments = sys.argv[1:]
+    rounds = 0
+    if arguments[0] == "--times":
+        rounds = int(arguments[1])
+        arguments = arguments[2:]
+        if rounds < 1:
+            refused("--times needs at least one round")
+    output = Path(arguments[0]).resolve()
+    start = arguments[1] if len(arguments) > 1 else ""
     if start:
         revision = git("rev-parse", f"{start}^{{commit}}")
         print(f"the starting commit compared with: {revision}", flush=True)
@@ -184,6 +269,9 @@ def main():
         wire(tree)
         # The tag is built with its own flake and into a target directory of its own.
         target = (f"CARGO_TARGET_DIR={tree / 'target'}",)
+        if rounds:
+            time_rounds(tree, output, target, rounds)
+            return
         for _ in range(2):
             day = today()
             shutil.rmtree(output, ignore_errors=True)
