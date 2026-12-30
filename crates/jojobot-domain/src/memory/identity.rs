@@ -14,7 +14,7 @@ pub mod testing;
 /// about the software, which is the thing nothing else in this repository does.
 ///
 /// The token is `&'static str` so a kind stays `Copy` and free to pass around:
-/// [`kinds::intern`] gives a loaded token that lifetime. The set is small and
+/// [`kinds::intern_declared`] gives a loaded token that lifetime. The set is small and
 /// loaded at startup, so what it costs is bounded by the number of kinds that
 /// have ever been declared to one process.
 ///

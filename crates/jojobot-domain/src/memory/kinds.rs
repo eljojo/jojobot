@@ -826,7 +826,7 @@ impl KindToken {
 /// hands out `&'static str`, so a token that arrived at runtime is leaked
 /// deliberately: the set is small, loaded at startup, and a token that has
 /// been a kind once stays readable for as long as the process runs.
-pub fn intern(token: &str) -> &'static str {
+fn intern(token: &str) -> &'static str {
     let interned = interner();
     if let Some(held) = interned
         .read()

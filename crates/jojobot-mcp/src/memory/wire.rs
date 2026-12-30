@@ -542,21 +542,14 @@ pub(crate) fn candidate_json(candidate: &EntityMatch) -> serde_json::Value {
 /// the caller's own token rather than a schema.org word picked for being valid. Title case
 /// because every word of the rows is title case. Only the first letter is touched — a rule
 /// for every shape a token might take would be a guess about tokens nobody has written.
-pub(crate) fn type_name(kind: EntityKind) -> &'static str {
+pub(crate) fn type_name(kind: EntityKind) -> std::borrow::Cow<'static, str> {
     let token = kind.as_token();
-    jojobot_domain::memory::kinds::shipped(token)
-        .map_or_else(|| title_cased(token), |row| row.served_as)
-}
-
-/// The token with its first character upper-cased, held for the life of the
-/// process beside the kind it names.
-fn title_cased(token: &str) -> &'static str {
+    if let Some(row) = jojobot_domain::memory::kinds::shipped(token) {
+        return row.served_as.into();
+    }
     let mut characters = token.chars();
-    let titled = match characters.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
-        None => String::new(),
-    };
-    jojobot_domain::memory::kinds::intern(&titled)
+    let first = characters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(characters).collect()
 }
 
 /// **A receipt as the wire spells it**: one key naming the shape. Written out
@@ -648,6 +641,17 @@ mod tests {
             parse_kind(&jojobot_domain::memory::kinds::KindSet::shipped(), "Person").is_err(),
             "a capitalized kind stays rejected"
         );
+    }
+
+    /// **A kind that only a store declares is served as its token in title case**, and that word
+    /// is no kind.
+    #[test]
+    fn a_declared_kind_is_served_in_title_case_and_the_word_does_not_parse() {
+        use jojobot_domain::memory::kinds;
+        kinds::intern_declared(["retired-walrus-eight"]);
+        let kind = EntityKind::from_token("retired-walrus-eight").expect("a declared kind");
+        assert_eq!(type_name(kind), "Retired-walrus-eight");
+        assert_eq!(EntityKind::from_token("Retired-walrus-eight"), None);
     }
 
     /// **A survivor's read names what was folded into it apart from its aliases,
