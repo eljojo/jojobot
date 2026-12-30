@@ -268,11 +268,12 @@ impl Turn<'_> {
             creating: false,
         };
         let own_ways = |row| kinds::owner(from, row);
-        let mut barred = Vec::new();
+        let (mut barred, mut said) = (Vec::new(), Vec::new());
         for row in kinds::every_row().filter(|row| held.contains_key(row.key)) {
             let own = own_ways(row).is_some();
             let on_leaving = (own || !act.folded || lost(row)).then(|| leaves.bars(row, caller));
             let on_joining = (!own || !act.folded).then(|| joins.bars(row, caller));
+            said.extend(on_leaving.iter().flatten().filter(|_| own).map(|_| row.key));
             match on_leaving.flatten().or(on_joining.flatten()) {
                 // A change that would invert the chart is the chart's own refusal.
                 Some(Barred::Cycle(manager)) => {
@@ -282,6 +283,8 @@ impl Turn<'_> {
                 None => {}
             }
         }
+        // Of two kinds that share a word, the one that is left says it.
+        barred.retain(|(row, ..)| own_ways(row).is_some() || !said.contains(&row.key));
         let (first, allowed, who) = barred.first()?;
         let keys: Vec<_> = barred.iter().map(|(row, ..)| row.key).collect();
         // The way of taking the keys off is named only when it opens: it meets the same licence.

@@ -10,7 +10,10 @@ use crate::log::claims::{ClaimEvent, ObjectBody, State, prepare};
 use crate::memory::{
     CLAIMS_ROLE, KEYS, MAX_CHAIN, OPERATOR, OPERATOR_POSTERS, RECORD_CAPACITY, REPORTS_TO,
     REQUIRES_AGENT, RULE_SEATS, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
-    kinds::bot_request::{self, GENERATION, TARGET_BOT},
+    kinds::{
+        Kind,
+        bot_request::{self, GENERATION, TARGET_BOT},
+    },
     marked_stored_handle, named_in,
 };
 
@@ -21,12 +24,15 @@ const DELTA: &str = "bot:delta";
 const OMEGA: &str = "bot:omega";
 const EVERYBODY: [&str; 6] = [ALPHA, BETA, GAMMA, DELTA, OMEGA, ASSISTANT];
 
+/// The bots, and one thing of each kind with ways that stands for `gamma`.
 fn world() -> State {
     let bot = |handle| Thing {
         handle,
         ..Thing::default()
     };
-    let mut state = state_of(&[
+    let kinds = || kinds::with_ways().map(|(kind, ways)| (kappa_of(kind), ways));
+    let kappas: Vec<String> = kinds().map(|(kappa, _)| kappa).collect();
+    let mut things = vec![
         bot(ALPHA),
         bot(BETA),
         bot(GAMMA),
@@ -37,18 +43,21 @@ fn world() -> State {
         bot("thread:milhouse-moves"),
         bot("thread:simpson-kitchen"),
         bot("place:leftorium"),
-        bot("bot-request:kappa"),
         bot("bot-request:lambda"),
         bot("topic:scrapbook"),
         bot(INSTANCE_RECORD),
-    ]);
-    for (number, (home, key, value)) in (1..).zip([
+    ];
+    things.extend(kappas.iter().map(|kappa| bot(kappa)));
+    let mut state = state_of(&things);
+    let mut held = vec![
         (BETA, REPORTS_TO, "bot:alpha"),
         (GAMMA, REPORTS_TO, "bot:beta"),
         ("bot:sigma", REPORTS_TO, "bot:omega"),
-        ("bot-request:kappa", TARGET_BOT, "bot:gamma"),
         (INSTANCE_RECORD, OPERATOR, "person:lisa"),
-    ]) {
+    ];
+    let targets = kappas.iter().zip(kinds());
+    held.extend(targets.filter_map(|(kappa, (_, ways))| Some((&**kappa, ways.stands_for?, GAMMA))));
+    for (number, (home, key, value)) in (1..).zip(held) {
         let record = format!("r-{number}");
         apply(
             &mut state,
@@ -58,6 +67,10 @@ fn world() -> State {
         apply(&mut state, &write(&record, home, key, 1, &stored));
     }
     state
+}
+
+fn kappa_of(kind: &Kind) -> String {
+    format!("{}:kappa", kind.token)
 }
 
 /// The rows of any kind, then the own ones of a request.
@@ -72,8 +85,17 @@ fn row_of(key: &str) -> &'static Row {
 
 /// Who of everybody may write `key` on `thing`, when the write leaves `named` under it.
 fn takers(state: &State, thing: &str, key: &str, named: &str, creating: bool) -> Vec<&'static str> {
-    let thing = EntityId(thing.into());
-    let row = row_of(key);
+    takers_of(state, thing, row_of(key), named, creating)
+}
+
+fn takers_of(
+    state: &State,
+    thing: &str,
+    row: &Row,
+    named: &str,
+    creating: bool,
+) -> Vec<&'static str> {
+    let (thing, key) = (EntityId(thing.into()), row.key);
     let runs = BTreeMap::new();
     let chart = Chart::new(state, &[], &runs);
     let asked = Asked {
@@ -199,6 +221,24 @@ fn each_key_says_who_may_write_it() {
     ] {
         let may = takers(&state, thing, key, named, creating);
         assert_eq!(may, expected, "{key} on {thing}");
+    }
+}
+
+/// **A kind says who writes each of its own keys, and nobody else does.** On a thing that stands for
+/// `gamma`, the bots of other chains write none, and the ones above `gamma` write the spec alone.
+/// It asks every kind there is, so a kind or a sort of writer that is new answers here as well.
+#[test]
+fn an_own_key_of_a_kind_is_no_strangers() {
+    let state = world();
+    for (kind, ways) in kinds::with_ways() {
+        let thing = kappa_of(kind);
+        for row in ways.keys {
+            let may = takers_of(&state, &thing, row, "", false);
+            let moves = ways.stands_for.is_some_and(|target| target != row.key);
+            let above = moves && row.writer == Writer::Spec;
+            let bots = [DELTA, OMEGA, ALPHA, BETA].map(|bot| may.contains(&bot));
+            assert_eq!(bots, [false, false, above, above], "{} on {thing}", row.key);
+        }
     }
 }
 
