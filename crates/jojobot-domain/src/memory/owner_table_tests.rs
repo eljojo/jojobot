@@ -96,9 +96,16 @@ fn happened_span_admits_only_shapes_with_a_start_for_an_end() {
 fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched() {
     let start = Some(day(0));
     let end = Some(day(2));
-    let set_start = build_fact_patch().with_happened_at(start);
+    let set = |happened_at, happened_through| {
+        build_fact_patch().with_attributes(ClaimAttributes {
+            happened_at,
+            happened_through,
+            ..Default::default()
+        })
+    };
+    let set_start = set(start, None);
     let clear_start = build_fact_patch().with_clear_happened_at(true);
-    let set_end = build_fact_patch().with_happened_through(end);
+    let set_end = set(None, end);
     let clear_end = build_fact_patch().with_clear_happened_through(true);
     for (held_start, held_end, patch, expected) in [
         (None, None, set_start, Some((start, None))),

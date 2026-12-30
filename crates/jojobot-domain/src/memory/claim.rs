@@ -146,23 +146,22 @@ pub struct FactPatch {
     /// day the call is made — the same reason [`Memory::retract`] carries a
     /// date of its own.
     pub recorded_at: Option<Date>,
-    /// **The day the thing happened**, when an edit names one. `None` leaves
-    /// whatever the record already says, exactly as every unnamed field does —
-    /// so learning WHEN something happened after the fact is an ordinary edit.
-    pub happened_at: Option<Date>,
+    /// **The optional values of the claim that the write names** — see
+    /// [`ClaimAttributes`]. One that is `None` leaves whatever the record already
+    /// says, exactly as every unnamed field does — so learning WHEN something
+    /// happened after the fact is an ordinary edit. When a reading stops being good
+    /// is the caller's judgement, so a caller may move it; the stamp that says when
+    /// jojobot took the record in is the store's and is not here.
+    pub attributes: ClaimAttributes,
     /// **Take the happened-on day off**, leaving a claim that says nothing
     /// about when the thing happened.
     ///
-    /// Its own flag rather than an absent [`FactPatch::happened_at`], for the
+    /// Its own flag rather than an absent [`ClaimAttributes::happened_at`], for the
     /// reason [`FactPatch::clear_edge`] is one: absent means the patch does not
     /// mention it. **And it is the repair for the failure this column exists to
     /// end** — a day somebody approximated is taken off rather than replaced
     /// with another guess.
     pub clear_happened_at: bool,
-    /// **The far end of the span, when an edit names one** — see
-    /// [`ClaimAttributes::happened_through`]. `None` leaves whatever the record already
-    /// says, exactly as [`FactPatch::happened_at`] does.
-    pub happened_through: Option<Date>,
     /// **Take the far end off**, leaving a single-day claim (or an
     /// undated one, if [`FactPatch::clear_happened_at`] is also set) rather
     /// than a span. Its own flag for the reason `clear_happened_at` is one.
@@ -247,14 +246,9 @@ pub struct FactPatch {
     /// Its own flag rather than an empty [`FactPatch::stands_for`], for the
     /// reason [`FactPatch::clear_derived_from`] is its own flag too.
     pub clear_stands_for: bool,
-    /// **A new day to look again on** — see [`ClaimAttributes::stale_after`]. It is the
-    /// caller's judgement about how long a reading stays trustworthy, so a
-    /// caller may move it; the stamp that says when jojobot took the record in
-    /// is the store's and is not here.
-    pub stale_after: Option<Date>,
     /// **Take the day off**, leaving a claim that makes no promise about how
     /// long it stays good. Its own flag rather than an empty value in
-    /// [`FactPatch::stale_after`], for the reason `clear_fields` is its own
+    /// [`ClaimAttributes::stale_after`], for the reason `clear_fields` is its own
     /// list: leaving it alone and taking it off are two different edits.
     pub clear_stale_after: bool,
     /// The user's explicit confirmation, required to promote a claim to
@@ -989,17 +983,23 @@ pub fn apply_fact_patch(
     // own arguments — a patch naming only the end is valid when a start
     // already stands, and a patch clearing the start while an end still
     // stands is exactly the shape this refuses.
-    let resulting_happened_at = if patch.clear_happened_at {
-        None
-    } else {
-        patch.happened_at.or(claim.attributes.happened_at)
-    };
-    let resulting_happened_through = if patch.clear_happened_through {
-        None
-    } else {
-        patch.happened_through.or(claim.attributes.happened_through)
-    };
-    validate_happened_span(resulting_happened_at, resulting_happened_through)?;
+    //
+    // **Set, cleared, or left alone** — three states, because a patch that does
+    // not mention a day must not take it off, and a day somebody guessed has
+    // to be removable without inventing a replacement.
+    let mut attributes = claim.attributes.clone();
+    // Cleared before set: a caller that names both meant the day it named.
+    if patch.clear_stale_after {
+        attributes.stale_after = None;
+    }
+    patch.attributes.lay_over(&mut attributes);
+    if patch.clear_happened_at {
+        attributes.happened_at = None;
+    }
+    if patch.clear_happened_through {
+        attributes.happened_through = None;
+    }
+    validate_happened_span(attributes.happened_at, attributes.happened_through)?;
     // The same gate the write path has, on the other verb that can reach a
     // record's fields — see [`reserved_key`]. **Both of the patch's key lists**:
     // the reserved key is as unwritable off a record as onto one.
@@ -1020,19 +1020,7 @@ pub fn apply_fact_patch(
     if let Some(day) = patch.recorded_at {
         claim.recorded_at = day;
     }
-    // **Set, cleared, or left alone** — three states, because a patch that does
-    // not mention the day must not take it off, and a day somebody guessed has
-    // to be removable without inventing a replacement.
-    if patch.clear_happened_at {
-        claim.attributes.happened_at = None;
-    } else if let Some(day) = patch.happened_at {
-        claim.attributes.happened_at = Some(day);
-    }
-    if patch.clear_happened_through {
-        claim.attributes.happened_through = None;
-    } else if let Some(day) = patch.happened_through {
-        claim.attributes.happened_through = Some(day);
-    }
+    claim.attributes = attributes;
     if let Some(provenance) = patch.provenance {
         claim.provenance = provenance;
     }
@@ -1066,11 +1054,6 @@ pub fn apply_fact_patch(
     for (key, value) in &patch.fields {
         fields.insert(key.trim().to_string(), value.clone());
     }
-    // **Cleared before set, for the reason the keys are.** A caller that names
-    // both meant the day it named.
-    if patch.clear_stale_after {
-        claim.attributes.stale_after = None;
-    }
     // **Cleared before set**, the same order every other pair here uses.
     if patch.clear_derived_from {
         claim.derived_from = None;
@@ -1085,9 +1068,6 @@ pub fn apply_fact_patch(
     }
     claim.refs.extend(named.refs);
     claim.app = patch.app_stamp.clone().or(claim.app.take());
-    if let Some(day) = patch.stale_after {
-        claim.attributes.stale_after = Some(day);
-    }
     // **Asked of the claim as it will STAND, and last, so every way in is
     // covered by one question.** A machine read names the system it was read
     // from, and an edit can reach that state two ways: by moving the claim to
@@ -1232,6 +1212,21 @@ pub struct ClaimAttributes {
     /// **Nothing fires on it.** No sweep, no job, no reminder: a claim past its
     /// day says so when somebody reads it, and that is the whole behaviour.
     pub stale_after: Option<Date>,
+}
+
+impl ClaimAttributes {
+    /// Lay the values an edit names over the ones a claim holds. Each is named here, so one that
+    /// is left out does not compile.
+    fn lay_over(&self, held: &mut Self) {
+        let Self {
+            happened_at,
+            happened_through,
+            stale_after,
+        } = self;
+        held.happened_at = happened_at.or(held.happened_at);
+        held.happened_through = happened_through.or(held.happened_through);
+        held.stale_after = stale_after.or(held.stale_after);
+    }
 }
 
 /// A captured fact — a new claim with the id its home assigned and its content

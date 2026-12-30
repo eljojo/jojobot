@@ -10,7 +10,9 @@ use super::super::{ClaimEvent, ObjectBody, State};
 use super::{Door, PatchRequest, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::types::{DeclaredType, Field, ValueType};
-use crate::memory::{Edge, EdgeShape, EntityId, FactPatch, MemoryError, Provenance, Standing};
+use crate::memory::{
+    ClaimAttributes, Edge, EdgeShape, EntityId, FactPatch, MemoryError, Provenance, Standing,
+};
 
 fn thing(id: &str) -> Vec<ClaimEvent> {
     vec![
@@ -1284,7 +1286,11 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
             object: EntityId("bot:alpha".to_string()),
         }))
     };
-    let moved = build_fact_patch().with_stale_after(Some(jiff::civil::date(2026, 12, 1)));
+    let good_until = || ClaimAttributes {
+        stale_after: Some(jiff::civil::date(2026, 12, 1)),
+        ..Default::default()
+    };
+    let moved = build_fact_patch().with_attributes(good_until());
     let try_on = |state: &State, address: &str, patch: FactPatch| {
         let asked = request(address, patch);
         prepare_patch(state, &[], &asked)
@@ -1335,7 +1341,7 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     let detailed = |details: &str| {
         build_fact_patch()
             .with_details(Some(details.to_string()))
-            .with_stale_after(Some(jiff::civil::date(2026, 12, 1)))
+            .with_attributes(good_until())
     };
     assert!(try_on(&ten, "bot:alpha#f2", detailed("x")).is_ok());
     assert!(too_long(&try_on(&ten, "bot:alpha#f2", detailed("xx"))));

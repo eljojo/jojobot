@@ -30,7 +30,7 @@ index 30c1cbd..72f08fe 100644
      r##"{"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}"##,
      r##"{"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}"##,
 diff --git a/crates/jojobot-adapters/src/codec_frozen.json b/crates/jojobot-adapters/src/codec_frozen.json
-index 4a30f23..69f51ea 100644
+index 4a30f23..41e2111 100644
 --- a/crates/jojobot-adapters/src/codec_frozen.json
 +++ b/crates/jojobot-adapters/src/codec_frozen.json
 @@ -14,8 +14,8 @@
@@ -44,31 +44,30 @@ index 4a30f23..69f51ea 100644
  {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":2,"class":"sets","write":"3","targets":["k3"]}}
  {"event_kind":"ClaimsFieldWritten","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldWritten","record":"r1","subject":"k1","key":"visits","ordinal":3,"class":"stays","write":null,"targets":[]}}
  {"event_kind":"ClaimsFieldRemoved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"FieldRemoved","record":"r1","subject":"k1","key":"visits","ordinal":4,"class":"stays","targets":[]}}
+@@ -57,12 +57,12 @@
+ {"event_kind":"ClaimsObjectCreated","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectCreated","object":"k1","body":{"kind":"person","parent":null,"name":"person:homer","source":"operator","aliases":[],"boot":null,"metadata":{},"archived":true,"bound_to":null}}}
+ {"event_kind":"ClaimsObjectWriteObserved","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"ObjectWriteObserved","object":"k1","filed_under":"person:homer","ordinal":5,"snapshot":{"kind":"person","name":"Homer","source":"operator","crm":null,"parent":null,"boot":"on-demand","archived_reason":null,"archived_at":null,"merged_into":null,"aliases":[],"prose":"likes donuts"}}}
+ {"event_kind":"ClaimsTypeDeclared","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"TypeDeclared","kind":"k5","declaration":{"name":"tally","fields":[{"key":"key-0","holds":"text","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null},{"key":"key-1","holds":"date","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null},{"key":"key-2","holds":"date_range","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null},{"key":"key-3","holds":"period","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null},{"key":"key-4","holds":"boolean","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null},{"key":"key-5","holds":"expression","points_at":null,"folds":"describes","required":false,"list":false,"one_of":null}],"origin":"shipped","must":null}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":null,"provenance":"inference","standing":"open","status":"archived","recorded_at":"2026-11-05","happened_at":null,"happened_through":null,"stale_after":null,"edge":null,"derived_from":null,"refs":[],"stands_for":[],"receipt":null,"app":null,"inserted_at":null}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"observation","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"check":"the check ran"},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["location","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["membership","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["attendance","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+-{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","stale_after":"2026-12-01","edge":["connection","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":null,"provenance":"inference","standing":"open","status":"archived","recorded_at":"2026-11-05","happened_at":null,"happened_through":null,"kiln_label":null,"stale_after":null,"edge":null,"derived_from":null,"refs":[],"stands_for":[],"receipt":null,"app":null,"inserted_at":null}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"observation","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["about","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"check":"the check ran"},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["location","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["membership","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["attendance","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
++{"event_kind":"ClaimsRecordRevised","meaning_version":1,"actor":"Operator","run":"run-a","session_card":"card-1","request":"request-1","occurred_at":"2026-11-05T01:00:00Z","written_at":"2026-11-05T01:00:01Z","imported_source_time":"2026-10-01T00:00:00Z","payload":{"shape":"RecordRevised","record":"r1","claim":{"label":"f1","home":"k1","content":"likes donuts","details":"since the wedding","provenance":"testimony","standing":"settled","status":"active","recorded_at":"2026-11-05","happened_at":"2026-11-01","happened_through":"2026-11-02","kiln_label":"first-glaze","stale_after":"2026-12-01","edge":["connection","k2"],"derived_from":"r0","refs":["k3"],"stands_for":["r9"],"receipt":{"confirmed":{"on":"2026-11-05","at":"message m1"}},"app":{"app":"watchbot","grant":"write","received_at":"2026-11-05T01:00:00Z"},"inserted_at":"2026-11-05T01:00:00Z"}}}
+ {"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","sender":"Jojobot","recipient":"obj-alpha","subject":null,"body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":null,"posted_by_session":null}}}
+ {"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","sender":{"App":"watchbot"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":"m1","thread_root":"m1","supersedes":"m1","sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":"run-alpha"}}}
+ {"event_kind":"MailMessageTransitioned","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageTransitioned":{"message":"m1","from":"read","to":"Processed","taker":null,"notes":"done","reason":"done","at":"2023-11-14T22:13:20Z"}}}
 diff --git a/crates/jojobot-domain/src/memory/claim.rs b/crates/jojobot-domain/src/memory/claim.rs
-index 68a3764..2414a95 100644
+index 845de6b..eeb9048 100644
 --- a/crates/jojobot-domain/src/memory/claim.rs
 +++ b/crates/jojobot-domain/src/memory/claim.rs
-@@ -167,6 +167,9 @@ pub struct FactPatch {
-     /// undated one, if [`FactPatch::clear_happened_at`] is also set) rather
-     /// than a span. Its own flag for the reason `clear_happened_at` is one.
-     pub clear_happened_through: bool,
-+    /// **The claim's kiln label, when an edit names one** — see
-+    /// [`ClaimAttributes::kiln_label`]. `None` leaves whatever the record already says.
-+    pub kiln_label: Option<String>,
-     /// New provenance. Promoting a claim to testimony additionally requires
-     /// [`FactPatch::confirmed_by_user`].
-     pub provenance: Option<Provenance>,
-@@ -1033,6 +1036,9 @@ pub fn apply_fact_patch(
-     } else if let Some(day) = patch.happened_through {
-         claim.attributes.happened_through = Some(day);
-     }
-+    if let Some(label) = &patch.kiln_label {
-+        claim.attributes.kiln_label = Some(label.clone());
-+    }
-     if let Some(provenance) = patch.provenance {
-         claim.provenance = provenance;
-     }
-@@ -1217,6 +1223,9 @@ pub struct ClaimAttributes {
+@@ -1197,6 +1197,9 @@ pub struct ClaimAttributes {
      /// It is the caller's, exactly as `happened_at` is: never derived, never
      /// defaulted.
      pub happened_through: Option<Date>,
@@ -78,8 +77,21 @@ index 68a3764..2414a95 100644
      /// **The day after which this reading stops being good**, if anybody said.
      ///
      /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
+@@ -1221,10 +1224,12 @@ impl ClaimAttributes {
+         let Self {
+             happened_at,
+             happened_through,
++            kiln_label,
+             stale_after,
+         } = self;
+         held.happened_at = happened_at.or(held.happened_at);
+         held.happened_through = happened_through.or(held.happened_through);
++        held.kiln_label = kiln_label.clone().or(held.kiln_label.take());
+         held.stale_after = stale_after.or(held.stale_after);
+     }
+ }
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
-index 5275c54..e2001d3 100644
+index afc8290..95fbee6 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs
 +++ b/crates/jojobot-mcp/src/memory/capture.rs
 @@ -188,6 +188,9 @@ pub struct CaptureArgs {
@@ -93,36 +105,36 @@ index 5275c54..e2001d3 100644
      #[serde(default)]
      pub(crate) shape: Option<String>,
 @@ -391,6 +394,7 @@ impl CaptureArgs {
-             happened_at: parse_date(self.happened_at.as_deref())?,
-             happened_through: parse_date(self.happened_through.as_deref())?,
-             stale_after: parse_date(self.stale_after.as_deref())?,
-+            kiln_label: self.kiln_label.take(),
+             attributes: ClaimAttributes {
+                 happened_at: parse_date(self.happened_at.as_deref())?,
+                 happened_through: parse_date(self.happened_through.as_deref())?,
++                kiln_label: self.kiln_label.take(),
+                 stale_after: parse_date(self.stale_after.as_deref())?,
+             },
              fields: trimmed_keys(self.fields.take().unwrap_or_default()),
-             refs: (self.refs.iter().flatten())
-                 .map(|r| EntityId::person(r.trim()))
 diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/src/memory/update_fact.rs
-index 302d698..75efb80 100644
+index 7b6898c..47a5ce4 100644
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
 @@ -88,6 +88,10 @@ pub struct UpdateFactArgs {
      /// one, alongside `clear_happened_at`) rather than a span.
      #[serde(default)]
-     pub clear_happened_through: Option<bool>,
+     pub(crate) clear_happened_through: Option<bool>,
 +    /// A free-text label for the claim. Leaving it off keeps whatever the
 +    /// record says.
 +    #[serde(default)]
-+    pub kiln_label: Option<String>,
++    pub(crate) kiln_label: Option<String>,
      #[doc = descriptions::status!()]
      #[serde(default)]
      pub(crate) status: Option<String>,
-@@ -377,6 +381,7 @@ impl UpdateFactArgs {
-                 .map(|key| key.trim().to_string())
-                 .collect(),
-             stale_after: parse_date(self.stale_after.as_deref())?,
-+            kiln_label: self.kiln_label.take(),
-             clear_stale_after: self.clear_stale_after == Some(true),
-             derived_from: self
-                 .derived_from
+@@ -362,6 +366,7 @@ impl UpdateFactArgs {
+             attributes: ClaimAttributes {
+                 happened_at: parse_date(self.happened_at.as_deref())?,
+                 happened_through: parse_date(self.happened_through.as_deref())?,
++                kiln_label: self.kiln_label.take(),
+                 stale_after: parse_date(self.stale_after.as_deref())?,
+             },
+             clear_happened_at: self.clear_happened_at == Some(true),
 diff --git a/crates/jojobot-mcp/src/memory/wire.rs b/crates/jojobot-mcp/src/memory/wire.rs
 index 1311a92..3370e66 100644
 --- a/crates/jojobot-mcp/src/memory/wire.rs

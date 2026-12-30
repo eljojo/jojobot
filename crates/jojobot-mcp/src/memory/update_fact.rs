@@ -60,7 +60,7 @@ pub struct UpdateFactArgs {
     /// naming both days, so a sitting acting out a different period does not
     /// silently record under the wrong one by mistake.
     #[serde(default)]
-    pub recorded_at: Option<String>,
+    pub(crate) recorded_at: Option<String>,
     // Described by attribute, not a doc comment: the defining clause is shared
     // with `capture` (see `memory::clauses`) and a doc comment cannot take it.
     #[schemars(description = concat!(
@@ -71,7 +71,7 @@ pub struct UpdateFactArgs {
         "every other field this patch does not name."
     ))]
     #[serde(default)]
-    pub happened_at: Option<String>,
+    pub(crate) happened_at: Option<String>,
     /// **Take the happened-on day off**, leaving a claim that says nothing
     /// about when the thing happened.
     ///
@@ -79,15 +79,15 @@ pub struct UpdateFactArgs {
     /// mention it. **This is the repair for a day somebody approximated** — the
     /// guess comes off rather than being replaced by another guess.
     #[serde(default)]
-    pub clear_happened_at: Option<bool>,
+    pub(crate) clear_happened_at: Option<bool>,
     /// **The far end**, `YYYY-MM-DD`, when the thing happened is a stretch of
     /// days rather than one. Leaving it off keeps whatever the claim says.
     #[serde(default)]
-    pub happened_through: Option<String>,
+    pub(crate) happened_through: Option<String>,
     /// **Take the far end off**, leaving a single-day claim (or an undated
     /// one, alongside `clear_happened_at`) rather than a span.
     #[serde(default)]
-    pub clear_happened_through: Option<bool>,
+    pub(crate) clear_happened_through: Option<bool>,
     #[doc = descriptions::status!()]
     #[serde(default)]
     pub(crate) status: Option<String>,
@@ -359,9 +359,12 @@ impl UpdateFactArgs {
                 .text_edit()
                 .map_err(|e| Halt::declined("update_fact", e))?,
             recorded_at: parse_date(self.recorded_at.as_deref())?,
-            happened_at: parse_date(self.happened_at.as_deref())?,
+            attributes: ClaimAttributes {
+                happened_at: parse_date(self.happened_at.as_deref())?,
+                happened_through: parse_date(self.happened_through.as_deref())?,
+                stale_after: parse_date(self.stale_after.as_deref())?,
+            },
             clear_happened_at: self.clear_happened_at == Some(true),
-            happened_through: parse_date(self.happened_through.as_deref())?,
             clear_happened_through: self.clear_happened_through == Some(true),
             status: self.status.as_deref().map(parse_status).transpose()?,
             provenance: (self.provenance.as_deref())
@@ -376,7 +379,6 @@ impl UpdateFactArgs {
             clear_fields: (self.clear_fields.take().unwrap_or_default().iter())
                 .map(|key| key.trim().to_string())
                 .collect(),
-            stale_after: parse_date(self.stale_after.as_deref())?,
             clear_stale_after: self.clear_stale_after == Some(true),
             derived_from: self
                 .derived_from

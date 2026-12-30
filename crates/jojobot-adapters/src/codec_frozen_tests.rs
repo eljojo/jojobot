@@ -355,9 +355,7 @@ fn claim_parts() -> Vec<Member> {
     bare.provenance = Provenance::Inference;
     bare.standing = Standing::Open;
     bare.status = FactStatus::Archived;
-    bare.attributes.happened_at = None;
-    bare.attributes.happened_through = None;
-    bare.attributes.stale_after = None;
+    bare.attributes = Default::default();
     bare.edge = None;
     bare.derived_from = None;
     bare.refs = Vec::new();

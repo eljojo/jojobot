@@ -32,7 +32,7 @@ pub struct MergeArgs {
     /// **The day this merge was made**, `YYYY-MM-DD`. Defaults to the
     /// day your run is in.
     #[serde(default)]
-    pub recorded_at: Option<String>,
+    pub(crate) recorded_at: Option<String>,
     #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,

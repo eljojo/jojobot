@@ -388,9 +388,11 @@ impl CaptureArgs {
         Ok(FactPatch {
             provenance: Some(parse_provenance(self.provenance.as_deref())?),
             standing: self.standing.as_deref().map(parse_standing).transpose()?,
-            happened_at: parse_date(self.happened_at.as_deref())?,
-            happened_through: parse_date(self.happened_through.as_deref())?,
-            stale_after: parse_date(self.stale_after.as_deref())?,
+            attributes: ClaimAttributes {
+                happened_at: parse_date(self.happened_at.as_deref())?,
+                happened_through: parse_date(self.happened_through.as_deref())?,
+                stale_after: parse_date(self.stale_after.as_deref())?,
+            },
             fields: trimmed_keys(self.fields.take().unwrap_or_default()),
             refs: (self.refs.iter().flatten())
                 .map(|r| EntityId::person(r.trim()))
