@@ -83,7 +83,7 @@ Bots and roles:
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
 - A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.
 - The thought of an archived bot no longer holds the ceilings of a thread.
-- A `start_here` that collides with another write is refused whole. Send it again.
+- A `start_here` that collides with another write is refused whole. Send it again. A role claim no longer answers `conflict`, so a caller that branches on that word gets this refusal.
 - After a restart, a run is not given the lesson about the run name again. A compaction report still asks for the lessons again.
 - A `start_here` of a bot with no mailbox no longer says `healed`, or that jojobot opened the box. The answer still names the box.
 - The orientation says that each bot has a box. It spoke of named boxes.
