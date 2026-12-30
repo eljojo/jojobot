@@ -2,11 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use jojobot_domain::log::claims::State;
-use jojobot_domain::mailbox::visibility::MailReader;
+use jojobot_domain::log::claims::{Moment, State};
+use jojobot_domain::log::mail::Post;
+use jojobot_domain::mailbox::MessageId;
+use jojobot_domain::mailbox::visibility::{MailReader, MessageVisibility};
 use jojobot_domain::memory::REPORTS_TO;
 
 use super::*;
+use crate::seen::Held;
 
 impl Jojobot {
     /// The reader one caller is, by the chart of the moment the mail itself is read from. A chart
@@ -23,5 +26,15 @@ impl Jojobot {
             Some((bot.id, held.remove(REPORTS_TO)?))
         });
         MailReader::of(caller, &managers.collect::<BTreeMap<_, _>>())
+    }
+
+    /// **Whether a bot may be told what became of a thing it was served.** The chart can move after
+    /// it read a message.
+    pub(crate) fn may_be_told(&self, now: &Moment, bot: &EntityId, what: &Held) -> bool {
+        let Held::Message(id) = what else { return true };
+        let post = Post::from(now.view());
+        let letter = post.mail.letter(&MessageId(id.clone()));
+        let reader = self.mail_reader(post.claims, Some(bot));
+        letter.is_some_and(|it| post.seen_by(&reader, it) != MessageVisibility::Withheld)
     }
 }

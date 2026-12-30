@@ -380,6 +380,59 @@ async fn a_message_another_run_quarantined_is_named_once_without_its_words() {
     );
 }
 
+/// **A message is told on only to one who may still read its box.** Otto manages Homer and reads
+/// two notes in Homer's box. Homer closes the first, and Otto is told. Then Homer answers to
+/// another bot and closes the second, and Otto is told nothing of it.
+#[tokio::test]
+async fn a_former_manager_is_not_told_what_became_of_a_message() {
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
+    let assistant = story.as_bot("bot:assistant").await;
+    let homer = json!({"kind": "bot", "handle": "homer", "name": "Homer", "source": "user-named"});
+    assistant.call("add_entity", homer).await;
+    let homer = story.as_bot("bot:homer").await;
+    let answers_to = async |bot: &str, manager: &str| {
+        let words = json!({
+            "subject": bot,
+            "content": "who manages this bot",
+            "sets": {"reports_to": manager},
+        });
+        assistant.call("capture", words).await;
+    };
+    let news = async || {
+        let read = otto.call("recall", json!({"subject": "bot:otto"})).await;
+        read.json()["held_changed"].clone()
+    };
+    answers_to("bot:otto", "bot:assistant").await;
+    answers_to("bot:homer", "bot:otto").await;
+    let mut ids = Vec::new();
+    for subject in ["first note", "second note"] {
+        let words = json!({"to": "homer", "subject": subject, "body": "read me"});
+        let posted = assistant.call("post_message", words).await.json();
+        let id = posted["id"].as_str().expect("an id").to_string();
+        let look = otto.call("read_message", json!({"message_id": id})).await;
+        assert_eq!(look.json()["taken"], false, "{}", look.json());
+        ids.push(id);
+    }
+
+    let close = async |id: &str| {
+        let closed = homer.call("mark_processed", json!({"message_id": id}));
+        assert_eq!(closed.await.json()["state"], "processed");
+    };
+    close(&ids[0]).await;
+    let told = news().await;
+    assert_eq!(told[0]["message"], ids[0], "{told}");
+    assert_eq!(told[0]["state"], "processed", "{told}");
+
+    answers_to("bot:homer", "bot:assistant").await;
+    close(&ids[1]).await;
+    let told = news().await;
+    assert!(!told.to_string().contains(&ids[1]), "{told}");
+    let refused = otto.refused("read_message", json!({"message_id": ids[1]}));
+    let refused = refused.await.json();
+    assert_eq!(refused["refusal_code"], "NotYours", "{refused}");
+    assert_eq!(refused.get("held_changed"), None, "{refused}");
+}
+
 /// **A claim held on its own is told when another session wrote it before this
 /// one did.** Otto reads one claim of Homer by its address, so Otto holds the
 /// claim and not Homer. The other session edits it, and Otto edits it too

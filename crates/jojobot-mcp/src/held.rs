@@ -382,10 +382,9 @@ impl Jojobot {
             let stands = shelf
                 .stands(what)
                 .filter(|stands| *stands != served.version)?;
-            Some((
-                what.clone(),
-                news_of(&shelf.now, what, &served.version, &stands, me),
-            ))
+            let news = news_of(&shelf.now, what, &served.version, &stands, me);
+            let news = news.filter(|_| self.may_be_told(&shelf.now, &caller.bot, what));
+            Some((what.clone(), news))
         });
         shelf.news = news.collect();
         Arc::new(shelf)
