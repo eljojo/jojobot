@@ -42,7 +42,11 @@ async fn a6b_each_served_call_saves_its_lessons_at_once() {
 
     let stack = crate::support::log_stack::LogStack::boot(Clock::default()).await;
     let log = stack.harness.log().clone();
+    let writer = stack.harness.writer();
+    // The writer saves the lessons of an answer after the answer, so a read of the log waits for
+    // the writer first.
     let saved = async || {
+        writer.drain().await;
         let batches = log.read_from(Position(0), 10_000).await.unwrap();
         let of_lessons = |member: &Vec<u8>| {
             let event: Value = serde_json::from_slice(member).expect("an event is JSON");
