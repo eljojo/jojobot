@@ -64,7 +64,7 @@ Writing:
 - The room numbers in a size refusal moved a little.
 - Some refusals of `capture`, `recall`, `add_entity`, `update_fact`, `journal`, `search`, `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
 - A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
-- A `journal` call writes its entry and its `working_on` together, or neither.
+- A `journal` call saves its entry and its `working_on` in one save, so a save that fails writes neither. A `working_on` that a rule refuses still leaves the entry.
 - A `mark_processed` that changes nothing writes no line in the chronology of the run.
 - A `capture` warning about a full room or a full record has other words.
 - A `capture` refused for a full room no longer sends `ageing`, the setting and its default. A read of the bot says `ages_after_runs` in its `room` when a thought has aged out or the room is over its capacity.
