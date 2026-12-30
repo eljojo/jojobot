@@ -14,7 +14,7 @@ pub struct AddEntityArgs {
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) receipt_input: Option<serde_json::Map<String, serde_json::Value>>,
-    #[doc = descriptions::kind!()]
+    #[schemars(description = descriptions::kind())]
     pub(crate) kind: String,
     /// The slug half of the handle (`[a-z0-9-]+`), or a full `kind:slug` id
     /// whose kind must match `kind`. The handle is the name this entity is

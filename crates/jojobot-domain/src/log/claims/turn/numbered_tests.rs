@@ -5,7 +5,7 @@ use super::*;
 use crate::log::claims::tests::{Thing, body, object, state_of};
 use crate::log::claims::{MovedRecord, MovedWrite, tried};
 use crate::memory::NewFact;
-use crate::memory::bot_request::{DESIRED, MODEL};
+use crate::memory::kinds::bot_request::{DESIRED, GENERATION, MODEL};
 use crate::testing::*;
 
 const ALPHA: &str = "bot-request:alpha";

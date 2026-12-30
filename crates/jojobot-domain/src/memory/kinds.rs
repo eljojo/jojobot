@@ -24,6 +24,10 @@ use super::types::{Field, ValueType};
 
 mod set;
 pub use set::KindSet;
+mod ways;
+pub use ways::*;
+
+pub mod bot_request;
 
 /// One kind the software ships.
 pub struct Kind {
@@ -36,17 +40,9 @@ pub struct Kind {
     /// state the one thing that kind exists to deny, schema.org's `Thread` is a conversation,
     /// and its `Decision` is no kind of thing.
     pub served_as: &'static str,
-    pub sort: Sort,
+    /// What the kind does that no other kind does.
+    pub ways: Option<&'static Ways>,
     keys: fn() -> Vec<Field>,
-}
-
-/// Which rules the keys of a kind meet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sort {
-    Plain,
-    /// A manager writes its spec and only the app it is bound to writes its status
-    /// ([`bot_request`](super::bot_request)).
-    Request,
 }
 
 /// The row of a shipped kind.
@@ -77,7 +73,9 @@ pub fn keys_of(token: &str) -> Vec<Field> {
 }
 
 macro_rules! kinds {
-    ($($(#[$doc:meta])* $name:ident = $token:literal, $served:literal, $sort:ident $(=> [$($key:expr),* $(,)?])?;)*) => {
+    (@ways) => { None };
+    (@ways $ways:ident) => { Some(&$ways::WAYS) };
+    ($($(#[$doc:meta])* $name:ident = $token:literal, $served:literal $(, $ways:ident)? $(=> [$($key:expr),* $(,)?])?;)*) => {
         impl EntityKind {
             $($(#[$doc])* pub const $name: EntityKind = EntityKind::of($token);)*
 
@@ -95,18 +93,19 @@ macro_rules! kinds {
         static KINDS: &[Kind] = &[$(Kind {
             token: $token,
             served_as: $served,
-            sort: Sort::$sort,
+            ways: kinds!(@ways $($ways)?),
             keys: || vec![$($($key),*)?],
         }),*];
     };
 }
 
-// The name in the code, the token, the word it is served as, its sort, and the keys it carries.
+// The name in the code, the token, the word it is served as, the file of its ways if it has
+// any, and the keys it carries.
 kinds! {
     /// People in the user's life and public figures alike (artists included).
-    PERSON = "person", "Person", Plain;
+    PERSON = "person", "Person";
     /// An activity with a status funnel: big rocks, builds, processes, trips.
-    PROJECT = "project", "Project", Plain => [
+    PROJECT = "project", "Project" => [
         // **A project holds the same status as a `work`, and the columns its work
         // moves through.** One word has one meaning across the two kinds, so one
         // function builds the key.
@@ -122,11 +121,11 @@ kinds! {
         needs_key(),
     ];
     /// Venues, destinations, trails, informal spots.
-    PLACE = "place", "Place", Plain;
+    PLACE = "place", "Place";
     /// A dated occurrence: shows, stays, outings, festivals.
-    EVENT = "event", "Event", Plain;
+    EVENT = "event", "Event";
     /// A creative/media artifact with its own identity: sets, albums, posts.
-    WORK = "work", "CreativeWork", Plain => [
+    WORK = "work", "CreativeWork" => [
         // **A piece of work, and the keys a bot's own work needs so that none
         // invents its own.** All optional: a work thing is whole with none of
         // them, and a required key is a refusal waiting to happen. Each is a
@@ -152,12 +151,12 @@ kinds! {
     /// divide by the question asked of them: a fleet asks which of its members
     /// stopped in the night, and an answer carrying the bike pump answers
     /// nobody.
-    THING = "thing", "Product", Plain;
+    THING = "thing", "Product";
     /// Clubs, venues-as-institutions, labels, schools, vendors.
-    ORG = "org", "Organization", Plain;
+    ORG = "org", "Organization";
     /// The glue noun: interest areas, and the anchor for world-facts that
     /// attach to no person, place, or project.
-    TOPIC = "topic", "Topic", Plain => [
+    TOPIC = "topic", "Topic" => [
         // **Who the operator is**, held on the instance's own `topic` record
         // and read by the boot. A reference to a person, so a handle written
         // there is a link and a piece of work that waits on the operator holds
@@ -182,7 +181,7 @@ kinds! {
     /// and memory its facts carry, and the mailbox it owns. A noun like any
     /// other — **nothing about a bot is compiled in**; a bot is data in the
     /// operator's own store, and this kind is only what lets it be one.
-    BOT = "bot", "SoftwareApplication", Plain => [
+    BOT = "bot", "SoftwareApplication" => [
         // **Who a bot reports to**, the handle of its manager. A handle held in
         // a field is a link whatever the key is called; declaring the key is
         // what lets the chart be walked by its name, out to a manager and in to
@@ -203,7 +202,7 @@ kinds! {
     /// The kind set follows the life it models rather than its own tidiness, so
     /// a part of that life this size gets a noun of its own instead of the
     /// nearest one already here.
-    PET = "pet", "Pet", Plain;
+    PET = "pet", "Pet";
     /// A cyclical thing: a loop that comes round on a cadence, and the
     /// question it answers is which ones have gone quiet.
     ///
@@ -215,7 +214,7 @@ kinds! {
     /// **It is one of the two kinds that require a parent** ([`validate_entity`](super::validate_entity),
     /// with [`EntityKind::PROMISE`]): the parent says whose job the loop is, and
     /// a rhythm nobody owns is a modelling failure rather than a valid shape.
-    RHYTHM = "rhythm", "Rhythm", Plain => [
+    RHYTHM = "rhythm", "Rhythm" => [
         Field::required("name", ValueType::Text),
         // **The day of the last check-in**, which is what "when did I last
         // look at this" reads. It is not "the day it last ran": a check-in
@@ -296,7 +295,7 @@ kinds! {
     /// **Not a plan, and not a bigger promise.** A promise is a basic low-level
     /// object: no cadence, no arithmetic, nothing that fires. Being surfaced
     /// ends nothing; it ends when somebody records how.
-    PROMISE = "promise", "Promise", Plain => [
+    PROMISE = "promise", "Promise" => [
         // **A thing somebody has to do by a day.** The keys are what the
         // owed-and-late read asks of it and what a question about it needs, and
         // nothing that describes. **One key is required: the day.** A promise
@@ -325,7 +324,7 @@ kinds! {
     /// **Not a `thing`.** `thing` is a named possession, and the question a
     /// fleet asks — which of these stopped in the night — reads back nothing
     /// when the answer arrives mixed with the bike pump.
-    MACHINE = "machine", "Machine", Plain;
+    MACHINE = "machine", "Machine";
     /// **A question asked by name** — a query over the graph, held as a record
     /// so that asking for it is naming it.
     ///
@@ -335,7 +334,7 @@ kinds! {
     /// thought of, and the operator's own would need a second path (rule 106).
     /// As records they go through one door and nothing running a view can tell
     /// which half supplied it.
-    VIEW = "view", "View", Plain => [
+    VIEW = "view", "View" => [
         // **A question asked by name.** No key is required. What a view needs is
         // something that narrows it, and what narrows is `graph::VIEW_NARROWS_BY`, the
         // one list a recall's own selection, the refusal of a view asked as it
@@ -393,7 +392,7 @@ kinds! {
     /// memory verbs. Its life is a state machine the session verbs hold: bound
     /// to its bot, wrapped once and never reopened, and only an abandoned run
     /// walks back.
-    SESSION = "session", "Session", Plain;
+    SESSION = "session", "Session";
     /// An ongoing line in somebody's life: a situation rather than a task.
     /// `@person:milhouse is moving to @place:shelbyville in the spring` is a
     /// thread — everything about the move lands on it, and a thought that
@@ -409,7 +408,7 @@ kinds! {
     /// belongs to no person, place, or project — the anchor for something
     /// nobody's story owns. A thread belongs to somebody's life; it is never
     /// the anchor of last resort, it is the thing the story is ABOUT.
-    THREAD = "thread", "Thread", Plain;
+    THREAD = "thread", "Thread";
     /// **What was decided on a thread, held apart from what was gathered around
     /// it.** A decision is a child of the thread, and its words are an ordinary
     /// record on it: testimony when the operator decided. Its keys name only the
@@ -423,7 +422,7 @@ kinds! {
     /// **Not a claim on the thread.** A claim is one of the thread's records and
     /// is read in the order the records come; a decision is a thing of its own
     /// that the read of its parent pulls ahead of them.
-    DECISION = "decision", "Decision", Plain => [
+    DECISION = "decision", "Decision" => [
         // **What a decision says about the decisions around it**, each a handle to
         // another decision and all optional. `replaces` names the decision this one
         // took the place of; a read of the replaced decision leads to this one.
@@ -442,7 +441,7 @@ kinds! {
     /// **Not a bot and not a rule.** A bot is an identity that can hold several
     /// seats; a rule binds a bot's behaviour; a role is the lease on one seat.
     /// Only the claim itself writes its holder and its claim moment.
-    ROLE = "role", "Role", Plain => [
+    ROLE = "role", "Role" => [
         // **A seat, and the three keys the software knows about it.** All optional:
         // a released role has no holder, and a role nobody has claimed has none of
         // them. `claimed_at` is text because it holds a MOMENT, to the second, and
@@ -460,7 +459,7 @@ kinds! {
     /// **Not a role.** A role answers *is this seat occupied*; a voucher answers
     /// *may this session do this act on this target*, and three of the four acts
     /// are not about a seat at all.
-    VOUCHER = "voucher", "Voucher", Plain => [
+    VOUCHER = "voucher", "Voucher" => [
         // **A grant to do one gated act**, and every key is optional: only the
         // engine writes one, whole, through `crate::voucher::Voucher`, so a
         // required key would guard nothing a caller can reach. `holder` and
@@ -484,7 +483,7 @@ kinds! {
     ///
     /// **Not a voucher.** A challenge grants nothing; a boot that presents its
     /// code is given a voucher.
-    CHALLENGE = "challenge", "Challenge", Plain => [
+    CHALLENGE = "challenge", "Challenge" => [
         // **A code waiting to be presented**, every key optional for the reason a
         // voucher's are: only the engine writes one, whole. `bot` names the bot
         // the code is for and is a link. `issued_at` holds a MOMENT, to the
@@ -504,7 +503,7 @@ kinds! {
     /// document and each of its sections is one record on it, so a claim can cite
     /// a part of it, an edit reaches one part, and a part has a history of its
     /// own. See [`document`](super::document).
-    DOCUMENT = "document", "DigitalDocument", Plain => [
+    DOCUMENT = "document", "DigitalDocument" => [
         // **What a reader needs before opening a document**, all optional. The
         // title is the thing's own name, not a key. `one_liner` is the one line
         // saying what it is, the same key a bot carries for the same purpose.
@@ -517,7 +516,7 @@ kinds! {
     /// **An ordered set of short entries hung on the thing it is about.** Each
     /// entry is one claim on the list, and the list's `tick` setting says what
     /// ticking an entry does.
-    LIST = "list", "ItemList", Plain => [
+    LIST = "list", "ItemList" => [
         // **How a tick behaves, and the period a plan covers**, both optional:
         // a bare list is a checklist. `tick` is a closed set of three, the
         // words the brief names; `covers` is one calendar day or one ISO week.
@@ -526,7 +525,7 @@ kinds! {
     ];
     /// **What each bot's runs add up to in one ISO week**, computed from run
     /// history at the read and stored nowhere. See [`crate::usage`].
-    USAGE = "usage", "Usage", Plain => [
+    USAGE = "usage", "Usage" => [
         // **A week of one bot's runs**, computed at the read and held nowhere. The
         // dates and the counts are declared so an ordering over them is licensed
         // (`from >= today-7d`, `compactions > 0`, `refused > 0`); no key is
@@ -558,7 +557,7 @@ kinds! {
     /// **Not an event.** An event is something that happened or will; a trip is
     /// a journey with two ends, and the two ends are what make it walkable from
     /// either place.
-    TRIP = "trip", "Trip", Plain => [
+    TRIP = "trip", "Trip" => [
         // **When am I next away, and when was I last there.** The two places
         // are references to a place, which is what makes a trip walkable from
         // either end. **All four keys are required to FIT and none to write**: a
@@ -570,8 +569,8 @@ kinds! {
         Field::required("returns_on", ValueType::Date),
     ];
     /// **A manager's request for a bot to run**, whose status only the app bound
-    /// to it writes. See [`bot_request`](super::bot_request).
-    BOT_REQUEST = "bot-request", "BotRequest", Request;
+    /// to it writes. See [`bot_request`].
+    BOT_REQUEST = "bot-request", "BotRequest", bot_request;
 }
 
 /// **The statuses a `work` thing or a `project` holds**, in the order work

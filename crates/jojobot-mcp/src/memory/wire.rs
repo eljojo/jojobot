@@ -587,47 +587,23 @@ mod tests {
     }
 
     /// **The response vocabulary, whole.** Every kind renders its schema.org
-    /// name — and the table is walked from `EntityKind::ALL`, so a new kind
-    /// cannot arrive without someone deciding what it is called on the wire.
+    /// name — and the case walks `EntityKind::ALL`. The words themselves stand in the
+    /// table of the shipped kinds in the domain crate, so a new kind cannot arrive
+    /// without someone deciding what it is called on the wire.
     ///
     /// The other half is the input grammar, which is **unchanged**: the names
     /// are output only, and a capitalized kind is still not a kind token.
     #[test]
     fn every_kind_renders_its_schema_org_name_and_none_is_an_input_token() {
-        let table = [
-            (EntityKind::PERSON, "person", "Person"),
-            (EntityKind::PLACE, "place", "Place"),
-            (EntityKind::EVENT, "event", "Event"),
-            (EntityKind::WORK, "work", "CreativeWork"),
-            (EntityKind::THING, "thing", "Product"),
-            (EntityKind::ORG, "org", "Organization"),
-            (EntityKind::TOPIC, "topic", "Topic"),
-            (EntityKind::PROJECT, "project", "Project"),
-            (EntityKind::BOT, "bot", "SoftwareApplication"),
-            (EntityKind::PET, "pet", "Pet"),
-            (EntityKind::RHYTHM, "rhythm", "Rhythm"),
-            (EntityKind::PROMISE, "promise", "Promise"),
-            (EntityKind::MACHINE, "machine", "Machine"),
-            (EntityKind::VIEW, "view", "View"),
-            (EntityKind::SESSION, "session", "Session"),
-            (EntityKind::USAGE, "usage", "Usage"),
-            (EntityKind::THREAD, "thread", "Thread"),
-            (EntityKind::DECISION, "decision", "Decision"),
-            (EntityKind::ROLE, "role", "Role"),
-            (EntityKind::VOUCHER, "voucher", "Voucher"),
-            (EntityKind::CHALLENGE, "challenge", "Challenge"),
-            (EntityKind::DOCUMENT, "document", "DigitalDocument"),
-            (EntityKind::LIST, "list", "ItemList"),
-            (EntityKind::TRIP, "trip", "Trip"),
-            (EntityKind::BOT_REQUEST, "bot-request", "BotRequest"),
-        ];
-        assert_eq!(
-            table.len(),
-            EntityKind::ALL.len(),
-            "every kind must be named here"
-        );
-        for (kind, token, name) in table {
-            assert_eq!(kind.as_token(), token, "the input token stays lowercase");
+        for kind in EntityKind::ALL {
+            let token = kind.as_token();
+            let name = jojobot_domain::memory::kinds::shipped(token).map(|row| row.served_as);
+            let name = name.expect("a shipped kind has a row");
+            assert_eq!(
+                token,
+                token.to_lowercase(),
+                "the input token stays lowercase"
+            );
             assert_eq!(type_name(kind), name);
             // The response name is a name, not a token: input grammar unchanged.
             if name != token {

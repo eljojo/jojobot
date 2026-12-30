@@ -20,11 +20,12 @@ pub enum Writer {
     Operator,
     /// On the instance's record the head of the chart.
     Head,
-    /// The app a bot request is bound to.
+    /// The app that the thing is bound to ([`bound_by`](super::kinds::Ways::bound_by)).
     BoundApp,
-    /// jojobot, on a bot request, from each write of the spec.
+    /// jojobot, from each write of the spec of the thing.
     Generation,
-    /// A bot above the target of a bot request.
+    /// A bot above the one that the thing stands for
+    /// ([`stands_for`](super::kinds::Ways::stands_for)).
     Spec,
     /// jojobot alone, never a caller. A public write drops a copied value.
     Jojobot,
@@ -44,7 +45,7 @@ impl Writer {
             Jojobot => "a key that only jojobot writes",
             CheckIn | Due => "a key that makes a thing fall due",
             Label => "a key that labels a record",
-            // Each call is judged by whom the request binds.
+            // Each call is judged by whom the thing binds.
             BoundApp | Generation | Spec => return None,
         })
     }
@@ -68,7 +69,8 @@ pub struct Row {
     pub names: Option<EntityKind>,
 }
 
-/// The row of `key`, if the build knows it.
+/// The row of `key`, if it means the same on every kind. The own keys of one kind are its
+/// [`Ways`](super::kinds::Ways).
 pub fn row(key: &str) -> Option<&'static Row> {
     KEYS.iter().find(|row| row.key == key)
 }
@@ -83,8 +85,8 @@ pub fn written_by(writer: Writer) -> impl Iterator<Item = &'static str> + Clone 
     rows.map(|row| row.key)
 }
 
-/// **Whether a key binds a ceiling or the chart on every kind.** The keys of a bot request mean
-/// something on a request alone, so a record that sets one is no setting of a ceiling.
+/// **Whether a key binds a ceiling or the chart on every kind.** The own keys of a kind mean
+/// something on that kind alone, so a record that sets one is no setting of a ceiling.
 pub fn binds(key: &str) -> bool {
     writer_of(key).is_some_and(|writer| match writer {
         Ceiling(_) | Chart | Operator | Head => true,
@@ -94,18 +96,18 @@ pub fn binds(key: &str) -> bool {
 
 macro_rules! keys {
     (@kind) => { None };
-    (@kind $kind:ident) => { Some(EntityKind::$kind) };
+    (@kind $kind:ident) => { Some($crate::memory::EntityKind::$kind) };
     ($($(#[$doc:meta])* $name:ident = $key:literal, $writer:expr $(, names $kind:ident)?;)*) => {
         $($(#[$doc])* pub const $name: &str = $key;)*
-        /// Every row. **The order is the order a refusal names the keys in**: of a request, the
-        /// ones that no bot writes come first, because one of them bars whoever may write the rest.
-        pub static KEYS: &[Row] = &[$(Row {
+        /// Every row of the table. **The order is the order a refusal names the keys in.**
+        pub static KEYS: &[$crate::memory::Row] = &[$($crate::memory::Row {
             key: $name,
             writer: $writer,
-            names: keys!(@kind $($kind)?),
+            names: $crate::memory::keys::keys!(@kind $($kind)?),
         }),*];
     };
 }
+pub(crate) use keys;
 
 keys! {
     /// **The key a bot's own capacity is read from.** A bot with none is uncapped: the same
@@ -140,27 +142,6 @@ keys! {
     /// **The key that names the operator**, on the instance's own record. It decides
     /// whose box operator mail lands in.
     OPERATOR = "operator", Operator, names PERSON;
-    /// What the bound app saw running.
-    OBSERVED_STATE = "observed_state", BoundApp;
-    /// The generation the bound app last acted on.
-    OBSERVED_GENERATION = "observed_generation", BoundApp;
-    /// The app's own reference to what it started.
-    RUNTIME_REF = "runtime_ref", BoundApp;
-    /// How the app's last attempt ended.
-    LAST_RESULT = "last_result", BoundApp;
-    /// **The generation of the spec**, worked out by jojobot and never sent. A write
-    /// of any spec key raises it.
-    GENERATION = "generation", Generation;
-    /// The bot the request is for. Fixed once the request exists.
-    TARGET_BOT = "target_bot", Spec, names BOT;
-    /// Whether the bot should run: `running` or `stopped`.
-    DESIRED = "desired", Spec;
-    /// The machine the bot should run on.
-    MACHINE = "machine", Spec;
-    /// The model the bot should run with.
-    MODEL = "model", Spec;
-    /// The name of the one app that reports on the request.
-    BOUND_APP = "bound_app", Spec;
     /// **The key the stamp is stored under**, a moment on the thing, when defrag writes.
     DEFRAGGED_AT = "defragged_at", Jojobot;
     /// **The label on the one record that marks a thing reviewed**, a field of that

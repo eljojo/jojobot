@@ -7,9 +7,8 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::challenge::Redemption;
 use crate::log::sessions::{Board, Change as Changed, Run, SessionEvent, Verifier, Window};
-use crate::memory::EntityKind;
-use crate::memory::bot_request::{self, RequestBinding, request_binding};
 use crate::memory::filter::Test;
+use crate::memory::{EntityKind, kinds};
 use crate::session::role_agent::claim_lacks_required_agent;
 use crate::session::{self, RetiredBy, SessionState};
 use crate::teaching::events::TeachingEvent;
@@ -292,22 +291,20 @@ impl Turn<'_> {
             _ => None,
         };
         let sent = start.agent.as_deref();
-        let requests = self.now.keys_holding(
-            bot_request::TARGET_BOT,
-            &Test::Equals(start.bot.to_string()),
-            Some(EntityKind::BOT_REQUEST),
-        );
+        let bot = Test::Equals(start.bot.to_string());
+        let requests = kinds::with_ways().filter_map(|(kind, ways)| {
+            let kind = Some(EntityKind::of(kind.token));
+            Some(self.now.keys_holding(ways.stands_for?, &bot, kind))
+        });
         let fields = |thing: EntityId| Ok((thing.clone(), self.now.fields_of(&thing)?));
         let requests = requests
-            .into_iter()
+            .flatten()
             .map(fields)
             .collect::<Result<Vec<_>, MemoryError>>()?;
-        let bound = match request_binding(&requests, sent.or(runs_agent.as_deref())) {
-            RequestBinding::Bound(request) => Some(request),
-            RequestBinding::Mismatch(request) if start.word.is_none() => {
-                return Err(Refused::AnotherAgent(request));
-            }
-            _ => None,
+        let agent = sent.or(runs_agent.as_deref());
+        let bound = match kinds::request_binding(&requests, agent) {
+            Err(request) if start.word.is_none() => return Err(Refused::AnotherAgent(request)),
+            bound => bound.ok().flatten(),
         };
         let (_, bot) = fields(start.bot.clone())?;
         let by_word = start.word.is_some();

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::super::{ObjectId, Record, RunId, State};
 use crate::memory::{
     self, ChainWalk, EdgeShape, EntityId, EntityKind, FactStatus, Lineage, REPORTS_TO, capacity,
-    types::DeclaredType,
+    kinds, types::DeclaredType,
 };
 
 pub(in crate::log::claims) struct Chart<'a> {
@@ -215,11 +215,11 @@ impl<'a> Chart<'a> {
         subject: &EntityId,
         named: Option<EntityId>,
     ) -> Lineage {
-        // A request is judged by its target's chain, not its own.
-        let above = self.chain_above(&memory::bot_request::chain_start(
-            subject,
-            &self.fold(subject),
-        ));
+        // A thing that stands for a bot has no manager of its own: that bot's chain judges it. One
+        // that holds no target yet starts at itself.
+        let target = kinds::ways_of(subject)
+            .and_then(|ways| memory::manager_in(self.fold(subject).get(ways.stands_for?)?));
+        let above = self.chain_above(target.as_ref().unwrap_or(subject));
         let above_named = named
             .as_ref()
             .map(|manager| self.chain_above(manager))

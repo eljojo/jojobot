@@ -104,15 +104,15 @@ pub fn manager_in(value: &str) -> Option<EntityId> {
     validate_form(&named).is_ok().then_some(named)
 }
 
-/// **The bot a write names**: the manager, else the target of a request. A request has no manager
-/// of its own, so the bot it names is its target and nothing else: a `reports_to` beside it would
-/// pick the chain that judges the target.
+/// **The bot a write names**: the manager, else the one a thing stands for. A thing that stands for
+/// a bot has no manager of its own, so the bot it names is that one and nothing else: a
+/// `reports_to` beside it would pick the chain that judges the target.
 pub fn named_in(subject: &EntityId, written: &BTreeMap<String, String>) -> Option<EntityId> {
-    let named = match bot_request::is_request(subject) {
-        true => written.get(bot_request::TARGET_BOT),
-        false => written
+    let named = match kinds::ways_of(subject).and_then(|ways| ways.stands_for) {
+        Some(target) => written.get(target),
+        None => written
             .get(REPORTS_TO)
-            .or_else(|| written.get(bot_request::TARGET_BOT)),
+            .or_else(|| kinds::with_ways().find_map(|(_, ways)| written.get(ways.stands_for?))),
     };
     named.and_then(|value| manager_in(value))
 }
@@ -142,7 +142,7 @@ pub fn with_manager_served(
     mut handle_of: impl FnMut(&EntityId) -> EntityId,
 ) -> BTreeMap<String, String> {
     let mut served = fold.clone();
-    for row in KEYS.iter().filter(|row| row.names.is_some()) {
+    for row in kinds::every_row().filter(|row| row.names.is_some()) {
         if let Some(stored) = fold.get(row.key) {
             let named = handle_of(&stored_id(stored));
             served.insert(row.key.to_string(), named.to_string());

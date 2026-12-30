@@ -6,8 +6,9 @@
 use super::ObjectId;
 use super::prepare::chart::Chart;
 use crate::memory::{
-    self, ASSISTANT, EntityId, EntityKind, INSTANCE_RECORD, Lineage, MemoryError, Over, Row,
-    TARGET_BOT, Why, Writer, bot_request,
+    self, ASSISTANT, EntityId, EntityKind, INSTANCE_RECORD, Lineage, MemoryError, Over, Row, Why,
+    Writer,
+    kinds::{self, Say},
 };
 
 /// One write or merge, asked about the keys it moves on `thing`.
@@ -15,7 +16,7 @@ pub(super) struct Asked<'a> {
     pub chart: &'a Chart<'a>,
     pub thing: &'a EntityId,
     pub home: &'a ObjectId,
-    /// The bot the write names, as a manager or as the target of a request.
+    /// The bot the write names, as a manager or as the one the thing stands for.
     pub named: Option<EntityId>,
     /// The write makes the thing as well.
     pub creating: bool,
@@ -26,7 +27,7 @@ enum Who {
     /// Any bot but the thing itself.
     AnyOther,
     Only(Vec<EntityId>),
-    /// No bot: jojobot writes it, or the app a request is bound to.
+    /// No bot: jojobot writes it, or the app the thing is bound to.
     NoBot,
 }
 
@@ -59,8 +60,8 @@ impl Asked<'_> {
         self.thing.as_str() == INSTANCE_RECORD || self.chart.holds_the_settings(self.home)
     }
 
-    fn may(&self, &Row { key, writer, .. }: &Row) -> (Who, String) {
-        let thing = self.thing;
+    fn may(&self, row: &Row) -> (Who, String) {
+        let (&Row { key, writer, .. }, thing) = (row, self.thing);
         let anyone = || (Who::Anyone, String::new());
         let only = |bots: Vec<EntityId>, say: String, nobody: String| match bots.is_empty() {
             true => (Who::Only(bots), nobody),
@@ -116,42 +117,25 @@ impl Asked<'_> {
                     ),
                 )
             }
-            Writer::BoundApp | Writer::Generation | Writer::Spec
-                if !bot_request::is_request(thing) =>
-            {
-                anyone()
-            }
-            Writer::Generation => (
-                Who::NoBot,
-                format!(
-                    "no one writes it: jojobot works it out from each write of the spec of '{thing}'"
-                ),
-            ),
-            Writer::BoundApp => (
-                Who::NoBot,
-                format!(
-                    "no bot writes it: only the app named in the bound_app of '{thing}' does, \
-                     through its own grant"
-                ),
-            ),
-            // A bot above the target, and the target never moves.
-            Writer::Spec => {
-                let lineage = self.lineage();
-                let above = match self.holds(TARGET_BOT) {
-                    true if key == TARGET_BOT => Vec::new(),
-                    true => lineage.above,
-                    false => lineage.above_named,
+            Writer::BoundApp | Writer::Generation | Writer::Spec => {
+                let Some(ways) = kinds::owner(thing, row) else {
+                    return anyone();
                 };
-                only(
-                    above,
-                    format!("only a bot above the target of '{thing}' may write it"),
-                    format!(
-                        "no bot is recorded above the target of '{thing}' to write it, or the \
-                         request already holds its target_bot, which is fixed once set. Name a \
-                         target_bot that has a manager recorded, or place that bot under a manager \
-                         first"
+                // A bot above the target, and the target never moves.
+                let above = |lineage: Lineage| match ways.stands_for {
+                    Some(target) if !self.holds(target) => lineage.above_named,
+                    Some(target) if key == target => Vec::new(),
+                    _ => lineage.above,
+                };
+                match writer {
+                    Writer::Generation => (Who::NoBot, (ways.says)(Say::Numbered(thing))),
+                    Writer::BoundApp => (Who::NoBot, (ways.says)(Say::OnlyTheApp(thing))),
+                    _ => only(
+                        above(self.lineage()),
+                        (ways.says)(Say::OnlyAbove(thing)),
+                        (ways.says)(Say::NobodyAbove(thing)),
                     ),
-                )
+                }
             }
             // `copied_read_key` drops or `server_written_key` refuses what a caller sends of
             // jojobot's own. The rest is whoever's the claim is.
@@ -194,7 +178,7 @@ impl Asked<'_> {
         }
     }
 
-    /// The refusal of a key that no caller writes, or none but the app of the request.
+    /// The refusal of a key that no caller writes, or none but the app the thing is bound to.
     pub fn not_yours(&self, row: &Row) -> MemoryError {
         memory::key_not_yours(self.thing, row.key, &[], &self.may(row).1)
     }

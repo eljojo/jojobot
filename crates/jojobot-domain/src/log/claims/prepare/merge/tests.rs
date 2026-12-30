@@ -25,7 +25,7 @@ fn spec_after_log_merge(
     folded: &BTreeMap<String, Vec<crate::memory::FieldWrite>>,
 ) -> BTreeMap<String, String> {
     use crate::log::claims::tests::record;
-    use crate::memory::bot_request::spec_of;
+    use crate::memory::kinds::bot_request::WAYS;
     let mut state = State::default();
     for home in ["bot-request:theta", "topic:scrapbook"] {
         let kind = home.split_once(':').expect("typed address").0;
@@ -93,14 +93,14 @@ fn spec_after_log_merge(
             writes: plan.writes,
         },
     );
-    spec_of(&state.fields(&survivor, &[]))
+    WAYS.spec_of(&state.fields(&survivor, &[]))
 }
 
 /// Judge PORT: the_spec_a_merge_leaves_is_read_from_both_histories.
 /// Sabotage: append all duplicate writes after the survivor instead of interleaving by time.
 #[test]
 fn the_spec_a_merge_leaves_is_read_from_both_histories() {
-    use crate::memory::bot_request::{DESIRED, MACHINE, MODEL};
+    use crate::memory::kinds::bot_request::{DESIRED, MACHINE, MODEL};
     const REQUEST: &str = "bot-request:theta";
     let handle = |text: &str| EntityId(text.into());
     use crate::memory::{FactAddress, FactId, FactStatus, FieldWrite, Provenance, Standing};

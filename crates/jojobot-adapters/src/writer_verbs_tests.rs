@@ -9,7 +9,7 @@ use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::claims::job;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{LogStore, Position};
-use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+use jojobot_domain::memory::kinds::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::{
     EntityId, FactAddress, Guarded, MemoryError, NewEntity, NewFact, REPORTS_TO,

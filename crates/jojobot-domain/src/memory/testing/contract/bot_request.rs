@@ -5,7 +5,7 @@
 
 use super::support::{add, capture, state};
 use super::*;
-use crate::memory::bot_request::{DESIRED, GENERATION, TARGET_BOT};
+use crate::memory::kinds::bot_request::{DESIRED, GENERATION, TARGET_BOT};
 use crate::testing::*;
 
 /// **A claim taken back under the handle its request wore before a rename is

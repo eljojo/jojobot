@@ -3,6 +3,7 @@
 use super::*;
 use jojobot_domain::challenge::ChallengeState;
 use jojobot_domain::log::claims::turn::{Ask, Claim, Displaced, Refused, Start};
+use jojobot_domain::memory::kinds;
 
 const COMPACTION_TEACHING: &str = "Your context was reported compacted, so what this run was shown and \
     taught before is forgotten: your answers from here teach and show as to a fresh session. \
@@ -498,7 +499,7 @@ impl Jojobot {
             }
             Refused::AnotherAgent(request) => admission(serde_json::json!({
                 "available": false, "request": request, "wrote": false,
-                "error": "The boot agent does not match the request's runtime_ref.",
+                "error": kinds::ways_of(&request).map(|ways| (ways.says)(kinds::Say::AnotherAgent)),
             })),
             Refused::AgentFinished(run, at) => {
                 Err(crate::caller::finished_session_declined(&run, at))

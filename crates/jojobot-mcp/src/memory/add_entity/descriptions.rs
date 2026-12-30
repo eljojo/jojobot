@@ -10,15 +10,21 @@ macro_rules! engine_issued_kinds {
         )
     };
 }
-pub(crate) use engine_issued_kinds;
 
-macro_rules! kind {
-    () => {
+/// The kinds a caller creates, and what it has to know of some. A kind with ways of its own says
+/// its part itself.
+pub(crate) fn kind() -> String {
+    let (mut tokens, mut guides) = (String::new(), String::new());
+    for (kind, ways) in jojobot_domain::memory::kinds::with_ways() {
+        tokens += &format!(", `{}`", kind.token);
+        guides += &format!("\n- {}", ways.guide);
+    }
+    format!(
         concat!(
             "One of `person`, `project`, `place`, `event`, `work`, `thing`, `org`,\n",
             "`topic`, `bot`, `pet`, `rhythm`, `promise`, `machine`, `view`, `thread`,\n",
-            "`decision`, `role`, `document`, `list`, `trip`, `bot-request`. ",
-            $crate::memory::add_entity::descriptions::engine_issued_kinds!(),
+            "`decision`, `role`, `document`, `list`, `trip`{tokens}. ",
+            engine_issued_kinds!(),
             r"
 
 - `pet` is a companion animal; `thing` is a possession. `machine` is any
@@ -40,14 +46,12 @@ macro_rules! kind {
 - `document` holds long markdown: `put_document`, `read_document`.
 - `trip`: `departs_from`, `arrives_at`, `leaves_on`, `returns_on`.
 - `bot` is an identity that mail can be sent to at once. `role` is made by
-  jojobot at the first claim.
-- `bot-request` asks for a bot to run: a bot above the target writes
-  `target_bot`, `desired`, `machine`, `model` and `bound_app`; only the
-  bound app writes what it observed.",
-        )
-    };
+  jojobot at the first claim.{guides}",
+        ),
+        tokens = tokens,
+        guides = guides,
+    )
 }
-pub(crate) use kind;
 
 #[cfg(test)]
 pub(crate) mod pins;

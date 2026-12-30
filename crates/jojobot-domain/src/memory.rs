@@ -26,7 +26,6 @@ mod typed_guard;
 pub use typed_guard::{validate_edge, validate_edge_in, validate_resolved_edge};
 
 pub(crate) mod bookkeeping;
-pub mod bot_request;
 pub mod capacity;
 pub mod document;
 pub mod done_gate;

@@ -10,7 +10,7 @@ use crate::log::claims::tests::{
 };
 use crate::log::claims::turn::Turn;
 use crate::log::claims::{ClaimEvent, MergeRequest, ObjectBody, RenameRequest, State, tried};
-use crate::memory::bot_request::TARGET_BOT;
+use crate::memory::kinds::bot_request::TARGET_BOT;
 use crate::memory::{
     ASSISTANT, EntityId, INSTANCE_RECORD, MemoryError, OPERATOR, REPORTS_TO, THOUGHT_CAPACITY,
     document, kinds::STATUS, marked_stored_handle, readiness::DEPENDS_ON, review,

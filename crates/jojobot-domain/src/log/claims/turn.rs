@@ -21,7 +21,7 @@ use crate::attention::{self, DUE_ON, FallsDue};
 use crate::log::projection::{Member, Memory};
 use crate::log::sessions;
 use crate::log::{Event, ObjectId, RecordId, RunId};
-use crate::memory::bot_request::{self, GENERATION};
+use crate::memory::kinds;
 use crate::memory::{
     self, EntityId, FactAddress, FactPatch, FactStatus, MemoryError, WriteClass, mention,
 };
@@ -384,8 +384,8 @@ impl<'a> Turn<'a> {
         }]);
     }
 
-    /// **One act, the day its thing falls due, and the number of each request it changes.** The app
-    /// of a request acts on a new number alone, so a spec that changed takes the next one, and so
+    /// **One act, the day its thing falls due, and the number of each spec it changes.** The app
+    /// of a thing acts on a new number alone, so a spec that changed takes the next one, and so
     /// does a number that fell with a claim taken back. It is one past the highest ever written, so
     /// no number names two specs.
     pub(super) fn numbered<T>(
@@ -408,14 +408,16 @@ impl<'a> Turn<'a> {
         let touched: BTreeMap<_, _> = touched.collect();
         for (home, (record, day)) in touched {
             let handle = self.now.called(&home);
-            if !bot_request::is_request(&handle) {
+            let ways = kinds::ways_of(&handle);
+            let Some((ways, numbered)) = ways.and_then(|ways| Some((ways, ways.numbered()?)))
+            else {
                 continue;
-            }
-            let key = KeyId(GENERATION.into());
+            };
+            let key = KeyId(numbered.into());
             let read = |value: &str| value.trim().parse::<u64>().ok();
             let (spec, number) = (
-                |state: &State| bot_request::spec_of(&state.fields(&home, &state.declared_types())),
-                |state: &State| read(&state.served_value(&home, GENERATION)?),
+                |state: &State| ways.spec_of(&state.fields(&home, &state.declared_types())),
+                |state: &State| read(&state.served_value(&home, numbered)?),
             );
             if spec(&was) == spec(&self.now) && number(&self.now) >= number(&was) {
                 continue;
@@ -425,13 +427,13 @@ impl<'a> Turn<'a> {
             let next = (highest.unwrap_or(0) + 1).to_string();
             let live = |held: &super::Record| held.claim.status == FactStatus::Active;
             if self.now.record(&record).is_some_and(live) {
-                self.write_key(record, home, GENERATION, WriteClass::Sets, next);
+                self.write_key(record, home, numbered, WriteClass::Sets, next);
                 continue;
             }
-            let own = std::collections::BTreeSet::from([GENERATION.to_string()]);
-            let words = format!("Set generation on @{handle}.");
+            let own = std::collections::BTreeSet::from([numbered.to_string()]);
+            let words = format!("Set {numbered} on @{handle}.");
             let account = FactPatch {
-                fields: BTreeMap::from([(GENERATION.to_string(), next)]),
+                fields: BTreeMap::from([(numbered.to_string(), next)]),
                 sets: own.clone(),
                 derived: own,
                 ..FactPatch::about(words, day)

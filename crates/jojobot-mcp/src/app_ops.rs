@@ -268,11 +268,11 @@ async fn capture(call: Call) -> Answer {
         keys: args.sets.iter().flatten().map(|(k, _)| k.clone()).collect(),
         to_operator: false,
         recipient: None,
-        // **Read for a request only**: the status keys are the bound app's.
+        // **Read for a kind that binds an app only**: the status keys are that app's.
         // A thing that is not there binds nobody, so a status write is refused.
         bound_app: handler.reads.fields(&subject).ok().and_then(|held| {
-            held.get(jojobot_domain::memory::bot_request::BOUND_APP)
-                .cloned()
+            let ways = jojobot_domain::memory::kinds::shipped(kind?.as_token())?.ways?;
+            held.get(ways.bound_by?).cloned()
         }),
     };
     if let Err(answer) = call.permit(&operation) {

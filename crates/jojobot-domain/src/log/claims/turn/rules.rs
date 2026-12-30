@@ -12,7 +12,7 @@ use super::laid::{Laid, told};
 use crate::actor::Actor;
 use crate::log::RecordId;
 use crate::memory::{
-    self, EntityId, Fact, FactStatus, MemoryError, Over, Row, Shown, Writer, bot_request, capacity,
+    self, EntityId, Fact, FactStatus, MemoryError, Over, Row, Shown, Writer, capacity, kinds,
     readiness, seats, types::DeclaredType,
 };
 
@@ -91,17 +91,14 @@ impl Rules<'_> {
         Chart::new(state, self.declared, self.runs)
     }
 
-    /// **What no caller writes of a bot request.** jojobot works out its number, so nobody takes the
-    /// claim that holds only the number back; and what a bound app saw is that app's to say, so
-    /// nobody else names those keys. An app whose grant is gone is stopped at its own door.
+    /// **What no caller writes of the own keys of a kind.** jojobot works out the number, so nobody
+    /// takes the claim that holds only the number back; and what a bound app saw is that app's to
+    /// say, so nobody else names those keys. An app whose grant is gone is stopped at its own door.
     fn no_callers(&self, fact: &Fact) -> Option<MemoryError> {
         let laid = self.laid;
-        if !bot_request::is_request(&laid.handle) {
-            return None;
-        }
+        let ways = kinds::ways_of(&laid.handle)?;
         let withdrawn = laid.before.as_ref().is_some_and(|claim| {
-            fact.status == FactStatus::Archived
-                && bot_request::sets_only_the_generation(&claim.fields)
+            fact.status == FactStatus::Archived && ways.sets_only_the_number(&claim.fields)
         });
         let bound = self.was.object(&laid.home)?.bound_to.clone();
         let theirs = bound.is_some_and(|app| *self.by != Actor::App(app));
@@ -109,7 +106,7 @@ impl Rules<'_> {
             true => row.writer == Writer::Generation,
             false => row.writer == Writer::BoundApp && theirs && laid.names(row.key),
         };
-        let row = memory::KEYS.iter().find(ours)?;
+        let row = ways.keys.iter().find(ours)?;
         Some(
             self.asked(&self.chart(self.was), &Fields::new())
                 .not_yours(row),
@@ -128,7 +125,7 @@ impl Rules<'_> {
     }
 
     /// **Who may move the keys this write moves.** A key the caller names with another value than
-    /// the thing holds counts as moved, whatever bag it came in. The number of a request, and a
+    /// the thing holds counts as moved, whatever bag it came in. The number of a thing, and a
     /// bot's own ceilings, are refused by the name alone, where nothing moves.
     fn licence(&self, before: &Fields, after: &Fields) -> Option<MemoryError> {
         let (laid, chart) = (self.laid, self.chart(self.was));
@@ -154,7 +151,7 @@ impl Rules<'_> {
             }
         };
         let asked = self.asked(&chart, if new { &sent } else { after });
-        let mut moved = memory::KEYS.iter().filter(moved);
+        let mut moved = kinds::every_row().filter(moved);
         let barred = moved.find_map(|row| asked.bars(row, caller))?;
         Some(asked.refuses(barred))
     }
@@ -240,8 +237,9 @@ impl Rules<'_> {
     /// a claim does not buy its own place.
     fn over_the_ceiling(&self, given_up: Option<&ClaimEvent>) -> Option<MemoryError> {
         let (was, laid) = (self.was, self.laid);
-        // The number of a request comes with the caller's write, and must not stop it.
-        if self.engine && bot_request::sets_only_the_generation(&laid.patch.fields) {
+        // The number of a thing comes with the caller's write, and must not stop it.
+        let ways = kinds::ways_of(&laid.handle).filter(|_| self.engine);
+        if ways.is_some_and(|ways| ways.sets_only_the_number(&laid.patch.fields)) {
             return None;
         }
         let mut room = was.claim_room(&laid.home)?;

@@ -257,7 +257,7 @@ fn a_merge_is_judged_against_the_chart() {
     fold(&state, "bot:tau", "bot:rho", ASSISTANT).expect("the assistant adopts by merging");
 }
 
-use crate::memory::bot_request::{DESIRED, GENERATION, OBSERVED_STATE, TARGET_BOT};
+use crate::memory::kinds::bot_request::{DESIRED, GENERATION, OBSERVED_STATE, TARGET_BOT};
 
 /// A request `slug` holding one claim `f1` with `pairs` as its writes, and a link
 /// value stored as the permanent id of the bot it names, as a store keeps it.

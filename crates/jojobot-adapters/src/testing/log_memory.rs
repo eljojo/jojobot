@@ -396,7 +396,7 @@ mod tests {
     /// one commit that edits the claim and carries the next number on a live claim.
     #[tokio::test]
     async fn an_archive_numbers_the_spec_it_leaves_in_the_act_over_the_log() {
-        use jojobot_domain::memory::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
+        use jojobot_domain::memory::kinds::bot_request::{DESIRED, GENERATION, MODEL, TARGET_BOT};
         use jojobot_domain::memory::{FactStatus, Guarded, NewEntity};
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         let world = LogHarness::boot(&Provisions::default(), &shipped).await;

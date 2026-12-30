@@ -8,9 +8,10 @@ use crate::actor::Actor;
 use crate::log::claims::tests::{Thing, apply, body, claim, created, object, state_of, write};
 use crate::log::claims::{ClaimEvent, ObjectBody, State, prepare};
 use crate::memory::{
-    CLAIMS_ROLE, GENERATION, KEYS, MAX_CHAIN, OPERATOR, OPERATOR_POSTERS, RECORD_CAPACITY,
-    REPORTS_TO, REQUIRES_AGENT, RULE_SEATS, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP,
-    THOUGHT_CAPACITY, marked_stored_handle, named_in,
+    CLAIMS_ROLE, KEYS, MAX_CHAIN, OPERATOR, OPERATOR_POSTERS, RECORD_CAPACITY, REPORTS_TO,
+    REQUIRES_AGENT, RULE_SEATS, THOUGHT_AGES_AFTER_RUNS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
+    kinds::bot_request::{self, GENERATION, TARGET_BOT},
+    marked_stored_handle, named_in,
 };
 
 const ALPHA: &str = "bot:alpha";
@@ -59,10 +60,20 @@ fn world() -> State {
     state
 }
 
+/// The rows of any kind, then the own ones of a request.
+fn table_rows() -> impl Iterator<Item = &'static Row> {
+    KEYS.iter().chain(bot_request::KEYS)
+}
+
+fn row_of(key: &str) -> &'static Row {
+    let row = table_rows().find(|row| row.key == key);
+    row.expect("a key of the table")
+}
+
 /// Who of everybody may write `key` on `thing`, when the write leaves `named` under it.
 fn takers(state: &State, thing: &str, key: &str, named: &str, creating: bool) -> Vec<&'static str> {
     let thing = EntityId(thing.into());
-    let row = memory::row(key).expect("a key of the table");
+    let row = row_of(key);
     let runs = BTreeMap::new();
     let chart = Chart::new(state, &[], &runs);
     let asked = Asked {
@@ -286,25 +297,6 @@ fn every_row_says_who_writes_its_key() {
         (&["operator"], open(), kept, GUARDED),
         (
             &[
-                "observed_state",
-                "observed_generation",
-                "runtime_ref",
-                "last_result",
-            ],
-            request(none()),
-            kept,
-            None,
-        ),
-        (&["generation"], request(none()), kept, None),
-        (&["target_bot"], request(none()), kept, None),
-        (
-            &["desired", "machine", "model", "bound_app"],
-            request(above.clone()),
-            kept,
-            None,
-        ),
-        (
-            &[
                 "defragged_at",
                 "review_mark",
                 "settings_record",
@@ -336,11 +328,30 @@ fn every_row_says_who_writes_its_key() {
             kept,
             Some("a key that labels a record"),
         ),
+        (
+            &[
+                "observed_state",
+                "observed_generation",
+                "runtime_ref",
+                "last_result",
+            ],
+            request(none()),
+            kept,
+            None,
+        ),
+        (&["generation"], request(none()), kept, None),
+        (&["target_bot"], request(none()), kept, None),
+        (
+            &["desired", "machine", "model", "bound_app"],
+            request(above.clone()),
+            kept,
+            None,
+        ),
     ];
     let told: Vec<&str> = table.iter().flat_map(|(keys, ..)| *keys).copied().collect();
-    let rows: Vec<&str> = KEYS.iter().map(|row| row.key).collect();
+    let rows: Vec<&str> = table_rows().map(|row| row.key).collect();
     assert_eq!(rows, told);
-    let named = KEYS.iter().filter_map(|row| Some((row.key, row.names?)));
+    let named = table_rows().filter_map(|row| Some((row.key, row.names?)));
     let kinds = [
         ("reports_to", EntityKind::BOT),
         ("operator", EntityKind::PERSON),
@@ -370,12 +381,12 @@ fn every_row_says_who_writes_its_key() {
         creating: false,
     };
     for (keys, whose) in [
-        (table[8].0, "the bound_app of"),
-        (table[9].0, "jojobot works it out"),
-        (table[10].0, "fixed once set"),
+        (table[12].0, "the bound_app of"),
+        (table[13].0, "jojobot works it out"),
+        (table[14].0, "fixed once set"),
     ] {
         for key in keys {
-            let said = asked.not_yours(memory::row(key).expect("a key of the table"));
+            let said = asked.not_yours(row_of(key));
             assert!(said.to_string().contains(whose), "{key}: {said}");
         }
     }
@@ -487,7 +498,7 @@ fn a_refusal_of_a_place_in_the_chart_fits_the_act() {
             named: named_in(&thing, &[(key.to_string(), named.to_string())].into()),
             creating,
         };
-        let row = memory::row(key).expect("a key of the table");
+        let row = row_of(key);
         let barred = asked.bars(row, &EntityId(DELTA.into()));
         asked.refuses(barred.expect("delta may not")).to_string()
     };

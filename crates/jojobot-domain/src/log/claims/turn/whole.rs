@@ -10,6 +10,7 @@ use super::*;
 use crate::log::claims::Room;
 use crate::log::claims::entity_write::app_owned;
 use crate::log::mail::Post;
+use crate::memory::kinds::{self, Say};
 use crate::memory::{EntityKind, Shown, Writer, capacity, document, review, seats};
 use crate::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
@@ -226,8 +227,8 @@ impl Turn<'_> {
     /// **A guarded key does not come along where the caller may not write it.** It is asked under
     /// the kind the thing leaves and under the one it joins. In a merge the thing that stays is the
     /// one written on, and a ceiling that does not outlive the merge is taken off the other. The
-    /// own keys of a request are judged on the request, whatever it is folded into, so none that
-    /// holds its number is folded.
+    /// own keys of a kind are judged on the thing that has them, whatever it is folded into, so
+    /// none that holds its number is folded.
     fn keys_come_along(
         &self,
         act: &Act<'_>,
@@ -266,10 +267,10 @@ impl Turn<'_> {
             named: memory::named_in(to, &held),
             creating: false,
         };
-        let a_request = bot_request::is_request(from);
+        let own_ways = |row| kinds::owner(from, row);
         let mut barred = Vec::new();
-        for row in memory::KEYS.iter().filter(|row| held.contains_key(row.key)) {
-            let own = a_request && !memory::binds(row.key);
+        for row in kinds::every_row().filter(|row| held.contains_key(row.key)) {
+            let own = own_ways(row).is_some();
             let on_leaving = (own || !act.folded || lost(row)).then(|| leaves.bars(row, caller));
             let on_joining = (!own || !act.folded).then(|| joins.bars(row, caller));
             match on_leaving.flatten().or(on_joining.flatten()) {
@@ -294,12 +295,8 @@ impl Turn<'_> {
         let mut say = format!(
             "'{from}' carries {keys}, which would come along to '{to}' or be lost: {who}{ask}"
         );
-        if a_request && !memory::binds(first.key) {
-            say = format!(
-                "'{from}' is a bot request and carries {keys}, which no bot may move onto '{to}': \
-                 its target_bot is fixed, jojobot writes its generation and the bound app its \
-                 status. Leave '{from}' where it is, or make a new request for the bot"
-            );
+        if let Some(ways) = own_ways(first) {
+            say = (ways.says)(Say::StaysPut(from, to, &keys));
         } else if clear {
             // Archived and not cleared: a clear is a write, and every key a claim wrote is judged.
             say += &format!(

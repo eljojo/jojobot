@@ -19,8 +19,7 @@ use serde::Deserialize;
 use super::{AppError, AppPrincipal, granted_keys, key_never_granted};
 use crate::memory::{
     EntityId, EntityKind, Writer,
-    bot_request::{is_request_kind, same_value},
-    writer_of,
+    kinds::{self, Say},
 };
 
 /// **Every operation an app can call at the unstable route.** The list is closed:
@@ -289,26 +288,22 @@ pub fn permit(app: &AppPrincipal, call: &Operation) -> Result<(), AppError> {
                 ));
             }
         }
-        let on_a_request = (call.kind).is_some_and(|kind| is_request_kind(kind.as_token()));
+        let ways = (call.kind).and_then(|kind| kinds::shipped(kind.as_token())?.ways);
         for key in &call.keys {
-            // **A bot request's keys are judged by who the request binds.** The
+            // **The own keys of a kind are judged by who the thing binds.** The
             // status is the bound app's and the spec is a manager's, so no grant
-            // widens either.
-            let bound = || same_value(call.bound_app.as_deref(), app.id.as_str());
-            match writer_of(key) {
-                Some(Writer::BoundApp) if on_a_request && !bound() => {
-                    return outside(format!(
-                        "the key {key:?} is the status of a bot request, which only the app named \
-                         in its bound_app writes"
-                    ));
+            // widens either. Spaces around the name of the app do not count.
+            let bound = || call.bound_app.as_deref().map(str::trim) == Some(app.id.as_str());
+            let own = ways.and_then(|ways| {
+                let row = ways.keys.iter().find(|row| row.key == key)?;
+                Some((ways, row.writer))
+            });
+            match own {
+                Some((ways, Writer::BoundApp)) if !bound() => {
+                    return outside((ways.says)(Say::AnotherApp(key)));
                 }
-                Some(Writer::Spec | Writer::Generation) if on_a_request => {
-                    return outside(format!(
-                        "the key {key:?} is the spec of a bot request, which only a manager above \
-                         its target writes"
-                    ));
-                }
-                _ => {}
+                Some((_, Writer::BoundApp)) | None => {}
+                Some((ways, _)) => return outside((ways.says)(Say::NoApp(key))),
             }
             if let Some(why) = key_never_granted(key) {
                 return outside(format!("the key {key:?} is {why} and no app may set it"));

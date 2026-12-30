@@ -3748,7 +3748,7 @@ async fn two_specs_written_at_the_same_moment_get_two_generations() {
         .reads
         .history(
             &EntityId("bot-request:theta".into()),
-            jojobot_domain::memory::bot_request::GENERATION,
+            jojobot_domain::memory::kinds::bot_request::GENERATION,
         )
         .expect("the history reads")
         .iter()
