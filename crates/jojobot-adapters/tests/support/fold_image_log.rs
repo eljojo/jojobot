@@ -664,7 +664,8 @@ pub async fn walk_every_kind_of_write(p: &ReplayProbe<'_>) {
         &id("bot:omega"),
         Some("the same bot"),
         date(2026, 9, 9),
-        &caller,
+        // A merge of two bots takes the right to archive both.
+        &id(jojobot_domain::memory::ASSISTANT),
         Some("fold-battery"),
     )
     .await
