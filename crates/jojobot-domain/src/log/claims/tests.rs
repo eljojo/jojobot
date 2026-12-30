@@ -1624,12 +1624,11 @@ fn entity_and_listing_serve_one_thing_with_the_same_names() {
     assert_eq!(State::listings_examined(), 1);
 }
 
-/// **A folded object with no handle of its own names nothing on its survivor, on
-/// either read, and takes no other folded name with it.** It never wore a handle,
-/// so no row is built for it: the names of what else was folded into the
-/// survivor are still served, on `entity` and on the listing alike.
+/// **A folded object with no handle of its own is still named by its survivor, on
+/// both reads.** It has none once the survivor takes it, and its names are what a
+/// person looks for.
 #[test]
-fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_reads() {
+fn a_folded_object_with_no_handle_is_named_by_its_survivor_on_both_reads() {
     let mut state = replay(&[
         ClaimEvent::ObjectCreated {
             object: object("thing:alpha"),
@@ -1670,7 +1669,8 @@ fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_rea
     let alpha = memory::EntityId("thing:alpha".into());
     let listed = state.listing(None);
     let from_listing = listed.iter().find(|row| row.id == alpha).unwrap();
-    assert_eq!(from_listing.folded_names, ["Beta", "Beta-nickname"]);
+    let names = ["Gamma", "Gamma-nickname", "Beta", "Beta-nickname"];
+    assert_eq!(from_listing.folded_names, names);
     assert_eq!(
         state.entity(&alpha).unwrap().folded_names,
         from_listing.folded_names

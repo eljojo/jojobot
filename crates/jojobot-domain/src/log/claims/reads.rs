@@ -22,12 +22,11 @@ mod testing;
 type Filed<'a> = (&'a RecordId, &'a Record);
 
 impl State {
-    /// A thing's own row, under the handle it wears: one folded into another names where it went.
-    /// `None` for one with no handle.
-    fn own_row(&self, object: &ObjectId) -> Option<memory::Entity> {
+    /// A thing's own row, under this handle: one folded into another names where it went.
+    fn own_row(&self, object: &ObjectId, handle: EntityId) -> Option<memory::Entity> {
         #[cfg(test)]
         State::note_recall_visit(object);
-        let row = self.entity_row(self.objects.get(object)?, self.own_handle_of(object)?)?;
+        let row = self.entity_row(self.objects.get(object)?, handle)?;
         let mut row = self.overlaid_row(object, row);
         let into = self.redirects.get(object);
         row.merged_into = into.map(|survivor| self.handle_worn_by(survivor));
@@ -36,14 +35,16 @@ impl State {
 
     /// **The row of one thing, with the names it answers to for what was folded into it**: each
     /// folded thing's name and then its aliases, in the order of their handles, without a name the
-    /// thing answers to already, whatever its case.
+    /// thing answers to already, whatever its case. `None` for a thing with no handle.
     pub(in crate::log) fn row_worn_by(&self, object: &ObjectId) -> Option<memory::Entity> {
         #[cfg(test)]
         State::note_build();
-        let mut row = self.own_row(object)?;
+        let mut row = self.own_row(object, self.own_handle_of(object)?)?;
         if row.merged_into.is_none() {
             let folded = self.folded_into(object);
-            let mut folded: Vec<_> = folded.filter_map(|it| self.own_row(it)).collect();
+            // One whose handle the thing took is still one that was folded into it.
+            let rows = folded.filter_map(|it| self.own_row(it, self.handle_worn_by(it)));
+            let mut folded: Vec<_> = rows.collect();
             folded.sort_by(|a, b| a.id.cmp(&b.id));
             let names =
                 |row: &memory::Entity| std::iter::once(row.name.clone()).chain(row.aliases.clone());

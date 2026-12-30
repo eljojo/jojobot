@@ -597,3 +597,30 @@ async fn a_thing_is_not_folded_into_its_own_descendant_and_the_refusal_names_the
         .await;
     assert!(merged.get("claims_moved").is_some(), "{merged}");
 }
+
+/// **The better handle may be the duplicate's.** The one that stays takes it, and still answers to
+/// every name that either of the two had.
+#[tokio::test]
+async fn the_one_that_stays_takes_the_duplicates_handle_and_keeps_its_names() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let duplicate = json!({"kind": "person", "handle": "skinner", "name": "Skinner",
+                           "aliases": ["Kappa"], "source": "user-named"});
+    s.call("add_entity", duplicate).await;
+    s.add("person:nelson", "Nelson").await;
+    s.merge_entities("person:skinner", "person:nelson", "one person", None)
+        .await;
+    let names = async || {
+        let whole = json!({"subject": "person:nelson", "reship": true});
+        s.call("recall", whole).await.json()["objects"][0]["foldedNames"].clone()
+    };
+    assert_eq!(names().await, json!(["Skinner", "Kappa"]));
+    s.call(
+        "rename_entity",
+        json!({"handle": "person:nelson", "to": "person:skinner"}),
+    )
+    .await;
+
+    assert_eq!(names().await, json!(["Skinner", "Kappa"]));
+    let found = s.call("search", json!({"query": "kappa"})).await.json();
+    assert_eq!(found["results"][0]["id"], "person:skinner", "{found}");
+}
