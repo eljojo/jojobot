@@ -276,7 +276,7 @@ async fn everything_the_last_deployed_build_served_reads_the_same() {
         .expect("connecting to the current binary");
     let new = upgrade_sweep::sweep(&surface, today, &seeds).await;
     surface.finish().await;
-    booted.stop().await;
+    stop_in_order(booted).await;
     let again = boot_current(&scratch.0, port, git_ref.trim()).await;
     let second = event_log_boot(&again.log);
     assert!(
@@ -296,6 +296,23 @@ async fn everything_the_last_deployed_build_served_reads_the_same() {
         new.len(),
         found.join("\n")
     );
+}
+
+/// Stop as a deploy stops it, with SIGTERM, so the server saves its last snapshot.
+async fn stop_in_order(mut booted: Booted) {
+    let pid = booted.child.id().expect("the server runs").to_string();
+    let signalled = tokio::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .await
+        .expect("kill runs");
+    assert!(signalled.success(), "the server takes the signal");
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), booted.child.wait())
+        .await
+        .expect("the server ends")
+        .expect("the server is waited for");
+    assert!(ended.success(), "the server ended in order: {ended}");
+    wait_for_the_store_lock_to_release(&booted.state_dir).await;
 }
 
 /// The line in which a boot says how it read the event log.
