@@ -176,11 +176,11 @@ fn latency_edges() -> impl Iterator<Item = f64> {
     exponential_buckets(0.001, 2.0, 16)
 }
 
-/// **The latency edges and one more at 0.1 s**, the target a tool call is held to (rule
-/// 767), so the share of calls under it is one bucket. The other edges stay as they were,
-/// and a series recorded before this edge compares with one recorded after it.
+/// **The latency edges and one more at each mark of a read** (rule 826: 100, 200 and 500 ms),
+/// so the share of calls under a mark is one bucket. The other edges stay as they were, and a
+/// series recorded before these edges compares with one recorded after them.
 fn call_latency() -> Histogram {
-    let mut edges: Vec<f64> = latency_edges().chain([0.1]).collect();
+    let mut edges: Vec<f64> = latency_edges().chain([0.1, 0.2, 0.5]).collect();
     // The histogram counts a value at the first edge that holds it, so the edges ascend.
     edges.sort_by(f64::total_cmp);
     Histogram::new(edges)
@@ -802,19 +802,33 @@ mod tests {
         );
     }
 
-    /// **The call histogram has a bucket edge at exactly 0.1 s** (rule 767: 95% of
-    /// calls answer under 100 ms), so the share under 100 ms is a bucket count and not
-    /// a bracket between two edges. A call of 0.05 s is counted at that edge and one of
-    /// 0.15 s is not.
+    /// **The call histogram has a bucket edge at each of the four marks of a read** (rule
+    /// 826: 100, 200 and 500 ms), so the share under a mark is a bucket count and not a
+    /// bracket between two edges. One call stands on each side of every mark.
     #[tokio::test]
-    async fn the_call_histogram_counts_calls_under_a_tenth_of_a_second_at_its_own_edge() {
+    async fn the_call_histogram_counts_the_calls_under_each_mark_at_its_own_edge() {
         let metrics = Metrics::new();
-        metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(50));
-        metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
+        for call in [50, 150, 300, 600] {
+            metrics.call_answered(
+                "capture",
+                CallEnd::Answered,
+                "",
+                Duration::from_millis(call),
+            );
+        }
         let clock = jojobot_domain::clock::Clock::default();
         let text = metrics.scrape(clock).await;
-        // The edges on each side are the ones the series had before.
-        for (edge, calls) in [("0.064", "1"), ("0.1", "1"), ("0.128", "1"), ("0.256", "2")] {
+        // Beside each mark stand the edges that the series had before.
+        for (edge, calls) in [
+            ("0.064", "1"),
+            ("0.1", "1"),
+            ("0.128", "1"),
+            ("0.2", "2"),
+            ("0.256", "2"),
+            ("0.5", "3"),
+            ("0.512", "3"),
+            ("1.024", "4"),
+        ] {
             let label = format!("le=\"{edge}\"");
             let at_edge: Vec<_> = text
                 .lines()

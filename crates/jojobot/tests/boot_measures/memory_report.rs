@@ -2160,7 +2160,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         for (verb, want) in [
             (
                 "recall",
-                "calls=2 p50=64.000ms p95=243.200ms p99=253.440ms <=100ms=50.00%",
+                "calls=2 p50=64.000ms p95=192.800ms p99=198.560ms <=100ms=50.00%",
             ),
             (
                 "read_mailbox",
