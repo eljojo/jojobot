@@ -3268,3 +3268,50 @@ async fn recall_related_finds_the_unlinked_certificate_course() {
     let body = recall_json(&jojobot, args()).await;
     assert!(body.get("related").is_none(), "already linked: {body}");
 }
+
+/// The read of one thing by its handle offers `related`. A walk and a named view do not.
+#[tokio::test]
+async fn recall_related_stays_off_a_walk_and_a_view() {
+    let jojobot = crate::harness::handler();
+    let sid = writing_as(&jojobot);
+    for (id, words) in [
+        ("work:rho", "still need the food-handling certificate"),
+        (
+            "org:quahog-community-college",
+            "the certificate course takes six weeks",
+        ),
+    ] {
+        ensure(&jojobot, id).await;
+        capture_ok(
+            &jojobot,
+            with_args(capture_args(id, words), json!({"sid": sid.clone()})),
+        )
+        .await;
+    }
+    jojobot
+        .call(
+            "add_entity",
+            with_args(
+                add_args("view", "view:kappa", "Kappa"),
+                json!({"sid": sid.clone(), "sets": {"selects": "work"}}),
+            ),
+        )
+        .await
+        .expect("add ok");
+    let read = |more: serde_json::Value| {
+        with_args(
+            with_args(recall_args("work:rho"), json!({"sid": sid.clone()})),
+            more,
+        )
+    };
+    let body = recall_json(&jojobot, read(json!({}))).await;
+    assert_eq!(
+        body["related"][0]["id"], "org:quahog-community-college",
+        "{body}"
+    );
+    for more in [json!({"follow": {"depth": 1}}), json!({"view": "kappa"})] {
+        let body = recall_json(&jojobot, read(more.clone())).await;
+        assert_eq!(body["objects"][0]["id"], "work:rho", "{more}: {body}");
+        assert!(body.get("related").is_none(), "{more}: {body}");
+    }
+}
