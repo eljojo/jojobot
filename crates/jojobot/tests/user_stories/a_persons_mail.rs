@@ -140,7 +140,7 @@ async fn the_status_bar_counts_no_bot_the_operators_waiting_mail() {
 
 #[tokio::test]
 async fn the_writers_own_receipt_names_the_message_and_says_it_is_private() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
     let id = s.post("person:lisa", "the figure", FIGURE).await;
 
