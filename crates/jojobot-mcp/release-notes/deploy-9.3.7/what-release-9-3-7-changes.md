@@ -101,6 +101,7 @@ Mail:
 Apps and the web:
 - A deploy event gets 503, not 422, when the outcome of its save is not known. Send the same call again.
 - An app call whose body is a list is refused.
+- A deploy event too large for one answer to carry gets 422 and writes nothing. Send fewer or shorter values. The same `attempt_id` can be sent again.
 - Tool descriptions have other words.
 
 For the operator:
