@@ -27,6 +27,15 @@ Reading and search:
 - Which objects come back as `unchanged since served` is not the same as before.
 - A `recall` with a `clock` under `near` that does not exist answers `blocked` and says what to send. It was a protocol error.
 - A read that names one usage record says `withheld: 0`. It also counted the weeks of other bots, which the read did not ask for. A browse of usage still counts them.
+- An answer no longer says `candidates_capped: false`.
+- A read of a topic counts the decisions that it did not list under `not_shown`, with the `offset` that reads on. It used `decisions_not_shown`.
+- A read of past runs with no `sid` says that they were left out because no `sid` was passed. It said that another identity owns them.
+- An empty `search` also says under `searched` what it looked through.
+- A lesson can arrive on an earlier or a later call of a run than before, as on `search`.
+- The `narrows_nothing_note` of a view has other words. The refusal of a view input that names nothing has other words too.
+- A bot listed under `connected` carries `charter_elided: false`.
+- `narrowed.left_out_keys` no longer names the record of the release notes that a bot was told.
+- A claim history that you ask for by a former handle names the claim at its address of now.
 
 Writing:
 - A call waits six seconds at most. A write that did not begin writes nothing. A write that began is answered as not known yet.
@@ -49,11 +58,15 @@ Writing:
 - `update_entity` no longer sends the lesson about `subject` and `purpose`. `capture` still sends it.
 - The writes of one call share one time, so bulk marks and run times number differently.
 - The room numbers in a size refusal moved a little.
-- Some refusals of `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
+- Some refusals of `capture`, `recall`, `add_entity`, `update_fact`, `journal`, `search`, `update_entity`, `merge_entities`, `rename_entity`, `set_charter`, `post_message`, `declare_type`, `archive_entity`, `mark_processed`, `read_message`, `amend_journal`, `put_document` and `list_entities` have other words. The way forward is the same.
 - A refusal can carry `candidates`, also as an empty list, `who_may`, or every handle that was tried.
 - A `journal` call writes its entry and its `working_on` together, or neither.
 - A `mark_processed` that changes nothing writes no line in the chronology of the run.
-- A `capture` warning about a full room or a full record has other words.\n- A member whose number was retracted may be merged out of its collection. The number stays retired.
+- A `capture` warning about a full room or a full record has other words.
+- A member whose number was retracted may be merged out of its collection. The number stays retired.
+- A `capture` refused for a full room no longer sends `ageing`, the setting and its default. A read of the bot says `ages_after_runs` in its `room` when a thought has aged out or the room is over its capacity.
+- An `update_fact` that clears a key which another claim still holds says so in `warnings`.
+- The `left_out` of a `capture` is a list of `{call, layer}`.
 
 Bots and roles:
 - The instance has one head, at the top of the assistant's `reports_to` chain.
@@ -67,6 +80,8 @@ Bots and roles:
 - The thought of an archived bot no longer holds the ceilings of a thread.
 - A `start_here` that collides with another write is refused whole. Send it again.
 - After a restart, a run is not given the lesson about the run name again. A compaction report still asks for the lessons again.
+- A `start_here` of a bot with no mailbox no longer says `healed`, or that jojobot opened the box. The answer still names the box.
+- The orientation says that each bot has a box. It spoke of named boxes.
 
 Mail:
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
@@ -86,6 +101,7 @@ Mail:
 Apps and the web:
 - A deploy event gets 503, not 422, when the outcome of its save is not known. Send the same call again.
 - An app call whose body is a list is refused.
+- Tool descriptions have other words.
 
 For the operator:
 - An app cannot be granted `archive_reason`, `defragged_at`, `engine_record`, `review_mark`, `settings_record` or the record of the release notes that a bot was told, which only jojobot writes. The server does not start with such a grant.
