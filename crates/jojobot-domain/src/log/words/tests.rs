@@ -9,8 +9,9 @@ use crate::log::projection::Memory;
 use crate::log::sessions::{SessionEvent, Started};
 use crate::log::{ObjectId, RecordId, RunId, SessionCardId};
 use crate::mailbox::MessageId;
-use crate::memory::EntityKind;
+use crate::mailbox::visibility::MailReader;
 use crate::memory::search::{Found, Hit, SearchQuery};
+use crate::memory::{EntityId, EntityKind};
 use crate::session::EntryId;
 use crate::testing::build_claim_body;
 
@@ -305,4 +306,64 @@ fn a_thing_with_few_claims_is_among_the_first_five_for_the_word_of_its_kind() {
     for thing in ["person:alpha", "person:beta"] {
         assert!(first.contains(&thing.to_string()), "{thing}: {first:?}");
     }
+}
+
+/// A message counts for more when fewer messages share its box, so it stands before one that says
+/// the same in a full box.
+#[test]
+fn a_message_in_a_quiet_box_stands_before_one_that_says_the_same_in_a_full_box() {
+    let mut held = holding(&["bot:alpha", "bot:beta", "bot:gamma"]);
+    let object = |held: &Memory, handle: &str| {
+        held.claims
+            .resolve(handle)
+            .expect("the bot is there")
+            .clone()
+    };
+    let (quiet, full) = (object(&held, "bot:alpha"), object(&held, "bot:beta"));
+    let letters = [
+        ("m1", &full, "the kiln"),
+        ("m2", &quiet, "the kiln"),
+        ("m3", &full, "the flue"),
+        ("m4", &full, "the flue"),
+        ("m5", &full, "the flue"),
+    ];
+    for (at, (id, to, body)) in letters.into_iter().enumerate() {
+        let posted = MailEvent::MessagePosted(Box::new(Posted {
+            message: MessageId(id.into()),
+            sender: Sender::Object(to.clone()),
+            recipient: to.clone(),
+            subject: None,
+            body: body.into(),
+            in_reply_to: None,
+            thread_root: MessageId(id.into()),
+            supersedes: None,
+            sent_at: jiff::Timestamp::from_second(at as i64).expect("an instant"),
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+        }));
+        held.mail
+            .apply_in_run(&posted, None)
+            .expect("the message goes out");
+    }
+    let bot = |slug: &str| EntityId(format!("bot:{slug}"));
+    let index = Index::default();
+    let (words, _) = index.at(&held);
+    let query = SearchQuery {
+        mail: Some(MailReader::Bot {
+            caller: bot("gamma"),
+            below: [bot("alpha"), bot("beta")].into(),
+            above: Default::default(),
+        }),
+        ..SearchQuery::text("kiln")
+    };
+    let page = words.page(&held, &query).expect("the search answers");
+    let found: Vec<_> = page
+        .hits
+        .iter()
+        .filter_map(|hit| match &hit.found {
+            Found::Letter(message) => Some(message.id.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, ["m2", "m1"], "{found:?}");
 }

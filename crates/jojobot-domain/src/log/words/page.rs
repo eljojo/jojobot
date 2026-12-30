@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{FORMER, Key, NAME, Text, Words, class, hits, name_forms, stems};
+use super::{FORMER, Key, NAME, Text, Words, class, hits, mark_of, name_forms, stems};
 use crate::log::ObjectId;
 use crate::log::claims::State as Claims;
-use crate::log::mail::Post;
+use crate::log::mail::{Post, Sender};
 use crate::log::projection::Memory;
 use crate::mailbox::MessageId;
-use crate::mailbox::visibility::MessageVisibility;
+use crate::mailbox::visibility::{MailReader, MessageVisibility};
 use crate::memory::search::relevance::{self, Rank};
 use crate::memory::search::{DEFAULT_LIMIT, RankedPage, SearchQuery};
 use crate::memory::{Entity, EntityId, MemoryError, guard, guard::MatchReason, kinds};
@@ -167,17 +167,70 @@ impl Words {
             // A hit's class counts in its score: the fewer the texts of a class, the more
             // one of them scores, so a thing stands before a claim that mentions its name.
             let weight = self.classes.map(|texts| self.rarity(texts));
+            let mut boxes = HashMap::new();
             let mut let_in = let_in;
             self.holding(
                 &terms,
                 wanted,
                 query.include_history,
                 |number, places, score| {
-                    let_in(number, places, score + weight[class(self.key(number))]);
+                    let key = self.key(number);
+                    let mail = match key {
+                        Key::Letter(id) => self.for_its_box(asked, id, &mut boxes),
+                        _ => 0.0,
+                    };
+                    let_in(number, places, score + weight[class(key)] + mail);
                 },
             );
         }
         found
+    }
+
+    /// **What its box adds to the score of a message**: the fewer the messages, the more. It is
+    /// added for reading the box, and again, with the rarity of the sender, for having sent the
+    /// message. A grader reads every box and no box counts for it.
+    fn for_its_box(
+        &self,
+        asked: &Asked<'_>,
+        id: &MessageId,
+        counted: &mut HashMap<(ObjectId, bool), f32>,
+    ) -> f32 {
+        let Some(reader @ MailReader::Bot { caller, .. }) = asked.query.mail.as_ref() else {
+            return 0.0;
+        };
+        let post = Post::from(asked.view);
+        let Some(letter) = post.mail.letter(id) else {
+            return 0.0;
+        };
+        let Some(message) = post.message(letter) else {
+            return 0.0;
+        };
+        let mut rarity_of = |object: &ObjectId, sent: bool| {
+            *counted.entry((object.clone(), sent)).or_insert_with(|| {
+                let mark = mark_of(object);
+                let naming = self.holders(&mark, false);
+                let letters = naming.filter_map(|number| match self.key(number) {
+                    Key::Letter(id) => post.mail.letter(id),
+                    _ => None,
+                });
+                let theirs = letters.filter(|letter| match sent {
+                    true => matches!(&letter.posted.sender, Sender::Object(by) if by == object),
+                    false => letter.posted.recipient == *object,
+                });
+                self.rarity(theirs.count())
+            })
+        };
+        let in_box = rarity_of(&letter.posted.recipient, false);
+        let mut score = 0.0;
+        if reader.reads_all_of(&message.to) {
+            score += in_box;
+        }
+        if let Sender::Object(by) = &letter.posted.sender
+            && message.sender == caller.as_str()
+        {
+            score += rarity_of(by, true) + in_box;
+        }
+        score
     }
 
     /// Hands over each text that holds enough of the words, where, and how much it counts for. A
