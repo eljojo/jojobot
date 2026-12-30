@@ -247,10 +247,10 @@ pub async fn boot(log: &dyn LogStore) -> Result<(Memory, Position), LogError> {
         && held.covered_position > memory.position
     {
         return Err(LogError::Store(format!(
-            "the log ends at position {} and its snapshot covers position {}, so the snapshot \
-             is the longer copy and the log lost events. The start is refused and changed \
-             neither of them. Restore the store by the restore steps of the release, then start \
-             again",
+            "the log ends at position {} and its snapshot covers position {}. Either the log \
+             lost events and the snapshot is the longer copy, or the position that the snapshot \
+             holds is damaged. The start is refused and changed neither of them. Restore the \
+             store by the restore steps of the release, then start again",
             memory.position.0, held.covered_position.0
         )));
     }
