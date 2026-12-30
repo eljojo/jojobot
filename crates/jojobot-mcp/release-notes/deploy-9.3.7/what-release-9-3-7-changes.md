@@ -31,7 +31,6 @@ Writing:
 - A bot that made a thread cannot set its ceilings, also when the thread has no claim of that bot.
 - In `update_fact` with two bad arguments, a bad `stale_after` is named first.
 - A refusal of a name that another kind holds names the token and the reason in its first answer.
-- A key that was taken off stays off after a restart.
 - A session whose key the store refused at the start keeps it from its first write.
 - A date that you edit in an old claim now moves the due day.
 - A section that `restore_to` brings back as a new claim keeps its days.
@@ -46,14 +45,14 @@ Bots and roles:
 - Only the head of the instance changes who the operator is. Another bot with reports and nobody above it is now refused.
 - A handle that a bot has had is not given to anything else. The bot itself may take it back.
 - `bot:assistant` and `bot:defrag` keep their handles. Their display names stay free.
-- A thing is not given another kind, or merged, to get around who may write it. The refusal names who may.
+- A thing keeps its protection when it gets another kind, is moved or is merged. The refusal names who may do it.
 - The thought of an archived bot no longer holds the ceilings of a thread.
 
 Mail:
 - A post to a bot that has no mailbox yet is accepted and waits for that bot. It was refused.
 - The bot that stays after a merge lists the mail that the merged bot sent.
 - After the upgrade, the bot that stays also reads the old mail of a bot that merged into it earlier.
-- When the bot that stays takes the name of the merged bot, the mail of the merged bot stays in the box, and each letter shows who sent it.
+- The bot that stays after a merge can now take the name of the merged bot. The mail of that bot stays in the box, and each letter shows who sent it.
 - A very full box names the oldest left-out ids that fit, and counts the rest.
 - A read names unreadable mail also when it hands you other mail.
 - A reply to a note to the operator that you did not send is refused as an unknown id.
@@ -64,14 +63,14 @@ Apps and the web:
 - An app call whose body is a list is refused.
 
 For the operator:
-- An app cannot be granted a key that only jojobot writes, and the server does not start with such a grant.
+- An app cannot be granted `archive_reason`, `defragged_at`, `engine_record`, `release_notes_told`, `review_mark` or `settings_record`, which only jojobot writes. The server does not start with such a grant.
 - A start needs a store that release 9.3.6 has started over.
 - A start that finds a missing log batch stops and names the positions.
 - The server exits when its store process ends, so that the service manager starts both again.
 - A start asks again for a log page that is slow or lost.
 - The call metrics also count calls at 200 ms and 500 ms.
 
-Speed: many reads and writes do less work. No answer changes because of it.
+Speed: many reads and writes do less work.
 
 Not yet in this release: lean answers by default on every call. An answer can still carry notes and lists that you did not ask for.
 
