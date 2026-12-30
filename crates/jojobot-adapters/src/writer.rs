@@ -195,7 +195,14 @@ impl Writer {
     async fn mark_sessions(&self) {
         let boundaries = std::mem::take(&mut *self.0.boundaries.lock().expect("the boundaries"));
         if let (Some(pool), false) = (&self.0.marks, boundaries.is_empty()) {
-            crate::dolt::snapshot(pool, &boundaries.join("; ")).await;
+            let boundary = boundaries.join("; ");
+            let named = boundary.clone();
+            let marked = crate::dolt_log::beside_the_log(pool, |connection| {
+                Box::pin(async move { crate::dolt::mark(connection, &named).await })
+            });
+            if let Err(error) = marked.await {
+                tracing::warn!(boundary, %error, "store: the boundary was not marked");
+            }
         }
     }
 

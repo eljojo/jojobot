@@ -36,19 +36,35 @@ struct World {
 }
 
 async fn world(name: &str) -> World {
+    world_behind(name, Hushes::default()).await
+}
+
+/// The words of a statement that the store takes and never answers, while there are some.
+type Hushes = Arc<std::sync::Mutex<Option<&'static str>>>;
+
+/// [`world`] whose boundary marks and heartbeat rows reach the store through a proxy that keeps
+/// every statement holding the words of `hushes`.
+async fn world_behind(name: &str, hushes: Hushes) -> World {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let home = HeartbeatHome::open(pool.clone());
+    let options = pool.connect_options();
+    let port = crate::dolt_log::tests::quiet_proxy(options.get_port(), hushes).await;
+    let behind = sqlx::MySqlPool::connect_lazy_with((*options).clone().port(port));
+    let home = HeartbeatHome::open(behind.clone());
 
     let (bot, homer, role) = (
         EntityId("bot:marge".into()),
         EntityId("person:homer".into()),
         EntityId("role:contract-lease-stamp".into()),
     );
-    let writer = crate::testing::writer_over(&pool).await;
+    let log = crate::dolt_log::DoltLog::open(pool.clone()).await;
+    let log = Arc::new(log.expect("the log opens"));
+    let writer = Writer::open(log, Some(behind))
+        .await
+        .expect("the writer opens");
     let adding = writer.writes(Clock::Real);
     let (b, h, r) = (bot.clone(), homer.clone(), role.clone());
     async move {
@@ -102,6 +118,19 @@ impl World {
             .ledger
             .lookup(&actor, &LogRequestId(id.into()), jiff::Timestamp::now())
             .map(|commit| commit.landed.clone())
+    }
+
+    /// `holder` claims the role at `claimed`.
+    async fn claims_the_role(&self, holder: &str, claimed: jiff::Timestamp) {
+        let claim = build_new_fact(self.role.clone(), "claims the role", date(2026, 11, 1))
+            .with_fields(fields_at(holder, claimed))
+            .with_derived(fields_at(holder, claimed).into_keys().collect());
+        self.writes
+            .capture(claim)
+            .await
+            .expect("the claim commits")
+            .written()
+            .expect("not blocked");
     }
 
     /// How many batches the log holds.
@@ -244,20 +273,7 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         let fields = world.reads().fields(&world.role).expect("the role reads");
         fields.get(ROLE_CLAIMED_AT).cloned()
     };
-    let claim = build_new_fact(
-        world.role.clone(),
-        "delta claims the role",
-        date(2026, 11, 1),
-    )
-    .with_fields(fields_at("delta", claimed))
-    .with_derived(fields_at("delta", claimed).into_keys().collect());
-    world
-        .writes
-        .capture(claim)
-        .await
-        .expect("the claim commits")
-        .written()
-        .expect("not blocked");
+    world.claims_the_role("delta", claimed).await;
     assert!(
         world.heartbeat_rows().await.is_empty(),
         "a claim leaves no row of the home"
@@ -297,5 +313,48 @@ async fn a_roles_renewal_is_kept_in_the_real_table_and_the_boot_load_resolves_it
         .await
         .expect("the renewal lands without its row");
     assert_eq!(served(), Some(after(30).to_string()));
+    world.finish().await;
+}
+
+/// What a case allows a write behind a statement the store never answers.
+const BEHIND: std::time::Duration = std::time::Duration::from_secs(20);
+
+impl World {
+    /// **A write queued now lands**, whatever is ahead of it in the writer's queue.
+    async fn a_write_behind_lands(&self) {
+        let claim = build_new_fact(self.homer.clone(), "likes jam", date(2026, 11, 1));
+        tokio::time::timeout(BEHIND, self.writes.capture(claim))
+            .await
+            .expect("the writer is not held")
+            .expect("the claim commits");
+    }
+}
+
+/// **A boundary mark that the store does not answer does not hold the writer.**
+#[tokio::test]
+async fn a_boundary_mark_the_store_never_answers_does_not_hold_the_writer() {
+    let hushes = Hushes::default();
+    let world = world_behind("serial-quiet-mark", hushes.clone()).await;
+    *hushes.lock().unwrap() = Some("DOLT_ADD");
+    crate::testing::start_run(&world.writer, "delta", "bot:marge").await;
+    world.a_write_behind_lands().await;
+    world.finish().await;
+}
+
+/// **A heartbeat row that the store does not answer does not hold the writer.**
+#[tokio::test]
+async fn a_heartbeat_the_store_never_answers_does_not_hold_the_writer() {
+    let hushes = Hushes::default();
+    let world = world_behind("serial-quiet-heartbeat", hushes.clone()).await;
+    let claimed = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
+    world.claims_the_role("delta", claimed).await;
+    *hushes.lock().unwrap() = Some("role_lease_heartbeat");
+    let writes = world.writes.clone();
+    let later = claimed + jiff::SignedDuration::from_mins(10);
+    let renewal = tokio::spawn(async move { writes.renew_leases("delta", later).await });
+    // The renewal is in the queue before the write that waits behind it.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    world.a_write_behind_lands().await;
+    let _ = renewal.await.expect("the renewal ends");
     world.finish().await;
 }

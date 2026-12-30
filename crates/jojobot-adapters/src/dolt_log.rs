@@ -4,6 +4,7 @@
 //! database gives the lock up when that connection has ended: a new connection that gets it knows
 //! that nothing the old one sent can still commit. That is how an append whose answer was lost
 //! finds out whether it is in the log.
+use futures_util::future::BoxFuture;
 use jojobot_domain::log::*;
 use serde::{Deserialize, Serialize};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool};
@@ -23,7 +24,7 @@ pub(crate) const LOCK_HELD: &str = "another writer holds the log";
 const ASKS: usize = 6;
 
 /// How long one wait for the store lasts: for a connection, and for what an append asks and sends.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+pub(crate) const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// What a wait that ran out says.
 const NO_ANSWER: &str = "the store did not answer in time";
 /// How many waits a read takes, and a start until it knows where the log ends. A start reads many
@@ -77,6 +78,22 @@ async fn within_waits<T>(
         Ok(Err(sqlx::Error::PoolTimedOut)) | Err(_) => Err(failed(NO_ANSWER)),
         Ok(answer) => answer.map_err(failed),
     }
+}
+
+/// **Run a statement that the writer's queue waits for and that is no append**, on one
+/// connection, for no longer than an append waits for the store. A connection that did not answer
+/// is not used again.
+pub(crate) async fn beside_the_log<T>(
+    pool: &MySqlPool,
+    work: impl for<'c> FnOnce(&'c mut MySqlConnection) -> BoxFuture<'c, T>,
+) -> Result<T, LogError> {
+    let ends = tokio::time::Instant::now() + ANSWERS_WITHIN;
+    let mut connection = within(pool.acquire()).await?;
+    let answered = tokio::time::timeout_at(ends, work(&mut connection)).await;
+    answered.map_err(|_| {
+        connection.close_on_drop();
+        failed(NO_ANSWER)
+    })
 }
 
 /// The lock of one database. Its name is known to the whole server, so it names the database.

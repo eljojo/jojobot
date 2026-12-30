@@ -16,7 +16,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use sqlx::AssertSqlSafe;
-use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
+use sqlx::mysql::{MySqlConnection, MySqlPool, MySqlPoolOptions};
 
 pub mod lease_note;
 mod lifetime;
@@ -961,13 +961,24 @@ impl Dolt {
 /// snapshot's, is named there, so no mark ever holds a copy of it in history. A change to
 /// such a table alone stages nothing, so it asks for no commit and logs no warning.
 pub(crate) async fn snapshot(pool: &MySqlPool, boundary: &str) {
-    if let Err(e) = sqlx::query("CALL DOLT_ADD('-A')").execute(pool).await {
+    match pool.acquire().await {
+        Ok(mut connection) => mark(&mut connection, boundary).await,
+        Err(e) => tracing::warn!(boundary, error = %e, "store: the boundary was not marked"),
+    }
+}
+
+/// The statements of one [`snapshot`].
+pub(crate) async fn mark(connection: &mut MySqlConnection, boundary: &str) {
+    if let Err(e) = sqlx::query("CALL DOLT_ADD('-A')")
+        .execute(&mut *connection)
+        .await
+    {
         tracing::warn!(boundary, error = %e, "store: could not stage what has changed");
         return;
     }
     let staged: Result<i64, _> =
         sqlx::query_scalar("SELECT COUNT(*) FROM dolt_status WHERE staged")
-            .fetch_one(pool)
+            .fetch_one(&mut *connection)
             .await;
     match staged {
         Ok(0) => {
@@ -982,7 +993,7 @@ pub(crate) async fn snapshot(pool: &MySqlPool, boundary: &str) {
     }
     if let Err(e) = sqlx::query("CALL DOLT_COMMIT('-m', ?)")
         .bind(boundary)
-        .execute(pool)
+        .execute(connection)
         .await
     {
         tracing::warn!(boundary, error = %e, "store: the boundary was not marked");

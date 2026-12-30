@@ -1,7 +1,9 @@
 //! **The rows a role's renewals are kept in** (HEARTBEAT, rule 743). A renewal is no event: the
 //! memory holds it, and one row for each role keeps it for the next start.
 
+use crate::dolt_log::beside_the_log;
 use jiff::Timestamp;
+use jojobot_domain::log::LogError;
 use jojobot_domain::log::claims::lease_home::LeaseHome;
 use jojobot_domain::log::command::queued;
 use jojobot_domain::log::projection::Keeper;
@@ -62,14 +64,17 @@ impl HeartbeatHome {
 #[async_trait::async_trait]
 impl LeaseHome for HeartbeatHome {
     async fn keep(&self, role: &EntityId, moment: Timestamp, kept_at: Timestamp) {
-        let kept = sqlx::query(
+        let row = sqlx::query(
             "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
         )
-        .bind(role.as_str())
+        .bind(role.as_str().to_string())
         .bind(moment.to_string())
-        .bind(kept_at.to_string())
-        .execute(&self.pool);
-        if let Err(error) = kept.await {
+        .bind(kept_at.to_string());
+        let kept = beside_the_log(&self.pool, |connection| Box::pin(row.execute(connection)));
+        let kept = kept
+            .await
+            .and_then(|row| row.map_err(|e| LogError::Store(e.to_string())));
+        if let Err(error) = kept {
             tracing::warn!(%role, %error, "the row of a renewal was not written; the memory holds the renewal until the server ends");
         }
     }

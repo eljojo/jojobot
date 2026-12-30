@@ -206,7 +206,10 @@ async fn an_append_whose_answer_was_lost_answers_what_the_log_holds() {
 
 /// **A proxy that says nothing**: it takes every statement and passes none on that holds the words
 /// of `hushes`, while it has some. Returns the port of the proxy.
-async fn quiet_proxy(upstream: u16, hushes: Arc<std::sync::Mutex<Option<&'static str>>>) -> u16 {
+pub(crate) async fn quiet_proxy(
+    upstream: u16,
+    hushes: Arc<std::sync::Mutex<Option<&'static str>>>,
+) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
