@@ -150,7 +150,6 @@ fn resolve_handle_follows_a_rename_and_a_never_existed_handle_still_misses() {
     let former = [FormerHandle {
         former: EntityId("person:milhouse".into()),
         badge: "k7h2mn".into(),
-        changed_at: Date::constant(2026, 3, 1),
     }];
 
     assert_eq!(

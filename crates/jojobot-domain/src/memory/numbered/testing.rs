@@ -38,7 +38,6 @@ pub fn derived_formers(
             derived.push(FormerHandle {
                 former: handle,
                 badge,
-                changed_at: NUMBERED_DAY,
             });
         }
     }
@@ -163,10 +162,6 @@ impl<M> From<&Numbered<M>> for Numbering {
         }
     }
 }
-
-/// The day every derived former handle carries. **No rename happened**: the
-/// entry exists because a member holds a number, and moves when the number does.
-const NUMBERED_DAY: jiff::civil::Date = jiff::civil::date(1970, 1, 1);
 
 impl Numbered {
     /// The handle a member holding `number` answers to through this collection.

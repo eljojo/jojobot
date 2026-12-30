@@ -34,18 +34,17 @@ fn state_of(events: impl IntoIterator<Item = ClaimEvent>) -> State {
     state
 }
 
-fn former(handle: &str, badge: &str, on: jiff::civil::Date) -> FormerHandle {
+fn former(handle: &str, badge: &str) -> FormerHandle {
     FormerHandle {
         former: EntityId(handle.to_string()),
         badge: badge.to_string(),
-        changed_at: on,
     }
 }
 
 /// **The handles things no longer wear, as the port serves them**: each with the
-/// badge of the thing that wore it and the day it stopped being current. A handle
-/// retired twice, from two things, is two rows, the latest first. A spelling that
-/// was never bound, and one retired from a thing that did not hold it, is no row.
+/// badge of the thing that last wore it. A handle retired twice, from two things,
+/// is one row. A spelling that was never bound, and one retired from a thing that
+/// did not hold it, is no row.
 #[test]
 fn the_retired_spellings_of_the_state_are_the_former_handles_of_the_port() {
     let state = state_of([
@@ -59,11 +58,5 @@ fn the_retired_spellings_of_the_state_are_the_former_handles_of_the_port() {
         retired("k1", "person:lisa", date(2026, 5, 5)),
         retired("k2", "person:marge", date(2026, 5, 6)),
     ]);
-    assert_eq!(
-        state.former_handles(),
-        vec![
-            former("person:homer", "k2", date(2026, 4, 2)),
-            former("person:homer", "k1", date(2026, 3, 1)),
-        ]
-    );
+    assert_eq!(state.former_handles(), vec![former("person:homer", "k2")]);
 }

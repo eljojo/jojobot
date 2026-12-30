@@ -473,16 +473,6 @@ impl Write {
     }
 }
 
-/// **One spelling retired from an object**, and the day it stopped being current.
-#[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-struct Retirement {
-    address: String,
-    object: ObjectId,
-    day: Date,
-}
-
 /// **One numbered merge**: the two objects, when the store took it in and each
 /// claim's label before and after.
 #[derive(
@@ -668,8 +658,6 @@ pub struct State {
     version_seq: u64,
     /// Every numbered merge, in the order they were made.
     merge_log: Vec<MergeEntry>,
-    /// Every spelling retired from an object, in the order they were retired.
-    retirements: Vec<Retirement>,
     duplicate_handle_bindings: u64,
     last_duplicate_handle_binding_at: Option<Timestamp>,
     /// The log this state was built from holds a completed claims import: an
@@ -817,7 +805,6 @@ impl State {
                 }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
-                self.relist(object);
             }
             ClaimEvent::ObjectCreated { object, body }
             | ClaimEvent::ObjectRevised { object, body } => {
@@ -834,7 +821,6 @@ impl State {
                 }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
-                self.relist(object);
                 if let Some(at) = event.imported_source_time.or(event.written_at) {
                     self.note_moment(object, at);
                 }
@@ -860,7 +846,7 @@ impl State {
                     && let Some(former) = self.own_handle_of(object)
                     && former.0 != *address
                 {
-                    self.retire_address(object, &former.0, None);
+                    self.retire_address(object, &former.0);
                     self.duplicate_handle_bindings += 1;
                     self.last_duplicate_handle_binding_at =
                         event.imported_source_time.or(event.written_at);
@@ -872,11 +858,9 @@ impl State {
                 self.bind_spelling(object, address);
             }
             ClaimEvent::AddressRetired {
-                object,
-                address,
-                day,
+                object, address, ..
             } => {
-                self.retire_address(object, address, Some(*day));
+                self.retire_address(object, address);
             }
             ClaimEvent::ObjectsMerged {
                 folded,
@@ -1105,7 +1089,7 @@ impl State {
         stream.push(write);
     }
 
-    fn retire_address(&mut self, object: &ObjectId, address: &str, day: Option<Date>) {
+    fn retire_address(&mut self, object: &ObjectId, address: &str) {
         if self.addresses.get(address) != Some(object) {
             return;
         }
@@ -1113,13 +1097,6 @@ impl State {
         self.unbind_spelling(object, address);
         self.retired_addresses
             .insert(address.into(), object.clone());
-        if let Some(day) = day {
-            self.retirements.push(Retirement {
-                address: address.into(),
-                object: object.clone(),
-                day,
-            });
-        }
     }
 
     /// The durable duplicate bindings repaired while filling this state.
@@ -1368,7 +1345,6 @@ impl State {
         for thing in &looped {
             self.redirects.remove(thing);
             self.merge_damage.insert(thing.clone(), looped.clone());
-            self.relist(thing);
         }
         let under = self.folded_under.remove(&end).unwrap_or_default();
         for thing in under.difference(&looped) {
@@ -1413,7 +1389,6 @@ impl State {
             .get(folded)
             .map(|previous| self.survivor(previous).clone());
         self.redirects.insert(folded.clone(), named.clone());
-        self.relist(folded);
         // A thing that an old log folds a second time leaves its first survivor, and takes with it
         // what was folded into it.
         let kept_under = before.as_ref().unwrap_or(folded);

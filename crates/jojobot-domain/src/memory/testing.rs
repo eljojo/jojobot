@@ -43,8 +43,6 @@ pub struct FormerHandle {
     /// The badge it answers to now — never the handle, which is what makes
     /// this survive the thing being renamed again after this event.
     pub badge: String,
-    /// The day this handle stopped being current.
-    pub changed_at: jiff::civil::Date,
 }
 
 /// **What a retraction leaves behind: two rows, and both come back.**

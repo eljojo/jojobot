@@ -2,7 +2,6 @@
 //! the State's own maps; these are worked out from them again when a snapshot is loaded
 //! ([`State::restored`]), so a build that changes them needs no snapshot format change.
 //!
-//! - the things by kind: the things a browse offers, by the kind their handle names.
 //! - [`State::things_holding`]: the things whose folded fields hold a value under a key.
 //!
 //! **Each equals a recomputation from the State's own maps.** The generated run in
@@ -14,20 +13,14 @@ use super::super::shared_map::SharedMap;
 use super::{ObjectId, State};
 use crate::memory::mention::MARK;
 
-#[cfg(any(test, feature = "testing"))]
-mod testing;
-
 /// **The members of one entry, shared between copies of the State**: a write copies the
 /// nodes on the path to the member it changes and not the whole set.
 pub(super) type Members = OrdSet<ObjectId>;
 
-/// **The maps a read selects with.** Each thing is entered under what it is now, and
+/// **The maps a read selects with.** Each thing is entered under what it holds now, and
 /// the reverse map says where, so a change takes its old entry back out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Derived {
-    /// The kind a thing is offered under, for each thing a browse offers.
-    kind_of: SharedMap<ObjectId, String>,
-    by_kind: SharedMap<String, Members>,
     /// The key and value pairs each thing holds.
     posted: SharedMap<ObjectId, Vec<(String, String)>>,
     postings: SharedMap<(String, String), Members>,
@@ -85,37 +78,6 @@ impl State {
             .map(|((_, value), members)| (value.as_str(), members))
     }
 
-    /// The kind token a thing is filed under now: the one its handle names, for a thing
-    /// that stands, is not archived and wears a handle. Whether the kind is known is
-    /// asked when the index is read.
-    fn offered_kind(&self, object: &ObjectId) -> Option<String> {
-        let body = self.objects.get(object)?;
-        if body.archived || self.redirects.contains_key(object) {
-            return None;
-        }
-        let (token, _) = self.own_handle_str(object)?.split_once(':')?;
-        Some(token.to_string())
-    }
-
-    /// **Enter a thing again under its kind**, after its row, its handle or a merge
-    /// changed it.
-    pub(super) fn relist(&mut self, object: &ObjectId) {
-        let kind = self.offered_kind(object);
-        if self.derived.kind_of.get(object) != kind.as_ref() {
-            if let Some(old) = self.derived.kind_of.remove(object) {
-                take_out(&mut self.derived.by_kind, &old, object);
-            }
-            if let Some(new) = kind {
-                self.derived
-                    .by_kind
-                    .entry(new.clone())
-                    .or_default()
-                    .insert(object.clone());
-                self.derived.kind_of.insert(object.clone(), new);
-            }
-        }
-    }
-
     /// **Enter a thing again under the values it holds**, after its fold changed.
     pub(super) fn repost(&mut self, subject: &ObjectId) {
         let now: Vec<(String, String)> = self
@@ -155,10 +117,6 @@ impl State {
     /// snapshot.
     pub(super) fn rebuild_derived(&mut self) {
         self.derived = Derived::default();
-        let objects: Vec<ObjectId> = self.objects.keys().cloned().collect();
-        for object in &objects {
-            self.relist(object);
-        }
         let held: Vec<ObjectId> = self.held_fields.things.keys().cloned().collect();
         for subject in &held {
             self.repost(subject);

@@ -1,7 +1,7 @@
 //! What only the cases call.
 
 use super::*;
-use crate::log::claims::{ObjectVersion, Retirement};
+use crate::log::claims::ObjectVersion;
 use crate::memory::search::DocScan;
 use crate::memory::{ClaimWrite, KeyTrails, RecordFieldWrite};
 
@@ -105,18 +105,13 @@ impl State {
     }
 
     /// **The handles things no longer wear**, each with the badge of the thing that
-    /// wore it and the day it stopped being current: by handle, and for one handle
-    /// the latest retirement first.
+    /// last wore it, by handle.
     pub fn former_handles(&self) -> Vec<memory::FormerHandle> {
-        let mut formers: Vec<&Retirement> = self.retirements.iter().rev().collect();
-        // Stable, so for one handle the latest retirement stays first.
-        formers.sort_by(|a, b| a.address.cmp(&b.address));
-        formers
-            .into_iter()
-            .map(|retired| memory::FormerHandle {
-                former: EntityId(retired.address.clone()),
-                badge: retired.object.0.clone(),
-                changed_at: retired.day,
+        self.retired_addresses
+            .iter()
+            .map(|(address, object)| memory::FormerHandle {
+                former: EntityId(address.clone()),
+                badge: object.0.clone(),
             })
             .collect()
     }

@@ -424,5 +424,8 @@ fn canonical_handle_replays_a_second_live_binding_as_the_latest_handle() {
     );
     assert_eq!(state.duplicate_handle_bindings(), 1);
     assert_eq!(state.last_duplicate_handle_binding_at(), None);
-    assert!(state.former_handles().is_empty());
+    let formers = state.former_handles();
+    assert_eq!(formers.len(), 1, "{formers:?}");
+    assert_eq!(formers[0].former.0, "work:zeta");
+    assert_eq!(formers[0].badge, "kept");
 }
