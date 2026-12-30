@@ -228,14 +228,14 @@ mod tests {
     /// Make `bot:otto` head the chart, so it holds the archive right a merge of bots takes.
     async fn heading_the_chart(jojobot: &Jojobot) {
         use crate::memory::testing::{capture_args, capture_ok, ensure};
-        for handle in ["bot:otto", "bot:gamma"] {
+        for handle in ["bot:otto", "bot:assistant"] {
             ensure(jojobot, handle).await;
         }
         let under = json!({
             "sid": as_bot(jojobot, "assistant"),
             "sets": {"reports_to": "bot:otto"},
         });
-        let answer = with_args(capture_args("bot:gamma", "answers to otto"), under);
+        let answer = with_args(capture_args("bot:assistant", "answers to otto"), under);
         let landed = capture_ok(jojobot, answer).await;
         assert_ne!(landed["status"], "blocked", "{landed}");
     }

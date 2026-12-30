@@ -116,19 +116,7 @@ async fn who_may_read_the_mail_is_judged_before_the_operator() {
     // Another person is the operator now, so only the mail's privacy is at fault.
     // Changing the operator is for the bot that heads the chart.
     make_bot(&jojobot, "assistant").await;
-    make_bot(&jojobot, "omega").await;
-    make_bot(&jojobot, "epsilon").await;
-    let assistant = as_bot(&jojobot, "assistant");
-    landed(
-        &jojobot,
-        capture(
-            "bot:omega",
-            &assistant,
-            json!({"sets": {"reports_to": "bot:epsilon"}}),
-        ),
-    )
-    .await;
-    let head = as_bot(&jojobot, "epsilon");
+    let head = as_bot(&jojobot, "assistant");
     name_the_operator_as(&jojobot, &head, "marge").await;
     assert_eq!(
         told(&jojobot, "rename_entity", both).await.0,
