@@ -742,3 +742,122 @@ async fn related_counts_memory_texts_before_and_after_search() {
         }
     }
 }
+
+/// **The subject is checked against every address that parses, past the page too.** The
+/// refusal names the first home that differs, and it comes before the refusal of another
+/// argument.
+#[tokio::test]
+async fn records_name_the_first_other_home_wherever_the_page_is() {
+    let jojobot = handler();
+    let asked = [
+        "not-an-address",
+        "person:alpha#f1",
+        "person:beta#f1",
+        "person:gamma#f1",
+    ];
+    let answer = recall_json(
+        &jojobot,
+        with_args(
+            of_records(&asked),
+            json!({"subject": "person:alpha","offset": 50,"kind": "person"}),
+        ),
+    )
+    .await;
+    assert_eq!(answer["status"], "blocked", "{answer}");
+    let text = answer.to_string();
+    assert!(text.contains("person:beta"), "{answer}");
+    assert!(!text.contains("person:gamma"), "{answer}");
+    assert!(!text.contains("kind"), "{answer}");
+}
+
+/// **Two arguments that do not belong beside `records` are refused one at a time, in a
+/// fixed order**, and the ticks arguments carry their own advice.
+#[tokio::test]
+async fn records_refuse_the_earlier_of_two_other_arguments() {
+    let jojobot = handler();
+    capture_ok(&jojobot, capture_args("alpha", "Alpha keeps bees")).await;
+    for (sent, named, not_named) in [
+        (json!({"held": true,"kind": "person"}), "kind", "held"),
+        (
+            json!({"counted": true,"status": "active"}),
+            "status",
+            "counted",
+        ),
+        (json!({"ticks": true,"limit": 1}), "limit", "ticks"),
+        (
+            json!({"held": true,"ticks_offset": 0}),
+            "ticks_offset",
+            "held",
+        ),
+    ] {
+        let answer = recall_json(
+            &jojobot,
+            with_args(of_records(&["person:alpha#f1"]), sent.clone()),
+        )
+        .await;
+        assert_eq!(answer["status"], "blocked", "{sent}: {answer}");
+        let text = answer.to_string();
+        assert!(text.contains(named), "{sent}: {answer}");
+        assert!(!text.contains(not_named), "{sent}: {answer}");
+        assert_eq!(
+            text.contains("disagrees"),
+            named != "ticks_offset",
+            "{sent}: {answer}"
+        );
+    }
+}
+
+/// **An argument sent as `false` is sent, and one sent as `null` is not.**
+#[tokio::test]
+async fn records_count_false_as_sent_and_null_as_left_out() {
+    let jojobot = handler();
+    capture_ok(&jojobot, capture_args("alpha", "Alpha keeps bees")).await;
+    for name in ["held", "counted", "roots", "unreviewed", "prose"] {
+        let mut sent = of_records(&["person:alpha#f1"]);
+        sent[name] = json!(false);
+        let answer = recall_json(&jojobot, sent.clone()).await;
+        assert_eq!(answer["status"], "blocked", "{name}: {answer}");
+        assert!(answer.to_string().contains(name), "{name}: {answer}");
+
+        sent[name] = json!(null);
+        let answer = recall_json(&jojobot, sent).await;
+        assert_eq!(answer["count"], 1, "{name}: {answer}");
+    }
+}
+
+/// **What a narrowed read says it left out is what the served records held.** The first
+/// record has details and the second does not. A read from the second names no `details`,
+/// and a key no record holds is taken as asked.
+#[tokio::test]
+async fn records_name_the_keys_left_out_of_the_served_page_alone() {
+    let jojobot = handler();
+    capture_ok(
+        &jojobot,
+        with_args(
+            capture_args("alpha", "Alpha keeps bees"),
+            json!({"details": "Alpha tends the hive on Tuesdays"}),
+        ),
+    )
+    .await;
+    capture_ok(&jojobot, capture_args("alpha", "Alpha rides a bicycle")).await;
+    let asked = of_records(&["person:alpha#f1", "person:alpha#f2"]);
+    let narrowed = json!({"record_keys": ["content", "nonsense"],"reship": true});
+
+    let mut left_out = Vec::new();
+    for offset in [0, 1] {
+        let answer = recall_json(
+            &jojobot,
+            with_args(
+                with_args(asked.clone(), narrowed.clone()),
+                json!({"offset": offset}),
+            ),
+        )
+        .await;
+        assert_eq!(answer["count"], 2 - offset, "{answer}");
+        let keys = answer["records_narrowed"]["left_out_keys"]
+            .as_array()
+            .unwrap_or_else(|| panic!("narrowed keys are named: {answer}"));
+        left_out.push(keys.iter().any(|key| key == "details"));
+    }
+    assert_eq!(left_out, [true, false]);
+}
