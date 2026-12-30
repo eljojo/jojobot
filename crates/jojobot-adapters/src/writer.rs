@@ -322,6 +322,16 @@ fn sealed(head: Position, members: &[Member], at: Timestamp) -> Result<SealedBat
 /// **Read one batch of the log into the memory**, and answer its members. One that this build
 /// cannot read or the memory cannot take is an error that names its position.
 pub(crate) fn read_into(memory: &mut Memory, batch: &SealedBatch) -> Result<Vec<Member>, String> {
+    let (held, starts) = (
+        memory.position.0,
+        batch.header().expected_previous_position.0,
+    );
+    if starts != held {
+        let first = held + 1;
+        return Err(format!(
+            "the log is missing a batch: no batch holds positions {first} to {starts}"
+        ));
+    }
     let stored = (batch.range().first.0..).zip(batch.members());
     let read = stored.map(|(position, stored)| {
         let named = |why: String| format!("the log cannot be read at position {position}: {why}");
