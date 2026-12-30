@@ -634,6 +634,33 @@ async fn a_restore_puts_the_document_back_as_a_day_read_it_and_keeps_every_versi
     );
 }
 
+/// **A section that comes back after it was archived keeps the days it had**: the day
+/// after which it stops being good, and the day the thing in it happened.
+#[tokio::test]
+async fn a_restored_section_keeps_the_days_it_had() {
+    let (story, clock) = Story::begin_on_a_store_clock_that_moves("bot:gamma", AUGUST).await;
+    let session = story.session().await;
+    session.add("document:homer", "Fryer manual").await;
+    let put = json!({"document": "document:homer", "markdown": MANUAL});
+    session.call("put_document", put).await;
+    let closing = manual_addresses(&session).await[2].clone();
+    let days = json!({
+        "address": closing, "stale_after": "2027-01-31", "happened_at": "2026-08-02",
+    });
+    session.call("update_fact", days).await;
+
+    clock.stating(OCTOBER.parse().expect("a day"));
+    let archive = json!({"address": closing, "status": "archived"});
+    session.call("update_fact", archive).await;
+    let restore = json!({"document": "document:homer", "restore_to": SEPTEMBER});
+    session.call("put_document", restore).await;
+
+    let back = active_section(&session, "## Closing").await;
+    assert_eq!(back["derived_from"], closing, "a new record: {back}");
+    assert_eq!(back["stale_after"], "2027-01-31", "{back}");
+    assert_eq!(back["happened_at"], "2026-08-02", "{back}");
+}
+
 /// **A restore that is refused at one of its writes leaves none of the others.**
 /// The document is capped at the claims it holds, so the edited opening could be
 /// put back and the closing could not come back as a new record. The log does

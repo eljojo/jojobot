@@ -133,13 +133,14 @@ fn patch_back(then: &Fact, now: &Fact) -> FactPatch {
     patch
 }
 
-/// The new record a section comes back as: the words, provenance and keys it had,
+/// The new record a section comes back as: the words, provenance, days and keys it had,
 /// and the address of the record it restores.
 fn restored_record(then: &Fact, day: Date) -> FactPatch {
     let mut new = FactPatch::about(then.content.clone(), day);
     new.details = then.details.clone().filter(|details| !details.is_empty());
     new.provenance = Some(then.provenance);
     new.standing = Some(then.standing);
+    new.attributes = then.attributes.clone();
     new.fields = then.fields.clone();
     new.fields.remove(document::CONTINUES);
     // **The copy says which version it reproduces**, and a copy of a copy says
