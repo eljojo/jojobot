@@ -44,8 +44,7 @@ pub static WAYS: Ways = Ways {
         runtime.filter(|_| held(DESIRED) == Some("running"))
     },
     says,
-    guide: "\
-`bot-request` asks for a bot to run: a bot above the target writes
+    guide: r"`bot-request` asks for a bot to run: a bot above the target writes
   `target_bot`, `desired`, `machine`, `model` and `bound_app`; only the
   bound app writes what it observed.",
 };
