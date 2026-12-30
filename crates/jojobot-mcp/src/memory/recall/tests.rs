@@ -3372,3 +3372,41 @@ async fn a_walk_counts_as_unlicensed_only_what_would_have_matched() {
         .collect();
     assert_eq!(left_out, [(json!("thing"), json!(1))], "{body}");
 }
+
+/// Claims that rank alike are served in the order they were numbered.
+#[tokio::test]
+async fn claims_that_rank_alike_are_found_in_the_order_of_their_numbers() {
+    let jojobot = crate::harness::handler();
+    let sid = writing_as(&jojobot);
+    ensure(&jojobot, "thing:gamma").await;
+    for n in 1..=11 {
+        capture_ok(
+            &jojobot,
+            with_args(
+                capture_args("thing:gamma", &format!("zymurgy ledger line {n}")),
+                json!({"sid": sid.clone()}),
+            ),
+        )
+        .await;
+    }
+    let body = json_of(
+        &jojobot
+            .call(
+                "search",
+                json!({"sid": sid.clone(), "query": "zymurgy", "limit": 3}),
+            )
+            .await
+            .expect("search ok"),
+    );
+    let found: Vec<_> = body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|hit| hit["address"].clone())
+        .collect();
+    assert_eq!(
+        found,
+        ["thing:gamma#f1", "thing:gamma#f2", "thing:gamma#f3"],
+        "{body}"
+    );
+}

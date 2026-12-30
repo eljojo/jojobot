@@ -13,22 +13,22 @@ use crate::memory::{Edge, EdgeShape, MemoryError, mention};
 use crate::session::SessionId;
 
 /// Where a text stands among those that answer equally well: things, claims, pages, then what was
-/// written at a moment, the oldest first.
-pub(super) fn place(view: &Memory, key: &Key) -> (u8, Option<Timestamp>, String) {
+/// written at a moment, the oldest first. The claims of one thing stand in the order of their
+/// numbers, so `f2` comes before `f10`.
+pub(super) fn place(view: &Memory, key: &Key) -> (u8, Option<Timestamp>, String, Option<u64>) {
     let worn = |object: &ObjectId| view.claims.called(object).0;
     match key {
-        Key::Thing(object) => (0, None, worn(object)),
+        Key::Thing(object) => (0, None, worn(object), None),
         Key::Claim(record) => {
-            let address = view
-                .claims
-                .record(record)
-                .map(|held| format!("{}#{}", worn(&held.claim.home), held.claim.label));
-            (1, None, address.unwrap_or_default())
+            let held = view.claims.record(record);
+            let home = held.map(|held| worn(&held.claim.home));
+            let number = held.and_then(|held| held.claim.label.strip_prefix('f')?.parse().ok());
+            (1, None, home.unwrap_or_default(), number)
         }
-        Key::Page(object) => (2, None, worn(object)),
+        Key::Page(object) => (2, None, worn(object), None),
         Key::Letter(id) => {
             let sent = view.mail.letter(id).map(|letter| letter.posted.sent_at);
-            (3, sent, id.to_string())
+            (3, sent, id.to_string(), None)
         }
         Key::Beat(run, at) => {
             let run = view.sessions.written(&run.0).ok();
@@ -37,6 +37,7 @@ pub(super) fn place(view: &Memory, key: &Key) -> (u8, Option<Timestamp>, String)
                 3,
                 entry.map(|entry| entry.at),
                 entry.map(|entry| entry.id.0.clone()).unwrap_or_default(),
+                None,
             )
         }
     }
