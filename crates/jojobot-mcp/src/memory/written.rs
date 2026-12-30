@@ -592,11 +592,21 @@ impl Landed<'_> {
         body["address"] = fact.map(|fact| fact.address().to_string()).into();
         // An edit of an archived thing says so, with why, when and how it comes back.
         body["archived"] = super::wire::entity_json(entity)["archived"].take();
+        let written_over = left.revised.is_some();
         layers.extend(left.revised);
         layers.extend(changes_left_out(&changed, &mut body));
         layers.extend(self.view_narrows_nothing(&entity.id));
         if let Some(fact) = fact {
             layers.push(crate::answer::receipt_note("how_to_read", HOW_TO_READ));
+            // An edit that writes over a claim answers what an edit of that claim answers.
+            if written_over {
+                let sets = self.sent.get("sets").and_then(Value::as_object);
+                let keys = SentKeys {
+                    sets: sets.into_iter().flat_map(Map::keys).cloned().collect(),
+                    ..Default::default()
+                };
+                layers.extend(self.reach(fact, &keys));
+            }
             layers.extend(self.status_word(fact));
             layers.extend(self.depends_on(fact));
         }

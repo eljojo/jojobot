@@ -233,6 +233,27 @@ async fn an_edit_and_its_settings_are_made_whole_or_not_at_all() {
     .says("The Red Handcart");
 }
 
+/// **A second setting of a key writes over the claim the first one made, and the
+/// answer says where its keys went.** The key reached the thing; the label of the
+/// settings claim stayed on the record.
+#[tokio::test]
+async fn an_edit_that_writes_over_its_settings_claim_says_what_reached_the_thing() {
+    let story = Story::begin("bot:gamma").await;
+    let s = story.session().await.asking_whole();
+    s.add("thing:handcart", "The Handcart").await;
+    let set = |colour: &str| json!({"handle": "thing:handcart", "sets": {"colour": colour}});
+    let first = s.call("update_entity", set("red")).await.json();
+
+    let again = s.call("update_entity", set("blue")).await.json();
+    assert_eq!(again["address"], first["address"], "{again}");
+    assert_eq!(again["reached_the_thing"], json!(["colour"]), "{again}");
+    assert_eq!(
+        again["stayed_on_the_record"],
+        json!(["settings_record"]),
+        "{again}"
+    );
+}
+
 /// **Every receipt lists the named things that received no key, and the session
 /// is told what that means once.** The list has one shape on the first receipt
 /// and on a later one.

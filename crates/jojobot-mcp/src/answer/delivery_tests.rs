@@ -842,8 +842,10 @@ fn entity_edit_receipt(body: &Value, id: &str, address: &Value) {
             "changed",
             "derived",
             "id",
+            "reached_the_thing",
             "revision",
             "revision_note",
+            "stayed_on_the_record",
             "success",
         ],
     );
