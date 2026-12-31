@@ -55,6 +55,7 @@ Writing:
 - A date that you edit in an old claim now moves the due day.
 - A `restore_to` sent again with the same `request_id` returns the first receipt and restores nothing. It restored a second time. To restore again, send a new `request_id`.
 - A section that `restore_to` brings back as a new claim keeps its days.
+- A section that `restore_to` brings back no longer carries two notes of jojobot on the old claim: the reason it was archived for (`archive_reason`) and its worked-out due day (`due_on`).
 - A member whose number was taken back can leave its collection. The number stays retired.
 - A `view` that names several owners in `where` finds the work of all of them.
 - `update_entity` on a missing setting target says that the thing is unknown. It wrongly called this a name collision.
@@ -94,6 +95,7 @@ Bots and roles:
 - A run that lost its role to a run with the operator's code is over for every write: a `capture` of it is refused, as its `journal` was. Start again with `start_here`, then send the words again.
 - A `start_here` that sends a code when nobody is named as the operator is refused with the reason. Start without `challenge` and `code`.
 - A `wrap_session` that cannot release a role of the run writes nothing. The run goes on and holds the role. Send the call again.
+- A run that stated its day at the start is over by that day alone, however many days the clock of the server runs on. Its `journal` and its `wrap_session` land, as its `capture` did. They were refused.
 - A session key that no longer opens its run gets the reason, also when more than 1,024 keys ended after it.
 
 Mail:
